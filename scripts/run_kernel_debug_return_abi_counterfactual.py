@@ -72,7 +72,7 @@ def main():
                  + "|".join(EXPECTED))
     mode = sys.argv[1]
     # GitHub issue #719: the lane below takes one vCPU; hold it here, before
-    # its 120 s timeout starts, so a full budget cannot spend that timeout.
+    # its timeout starts, so a full budget cannot spend that timeout.
     lease(1)
     artifacts = Path(os.environ.get(
         "TAKIBI_LANE_ARTIFACT_ROOT", ROOT / "_build")) / \
@@ -93,7 +93,7 @@ def main():
                DEBUG_RETURN_ABI_ARTIFACT_DIR=str(artifacts / "lane"))
     run = subprocess.run(["bash", str(RUNNER)], env=env, text=True,
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         timeout=120)
+                         timeout=float(os.environ.get("GDB_BATCH_TIMEOUT", "600")) + 60)
     (artifacts / "lane.log").write_text(run.stdout, encoding="utf-8")
     if run.returncode == 0:
         print(f"FAIL debug-return-abi counterfactual {mode}: the lane passed "

@@ -184,6 +184,7 @@ case "$MODE" in
 esac
 
 . "$REPO_ROOT/scripts/vcpu_lease.sh"
+. "$REPO_ROOT/scripts/gdb_bound.sh"
 resource_lease_vcpu_acquire "$TAKIBI_QEMU_SMP"
 "$REPO_ROOT/scripts/qemu.sh" -machine virt -cpu cortex-a76 -smp "$TAKIBI_QEMU_SMP" -m 1024 \
     -display none -monitor none \
@@ -595,7 +596,8 @@ PYLINE
         armed=true
         break
     fi
-    if [ "$gdb_status" -eq 124 ] || [ "$gdb_status" -eq 3 ]; then
+    if gdb_bound_expired "kernel/qemu oops" "$gdb_status" 300 \
+            "$ARTIFACT_DIR/arm-gdb.log" "$UART_LOG" || [ "$gdb_status" -eq 3 ]; then
         echo "FAIL kernel/qemu oops: GDB never reached a staged breakpoint" >&2
         sed 's/^/  /' "$ARTIFACT_DIR/arm-gdb.log" >&2 || true
         exit 1

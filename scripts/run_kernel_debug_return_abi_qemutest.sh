@@ -38,7 +38,9 @@ LABEL="kernel/qemu debug-return-abi ($FLAVOR${DEBUG_RETURN_ABI_LABEL:+, $DEBUG_R
 ARTIFACT_DIR="${DEBUG_RETURN_ABI_ARTIFACT_DIR:-${TAKIBI_LANE_ARTIFACT_ROOT:-$REPO_ROOT/_build}/kernel-debug-return-abi-qemu}"
 RUN_DIR="$ARTIFACT_DIR/$FLAVOR"
 GDB_PORT="${DEBUG_RETURN_ABI_GDB_PORT:-18610}"
-TIMEOUT_SECS="${DEBUG_RETURN_ABI_TIMEOUT:-30}"
+# GitHub issue #1832: QEMU and gdb share gdb's last-resort host-time bound. The
+# fixture is a fixed piece of work, so 30 s only measured the host's load.
+RUN_BOUND="${GDB_BATCH_TIMEOUT:-600}"
 TAKIBI="$REPO_ROOT/_build/default/bin/main.exe"
 FIXTURE="$REPO_ROOT/kernel/tests/debug_return_abi"
 
@@ -74,7 +76,7 @@ python3 "$REPO_ROOT/scripts/qemu_port_guard.py" "$LABEL" "tcp:$GDB_PORT" || exit
 # The guest exits through semihosting when its report is done.
 . "$REPO_ROOT/scripts/vcpu_lease.sh"
 resource_lease_vcpu_acquire 1
-timeout "$TIMEOUT_SECS" "$REPO_ROOT/scripts/qemu.sh" \
+timeout "$RUN_BOUND" "$REPO_ROOT/scripts/qemu.sh" \
     -machine virt -cpu cortex-a76 -m 128 -display none -monitor none \
     -serial "file:$RUN_DIR/uart.log" \
     -semihosting-config enable=on,target=native \
@@ -109,7 +111,7 @@ trap 'stop_qemu; exit 130' INT TERM HUP
 # QEMU's gdbstub may not listen yet; only a refused connection is retried.
 gdb_log="$RUN_DIR/gdb.log"
 for _ in $(seq 1 50); do
-    timeout "$TIMEOUT_SECS" gdb-multiarch -q -nx -batch "$RUN_DIR/fixture.elf" \
+    timeout "$RUN_BOUND" gdb-multiarch -q -nx -batch "$RUN_DIR/fixture.elf" \
         -ex "target remote 127.0.0.1:$GDB_PORT" \
         -ex "source $REPO_ROOT/scripts/kernel_debug_metadata.gdb" \
         -ex "takibi-debug-metadata $METADATA" \
@@ -135,6 +137,7 @@ fail() {
     exit 1
 }
 
+[ "$qemu_status" -ne 124 ] || fail "QEMU's host-time bound of ${RUN_BOUND}s expired before the fixture's semihosting exit"
 [ "$qemu_status" -eq 0 ] || fail "QEMU exited with status $qemu_status before the fixture's semihosting exit"
 grep -qx 'debug-return-abi: done' "$RUN_DIR/uart.log" ||
     fail "the fixture never reported done"

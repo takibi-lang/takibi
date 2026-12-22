@@ -13,16 +13,24 @@ So each `gdb-multiarch -q -batch` in scripts/run_kernel_*.sh must run under
 `timeout`, on its own line or at the end of the line before it (a
 continuation).
 
+The bound must also be gdb's own. GitHub issue #1832: the alloc-rollback lane
+bounded gdb with TIMEOUT_SECS, the budget its UART driver allows between two
+bytes of output, so a loaded host that slowed the boot past 90 s killed a gdb
+whose guest was still making progress. A `timeout "$TIMEOUT_SECS"` is refused;
+use `${GDB_BATCH_TIMEOUT:-600}` as the other lanes do.
+
 Exit code only (0 = pass, 1 = fail).
 """
 
 import pathlib
+import re
 import sys
 
 from pass_line import report_pass
 
 SCRIPTS = pathlib.Path("scripts")
-GDB = "gdb-multiarch -q -batch"
+GDB = re.compile(r"gdb-multiarch(?: -\w+)* -batch")
+NO_PROGRESS_BOUND = re.compile(r'timeout "?\$\{?TIMEOUT_SECS\b')
 
 
 def main() -> int:
@@ -33,23 +41,30 @@ def main() -> int:
         runners += 1
         lines = path.read_text().splitlines()
         for index, line in enumerate(lines):
-            if GDB not in line or line.lstrip().startswith("#"):
+            if not GDB.search(line) or line.lstrip().startswith("#"):
                 continue
             invocations += 1
             previous = lines[index - 1] if index > 0 else ""
             continued = previous.rstrip().endswith("\\")
-            if "timeout" in line or (continued and "timeout" in previous):
-                continue
-            failures.append(f"{path}:{index + 1}")
+            command = previous + line if continued else line
+            where = f"{path}:{index + 1}"
+            if NO_PROGRESS_BOUND.search(command):
+                failures.append(f"{where} bounds gdb with TIMEOUT_SECS, the "
+                                "lane's budget for a silent guest; a slow "
+                                "guest is then killed mid-boot (#1832). Use "
+                                "${GDB_BATCH_TIMEOUT:-600}")
+            elif "timeout" not in command:
+                failures.append(f"{where} starts gdb with no outside "
+                                "bound; a `continue` that never stops would "
+                                "hold the lane and every aggregate behind "
+                                "it. Run it under `timeout`")
     if failures:
-        for where in failures:
-            print(f"ERROR\tgdb-bounded: {where} starts gdb with no outside "
-                  "bound; a `continue` that never stops would hold the lane "
-                  "and every aggregate behind it. Run it under `timeout`")
-        print(f"FAIL gdb-bounded: {len(failures)} unbounded gdb invocation(s)")
+        for failure in failures:
+            print(f"ERROR\tgdb-bounded: {failure}")
+        print(f"FAIL gdb-bounded: {len(failures)} badly bounded gdb invocation(s)")
         return 1
     report_pass("gdb-bounded",
-                "every gdb a lane runner starts runs under timeout",
+                "every gdb a lane runner starts runs under a timeout of its own",
                 gdb_invocations=invocations)
     return 0
 

@@ -325,17 +325,44 @@ fi
 # race against its own startup. A connected session that did not reach both
 # the helper and lane markers is a real failure of this lane, not a race, so
 # it is not retried.
+#
+# GitHub issue #1832: gdb is bounded by the guest's progress, through the UART
+# driver started above, and only as a last resort by host time. It used to run
+# under TIMEOUT_SECS, the driver's budget for a SILENT guest, so a loaded host
+# that took over 90 s to boot to the first breakpoint had its gdb killed.
+. "$REPO_ROOT/scripts/gdb_bound.sh"
 gdb_log="$ARTIFACT_POINT_DIR/arm-gdb.log"
+gdb_bound="${GDB_BATCH_TIMEOUT:-600}"
 armed=false
 for _ in $(seq 1 50); do
-    timeout "$TIMEOUT_SECS" gdb-multiarch -q -batch "$ELF" \
+    gdb_status=0
+    timeout "${GDB_BATCH_TIMEOUT:-600}" gdb-multiarch -q -batch "$ELF" \
         -ex "target remote :$GDB_PORT" \
         -ex "source $REPO_ROOT/scripts/kernel_debug_metadata.gdb" \
         -ex "source $REPO_ROOT/scripts/alloc_rollback_callers.py" \
         -ex "takibi-debug-metadata $DEBUG_METADATA" \
         -ex "set \$alloc_rollback_point = $ALLOC_ROLLBACK_POINT_ID" \
         -x "$REPO_ROOT/scripts/kernel_alloc_rollback.gdb" \
-        >"$gdb_log" 2>&1 || true
+        >"$gdb_log" 2>&1 &
+    gdb_pid=$!
+    while kill -0 "$gdb_pid" 2>/dev/null && kill -0 "$uart_driver_pid" 2>/dev/null; do
+        sleep 0.1
+    done
+    if kill -0 "$gdb_pid" 2>/dev/null; then
+        # The driver outlives the injection in every passing run.
+        kill "$gdb_pid" 2>/dev/null || true
+        wait "$gdb_pid" 2>/dev/null || true
+        echo "FAIL kernel/qemu alloc-rollback: the UART driver ended before GDB reached the injection point (its budget for a silent guest is ${TIMEOUT_SECS}s)" >&2
+        echo "  the guest's last UART line: $(tail -n 1 "$UART_LOG" 2>/dev/null | tr -d '\r')" >&2
+        tail -n 20 "$UART_DRIVER_LOG" | sed 's/^/  driver: /' >&2 || true
+        sed 's/^/  gdb: /' "$gdb_log" >&2 || true
+        exit 1
+    fi
+    wait "$gdb_pid" || gdb_status=$?
+    if gdb_bound_expired "kernel/qemu alloc-rollback" "$gdb_status" "$gdb_bound" \
+            "$gdb_log" "$UART_LOG"; then
+        exit 1
+    fi
     if grep -q 'could not connect\|Connection refused' "$gdb_log"; then
         sleep 0.1
         continue

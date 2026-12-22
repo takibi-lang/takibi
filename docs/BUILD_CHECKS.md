@@ -146,8 +146,8 @@ suffix is description; dispatch reads only the prefix.
 | `check_fd_clone_transaction_controls.py` | Negative controls for the fd-clone transaction implementation boundary, including the success fragment present only in a comment (#815) |
 | `check_find_stale_issue_workarounds_controls.py` | Controls for the stale-workaround worklist's matching |
 | `check_flag_guarded_fields.py` | optional fields are read only after their presence flags |
-| `check_gdb_bounded.py` | every gdb a lane runner starts runs under `timeout`, so a `continue` that never stops cannot hold an aggregate |
-| `check_gdb_bounded_controls.py` | Controls for the bounded-gdb check, in both directions |
+| `check_gdb_bounded.py` | every gdb a lane runner starts runs under `timeout`, so a `continue` that never stops cannot hold an aggregate; the bound is gdb's own, not `TIMEOUT_SECS`, the lane's budget for a silent guest, which killed gdb on a guest that was only slow (#1832) |
+| `check_gdb_bounded_controls.py` | Controls for the bounded-gdb check, in both directions, and for `scripts/gdb_bound.sh`, which names an expired bound by its exit status |
 | `check_secondary_tick_count_layout.py` | `secondary_tick_count` is one 8-byte AtomicWord per core, the layout the gdb tick read (`scripts/gdb_tick_count.py`) steps through (#865, #867); the online-prefix atomic accesses, exact admission/fallback and closed boot caller rows hold |
 | `check_secondary_tick_count_layout_controls.py` | Controls for the secondary tick layout and online-prefix atomic/predicate/fallback/caller premises |
 | `check_gdb_wallclock_continue.py` | a gdb Python check resumes the guest under a host-time interrupt only in a slice primitive its callers bound by guest progress (`scripts/gdb_progress.py`), or a `gdb-wallclock-waiver:` comment says why not (#865); every `continue_by_ticks()` stage says in a `gdb-stage-span:` comment where it starts, a UART milestone or host command or a window that renews on guest output, since under TCG a tick window over a busy boot phase is a host-time bound (#1855, #1858) |

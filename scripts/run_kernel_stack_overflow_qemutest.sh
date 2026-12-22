@@ -89,18 +89,27 @@ cleanup_and_archive() {
 trap cleanup_and_archive EXIT
 trap 'cleanup; exit 130' INT TERM HUP
 
+. "$REPO_ROOT/scripts/gdb_bound.sh"
 armed=false
 for _ in $(seq 1 50); do
-    if timeout "${GDB_BATCH_TIMEOUT:-600}" gdb-multiarch -q -batch "$ELF" \
+    gdb_status=0
+    timeout "${GDB_BATCH_TIMEOUT:-600}" gdb-multiarch -q -batch "$ELF" \
             -ex "target remote :$GDB_PORT" \
             -ex "break *$ENTRY" \
             -ex "continue" \
             -ex "set \$sp = (unsigned long)&boot_stack_bottom + 16" \
             -ex "set \$pc = $ENTRY" \
             -ex "delete 1" \
-            -ex "detach" >"$ARTIFACT_DIR/arm-gdb.log" 2>&1; then
+            -ex "detach" >"$ARTIFACT_DIR/arm-gdb.log" 2>&1 || gdb_status=$?
+    if [ "$gdb_status" -eq 0 ]; then
         armed=true
         break
+    fi
+    # GitHub issue #1832: gdb detached on its way out, so the guest now runs
+    # and a retry would attach past the breakpoint.
+    if gdb_bound_expired "kernel/qemu stack-overflow" "$gdb_status" \
+            "${GDB_BATCH_TIMEOUT:-600}" "$ARTIFACT_DIR/arm-gdb.log" "$UART_LOG"; then
+        exit 1
     fi
     sleep 0.1
 done
