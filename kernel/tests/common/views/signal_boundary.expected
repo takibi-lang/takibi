@@ -23,6 +23,7 @@ boundary: poll-linux ppoll mask: EINTR runs the handler, then the old mask: as L
 boundary: poll-linux negative fd skipped with revents 0: as Linux
 boundary: poll-linux closed fd POLLNVAL, POLLHUP and POLLERR unrequested: as Linux
 boundary: poll-linux nfds above RLIMIT_NOFILE EINVAL, equal to it accepted: as Linux
+boundary: poll-linux sigsetsize not 8 EINVAL, with a mask only: as Linux
 boundary: poll-linux pselect6: EBADF leaves the sets, 0 clears them: differs from Linux (xfail #1957)
 boundary: spin handler outside the spin left x21 alone
 boundary: spinning process ran its SIGCHLD handler, registers intact
