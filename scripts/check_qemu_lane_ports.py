@@ -26,6 +26,14 @@ What it reads, per lane:
     overrides -- one recipe line is one lane INSTANCE, so the same runner
     invoked three times with three different port sets is three lanes.
 
+Every caller of the interactive shell runner inherits that runner's default
+ports unless it sets its own, and most callers reach it through a wrapper or a
+make variable, so no recipe line names it. GitHub issue #2230: the production
+boot and the shell smoke test were two such callers in one `make -j`. So for
+each lane `make kernelcheck` runs, this follows the recipe down to the runner
+(scripts/lane_scripts.py's references) with the ports set on the way, and
+refuses two lanes that end on one port. A port it cannot read is refused too.
+
 A lane that does not call the port guard declares nothing here. For a gdbstub
 that silence is refused: GDB attaches to whatever answers, so on a shared port
 it can drive, and kill, another worktree's guest (D2901). Every place a script
@@ -39,6 +47,8 @@ import pathlib
 import re
 import sys
 
+from check_lane_budget import qemu_leaf_lanes
+from lane_scripts import NOT_SCANNED, Deriver
 from pass_line import report_pass
 from source_scan import per_file
 
@@ -66,6 +76,19 @@ STUB_SHORT = re.compile(
     r"""(?i:qemu)(?:[^|;&\n]*|\w*\+?=\([^)]*)(?<![\w-])-s(?![\w-])|(?<!"make", )["']--?s["']"""
 )
 TCP_DEVICE = re.compile(r"tcp:[^:]*:\$\{?(?P<var>[A-Z_]+)\}?")
+
+SHELL_RUNNER = "scripts/run_kernel_shell_qemu.sh"
+SHELL_PORT = re.compile(r"KERNEL_QEMU_SHELL_\w*PORT")
+SKIP_NETWORK = "KERNEL_QEMU_SHELL_SKIP_NETWORK"
+# The runner builds its guard arguments in an array; `+=` adds the ones it
+# leaves out under SKIP_NETWORK.
+SHELL_GUARD = re.compile(r"guard_ports(?P<more>\+?)=\((?P<args>[^)]*)\)")
+# NAME=VALUE in shell or make text, and os.environ["NAME"] = VALUE in Python.
+ENV_SET = re.compile(r"""\b(?P<env>KERNEL_QEMU_\w+)=(?P<value>"[^"]*"|[^\s;)]*)""")
+ENV_SET_PY = re.compile(
+    r"""os\.environ\[["'](?P<env>KERNEL_QEMU_\w+)["']\]\s*=(?!=)\s*(?P<value>.*)""")
+ADDPREFIX = re.compile(r"\$\(addprefix (?P<prefix>[^,$]*),\$\((?P<name>\w+)\)\)")
+INHERIT = re.compile(r"\$?\$\{(?P<env>\w+):-(?P<default>\d+)\}")
 
 SESSION_PORTS = REPO_ROOT / "scripts" / "qemu_session_ports.sh"
 
@@ -251,6 +274,190 @@ def makefile_instances(script_name: str):
     return instances
 
 
+def recipe_lines(makefile, lane):
+    """LANE's own recipe lines and its `_LANE` recipe's, as makefile_instances
+    labels them."""
+    return {
+        line.strip()
+        for target in (lane, f"_{lane}")
+        for recipe in re.findall(
+            rf"^{re.escape(target)}:.*\n((?:\t.*\n)*)", makefile, re.MULTILINE)
+        for line in recipe.splitlines()
+    }
+
+
+class Unreadable(Exception):
+    """A port of the shell runner that this check cannot follow."""
+
+
+def shell_runner_claims():
+    """[(proto, env_name, default_port, needs_network)] of the shell runner."""
+    text = (REPO_ROOT / SHELL_RUNNER).read_text(encoding="utf-8")
+    defaults = {
+        m.group("var"): (m.group("env"), int(m.group("default")))
+        for m in VAR_DEFAULT.finditer(text)
+    }
+    claims = [
+        (arg.group("proto"), *defaults[arg.group("var")], bool(guard.group("more")))
+        for guard in SHELL_GUARD.finditer(text)
+        for arg in GUARD_ARG.finditer(guard.group("args"))
+    ]
+    if len(claims) != text.count("_PORT:-"):
+        raise Unreadable(f"{SHELL_RUNNER} declares {text.count('_PORT:-')} default "
+                         f"ports and {len(claims)} guard_ports entries were read")
+    return claims
+
+
+def settings(text, where, python, env):
+    """ENV after TEXT's assignments. A value is a number, or (first, count)
+    for a wrapper that adds an offset to the port it was given."""
+    after = dict(env)
+    here = {}
+    for found in (ENV_SET_PY if python else ENV_SET).finditer(text):
+        name, value = found.group("env"), found.group("value").strip("\"'")
+        inherit = INHERIT.fullmatch(value)
+        if value.isdigit():
+            new = int(value)
+        elif inherit:
+            new = env.get(inherit.group("env"), int(inherit.group("default")))
+        elif python and SHELL_PORT.fullmatch(name):
+            span = re.search(rf"^{name}_SPAN = (\d+)$", text, re.MULTILINE)
+            if span is None:
+                raise Unreadable(f"{where} computes {name} without a "
+                                 f"`{name}_SPAN = N` line saying how many ports it takes")
+            new = (env.get(name), int(span.group(1)))
+        elif SHELL_PORT.fullmatch(name) or name == SKIP_NETWORK:
+            raise Unreadable(f"{where} sets {name}={value}, which is not a number")
+        else:
+            continue
+        if here.setdefault(name, new) != new:
+            raise Unreadable(f"{where} sets {name} twice, to different ports")
+        after[name] = new
+    return after
+
+
+class ShellCalls:
+    """The environments a lane starts the shell runner in, inherited defaults
+    included. A node is ("target" | "variable" | "file", name)."""
+
+    def __init__(self, makefile):
+        self.deriver = Deriver(makefile, REPO_ROOT)
+        self.children_of = {}
+        self.reaching = {}
+
+    def texts(self, node):
+        """[(text, is_makefile_text, is_python)] that NODE runs."""
+        kind, name = node
+        if kind == "target":
+            prereqs, recipe = self.deriver.rules[name]
+            prereqs = [ADDPREFIX.sub(self.prefixed, " ".join(prereqs))]
+            # A recipe comment runs nothing, and may well name another lane.
+            return [(line, True, False) for line in (*recipe, " ".join(prereqs))
+                    if not line.lstrip("@- \t").startswith("#")]
+        if kind == "variable":
+            return [(self.deriver.variables[name], True, False)]
+        body = None if name in NOT_SCANNED else self.deriver.body(name)
+        return [] if body is None else [(body, False, name.endswith(".py"))]
+
+    def prefixed(self, call):
+        """The words of $(addprefix PREFIX,$(NAME))."""
+        words = self.deriver.variables.get(call.group("name"), "").split()
+        return " ".join(call.group("prefix") + word for word in words)
+
+    def named(self, text, makefile, python):
+        """The nodes TEXT names, cached: lanes share almost all of them."""
+        key = (text, makefile, python)
+        if key not in self.children_of:
+            variables, targets, paths = self.deriver.scan(*key)
+            self.children_of[key] = sorted(
+                {("variable", name) for name in variables}
+                | {("target", name) for name in targets}
+                | {("file", rel) for rel in paths if (REPO_ROOT / rel).is_file()})
+        return self.children_of[key]
+
+    def reaches(self, start):
+        """Whether START leads to the runner."""
+        if start not in self.reaching:
+            seen, todo = {start}, [start]
+            while todo and ("file", SHELL_RUNNER) not in seen:
+                for text in self.texts(todo.pop()):
+                    new = set(self.named(*text)) - seen
+                    seen |= new
+                    todo += new
+            self.reaching[start] = ("file", SHELL_RUNNER) in seen
+            if not self.reaching[start]:
+                self.reaching.update(dict.fromkeys(seen, False))
+        return self.reaching[start]
+
+    def environments(self, node, env=None, path=()):
+        """[(environment, the path that led to the runner)] below NODE."""
+        path = (*path, node)
+        if node == ("file", SHELL_RUNNER):
+            return [(env or {}, path)]
+        found = []
+        for text, makefile, python in self.texts(node):
+            nexts = [n for n in self.named(text, makefile, python)
+                     if n not in path and self.reaches(n)]
+            if nexts:
+                after = settings(text, node[1], python, env or {})
+                for following in nexts:
+                    found += self.environments(following, after, path)
+        return found
+
+
+def shell_lane_claims(makefile):
+    """{(proto, port): {lane: how it got there}} over the lanes that
+    `make kernelcheck` runs at once and that start the shell runner. Two steps
+    of one lane may share a port: they run one after the other."""
+    claims = shell_runner_claims()
+    calls = ShellCalls(makefile)
+    claimed = {}
+    for lane in qemu_leaf_lanes(makefile):
+        for env, path in calls.environments(("target", lane)):
+            for proto, name, default, network in claims:
+                if network and env.get(SKIP_NETWORK) == 1:
+                    continue
+                port, count = env.get(name, default), 1
+                if isinstance(port, tuple):
+                    port, count = port[0] or default, port[1]
+                how = f"[{name}{'' if name in env else ' default'}] " + " > ".join(
+                    name for _kind, name in path[1:])
+                for number in range(port, port + count):
+                    claimed.setdefault((proto, number), {}).setdefault(lane, how)
+    return claimed
+
+
+def shell_problems(shell, claimed, makefile):
+    """The ports in SHELL (shell_lane_claims) that something else takes too."""
+    problems = []
+    for (proto, port), owners in sorted(shell.items()):
+        users = "".join(f"\n  {lane}\n    {how}" for lane, how in owners.items())
+        if len(owners) > 1:
+            problems.append(
+                f"{proto}:{port} is used by {len(owners)} lanes that start the shell "
+                f"runner; set KERNEL_QEMU_SHELL_*_PORT for one of them:{users}")
+        # A lane may start the shell runner on a port its own recipe declares (the
+        # race-window runner's churn workload does); no other line may declare it.
+        label, where = claimed.get((proto, port), (None, None))
+        if label and not all(label in recipe_lines(makefile, lane) for lane in owners):
+            problems.append(f"{proto}:{port} is claimed twice:\n  {where}\n"
+                            f"    in {label[:110]}{users}")
+    return problems
+
+
+def repeat_base_problems():
+    """A fixed --port-base that repeat_kernel_lane.sh refuses on every run."""
+    constants = session_port_constants() or {}
+    base = constants.get("QEMU_SESSION_REPEAT_BASE", 0)
+    return [
+        f"{path.name}: --port-base {found.group(1)} is below the repeat window's "
+        f"{base}, so repeat_kernel_lane.sh always refuses it; leave the option out"
+        for path in sorted((REPO_ROOT / "scripts").glob("repeat_*.sh"))
+        for found in re.finditer(r"--port-base (\d+)", path.read_text(encoding="utf-8"))
+        if int(found.group(1)) < base
+    ]
+
+
 def main() -> int:
     stubs = check_gdbstubs()
     if stubs is None:
@@ -272,7 +479,7 @@ def main() -> int:
                 port = overrides.get(env, default)
                 key = (proto, port)
                 where = f"{script.name} [{env}]"
-                if key in claimed and claimed[key][0] != label:
+                if key in claimed:
                     print(
                         f"ERROR\t{proto}:{port} is claimed twice:\n"
                         f"  {claimed[key][1]}\n    in {claimed[key][0][:110]}\n"
@@ -281,16 +488,31 @@ def main() -> int:
                     failed = True
                     continue
                 claimed[key] = (label, where)
+    try:
+        makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+        shell = shell_lane_claims(makefile)
+    except Unreadable as problem:
+        print(f"ERROR\t{problem}")
+        print("FAIL qemu-lane-ports: a port of the shell runner cannot be read")
+        return 1
+    shell_lanes = {lane for owners in shell.values() for lane in owners}
+    if len(shell_lanes) < 2:
+        print("FAIL qemu-lane-ports: fewer than two lanes were found starting "
+              f"{SHELL_RUNNER}; the scan has drifted")
+        return 1
+    for problem in shell_problems(shell, claimed, makefile) + repeat_base_problems():
+        print(f"ERROR\t{problem}")
+        failed = True
     if failed:
         print(
             "FAIL qemu-lane-ports: two lanes that `make kernelcheck` runs "
-            "concurrently claim the same port"
+            "concurrently claim the same port, or a repeat runner's base is refused"
         )
         return 1
     if not claimed:
         print("FAIL qemu-lane-ports: no lane declared a port")
         return 1
-    if not check_block_geometry([port for _proto, port in claimed]):
+    if not check_block_geometry([port for _proto, port in {*claimed, *shell}]):
         print(
             "FAIL qemu-lane-ports: the lane ports do not fit the per-session "
             "block geometry"
@@ -299,11 +521,13 @@ def main() -> int:
     constants = session_port_constants()
     report_pass(
         "qemu-lane-ports",
-        f"{lanes} lane instances, {len(claimed)} protocol:port claims, no "
+        f"{lanes} lane instances, {len(claimed)} protocol:port claims, "
+        f"{len(shell_lanes)} lanes that can start the shell runner, no "
         f"duplicates, {constants['QEMU_SESSION_PORT_BLOCKS']} session "
         f"blocks fit, {stubs} gdbstubs guarded or private",
         lanes=lanes,
         port_claims=len(claimed),
+        shell_lanes=len(shell_lanes),
         gdbstubs=stubs,
     )
     return 0

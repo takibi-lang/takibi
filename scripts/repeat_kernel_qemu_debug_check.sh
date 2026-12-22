@@ -4,7 +4,7 @@
 #
 # The repetition, the per-sample directories and the port separation are
 # scripts/repeat_kernel_lane.sh's; this file supplies only what is specific to
-# the debug lane -- which ELF and where its ports start.
+# the debug lane, which is the ELF.
 # Merged 2026-09-01: this script and the rate-measuring runner had grown the
 # same machinery from opposite ends, one able to give a verdict and the other
 # able to give a rate.
@@ -25,7 +25,6 @@ esac
 exec bash "$REPO_ROOT/scripts/repeat_kernel_lane.sh" \
     --mode "${KERNEL_QEMU_DEBUG_REPEAT_MODE:-check}" \
     --label qemu-debug-repeat \
-    --port-base 18683 \
     --artifacts "$REPO_ROOT/_build/kernel-hwtest-qemu-debug-repeat" \
     "$RUNS" \
     env \

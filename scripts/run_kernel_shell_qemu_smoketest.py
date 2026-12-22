@@ -73,6 +73,9 @@ def httpd_reap_count(normalized):
     window = normalized[start + len(begin):stop]
     return sum(1 for line in window.splitlines() if HTTPD_PROCESS in line)
 ARTIFACT_DIR = os.path.join(REPO_ROOT, "_build", "kernelcheck-shell-qemu")
+# One HTTP listener per boot, on consecutive ports. check_qemu_lane_ports.py
+# reads this line to know which ports the lane takes (GitHub issue #2230).
+KERNEL_QEMU_SHELL_HTTP_PORT_SPAN = 4
 TRANSCRIPT_PATH = os.path.join(ARTIFACT_DIR, "uart-transcript.log")
 # How long the UART may stay silent, in time the guest had
 # (scripts/guest_progress.py). It is not a limit on the whole boot.
@@ -417,8 +420,9 @@ def main():
     # runner finds them on its ancestor. lease() re-executes this script, and
     # the build above is then a no-op.
     lease(shell_vcpus())
-    for http_offset, command in enumerate(("halt", "poweroff", "reboot",
-                                           INIT_EXIT)):
+    commands = ("halt", "poweroff", "reboot", INIT_EXIT)
+    assert len(commands) == KERNEL_QEMU_SHELL_HTTP_PORT_SPAN
+    for http_offset, command in enumerate(commands):
         run_one(command, http_offset)
 
 
