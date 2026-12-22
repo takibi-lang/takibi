@@ -41,6 +41,18 @@ type instr = {
 }
 ```
 
+**An index on a raw pointer** comes directly after `Pointee` and counts whole
+targets: with `p: *[u8; 4]`, `(*p)[2]` is the third array of four. Everywhere
+else an index selects an element of an array or a slice.
+
+**A byte view** is `View_as` with a slice of `u8` as its type. It means all bytes
+of the place. The minimum length in the type is what the checker could prove;
+only the target knows the size.
+
+**Wire order.** A constant or value of type `u16be` or `u32be` is the number it
+means. Memory holds its bytes most significant first, so a conversion to or
+from the host's type does not change the number.
+
 **Two kinds of name.** A *local* is storage: it has an address, can be
 borrowed and can be written many times. A *value* `%n` is the result of
 instruction `n`. It is computed once, has no address and never changes. An
@@ -408,7 +420,7 @@ Until then the operation is reported as unsupported.
 | direct call | `Call` of a definition key | 1 |
 | an argument for a `borrow` parameter of a linear or affine type | `Borrow` of the owner's place, then `Call` | 1 |
 | an argument for a `sink` or by-value parameter | `Load move` | 1 |
-| call through a function pointer | `Call` of a value | 1 |
+| call through a function pointer | `Call` of a value; the type that the pointer is declared with says which arguments are lent | 1 |
 | `extern fn` | `Call` marked as external | 1 |
 | `return`, `break`, `continue` | `Storage_dead` for the scopes left, then `Goto`; `Return` ends every local | 1 |
 | call of a `noreturn` function | `Call`, then `Unreachable` | 1 |

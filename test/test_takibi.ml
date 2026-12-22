@@ -40633,7 +40633,16 @@ fn move_it(h: &mut H) -> u8 { h.p = other as [u8; 4..]; return 1; }
 fn pick(h: &mut H) -> {0..<4 as usize} { h.len = 1; return 2; }
 fn push(h: &mut H, n: usize) { h.len = n; }
 |} in
-  [ Alcotest.test_case "E2: the target's parts, the value, then the store" `Quick
+  [ Alcotest.test_case "a byte view is all bytes, however many (D3010)" `Quick
+      (contains "f" "struct W { a: usize; b: usize; }
+         fn f(w: &W) -> usize { let b: []const u8 = w as []const u8; return b.len; }"
+        [ "borrow shared ((*%0) view []const u8) : []const u8" ]);
+    Alcotest.test_case "a pointer's declared type says what it borrows (D3011)" `Quick
+      (contains "f" "linear struct Tok[n: usize] { slot: usize @ n; }
+         fn f(t: borrow Tok[3], g: fn !{unsafe}(borrow Tok[3]) -> usize)
+             -> usize !{unsafe} { return g(t); }"
+        [ "borrow shared t#0 : borrow Tok[3]"; "call indirect" ]);
+    Alcotest.test_case "E2: the target's parts, the value, then the store" `Quick
       (shows "f" (holder ^ "fn f(h: &mut H) { h.p[0] = move_it(h); }")
         [ "bb0:";
           "%0 = load copy plain h#0 : &mut H";

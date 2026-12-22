@@ -30,6 +30,7 @@ type context = {
   callees : (string, callee_info) Hashtbl.t;       (* by definition key *)
   externs : (string, callee_info) Hashtbl.t;       (* by name *)
   consts : (string, type_expr * expr) Hashtbl.t;
+  global_types : (string, type_expr) Hashtbl.t;    (* as written *)
   mask_effect : string -> Ir_interrupts.effect_;
 }
 
@@ -39,7 +40,7 @@ let is_generated file = String.starts_with ~prefix:"<" file
 
 let context (types : Types.program_types) (prog : toplevel list) =
   let callees = Hashtbl.create 256 and externs = Hashtbl.create 16 in
-  let consts = Hashtbl.create 64 in
+  let consts = Hashtbl.create 64 and global_types = Hashtbl.create 64 in
   let info params effects external_ loc = {
     params = List.map snd params;
     noreturn = List.mem "noreturn" (Option.value effects ~default:[]);
@@ -51,8 +52,9 @@ let context (types : Types.program_types) (prog : toplevel list) =
     | ExternFuncDef (name, params, _, effects, loc) ->
         Hashtbl.replace externs name (info params effects true loc)
     | ConstDef (name, ty, init, _) -> Hashtbl.replace consts name (ty, init)
+    | LetDef (name, Some ty, _, _, _, _, _) -> Hashtbl.replace global_types name ty
     | _ -> ()) prog;
-  { types; callees; externs; consts;
+  { types; callees; externs; consts; global_types;
     mask_effect = Ir_interrupts.effects types prog }
 
 (* ---- Types --------------------------------------------------------------- *)
@@ -148,6 +150,7 @@ type state = {
   statics : (string, string) Hashtbl.t;
   locals : (int, Ir.local) Hashtbl.t;
   value_types : (int, type_expr) Hashtbl.t;
+  written : (int, type_expr) Hashtbl.t;  (* the type a local is declared with *)
   mutable next_local : int;
   mutable next_id : int;
   mutable next_block : int;
@@ -784,11 +787,11 @@ and cast st want (e : expr) target (inner : expr) =
       (match inner.desc with
        | StringLit s -> Const (Bytes s, ty)
        | _ when Hashtbl.mem Type_inf.byte_view_len inner.loc ->
-           (* The bytes of what a reference refers to. *)
-           let bytes = TypeArray (TypeU8, Hashtbl.find Type_inf.byte_view_len inner.loc) in
+           (* All bytes of what a reference refers to. The checker knows only
+              a least length; the size is the target's to say. *)
            let place = through (pointer_value st inner)
                (target_of inner (actual st inner)) in
-           borrow st e.loc want kind (extend place (View_as bytes) bytes) ty
+           borrow st e.loc want kind (extend place (View_as ty) ty) ty
        | Call (name, _) when not (is_place st inner) ->
            unsupported inner.loc "built-in '%s' as a slice" name
        | _ -> borrow st e.loc want kind (fst (place_of st inner)) ty)
@@ -891,14 +894,22 @@ and call st _want (e : expr) name args =
             | None, Some ty -> { Ir.root = Global name; path = []; place_ty = ty }
             | None, None -> unsupported callee.loc "internal: call of '%s'" name in
           let f = load_function place place.place_ty in
-          let arguments = List.map (argument None) args in
+          (* The checker's types drop `borrow` and `sink` from a pointer's
+             parameters. The type the pointer is declared with has them. *)
+          let written = match bound with
+            | Some id -> Hashtbl.find_opt st.written id
+            | None -> Hashtbl.find_opt st.ctx.global_types name in
+          let modes = match Option.map shape written with
+            | Some (TypeFn (params, _, _)) -> List.map Option.some params
+            | _ -> List.map (fun _ -> None) args in
+          let arguments = List.map2 argument modes args in
           (* A function type says nothing about what its result borrows. *)
           let sources = match bare (Lazy.force result_ty) with
             | TypeVoid | TypeBool | TypeI8 | TypeI16 | TypeI32 | TypeI64 | TypeU8
             | TypeU16 | TypeU32 | TypeU64 | TypeIsize | TypeUsize ->
                 Expr_types.No_borrow
             | _ -> Expr_types.Unknown in
-          finish_call (to_callee (Indirect f)) arguments sources false
+          finish_call ~modes (to_callee (Indirect f)) arguments sources false
 
 and builtin st (e : expr) result_ty name args =
   let atomic spec address operands =
@@ -1158,8 +1169,9 @@ and lower_stmt st (s : stmt) =
              leave s.loc))
   | UnsafeBlock body ->
       in_unsafe st s.loc (fun () -> scoped st s.loc (fun () -> stmts st body))
-  | Let (_, name, _, init, align) ->
+  | Let (_, name, written, init, align) ->
       let id = List.hd (ids ()) in
+      Option.iter (Hashtbl.replace st.written id) written;
       let ty = binding_type st id s.loc name in
       let v = Option.map (fun (e : expr) -> match e.desc with
         | StructLit _ -> struct_value st e ty
@@ -1428,16 +1440,17 @@ let lower_func ctx (f : func) : (Ir.func, unsupported list) result =
         !top + 1 in
       let st = { ctx; key; file = source_file_of_loc f.def_loc; info; statics = Hashtbl.create 8;
                  locals = Hashtbl.create 16;
-                 value_types = Hashtbl.create 64; next_local = first_free;
+                 value_types = Hashtbl.create 64; written = Hashtbl.create 8; next_local = first_free;
                  next_id = 0; next_block = 1; label = 0; instrs = []; blocks = [];
                  scopes = []; scope = None; frames = [no_frame]; loops = [];
                  stopped = None; checked = false; yield_to = None; unsupported = [] } in
-      List.iter2 (fun id ((name, mode), (_, ty)) ->
-        let mode = match mode with
+      List.iter2 (fun id ((name, written), (_, ty)) ->
+        let mode = match written with
           | Some (TypeBorrow _) -> Ir.Borrowed
           | Some (TypeBorrowMut _) -> Ir.Borrowed_mut
           | Some (TypeSink _) -> Ir.Sunk
           | _ -> Ir.Owned in
+        Option.iter (Hashtbl.replace st.written id) written;
         declare st id name (Ir.Param mode) (clean st ty) f.def_loc)
         info.bindings.param_ids (List.combine f.params info.param_types);
       stmts st f.body;

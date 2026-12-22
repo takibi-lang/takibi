@@ -80,7 +80,9 @@ and projection =
   | Field of { owner : string; field : string }
   | Index of { index : operand; bounds : evidence }
   | Case of { variant : string; case : string }
-  | View_as of Ast.type_expr  (* the same bytes read as another type *)
+  | View_as of Ast.type_expr
+      (* The same bytes read as another type. As a slice of u8: all bytes of
+         the place, whose number only the target knows. *)
 
   | Under of authority
       (* No step: what came before is reached with this authority, and so is
