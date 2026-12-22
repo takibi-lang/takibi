@@ -430,6 +430,12 @@ and "goal" is the rule.
 | `region_unpin`, `region_retire`, `region_free` | the authority it consumes; no live borrow | facts and borrows from it; the place ends | no |
 | `region_slot_record` | the slot; exclusive | F1 | no |
 | `region_pin_record`, `region_held_record`, `region_inspection_record` | a pin, a held view, an inspection; shared (S2) | nothing | no |
+| `region_slot_at`, `region_pin_at`, `region_inspection_at` | as the record functions of the same authority; they give a raw pointer to an element that is not a struct | nothing | no |
+| `region_slot_adopt` | consumes a slot; that it belongs to this pool is checked at run time | borrows from the slot | no |
+| `region_slot_abandon`, `region_table_keep`, `places_keep` | the authority; no live borrow. The memory is never used again | facts and borrows from it | no |
+| `region_held_view_drop`, `region_inspection_drop` | the authority; no live borrow | borrows from it; the element stays | no |
+| `region_pool_next`, `region_pool_holds`, `region_pool_holds_slot`, `region_pool_empty_chunks` | the pool guard; they give numbers and names, not access | nothing | no |
+| `region_pool_lock_is_held`, `region_pool_lock_contended_hint` | none; the answer may be old at once | nothing | no |
 | `region_slot_zero` | the slot; exclusive | facts about it; all bytes become initialized | no |
 | **Memory helpers** | | | |
 | `slice_copy(d, s)` | exclusive on `d`, shared on `s`; no overlap | facts about `d` | no |
@@ -545,6 +551,7 @@ still let some programs through; they are in the issue tracker, not here.
 | S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
 | S3 reused slots | not enforced: reading a fresh slot compiles | #2139 |
 | S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
+| no data race, in the region library itself | `region_alloc`, `region_pool_shrink` and the pool's counts read every slot word with a plain load under the pool lock. `region_unpin` and `region_retire` change those words with a compare-exchange and do not take the lock. The words are aligned, so a load gives an old or a new value on today's targets, but the two are a data race by section 2 | no issue yet |
 | P1 per-CPU by value | partly: a whole element cannot be passed to a function. A borrow of a field compiles, and can outlive the block | no issue yet |
 | P4 fields shared with a handler | not enforced: compiles without masking | no issue yet; #2138 covers plain globals |
 | D1 `io` only for registers | not enforced: an `io` global compiles | #2138 |
