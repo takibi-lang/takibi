@@ -162,14 +162,15 @@ before it already ends what depends on the authority.
 ## Comparison with the compiled programs
 
 `make ir-interp-check` runs every `linux_user` program both ways and compares
-output and exit status. 102 of 122 end the same way, and `fdt` does too with
-`--long` (2 minutes). Eight break a borrow rule, which nothing enforces until
+output and exit status. 102 of 123 end the same way, and `fdt` does too with
+`--long` (2 minutes). Nine break a borrow rule, which nothing enforces until
 #2135. The others are refused. `scripts/ir_interp_check.py` lists each with
 its reason and also checks that what they printed before that
 is right; `byte_slice` runs a loop too long for an
 interpreter, and `ext2_host` is not tried because it needs system calls.
 
-It costs about 90 seconds of CPU time, most of it for compiling, so no land
+It costs about 100 seconds of CPU time, two thirds of it in four long programs
+(`uart_rx_ring`, `pool_container`, `lz4`, `tcp_pool_shape`), so no land
 runs it. Run it after a change to the lowering or the interpreter.
 
 A difference is a defect of one side. Known differences:
@@ -178,10 +179,13 @@ A difference is a defect of one side. Known differences:
 | --- | --- | --- | --- |
 | `(a + b) as u32` with `u8` operands 200 and 100 | 300 | 44 | code generation: #1752 |
 
-The eight programs break the rules in three ways:
+The comparison of the nine ends where the report is. When slice 2 was added,
+an interpreter without borrow checks ran all of them to the end with the output
+of the compiled program. They break the rules in three ways:
 
 - an array is written or lent again by its name while a writable slice of it is
-  still used (`user_abi`, `elf64_validate`, `foreach`, `record_loans`), or is
+  still used (`user_abi`, `elf64_validate`, `foreach`, `record_loans`,
+  `index_base_order`), or is
   given twice to one call (`runtime_bounds`)
 - `pool_remove(&pool, guard, owner_new(&pool, ...))`, which E4 rejects
   (`intrusive_pool`, `pool_space_replay`)
