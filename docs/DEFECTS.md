@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2398 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2402 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 278 |
+| class `worker-slip` (a slip in a worker's own procedure) | 280 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 339 |
-| kernel | 676 |
+| kernel | 677 |
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 587 |
+| tooling | 588 |
 | docs | 101 |
 | hardware | 12 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 760 |
+| test | 762 |
 | qemu | 51 |
 | hardware | 51 |
 | review | 1372 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 789 |
-| test | 523 |
+| test | 525 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 86 | 127 | 6 | 10 | 120 | 213 | 25 | 4 | 9 | 0 | 0 | 600 |
+| 2026-12 | 86 | 128 | 6 | 10 | 120 | 214 | 25 | 4 | 9 | 0 | 0 | 602 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 147 | 6 | 15 | 417 | 1 | 600 |
+| 2026-12 | 8 | 4 | 2 | 149 | 6 | 15 | 417 | 1 | 602 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 12 | 239 | 144 | 145 | 600 |
+| 2026-12 | 51 | 9 | 12 | 239 | 146 | 145 | 602 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -446,3 +446,7 @@ every total and trend below leaves them out.
 | D2990 | 2026-12-22 | compiler | the region library reads pool slot words with plain loads under the pool lock (region_alloc, region_pool_shrink and the pool's counts) while region_unpin and region_retire change the same words by compare-exchange without the lock, which docs/MEMORY_MODEL.md calls a data race | none | #2133 |
 | D3000 | 2026-12-22 | compiler | code generation loaded the slice or pointer base of an indexed place after its index and, for a store, after the assigned value, so an index or value that replaced its own base moved the access to the new storage; where the slice's minimum length had been proved and its address taken before the condition, the accepted access was out of bounds | test | #2208,#2134 |
 | D3001 | 2026-12-22 | docs | a new linux_user test failed the use-closure check at the end of make linuxbuild, because the skill that lists the edits a new test needs did not name its use lines and its app_main inventory row | build check | #2208,#1860 |
+| D3002 | 2026-12-22 | kernel | core 0's three one-second waits for a secondary (started, first tick, tick while core 0 is masked) read the awaited word, then the clock, and reported failure on the clock alone, so a core 0 that itself lost a second between the two reads reported a core that had started and ticked as failed or as idle but no ticks | test | #1946,#851 |
+| D3003 | 2026-12-22 | tooling | QEMU asks for transparent huge pages for guest RAM and its translation buffer, so a vCPU's first touch could compact host memory inside one page fault while the guest's clock ran on; vCPUs were measured in the host kernel for up to 1.3 s on end, past the one-second bring-up deadline | test | #1946 |
+| D3004 | 2026-12-22 | worker-slip | two load runs put more busy loops on the shared host than their vCPU lease counted: up to 12 under a lease of 4, and 24 beside three guests under a lease of 12, which took the load average to 70 | none | #1946 |
+| D3005 | 2026-12-22 | worker-slip | the new bring-up holds in the affinity-gdb rollover driver were committed without their stage-span and scheduler-locking declarations, and the driver's control did not know the new stage | build check | #1946 |
