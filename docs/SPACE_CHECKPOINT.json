@@ -1,12 +1,12 @@
 {
   "date": "2026-12-22",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "4cb18f841cf1ae50a3d2ecf95fab9c9ca13e244e63ce7d2ef4056f161c7e4c36",
-  "workload": "Issue #2133 slice 1: the analysis-only common IR in the compiler (lib/ir.ml, lib/ir_lower.ml, lib/expr_types.ml, checker recording, --internal-ir). No .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user have the SHA-256 they had with the compiler of 5d73b6a42, for the QEMU and RPi5 kernels included. Accounting boundary: both linked arm64 kernels and production images. Previous review: 27230cc5f, issue #1841 slice 15.",
+  "decision": "measured",
+  "source_sha256": "029b6e523340dd70c0b35e0717c1dd33d8237fb7a791262eed9c6d821e05561a",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto bad7a7fc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/reuse). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 27230cc5: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #1957 slice 2b: ppoll with descriptors sleeps in place on its pipes' wait queues (ProcessWaitReason::PollTable, a linear PollTable of at most 8 entries on the poller's stack), every pipe embeds a WaitQueueHead, the ppoll sigmask is applied for the call and its sigsetsize checked. Maintained QEMU boot and ash lane (/bin/pipe-probe, /bin/signal-boundary) exercise it.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No kernel space change: the images are byte-identical, so the previous evidence is reused. Compiler cost on the QEMU kernel: no measurable change without the flag (5 runs each, about 14.7 s user and 613 MB either way); with --internal-ir about 0.7 s user and 55 MB more.",
-  "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
+  "assessment": "Measured with scripts/space_delta.py against origin/main 9f40d06b4: data and usable_ram_start unchanged on qemu and rpi5; text +5880 bytes on qemu (production +5880) and +6200 on rpi5 (production +6200); BSS unchanged on qemu, -8192 on rpi5 (alignment); syscall_test_evidence 112 -> 120. Each pipe grows by a 64-byte wait-queue head (two still fit a three-page chunk) and each process record by two flags; a sleeping ppoll keeps 48 words on its kernel stack. The EL0 ext2 test image stays at 128 free blocks. Adopted; no allocator or reservation change. A follow-up shares three array addresses in the EL0 probe /bin/signal-boundary (24 bytes smaller, no kernel text); the measurement is reused for it. A header comment in wait_queue.tkb was corrected after it (no code).",
+  "next_trigger": "The next wake source that embeds a WaitQueueHead (terminals, sockets: #1957 later slices), or the next change to kernel sources, layout, allocators or compiler code generation."
 }
