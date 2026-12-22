@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2409 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2416 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 281 |
+| class `worker-slip` (a slip in a worker's own procedure) | 282 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 339 |
+| compiler | 345 |
 | kernel | 678 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 766 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1374 |
+| review | 1380 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 317 |
+| type system | 323 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 789 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 86 | 129 | 6 | 10 | 120 | 219 | 25 | 4 | 9 | 0 | 0 | 608 |
+| 2026-12 | 92 | 129 | 6 | 10 | 120 | 219 | 25 | 4 | 9 | 0 | 0 | 614 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 153 | 6 | 15 | 419 | 1 | 608 |
+| 2026-12 | 8 | 4 | 2 | 153 | 6 | 15 | 425 | 1 | 614 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 12 | 239 | 152 | 145 | 608 |
+| 2026-12 | 57 | 9 | 12 | 239 | 152 | 145 | 614 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -457,3 +457,10 @@ every total and trend below leaves them out.
 | D3032 | 2026-12-22 | worker-slip | the #1946 work stated that a recurrence of #2004 would archive each vCPU's host-side record, but only run_kernel_qemutest.sh started the sampler, not the interactive runner the failing step uses | test | #2004,#1946 |
 | D3080 | 2026-12-22 | tooling | the CI time budget judged the whole job, so 20 to 60 minutes of toolchain setup on a slow package mirror read as growth of the checks | test | #2233 |
 | D3081 | 2026-12-22 | tooling | each CI part fetched 333 MB of packages afresh, 181 MB of them inside setup-ocaml, with no cache; the opam cache was taken to cover setup | test | #2233 |
+| D3082 | 2026-12-22 | compiler | a condition on a local gave a lasting fact (range, nonzero divisor, slice minimum length) although the function had made a pointer to that local, so a store through the pointer, a callee or a call inside the condition changed the value after the check and the access was out of bounds with no trap | type system | #1714,#2015 |
+| D3083 | 2026-12-22 | compiler | a condition on a reassigned parameter proved a divisor that had been copied from the parameter's earlier value, so the division by zero check was dropped | type system | #1714 |
+| D3084 | 2026-12-22 | compiler | a condition on a mutable global gave a range or a slice minimum length that survived a call or a store through a pointer that changed the global | type system | #1714,#1715 |
+| D3085 | 2026-12-22 | compiler | the compile-time identity of a lock reached through an index survived a write to that index through a pointer, a callee, a field store or a global, so a guard of one element released another element's lock | type system | #1714,#2087 |
+| D3086 | 2026-12-22 | compiler | a place taken empty through an accessor call was still known empty after the accessor's index argument was assigned, so the put wrote over another record's live value and lost it | type system | #1714,#2097 |
+| D3087 | 2026-12-22 | compiler | two facts keyed by a local survived a store through an earlier pointer to it: the initialized state of a scratch element selected by it, and the witness that keeps a handle alive | type system | #1714 |
+| D3088 | 2026-12-22 | worker-slip | the first version of the #1714 fix asked whether a global name was ever bound locally, which an earlier inner shadow defeated, and its lock identity rule covered a bare index only and missed a field index | test | #1714 |
