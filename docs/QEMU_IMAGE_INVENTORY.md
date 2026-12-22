@@ -47,6 +47,7 @@ edits the reverted kernel makes.
 | 1481-selected-refused | armed+reverted | - | 5 | 1 | contention_probes, syscall, tcp |
 | 1481-landed-refused | armed+reverted | - | 7 | 1 | contention_probes, process, syscall, tcp |
 | 1517-admitted-drain | armed only | - | 4 | 0 | signal_contention_evidence |
+| 2181 | armed only; its revert, 2181-unlocked, is a word of the same image | - | 3 | 0 | process, syscall |
 | 635 | reverted | - | 0 | 1 | syscall |
 | 705 | reverted | - | 0 | 1 | process |
 | 705-missed-arrival | reverted | - | 0 | 1 | process |
@@ -80,7 +81,7 @@ edits the reverted kernel makes.
 | kernelcheck-debug-return-abi-qemu | 8 | 5 small fixture ELFs (not kernels) | debug sidecar return ABI |
 | kernelcheck-profile-qemu | 1166 | kernel.elf, race-1339, race-1194 x2, race-638-no-consult | PMU sessions; reverted controls |
 | kernelcheck-race-window-603-qemu | 227 | race-603 armed+reverted | #603 |
-| kernelcheck-race-window-609-qemu | 575 | race-609 armed+reverted | #609 |
+| kernelcheck-race-window-609-qemu | 575 | race-609 reverted, race-shared-armed with 2181-unlocked | #609, #2181 |
 | kernelcheck-race-window-633-qemu | 171 | race-633 armed+reverted | #633 |
 | kernelcheck-race-window-635-qemu | 668 | race-635, race-1626, race-1211 armed+reverted | reverted controls, #1211 |
 | kernelcheck-race-window-678-qemu | 302 | race-678 armed+reverted | #678 |

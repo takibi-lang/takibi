@@ -187,11 +187,13 @@ report ext2-truncate-repeat $?
 # program sees, from /lib/syscall-fixture (kernel/arch/arm64/kernel/
 # syscall_fixture.tkb). It exits with one bit per failed check: 1 descriptors
 # grow to RLIMIT_NOFILE then EMFILE, 2 EFAULT, 4 EINVAL, 8 ENOMEM, 16 fan-out
-# and wait4 by pid. Any other status (it did not run, or died) fails all five.
+# and wait4 by pid, 32 a parent reaped while its child exits (#2181). Any other
+# status (it did not run, or died) fails all six.
 /lib/syscall-fixture
 syscall_status=$?
-[ "$syscall_status" -lt 32 ] || syscall_status=31
+[ "$syscall_status" -lt 64 ] || syscall_status=63
 report process-fanout $(((syscall_status >> 4) & 1))
+report process-orphan $(((syscall_status >> 5) & 1))
 report fd-emfile $((syscall_status & 1))
 report syscall-efault $(((syscall_status >> 1) & 1))
 report syscall-einval $(((syscall_status >> 2) & 1))

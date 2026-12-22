@@ -166,6 +166,13 @@ the change is reported as never woken.
   puts that write back and returns the pid read afterwards, and the churn
   shell is left waiting on a signal with no children, which DDB reports as a
   pid of 3 or more blocked on `event=signal`.
+- Window 2181 opens in `kernel_process_orphan_children`, between clearing an
+  orphan's `has_parent` and setting its `orphaned`. The orphan check of
+  `/lib/syscall-fixture` forks a parent whose child exits with status 118, and
+  the overlay holds that exit until the reap has done the first store. The
+  child must wait for the run lock and exit as an orphan. The reverted control,
+  `2181-unlocked`, selects the read without the lock in the same armed kernel:
+  the child takes PID 1's exit, `init: PID 1 exited unexpectedly status=118`.
 
 ## Syscall evidence counters
 

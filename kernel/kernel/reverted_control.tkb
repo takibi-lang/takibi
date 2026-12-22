@@ -5,11 +5,14 @@
 //
 // The word is REVERTED_CONTROL_NONE in every built image: not 0, so it is
 // file-backed (.data, not .bss) and a host patch can reach it. scripts/patch_reverted_control.py
-// writes 1 or 2 into a copy of kernel.elf before a lane boots it:
+// writes 1 or 2 into a copy of kernel.elf before a lane boots it, or 3 into
+// a copy of the shared armed race kernel, whose overlay alone reads that:
 //   1  830-core0: the NIC boot fixture pins its SPI to core 0, and the
 //      pinned-phase check must refuse it.
 //   2  1194-no-pan: the scheduler probe's hand-made EL1 frames leave PAN
 //      clear, and the probe must refuse the boot.
+//   3  2181-unlocked: an exiting process reads its parent link without the
+//      run lock, and must be seen taking PID 1's exit.
 //
 // Current limitations:
 // - The word is read with a plain load at boot, before any peer starts; a

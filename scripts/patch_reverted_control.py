@@ -3,7 +3,7 @@
 
 usage: patch_reverted_control.py SOURCE_ELF OUTPUT_ELF CONTROL
 
-CONTROL is 830-core0 or 1194-no-pan, or race:WINDOW[,WINDOW...] for windows
+CONTROL is 830-core0, 1194-no-pan or 2181-unlocked, or race:WINDOW[,WINDOW...] for windows
 of the shared armed race kernel (kernel-race-shared-armed.elf, #1802 slices
 4 and 5), whose word test_race_window is a bitmask of the windows armed. The test root's data word
 test_reverted_control (kernel/kernel/reverted_control.tkb) is found through
@@ -19,7 +19,8 @@ import sys
 
 SYMBOL = b"test_reverted_control"
 NONE = 0x18020000
-CONTROLS = {"830-core0": 1, "1194-no-pan": 2}
+# 2181-unlocked is read only by the shared armed race kernel, in window 2181.
+CONTROLS = {"830-core0": 1, "1194-no-pan": 2, "2181-unlocked": 3}
 
 
 def word_offset(data: bytes, symbol: bytes = SYMBOL) -> int:

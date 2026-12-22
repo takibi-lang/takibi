@@ -2346,13 +2346,13 @@ KERNEL_QEMU_RACE_WINDOWS := 1481-selected-busy 1481-selected-refused 1481-landed
 KERNEL_QEMU_RACE_CONTROLS := 609 603 633 678 651 1211 635 705 705-missed-arrival 651-no-peer 651-resume-old 761-unbounded 905-late-wake 1339-load-store 1194-el0-spsr 638-no-consult 1626-no-idle-reclaim
 KERNEL_QEMU_RACE_ARMED_ONLY :=
 # GitHub issue #1802 (slice 4): armed in one shared kernel, not one each.
-KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain
+KERNEL_QEMU_RACE_SHARED_ARMED := 603 609 633 678 651 1211 1517-admitted-drain 2181
 # GitHub issue #1802 (slice 5): these shared windows are armed together in
 # one boot, kernelcheck-race-window-603-qemu's armed run, which must report
 # every one's hold ran; their own lanes run only their reverted controls.
 # 633's armed run is the churn and 1517's the probe-refusals runner, so
 # they stay separate.
-KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211
+KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211,2181
 # GitHub issue #1685: windows no lane boots, compiled only. With the three
 # lists above this names every window scripts/build_qemu_race_window.py
 # defines (scripts/check_race_window_builds.py), and race-window-objects
@@ -2361,7 +2361,7 @@ KERNEL_QEMU_RACE_COMBINED := 603,609,678,651,1211
 # link and no QEMU.
 KERNEL_QEMU_RACE_COMPILE_ONLY := 638-zero-pid
 KERNEL_QEMU_RACE_ALL := $(sort $(KERNEL_QEMU_RACE_WINDOWS) $(KERNEL_QEMU_RACE_CONTROLS) $(KERNEL_QEMU_RACE_ARMED_ONLY) $(KERNEL_QEMU_RACE_COMPILE_ONLY) $(KERNEL_QEMU_RACE_SHARED_ARMED))
-KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_SHARED_ARMED),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o) $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_ARMED_ONLY) 1517-admitted-drain,$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o) $(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o
+KERNEL_QEMU_RACE_OBJECTS := $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_SHARED_ARMED),$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-armed-main.o) $(foreach w,$(filter-out $(KERNEL_QEMU_RACE_ARMED_ONLY) 1517-admitted-drain 2181,$(KERNEL_QEMU_RACE_ALL)),$(KERNEL_QEMU_BUILD_DIR)/race-$(w)-reverted-main.o) $(KERNEL_QEMU_BUILD_DIR)/race-shared-armed-main.o
 KERNEL_QEMU_RACE_WINDOW_ELFS := $(foreach w,$(KERNEL_QEMU_RACE_WINDOWS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf $(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_CONTROLS),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-reverted.elf) $(foreach w,$(KERNEL_QEMU_RACE_ARMED_ONLY),$(KERNEL_QEMU_BUILD_DIR)/kernel-race-$(w)-armed.elf) $(KERNEL_QEMU_BUILD_DIR)/kernel-race-shared-armed.elf
 KERNEL_QEMU_LINK_LD      := $(KERNEL_DIR)/arch/arm64/boot/link_qemu.ld
 KERNEL_QEMU_ELF          := $(KERNEL_QEMU_BUILD_DIR)/kernel.elf
@@ -3134,6 +3134,10 @@ kernelcheck-race-window-609-qemu: kernelbuild-check
 
 _kernelcheck-race-window-609-qemu:
 	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=609 KERNEL_QEMU_RACE_WINDOW_ARMED=combined KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^oops: activity=start-on-owned-stack$$' KERNEL_QEMU_SERIAL_PORT=18668 KERNEL_QEMU_QMP_PORT=18669 KERNEL_QEMU_NETDEV_LOCAL_PORT=18670 KERNEL_QEMU_NETDEV_REMOTE_PORT=18675 bash scripts/run_kernel_race_window_qemutest.sh
+	@# GitHub issue #2181: a child that reads its parent link without the run
+	@# lock while its parent is reaped takes PID 1's exit; in this lane rather
+	@# than one of its own.
+	@bash scripts/run_line_locked.sh "$(KERNEL_CHECK_OUTPUT_LOCK)" env KERNEL_QEMU_RACE_WINDOW=2181-unlocked KERNEL_QEMU_RACE_WINDOW_ARMED=skip KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE=1 KERNEL_QEMU_RACE_WINDOW_SIGNATURE='^init: PID 1 exited unexpectedly status=118' KERNEL_QEMU_SERIAL_PORT=18557 KERNEL_QEMU_QMP_PORT=18558 KERNEL_QEMU_NETDEV_LOCAL_PORT=18559 KERNEL_QEMU_NETDEV_REMOTE_PORT=18560 bash scripts/run_kernel_race_window_qemutest.sh
 
 kernelcheck-race-window-603-qemu: kernelbuild-check
 	@bash scripts/run_lane.sh $@ $(MAKE) _kernelcheck-race-window-603-qemu

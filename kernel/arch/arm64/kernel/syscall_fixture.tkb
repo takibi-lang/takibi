@@ -4,7 +4,7 @@
  * (no ash listing shows /lib), so both kernels' fixture runners
  * (kernel/tests/ext2/fixtures.sh) start it through the ordinary syscall path.
  *
- * It runs four checks and exits with a bit set for each one that failed,
+ * It runs six checks and exits with a bit set for each one that failed,
  * which fixtures.sh turns into one fixture line apiece:
  *   1 fd-emfile: with RLIMIT_NOFILE lowered to 48, fcntl(0, F_DUPFD) hands out every
  *     descriptor up to 47 (at least 40 of them new), the next is EMFILE,
@@ -19,6 +19,9 @@
  *     with its own status word, once with all three already zombies and
  *     once while they may still run. (A shell's `wait "$pid"` cannot check this:
  *     BusyBox ash reaps with wait4(-1) and maps statuses itself.)
+ *   32 orphan: a child forks one that exits 118 and exits 21 itself; its own
+ *     parent collects it by pid 200 ms later (GitHub issue #2181). On the
+ *     shared race kernel window 2181 holds the 118 exit until that reap.
  * The kernel keeps its own probes for the halves EL0 cannot see (storage
  * identity, rollback, the argv page refusal, the cow page), class (b).
  * A failed check prints a line naming it.
@@ -220,6 +223,13 @@ private fn syscall_fixture_reap(pid: usize, code: usize) -> bool !{unsafe} {
     return true;
 }
 
+// 200 ms, for forked children to exit.
+private fn syscall_fixture_settle() !{unsafe} {
+    let mut delay: [u8; 24];
+    syscall_fixture_words(delay as []u8, 0, 200000000, 0);
+    svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0);
+}
+
 // One round of fan-out and wait4 by pid, the middle child first. With
 // `settle`, the parent sleeps 200 ms first so all three are zombies and
 // wait4 picks among them; without, it usually blocks and is woken.
@@ -232,11 +242,7 @@ private fn syscall_fixture_fanout_round(settle: bool) -> bool !{unsafe} {
         syscall_fixture_say(bs"syscall-fixture: fork failed\n");
         return false;
     }
-    if (settle) {
-        let mut delay: [u8; 24];
-        syscall_fixture_words(delay as []u8, 0, 200000000, 0);
-        svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0);
-    }
+    if (settle) { syscall_fixture_settle(); }
     let mut ok: bool = syscall_fixture_reap(middle, 12);
     if (syscall_fixture_reap(first, 11) == false) { ok = false; }
     if (syscall_fixture_reap(last, 13) == false) { ok = false; }
@@ -250,6 +256,21 @@ private fn syscall_fixture_fanout() -> bool !{unsafe} {
     return settled && woken;
 }
 
+// 32: a process whose parent is reaped while it exits is still a child.
+private fn syscall_fixture_orphan() -> bool !{unsafe} {
+    let parent: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (parent == 0) {
+        let forked: usize = syscall_fixture_child(118);
+        svc5(EXIT_SYSCALL, 21, 0, 0, 0, 0);
+    }
+    if (parent >= LINUX_ERRNO_FLOOR) {
+        syscall_fixture_say(bs"syscall-fixture: fork failed\n");
+        return false;
+    }
+    syscall_fixture_settle();
+    return syscall_fixture_reap(parent, 21);
+}
+
 fn syscall_fixture() !{unsafe} {
     let mut failed: usize = 0;
     if (syscall_fixture_fd_emfile() == false) { failed = failed | 1; }
@@ -257,5 +278,6 @@ fn syscall_fixture() !{unsafe} {
     if (syscall_fixture_einval() == false) { failed = failed | 4; }
     if (syscall_fixture_enomem() == false) { failed = failed | 8; }
     if (syscall_fixture_fanout() == false) { failed = failed | 16; }
+    if (syscall_fixture_orphan() == false) { failed = failed | 32; }
     svc5(EXIT_SYSCALL, failed, 0, 0, 0, 0);
 }

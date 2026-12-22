@@ -74,7 +74,19 @@ run_variant() {
             python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
                 "$base" "$elf" "$WINDOW" || return 1
             ;;
-        603-armed|609-armed|633-armed|678-armed|651-armed|1211-armed|1517-admitted-drain-armed)
+        2181-unlocked-reverted)
+            # GitHub issue #2181: the shared armed kernel with window 2181
+            # selected and the read without the lock put back, two words.
+            local shared="$REPO_ROOT/kernel/build/qemu/kernel-race-shared-armed.elf"
+            . "$REPO_ROOT/scripts/kernel_elf_freshness.sh"
+            kernel_elf_refuse_stale "$shared" || return 1
+            elf="$ROOT/kernel-$WINDOW-reverted.elf"
+            python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
+                "$shared" "$ROOT/kernel-2181-armed.elf" race:2181 || return 1
+            python3 "$REPO_ROOT/scripts/patch_reverted_control.py" \
+                "$ROOT/kernel-2181-armed.elf" "$elf" "$WINDOW" || return 1
+            ;;
+        603-armed|609-armed|633-armed|678-armed|651-armed|1211-armed|1517-admitted-drain-armed|2181-armed)
             # GitHub issue #1802 (slice 4): one armed kernel for these
             # windows; this lane selects its own.
             local shared="$REPO_ROOT/kernel/build/qemu/kernel-race-shared-armed.elf"

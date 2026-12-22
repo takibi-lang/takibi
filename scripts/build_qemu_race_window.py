@@ -22,6 +22,7 @@ import shutil
 import sys
 
 from layout_text import AnchorCountError, layout_replace_once
+from patch_reverted_control import CONTROLS
 
 
 FIXED_REASON = "an injected race window runs on a named core"
@@ -897,6 +898,64 @@ WINDOWS["1481-landed-refused"] = {
 }
 
 
+# GitHub issue #2181: a parent's reap clears an orphan's has_parent and then
+# sets its orphaned. In /lib/syscall-fixture's orphan check a child that exits
+# with status 118 outlives its parent, which its own parent then reaps. The
+# child is held at the start of its exit until the reaper has done the first
+# store, and the reaper holds before the second, still under the run lock. A
+# child that reads the pair in one hold of that lock waits, and exits as an
+# orphan. The reverted control, 2181-unlocked, needs no image of its own:
+# scripts/patch_reverted_control.py selects the read without the lock in this
+# same armed kernel, and the child then takes PID 1's exit.
+RACE_2181_STATUS = 118
+REVERTED_2181_UNLOCKED = CONTROLS["2181-unlocked"]
+RACE_2181_IS_CHILD = (
+    "fn kernel_process_is_child(current_authority: "
+    "borrow ProcessCurrent[current_process, current_phase]) -> bool {\n")
+RACE_2181_EXIT = (
+    "private fn kernel_syscall_exit_current_process_frame(\n"
+    "        frame: borrow FrameRef[process, ExceptionLevel::El0],\n"
+    "        current: sink ProcessCurrent[current_process, ProcessState::Running],\n"
+    "        status: ProcessEnd) -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {\n")
+RACE_2181_MARK = "        orphan.orphaned = true;\n"
+WINDOWS["2181"] = {
+    "spin": None,
+    "check": [],
+    "prepare": [
+        ("kernel/process.tkb", RACE_2181_MARK,
+         "        // race window 2181 (scripts/build_qemu_race_window.py)\n"
+         "        if (process_state_kind(&orphan.state) == ProcessSlotState::Running &&\n"
+         f"            syscall_status_shell_code(orphan.exit_status) == {RACE_2181_STATUS}) {{\n"
+         "            let race_window_start: u64 = counter_read();\n"
+         "            #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
+         "            while (counter_read() - race_window_start <\n"
+         "                   (counter_frequency() >> 4)) {}\n"
+         "        }\n" + RACE_2181_MARK),
+        ("kernel/process.tkb", RACE_2181_IS_CHILD,
+         RACE_2181_IS_CHILD +
+         f"    if (test_reverted_control == {REVERTED_2181_UNLOCKED}) {{\n"
+         "        return scheduled_process_record_current(current_authority).has_parent ||\n"
+         "            scheduled_process_record_current(current_authority).orphaned;\n"
+         "    }\n"),
+        # The wait has a body, so mark_holds does not count it: only the
+        # reaper's hold above says the window opened. Each pass reads the
+        # record again, through its lookup.
+        ("kernel/syscall.tkb", RACE_2181_EXIT,
+         RACE_2181_EXIT +
+         f"    if (syscall_status_shell_code(status) == {RACE_2181_STATUS}) {{\n"
+         "        scheduled_process_record_current(current).exit_status = status;\n"
+         "        let race_window_start: u64 = counter_read();\n"
+         "        let mut race_2181_linked: bool = true;\n"
+         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
+         "        while (race_2181_linked &&\n"
+         "               counter_read() - race_window_start < (counter_frequency() << 2)) {\n"
+         "            race_2181_linked = scheduled_process_record_current(current).has_parent;\n"
+         "        }\n"
+         "    }\n"),
+    ],
+}
+
+
 # GitHub issue #1802 (slice 4): one armed overlay for these windows, each
 # hold gated by a test-root word the lane selects in a copy of the ELF
 # (scripts/patch_reverted_control.py). With no window selected no hold runs.
@@ -906,7 +965,7 @@ WINDOWS["1481-landed-refused"] = {
 # (KERNEL_QEMU_RACE_COMBINED in the Makefile). Every hold loop also records
 # that it ran, and the test root reports each selected window at the end of
 # the suite: "race-window NAME: armed hold ran" or "... never ran".
-SHARED_ARMED = ("603", "609", "633", "678", "651", "1211", "1517-admitted-drain")
+SHARED_ARMED = ("603", "609", "633", "678", "651", "1211", "1517-admitted-drain", "2181")
 SHARED_WORD_FILE = "kernel/reverted_control.tkb"
 SHARED_WORD_ANCHOR = "fn reverted_control_830_core0() -> bool {\n"
 SHARED_USE_ANCHOR = 'use "kernel/lib/execution_model.tkb";\n'
