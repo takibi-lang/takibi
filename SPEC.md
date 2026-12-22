@@ -757,6 +757,12 @@ The result is always a `bool`. `linux_user/logical_eval` counts calls in
 all four left-operand cases. Use separate statements when both operations
 must run regardless of the first result.
 
+**An indexed place evaluates its base first.** `base[i]` evaluates `base`,
+then `i`; `base[i] = e` evaluates `base`, `i`, then `e`, and then stores.
+When `i` or `e` replaces a slice or pointer `base`, the access still goes
+through the one `base` held at the start. `linux_user/index_base_order` runs
+each form; `docs/MEMORY_MODEL.md` rules E1 to E3 are normative.
+
 The refinement checker uses the left operand's established condition while
 checking a right operand that can run. For example, `i < 4 && arr[i] == 7`
 proves the index is in range on the right-hand path, as does

@@ -170,6 +170,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/growable_pool/growable_
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/guarded_ref/guarded_ref.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/header_overlay/header_overlay.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/hello/hello.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/index_base_order/index_base_order.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/indexed_view/indexed_view.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/inet_checksum/inet_checksum.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/int64/int64.tkb

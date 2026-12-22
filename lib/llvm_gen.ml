@@ -4565,6 +4565,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         (gen_field_access locals base_expr fname) fname
 
   | Index (base, idx) ->
+      (* GitHub issue #2208, rule E1 of docs/MEMORY_MODEL.md: the base is
+         evaluated (a slice or pointer base is loaded) before the index. *)
+      let storage = resolve_index_storage ~op:"Index" locals base in
       let (idx_ty_raw, idx_raw) = gen_expr locals idx in
       let idx_v = to_index_width ~is_signed:(not (is_unsigned idx_ty_raw)) idx_raw in
       (* idx_ty priority: Const_env constant name (e.g. tcp[TCP_FLAGS] --
@@ -4666,7 +4669,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         let v  = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
         (elem_ty, to_arith_width elem_ty v)
       in
-      (match resolve_index_storage ~op:"Index" locals base with
+      (match storage with
        | IdxArray (elem_ty, n, arr_place, is_volatile) ->
            load_from_array ~is_volatile elem_ty n (place_ptr arr_place)
        | IdxSlice (elem_ty, min_len, fat) ->
@@ -6229,6 +6232,11 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            if is_volatile then set_volatile true inst;
            (TypeVoid, const_null (i1_type context))
        | Index (base, idx) ->
+           (* GitHub issue #2208, rule E2 of docs/MEMORY_MODEL.md: the base,
+              then the index, then the value, then the store. The bounds
+              check and the store both use the base loaded here, so an index
+              or a value that replaces the base cannot separate them. *)
+           let storage = resolve_index_storage ~op:"AssignIndex" locals base in
            let (idx_ty_raw, idx_raw) = gen_expr locals idx in
            let idx_v = to_index_width ~is_signed:(not (is_unsigned idx_ty_raw)) idx_raw in
            (* GitHub issue #311: same priority as the read-Index case above
@@ -6244,14 +6252,6 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                                    | Some t -> t | None -> idx_ty_raw)
                        | _ -> idx_ty_raw))
            in
-           (* GitHub issue #217: elem_ty_hint is a type-only PEEK (no
-              codegen), deliberately evaluated -- and rhs generated --
-              BEFORE the base's actual storage is resolved below, exactly
-              preserving the pre-#217 instruction order: a pointer-typed
-              base's value is loaded fresh AFTER rhs runs, not before, in
-              case rhs's own evaluation could observe/affect that
-              pointer's current storage. Only resolve_index_storage
-              (after rhs) actually issues the load/GEP instructions. *)
            let elem_ty_hint = peek_index_elem_ty locals base in
            let (_, rhs_v) = gen_expr ?expected_ty:elem_ty_hint locals rhs in
            let store_to_array ?(is_volatile = false) elem_ty n arr_ptr =
@@ -6287,7 +6287,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              let ep = build_gep (ltype_of_ast elem_ty) (slice_ptr fat) [|idx_v|] "idx_ptr" builder in
              ignore (build_store (coerce rhs_v elem_ty) ep builder)
            in
-           (match resolve_index_storage ~op:"AssignIndex" locals base with
+           (match storage with
             | IdxArray (elem_ty, n, arr_place, is_volatile) ->
                 store_to_array ~is_volatile elem_ty n (place_ptr arr_place)
             | IdxSlice (elem_ty, min_len, fat) ->
@@ -6486,6 +6486,8 @@ and field_access_value ~decay access name : Ast.type_expr * llvalue =
 
 and gen_index_place locals (base : Ast.expr) (idx : Ast.expr) loc
     : Ast.type_expr * llvm_place * bool =
+  (* The base before the index (#2208), as in gen_expr's Index case. *)
+  let storage = resolve_index_storage ~op:"Index" locals base in
   let (idx_ty_raw, idx_raw) = gen_expr locals idx in
   let idx_v = to_index_width ~is_signed:(not (is_unsigned idx_ty_raw)) idx_raw in
   let idx_ty = match Type_inf.fold_at_base Types.TUsize idx with
@@ -6499,7 +6501,7 @@ and gen_index_place locals (base : Ast.expr) (idx : Ast.expr) loc
                   (Hashtbl.find_opt narrowing_ctx n) ~default:idx_ty_raw
               | _ -> idx_ty_raw))
   in
-  match resolve_index_storage ~op:"Index" locals base with
+  match storage with
   | IdxArray (elem_ty, n, array_place, is_volatile) ->
       let checker_proven =
         Hashtbl.mem Type_inf.array_index_proven_in_bounds_at idx.loc
@@ -6620,15 +6622,11 @@ and resolve_index_storage ~op locals (base : Ast.expr) : index_storage =
       raise (Error (Printf.sprintf
         "BUG: %s base should have been rejected by type_inf.ml" op))
 
-(* GitHub issue #217: a type-only (no codegen) peek at an Index/SliceOf
-   base's element type, used ONLY to seed a store's RHS with an
-   expected_ty hint before evaluating it -- deliberately preserves the
-   pre-#217 behavior of checking `locals` alone (never `global_vars`, and
-   never a struct field's layout) so this refactor changes no existing
-   case's codegen order or output; see the Assign/Index case's own
-   comment for why the ORDER (peek before rhs, resolve storage after)
-   matters. Returning None for anything else just means the RHS infers
-   its own type instead of being hinted -- type_inf.ml's unify_at already
+(* GitHub issue #217: a type-only (no codegen) peek at an indexed store's
+   element type, used ONLY to seed the RHS with an expected_ty hint. It
+   checks `locals` alone (never `global_vars`, and never a struct field's
+   layout). Returning None for anything else just means the RHS infers its
+   own type instead of being hinted -- type_inf.ml's unify_at already
    proved they match, so this cannot silently accept a wrong RHS type. *)
 and peek_index_elem_ty locals (base : Ast.expr) : Ast.type_expr option =
   match base.desc with

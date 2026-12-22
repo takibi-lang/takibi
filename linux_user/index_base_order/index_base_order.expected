@@ -1,0 +1,26 @@
+slice field load 7
+slice field store, index 94
+slice field store, value 94
+slice field compound 94
+local slice load 7
+local slice store, index 94
+local slice store, value 94
+global slice load 7
+global slice store, value 94
+subslice 7
+global pointer load 7
+global pointer store 94
+element field load 7
+element field store 94
+element address 94
+min-length load 7
+min-length store 9
+min-length address 9
+guarded_ref load 7
+guarded_ref store 94
+per-CPU load 7
+per-CPU store 94
+nested store order BIV
+nested load order BI 9
+stopped_store order BIV
+stopped_read order BI 9

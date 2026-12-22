@@ -182,12 +182,10 @@ reborrow (`push(r, r.len)` with `r: &mut Vec`) and for a writable slice.
 Only the borrow that is the argument is reserved. A borrow made while the
 argument is computed, as in `f(a[g(&mut b)])`, belongs to the call of `g`.
 
-**A difference from the generated code.** For `base[i] = e` with a slice or
-pointer `base`, code generation loads `base` after `e`, and for a read
-`base[i]` it loads `base` after `i`. The IR follows E1 and E2. The difference
-shows only when `e` or `i` changes `base`. An analysis on the IR is valid for
-the generated code once code generation follows E2 (section 10 of the memory
-model).
+**The generated code has the same order.** Code generation loads a slice or
+pointer base before the index and the assigned value, as the IR does, so an
+index or a value that replaces its own base does not change which storage is
+accessed. `linux_user/index_base_order` runs each form.
 
 ## 4. Authorities
 

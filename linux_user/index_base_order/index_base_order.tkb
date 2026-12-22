@@ -1,0 +1,213 @@
+// GitHub issue #2208: an indexed place whose index or assigned value
+// replaces its own base. docs/MEMORY_MODEL.md rules E1 and E2: the base is
+// evaluated first, then the index, then the assigned value, then the access.
+//
+// Every step below starts with the base naming `first` (four sevens) and
+// moves it to `second` (four fours) while the place is being evaluated.
+//   - a read prints the byte it read: 7, the old base
+//   - a store of 9 prints first[1] then second[1]: 94, the old base was
+//     written; 79 would be a store through the new one
+//
+// The min-length lines are the memory-safety half: `s.len >= 8` is proved
+// for the slice `s` held at the condition, and the index expression replaces
+// it by a one-element slice. Only the old base makes the access in bounds.
+//
+// The order lines print one letter per call: B in the base, I in the index,
+// V in the value.
+
+use "linux_user/common_linux/uart.tkb";
+use "linux_user/common/print.tkb";
+
+let mut first: [u8; 4];
+let mut second: [u8; 4];
+
+struct Holder { s: [u8; 4..]; }
+let mut holder: Holder;
+let mut global_slice: [u8; 4..];
+let mut global_ptr: *u8;
+
+struct Row { n: u8; }
+let mut rows_long: [Row; 8];
+let mut rows_short: [Row; 1];
+struct Rows { r: [Row; 1..]; }
+let mut rows_a: [Row; 1];
+let mut rows_b: [Row; 1];
+
+struct Inner { bytes: [u8; 4]; }
+let mut nested: [Inner; 2];
+
+struct GuardLock { private word: usize; }
+let mut guard_lock: GuardLock;
+linear struct Guard[lock: addr] { private cpu: usize; }
+struct Guarded { private s: [u8; 4..] guarded_by(guard_lock); }
+private let mut guarded: Guarded;
+
+struct cpu_authority Cpu { private id: {0..<1 as usize}; }
+struct per_cpu PerCpu { s: [u8; 4..]; bytes: [u8; 4]; }
+private let mut slots: [PerCpu; 1];
+
+linear struct MachineStopped[stop: addr] { private mask: usize; }
+private let mut world_stop: usize;
+
+private fn preempt_off_enter() -> Cpu { let mut cpu: Cpu = { 0 }; return cpu; }
+private fn preempt_off_exit() {}
+
+fn reset() {
+    for i: usize in 0..<4 { first[i] = 7; second[i] = 4; }
+    holder.s = first as [u8; 4..];
+    global_slice = first as [u8; 4..];
+    global_ptr = first;
+}
+
+fn show_read(name: *u8, v: u8) { uart_puts(name); uart_puts(" "); uart_println(v); }
+fn show_store(name: *u8) {
+    uart_puts(name); uart_puts(" ");
+    uart_print(first[1]); uart_println(second[1]);
+}
+
+// -- What replaces the base: as the index (returns 1) or the value (9).
+fn field_index(h: &mut Holder) -> {0..<4 as usize} {
+    h.s = second as [u8; 4..]; return 1;
+}
+fn field_value(h: &mut Holder) -> u8 { field_index(h); return 9; }
+fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} { *s = second as [u8; 4..]; return 1; }
+fn local_value(s: *[u8; 4..]) -> u8 { local_index(s); return 9; }
+fn global_index() -> {0..<4 as usize} {
+    global_slice = second as [u8; 4..]; global_ptr = second; return 1;
+}
+fn global_value() -> u8 { global_index(); return 9; }
+
+fn slices() {
+    reset(); show_read("slice field load", holder.s[field_index(&holder)]);
+    reset(); holder.s[field_index(&holder)] = 9; show_store("slice field store, index");
+    reset(); holder.s[1] = field_value(&holder); show_store("slice field store, value");
+    // E3: `p += e` is `p = p + e`. The place on the left is evaluated first,
+    // so the sum of the new base's 4 and 5 lands in the old one.
+    reset(); holder.s[field_index(&holder)] += 5; show_store("slice field compound");
+
+    let mut s: [u8; 4..] = first as [u8; 4..];
+    reset(); show_read("local slice load", s[local_index(&s)]);
+    s = first as [u8; 4..];
+    reset(); s[local_index(&s)] = 9; show_store("local slice store, index");
+    s = first as [u8; 4..];
+    reset(); s[1] = local_value(&s); show_store("local slice store, value");
+
+    reset(); show_read("global slice load", global_slice[global_index()]);
+    reset(); global_slice[1] = global_value(); show_store("global slice store, value");
+
+    reset();
+    let part = holder.s[field_index(&holder)..<4];
+    show_read("subslice", part[0]);
+}
+
+// Only a global pointer can change here: a struct cannot hold a raw pointer,
+// and `**T`, the address of a local one, does not exist.
+fn pointers() {
+    reset(); show_read("global pointer load", global_ptr[global_index() as isize]);
+    reset(); global_ptr[1] = global_value(); show_store("global pointer store");
+}
+
+// -- An element used as a place: `s[i].f`, `s[i].f = e`, `&s[i]`.
+fn rows_reset(h: &mut Rows) {
+    rows_a[0].n = 7; rows_b[0].n = 4; h.r = rows_a as [Row; 1..];
+}
+fn rows_move(h: &mut Rows) -> {0..<1 as usize} { h.r = rows_b as [Row; 1..]; return 0; }
+fn row_set(r: &mut Row) { r.n = 9; }
+fn show_rows(name: *u8) {
+    uart_puts(name); uart_puts(" "); uart_print(rows_a[0].n); uart_println(rows_b[0].n);
+}
+fn elements() {
+    let mut h: Rows = { rows_a as [Row; 1..] };
+    rows_reset(&h); show_read("element field load", h.r[rows_move(&h)].n);
+    rows_reset(&h); h.r[rows_move(&h)].n = 9; show_rows("element field store");
+    rows_reset(&h); row_set(&h.r[rows_move(&h)]); show_rows("element address");
+}
+
+// -- The proof and the access use one slice. `q` is made before the test.
+fn shrink(s: *[]Row) -> {0..<8 as usize} { *s = rows_short as []Row; return 6; }
+fn min_length() {
+    for i: usize in 0..<8 { rows_long[i].n = 7; }
+    let mut s: []Row = rows_long as []Row;
+    let q: *[]Row = &s;
+    if (s.len >= 8) { show_read("min-length load", s[shrink(q)].n); }
+    s = rows_long as []Row;
+    if (s.len >= 8) { s[shrink(q)].n = 9; }
+    show_read("min-length store", rows_long[6].n);
+    s = rows_long as []Row;
+    rows_long[6].n = 7;
+    if (s.len >= 8) { row_set(&s[shrink(q)]); }
+    show_read("min-length address", rows_long[6].n);
+}
+
+// -- Storage behind an authority.
+fn guard_index() -> {0..<4 as usize} {
+    let inner: Guard[&guard_lock] = guard_take();
+    guarded_ref(inner, guarded.s) = second as [u8; 4..];
+    guard_give(inner);
+    return 1;
+}
+fn guard_take() -> Guard[&guard_lock] {
+    let mut g: Guard[&guard_lock] = { 0 };
+    return g;
+}
+fn guard_give(g: sink Guard[&guard_lock]) { let cpu: usize = g.cpu; }
+fn guard_value() -> u8 { guard_index(); return 9; }
+fn guarded_places() {
+    let g = guard_take();
+    reset(); guarded_ref(g, guarded.s) = first as [u8; 4..];
+    show_read("guarded_ref load", guarded_ref(g, guarded.s)[guard_index()]);
+    reset(); guarded_ref(g, guarded.s) = first as [u8; 4..];
+    guarded_ref(g, guarded.s)[1] = guard_value();
+    show_store("guarded_ref store");
+    guard_give(g);
+}
+
+fn cpu_index(cpu: Cpu) -> {0..<4 as usize} {
+    slots[cpu].s = second as [u8; 4..]; return 1;
+}
+fn cpu_value(cpu: Cpu) -> u8 { cpu_index(cpu); return 9; }
+fn per_cpu_places() {
+    preempt_off (cpu) {
+        reset(); slots[cpu].s = first as [u8; 4..];
+        show_read("per-CPU load", slots[cpu].s[cpu_index(cpu)]);
+        reset(); slots[cpu].s = first as [u8; 4..];
+        slots[cpu].s[1] = cpu_value(cpu);
+        show_store("per-CPU store");
+    }
+}
+
+// -- The order of the calls themselves, on arrays: no base is loaded here.
+fn at_base() -> {0..<2 as usize} { uart_puts("B"); return 1; }
+fn at_cpu() -> {0..<1 as usize} { uart_puts("B"); return 0; }
+fn at_index() -> {0..<4 as usize} { uart_puts("I"); return 2; }
+fn at_value() -> u8 { uart_puts("V"); return 9; }
+
+fn stopped_places(stopped: borrow MachineStopped[&world_stop]) {
+    uart_puts("stopped_store order ");
+    stopped_store(stopped, slots[at_cpu()].bytes[at_index()], at_value());
+    uart_puts("\r\nstopped_read order ");
+    let v: u8 = stopped_read(stopped, slots[at_cpu()].bytes[at_index()]);
+    uart_puts(" "); uart_println(v);
+}
+fn stop_end(stopped: sink MachineStopped[&world_stop]) { let mask: usize = stopped.mask; }
+
+fn order() {
+    uart_puts("nested store order ");
+    nested[at_base()].bytes[at_index()] = at_value();
+    uart_puts("\r\nnested load order ");
+    let v: u8 = nested[at_base()].bytes[at_index()];
+    uart_puts(" "); uart_println(v);
+    let mut stopped: MachineStopped[&world_stop] = { 0 };
+    stopped_places(stopped);
+    stop_end(stopped);
+}
+
+fn app_main() {
+    slices();
+    pointers();
+    elements();
+    min_length();
+    guarded_places();
+    per_cpu_places();
+    order();
+}
