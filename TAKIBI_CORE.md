@@ -630,6 +630,10 @@ surface AST
   -> existing LLVM lowering for Gamma values
 ```
 
+The first part of it exists: an analysis-only IR with explicit places, order
+and access kinds, built after type checking. `docs/COMMON_IR.md` is its
+design. Code generation does not read it.
+
 The Core IR needs, incrementally:
 
 - stable places, projections, and static identities;

@@ -11,6 +11,9 @@ after the issue or development session which produced it has ended.
 - `MEMORY_MODEL.md` defines what a correct memory access is: places,
   permissions, borrows, facts, data races and what `unsafe` must uphold. It is
   normative, and says which rules the compiler does not enforce yet.
+- `COMMON_IR.md` is the design of the analysis-only common IR: its types, how
+  each operation of the memory model becomes an instruction, and the slices
+  still to come.
 - `MEMORY_SAFETY_CONTRACT.md` is the matching inventory of evidence and
   premises at dated revisions. It defines nothing.
 - `BUILD_CHECKS.md` is the complete inventory of repository policy checks

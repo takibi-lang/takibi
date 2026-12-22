@@ -1,0 +1,267 @@
+# The common IR
+
+The common IR is one explicit form of a type-checked function. It writes down
+what the surface syntax leaves implicit: which place is accessed, in which
+order, with which kind of access, and what the checker proved there. The
+analyses of #2135 to #2140 and the reference interpreter (#2134) read it.
+
+It is for analysis only. Nothing is generated from it, and a normal compile
+does not build it. `docs/MEMORY_MODEL.md` defines the terms used here (place,
+access, borrow, E1 to E4); this document says how the IR expresses them.
+
+Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
+`lib/expr_types.ml` (what the checker records for it).
+
+## 1. Shape
+
+A program is a list of functions. A function has locals, unsafe scopes and
+basic blocks. A block is a list of instructions and one terminator.
+
+```ocaml
+type place = { root : root; path : projection list; place_ty : Ast.type_expr }
+and root =
+  | Local of int            (* a binding, a parameter or a compiler slot *)
+  | Global of string
+  | Pointee of operand      (* the target of a loaded pointer, reference or slice *)
+and projection =
+  | Field of { owner : string; field : string }
+  | Index of { index : operand; bounds : evidence }
+  | Case of { variant : string; case : string }   (* a variant's payload *)
+  | View_as of Ast.type_expr                      (* the same bytes, another type *)
+
+type instr = {
+  id : int;                 (* unique in the function; %id names the result *)
+  loc : Ast.loc;
+  scope : int option;       (* the innermost unsafe scope *)
+  ty : Ast.type_expr option;(* the result's type, when there is a result *)
+  op : op;
+}
+```
+
+**Two kinds of name.** A *local* is storage: it has an address, can be
+borrowed and can be written many times. A *value* `%n` is the result of
+instruction `n`. It is computed once, has no address and never changes. An
+operand is a value or a constant.
+
+**A place holds no hidden access.** Reading `h.p[i]`, where `p` is a slice
+field, is a load of `h.p` and then a load of `(*%1)[%2]`. A dereference always
+goes through a value that an earlier instruction loaded, so the order of every
+access is the order of the instructions.
+
+**Aliases.** Two places with the same root are compared by their paths, by B5.
+Places under different `Pointee` roots may overlap. The IR does not claim that
+they do not; the borrow analysis (#2135) decides from the `Borrow` instruction
+each pointer came from.
+
+**Branches and joins.** Terminators are `Goto`, `Branch`, `Switch`, `Return`
+and `Unreachable`. There are no phi nodes: a value that joins two paths, as in
+`&&`, goes through a compiler slot, which is a local like any other. So one
+state per local and per value is enough for every analysis.
+
+**Dead code.** Statements after a `return` are lowered into a block that has
+no predecessor. They are not skipped, because skipping would hide a construct
+that has no lowering.
+
+### Access, use and borrow
+
+- access: `Plain`, `Volatile` or `Atomic of ordering`
+- use of a loaded value: `Copy`, `Move` (a linear or affine type) or
+  `Reborrow` with a kind and a phase (a `&mut T` or a writable slice; B4)
+- borrow: `Shared`, `Exclusive` or `Raw`, with a phase
+- phase: `Active` or `Reserved` (section 3)
+
+**The destination decides the kind.** A writable slice or a `&mut T` given to
+a destination that takes `[]const T` or `&T` is lent as `Shared`, with the
+read-only type. The checker's expected type is the source of this.
+
+**A base pointer is copied.** A pointer, reference or slice loaded only to
+reach a place is a `Copy`. It lives for that access and is not a new borrow.
+
+### Facts
+
+A fact belongs to the instruction that has it:
+
+- The type of a result is the checker's type at that point, narrowed. In
+  `if (n < 4) { f(n); }` the load of `n` inside the branch has type
+  `{0..<4 as usize}`; the load in the condition has type `usize`. A fact is
+  never attached to a variable, so no rule is needed to end it early.
+- An operation that can fail carries evidence: `Proved` (the checker recorded
+  a proof), `Trusted` (no proof, inside `unsafe`), or `Checked` (neither, so
+  it traps when it fails). A compile that rejects traps still has `Checked`
+  operations: code generation proves a few ranges by itself, for example
+  `s[a..<s.len]` after `a <= s.len`, and records nothing. Such a check cannot
+  fail, and reading it as a check is always correct.
+
+## 2. Decisions
+
+**Types come from the checker, not from a second inference.** `type_inf.ml`
+computed a type for every expression and then dropped it. `Expr_types` keeps
+it: the actual type, the type the destination expected, the type of a place
+before array decay, the struct a field was found in, and the type a match arm
+binds. Recording is off unless the IR is wanted. The same holds for bounds
+proofs, divisor proofs, resolved calls, instance names and `sizeof` values:
+the lowering reads the checker's tables.
+
+Not reused: `Local_bindings.id` is reused for locals as it is, but the
+checker's flow states (`Takibi_core.Delta`, `Runtime_bounds`) are not copied
+into the IR. They are results of analyses that the IR exists to replace.
+
+**The AST after monomorphization is the input.** Generic code is lowered once
+for each instance, like every pass after type checking. Lowering runs after
+the unused-function check and before code generation.
+
+**Identifiers.** A function is named by `Call_graph.definition_key`, which is
+unique per instance. A local keeps its `Local_bindings` id; compiler slots
+continue after the last one. Instructions and blocks are numbered in lowering
+order, per function. So a change in one function does not renumber another,
+and equal input gives equal text. Erased static names that the checker made
+(`__static17`) come from a counter of the whole compilation, so the lowering
+renames them per function. An id is not stable when its own function is
+edited; the source position is what a person or a cache should use then.
+
+**Positions.** Every instruction and terminator has the position of the
+expression or statement it came from. A generic instance prints the source
+file, not the instance's internal file name.
+
+**No unknown instruction.** The IR has no constructor for "something else".
+A construct without a lowering makes the result of the whole function an
+error with its name and position:
+
+```ocaml
+val lower_func : context -> Ast.func -> (Ir.func, unsupported list) result
+```
+
+All unsupported constructs of a function are reported, at most one for each
+statement. There is no partial function to use by mistake.
+
+**Checked after lowering.** `Ir.problems` looks for an id used twice, a jump
+to a missing block, a local without a declaration, and a value that is used
+where some path has not computed it. A problem makes the function an error.
+
+**Running it.** `--internal-ir DIR` lowers every function and writes
+`DIR/ir.txt` (the functions that lower) and `DIR/ir-coverage.tsv` (one row for
+each function, and one for each unsupported construct). If a function does not
+lower, the compile reports each construct as an error and exits with status 1.
+Without the flag nothing is recorded, lowered or reported.
+
+**Kept apart from external tools.** The IR has no notion of LLVM, Rust MIR or
+an SMT encoding. An adapter for one of them reads this IR (#2141, #2182).
+
+## 3. Evaluation order
+
+**E1.** Operands are lowered left to right, and each result is a value or a
+load at that point. For `a[i]` with an array `a`, the place is `a` and only
+`i` is evaluated. With a slice or a pointer `s`, `s` is loaded first, then
+`i` is evaluated.
+
+**E2.** `p = e` lowers the parts of `p` (pointer loads and index values), then
+`e`, then one `Store`. The bounds of an index in `p` are part of the store.
+
+**E3.** The parser turns `p op= e` into `p = p op e`, so the parts of `p` are
+lowered twice, and a call inside `p` appears twice.
+
+**E4.** An exclusive borrow that is an argument is made with phase
+`Reserved`. After the last argument, one `Activate %n` for each reserved
+borrow comes directly before the `Call`:
+
+```text
+push(&v, v.len)
+
+  %3 = borrow exclusive reserved v#0 : &mut Vec
+  %4 = load copy plain v#0.len : usize
+  5: activate %3
+  6: call push(%3, %4)
+```
+
+Between the two, the borrow behaves as a shared one. The same holds for a
+reborrow (`push(r, r.len)` with `r: &mut Vec`) and for a writable slice.
+Only the borrow that is the argument is reserved. A borrow made while the
+argument is computed, as in `f(a[g(&mut b)])`, belongs to the call of `g`.
+
+**A difference from the generated code.** For `base[i] = e` with a slice or
+pointer `base`, code generation loads `base` after `e`, and for a read
+`base[i]` it loads `base` after `i`. The IR follows E1 and E2. The difference
+shows only when `e` or `i` changes `base`. An analysis on the IR is valid for
+the generated code once code generation follows E2 (section 10 of the memory
+model).
+
+## 4. Lowering of each operation
+
+"Slice" is the implementation slice of section 5 that adds the lowering.
+Until then the operation is reported as unsupported.
+
+| Operation of the memory model | Instruction | Slice |
+| --- | --- | --- |
+| **Values** | | |
+| integer, `bool` and enum literals, `const` names, `sizeof`, `alignof`, `offsetof`, `contains_stable_owner` | constant operand; a layout value that only the target knows keeps its question (`sizeof T`) | 1 |
+| `src_loc` | constant operand | 2 |
+| `static_assert` | none; it has no effect at run time | 1 |
+| string, `bs"..."` | constant operand of a read-only type | 1 |
+| `embed_file` | a global; it cannot appear in a function | - |
+| arithmetic, comparison, `~` | `Binary`, `Bitnot`; the operands' type gives the width; division carries evidence that the divisor is not zero | 1 |
+| integer and pointer casts | `Convert`; a cast to a range carries evidence | 1 |
+| `checked_*`, `min`, `max`, `wrapping_*`, `i32_min` | `Compute` of a closed set | 2 |
+| `&&`, `\|\|` | `Branch`; a slot when the result is a value | 1 |
+| `if`, `while`, `for`, `match` | `Branch`, `Switch`, `Goto` | 1 |
+| struct, array, tuple, variant, enum value | `Aggregate` | 1 |
+| `let (a, b) = t` | `Component` for each name | 1 |
+| a match arm's payload | `Load` of the `Case` projection | 1 |
+| a function named as a value | constant operand | 1 |
+| `s.len` | `Length` | 1 |
+| **Places** | | |
+| declare a local; end of its scope | `Storage_live`; `Storage_dead` | 1 |
+| read a variable, field or element | `Load` | 1 |
+| write a variable, field or element; `op=` | `Store` (section 3) | 1 |
+| copy a whole struct or array | `Load copy` and `Store` of the whole type | 1 |
+| move a linear value | `Load move` | 1 |
+| index or slice without a proof | evidence `Trusted` or `Checked` | 1 |
+| `&place`; an array as `[]T` | `Borrow` | 1 |
+| `a[i..<j]` | `Subslice` | 1 |
+| header overlay `bytes as &T`, byte view `r as []const u8` | `Borrow` of the pointee seen through `View_as` | 1 |
+| `for x in s` | the slice is evaluated once; `Length`; an indexed `Load` for each element | 1 |
+| **Raw pointers** | | |
+| `&x as *T`, array decay | `Borrow raw` | 1 |
+| a reference as `*T`; address to pointer | `Convert` | 1 |
+| `p + n`, `p == q` | `Binary` on a pointer type | 1 |
+| `*p`, `p.f`, `p[i]` | `Load` or `Store` under `Pointee`; `Volatile` for `io` | 1 |
+| `raw as &T` | `Borrow` of `Pointee`, with the type `&T` | 1 |
+| `p[a..<b]` | `Subslice` with evidence `Trusted` | 1 |
+| **Calls** | | |
+| direct call | `Call` of a definition key | 1 |
+| an argument for a `borrow` parameter of a linear or affine type | `Borrow` of the owner's place, then `Call` | 1 |
+| an argument for a `sink` or by-value parameter | `Load move` | 1 |
+| call through a function pointer | `Call` of a value | 1 |
+| `extern fn` | `Call` marked as external | 1 |
+| `return`, `break`, `continue` | `Storage_dead` for the scopes left, then `Goto`; `Return` ends every local | 1 |
+| call of a `noreturn` function | `Call`, then `Unreachable` | 1 |
+| **Authorities** | `Mint`, `Consume`, `Guarded` projection, `Exchange`, `Region_enter`, `Region_exit` | 3 |
+| **Regions and pools** | one closed `Pool` family over the names in `Region_builtin` | 4 |
+| **Memory helpers** (`slice_copy`, `slice_eq`, `zero_fill`, `assume_init`) | `Copy_range`, `Compare_range`, `Zero_range`, `Assume_init` | 2 |
+| **Cells**: `atomic_word_*`, `atomic_*` | `Atomic` with the row of `Atomic_spec` | 1 |
+| `Atomic(T)` | its functions are ordinary code over `atomic_word_*` | 1 |
+| **Publication** | `Publish` family | 5 |
+| `signal_fence` | `Fence` | 2 |
+| **Devices**: `io` register through a pointer | `Load` or `Store` with `Volatile` | 1 |
+| `IoHandle` register | the same, under the handle's address | 5 |
+| DMA operations, device protocols, `io_*` spans | `Device` family | 5 |
+| **Machine** | `Machine` with the row of `Instr_spec` | 2 |
+| `vector_table`, `exception_entry`, `exception_restore` | not functions; listed as roots of the program | 6 |
+
+A call of a function that the compiler generated for a region, a pool or a
+device protocol is reported as unsupported, although its body is ordinary
+code. As an ordinary call it would lose what the memory model says about the
+operation.
+
+## 5. Slices
+
+1. Types, printer, recording, driver flag; the rows marked 1.
+2. Memory helpers, value built-ins, fences, `src_loc`, machine instructions.
+3. Authorities: mints, `guarded_ref`, `Place`, per-CPU storage, `preempt_off`,
+   `stopped_*`, `owned_by`.
+4. Regions and pools.
+5. Publication, device protocols, DMA, `IoHandle`, spans.
+6. Globals with their initializers, declarations and roots, so that an
+   interpreter can start a program. From here a function that does not lower
+   is an error in `make langcheck`.
+
+Each slice lands alone. The reference interpreter (#2134) can start on slice 1.
