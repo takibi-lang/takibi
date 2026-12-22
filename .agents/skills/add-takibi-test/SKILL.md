@@ -32,6 +32,10 @@ Adding `linux_user/<name>/` needs three Makefile edits, not one: append
 `.tkb` sources it compiles; and set `LINUX_USER_EXTRA_SRCS` for that object.
 The prerequisite and the source list are separate mechanisms, and supplying
 only the prerequisite fails at compile time with an undefined function.
+The test also names its own `use` lines, `linux_user/common_linux/uart.tkb`
+and `linux_user/common/print.tkb` when it prints, and gets one `app_main` row
+in `scripts/use_closure_inventory_linux_user.tsv`; `make linuxbuild` ends in
+`FAIL use-closure` without them, although every program was built.
 A test of a `kernel/arch/<arch>/` file is the exception (#1971): set that
 object's `ARCH_DIR_FLAGS := --arch-dir kernel/arch/<arch>` and write
 `use "kernel/arch/@/..."` in the test instead of listing the file in
