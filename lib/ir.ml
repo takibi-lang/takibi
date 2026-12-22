@@ -39,6 +39,7 @@ type const =
   | Align_of of Ast.type_expr
   | Offset_of of Ast.type_expr * string
   | Contains_stable_owner of Ast.type_expr
+  | Src_loc of Ast.loc       (* the call site src_loc() stands for *)
   | Unit
 
 type operand =
@@ -73,6 +74,17 @@ type callee =
   | Extern of string
   | Indirect of operand
 
+(* The arithmetic built-ins. The operands are of the result's type, or of
+   usize for the two that return CheckedUsize. *)
+type compute = Min | Max | Wrapping_mul | Checked_add | Checked_mul
+
+type fence =
+  | Signal_fence   (* against an interrupt handler on this core *)
+  | Dma_publish    (* earlier stores before the device sees later ones *)
+  | Dma_consume    (* a device's completion before later loads *)
+
+type cpu_event = Wait | Notify
+
 type op =
   | Storage_live of int
   | Storage_dead of int
@@ -106,7 +118,15 @@ type op =
   | Component of operand * int       (* of a tuple *)
   | Length of operand                (* of a slice *)
   | Discriminant of place            (* the case a variant holds *)
-  | Slice_equal of operand * operand (* a byte-slice match arm's test *)
+  | Slice_equal of operand * operand (* slice_eq, or a byte-slice arm's test *)
+  | Compute of compute * operand list
+  | Copy_range of { target : operand; source : operand }
+      (* copies the shorter length, forward; the result is the count *)
+  | Zero_range of operand            (* every byte of a slice or a pointee *)
+  | Assume_init of operand           (* only a claim: nothing is written *)
+  | Fence of fence
+  | Cpu_event of cpu_event           (* interrupt_wait, interrupt_notify *)
+  | Machine of { spec : Instr_spec.t; operands : operand list }
   | Atomic_op of {
       spec : Atomic_spec.t;
       address : operand;             (* the cell, or a raw address *)
@@ -186,7 +206,10 @@ let op_operands op =
   (match op with
    | Storage_live _ | Storage_dead _ | Load _ | Borrow _ | Discriminant _ -> []
    | Store (_, _, o) | Bitnot o | Convert { operand = o; _ }
-   | Component (o, _) | Length o -> [o]
+   | Component (o, _) | Length o | Zero_range o | Assume_init o -> [o]
+   | Copy_range { target; source } -> [target; source]
+   | Compute (_, os) | Machine { operands = os; _ } -> os
+   | Fence _ | Cpu_event _ -> []
    | Subslice { lo; hi; _ } -> [lo; hi]
    | Activate n -> [Value n]
    | Binary { left; right; _ } | Slice_equal (left, right) -> [left; right]
@@ -347,6 +370,7 @@ let const_text = function
   | Offset_of (t, f) -> Printf.sprintf "offsetof(%s, %s)" (type_text t) f
   | Contains_stable_owner t ->
       Printf.sprintf "contains_stable_owner(%s)" (type_text t)
+  | Src_loc l -> Printf.sprintf "src_loc %s:%d" (Ast.source_file_of_loc l) l.pos_lnum
   | Unit -> "()"
 
 let operand_text = function
@@ -442,6 +466,21 @@ let func_text (f : func) : string =
     | Discriminant p -> "discriminant " ^ place p
     | Slice_equal (a, b) ->
         Printf.sprintf "slice_equal %s, %s" (operand_text a) (operand_text b)
+    | Compute (f, os) ->
+        let name = match f with
+          | Min -> "min" | Max -> "max" | Wrapping_mul -> "wrapping_mul"
+          | Checked_add -> "checked_add" | Checked_mul -> "checked_mul" in
+        Printf.sprintf "compute %s(%s)" name (args os)
+    | Copy_range { target; source } ->
+        Printf.sprintf "copy_range %s := %s" (operand_text target) (operand_text source)
+    | Zero_range o -> "zero_range " ^ operand_text o
+    | Assume_init o -> "assume_init " ^ operand_text o
+    | Fence f -> "fence " ^ (match f with
+        | Signal_fence -> "signal" | Dma_publish -> "dma_publish"
+        | Dma_consume -> "dma_consume")
+    | Cpu_event e -> "cpu_event " ^ (match e with Wait -> "wait" | Notify -> "notify")
+    | Machine { spec; operands } ->
+        Printf.sprintf "machine %s(%s)" spec.name (args operands)
     | Atomic_op { spec; address; operands } ->
         Printf.sprintf "atomic %s (*%s)%s" spec.name (operand_text address)
           (if operands = [] then "" else " with " ^ args operands)

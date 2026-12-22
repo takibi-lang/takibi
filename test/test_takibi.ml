@@ -40653,14 +40653,34 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         [ "discriminant match#"; " as O::Some"; "switch" ]);
     Alcotest.test_case "every construct without a lowering is an error naming it" `Quick
       (rejects "f" "fn f(a: []u8, n: usize) -> usize {\n\
-                    zero_fill(a);\n\
+                    let s = io_read_span(a);\n\
                     let k: usize = n;\n\
-                    if (k < 3) { return min(k, 2); }\n\
-                    return k; }"
-        [ ("built-in 'zero_fill'", 2); ("built-in 'min'", 4) ]);
+                    if (k < 3) { io_span_end(s); return 0; }\n\
+                    io_span_end(s); return k; }"
+        [ ("built-in 'io_read_span'", 2); ("built-in 'io_span_end'", 4);
+          ("built-in 'io_span_end'", 5) ]);
+    Alcotest.test_case "slice_copy reserves its target, then copies" `Quick
+      (shows "f" "fn f(a: []u8, b: []u8) -> usize { return slice_copy(a, b); }"
+        [ "bb0:";
+          "%0 = load reborrow exclusive reserved plain a#0 : []u8";
+          "%1 = load reborrow shared plain b#1 : []const u8";
+          "2: activate %0";
+          "%3 = copy_range %0 := %1 : usize";
+          "return %3" ]);
+    Alcotest.test_case "value, memory and machine built-ins" `Quick (fun () ->
+      Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+      contains "f" "fn f(a: []u8, n: usize) -> usize !{unsafe} {\n\
+                     zero_fill(a); unsafe { assume_init(a); }\n\
+                     signal_fence(); msr_daifset_irq();\n\
+                     if (slice_eq(a, bs\"x\")) { return mrs_daif(); }\n\
+                     return min(n, 8); }"
+        [ "zero_range %"; "assume_init %"; "fence signal";
+          "machine msr_daifset_irq()"; "slice_equal %"; "machine mrs_daif()";
+          "compute min(%" ] ());
     Alcotest.test_case "dead code is not skipped" `Quick
-      (rejects "f" "fn f(a: []u8) { return;\n zero_fill(a); }"
-        [ ("built-in 'zero_fill'", 2) ]);
+      (rejects "f" "fn f(a: []u8) { return;\n\
+                    let s = io_read_span(a); io_span_end(s); }"
+        [ ("built-in 'io_read_span'", 2); ("built-in 'io_span_end'", 2) ]);
     Alcotest.test_case "equal input gives equal text" `Quick (fun () ->
       let src = holder ^ "fn f(h: &mut H) { for i in 0..<4 { h.data[i] = 0; } }" in
       let text src = String.concat "\n" (List.map (function

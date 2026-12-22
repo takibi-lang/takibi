@@ -735,7 +735,52 @@ and builtin st (e : expr) result_ty name args =
   let intrinsic = Option.value (Atomic_spec.cell_intrinsic name) ~default:name in
   match Atomic_spec.find intrinsic, args with
   | Some spec, address :: operands -> atomic spec address operands
-  | _ -> unsupported e.loc "built-in '%s'" name
+  | _ ->
+      let result ty op = value_of st e.loc ty op in
+      let action op = perform st e.loc op; unit_value in
+      (* Operands of a built-in that borrows are arguments as in a call: an
+         exclusive borrow is reserved until the last one is evaluated (E4). *)
+      let borrowing args k =
+        let pending = ref [] in
+        let vs = List.map (fun (shared, arg) ->
+          value st { reserve = Some pending; shared } arg) args in
+        List.iter (fun id -> perform st e.loc (Activate id)) (List.rev !pending);
+        k vs in
+      let compute f = result (actual st e)
+          (Compute (f, List.map (value st plain) args)) in
+      match name, args with
+      | "min", [_; _] -> compute Min
+      | "max", [_; _] -> compute Max
+      | "wrapping_mul_u32", [_; _] -> compute Wrapping_mul
+      | "checked_add_usize", [_; _] -> compute Checked_add
+      | "checked_mul_usize", [_; _] -> compute Checked_mul
+      | "i32_min", [] -> int_const (-2147483648L) (actual st e)
+      | "src_loc", [] -> Const (Src_loc e.loc, TypeSrcLoc)
+      | "slice_copy", [target; source] ->
+          borrowing [(false, target); (true, source)] (function
+            | [target; source] -> result TypeUsize (Copy_range { target; source })
+            | _ -> assert false)
+      | "slice_eq", [a; b] ->
+          borrowing [(true, a); (true, b)] (function
+            | [a; b] -> result TypeBool (Slice_equal (a, b))
+            | _ -> assert false)
+      | "zero_fill", [target] ->
+          borrowing [(false, target)] (fun vs -> action (Zero_range (List.hd vs)))
+      | "assume_init", [target] ->
+          borrowing [(false, target)] (fun vs -> action (Assume_init (List.hd vs)))
+      | "signal_fence", [] -> action (Fence Signal_fence)
+      | "dma_publish", [] -> action (Fence Dma_publish)
+      | "dma_consume", [] -> action (Fence Dma_consume)
+      | "interrupt_wait", [] -> action (Cpu_event Wait)
+      | "interrupt_notify", [] -> action (Cpu_event Notify)
+      | _ ->
+          match Instr_spec.find name with
+          | Some spec ->
+              let operands = List.map (value st plain) args in
+              let op = Ir.Machine { spec; operands } in
+              if Instr_spec.returns_value spec.shape then result (actual st e) op
+              else action op
+          | None -> unsupported e.loc "built-in '%s'" name
 
 (* Branch on [e] without a slot for `&&` and `||`. *)
 and condition st (e : expr) yes no = match e.desc with

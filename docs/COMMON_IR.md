@@ -194,7 +194,7 @@ Until then the operation is reported as unsupported.
 | --- | --- | --- |
 | **Values** | | |
 | integer, `bool` and enum literals, `const` names, `sizeof`, `alignof`, `offsetof`, `contains_stable_owner` | constant operand; a layout value that only the target knows keeps its question (`sizeof T`) | 1 |
-| `src_loc` | constant operand | 2 |
+| `src_loc` | constant operand; it keeps the position, not the packed number | 2 |
 | `static_assert` | none; it has no effect at run time | 1 |
 | string, `bs"..."` | constant operand of a read-only type | 1 |
 | `embed_file` | a global; it cannot appear in a function | - |
@@ -236,15 +236,16 @@ Until then the operation is reported as unsupported.
 | call of a `noreturn` function | `Call`, then `Unreachable` | 1 |
 | **Authorities** | `Mint`, `Consume`, `Guarded` projection, `Exchange`, `Region_enter`, `Region_exit` | 3 |
 | **Regions and pools** | one closed `Pool` family over the names in `Region_builtin` | 4 |
-| **Memory helpers** (`slice_copy`, `slice_eq`, `zero_fill`, `assume_init`) | `Copy_range`, `Compare_range`, `Zero_range`, `Assume_init` | 2 |
+| **Memory helpers** (`slice_copy`, `slice_eq`, `zero_fill`, `assume_init`) | `Copy_range`, `Slice_equal`, `Zero_range`, `Assume_init`. Their borrows are arguments, so a target is reserved and then activated (E4) | 2 |
 | **Cells**: `atomic_word_*`, `atomic_*` | `Atomic` with the row of `Atomic_spec` | 1 |
 | `Atomic(T)` | its functions are ordinary code over `atomic_word_*` | 1 |
 | **Publication** | `Publish` family | 5 |
-| `signal_fence` | `Fence` | 2 |
+| `signal_fence`, `dma_publish`, `dma_consume` | `Fence` | 2 |
 | **Devices**: `io` register through a pointer | `Load` or `Store` with `Volatile` | 1 |
 | `IoHandle` register | the same, under the handle's address | 5 |
 | DMA operations, device protocols, `io_*` spans | `Device` family | 5 |
-| **Machine** | `Machine` with the row of `Instr_spec` | 2 |
+| **Machine** | `Machine` with the row of `Instr_spec`, whose `role` says whether it masks or unmasks interrupts | 2 |
+| `interrupt_wait`, `interrupt_notify` | `Cpu_event` | 2 |
 | `vector_table`, `exception_entry`, `exception_restore` | not functions; listed as roots of the program | 6 |
 
 A call of a function that the compiler generated for a region, a pool or a
