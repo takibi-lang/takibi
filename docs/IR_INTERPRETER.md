@@ -103,9 +103,15 @@ so that the same holds for it.
 The names the checker gives to indices are not compared here, but the numbers
 and addresses they stand for. That is how #2087 is found.
 
-No test reaches three of the checks, because the checker rejects every program
-tried: a second move of a view, a place reached with a guard that is already
-gone, and a borrow that outlives a `preempt_off` block.
+No unit test reaches these checks, because the checker rejects every program
+tried:
+
+- a second move of a view
+- a place reached with a guard that is already gone
+- a borrow that outlives a `preempt_off` block
+- a result used after the authority that its type names is given up
+
+`!{loan_transfer}` is tested only by `record_loans` in `make ir-interp-check`.
 
 The narrowed types make each value a test of the checker. A fact that a call
 made false is reported at the first load that relies on it.

@@ -40631,6 +40631,20 @@ let ir_interp_tests =
     fn main() !{unsafe} { let mut i: {0..<4 as usize} = 0;
       let g = lock(&slots[i].m); " ^ between ^ " unlock(g, &slots[i].m);
       linux_exit(slots[0].m); }" in
+  let frame turn result = "linear struct Frame[d: usize] { idx: {0..<4 as usize} @ d; }
+    let mut rx: [u8; 16]; let mut idle: [u8; 16];
+    fn new_(idx: {0..<4 as usize} @ d) -> Frame[d] {
+      rx[0] = 17; let mut f: Frame[d] = { idx }; return f; }
+    fn bytes(f: borrow Frame[d]) -> [u8; 16..] @ d { return rx[0..<16]; }
+    fn end_(f: sink Frame[d]) { rx[0] = 0xEE as u8; }
+    fn main() !{unsafe} { let mut s: [u8; 16..] = idle[0..<16]; let mut n: u8 = 0;
+      for i: usize in 0..<2 { let f = new_(1); " ^ turn ^ "
+      linux_exit(" ^ result ^ " as i32); }" in
+  let condition body = "let mut buf: [u8; 8];
+    fn bump(p: *usize) -> bool { *p = 100; return true; }
+    fn same(p: *usize) -> bool { return true; }
+    fn f(v0: usize) -> u8 { let mut v: usize = v0; " ^ body ^ " }
+    fn main() !{unsafe} { linux_exit(f(1) as i32); }" in
   let halves second = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
       let low = a[0..<4]; let high = a[" ^ second ^ "]; low[0] = 9; high[0] = 9; low[1] = 9;
       linux_exit(a[4] as i32); }" in
@@ -40724,6 +40738,23 @@ let ir_interp_tests =
          let s = a as []u8; for x in s { a[3] = 9; n = n + (x as u32); }
          linux_exit(n as i32); }";
     (* Authorities *)
+    violates "a slice kept from an earlier turn's owner (#1748)" "which had ended"
+      (frame "s = bytes(f); end_(f); }" "s[0]");
+    exits "control: the slice is read while the owner is held" 17
+      (frame "s = bytes(f); n = s[0]; end_(f); }" "n");
+    violates "a condition that changes what it tested: if (#2015)" "'{0..<8 as usize}'"
+      (condition "if (v < 8 && bump(&v)) { return buf[v]; } return 0;");
+    violates "the same: while (#2015)" "'{0..<8 as usize}'"
+      (condition "while (v < 8 && bump(&v)) { return buf[v]; } return 0;");
+    violates "the same: a guard (#2015)" "'{0..<8 as usize}'"
+      (condition "if (v >= 8 || bump(&v) == false) { return 0; } return buf[v];");
+    violates "the same: a divisor (#2015)" "a division by zero"
+      "fn zero(p: *u32) -> bool { *p = 0; return true; }
+       fn quot(n: u32, k: u32) -> u32 {
+         if (k != 0 && zero(&k)) { return n / k; } return 7; }
+       fn main() !{unsafe} { linux_exit(quot(4, 2) as i32); }";
+    exits "control: the condition changes nothing" 0
+      (condition "if (v < 8 && same(&v)) { return buf[v]; } return 9;");
     violates "an owner overwritten before it is consumed (#1746)" "that nothing consumed"
       (token "let mut u = make(1); done(u); for i: usize in 0..<2 { u = make(1); }
               linux_exit(done(t) as i32);");
