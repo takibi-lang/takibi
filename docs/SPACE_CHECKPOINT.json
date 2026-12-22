@@ -2,11 +2,11 @@
   "date": "2026-12-22",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e02696ac7b148e82567dc6bf6b41620a3f7c3b9dd33b346642da2973cb7e8931",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 88f23b81: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 47060040: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #1841 slice 18: the stack guard constant moves to process.tkb, the linker stack symbols to a declaration-only file, and the riscv mmu_activate_root flushes for ASID 0. scripts/space_delta.py against 66207fe81. Accounting boundary: both linked arm64 kernels and production images. Previous review: 4e3810e55, issue #2133 slice 4.",
+  "source_sha256": "8c331914ed1ce230fdb8b698e32838f058ee154adea0a2b7a5a6db8d7ee79353",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4ad47248: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2134, lanes: only the Makefile changes, which runs the reference interpreter's comparison in linuxcheck and fullcheck. No compiler, .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user have the SHA-256 that the compiler of 47060040a gives them. Accounting boundary: both linked arm64 kernels and production images. Previous review: issue #2134 slices 1-4.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No arm64 space change: every size and usable_ram_start is unchanged, and the loaded bytes of the test and production images are identical on QEMU and RPi5 (only debug line information differs). The riscv change adds one comparison to a function that no arm64 image contains.",
+  "assessment": "Code only: text grows by 48 bytes on QEMU and 64 bytes on RPi5, in the test and the production images alike. Data, BSS, every data symbol and usable_ram_start are unchanged; no storage or allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
