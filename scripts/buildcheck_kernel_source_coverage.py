@@ -39,6 +39,17 @@ exports its coverage and CI's source-coverage job checks the union. A record dir
 counts as empty, so a run whose lanes wrote no record fails. Locally,
 kernel/build may hold depfiles of objects a gate lane no longer builds;
 land's `make clean` removes them, so the land verdict reads only this run.
+
+Without allcheck, on a branch that adds a .tkb file: export the variable for
+the gates the branch runs anyway, then check their records (under a second).
+D is an absolute path to a new, empty directory:
+
+  TAKIBI_SOURCE_RECORD=D make langcheck test allcheck-prebuild
+  python3 scripts/buildcheck_kernel_source_coverage.py D \\
+      kernel/build/qemu kernel/build/rpi5 kernel/build/user linux_user
+
+It also names the files that only modelcheck (kernel/models/protocols/) or a
+QEMU lane (kernel/tests/debug_return_abi/) compiles; look for your own file.
 """
 
 from __future__ import annotations

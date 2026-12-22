@@ -101,7 +101,16 @@ def main() -> int:
         expect(output, status, 1, [
             "MISSING  check_kernel_lib_limitations_header.py",
             "MISSING  Makefile: in no KERNEL_UNUSED_* list",
+            "AFTER BUILD buildcheck_kernel_source_coverage.py",
         ], "a new kernel file")
+        exempt = root / "scripts/kernel_source_coverage_exempt.tsv"
+        rows = exempt.read_text()
+        exempt.write_text(rows + "kernel/kernel/planted.tkb\tplanted\n")
+        status, output = preflight(root, "kernel/kernel/planted.tkb")
+        expect(output, status, 1,
+               ["ok       kernel_source_coverage_exempt.tsv: exempt"],
+               "a new kernel file with a coverage exemption")
+        exempt.write_text(rows)
 
         git(root, "mv", "kernel/kernel/protocol_trace.tkb",
             "kernel/kernel/protocol_renamed.tkb")

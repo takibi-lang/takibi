@@ -8,3 +8,4 @@ kernel/drivers/serial/ns16550_console.tkb	used only by kernel/arch/riscv/kernel/
 kernel/arch/riscv/kernel/el1_resume_probe.tkb	riscv stub (#1841, ARCH_STUBS in buildcheck_riscv32_compile.py): no lane may link it; used only through arch_frame.tkb's closure (row above)
 kernel/arch/riscv/kernel/user_entry_extern.tkb	riscv stub (#1841, ARCH_STUBS in buildcheck_riscv32_compile.py): no lane may link it; used only through arch_frame.tkb (row above)
 kernel/platform/soc_i9/timer.tkb	in buildcheck_riscv32_compile.py's CORE_SET, whose compile stops at type-check by design (CORE_FRONTIER pins it); compiled in full once #1841's core set compiles
+kernel/arch/riscv/mm/mmu_space.tkb	type-checked only, in buildcheck_riscv32_compile.py's CORE_SET (#1841 slice 16, decision D1): that compile stops at type-check, so no code is generated for this file and no image links it; ends when an image links the process core

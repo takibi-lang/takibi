@@ -30,6 +30,7 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
+from buildcheck_kernel_source_coverage import load_exempt  # noqa: E402
 from buildcheck_kernel_unused_coverage import makefile_list  # noqa: E402
 from measure_trusted_base import read_raw_deref_budget  # noqa: E402
 from source_scan import function_header
@@ -170,6 +171,16 @@ def report_path(root: Path, path: str, old: str | None,
         else:
             out.append("ok       raw_deref_budget.tsv: no row and no pointer "
                        "cast (the audit after build is authoritative)")
+        exempt, _ = load_exempt(
+            root / "scripts" / "kernel_source_coverage_exempt.tsv")
+        if path in exempt:
+            out.append("ok       kernel_source_coverage_exempt.tsv: exempt")
+        else:
+            out.append("AFTER BUILD buildcheck_kernel_source_coverage.py: a "
+                       "land-gate compile that passes every check must read "
+                       "the file (a type-check-only one does not count), or "
+                       "it needs an exemption row; its docstring says how to "
+                       "run it without allcheck")
         readme = (root / "kernel" / "models" / "README.md").read_text(
             encoding="utf-8")
         mapped = sorted(n for n in functions | old_functions
