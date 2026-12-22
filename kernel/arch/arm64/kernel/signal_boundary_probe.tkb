@@ -298,7 +298,7 @@ private fn boundary_interrupts() !{unsafe} {
     no_wait[1] = 0;
     if (svc5(73, pollfd as *u8 as usize, 1, no_wait as *usize as usize,
              poll_mask as *usize as usize, 8) >= 0xFFFFFFFFFFFFF001) {
-        boundary_fail(bs"boundary: FAIL ppoll with fds and a sigmask refused\n");
+        boundary_fail(bs"boundary: FAIL ppoll sigmask refused\n");
         return;
     }
     boundary_line(bs"boundary: ppoll with descriptors and a sigmask: the mask is applied for the call\n");
@@ -726,6 +726,10 @@ private fn boundary_poll_linux() !{unsafe} {
     zero[0] = 0;
     zero[1] = 0;
     let mut one: [usize; 1];
+    one[0] = 0;
+    let empty_at: usize = empty as *usize as usize;
+    let zero_at: usize = zero as *usize as usize;
+    let one_at: usize = one as *usize as usize;
     let mut byte: [u8; 1];
     byte[0] = 0x61;
 
@@ -737,8 +741,8 @@ private fn boundary_poll_linux() !{unsafe} {
     pl_mask(0);
     svc5(129, me, 10, 0, 0, 0);
     one[0] = pl_word(read_fd, 1);
-    let counted: usize = interrupt_svc_output(73, one as *usize as usize, 1,
-        zero as *usize as usize, empty as *usize as usize, ran as []usize);
+    let counted: usize = interrupt_svc_output(73, one_at, 1,
+        zero_at, empty_at, ran as []usize);
     let counted_ran: usize = ran[0];
     // Still pending: unblocking it runs the handler at that return.
     let mut usr1: [usize; 1];
@@ -754,8 +758,8 @@ private fn boundary_poll_linux() !{unsafe} {
     // sigreturn restores the old one (SIGUSR1 blocked again).
     svc5(129, me, 10, 0, 0, 0);
     one[0] = pl_word(read_fd, 1);
-    let beaten: usize = interrupt_svc_output(73, one as *usize as usize, 1,
-        zero as *usize as usize, empty as *usize as usize, ran as []usize);
+    let beaten: usize = interrupt_svc_output(73, one_at, 1,
+        zero_at, empty_at, ran as []usize);
     pl_row(bs"pending signal beats the timeout, handler under the ppoll mask",
            beaten == INTERRUPT_EINTR && ran[0] == 1 &&
            (pl_mask(0) & PL_SIGUSR1_BIT) != 0);
@@ -767,7 +771,7 @@ private fn boundary_poll_linux() !{unsafe} {
     // loop runs before `err = fdcount`), so the preset 0x7777 reads 0.
     one[0] = pl_word(read_fd, 1);
     let untimed_sender: usize = interrupt_sender(me, 12, 100, 0);
-    let untimed: usize = interrupt_svc_output(73, one as *usize as usize, 1,
+    let untimed: usize = interrupt_svc_output(73, one_at, 1,
         0, 0, ran as []usize);
     let untimed_ok: bool = untimed == INTERRUPT_EINTR && ran[0] == 1 &&
         pl_revents(one[0]) == 0 && interrupt_reap(untimed_sender);
@@ -798,14 +802,14 @@ private fn boundary_poll_linux() !{unsafe} {
     left[0] = 0;
     left[1] = 100000000;
     one[0] = pl_word(read_fd, 1);
-    let expired: usize = svc5(73, one as *usize as usize, 1,
+    let expired: usize = svc5(73, one_at, 1,
                               left as *usize as usize, 0, 0);
     let expired_ok: bool = expired == 0 && left[0] == 0 && left[1] == 0;
     svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0);
     left[0] = 4;
     left[1] = 0;
     one[0] = pl_word(read_fd, 1);
-    let ready: usize = svc5(73, one as *usize as usize, 1,
+    let ready: usize = svc5(73, one_at, 1,
                             left as *usize as usize, 0, 0);
     svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
     pl_row(bs"expiry and ready returns write the time left back",
@@ -817,8 +821,8 @@ private fn boundary_poll_linux() !{unsafe} {
     pl_mask(0);
     one[0] = pl_word(read_fd, 1);
     let masked_sender: usize = interrupt_sender(me, 10, 100, 0);
-    let masked: usize = interrupt_svc_output(73, one as *usize as usize, 1,
-        0, empty as *usize as usize, ran as []usize);
+    let masked: usize = interrupt_svc_output(73, one_at, 1,
+        0, empty_at, ran as []usize);
     let masked_reaped: bool = interrupt_reap(masked_sender);
     pl_row(bs"ppoll mask: EINTR runs the handler, then the old mask",
            masked == INTERRUPT_EINTR && ran[0] == 1 && masked_reaped &&
@@ -842,7 +846,7 @@ private fn boundary_poll_linux() !{unsafe} {
     set[2] = pl_word(hup[0] as usize, 0);
     set[3] = pl_word(err[4] as usize, 0);
     let found: usize = svc5(73, set as *usize as usize, 4,
-                            zero as *usize as usize, 0, 0);
+                            zero_at, 0, 0);
     pl_row(bs"negative fd skipped with revents 0",
            pl_revents(set[0]) == 0 && found == 3);
     pl_row(bs"closed fd POLLNVAL, POLLHUP and POLLERR unrequested",
@@ -865,16 +869,16 @@ private fn boundary_poll_linux() !{unsafe} {
     let mut nine: [usize; 9];
     for index: usize in 0..<9 { nine[index] = pl_word(0xFFFFFFFF, 1); }
     let over: usize = svc5(73, nine as *usize as usize, 9,
-                           zero as *usize as usize, 0, 0);
+                           zero_at, 0, 0);
     let at: usize = svc5(73, nine as *usize as usize, 8,
-                         zero as *usize as usize, 0, 0);
+                         zero_at, 0, 0);
     svc5(261, 0, 7, limit as *usize as usize, 0, 0);
     let mut at_default: usize = 1;
     if (soft == 1024) {
         let mut wide: [usize; 1024];
         for index: usize in 0..<1024 { wide[index] = pl_word(0xFFFFFFFF, 1); }
         at_default = svc5(73, wide as *usize as usize, 1024,
-                          zero as *usize as usize, 0, 0);
+                          zero_at, 0, 0);
     }
     pl_row(bs"nfds above RLIMIT_NOFILE EINVAL, equal to it accepted",
            over == PL_EINVAL && at == 0 && at_default == 0);
@@ -882,10 +886,10 @@ private fn boundary_poll_linux() !{unsafe} {
     // set_user_sigmask (kernel/signal.c): with a mask, sigsetsize must be
     // sizeof(sigset_t), 8; without one it is not looked at.
     one[0] = pl_word(read_fd, 1);
-    let mis_sized: usize = svc5(73, one as *usize as usize, 1,
-                                zero as *usize as usize, empty as *usize as usize, 16);
-    let unmasked: usize = svc5(73, one as *usize as usize, 1,
-                               zero as *usize as usize, 0, 16);
+    let mis_sized: usize = svc5(73, one_at, 1,
+                                zero_at, empty_at, 16);
+    let unmasked: usize = svc5(73, one_at, 1,
+                               zero_at, 0, 16);
     pl_row(bs"sigsetsize not 8 EINVAL, with a mask only",
            mis_sized == PL_EINVAL && unmasked == 0);
 
