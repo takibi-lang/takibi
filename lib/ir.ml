@@ -716,12 +716,8 @@ let irq_text = function
              | Irq_release { last } ->
                  if last then "releases" else "releases, order not known"))
 
-let func_text (f : func) : string =
-  let b = Buffer.create 4096 in
-  let line fmt = Printf.ksprintf (fun s ->
-    Buffer.add_string b s; Buffer.add_char b '\n') fmt in
-  let file = Ast.source_file_of_loc f.def_loc in
-  let at = loc_text ~file in
+(* The text of one operation of [f]. *)
+let op_text (f : func) : op -> string =
   let names = Hashtbl.create 16 in
   List.iter (fun l -> Hashtbl.replace names l.local_id l.name) f.locals;
   let local n = Printf.sprintf "%s#%d"
@@ -752,7 +748,7 @@ let func_text (f : func) : string =
   let args os = String.concat ", " (List.map operand_text os) in
   let optional what = function
     | None -> "" | Some e -> Printf.sprintf " %s %s" what (evidence_text e) in
-  let op = function
+  function
     | Storage_live n -> "storage_live " ^ local n
     | Storage_dead n -> "storage_dead " ^ local n
     | Load (p, a, use) ->
@@ -883,7 +879,43 @@ let func_text (f : func) : string =
           | Direct k -> k
           | Extern n -> "extern " ^ n
           | Indirect o -> Printf.sprintf "indirect %s" (operand_text o) in
-        Printf.sprintf "call %s(%s)%s" callee (args arguments) (sources_text sources) in
+        Printf.sprintf "call %s(%s)%s" callee (args arguments) (sources_text sources)
+
+let term_text = function
+  | Goto n -> Printf.sprintf "goto bb%d" n
+  | Branch (o, yes, no) ->
+      Printf.sprintf "branch %s bb%d else bb%d" (operand_text o) yes no
+  | Switch { on; cases; default } ->
+      let label = function
+        | Case_int n -> Int64.to_string n
+        | Case_name (e, c) -> e ^ "::" ^ c in
+      Printf.sprintf "switch %s {%s}" (operand_text on)
+        (String.concat ", " (List.map (fun (ls, n) ->
+           Printf.sprintf "%s: bb%d" (String.concat " | " (List.map label ls)) n)
+           cases
+         @ match default with
+           | None -> [] | Some n -> [Printf.sprintf "_: bb%d" n]))
+  | Return None -> "return"
+  | Return (Some o) -> "return " ^ operand_text o
+  | Unreachable -> "unreachable"
+
+(* An instruction as a report shows it. *)
+let instr_text f (i : instr) =
+  match i.ty with
+  | Some ty -> Printf.sprintf "%%%d = %s : %s" i.id (op_text f i.op) (type_text ty)
+  | None -> Printf.sprintf "%d: %s" i.id (op_text f i.op)
+
+let func_text (f : func) : string =
+  let b = Buffer.create 4096 in
+  let line fmt = Printf.ksprintf (fun s ->
+    Buffer.add_string b s; Buffer.add_char b '\n') fmt in
+  let file = Ast.source_file_of_loc f.def_loc in
+  let at = loc_text ~file in
+  let names = Hashtbl.create 16 in
+  List.iter (fun l -> Hashtbl.replace names l.local_id l.name) f.locals;
+  let local n = Printf.sprintf "%s#%d"
+      (Option.value (Hashtbl.find_opt names n) ~default:"?") n in
+  let op = op_text f in
   line "fn %s -> %s%s at %s:%s" f.key (type_text f.ret)
     (if f.effects = [] then ""
      else Printf.sprintf " !{%s}" (String.concat ", " f.effects))
@@ -908,24 +940,7 @@ let func_text (f : func) : string =
       match i.ty with
       | Some ty -> line "  %%%d = %s : %s%s" i.id (op i.op) (type_text ty) tail
       | None -> line "  %d: %s%s" i.id (op i.op) tail) block.instrs;
-    let term = match block.term with
-      | Goto n -> Printf.sprintf "goto bb%d" n
-      | Branch (o, yes, no) ->
-          Printf.sprintf "branch %s bb%d else bb%d" (operand_text o) yes no
-      | Switch { on; cases; default } ->
-          let label = function
-            | Case_int n -> Int64.to_string n
-            | Case_name (e, c) -> e ^ "::" ^ c in
-          Printf.sprintf "switch %s {%s}" (operand_text on)
-            (String.concat ", " (List.map (fun (ls, n) ->
-               Printf.sprintf "%s: bb%d" (String.concat " | " (List.map label ls)) n)
-               cases
-             @ match default with
-               | None -> [] | Some n -> [Printf.sprintf "_: bb%d" n]))
-      | Return None -> "return"
-      | Return (Some o) -> "return " ^ operand_text o
-      | Unreachable -> "unreachable" in
-    line "  %s  ; %s" term (at block.term_loc)) f.blocks;
+    line "  %s  ; %s" (term_text block.term) (at block.term_loc)) f.blocks;
   Buffer.contents b
 
 let rec initial_text = function

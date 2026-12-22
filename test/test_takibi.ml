@@ -40531,6 +40531,154 @@ let wait_queue_tests = [
          let done: bool = poll_table_end(after);"));
 ]
 
+(* GitHub issue #2134: the reference interpreter of the common IR. Each planted
+   program breaks one rule of docs/MEMORY_MODEL.md and must be reported with
+   its reason; its control is correct and must run to the end. *)
+let ir_interp_tests =
+  let interpret ?(limit = 100_000) src =
+    Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
+    let prog = Monomorphize.run (Dma_fixed_record.run (Publish_record.run
+        (Region_builtin.run ~enabled:false (parse src)))) in
+    let prog = Declared_type_resolver.run prog in
+    Expr_types.enabled := true;
+    Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
+      (fun () ->
+        let types = Type_inf.infer_program prog in
+        let program, missing = Ir_lower.write ~tables:[] ~sources:[]
+            ~entries:["main"] types prog in
+        List.iter (fun (what, u) ->
+          Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
+        let out = Buffer.create 16 in
+        let entry = match program.entries with
+          | [Ir.Entry key] -> key | _ -> Alcotest.fail "no single main" in
+        let outcome = Ir_interp.run ~limit program ~entry
+            ~output:(fun _ text -> Buffer.add_string out text) in
+        (outcome, Buffer.contents out)) in
+  let prelude = "extern fn linux_exit(code: i32) -> void;
+    extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
+    " in
+  let exits ?(output = "") name status src =
+    Alcotest.test_case name `Quick (fun () ->
+      match interpret (prelude ^ src) with
+      | Ir_interp.Finished n, text ->
+          Alcotest.(check int) "status" status n;
+          Alcotest.(check string) "output" output text
+      | Stopped r, _ -> Alcotest.fail (Ir_interp.report_text r)) in
+  let stops ?limit kind name reason src =
+    Alcotest.test_case name `Quick (fun () ->
+      match interpret ?limit (prelude ^ src) with
+      | Ir_interp.Finished n, _ -> Alcotest.failf "it ran to the end with status %d" n
+      | Stopped r, _ ->
+          let text = Ir_interp.report_text r in
+          if r.kind <> kind || not (contains_substring r.reason reason) then
+            Alcotest.failf "expected '%s', got %s" reason text) in
+  let violates = stops Ir_interp.Violation in
+  let pointer body = "fn main() !{unsafe} { let mut a: [u8; 4] = { 1, 2, 3, 4 };
+      let p: *u8 = &a as *u8; let mut n: u8 = 0; unsafe { " ^ body ^ " }
+      linux_exit(n as i32); }" in
+  let kept body = "struct S { a: u32; b: u32; }
+    let mut kept: *u32;
+    fn keep() { let mut x: u32 = 7; kept = &x; " ^ body ^ " }
+    fn main() !{unsafe} { keep(); let mut n: u32 = 9;
+      unsafe { n = *kept; } linux_exit(n as i32); }" in
+  let uninit write = "struct S { a: u32; b: u32; }
+    fn main() !{unsafe} { let mut s: S; s.a = 1; " ^ write ^ "
+      let p: *u32 = &s.a; let mut n: u32 = 0; unsafe { n = *(p + 1); }
+      linux_exit(n as i32); }" in
+  let fact bump = "let mut i: usize = 0; let mut buf: [u8; 8];
+    fn bump() { " ^ bump ^ " }
+    fn f() -> u8 { if (i < 8) { bump(); return buf[i]; } return 1; }
+    fn main() !{unsafe} { linux_exit(f() as i32); }" in
+  let token second = "linear struct Tok[n: usize] { slot: usize @ n; }
+    fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
+    fn done(t: sink Tok[n]) -> usize { return t.slot; }
+    fn look(t: borrow Tok[n]) -> usize { return t.slot; }
+    fn both(a: borrow Tok[a], b: sink Tok[b]) -> usize { done(b); return look(a); }
+    fn main() !{unsafe} { let t = make(3); " ^ second ^ " }" in
+  let copy target = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+      slice_copy(a[" ^ target ^ "], a[0..<4]); linux_exit(a[7] as i32); }" in
+  let flag value = "fn main() !{unsafe} { let mut b: bool = false;
+      let p: *u8 = unsafe { &b as usize as *u8 }; unsafe { *p = " ^ value ^ "; }
+      if (b) { linux_exit(1); } linux_exit(0); }" in
+  [ (* Bounds *)
+    violates "a read past the end of an array through a raw pointer" "out of bounds"
+      (pointer "n = p[4];");
+    violates "a write before the start" "out of bounds" (pointer "*(p - 1) = 5;");
+    exits "control: the last element" 4 (pointer "n = p[3];");
+    exits "control: a pointer may leave the array and come back" 1
+      (pointer "let q: *u8 = p + 100; n = *(q - 100);");
+    (* Life *)
+    violates "a local read after its function returned" "no longer live" (kept "");
+    exits "control: the pointer is replaced in time" 0
+      ("let mut other: u32;" ^ kept "kept = &other;");
+    violates "address 0" "address 0" (pointer "let zero: usize = 0; n = *(zero as *u8);");
+    (* Initialization *)
+    violates "a field read before it is written" "before it was written" (uninit "");
+    exits "control: the field is written" 6 (uninit "s.b = 6;");
+    exits "control: a copy does not need the padding" 6
+      "struct S { a: u8; b: u32; }
+       fn main() !{unsafe} { let mut s: S; s.a = 1; s.b = 6; let mut t: S = s;
+         linux_exit(t.b as i32); }";
+    violates "a value given away twice" "after it was moved out"
+      (token "linux_exit(both(t, t) as i32);");
+    exits "control: a value given away once" 3 (token "linux_exit(done(t) as i32);");
+    (* The values of a type, and the checker's facts *)
+    violates "a fact that a call made false (#1715)" "'{0..<8 as usize}'" (fact "i = 100;");
+    exits "control: the fact still holds" 0 (fact "i = 7;");
+    violates "a bool that is 7" "'bool'" (flag "7");
+    exits "control: a bool that is 1" 1 (flag "1");
+    (* Other rules *)
+    violates "slice_copy between ranges that overlap" "overlap" (copy "2..<6");
+    exits "control: slice_copy between ranges that do not" 4 (copy "4..<8");
+    violates "a write to a string literal" "read-only"
+      "fn main() !{unsafe} { let p: *u8 = \"abc\"; unsafe { *p = 0; } }";
+    (* A failed check of the program is not a violation. *)
+    stops Trap "an index that the program checks" "out of the bounds of 4 elements"
+      "fn get(i: usize) -> u8 { let mut a: [u8; 4] = { 1, 2, 3, 4 }; return a[i]; }
+       fn main() !{unsafe} { linux_exit(get(9) as i32); }";
+    (* What it cannot run stops it. *)
+    stops Refused "an external function" "external function 'other'"
+      "extern fn other() -> i32; fn main() !{unsafe} { linux_exit(other()); }";
+    stops Refused "a device register" "device register at 0x9000000"
+      "fn main() !{unsafe} { unsafe { let r: *io u8 = 0x09000000 as *io u8; *r = 1; } }";
+    stops Refused "a published record" "a published record"
+      "struct publish P { seq: usize; v: usize; } private let mut p: P;
+       fn main() { let t = publish_begin(&p); t.v = 1; publish_commit(t, 1); }";
+    stops Refused ~limit:1000 "a program that is too long" "limit of instructions"
+      "fn main() { while (true) { } }";
+    (* The lowering, checked by running it *)
+    exits "output" 0 ~output:"hi" "fn main() !{unsafe} { linux_write(1, \"hi\", 2); }";
+    exits "a byte view has every byte of a layout only the target knows (D3010)" 16
+      "struct W { a: usize; b: usize; }
+       fn count(b: []const u8) -> usize { return b.len; }
+       fn main() !{unsafe} { let mut w: W = { 1, 2 }; let r: &W = &w;
+         linux_exit(count(r as []const u8) as i32); }";
+    exits "a function pointer's borrow parameter lends its argument (D3011)" 6
+      "linear struct Tok[n: usize] { slot: usize @ n; }
+       fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
+       fn done(t: sink Tok[n]) -> usize { return t.slot; }
+       fn look(t: borrow Tok[3]) -> usize !{unsafe} { return t.slot; }
+       fn use_(f: fn !{unsafe}(borrow Tok[3]) -> usize) -> usize !{unsafe} {
+         let t = make(3); let n = f(t); return n + done(t); }
+       fn main() !{unsafe} { linux_exit(use_(look) as i32); }";
+    exits "a u16be number is what it means; its bytes are in wire order" 1
+      "struct packed P { a: u16be; }
+       fn first(b: []const u8) -> u8 { if (b.len > 0) { return b[0]; } return 9; }
+       fn main() !{unsafe} { let mut p: P; p.a = 0x0102; let r: &P = &p;
+         linux_exit(first(r as []const u8) as i32); }";
+    exits "an operation has the width of its operands' type (#1752)" 44
+      "fn add(a: u8, b: u8) -> i32 { return (a + b) as i32; }
+       fn main() !{unsafe} { linux_exit(add(200, 100)); }";
+    Alcotest.test_case "a report names the instruction and the callers" `Quick (fun () ->
+      match interpret (prelude ^ kept "") with
+      | Stopped r, _ ->
+          List.iter (fun part ->
+            if not (contains_substring (Ir_interp.report_text r) part) then
+              Alcotest.failf "no '%s' in %s" part (Ir_interp.report_text r))
+            ["ir-run: violation: "; " in main"; "load copy plain (*%"]
+      | Finished _, _ -> Alcotest.fail "it ran to the end");
+  ]
+
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
 let common_ir_tests =
   (* The fixture's guard uses AArch64 mask instructions. *)
@@ -41088,6 +41236,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
 
 let named_groups_unisolated = [
   "common-ir", common_ir_tests;
+  "ir-interp", ir_interp_tests;
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
   "process-run-guard-callers", process_run_guard_policy_tests;

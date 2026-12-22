@@ -1,0 +1,125 @@
+# The reference interpreter
+
+`lib/ir_interp.ml` runs a program's common IR ([COMMON_IR.md](COMMON_IR.md))
+one instruction at a time and stops at the first instruction that breaks a rule
+of [MEMORY_MODEL.md](MEMORY_MODEL.md). It exists to find disagreements: when a
+program that the compiler accepts is stopped here, the document, the checker,
+the lowering or the interpreter is wrong. Correct the document first if it is
+the document.
+
+It is slow (about 3,000,000 instructions a second) and simple on purpose.
+
+## Running it
+
+```sh
+main.exe FILES --external-entry main --internal-ir-run main -o unused.o
+```
+
+This checks the program and runs `main` instead of generating code. `-o` is
+needed as always, but nothing is written. A program that starts with
+`app_main` needs the `linux_user` files that define `main`, as in the
+Makefile's rule for `linux_user`.
+
+| Exit status | Meaning |
+| --- | --- |
+| the program's own | it ran to its end, or called `linux_exit` |
+| 124 | **violation**: a rule of the memory model, or something the checker claimed, does not hold |
+| 125 | **trap**: a check that the program itself makes has failed. This is defined behaviour |
+| 126 | **refused**: the interpreter cannot run this |
+
+The reason goes to standard error, with the instruction and the calls that led
+to it:
+
+```text
+ir-run: violation: 100 is not a value of type '{0..<8 as usize}'
+  at 1715.tkb:10:22 in f
+  %3 = load copy plain @g_idx : {0..<8 as usize}
+  f called at 1715.tkb:14:28 in app_main
+```
+
+Code generation does not run, so a program that it would reject because a
+run-time check remains can run here, and may end as a trap.
+
+## What it checks
+
+Memory is a set of objects. Each has an address that is never used again, a
+size, and for each byte whether it was written. A pointer remembers the object
+it was made from, also through a cast to `usize`, arithmetic and a cast back.
+
+| Check | Rule |
+| --- | --- |
+| an access is inside the object its pointer was made from | section 8, obligation 1 |
+| that object is live: not a local whose scope or function has ended | obligation 1; section 2, "live" |
+| every byte that a read needs was written; padding, and the payloads of other cases, are not needed | obligation 2 |
+| a moved value is not read again | section 8, "move a linear value" |
+| a value is one of its type: `bool`, an exhaustive enum, a variant's case, `*align(N)`, `multiple(N)` | obligation 3 |
+| a value is in the range of its type **at that instruction** | the checker's own facts, F1 to F6 |
+| an index, a range, a divisor or a cast that the checker proved, or `unsafe` promised, does not fail | the evidence in the IR |
+| the ranges of one `slice_copy` do not overlap | section 8, memory helpers |
+| nothing writes a string literal or an immutable global | |
+| an atomic access is aligned | section 8, cells |
+| a reference or slice is made only of live storage | section 8, raw pointers |
+
+The narrowed types make each value a test of the checker. A fact that a call
+made false is reported at the first load that relies on it.
+
+## What it does not check yet
+
+These run without a report, so a clean run says nothing about them:
+
+- borrows: B1 to B9 and E4. Two `&mut` of one place are not reported (slice 2)
+- pointers from one field to another inside one object (slice 2)
+- authorities: S1 to S4, guards, pins, CPU values. A slot freed by a pool is
+  still ordinary live memory here, with its old contents (slice 3)
+- the alignment of plain accesses, on which the memory model is silent
+- a number that lost its pointer, for example because it was copied byte by
+  byte, may reach any live object
+- data races, orderings, interrupts: there is one flow of control. Fences do
+  nothing
+- anything about caches and devices
+
+## What it refuses
+
+It stops with status 126. It never skips such an instruction:
+
+- machine instructions, `interrupt_wait` and `interrupt_notify`
+- device registers: a volatile access at an address that is in no object.
+  An `io struct` in ordinary memory works
+- `dma_*` and the protocol functions that use them
+- `publish_*` records
+- `io_read_span`, `io_readv` and the like
+- every `extern fn` except `linux_write` to descriptors 1 and 2, and
+  `linux_exit`; external symbols
+- a function that does not lower, though none is known
+- more instructions than `--internal-ir-run-limit` (100,000,000)
+- "internal: ...": the IR contradicts itself. This is a defect. One such check
+  compares the type each place is given with the type its path leads to
+
+Some instructions have no effect here and are passed over, because nothing that
+is modelled depends on them: `Activate`, `Consume`, `Cpu_begin`, `Cpu_end` and
+the fences. All but the fences become checks in slices 2 and 3.
+
+## Comparison with the compiled programs
+
+`make ir-interp-check` runs every `linux_user` program both ways and compares
+output and exit status. 110 of 122 end the same way, and `fdt` does too with
+`--long` (2 minutes). The others are refused, and `scripts/ir_interp_check.py`
+lists each with its reason and also checks that what they printed before that
+is right; `byte_slice` runs a loop too long for an
+interpreter, and `ext2_host` is not tried because it needs system calls.
+
+It costs about 90 seconds of CPU time, most of it for compiling, so no land
+runs it. Run it after a change to the lowering or the interpreter.
+
+A difference is a defect of one side. Known differences:
+
+| Program | Compiled | Here | Wrong side |
+| --- | --- | --- | --- |
+| `(a + b) as u32` with `u8` operands 200 and 100 | 300 | 44 | code generation: #1752 |
+
+## Slices
+
+1. Memory, life, initialization, the values of types; the comparison.
+2. Borrows.
+3. Authorities, pools.
+4. `make compiler-fuzz` runs its accepted programs here too.

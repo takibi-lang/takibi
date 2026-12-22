@@ -2786,6 +2786,14 @@ $(IR_COVERAGE_STAMP): $(USE_CLOSURE_OBJS) scripts/buildcheck_ir_coverage.py
 	python3 scripts/buildcheck_ir_coverage.py $(addsuffix .facts,$(USE_CLOSURE_OBJS))
 	@touch $@
 
+## ir-interp-check: every linux_user program in the reference interpreter of the
+## common IR, compared with the compiled program (#2134,
+## docs/IR_INTERPRETER.md). About 90 s of CPU time, so no lane runs it;
+## `make ir-interp-check LONG=--long` adds the ones that need minutes.
+.PHONY: ir-interp-check
+ir-interp-check: linuxbuild
+	@$(NICE_HEAVY) python3 scripts/ir_interp_check.py $(LONG) $(LINUX_USER_BINS:.exe=_exe.o)
+
 .PHONY: ir-coverage-control
 ir-coverage-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_ir_coverage.py --control $(TAKIBI)

@@ -1613,7 +1613,7 @@ let sources_mark = "# sources"
    global whose value has no form here; then the MD5 of every source file, so
    that a reader can tell a table of other sources (scripts/
    buildcheck_ir_coverage.py). [text] gets the program that lowers. Returns
-   what does not. *)
+   it, and what does not lower. *)
 let write ?text ~tables ~sources ~entries types prog =
   let line_column (loc : loc) =
     Printf.sprintf "%d:%d" loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1) in
@@ -1647,8 +1647,8 @@ let write ?text ~tables ~sources ~entries types prog =
       List.iter (fun source ->
         Printf.fprintf out "%s\t%s\n" (Digest.to_hex (Digest.file source)) source)
         sources)) tables;
-  List.concat_map (function
+  (program, List.concat_map (function
     | _, Ok _ -> []
     | (f : func), Error list ->
         List.map (fun u -> (Printf.sprintf "function '%s'" f.name, u)) list) results
-  @ List.map (fun (name, u) -> (Printf.sprintf "global '%s'" name, u)) gaps
+  @ List.map (fun (name, u) -> (Printf.sprintf "global '%s'" name, u)) gaps)

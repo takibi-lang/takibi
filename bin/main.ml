@@ -96,6 +96,8 @@ let () =
   let report_phase = ref false in
   let ir_dir = ref "" in
   let require_ir = ref false in
+  let ir_run = ref "" in
+  let ir_run_limit = ref 100_000_000 in
   let target_cpu = ref "" in
   let target_features = ref "" in
   let debug_info = ref false in
@@ -262,6 +264,14 @@ let () =
       "lower the program to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md)";
     flag "--require-ir" Development (on require_ir)
       "with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md)";
+    flag "--internal-ir-run" Development ~arg:("<function>", "a function name")
+      (Arg (fun v -> ir_run := v))
+      "run this function in the reference interpreter of the common IR instead of generating code; exits with the program's status, or 124 after a violation, 125 after a trap and 126 for what it cannot run (docs/IR_INTERPRETER.md)";
+    flag "--internal-ir-run-limit" Development ~arg:("<n>", "a number")
+      (Arg (fun v -> match int_of_string_opt v with
+         | Some n when n > 0 -> ir_run_limit := n
+         | _ -> Printf.eprintf "Error: --internal-ir-run-limit needs a positive number\n"; exit 1))
+      "stop --internal-ir-run with status 126 after this many instructions (default 100000000)";
     flag "--internal-ir-fault" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> Ir_lower.fault := v))
       "with --require-ir or --internal-ir, treat this function as one with no lowering (fault control)";
@@ -303,7 +313,7 @@ let () =
   if !require_ir && not facts_on then begin
     Printf.eprintf "Error: --require-ir requires --facts\n"; exit 1
   end;
-  if !Ir_lower.fault <> "" && not !require_ir && !ir_dir = "" then begin
+  if !Ir_lower.fault <> "" && not !require_ir && !ir_dir = "" && !ir_run = "" then begin
     Printf.eprintf "Error: --internal-ir-fault requires --require-ir or --internal-ir\n";
     exit 1
   end;
@@ -568,7 +578,7 @@ let () =
     (* HM type inference -- catches type errors and produces resolved types *)
     enter "type-check";
     Type_inf.set_held_guard_audit_enabled facts_on;
-    Expr_types.enabled := !ir_dir <> "" || !require_ir;
+    Expr_types.enabled := !ir_dir <> "" || !require_ir || !ir_run <> "";
     let prog_types = Typechecker.infer_program prog in
     if !dma_fixed_module <> "" then
       Module_scope.check_record_module ~name:!dma_fixed_module
@@ -652,7 +662,8 @@ let () =
       if caller_rules <> "" then begin
         match Kernel_caller_policy.check ~required_rx_mints:rx_mints ~rx_mints_only caller_rules graph with
         | Ok (rules, callers) ->
-            Printf.printf "PASS allowed-callers: %d guarded functions and %d reviewed callers; per rule, planted calls, function values and missing callers are checked\n%!"
+            (* With --internal-ir-run, stdout is the program's. *)
+            Printf.fprintf (if !ir_run = "" then stdout else stderr) "PASS allowed-callers: %d guarded functions and %d reviewed callers; per rule, planted calls, function values and missing callers are checked\n%!"
               rules callers
         | Error problems ->
             List.iter (Printf.eprintf "Error: %s\n") problems;
@@ -701,10 +712,10 @@ let () =
       if errors <> [] then exit 1
     end;
 
-    if !ir_dir <> "" || !require_ir then begin
+    if !Expr_types.enabled then begin
       enter "ir";
       if !ir_dir <> "" then mkdir_p !ir_dir;
-      let missing = Ir_lower.write
+      let program, missing = Ir_lower.write
           ?text:(if !ir_dir = "" then None
                  else Some (Filename.concat !ir_dir "ir.txt"))
           ~tables:((if !ir_dir = "" then []
@@ -716,6 +727,24 @@ let () =
         report_error (Ast.source_loc at) (Printf.sprintf
           "%s has no common IR: %s has no lowering yet" what construct)) missing;
       if missing <> [] then exit 1;
+      if !ir_run <> "" then begin
+        let entry = match List.find_opt (function
+            | Ast.FuncDef f -> f.name = !ir_run && f.params = []
+            | _ -> false) prog with
+          | Some (Ast.FuncDef f) -> Call_graph.definition_key prog_types f
+          | _ ->
+              Printf.eprintf "Error: --internal-ir-run names no function without parameters: '%s'\n" !ir_run;
+              exit 1 in
+        let output fd text =
+          let channel = if fd = 2 then stderr else stdout in
+          output_string channel text; flush channel in
+        match Ir_interp.run ~output ~limit:!ir_run_limit program ~entry with
+        | Finished status -> exit status
+        | Stopped report ->
+            prerr_string (Ir_interp.report_text report);
+            exit (match report.kind with
+              | Violation -> 124 | Trap -> 125 | Refused -> 126)
+      end;
       Expr_types.reset ()
     end;
 
