@@ -7,7 +7,11 @@ should not pay for one. A hang found hours into a churn run is exactly when
 one is wanted, and restarting to add it loses the hang. This asks the
 running QEMU for a stub through QMP and prints the gdb command to attach.
 
-    scripts/qemu_shell_gdbserver.py _build/kernel-churn-long-qemu [PORT]
+    scripts/qemu_shell_gdbserver.py _build/kernel-churn-long-qemu
+
+The stub is a socket beside the session's QMP socket. A TCP port would be
+shared by every worktree on the host, and GDB would attach to whichever guest
+had it.
 
 Two traps, each paid for once while chasing GitHub issue #632:
 
@@ -45,24 +49,27 @@ def qmp(sock_path: pathlib.Path, command: str) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) not in (2, 3):
+    if len(sys.argv) != 2:
         print(__doc__.splitlines()[0], file=sys.stderr)
-        print("usage: qemu_shell_gdbserver.py ARTIFACT_DIR [PORT]",
-              file=sys.stderr)
+        print("usage: qemu_shell_gdbserver.py ARTIFACT_DIR", file=sys.stderr)
         return 2
     artifact = pathlib.Path(sys.argv[1])
-    port = int(sys.argv[2]) if len(sys.argv) == 3 else 18698
     sock_path = artifact / "qmp.sock"
     if not sock_path.is_socket():
         print(f"error: no QMP socket at {sock_path}; is the shell QEMU "
               "still running?", file=sys.stderr)
         return 1
-    answer = qmp(sock_path, f"gdbserver tcp::{port}").strip()
+    # The real QMP path is already short enough for a Unix socket.
+    gdb_socket = pathlib.Path(os.path.realpath(sock_path)).with_name("gdb.sock")
+    answer = qmp(sock_path, f"gdbserver unix:{gdb_socket},server=on,wait=off").strip()
     print(f"qemu: {answer}")
+    if not gdb_socket.is_socket():
+        print(f"error: QEMU opened no gdb stub at {gdb_socket}", file=sys.stderr)
+        return 1
     repo = pathlib.Path(__file__).resolve().parent.parent
     print("attach with:")
     print(f"  gdb-multiarch -q {repo}/kernel/build/qemu/kernel.elf "
-          f"-ex 'target remote :{port}'")
+          f"-ex 'target remote {gdb_socket}'")
     return 0
 
 

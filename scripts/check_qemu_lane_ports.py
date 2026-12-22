@@ -26,10 +26,13 @@ What it reads, per lane:
     overrides -- one recipe line is one lane INSTANCE, so the same runner
     invoked three times with three different port sets is three lanes.
 
-A lane that does not call the port guard has nothing to declare and is
-skipped, which is also the honest answer: scripts/run_kernel_oops_qemutest.sh
-writes its UART to a file and only opens a gdbstub, and it does call the
-guard for that one port.
+A lane that does not call the port guard declares nothing here. For a gdbstub
+that silence is refused: GDB attaches to whatever answers, so on a shared port
+it can drive, and kill, another worktree's guest (D2901). Every place a script
+opens a QEMU gdbstub (`-gdb`, `-s`, the monitor's `gdbserver`) must name a unix
+socket, or a TCP port variable that the same script passes to the guard. A
+device this cannot read, such as `-gdb "$DEVICE"`, is refused too. OpenOCD's
+`gdb_port` is not a QEMU stub: the board lease serializes it.
 """
 
 import pathlib
@@ -37,6 +40,7 @@ import re
 import sys
 
 from pass_line import report_pass
+from source_scan import per_file
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPT_GLOB = "run_kernel_*.sh"
@@ -50,6 +54,18 @@ VAR_DEFAULT = re.compile(
     r"^(?P<var>[A-Z_]+)=\"\$\{(?P<env>[A-Z0-9_]+):-(?P<default>\d+)\}\"", re.MULTILINE
 )
 ENV_OVERRIDE = re.compile(r"(?P<env>[A-Z0-9_]+)=(?P<port>\d+)")
+
+# GitHub issue #2011: where a script opens a gdbstub, in shell or in a Python
+# argv list, and the device it names (empty when there is none to read).
+STUB = re.compile(
+    r"""(?<![\w-])(?P<how>--?gdb|gdbserver)(?![\w-])["',\s]*(?:f["'])?(?P<device>[^\s"',)\]]*)"""
+)
+# `-s` is QEMU's shorthand for `-gdb tcp::1234`. Other tools have a `-s`, so it
+# counts after a word naming QEMU in one command or array, or as a quoted word.
+STUB_SHORT = re.compile(
+    r"""(?i:qemu)(?:[^|;&\n]*|\w*\+?=\([^)]*)(?<![\w-])-s(?![\w-])|(?<!"make", )["']--?s["']"""
+)
+TCP_DEVICE = re.compile(r"tcp:[^:]*:\$\{?(?P<var>[A-Z_]+)\}?")
 
 SESSION_PORTS = REPO_ROOT / "scripts" / "qemu_session_ports.sh"
 
@@ -157,6 +173,67 @@ def lane_claims(script: pathlib.Path):
     return claims
 
 
+@per_file
+def gdbstub_problems(name: str, text: str):
+    """(stubs opened, (problem, ...)) for one script's text."""
+    code = re.sub(r"^\s*#.*\n", "", text, flags=re.MULTILINE).replace("\\\n", " ")
+    guarded = {
+        arg.group("var")
+        for call in GUARD_CALL.finditer(code)
+        for arg in GUARD_ARG.finditer(call.group("args"))
+        if arg.group("proto") == "tcp"
+    }
+    stubs, problems = 0, []
+    for stub in STUB.finditer(code):
+        device = stub.group("device")
+        if device == "none":
+            continue
+        stubs += 1
+        tcp = TCP_DEVICE.fullmatch(device)
+        if device.startswith("unix:") or (tcp and tcp.group("var") in guarded):
+            continue
+        if device.startswith("chardev:"):
+            spec = rf"""socket,(?=[^"'\s]*\bid={re.escape(device[8:])}\b)[^"'\s]*\bpath="""
+            if re.search(spec, code):
+                continue
+        problems.append(f"{name}: `{stub.group('how')} {device}`")
+    for _short in STUB_SHORT.finditer(code):
+        stubs += 1
+        problems.append(f"{name}: `-s` (tcp::1234, one port for every worktree)")
+    return stubs, tuple(problems)
+
+
+def check_gdbstubs():
+    """The number of gdbstubs opened, or None when one is refused."""
+    # The checks under scripts/ start no guest and quote refused text; a build
+    # running beside this one writes and removes scripts under kernel/build.
+    scripts = [
+        path
+        for tree, pattern in (("scripts", "*"), ("kernel", "**/*"))
+        for suffix in (".sh", ".py")
+        for path in sorted((REPO_ROOT / tree).glob(pattern + suffix))
+        if not (
+            re.match(r"(?:slow|build)?check_", path.name)
+            if tree == "scripts"
+            else path.is_relative_to(REPO_ROOT / "kernel" / "build")
+        )
+    ]
+    stubs, problems = 0, []
+    for path in scripts:
+        opened, found = gdbstub_problems(
+            str(path.relative_to(REPO_ROOT)), path.read_text(encoding="utf-8")
+        )
+        stubs += opened
+        problems += found
+    for problem in problems:
+        print(
+            f"ERROR\t{problem} opens a gdbstub that is neither a unix socket "
+            "nor a port this script passes to qemu_port_guard.py. Use "
+            '-gdb "unix:$SOCKET,server=on,wait=off" with a socket private to the run'
+        )
+    return None if problems else stubs
+
+
 def makefile_instances(script_name: str):
     """[(label, {env: port})] -- one entry per Makefile recipe running it."""
     makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
@@ -175,6 +252,10 @@ def makefile_instances(script_name: str):
 
 
 def main() -> int:
+    stubs = check_gdbstubs()
+    if stubs is None:
+        print("FAIL qemu-lane-ports: a gdbstub is open to another worktree's GDB")
+        return 1
     claimed = {}
     failed = False
     lanes = 0
@@ -220,9 +301,10 @@ def main() -> int:
         "qemu-lane-ports",
         f"{lanes} lane instances, {len(claimed)} protocol:port claims, no "
         f"duplicates, {constants['QEMU_SESSION_PORT_BLOCKS']} session "
-        "blocks fit",
+        f"blocks fit, {stubs} gdbstubs guarded or private",
         lanes=lanes,
         port_claims=len(claimed),
+        gdbstubs=stubs,
     )
     return 0
 

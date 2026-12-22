@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import os
 import selectors
-import socket
 import struct
 import subprocess
 import sys
@@ -200,18 +199,17 @@ def observe_patched_dtb(command: list[str], dtb: Path, expected: bytes,
     # `-dtb` does not replace that blob for this boot path. Pause at reset and
     # overwrite those bytes through the existing gdbstub before the first
     # instruction, so x0=0 retains the real boot contract.
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        port = reservation.getsockname()[1]
+    # The DTB's directory is private to this boot, so no other run can attach.
+    gdb_socket = dtb.with_name("gdb.sock")
     process = subprocess.Popen(
-        command + ["-S", "-gdb", f"tcp:127.0.0.1:{port}"],
+        command + ["-S", "-gdb", f"unix:{gdb_socket},server=on,wait=off"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     debugger = None
     for _ in range(10):
         debugger = subprocess.run([
             "gdb-multiarch", "--batch", "--quiet",
             "-ex", "set confirm off",
-            "-ex", f"target remote 127.0.0.1:{port}",
+            "-ex", f"target remote {gdb_socket}",
             "-ex", f"restore {dtb} binary 0",
             "-ex", "detach",
         ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=5.0)
