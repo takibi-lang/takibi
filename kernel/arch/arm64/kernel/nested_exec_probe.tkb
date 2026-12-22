@@ -99,7 +99,8 @@ fn nested_exec_probe() !{unsafe} {
     }
     // GitHub issue #1989: readlinkat checks a relative path's dirfd first,
     // as Linux's path_init: ENOTDIR here, EBADF once it is closed (below).
-    if (svc5(78, inherited_zero, "x" as *u8 as usize, vector, 1, 0) != 0xFFFFFFFFFFFFFFEC) {
+    // args[0] is a relative name.
+    if (svc5(78, inherited_zero, args[0], vector, 1, 0) != 0xFFFFFFFFFFFFFFEC) {
         nested_fail(src_loc());
     }
     let child: usize = svc5(220, 17, 0, 0, 0, 0);
@@ -119,7 +120,7 @@ fn nested_exec_probe() !{unsafe} {
         status[0] != 0 || status[1] != 0 ||
         nested_check_zero_device(inherited_zero) == false ||
         svc5(57, inherited_zero, 0, 0, 0, 0) != 0 ||
-        svc5(78, inherited_zero, "x" as *u8 as usize, vector, 1, 0) != 0xFFFFFFFFFFFFFFF7) {
+        svc5(78, inherited_zero, args[0], vector, 1, 0) != 0xFFFFFFFFFFFFFFF7) {
         nested_fail(src_loc());
     }
     let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: zero device copied zeros through duplicate and inherited descriptors\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";

@@ -494,7 +494,8 @@ private fn pipe_probe_kinds() {
     let zero: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/zero" as *u8 as usize, 0, 0, 0);
     let null: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/null" as *u8 as usize, 2, 0, 0);
     let bin: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/bin" as *u8 as usize, O_DIRECTORY, 0, 0);
-    let proc: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/proc" as *u8 as usize, O_DIRECTORY, 0, 0);
+    let proc_path: usize = "/proc" as *u8 as usize;
+    let proc: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, proc_path, O_DIRECTORY, 0, 0);
     if (zero >= PIPE_PROBE_ERROR_FLOOR || null >= PIPE_PROBE_ERROR_FLOOR ||
         bin >= PIPE_PROBE_ERROR_FLOOR || proc >= PIPE_PROBE_ERROR_FLOOR) {
         pipe_probe_fail(bs"fd-kinds: open\n");
@@ -520,7 +521,7 @@ private fn pipe_probe_kinds() {
     // a closed one, whatever the name; `proc` also shows a procfs lookup
     // made too early. Under a directory the path starts there: /bin has no
     // `proc`. The (null) stat buffer is never written.
-    let name: usize = "proc" as *u8 as usize;
+    let name: usize = proc_path + 1;
     if (svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_ENOTDIR ||
         svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_ENOTDIR ||
         svc5(OPENAT_SYSCALL, bin, name, 0, 0, 0) != LINUX_ENOENT) {
