@@ -233,6 +233,9 @@ five printed `armed hold ran`. The lanes of 609, 678, 1211 (in 635's lane) and
 probe-refusals runner) keep their own armed runs, each selecting its bit
 alone.
 
+#2181 joined the shared image and this combined boot later (six windows). Its
+reverted control is a word of the same image, so it added none.
+
 The record proves the hold ran with that window armed in that boot. It does
 not prove that the racing event landed inside the hold. That half is still
 each reverted control failing on its own signature, which is unchanged.
