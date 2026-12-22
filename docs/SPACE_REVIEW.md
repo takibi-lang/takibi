@@ -2226,5 +2226,5 @@ production 4133652 -> 4139852); data and `usable_ram_start` unchanged; BSS
 unchanged on qemu and -8192 on rpi5 (section alignment);
 `syscall_test_evidence` 112 -> 120. The EL0 test ext2 image keeps 128 free
 blocks: `/bin/pipe-probe` holds its size class by sharing one two-pipe wait,
-and `/bin/signal-boundary` fills its last block exactly. The run-time costs
+and `/bin/signal-boundary` has 24 bytes left in its last block. The run-time costs
 stated above are unchanged. Adopted.
