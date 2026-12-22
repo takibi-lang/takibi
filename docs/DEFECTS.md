@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2382 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2388 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,9 +83,9 @@ every total and trend below leaves them out.
 | kernel | 675 |
 | linux_user | 24 |
 | model | 53 |
-| test | 520 |
-| tooling | 582 |
-| docs | 99 |
+| test | 521 |
+| tooling | 586 |
+| docs | 100 |
 | hardware | 12 |
 | other | 34 |
 | worker-slip | 0 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 759 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1359 |
+| review | 1365 |
 | design | 11 |
 
 ### Prevention rung
@@ -110,10 +110,10 @@ every total and trend below leaves them out.
 | --- | --- |
 | type system | 317 |
 | compiler lint | 20 |
-| model check | 67 |
+| model check | 69 |
 | build check | 788 |
-| test | 517 |
-| none | 624 |
+| test | 520 |
+| none | 625 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 81 | 126 | 6 | 10 | 119 | 208 | 23 | 4 | 9 | 0 | 0 | 586 |
+| 2026-12 | 81 | 126 | 6 | 10 | 120 | 212 | 24 | 4 | 9 | 0 | 0 | 592 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 146 | 6 | 15 | 404 | 1 | 586 |
+| 2026-12 | 8 | 4 | 2 | 146 | 6 | 15 | 410 | 1 | 592 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 10 | 238 | 138 | 140 | 586 |
+| 2026-12 | 51 | 9 | 12 | 238 | 141 | 141 | 592 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -430,3 +430,9 @@ every total and trend below leaves them out.
 | D2951 | 2026-12-22 | test | the fdt-multibank lane chose its gdbstub port by binding port 0 and closing it before QEMU bound it, so another process could take the port in between and GDB could patch the wrong guest | build check | #2011 |
 | D2952 | 2026-12-22 | tooling | buildcheck_riscv32_compile.py compared only the undefined function names and the first diagnostic of the riscv32 mm/process core, which does not compile yet, so an ordinary type error in any of its files, riscv arch files included, passed the check | build check | #1841 |
 | D2953 | 2026-12-22 | tooling | a new riscv file that only the type-check-only core set compiles was committed without the exemption row buildcheck_kernel_source_coverage.py requires, so the land failed at the end of allcheck | test | #1841,#1973 |
+| D2954 | 2026-12-22 | tooling | no riscv-formal check noticed rvfi_intr set too often: the stock checks read it only to skip a record in pc_fwd and pc_bwd, so an over-reporting core loses checking and fails nothing (takibi-hardware BUGS.md B-0079; the cores report it correctly) | model check | #2005 |
+| D2955 | 2026-12-22 | docs | the takibi-hardware formal documents gave a liveness window and a check cycle as the same unit, left out the rv32z liveness bounds and part of what stays uncovered of an interrupt entry, and HISTORY.md had no #1983 entry | none | #2005 |
+| D2956 | 2026-12-22 | tooling | the riscv-formal csrw checks passed when a CSR never took the written value, took wrong bits, or lost the other half of a 64-bit counter; csr_ill_fff, _100 and _180 had no failing control; no S1 test wrote x0 or tried more than a few CSR addresses (takibi-hardware BUGS.md B-0080; the cores are correct) | model check | #2002 |
+| D2957 | 2026-12-22 | test | the takibi-hardware lockstep bench reported a false mismatch when mcycleh or minstreth was read with bit 31 set (B-0081) | test | #2002 |
+| D2958 | 2026-12-22 | tooling | stopping the takibi-hardware UART capture left its loader using the board after the board lease was released (B-0082) | test | #2002 |
+| D2959 | 2026-12-22 | tooling | the takibi-hardware Makefile asked for a vCPU lease that takibi refuses when TAKIBI_QEMU_VCPU_BUDGET or TAKIBI_QEMU_WORKER_VCPU_CAP is lowered, and ran three solvers under a lease of one or two on 1 to 5 CPUs (B-0083) | test | #2002 |
