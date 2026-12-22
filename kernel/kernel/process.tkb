@@ -8886,6 +8886,10 @@ fn kernel_process_current_exit_has_waiter(current_authority: borrow ProcessCurre
     return waiting;
 }
 
+// Read with no lock on every tick and syscall return. A reap of the parent on
+// another CPU can make this false once for an orphan (GitHub issue #2181).
+// That skips one voluntary switch, as finding no Ready successor does, and
+// the next tick asks again; nothing here decides who the process is.
 fn kernel_process_current_has_relative(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
@@ -14280,14 +14284,55 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
     }
 }
 
+// Whose child the current process is. An orphan's handle names the parent
+// that was reaped, so it must match again before anything is read through it.
+must_use variant ProcessParentLink {
+    Root;
+    Child(ProcessHandle);
+}
+
+// PID 1 is the Root: every other process has a parent, or had one that was
+// reaped.
+//
+// GitHub issue #2181: one hold of the run lock covers both fields. Another
+// CPU reaping the parent clears has_parent and then sets orphaned
+// (kernel_process_orphan_children), and a reader between the two stores took
+// an exiting child for PID 1: its exit never finished and its CPU was lost
+// (kernel_syscall_init_exit). The answer stays true after the hold: a process
+// with a parent can only become an orphan, and PID 1 never gets a parent.
+//
+// The other reads of this pair that take no lock do not need it:
+// - parent is written once, before the process first runs, so a reader that
+//   saw has_parent has the right handle; it must still match the handle under
+//   the lock before it reads the parent's record.
+// - has_parent alone, where false is the answer for an orphan and for PID 1
+//   alike (kernel_process_parent_is_root).
+// - a Constructing child's links: its parent is the process on this CPU.
+// - kernel_process_current_has_relative, which says why at its definition.
+private fn kernel_process_parent_link(
+        current_authority: borrow ProcessCurrent[current_process, current_phase])
+        -> ProcessParentLink !{unsafe} {
+    let guard = process_run_lock();
+    let record = scheduled_process_record_current(current_authority);
+    if (record.has_parent == false && record.orphaned == false) {
+        process_run_unlock(guard);
+        return ProcessParentLink::Root;
+    }
+    let mut parent: ProcessHandle = record.parent;
+    process_run_unlock(guard);
+    return ProcessParentLink::Child(parent);
+}
+
 fn kernel_process_is_child(current_authority: borrow ProcessCurrent[current_process, current_phase]) -> bool {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return false;
         }
     };
-    return scheduled_process_record_current(current_authority).has_parent ||
-        scheduled_process_record_current(current_authority).orphaned;
+    match kernel_process_parent_link(current_authority) {
+        ProcessParentLink::Root => { return false; }
+        ProcessParentLink::Child(_) => { return true; }
+    }
 }
 
 must_use variant ProcessCloneParentRoot {
@@ -14848,11 +14893,11 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
             return __running_result;
         }
     };
-    if (scheduled_process_record_current(current_authority).has_parent == false &&
-        scheduled_process_record_current(current_authority).orphaned == false) { { let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span)); process_current_end(current_authority); return __running_result; } }
+    let mut parent: ProcessHandle = match kernel_process_parent_link(current_authority) {
+        ProcessParentLink::Root => { let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span)); process_current_end(current_authority); return __running_result; }
+        ProcessParentLink::Child(linked) => { linked }
+    };
     let mut child: ProcessHandle = process_current_handle(current_authority);
-    let mut parent: ProcessHandle =
-        scheduled_process_record_current(current_authority).parent;
     kernel_process_trace_record(
         ProcessTraceExit, scheduled_process_pid_of_handle(child),
         child.generation,
