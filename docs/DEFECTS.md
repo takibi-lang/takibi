@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2396 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2398 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,13 +79,13 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 338 |
+| compiler | 339 |
 | kernel | 676 |
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
 | tooling | 587 |
-| docs | 100 |
+| docs | 101 |
 | hardware | 12 |
 | other | 34 |
 | worker-slip | 0 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 759 |
+| test | 760 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1371 |
+| review | 1372 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 317 |
 | compiler lint | 20 |
 | model check | 69 |
-| build check | 788 |
-| test | 522 |
+| build check | 789 |
+| test | 523 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 85 | 127 | 6 | 10 | 120 | 213 | 24 | 4 | 9 | 0 | 0 | 598 |
+| 2026-12 | 86 | 127 | 6 | 10 | 120 | 213 | 25 | 4 | 9 | 0 | 0 | 600 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 146 | 6 | 15 | 416 | 1 | 598 |
+| 2026-12 | 8 | 4 | 2 | 147 | 6 | 15 | 417 | 1 | 600 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 12 | 238 | 143 | 145 | 598 |
+| 2026-12 | 51 | 9 | 12 | 239 | 144 | 145 | 600 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -444,3 +444,5 @@ every total and trend below leaves them out.
 | D2965 | 2026-12-22 | kernel | an exiting process read has_parent and then orphaned of its own record without the run lock, while the reap of its parent on another core clears the first and then sets the second under that lock; a read between the two stores saw neither, and the child took PID 1's exit, which logs the line and spins on its CPU for good, so the child's record, root and pages are never given back | test | #2181,#1345,#2132 |
 | D2966 | 2026-12-22 | worker-slip | the first form of the #2181 fix asked a bool helper and then read the parent handle with no visible has_parent test, and langcheck was not run before the kernel build | build check | #2181 |
 | D2990 | 2026-12-22 | compiler | the region library reads pool slot words with plain loads under the pool lock (region_alloc, region_pool_shrink and the pool's counts) while region_unpin and region_retire change the same words by compare-exchange without the lock, which docs/MEMORY_MODEL.md calls a data race | none | #2133 |
+| D3000 | 2026-12-22 | compiler | code generation loaded the slice or pointer base of an indexed place after its index and, for a store, after the assigned value, so an index or value that replaced its own base moved the access to the new storage; where the slice's minimum length had been proved and its address taken before the condition, the accepted access was out of bounds | test | #2208,#2134 |
+| D3001 | 2026-12-22 | docs | a new linux_user test failed the use-closure check at the end of make linuxbuild, because the skill that lists the edits a new test needs did not name its use lines and its app_main inventory row | build check | #2208,#1860 |
