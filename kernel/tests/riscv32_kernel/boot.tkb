@@ -10,11 +10,13 @@
 //      prints PASS (#1671 slice d);
 //   4. lets every hart take TICKS_PER_HART interrupts from its own Sstc
 //      timer, with no tick sent between harts, and prints PASS (#1675);
-//   5. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
+//   5. takes one timer interrupt inside el1_preempt_spin's loop (#1841
+//      slice 19) and prints PASS when its registers survived;
+//   6. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
 //      identity, a root and kernel_mmu_activate), checks that the live
 //      tables keep W^X and that activating a root under ASID 0 flushes,
 //      and prints PASS;
-//   6. copies a small user program into a user page and enters U through
+//   7. copies a small user program into a user page and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
 //      through the SiFive test finisher.
@@ -33,6 +35,7 @@ use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/frame_record.tkb";
 use "kernel/arch/@/kernel/caller_frame_extern.tkb";
+use "kernel/arch/@/kernel/el1_preempt_spin_extern.tkb";
 use "kernel/arch/@/kernel/frame_pointer.tkb";
 use "kernel/arch/@/kernel/frame_resume.tkb";
 use "kernel/arch/@/kernel/exception_evidence.tkb";
@@ -175,6 +178,22 @@ fn timers_pass_line() -> []const u8 {
 
 fn timers_fail_line() -> []const u8 {
     return bs"FAIL riscv32 timers: a hart did not tick on its own timer\n";
+}
+
+fn spin_pass_line() -> []const u8 {
+    return bs"PASS riscv32 spin: registers survived a tick inside the loop\n";
+}
+
+fn spin_no_tick_line() -> []const u8 {
+    return bs"FAIL riscv32 spin: no single tick during the spin\n";
+}
+
+fn spin_outside_line() -> []const u8 {
+    return bs"FAIL riscv32 spin: the tick's sepc is not inside the loop\n";
+}
+
+fn spin_register_line() -> []const u8 {
+    return bs"FAIL riscv32 spin: a register did not survive the tick\n";
 }
 
 fn dma_pass_line() -> []const u8 {
@@ -503,6 +522,40 @@ fn timers_check() {
     stop();
 }
 
+// GitHub issue #1841 slice 19: one tick interrupts el1_preempt_spin's loop
+// (kernel/arch/riscv/kernel/el1_preempt_spin.S) and returns to it, through
+// the same generated entry and sret the kernel will switch in; nothing
+// switches here. The tick comes after a tenth of tick_interval (100 us,
+// 100000 instructions under the runner's -icount shift=0) and the loop runs
+// for 400000, so one bounded call is enough whatever the host load.
+const SPIN_TICKS_PER_INTERVAL: usize = 10;
+const SPIN_ROUNDS: usize = 200000;
+
+fn preempt_spin_check() {
+    let before: usize = riscv_trap_timer_count(0);
+    riscv_timer_interrupt_enable();
+    riscv_timer_arm(tick_interval / SPIN_TICKS_PER_INTERVAL);
+    riscv_interrupts_on();
+    let survived: usize = el1_preempt_spin(SPIN_ROUNDS);
+    riscv_interrupts_off();
+    // The tick was the last trap, so sepc is still where it returned to.
+    let pc: usize = csrr_sepc();
+    riscv_timer_disarm();
+    if (riscv_trap_timer_count(0) != before + 1) {
+        uart_puts(spin_no_tick_line());
+        stop();
+    }
+    if (pc < el1_preempt_spin_begin_address() || pc >= el1_preempt_spin_end_address()) {
+        uart_puts(spin_outside_line());
+        stop();
+    }
+    if (survived != 1) {
+        uart_puts(spin_register_line());
+        stop();
+    }
+    uart_puts(spin_pass_line());
+}
+
 fn ipi_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
@@ -813,6 +866,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     traps_check(dtb);
     ring_check(dtb);
     timers_check();
+    preempt_spin_check();
     dma_check();
     plic_check();
     for i: usize in 0..<16 {

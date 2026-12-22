@@ -21,13 +21,15 @@ run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc
     Sstc timer interrupt through it, releases harts 1-3 and passes one
     ACLINT SSWI IPI around the ring 0 -> 1 -> 2 -> 3 -> 0 (#1671 slice d),
     lets every hart take three ticks from its own Sstc timer (#1675),
+    takes one timer interrupt inside el1_preempt_spin's loop, whose
+    registers must survive it (el1_preempt_spin.S, #1841 slice 19),
     cleans a DMA buffer once through Zicbom cbo.clean (#1867: execution
     only, QEMU has no cache model),
     turns Sv32 on through kernel/arch/riscv/mm/mmu.tkb and checks the
     kernel identity's permissions (#1841), and enters a user
     program in U-mode that writes one line and exits through ecall.
     Requires exactly the boot line, the traps PASS line, the ring PASS
-    line, the timers PASS line, the dma, plic and mmu PASS lines, the user's line and the user PASS line, and a clean finisher exit
+    line, the timers PASS line, the spin, dma, plic and mmu PASS lines, the user's line and the user PASS line, and a clean finisher exit
     within the timeout. Four vCPUs through scripts/qemu.sh under the
     host-wide lease (#719). A run that times out is refused with every
     hart's pc, sstatus, sie, sip and stimecmp and the ring and tick
@@ -71,6 +73,9 @@ An S-mode store to the kernel text and a fetch from kernel data must print
 the exception evidence and park; a writable and executable kernel megapage
 and a wrong ASID in satp must print their mmu FAIL lines (#1841 slice 15),
 and so must a satp write under ASID 0 with no flush (#1841 slice 18).
+An el1_preempt_spin.S planted to change one register in its loop, one whose
+begin address is its end, and a boot.tkb that never arms the timer for the
+spin must print the three spin FAIL lines (#1841 slice 19).
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -99,6 +104,10 @@ PROBES = os.path.join(HARNESS, "probes.S")
 # calls as the irqsoff walk does.
 CALLER_FRAME = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                             "caller_frame.S")
+# The spin a preemption interrupts (#1841 slice 19). QEMU virt's kernel only:
+# the SoC harness roots do not call it.
+SPIN = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                    "el1_preempt_spin.S")
 # The Takibi symbols assembly may name (#1133, #1676): entry.S calls main
 # (hart 0) and secondary_main (harts 1-3) and points stvec at the
 # generated trap entry.
@@ -112,6 +121,7 @@ BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
+            + b"PASS riscv32 spin: registers survived a tick inside the loop\n"
             + b"PASS riscv32 dma: zicbom clean\n"
             + b"PASS riscv32 plic: claim uart complete\n"
             + b"PASS riscv32 mmu: kernel identity W^X, satp names the root, "
@@ -146,7 +156,25 @@ TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
-DMA_PASS = TIMERS_PASS + b"PASS riscv32 dma: zicbom clean\n"
+# GitHub issue #1841 slice 19: one tick inside el1_preempt_spin's loop.
+SPIN_PASS = TIMERS_PASS + (b"PASS riscv32 spin: registers survived a tick "
+                           b"inside the loop\n")
+SPIN_NO_TICK = TIMERS_PASS + (b"FAIL riscv32 spin: no single tick during the "
+                              b"spin\n")
+SPIN_OUTSIDE = TIMERS_PASS + (b"FAIL riscv32 spin: the tick's sepc is not "
+                              b"inside the loop\n")
+SPIN_REGISTER = TIMERS_PASS + (b"FAIL riscv32 spin: a register did not "
+                               b"survive the tick\n")
+# boot.tkb plant: the timer is never armed for the spin. el1_preempt_spin.S
+# plants: the loop changes t4, as a trap path that lost it would; the begin
+# address is the end's, so no sepc is inside.
+SPIN_ARM = "    riscv_timer_arm(tick_interval / SPIN_TICKS_PER_INTERVAL);\n"
+SPIN_NO_ARM = "    // riscv_timer_arm(tick_interval / SPIN_TICKS_PER_INTERVAL);\n"
+SPIN_TURN = "    bnez  a0, el1_preempt_spin_begin\n"
+SPIN_TURN_T4 = "    li    t4, 0\n" + SPIN_TURN
+SPIN_BEGIN = "    la    a0, el1_preempt_spin_begin\n"
+SPIN_BEGIN_AT_END = "    la    a0, el1_preempt_spin_end\n"
+DMA_PASS = SPIN_PASS + b"PASS riscv32 dma: zicbom clean\n"
 # GitHub issue #1844 slice 4: the PLIC claims the UART's THRE interrupt on
 # hart 0's S context, and after the source is silenced and the claim
 # completed, claims nothing.
@@ -393,7 +421,8 @@ def compile_main(takibi, main, obj, platform):
 
 
 def build_kernel(takibi, out, start_text=None, probes_text=None,
-                 main_text=None, platform=None, image_check=True):
+                 main_text=None, platform=None, image_check=True,
+                 spin_text=None):
     """Link the kernel; platform is a SOC_PLATFORMS entry (#1628), or None
     for QEMU virt. A SoC kernel is returned as the flat image its boot ROM
     copies."""
@@ -427,13 +456,22 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     assemble(probes, probes_o)
     caller_o = os.path.join(out, "caller_frame.o")
     assemble(CALLER_FRAME, caller_o)
+    arch_o = [caller_o]
+    if not platform:
+        spin = SPIN
+        if spin_text is not None:
+            spin = os.path.join(out, "planted_el1_preempt_spin.S")
+            with open(spin, "w") as f:
+                f.write(spin_text)
+        arch_o.append(os.path.join(out, "el1_preempt_spin.o"))
+        assemble(spin, arch_o[1])
     head_o = []
     if platform:
         head_o = [os.path.join(out, "header.o")]
         assemble(SOC_HEADER, head_o[0])
     link = SOC_LINK if platform else os.path.join(ARCH_BOOT, "link_qemu.ld")
     elf = os.path.join(out, "kernel.elf")
-    run(["ld.lld-20", "-T", link] + head_o + [start_o, probes_o, caller_o, obj, "-o", elf])
+    run(["ld.lld-20", "-T", link] + head_o + [start_o, probes_o] + arch_o + [obj, "-o", elf])
     # GitHub issue #1676: the sret path and assembly entries, on the image.
     # A planted entry.S (hung start, S-mode ecall) is meant not to enter
     # Takibi, so only the real entry.S is held to the declared entries.
@@ -441,7 +479,7 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
         run([sys.executable, os.path.join(ROOT, "scripts",
                                           "buildcheck_riscv32_asm_invariants.py"),
              elf, "--takibi-object", obj, "--asm-entries", ASM_ENTRIES,
-             "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS, start_o, probes_o, caller_o] + head_o)
+             "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS, start_o, probes_o] + arch_o + head_o)
     if platform:
         image = os.path.join(out, "kernel.bin")
         run(["llvm-objcopy-20", "-O", "binary", elf, image])
@@ -643,7 +681,8 @@ def main(argv):
         report_pass(lane, "the boot ROM dropped to S-mode; a breakpoint, an "
                     "illegal instruction and a timer interrupt went through "
                     "the generated sret path; an ACLINT SSWI IPI went round "
-                    "four harts; dma_prepare_tx ran Zicbom cbo.clean; "
+                    "four harts; el1_preempt_spin's registers survived a "
+                    "tick inside its loop; dma_prepare_tx ran Zicbom cbo.clean; "
                     "the arch mmu API's kernel identity kept W^X; "
                     "a user program ran under Sv32 "
                     "and exited in %.2fs" % secs, boots=1)
@@ -677,7 +716,7 @@ def main(argv):
     with open(MAIN) as f:
         main_text = f.read()
     for needle in (USER_WRITE_ECALL, USER_MAPPING, RING_SEND, OWN_TICKS,
-                   PLIC_ENABLE, MMU_ACTIVATE, MMU_CHECK, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
+                   PLIC_ENABLE, SPIN_ARM, MMU_ACTIVATE, MMU_CHECK, TRAPS_WAIT, FRAME_POINTER_USE, FRAME_RESUME_USE):
         if main_text.count(needle) != 1:
             raise SystemExit("FAIL %s-controls: %r not once in %s"
                              % (lane, needle, MAIN))
@@ -722,6 +761,21 @@ def main(argv):
     plic_off = build_kernel(takibi, os.path.join(out, "plic-no-enable"),
                             main_text=main_text.replace(PLIC_ENABLE,
                                                         PLIC_NO_ENABLE))
+    spin_no_tick = build_kernel(takibi, os.path.join(out, "spin-no-tick"),
+                                main_text=main_text.replace(SPIN_ARM,
+                                                            SPIN_NO_ARM))
+    with open(SPIN) as f:
+        spin_text = f.read()
+    for needle in (SPIN_TURN, SPIN_BEGIN):
+        if spin_text.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (lane, needle, SPIN))
+    spin_register = build_kernel(takibi, os.path.join(out, "spin-register"),
+                                 spin_text=spin_text.replace(SPIN_TURN,
+                                                             SPIN_TURN_T4))
+    spin_outside = build_kernel(takibi, os.path.join(out, "spin-outside"),
+                                spin_text=spin_text.replace(
+                                    SPIN_BEGIN, SPIN_BEGIN_AT_END))
     # "extern fn rv_probe_illegal();" is boot.tkb's own declaration.
     decl = "extern fn rv_probe_illegal();\n"
     if main_text.count(decl) != 1:
@@ -767,6 +821,12 @@ def main(argv):
              TIMERS_FAIL, MACHINE, SMP),
             ("a PLIC source never enabled on hart 0", plic_off,
              PLIC_NOT_CLAIMED, MACHINE, SMP),
+            ("no timer armed for the spin", spin_no_tick, SPIN_NO_TICK,
+             MACHINE, SMP),
+            ("a register changed inside the spin", spin_register,
+             SPIN_REGISTER, MACHINE, SMP),
+            ("a tick outside the spin's bounds", spin_outside, SPIN_OUTSIDE,
+             MACHINE, SMP),
             ("no ACLINT SSWI (aclint=off)", kernel, RING_NO_SSWI,
              "virt", SMP),
             ("two harts (-smp 2)", kernel, RING_TWO_HARTS, MACHINE, 2)]:
@@ -853,7 +913,9 @@ def main(argv):
                 "wrong stval prints its FAIL line and is refused as a load "
                 "fault, a hart that drops the IPI ring, "
                 "harts that never arm their own timer, "
-                "aclint=off and -smp 2 print their ring FAIL lines; a wrong "
+                "a spin with no tick, with a tick outside its bounds or "
+                "with a changed register, "
+                "aclint=off and -smp 2 print their FAIL lines; a wrong "
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
                 "are refused within their bounds, the hung start's refusal "
@@ -861,7 +923,7 @@ def main(argv):
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
-                cases=len(cases) + 17)
+                cases=len(cases) + 20)
     return 0
 
 

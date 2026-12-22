@@ -700,7 +700,8 @@ def arch_root_extra(root):
 
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S",
-            "kernel/arch/riscv/kernel/caller_frame.S"]
+            "kernel/arch/riscv/kernel/caller_frame.S",
+            "kernel/arch/riscv/kernel/el1_preempt_spin.S"]
 
 # Coordinator decisions D5 and the #1841 slice 2 exception: every
 # `riscv stub:` marker under kernel/arch/riscv, with the issue that removes
@@ -748,7 +749,6 @@ CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
 # can also add names it uncovers; it records them here.
 CORE_UNDEFINED = frozenset("""
 disk_read_sectors disk_status disk_write_sectors
-el1_preempt_spin_begin_address
 kernel_signal_return_deliver
 kernel_signal_return_deliver_selected
 kernel_syscall_uart_deliver kernel_syscall_wait4_deliver

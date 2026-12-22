@@ -1,0 +1,13 @@
+// extern fn declarations for kernel/arch/riscv/kernel/el1_preempt_spin.S
+// (GitHub issues #638 stage 8, #1841), the names arm64 declares in
+// kernel/arch/arm64/kernel/user_entry_extern.tkb. A file of its own because
+// the riscv user_entry_extern.tkb is still a stub, which no running lane may
+// link; this one is linked by riscv32-kernel-qemu.
+
+// The spin a real S-mode preemption interrupts; 1 when its registers
+// survived. `rounds` is at least 1.
+extern fn el1_preempt_spin(rounds: usize) -> usize;
+
+// The loop alone: a tick with its sepc in [begin, end) interrupted it.
+extern fn el1_preempt_spin_begin_address() -> usize;
+extern fn el1_preempt_spin_end_address() -> usize;

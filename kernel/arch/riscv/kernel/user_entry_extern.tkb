@@ -6,6 +6,8 @@
 // marker. EXC_CONTEXT_SIZE is trap_frame.tkb's.
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
 use "kernel/mm/page.tkb";
+// The preemption spin's externs, which have their assembly (#1841 slice 19).
+use "kernel/arch/riscv/kernel/el1_preempt_spin_extern.tkb";
 
 // fence.i after writing `length` bytes of user code at `address` (identity-
 // mapped kernel view), before its executable user mapping is published.
@@ -27,10 +29,6 @@ extern fn el0_context_set_sp(frame: borrow FrameRef[process, ExceptionLevel::El0
 extern fn el0_context_set_tp(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
 extern fn el0_context_retry_syscall(frame: borrow FrameRef[process, ExceptionLevel::El0]);
 extern fn el0_context_resume(frame: sink FrameRef[process, level]) !{noreturn};
-
-// GitHub issue #638 stage 8: the spin a real S-mode preemption interrupts;
-// 1 when its registers survived.
-extern fn el1_preempt_spin(rounds: usize) -> usize;
 
 extern fn kernel_idle_exit_enter() !{noreturn};
 extern fn kernel_idle_yield_enter() !{noreturn};
