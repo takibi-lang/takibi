@@ -53,10 +53,13 @@ arch-riscv <takibi>
     --arch-dir kernel/arch/riscv, so its `kernel/arch/@/` closure comes from
     the riscv tree, and must reach phase done (no object is emitted; unused
     functions allowed, since a root is a closure, not an image). Each
-    #1841 slice appends the root its arch files make compile; every .S file
-    in ARCH_ASM assembles with llvm-mc. Control: in a symlink tree that
-    lacks one arch file of the newest root, the compile must fail with a
-    diagnostic naming that file (not an uncaught exception).
+    #1841 slice appends the root its arch files make compile. CORE_SET,
+    which does not compile yet, may report only the diagnostics pinned in
+    CORE_UNDEFINED and CORE_DIAGNOSTICS, and none in a riscv arch file. Every
+    .S file in ARCH_ASM assembles with llvm-mc. Controls: in a symlink tree
+    that lacks one arch file of the newest root, the compile must fail with
+    a diagnostic naming that file (not an uncaught exception); a type error
+    planted in a core file is refused.
     The `riscv stub:` markers under kernel/arch/riscv must equal ARCH_STUBS
     (each naming the issue that removes it), and neither the Makefile nor a
     scripts/run_riscv32_*.py runner may name a stub's file, so no running
@@ -750,6 +753,37 @@ platform_init platform_world_stop_notify
 virtio_blk_capacity_sectors
 """.split())
 UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
+# The core set's other diagnostics, (file, message) (#1841 slice 16). Until
+# then only undefined functions and the first diagnostic were compared, so
+# an ordinary type error in any core file passed. Shrink-only: a
+# diagnostic that is neither here nor an undefined function is refused, and
+# so is a row the compiler no longer reports. A file under ARCH_DIR may
+# report nothing at all, not even an undefined function. Not seen: a second
+# error with the same file and message as a row, an error the compiler does
+# not reach in a function that has already failed, and whatever the phases
+# after type-check would report.
+_NO_EVENT = (" has no lowering for target 'riscv32-unknown-none-elf': "
+             "interrupt event wait/notify needs a retained event (ARM "
+             "wfe/sev), and WFI is not a substitute")
+CORE_DIAGNOSTICS = frozenset([
+    # TerminalIoAfter is terminal_io.tkb's, which is not in the core set;
+    # `after` is the binding that fails with it.
+    ("kernel/drivers/serial/terminal_state.tkb",
+     "unknown enum or variant 'TerminalIoAfter'"),
+    ("kernel/drivers/serial/terminal_state.tkb", "Unbound variable: after"),
+    # The event wait has no riscv lowering yet (docs/EVENT_WAIT_PORTING.md).
+    ("kernel/kernel/workload_profile.tkb", "interrupt_wait" + _NO_EVENT),
+    ("kernel/kernel/process.tkb", "interrupt_notify" + _NO_EVENT),
+    # Declared by the arm64 mm/mmu.tkb only.
+    ("kernel/kernel/process.tkb",
+     "Unbound variable: KERNEL_STACK_GUARD_BYTES"),
+    ("kernel/kernel/process.tkb", "Unbound variable: percpu_stack_end"),
+    # Bindings of undefined mmu_process_stack_* calls.
+    ("kernel/kernel/process.tkb", "Unbound variable: pages"),
+    ("kernel/kernel/process.tkb", "Unbound variable: valid"),
+])
+CORE_SUMMARY_RE = re.compile(
+    r"^Error: \d+ function\(s\) failed to type-check \(listed above\)$")
 
 
 def undefined_failures(out, pinned=None):
@@ -765,22 +799,57 @@ def undefined_failures(out, pinned=None):
                         "CORE_UNDEFINED in this commit"
                         % " ".join(sorted(pinned - found)))
     return failures
+
+
+def diagnostic_failures(out, pinned=None):
+    pinned = CORE_DIAGNOSTICS if pinned is None else pinned
+    failures = []
+    found = set()
+    for line in out.splitlines():
+        if (not line.strip() or PHASE.match(line)
+                or CORE_SUMMARY_RE.match(line)):
+            continue
+        match = DIAG.match(line)
+        if match is None:
+            failures.append("core set: unrecognized compiler output: " + line)
+            continue
+        key = match.groups()
+        undefined = UNDEFINED_RE.fullmatch(key[1]) is not None
+        if key[0].startswith(ARCH_DIR + "/"):
+            failures.append("core set: a riscv arch file must report "
+                            "nothing: " + line)
+        elif not undefined:
+            found.add(key)
+            if key not in pinned:
+                failures.append("core set: unexpected diagnostic: " + line)
+    for path, message in sorted(pinned - found):
+        failures.append("core set: %s no longer reports %r -- remove it from "
+                        "CORE_DIAGNOSTICS in this commit" % (path, message))
+    return failures
+
+
 PHASES = ["parse", "type-check", "unused-check", "lower", "done"]
 
 
 ARCH_FACTS = "_build/riscv32-arch-facts"
 
+# What the control plants in a core file: a type error that is not an
+# undefined name.
+CORE_PLANT = ("\nfn core_check_planted() -> usize {\n    return true;\n}\n")
+CORE_PLANT_FILES = ["kernel/arch/riscv/mm/mmu.tkb",
+                    "kernel/mm/address_space.tkb"]
 
-def core_failures(takibi, frontier=None):
+
+def core_failures(takibi, frontier=None, cwd=None):
     want_phase, want_text = frontier or CORE_FRONTIER
-    proc, out = arch_compile(takibi, CORE_SET, extra=["--regions"])
+    proc, out = arch_compile(takibi, CORE_SET, cwd=cwd, extra=["--regions"])
     phase, why = compile_phase(out)
     if phase not in PHASES:
         return ["core set: no phase reported (%s)\n%s" % (why, out.strip())]
     if frontier is None:
-        undefined = undefined_failures(out)
-        if undefined:
-            return undefined
+        failures = undefined_failures(out) + diagnostic_failures(out)
+        if failures:
+            return failures
     first = next((l for l in out.splitlines()
                   if l.strip() and not l.startswith("takibi-phase")), "")
     if phase == want_phase and (want_text is None or want_text in first):
@@ -1040,6 +1109,37 @@ def arch_riscv(takibi):
                 "kernel_tick_count_of", "mmu_pte_update", "mmu_init_root"]))):
         print("FAIL riscv32-arch-riscv-control: the core undefined-name "
               "ratchet accepted a wrong set", file=sys.stderr)
+        return 1
+    # Control (#1841 slice 16): an ordinary type error planted in a riscv
+    # arch file or in a neutral core file is refused by its own line. Both
+    # passed before CORE_DIAGNOSTICS.
+    for planted in CORE_PLANT_FILES:
+        with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+            arch_tree_without(tmp, planted)
+            with open(planted) as f:
+                text = f.read()
+            with open(os.path.join(tmp, planted), "w") as f:
+                f.write(text + CORE_PLANT)
+            found = core_failures(takibi, cwd=tmp)
+        if len(found) != 1 or planted not in found[0] \
+                or "cannot unify bool with usize" not in found[0]:
+            print("FAIL riscv32-arch-riscv-control: a type error planted in "
+                  "%s: want one failure naming it, got %s"
+                  % (planted, found), file=sys.stderr)
+            return 1
+    # Control: the pinned rows alone pass; a new diagnostic, a gone row, an
+    # undefined function in an arch file and an unparsed line do not.
+    row = ("kernel/kernel/a.tkb", "Unbound variable: x")
+    sample = 'File "%s", line 1, character 2: %s\n' % row
+    arch_line = ('File "%s/mm/mmu.tkb", line 1, character 2: Undefined '
+                 'function: f\n' % ARCH_DIR)
+    if (diagnostic_failures(sample, {row})
+            or not diagnostic_failures(sample, frozenset())
+            or not diagnostic_failures("", {row})
+            or not diagnostic_failures(sample + arch_line, {row})
+            or not diagnostic_failures(sample + "Error: other\n", {row})):
+        print("FAIL riscv32-arch-riscv-control: the core diagnostic list "
+              "accepted a wrong set", file=sys.stderr)
         return 1
     # Control: a frontier pinned later than the real one is a regression,
     # and one pinned earlier is an unrecorded advance; both are refused.
