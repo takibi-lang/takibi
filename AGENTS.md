@@ -372,9 +372,11 @@ in it because unlike those it touches no board. It is what
 `make cicheck-lang`, `cicheck-models`, `cicheck-debug` (the debugger-driven
 QEMU lanes), `cicheck-qemu`, `cicheck-racelong` and
 `cicheck-race` (the race-window QEMU lanes, the two longest apart) whose union is cicheck, each setting up only the tools
-its lanes use (#816; `scripts/check_ci_parts.py`). Each job fails once it uses 75%
-of its time limit (`scripts/ci_time_budget.py`): split a part or explain the
-growth rather than raising the limit.
+its lanes use (#816; `scripts/check_ci_parts.py`). Each job fails once its own
+work uses 75% of its time limit (`scripts/ci_time_budget.py`): split a part or
+explain the growth rather than raising the limit. Toolchain setup counts only
+up to its normal length; a job that is over only because setup was slow gets a
+warning annotation (#2233).
 
 `cicheck-as-ci` runs the same target pinned to four cores with one lane at a
 time and CI's wider guest timeout, so a failure that only appears on a runner

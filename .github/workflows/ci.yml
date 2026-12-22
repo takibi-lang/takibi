@@ -13,8 +13,9 @@ name: CI
 # models grew from 5 to roughly 15 minutes of a four-core runner (protocol
 # trace TLC windows #606, WorldStopRetry liveness #641, litmus #645, LogRing
 # #613). scripts/check_ci_parts.py keeps the matrix and the Makefile parts in
-# step, and scripts/ci_time_budget.py fails a part that used more than
-# three quarters of its limit, so growth is reported while it still passes.
+# step, and scripts/ci_time_budget.py fails a part whose own work used more
+# than three quarters of its limit, so growth is reported while it still
+# passes. Slow toolchain setup is reported beside it, not as growth (#2233).
 #
 # The RPi5 lane is absent deliberately, not by oversight. A
 # GitHub-hosted runner has no board. A self-hosted runner on the machine that
@@ -96,6 +97,19 @@ jobs:
       - name: Fetch pinned rootfs fixtures
         run: bash scripts/run_lane.sh ci-fixture-apks make -k -j1 kernel-fixture-apks
 
+      # GitHub issue #2233: a part fetches about 333 MB of packages, 181 MB
+      # of them inside setup-ocaml, and the archive mirror of some runner
+      # regions serves them at 50 to 300 kB/s. The newest saved set is
+      # restored here; ci_apt_cache.py admits a file only when its SHA-256 is
+      # the signed index's. The key never exists, so restore-keys picks the
+      # newest set; the save after setup-ocaml names each set by its content.
+      - name: Package cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/apt-debs
+          key: apt-debs-newest
+          restore-keys: apt-debs-
+
       - name: Toolchain packages
         run: |
           bash scripts/run_lane.sh ci-apt bash -euo pipefail -c '
@@ -108,6 +122,8 @@ jobs:
               [ "$wait" = 0 ] && return 1
               echo "apt failed, retrying in ${wait}s"; sleep "$wait"; done; }
             retry sudo apt-get update
+            sudo python3 scripts/ci_apt_cache.py admit \
+              /home/runner/apt-debs /var/cache/apt/archives
             # ipxe-qemu carries efi-virtio.rom. It arrives as a Recommends
             # of qemu-system-arm, which --no-install-recommends drops, and
             # without it a lane using a virtio PCI device dies at
@@ -155,6 +171,18 @@ jobs:
         with:
           ocaml-compiler: "5.4.0"
 
+      # After setup-ocaml, whose own apt-get install is the larger half.
+      - id: apt-debs
+        name: Collect fetched packages
+        run: python3 scripts/ci_apt_cache.py collect /var/cache/apt/archives /home/runner/apt-debs
+
+      - name: Save the package cache (new packages only)
+        if: steps.apt-debs.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/apt-debs
+          key: apt-debs-${{ steps.apt-debs.outputs.key }}
+
       - name: OCaml dependencies
         run: |
           bash scripts/run_lane.sh ci-opam bash -euo pipefail -c '
@@ -187,6 +215,12 @@ jobs:
       - name: Build herd7 (cache miss only)
         if: steps.herd7-cache.outputs.cache-hit != 'true' && matrix.part == 'models'
         run: bash scripts/run_lane.sh ci-herd7 bash scripts/build_herd7.sh /home/runner/herd7
+
+      # GitHub issue #2233: from here on the minutes are this repository's own
+      # work; before it they are downloads and tool builds. The time budget
+      # judges the two apart.
+      - name: Checks start
+        run: echo "CI_CHECKS_START=$(date +%s)" >> "$GITHUB_ENV"
 
       # The QEMU parts' kernel images on every core, before the
       # one-lane-at-a-time run below (#816 follow-up). Run 39108650565 spent
@@ -288,11 +322,12 @@ jobs:
             kernel/build/qemu/*.elf
             kernel/build/rpi5/user_payload.elf
 
-      # GitHub issue #816: a part past three quarters of its limit fails
-      # here, while it still finishes, instead of being cancelled later with
-      # no verdict and no timing.
+      # GitHub issue #816: a part whose own work passes three quarters of its
+      # limit fails here, while it still finishes, instead of being cancelled
+      # later with no verdict and no timing. A part that is over only because
+      # its setup was slow gets a warning annotation (#2233).
       - name: CI time budget
-        run: python3 scripts/ci_time_budget.py "$CI_JOB_START" _build/lane-timing
+        run: python3 scripts/ci_time_budget.py "$CI_JOB_START" "$CI_CHECKS_START" "${{ matrix.part }}" _build/lane-timing
 
       - name: Where the time went
         if: always()
@@ -312,7 +347,10 @@ jobs:
             echo '```'
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
               --jq '.jobs[] | select(.name == "hardware-free (${{ matrix.part }})") | .steps[]
-                    | "\(.conclusion // "running")\t\(.name)"' 2>&1 || true
+                    | (if .started_at and .completed_at
+                       then "\((.completed_at | fromdate) - (.started_at | fromdate))s"
+                       else "-" end) as $took
+                    | "\(.conclusion // "running")\t\($took)\t\(.name)"' 2>&1 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
         env:

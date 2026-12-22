@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail a CI part that used more than its time budget (GitHub issue #816).
 
-usage: ci_time_budget.py JOB_START_EPOCH [LANE_TIMING_DIR]
+usage: ci_time_budget.py JOB_START_EPOCH CHECKS_START_EPOCH PART [LANE_TIMING_DIR]
 
 The hardware-free job's `timeout-minutes` in .github/workflows/ci.yml is a
 hard limit: a part that reaches it is cancelled with no verdict and, before
@@ -11,6 +11,14 @@ every run still green, so nothing said it was growing. This step runs after
 the checks and fails the part once it has used more than BUDGET_FRACTION of
 the limit, while the part still finishes and its lane timing is printed --
 a red run that names the slowest lanes instead of a cancelled one.
+
+GitHub issue #2233: the time before CHECKS_START_EPOCH is toolchain setup, and
+a slow package mirror once made it 20 to 65 minutes with every check normal,
+so the budget named growth that was not there. Setup therefore counts only up
+to the part's fitted CI_SETUP_SECONDS; everything after CHECKS_START_EPOCH
+counts in full. A part that is over the same budget only with its whole setup
+is not red, but gets a warning annotation: it came near the limit, and the
+limit does not ask why. (A part that does reach the limit is cancelled.)
 
 The fix for a red budget is never only a higher limit: split the part, or
 explain the growth (the issue's "no unexplained growth" rule).
@@ -46,6 +54,7 @@ import calendar
 import json
 import pathlib
 import re
+import statistics
 import subprocess
 import sys
 import time
@@ -93,10 +102,37 @@ def slowest_lanes(directory: pathlib.Path, count: int = 8) -> list:
     return [(r.get("lane", "?"), float(r.get("elapsed", 0))) for r in records[:count]]
 
 
-def verdict(elapsed: float, limit_minutes: int) -> tuple:
-    """(ok, budget seconds)."""
+def verdict(setup: float, checks: float, normal_setup: float,
+            limit_minutes: int) -> tuple:
+    """(tag, judged seconds, budget seconds). FAIL: the checks plus setup up to
+    its normal length are over the budget. WARN: only the whole time is.
+    A QEMU part's CI_SETUP_SECONDS also holds its kernel images, which count
+    as checks here, so its setup is counted somewhat past the normal length."""
     budget = limit_minutes * 60 * BUDGET_FRACTION
-    return elapsed <= budget, budget
+    judged = min(setup, normal_setup) + checks
+    if judged > budget:
+        return "FAIL", judged, budget
+    return ("WARN" if setup + checks > budget else "PASS"), judged, budget
+
+
+def report(setup: float, checks: float, part: str, limit: int, lanes: list) -> tuple:
+    """(exit status, printed lines) of one finished part."""
+    normal = CI_SETUP_SECONDS[part]
+    tag, judged, budget = verdict(setup, checks, normal, limit)
+    lines = [f"{tag} ci-time-budget: part {part} is judged at {judged / 60:.1f} min of a "
+             f"{budget / 60:.1f} min budget ({BUDGET_FRACTION:.0%} of the {limit} min limit)",
+             f"  setup {setup / 60:.1f} min (counted up to {normal / 60:.1f}"
+             f"{'; SLOW' if setup > normal else ''}), checks {checks / 60:.1f} min, "
+             f"whole job {(setup + checks) / 60:.1f} min"]
+    if tag == "WARN":
+        lines.append(f"::warning title=CI part {part} came near its {limit} min limit::"
+                     f"{(setup + checks) / 60:.1f} min in all, {setup / 60:.1f} of them "
+                     f"toolchain setup; its checks are within budget (#2233)")
+    if tag == "FAIL":
+        lines.append("slowest lanes of this part:")
+        lines += [f"  {lane:<40} {seconds:7.1f}s" for lane, seconds in lanes]
+        lines.append("split the part or explain the growth before raising timeout-minutes (#816)")
+    return (1 if tag == "FAIL" else 0), lines
 
 
 def green_receipts(directory: pathlib.Path) -> dict:
@@ -213,7 +249,8 @@ def run_part_times(run_dir: pathlib.Path) -> dict:
 
 def refit(runs: dict, parts: dict, cpu: dict, makefile_text: str) -> tuple:
     """({part: setup seconds}, {part: factor}, [problems]) from
-    {run: {part: (wall, setup)}}: setup is the slowest, rounded up to 10 s;
+    {run: {part: (wall, setup)}}: setup is the (upper) median, rounded up to
+    10 s, so one run on a slow mirror does not become the normal length (#2233);
     the factor the largest (wall - setup) / local lane cpu plus REFIT_MARGIN."""
     setups, factors, problems = {}, {}, []
     for part, lanes in sorted(parts.items()):
@@ -225,7 +262,7 @@ def refit(runs: dict, parts: dict, cpu: dict, makefile_text: str) -> tuple:
         if total <= 0:
             problems.append(f"part {part} has no local lane cpu")
             continue
-        setups[part] = -(-max(setup for _, setup in seen) // 10) * 10
+        setups[part] = -(-statistics.median_high(setup for _, setup in seen) // 10) * 10
         factors[part] = round(max((wall - setup) / total for wall, setup in seen)
                               + REFIT_MARGIN, 2)
     return {p: int(s) for p, s in setups.items()}, factors, problems
@@ -290,28 +327,25 @@ def refit_main(argv: list) -> int:
     return 1 if problems else 0
 
 
-def main(argv: list) -> int:
+def main(argv: list, now: float = None) -> int:
     if len(argv) >= 2 and argv[1] == "--project":
         return project(argv[2:])
     if len(argv) >= 2 and argv[1] == "--refit":
         return refit_main(argv[2:])
-    if len(argv) not in (2, 3):
+    if len(argv) not in (4, 5) or argv[3] not in CI_SETUP_SECONDS:
         print(__doc__.splitlines()[2], file=sys.stderr)
         return 2
-    start = float(argv[1])
-    lanes = pathlib.Path(argv[2]) if len(argv) == 3 else pathlib.Path("_build/lane-timing")
-    limit = job_limit_minutes(CI.read_text())
-    elapsed = time.time() - start
-    ok, budget = verdict(elapsed, limit)
-    tag = "PASS" if ok else "FAIL"
-    print(f"{tag} ci-time-budget: {elapsed / 60:.1f} min used of a {budget / 60:.1f} min "
-          f"budget ({BUDGET_FRACTION:.0%} of the {limit} min limit)")
-    if not ok:
-        print("slowest lanes of this part:")
-        for lane, seconds in slowest_lanes(lanes):
-            print(f"  {lane:<40} {seconds:7.1f}s")
-        print("split the part or explain the growth before raising timeout-minutes (#816)")
-    return 0 if ok else 1
+    start, checks_start = float(argv[1]), float(argv[2])
+    now = time.time() if now is None else now
+    if not start <= checks_start <= now:
+        print(f"FAIL ci-time-budget: job start {argv[1]}, checks start {argv[2]} and now "
+              "are out of order", file=sys.stderr)
+        return 2
+    lanes = pathlib.Path(argv[4]) if len(argv) == 5 else pathlib.Path("_build/lane-timing")
+    status, lines = report(checks_start - start, now - checks_start, argv[3],
+                           job_limit_minutes(CI.read_text()), slowest_lanes(lanes))
+    print("\n".join(lines))
+    return status
 
 
 if __name__ == "__main__":

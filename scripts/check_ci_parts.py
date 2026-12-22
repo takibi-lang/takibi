@@ -15,9 +15,12 @@ parts seven minutes each in run 39108650565). So:
     KERNELCHECK_QEMU_LANES);
   - every part has a `cicheck-<part>` target sharing cicheck's recipe;
   - .github/workflows/ci.yml's hardware-free matrix lists exactly those
-    parts, runs `make cicheck-${{ matrix.part }}`, records the job start,
-    runs scripts/ci_time_budget.py, and uploads the failure evidence (lane
+    parts, runs `make cicheck-${{ matrix.part }}`, records the job start and,
+    between setup and the first check, the start of the checks (#2233),
+    runs scripts/ci_time_budget.py on both, and uploads the failure evidence (lane
     timing) on cancellation as well as failure;
+  - cached packages are admitted to apt after the index update and before
+    the first install, and collected after setup-ocaml (#2233);
   - each part uploads its source-coverage export, and the source-coverage
     job, after every part, checks the exports of exactly the matrix's parts
     (#1975);
@@ -62,7 +65,20 @@ ALLCHECK = re.compile(
 RUN = "make cicheck-${{ matrix.part }}"
 FIXTURE_STATIC_APK = "make -k -j1 kernel-fixture-static-apk"
 FIXTURE_APKS = "make -k -j1 kernel-fixture-apks"
-BUDGET = 'python3 scripts/ci_time_budget.py "$CI_JOB_START"'
+BUDGET = ('python3 scripts/ci_time_budget.py "$CI_JOB_START" "$CI_CHECKS_START" '
+          '"${{ matrix.part }}" _build/lane-timing')
+CHECKS_START = 'echo "CI_CHECKS_START=$(date +%s)" >> "$GITHUB_ENV"'
+# #2233: the setup steps and this repository's own work, on either side of
+# the CHECKS_START stamp.
+SETUP_STEPS = ("sudo apt-get install", "uses: ocaml/setup-ocaml@", "opam install -y",
+               "scripts/build_herd7.sh /home/runner/herd7", "uses: actions/cache/save@")
+CHECK_STEPS = ("make kernelbuild-images", "make cicheck-${{ matrix.part }}")
+# #2233: cached packages enter apt only through the signed index's hashes, so
+# the admission follows the index update and precedes the first install.
+APT_ORDER = ("uses: actions/cache/restore@", "sudo apt-get update",
+             "scripts/ci_apt_cache.py admit", "sudo apt-get install",
+             "uses: ocaml/setup-ocaml@", "scripts/ci_apt_cache.py collect",
+             "uses: actions/cache/save@")
 UPLOAD = "      - name: Preserve failure evidence\n        if: failure() || cancelled()\n"
 COVERAGE_UPLOAD = "path: _build/source-coverage/cicheck-${{ matrix.part }}.covered"
 COVERAGE_JOB = re.compile(
@@ -241,6 +257,7 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
         found.append(f"{CI}'s matrix parts {matrix[0]!r} differ from the Makefile's {parts}")
     for needle, what in ((RUN, "run each part"), (BUDGET, "check the time budget"),
                          (START, "record the job start"),
+                         (CHECKS_START, "record the start of the checks"),
                          (UPLOAD, "keep failure evidence on cancellation too")):
         if needle not in ci:
             found.append(f"{CI} does not {what} (`{needle}`)")
@@ -255,6 +272,16 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
         found.append(f"{CI}: use the full rootfs fixture preflight in every part")
     if FIXTURE_APKS in ci and not 0 <= ci.find(FIXTURE_APKS) < ci.find("sudo apt-get update"):
         found.append(f"{CI}: {FIXTURE_APKS} must precede toolchain setup")
+    stamp = ci.find(CHECKS_START)
+    for needle in SETUP_STEPS:
+        if not 0 <= ci.find(needle) < stamp:
+            found.append(f"{CI}: setup (`{needle}`) must precede the checks-start stamp")
+    for needle in CHECK_STEPS:
+        if not 0 <= stamp < ci.find(needle):
+            found.append(f"{CI}: the checks-start stamp must precede `{needle}`")
+    places = [ci.find(needle) for needle in APT_ORDER]
+    if -1 in places or places != sorted(places):
+        found.append(f"{CI}: the package cache steps must be, in order: {', '.join(APT_ORDER)}")
     found += tool_problems(ci, {p: part_lanes.get(p, []) for p in parts})
     return found
 
@@ -294,6 +321,19 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
         "source coverage before the parts": (makefile, swap(
             ci, "    needs: hardware-free\n", ""), part_lanes),
         "budget step removed": (makefile, swap(ci, BUDGET, "true"), part_lanes),
+        "checks start not recorded": (makefile, swap(ci, CHECKS_START, "true"), part_lanes),
+        "checks counted as setup": (makefile, swap(swap(
+            ci, CHECKS_START, "true"), "make cicheck-${{ matrix.part }}\n",
+            "make cicheck-${{ matrix.part }}\n          " + CHECKS_START + "\n"), part_lanes),
+        "setup counted as checks": (makefile, swap(swap(
+            ci, CHECKS_START, "true"), 'run: echo "CI_JOB_START=$(date +%s)" >> "$GITHUB_ENV"',
+            'run: echo "CI_JOB_START=$(date +%s)" >> "$GITHUB_ENV" && ' + CHECKS_START), part_lanes),
+        "cached packages not verified": (makefile, swap(
+            ci, "sudo python3 scripts/ci_apt_cache.py admit", "sudo cp"), part_lanes),
+        "cached packages verified against an old index": (makefile, swap(swap(
+            ci, "            retry sudo apt-get update\n", ""),
+            "            retry sudo apt-get install", "            retry sudo apt-get update\n"
+            "            retry sudo apt-get install"), part_lanes),
         "evidence on failure only": (makefile, swap(ci, "failure() || cancelled()",
                                                     "failure()"), part_lanes),
         "model failure skips remaining lanes": (swap(

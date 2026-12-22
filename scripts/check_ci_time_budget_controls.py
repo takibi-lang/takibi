@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """Controls for ci_time_budget.py (#816)."""
 
+import contextlib
+import io
 import json
 import pathlib
 import sys
 import tempfile
 
+import ci_time_budget
 from ci_time_budget import (CI, MAKEFILE, CI_CPU_FACTOR, CI_SETUP_SECONDS,
                             PROJECTION_FAILS, REFIT_MARGIN, job_limit_minutes,
-                            part_lanes, project, projection, refit,
+                            part_lanes, project, projection, refit, report,
                             run_part_times, verdict)
 from pass_line import CaseCount, report_pass
 
@@ -19,11 +22,51 @@ def main(argv: list) -> int:
     limit = job_limit_minutes(text)
     assert limit > 0
     cases.note()
-    assert verdict(limit * 60 * 0.75, limit)[0], "exactly the budget passes"
+    budget = limit * 60 * 0.75
+    assert verdict(0, budget, 300, limit)[0] == "PASS", "exactly the budget passes"
     cases.note()
-    assert not verdict(limit * 60 * 0.75 + 1, limit)[0], "past the budget fails"
+    assert verdict(0, budget + 1, 300, limit)[0] == "FAIL", "past the budget fails"
     cases.note()
-    assert not verdict(limit * 60, limit)[0], "the hard limit itself fails"
+    assert verdict(0, limit * 60, 300, limit)[0] == "FAIL", "the hard limit itself fails"
+    cases.note()
+    # #2233: setup counts up to its normal length, checks always in full.
+    assert verdict(300, budget - 299, 300, limit)[0] == "FAIL", \
+        "a normal setup was not counted"
+    cases.note()
+    assert verdict(3000, budget - 299, 300, limit)[0] == "FAIL", \
+        "slow setup hid slow checks"
+    cases.note()
+    assert verdict(3000, budget - 300, 300, limit)[0] == "WARN", \
+        "slow setup with checks within budget is not a warning"
+    cases.note()
+    # The three red runs of 2026-12-22 and a green one: (part, whole minutes,
+    # setup seconds). Every check passed in all four.
+    for part, whole, setup, want in (("debug", 84.9, 3570, "WARN"),
+                                     ("models", 73.6, 3120, "WARN"),
+                                     ("qemu", 79.7, 2560, "WARN"),
+                                     ("models", 20.0, 215, "PASS")):
+        status, lines = report(setup, whole * 60 - setup, part, limit, [])
+        assert status == 0 and lines[0].startswith(want), (part, lines)
+        assert any(l.startswith("::warning ") for l in lines) == (want == "WARN"), lines
+        assert ("SLOW" in lines[1]) == (want == "WARN"), lines
+        cases.note()
+    status, lines = report(240, budget, "qemu", limit, [("slow-lane", 999.0)])
+    assert status == 1 and "slow-lane" in "\n".join(lines), \
+        "slow checks are not red, or the slow lane is not named"
+    cases.note()
+    # The step's own arguments: a stamp out of order or an unknown part is
+    # refused, not judged.
+    now = 1_800_000_000.0
+    quiet = io.StringIO()
+    for args, want in (([now - 600, now - 300, "lang"], 0),
+                       ([now - 600, now - 900, "lang"], 2),
+                       ([now - 600, now + 900, "lang"], 2),
+                       ([now - 600, now - 300, "nopart"], 2),
+                       ([now - 60 * limit, now - 60 * limit + 240, "lang"], 1)):
+        with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+            got = ci_time_budget.main(["x", *map(str, args)], now)
+        assert got == want, (args, got)
+        cases.note()
     for name, broken in {
         "no limit": text.replace(f"timeout-minutes: {limit}", ""),
         "two limits": text.replace(f"    timeout-minutes: {limit}\n",
@@ -57,8 +100,8 @@ def main(argv: list) -> int:
     unknown = projection({"newpart": ["slow"]}, {"slow": 1.0}, makefile, limit)
     assert unknown[0][1] is None, "a part without a factor was projected"
     cases.note()
-    # #1695 stage 2: --refit. Setup is job start to first lane, the slowest
-    # rounded up; the factor is the largest fit plus the margin; a part
+    # #1695 stage 2: --refit. Setup is job start to first lane, the median
+    # rounded up (#2233); the factor is the largest fit plus the margin; a part
     # missing from a run is refused rather than fitted from fewer runs.
     with tempfile.TemporaryDirectory() as tmp:
         run = pathlib.Path(tmp) / "1"
@@ -74,6 +117,11 @@ def main(argv: list) -> int:
             {"a": 1000.0}, "")
         assert problems == [] and setups == {"qemu": 130}, (setups, problems)
         assert factors == {"qemu": round(1.4 + REFIT_MARGIN, 2)}, factors
+        cases.note()
+        setups, _, _ = refit(
+            {"1": times, "2": {"qemu": (1500.0, 100.0)}, "3": {"qemu": (5000.0, 3600.0)}},
+            {"qemu": ["a"]}, {"a": 1000.0}, "")
+        assert setups == {"qemu": 130}, f"one mirror-slow run became normal: {setups}"
         cases.note()
         _, _, problems = refit({"1": times, "2": {}}, {"qemu": ["a"]}, {"a": 1000.0}, "")
         assert problems, "a part missing from one run was fitted"

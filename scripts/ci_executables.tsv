@@ -5,6 +5,7 @@
 #   setup:<step>   provided by another ci.yml step
 #   not-ci:<why>   probed only off CI; the reason says why CI never reaches it
 # Kept out of the .py so the qemu scanners do not read the names as runs.
+apt-cache	runner
 bash	runner
 cc	runner
 cpio	not-ci:only perf_weekly.py --record-linux-reference reads the RPi5 RAM init archive, a manual step after a cold Linux boot (#1955)
