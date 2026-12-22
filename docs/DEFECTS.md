@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2402 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2404 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 339 |
-| kernel | 677 |
+| kernel | 678 |
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 588 |
+| tooling | 589 |
 | docs | 101 |
 | hardware | 12 |
 | other | 34 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 762 |
+| test | 763 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1372 |
+| review | 1373 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 789 |
-| test | 525 |
+| test | 527 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 86 | 128 | 6 | 10 | 120 | 214 | 25 | 4 | 9 | 0 | 0 | 602 |
+| 2026-12 | 86 | 129 | 6 | 10 | 120 | 215 | 25 | 4 | 9 | 0 | 0 | 604 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 149 | 6 | 15 | 417 | 1 | 602 |
+| 2026-12 | 8 | 4 | 2 | 150 | 6 | 15 | 418 | 1 | 604 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 12 | 239 | 146 | 145 | 602 |
+| 2026-12 | 51 | 9 | 12 | 239 | 148 | 145 | 604 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -450,3 +450,5 @@ every total and trend below leaves them out.
 | D3003 | 2026-12-22 | tooling | QEMU asks for transparent huge pages for guest RAM and its translation buffer, so a vCPU's first touch could compact host memory inside one page fault while the guest's clock ran on; vCPUs were measured in the host kernel for up to 1.3 s on end, past the one-second bring-up deadline | test | #1946 |
 | D3004 | 2026-12-22 | worker-slip | two load runs put more busy loops on the shared host than their vCPU lease counted: up to 12 under a lease of 4, and 24 beside three guests under a lease of 12, which took the load average to 70 | none | #1946 |
 | D3005 | 2026-12-22 | worker-slip | the new bring-up holds in the affinity-gdb rollover driver were committed without their stage-span and scheduler-locking declarations, and the driver's control did not know the new stage | build check | #1946 |
+| D3006 | 2026-12-22 | kernel | the riscv mmu_activate_root flushed only when the ASID read back from satp differed from the requested one, so activating a root under ASID 0 on a hart without ASID bits, where every root is 0, flushed nothing and stale translations of the previous root could stay in use | test | #1841 |
+| D3007 | 2026-12-22 | tooling | a new kernel file with extern declarations was committed without its scripts/trusted_modules.tsv row, so langcheck and slowcheck went red after the long lanes had started | test | #1841 |
