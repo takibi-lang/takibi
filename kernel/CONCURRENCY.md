@@ -1255,6 +1255,14 @@ wrong:
   4096 empty iterations expire before the other core has been scheduled at
   all. `read_cntfrq()`-derived windows are the same duration on both boards
   and on an emulator.
+- **Only core 0 gives a probe up; a peer waiting for core 0 has no window of
+  its own.** Core 0 waits for the peers one after another, each on that peer's
+  ticks, so a peer that arrived first may correctly wait several windows. A
+  private window there expired first on a loaded host and failed the console
+  probe with every core healthy (GitHub issue #854). `peer_await_primary`
+  (`kernel/lib/peer_round.tkb`) waits for core 0's word or for `armed` to be
+  cleared; core 0's own waits are the counter bound, and every core 0 path must
+  publish the word or disarm.
 - **Make phase 1 reproduce the race, rather than hoping it does.** Whether the
   window opens is otherwise a property of the machine the boot landed on, and
   a probe that reports `failed` because a host was busy sends its reader to

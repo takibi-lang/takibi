@@ -2,14 +2,16 @@
 // rather than after host time in which its vCPU may never have been scheduled.
 // The predicate and its atomic ordering stay with the caller.
 //
-// Current limitations (2026-10-20, checked against the callers): every
+// Current limitations (2026-12-22, checked against the callers): every
 // caller is a non-migrating boot probe that waits on one other online core
 // it names. Since #756 the multi-core rendezvous (kernel/lib/peer_round.tkb,
 // the pid and init-once contention probes) waits on any online peer, or a
 // peer on its primary. peer_tick_window_peer() is one fixed clock (CPU 1's
-// on core 0, core 0's on a peer): a peer waiting on core 0 in the console,
-// log storm, ext2 mutation and pool walk probes, and ext2's first-contender
-// wait. A core-0 wait across several peers takes each peer's own window
+// on core 0, core 0's on a peer): two ext2 mutation peer waits that core 0
+// ends without waiting for another peer first, and ext2's first-contender
+// waits. A peer that waits while core 0 may still be waiting for other peers
+// takes no window (peer_await_primary, kernel/lib/peer_round.tkb; #854).
+// A core-0 wait across several peers takes each peer's own window
 // (GitHub issue #860; scripts/check_probe_visit_latch.py keeps the list).
 // This is not a scheduler deadline API. A tick is an interrupt,
 // not proof that the peer reached the awaited instruction. Masked IRQs,

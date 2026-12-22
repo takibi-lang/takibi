@@ -46,8 +46,7 @@ fn console_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
     // Rendezvous outside the lock first: the idle peer may otherwise be
     // waiting in an unrelated console write before it reaches this probe.
     peer_tally_set(&console_probe_ready, cpu, sequence);
-    if (console_probe_wait(&console_probe_go) == false) {
-        atomic_word_store(&console_probe_armed, 0);
+    if (peer_await_primary(&console_probe_go, 1, &console_probe_armed) == false) {
         peer_tally_set(&console_probe_done, cpu, sequence);
         return;
     }
@@ -63,17 +62,6 @@ fn console_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) {
         console_unlock(guard);
     }
     peer_tally_set(&console_probe_done, cpu, sequence);
-}
-
-private fn console_probe_wait(cell: *AtomicWord) -> bool {
-    #[expect(peer_window_clock, reason = "core 0 alone stores console_probe_go.")]
-    let mut window = peer_tick_window_policy(
-        peer_tick_window_peer(), PeerTickPolicy::Arrival);
-    while (peer_tick_window_open(window)) {
-        if (atomic_word_load(cell) != 0) { peer_tick_window_end(window); return true; }
-    }
-    peer_tick_window_end(window);
-    return false;
 }
 
 // True when every peer's word in `tally` equals `value`.

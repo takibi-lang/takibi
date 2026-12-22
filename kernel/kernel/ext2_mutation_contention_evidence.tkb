@@ -167,12 +167,12 @@ private fn ext2_mutation_probe_reader(cpu: usize) !{unsafe} {
         peer_tally_set(&ext2_mutation_probe_inside, cpu, 1);
         // Stay inside until core 0 has started taking the lock, then a
         // little longer, so a take that did not wait has time to return.
-        #[expect(peer_window_clock, reason = "core 0 alone stores `trying` in phases 3 and 4.")]
-        let mut window = peer_tick_window_policy(
-            peer_tick_window_peer(), PeerTickPolicy::Entry);
-        while (atomic_word_load(&ext2_mutation_probe_trying) == 0 &&
-               peer_tick_window_open(window)) { }
-        peer_tick_window_end(window);
+        if (peer_await_primary(&ext2_mutation_probe_trying, 1,
+                               &ext2_mutation_probe_armed) == false) {
+            // Core 0 gave the phase up and is not going to take.
+            kernel_ext2_read_leave();
+            return;
+        }
         // Wait for the take itself, bounded by peer ticks rather than wall
         // time: core 0's vCPU can be descheduled between announcing the
         // take and taking, and a fixed wall-clock linger then missed a

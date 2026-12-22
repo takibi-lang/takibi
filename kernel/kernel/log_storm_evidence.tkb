@@ -20,6 +20,7 @@
 // sysinit dmesg snapshot read it (the dmesg lane's first marker was gone).
 // A longer run is a local rebuild with a larger LOG_STORM_ROUNDS.
 use "kernel/lib/peer_tick_window.tkb";
+use "kernel/lib/peer_round.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/log_ring_trace.tkb";
@@ -57,18 +58,6 @@ private fn log_storm_write_share(round: usize) -> bool !{unsafe} {
     return true;
 }
 
-// A secondary: wait for core 0 to publish `value`, on core 0's ticks.
-private fn log_storm_wait_word(cell: *AtomicWord, value: usize) -> bool {
-    #[expect(peer_window_clock, reason = "core 0 alone stores log_storm_go, the one cell passed.")]
-    let mut window = peer_tick_window_policy(
-        peer_tick_window_peer(), PeerTickPolicy::Arrival);
-    while (peer_tick_window_open(window)) {
-        if (atomic_word_load(cell) >= value) { peer_tick_window_end(window); return true; }
-    }
-    peer_tick_window_end(window);
-    return false;
-}
-
 // Core 0: wait until `cell` reaches `value`, a count every secondary adds
 // to. GitHub issue #860, the #756 shape: one window on CPU 1's ticks timed
 // the whole count out while CPU 1 ticked and a later writer was still
@@ -98,7 +87,7 @@ fn log_storm_secondary_run() !{unsafe} {
     if (round == 0 || atomic_word_load(&log_storm_last_round[core]) == round) { return; }
     atomic_word_store(&log_storm_last_round[core], round);
     let slot: usize = atomic_word_fetch_add(&log_storm_registered, 1);
-    if (log_storm_wait_word(&log_storm_go, round) == false) { return; }
+    if (peer_await_primary(&log_storm_go, round, &log_storm_armed) == false) { return; }
     if (atomic_word_load(&log_storm_go) != round ||
         slot >= atomic_word_load(&log_storm_writers)) {
         return;

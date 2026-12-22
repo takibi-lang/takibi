@@ -83,18 +83,27 @@ def main():
         '                   atomic_word_load(cell) < value) { }')},
         'log_storm_wait_peers: waits on peer_tick_window_peer()')
     cases.note()
+    # The #854 shape: a peer's private patience while core 0 waits for others.
     console = 'kernel/kernel/console_contention_evidence.tkb'
     check_windows({**tree, console: replace_once(
         tree[console],
+        '    if (peer_await_primary(&console_probe_go, 1, &console_probe_armed) == false) {',
         '    let mut window = peer_tick_window_policy(\n'
         '        peer_tick_window_peer(), PeerTickPolicy::Arrival);\n'
-        '    while (peer_tick_window_open(window)) {\n'
-        '        if (atomic_word_load(cell) != 0)',
-        '    let mut window = peer_tick_window_policy(\n'
-        '        0, PeerTickPolicy::Arrival);\n'
-        '    while (peer_tick_window_open(window)) {\n'
-        '        if (atomic_word_load(cell) != 0)')},
-        'console_probe_wait: listed in PAIR_WINDOW but no longer calls')
+        '    while (peer_tick_window_open(window) &&\n'
+        '           atomic_word_load(&console_probe_go) == 0) { }\n'
+        '    peer_tick_window_end(window);\n'
+        '    if (atomic_word_load(&console_probe_go) == 0) {')},
+        'console_contention_secondary_run: waits on peer_tick_window_peer()')
+    cases.note()
+    ext2 = 'kernel/kernel/ext2_mutation_contention_evidence.tkb'
+    check_windows({**tree, ext2: replace_once(
+        tree[ext2],
+        '        let mut hold = peer_tick_window_policy(\n'
+        '            peer_tick_window_peer(), PeerTickPolicy::Arrival);',
+        '        let mut hold = peer_tick_window_policy(\n'
+        '            0, PeerTickPolicy::Arrival);')},
+        'ext2_mutation_probe_mutator: listed in PAIR_WINDOW but no longer calls')
     cases.note()
     fresh = 'kernel/kernel/new_contention_evidence.tkb'
     check_windows({**tree, fresh: '// peer_tick_window_peer() in a comment\n'
@@ -108,20 +117,20 @@ def main():
     cases.note()
     # A resolved caller is authoritative for a covered definition. A new
     # source-only caller in the same file still goes through the fallback.
-    line = tree[console][:tree[console].index('fn console_probe_wait(')].count('\n') + 1
-    covered = {(console, 'console_probe_wait', line)}
-    check_windows(tree, 'console_probe_wait: listed in PAIR_WINDOW',
+    line = tree[ext2][:tree[ext2].index('fn ext2_mutation_probe_mutator(')].count('\n') + 1
+    covered = {(ext2, 'ext2_mutation_probe_mutator', line)}
+    check_windows(tree, 'ext2_mutation_probe_mutator: listed in PAIR_WINDOW',
                   covered=covered)
     cases.note()
-    check_windows(tree, covered=covered, callers={(console, 'console_probe_wait')})
+    check_windows(tree, covered=covered, callers={(ext2, 'ext2_mutation_probe_mutator')})
     cases.note()
-    check_windows({**tree, console: tree[console] +
+    check_windows({**tree, ext2: tree[ext2] +
                    '\nfn source_only_wait() { peer_tick_window_peer(); }\n'},
                   'source_only_wait: waits on peer_tick_window_peer()',
-                  covered=covered, callers={(console, 'console_probe_wait')})
+                  covered=covered, callers={(ext2, 'ext2_mutation_probe_mutator')})
     cases.note()
     check_windows(tree, 'resolved_only_wait: waits on peer_tick_window_peer()',
-                  callers={(console, 'resolved_only_wait')})
+                  callers={(ext2, 'resolved_only_wait')})
     cases.note()
     report_pass('probe-visit-latch controls',
                 'an arming question without the visit latch, an idle-loop ask '

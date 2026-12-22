@@ -2266,7 +2266,9 @@ probe bodies and the shared helper's tick bound; it does not prove arbitrary
 callee behavior or protocol ordering.
 
 `make kernelcheck-probe-ticks-qemu` delays secondary entries for 750 ms with
-IRQs masked and requires all ordinary views to pass. Restoring the old
+IRQs masked and requires all ordinary views to pass. The console and ext2
+mutation entries hold every core above CPU 1 for another 750 ms, so CPU 1
+waits for core 0 while core 0 still waits for the later peers. Restoring the old
 wall-clock predicate must make that same run fail with an entry diagnosis.
 A separate overlay suppresses secondary probe entries while leaving real
 timer interrupts enabled; seventeen public probes must refuse the missing

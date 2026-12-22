@@ -221,18 +221,8 @@ private fn pool_walk_once(cpu: usize) !{unsafe} {
             if (region_held_address(held) != 0) {
                 crossed = true;
                 peer_tally_set(&pool_walk_held_seq, cpu, round);
-                #[expect(peer_window_clock, reason = "core 0 alone stores released_seq.")]
-                let mut window = peer_tick_window_policy(
-                    peer_tick_window_peer(), PeerTickPolicy::Entry);
-                let mut released: bool = false;
-                while (released == false && peer_tick_window_open(window) &&
-                       atomic_word_load(pool_walk_armed_address()) == 1) {
-                    if (atomic_word_load(pool_walk_released_seq_address()) >= round) {
-                        released = true;
-                    }
-                }
-                peer_tick_window_end(window);
-                if (released) {
+                if (peer_await_primary(pool_walk_released_seq_address(), round,
+                                       pool_walk_armed_address())) {
                     if (pool_walk_read(held) == 0) {
                         atomic_word_fetch_add(pool_walk_refused_address(), 1);
                     } else {

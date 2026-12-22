@@ -55,6 +55,19 @@ fn peer_round_meet(round: &mut PeerRound, self_cpu: usize, online: usize,
     return true;
 }
 
+// A peer: wait until core 0 publishes `value` in `cell`, or gives the probe
+// up by clearing `armed`. True when it was published. It has no window of its
+// own (GitHub issue #854): core 0 publishes only after waiting for the other
+// peers one after another, each on that peer's own ticks, so a window here
+// for one such wait could expire while core 0 was still correctly waiting for
+// a later peer on a loaded host. Core 0's bounded waits therefore bound this
+// one, and each caller's core 0 must do one of the two on every path.
+fn peer_await_primary(cell: *AtomicWord, value: usize, armed: *AtomicWord)
+        -> bool !{unsafe} {
+    while (atomic_word_load(cell) < value && atomic_word_load(armed) == 1) { }
+    return atomic_word_load(cell) >= value;
+}
+
 // Per-core progress for the probes that do not meet every round (GitHub
 // issue #756): each participant counts its own completed cycles in its own
 // word and says whether it is inside its run function. Core 0 is the

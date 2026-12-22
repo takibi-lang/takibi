@@ -25,7 +25,10 @@ GitHub issue #860, two rules over the boot contention probes.
    (peer_round.tkb's waits, or a `for cpu` loop over
    peer_tick_window_policy(cpu, ...)). The function that may still call
    peer_tick_window_peer() is listed in PAIR_WINDOW with why one clock is
-   the right one there, so a new use is a reviewed decision.
+   the right one there, so a new use is a reviewed decision. A peer waiting
+   for core 0 while core 0 still waits for later peers is not such a use: its
+   window can expire first (GitHub issue #854). It takes peer_round.tkb's
+   peer_await_primary instead.
 
 Rule 1 checks source shape. Rule 2 checks resolved direct calls in the
 production call graphs and uses the source check for uncovered definitions.
@@ -58,14 +61,15 @@ HOLDS = {
 }
 
 PAIR_WINDOW = {
-    'ext2_mutation_probe_reader': 'a peer waits on core 0',
-    'ext2_mutation_probe_mutator': 'a peer waits on core 0',
+    'ext2_mutation_probe_reader':
+        'a peer inside waits for core 0\'s take after core 0 announced it; '
+        'expiry is the expected end when the take waits for this reader',
+    'ext2_mutation_probe_mutator':
+        'a peer that has taken waits for core 0\'s reader to leave, which '
+        'waits for no other peer first',
     'ext2_mutation_probe_core0_reader':
         'core 0 waits for the FIRST peer to try, and CPU 1 is one of the '
         'contenders, so its ticks bound an idle contender',
-    'pool_walk_once': 'a peer waits on core 0',
-    'console_probe_wait': 'a peer waits on core 0',
-    'log_storm_wait_word': 'a secondary waits on core 0',
 }
 DEFINITION = function_header(suffix=r"\s*\(")
 PAIR_FUNCTION = "peer_tick_window_peer"
@@ -167,8 +171,9 @@ def window_errors(tree, covered=frozenset(), callers=frozenset()):
         else:
             errors.append(f"{path}: {name}: waits on peer_tick_window_peer(), "
                           "one fixed peer's clock; a wait across several peers "
-                          "takes each peer's own window (kernel/lib/"
-                          "peer_round.tkb; GitHub issues #756, #860)")
+                          "takes each peer's own window, and a peer waiting "
+                          "for core 0 takes peer_await_primary (kernel/lib/"
+                          "peer_round.tkb; GitHub issues #756, #860, #854)")
     for name in PAIR_WINDOW:
         if name not in seen:
             errors.append(f'{name}: listed in PAIR_WINDOW but no longer calls '

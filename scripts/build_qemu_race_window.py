@@ -258,12 +258,30 @@ def probe_entry_delay(indent):
         f"{indent}while (counter_read() - delayed_probe_entry <\n"
         f"{indent}       (counter_frequency() >> 1) + (counter_frequency() >> 2)) {{}}\n"
         f"{indent}mutex_irq_restore(saved_probe_irq);\n")
+
+
+# GitHub issue #854: in these probes a peer, once arrived, waits for core 0
+# while core 0 still waits for the later peers. Every core above 1 is held a
+# second 750 ms, so CPU 1 waits 48 of core 0's ticks: longer than a private
+# 32-tick patience, which made a loaded host's late peer fail the probe.
+STAGGERED_ENTRIES = ("console_contention", "ext2_mutation_contention")
+
+
+def probe_entry_hold(name):
+    indent = probe_site(name)[1]
+    hold = probe_entry_delay(indent)
+    if name in STAGGERED_ENTRIES:
+        hold += (f"{indent}if (core_id >= 2) {{\n"
+                 + probe_entry_delay(indent + "    ") + f"{indent}}}\n")
+    return hold
+
+
 WINDOWS["651"] = {
     "spin": None,
     "prepare": [
         (probe_site(name)[0],
          f"{probe_site(name)[1]}{name}_secondary_run({PROBE_ARGS.get(name, '')});\n",
-         probe_entry_delay(probe_site(name)[1]) +
+         probe_entry_hold(name) +
          f"{probe_site(name)[1]}{name}_secondary_run({PROBE_ARGS.get(name, '')});\n")
         for name in PROBE_ENTRIES
     ],
