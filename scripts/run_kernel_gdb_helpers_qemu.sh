@@ -11,15 +11,14 @@ ELF="${KERNEL_GDB_HELPERS_ELF:-kernel/build/qemu/kernel-debug.elf}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARTIFACT_DIR="${KERNEL_GDB_HELPERS_ARTIFACT_DIR:-${TAKIBI_LANE_ARTIFACT_ROOT:-$REPO_ROOT/_build}/kernel-gdb-helpers-qemu}"
 mkdir -p "$ARTIFACT_DIR"
+
+. "$REPO_ROOT/scripts/vcpu_lease.sh"
+resource_lease_vcpu_acquire "$TAKIBI_QEMU_SMP"
 # A socket private to this run, not a TCP port: a fixed port is shared by every
 # worktree on the host, so gdb could attach to, and kill, another run's guest.
 # Under mktemp because a worktree's own path can exceed the 107-byte limit.
 SOCKET_DIR="$(mktemp -d)"
 GDB_SOCKET="$SOCKET_DIR/gdb.sock"
-trap 'rm -r "$SOCKET_DIR"' EXIT
-
-. "$REPO_ROOT/scripts/vcpu_lease.sh"
-resource_lease_vcpu_acquire "$TAKIBI_QEMU_SMP"
 "$REPO_ROOT/scripts/qemu.sh" \
     -machine virt -cpu cortex-a76 -smp "$TAKIBI_QEMU_SMP" -m 1024 -display none -monitor none \
     -serial "file:$ARTIFACT_DIR/serial.log" \
