@@ -324,7 +324,15 @@ let runtime_bounds = ref Runtime_bounds.empty
    shadow is included, which only drops facts. llvm_gen.ml's
    address_taken_names holds the same list (sync rule). *)
 let address_taken_names : string list ref = ref []
-let address_taken name = List.mem name !address_taken_names
+
+(* Fault control only: turns the rules of #1714 off, so that a condition again
+   gives facts about a value something else can write. The ir-interp unit tests
+   set it to show that the reference interpreter reports the programs this rule
+   rejects (docs/IR_INTERPRETER.md). No flag sets it, and code generation keeps
+   its own copy of the rule. *)
+let fault_unnamed_writes = ref false
+let address_taken name =
+  not !fault_unnamed_writes && List.mem name !address_taken_names
 let address_taken_reason name = Printf.sprintf
   "no condition on `%s` proves anything here: this function takes its \
    address (`&%s`), so a write through the pointer can change it after the \
@@ -609,6 +617,7 @@ let active_stopped_globals : (ty * bool) StringMap.t ref = ref StringMap.empty
 (* Whether [name] is, in [tyenv], a `let mut` global rather than a local
    binding of that name. Compared by entry, so a local shadow is not one. *)
 let is_mutable_global tyenv name =
+  not !fault_unnamed_writes &&
   match StringMap.find_opt name tyenv,
         StringMap.find_opt name !active_stopped_globals with
   | Some ((_, true) as entry), Some global -> entry == global
@@ -2529,7 +2538,7 @@ let exclusion_additions tyenv cond killed =
            from its source's exclusions. *)
         | Some (_, true) ->
             IntSet.mem id !active_parameter_bindings
-            && StringSet.mem name !unwritten_params
+            && (!fault_unnamed_writes || StringSet.mem name !unwritten_params)
         | None -> false))
 
 let merge_exclusions old added =

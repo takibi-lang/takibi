@@ -40937,13 +40937,15 @@ let wait_queue_tests = [
    program breaks one rule of docs/MEMORY_MODEL.md and must be reported with
    its reason; its control is correct and must run to the end. *)
 let ir_interp_tests =
-  let interpret ?(limit = 100_000) src =
+  let interpret ?(limit = 100_000) ?(broken_checker = false) src =
     Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
     let prog = Monomorphize.run (Dma_fixed_record.run (Publish_record.run
         (Region_builtin.run ~enabled:false (parse src)))) in
     let prog = Declared_type_resolver.run prog in
     Expr_types.enabled := true;
-    Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
+    Type_inf.fault_unnamed_writes := broken_checker;
+    Fun.protect ~finally:(fun () -> Type_inf.fault_unnamed_writes := false;
+        Expr_types.enabled := false; Expr_types.reset ())
       (fun () ->
         let types = Type_inf.infer_program prog in
         let program, missing = Ir_lower.write ~tables:[] ~sources:[]
@@ -40959,22 +40961,29 @@ let ir_interp_tests =
   let prelude = "extern fn linux_exit(code: i32) -> void;
     extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
     " in
-  let exits ?(output = "") name status src =
+  let exits ?(output = "") ?broken_checker name status src =
     Alcotest.test_case name `Quick (fun () ->
-      match interpret (prelude ^ src) with
+      match interpret ?broken_checker (prelude ^ src) with
       | Ir_interp.Finished n, text ->
           Alcotest.(check int) "status" status n;
           Alcotest.(check string) "output" output text
       | Stopped r, _ -> Alcotest.fail (Ir_interp.report_text r)) in
-  let stops ?limit kind name reason src =
+  let stops ?limit ?broken_checker ?(first = fun _ () -> ()) kind name reason src =
     Alcotest.test_case name `Quick (fun () ->
-      match interpret ?limit (prelude ^ src) with
+      first (prelude ^ src) ();
+      match interpret ?limit ?broken_checker (prelude ^ src) with
       | Ir_interp.Finished n, _ -> Alcotest.failf "it ran to the end with status %d" n
       | Stopped r, _ ->
           let text = Ir_interp.report_text r in
           if r.kind <> kind || not (contains_substring r.reason reason) then
             Alcotest.failf "expected '%s', got %s" reason text) in
-  let violates = stops Ir_interp.Violation in
+  let violates name = stops Ir_interp.Violation name in
+  (* The checker rejects these programs since #1714: [first] shows that. With
+     the rule turned off it accepts them, and the interpreter must object. The
+     controls run under the same broken checker. *)
+  let checker_misses first name =
+    stops ~broken_checker:true ~first Ir_interp.Violation name in
+  let unproven = expect_trap_sites 1 in
   let pointer body = "fn main() !{unsafe} { let mut a: [u8; 4] = { 1, 2, 3, 4 };
       let p: *u8 = &a as *u8; let mut n: u8 = 0; unsafe { " ^ body ^ " }
       linux_exit(n as i32); }" in
@@ -40990,6 +40999,10 @@ let ir_interp_tests =
   let fact bump = "let mut i: usize = 0; let mut buf: [u8; 8];
     fn bump() { " ^ bump ^ " }
     fn f() -> u8 { if (i < 8) { bump(); return buf[i]; } return 1; }
+    fn main() !{unsafe} { linux_exit(f() as i32); }" in
+  let earlier store = "let mut buf: [u8; 8];
+    fn f() -> u8 { let mut v: usize = 0; let p: *usize = &v;
+      if (v < 8) { " ^ store ^ " return buf[v]; } return 1; }
     fn main() !{unsafe} { linux_exit(f() as i32); }" in
   let token second = "linear struct Tok[n: usize] { slot: usize @ n; }
     fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
@@ -41085,8 +41098,16 @@ let ir_interp_tests =
       (token "linux_exit(both(t, t) as i32);");
     exits "control: a value given away once" 3 (token "linux_exit(done(t) as i32);");
     (* The values of a type, and the checker's facts *)
-    violates "a fact that a call made false (#1715)" "'{0..<8 as usize}'" (fact "i = 100;");
-    exits "control: the fact still holds" 0 (fact "i = 7;");
+    checker_misses unproven "a fact that a call made false (#1715)" "'{0..<8 as usize}'"
+      (fact "i = 100;");
+    exits ~broken_checker:true "control: the fact still holds" 0 (fact "i = 7;");
+    checker_misses unproven "a fact that a store through an earlier pointer made false (#1714)"
+      "'{0..<8 as usize}'" (earlier "*p = 100;");
+    exits ~broken_checker:true "control: the store keeps the fact" 0 (earlier "*p = 7;");
+    checker_misses unproven "a divisor copied before its source changed (#1714)"
+      "a division by zero"
+      "fn quot(d: u32) -> u32 { let k = d; d = 5; if (d != 0) { return 7 / k; } return 0; }
+       fn main() !{unsafe} { linux_exit(quot(0) as i32); }";
     violates "a bool that is 7" "'bool'" (flag "7");
     exits "control: a bool that is 1" 1 (flag "1");
     (* Other rules *)
@@ -41144,18 +41165,18 @@ let ir_interp_tests =
       (frame "s = bytes(f); end_(f); }" "s[0]");
     exits "control: the slice is read while the owner is held" 17
       (frame "s = bytes(f); n = s[0]; end_(f); }" "n");
-    violates "a condition that changes what it tested: if (#2015)" "'{0..<8 as usize}'"
+    checker_misses unproven "a condition that changes what it tested: if (#2015)" "'{0..<8 as usize}'"
       (condition "if (v < 8 && bump(&v)) { return buf[v]; } return 0;");
-    violates "the same: while (#2015)" "'{0..<8 as usize}'"
+    checker_misses unproven "the same: while (#2015)" "'{0..<8 as usize}'"
       (condition "while (v < 8 && bump(&v)) { return buf[v]; } return 0;");
-    violates "the same: a guard (#2015)" "'{0..<8 as usize}'"
+    checker_misses unproven "the same: a guard (#2015)" "'{0..<8 as usize}'"
       (condition "if (v >= 8 || bump(&v) == false) { return 0; } return buf[v];");
-    violates "the same: a divisor (#2015)" "a division by zero"
+    checker_misses unproven "the same: a divisor (#2015)" "a division by zero"
       "fn zero(p: *u32) -> bool { *p = 0; return true; }
        fn quot(n: u32, k: u32) -> u32 {
          if (k != 0 && zero(&k)) { return n / k; } return 7; }
        fn main() !{unsafe} { linux_exit(quot(4, 2) as i32); }";
-    exits "control: the condition changes nothing" 0
+    exits ~broken_checker:true "control: the condition changes nothing" 0
       (condition "if (v < 8 && same(&v)) { return buf[v]; } return 9;");
     violates "an owner overwritten before it is consumed (#1746)" "that nothing consumed"
       (token "let mut u = make(1); done(u); for i: usize in 0..<2 { u = make(1); }
@@ -41188,9 +41209,10 @@ let ir_interp_tests =
     violates "a handle whose witness is gone (#1779)" "may have destroyed what it names"
       (handle "leave(c); c = take();");
     exits "control: the witness is still held" 5 (handle "");
-    violates "two arguments that do not belong together (#2087)" "is of index"
+    checker_misses (expect_type_error "static value mismatch")
+      "two arguments that do not belong together (#2087)" "is of index"
       (lock_of "set(&i);");
-    exits "control: the index did not change" 0 (lock_of "");
+    exits ~broken_checker:true "control: the index did not change" 0 (lock_of "");
     (* A failed check of the program is not a violation. *)
     stops Trap "an index that the program checks" "out of the bounds of 4 elements"
       "fn get(i: usize) -> u8 { let mut a: [u8; 4] = { 1, 2, 3, 4 }; return a[i]; }

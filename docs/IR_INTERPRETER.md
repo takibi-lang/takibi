@@ -37,6 +37,9 @@ ir-run: violation: 100 is not a value of type '{0..<8 as usize}'
   f called at 1715.tkb:14:28 in app_main
 ```
 
+(The checker rejects this program since #1714. The report is from a checker
+without that rule.)
+
 Code generation does not run, so a program that it would reject because a
 run-time check remains can run here, and may end as a trap.
 
@@ -115,6 +118,12 @@ tried:
 
 The narrowed types make each value a test of the checker. A fact that a call
 made false is reported at the first load that relies on it.
+
+The checker now rejects the programs of #1714, #1715, #2015 and #2087. The unit
+tests still show that they are reported here: each checks the rejection, then
+runs the program with `Type_inf.fault_unnamed_writes`, which turns that rule
+off, and the correct program beside it runs under the same broken checker. This
+fault control is only for the tests; no command line flag sets it.
 
 ## What it does not check yet
 
