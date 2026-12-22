@@ -39,7 +39,7 @@ let refuse fmt = Printf.ksprintf (fun s -> raise (Stop (Refused, s))) fmt
 type bytes_ = {
   data : Bytes.t;
   init : Bytes.t;                       (* '\001': initialized; '\002': moved out *)
-  origins : (int, allocation) Hashtbl.t;
+  origins : (int, origin) Hashtbl.t;
 }
 
 and allocation = {
@@ -50,13 +50,31 @@ and allocation = {
   writable : bool;
   mutable ended : string option;        (* why it is no longer live *)
   code : string option;                 (* a function's address *)
+  mutable loans : loan list;            (* those that have not ended *)
+}
+
+(* A pointer acts for one borrow, or for the owner of the object. *)
+and origin = { home : allocation; via : loan option }
+
+(* A borrow that the program made. It ends at the first access to its bytes
+   that does not go through it, which is legal as long as nothing uses it
+   later: that is B3 seen from the end. *)
+and loan = {
+  parent : loan option;
+  exclusive : bool;
+  first : int;                          (* the bytes it lends, as addresses *)
+  last : int;                           (* one more than the last *)
+  made : string;
+  mutable reserved : bool;              (* until its Activate (E4) *)
+  mutable held : int;                   (* the running calls it was lent to *)
+  mutable over : string option;         (* what ended it *)
 }
 
 (* A scalar is kept as its type prints it: sign- or zero-extended. A number
    keeps the origin of the pointer it was made from. *)
 type value =
-  | Word of int64 * allocation option
-  | Fat of int64 * allocation option * int   (* a slice *)
+  | Word of int64 * origin option
+  | Fat of int64 * origin option * int   (* a slice *)
   | Whole of bytes_                          (* a struct, array, tuple, variant *)
   | Nothing                                  (* void, or an erased view *)
 
@@ -138,7 +156,7 @@ let allocate m ?(writable = true) ?code ~initialized name size align =
   let base = align_up (m.next_address + 16) align in
   m.next_address <- base + size;
   let a = { name; base; size; content = fresh_bytes size initialized; writable;
-            ended = None; code } in
+            ended = None; code; loans = [] } in
   m.live <- Addresses.add base a m.live;
   a
 
@@ -406,13 +424,63 @@ let encode m t v b off = match form m t, v with
 
 let describe a = Printf.sprintf "'%s' (%d bytes)" a.name a.size
 
+type purpose =
+  | Reading
+  | Writing
+  | On_a_cell   (* an atomic operation: legal through a shared borrow (B2) *)
+
+let here m =
+  let func, (at : Ast.loc), _ = m.current in
+  Printf.sprintf "%s:%d:%d in %s" (Ast.source_file_of_loc at) at.pos_lnum
+    (at.pos_cnum - at.pos_bol + 1) func
+
+let rec comes_from loan other = other == loan
+  || match other.parent with Some p -> comes_from loan p | None -> false
+
+let rec ended loan = match loan.over, loan.parent with
+  | Some why, _ -> Some (loan, why)
+  | None, Some p -> ended p
+  | None, None -> None
+
+let kind_of loan = if loan.exclusive then "an exclusive" else "a shared"
+
+(* An access to [first, last) through [via] ends every borrow it conflicts
+   with (B1, B2, B5). It may not end one that a running call was given (B3), or
+   write below one that is reserved (E4). *)
+let touch m what purpose a via first last =
+  Option.iter (fun loan ->
+    (match ended loan with
+     | Some (l, why) ->
+         violation "%s through %s borrow of '%s' made at %s, which had ended: %s"
+           what (kind_of l) a.name l.made why
+     | None -> ());
+    if purpose = Writing && not loan.exclusive then
+      violation "%s through a shared borrow of '%s' made at %s" what a.name loan.made;
+    if first < loan.first || last > loan.last then
+      violation "%s of '%s' outside what was borrowed at %s" what a.name loan.made) via;
+  if a.loans <> [] then begin
+    let conflicts l =
+      l.first < last && first < l.last
+      && (purpose = Writing || l.exclusive && not l.reserved)
+      && not (match via with Some v -> comes_from l v | None -> false) in
+    List.iter (fun l -> if conflicts l && ended l = None then begin
+      if l.held > 0 then
+        violation "%s of '%s' while %s borrow of it made at %s is lent to a running call"
+          what a.name (kind_of l) l.made;
+      if l.reserved then
+        violation "%s of '%s' while the borrow made at %s waits for its call"
+          what a.name l.made;
+      l.over <- Some (Printf.sprintf "%s at %s" what (here m)) end) a.loans;
+    a.loans <- List.filter (fun l -> ended l = None) a.loans
+  end
+
 (* The storage that [size] bytes at an address are in. An address made from
    a pointer may only reach that pointer's object. One without an origin (a
    literal, or a number read back byte by byte) may reach any live object. *)
 let resolve m what (address, origin) size =
   let at = Int64.to_int address in
   match origin with
-  | Some a ->
+  | Some { home = a; _ } ->
       (match a.ended with
        | Some why -> violation "%s of %d bytes in '%s', which is no longer live: %s"
                        what size a.name why
@@ -429,10 +497,44 @@ let resolve m what (address, origin) size =
       | _ -> violation "%s of %d bytes at 0x%Lx, which is in no live storage"
                what size address
 
+(* The same for an access. One through a number without an origin says
+   nothing about borrows. *)
+let reach m what purpose (address, origin) size =
+  let a, off = resolve m what (address, origin) size in
+  Option.iter (fun o ->
+    touch m what purpose a o.via (a.base + off) (a.base + off + size)) origin;
+  (a, off)
+
+(* A new borrow of [size] bytes. *)
+let lend m ~exclusive ~reserved (address, origin) size =
+  match origin with
+  | Some { home = a; via } when size > 0 ->
+      let first = Int64.to_int address in
+      let last = first + size in
+      if exclusive then
+        List.iter (fun l ->
+          if l.reserved && l.first < last && first < l.last
+             && not (match via with Some v -> comes_from l v | None -> false)
+             && ended l = None then
+            violation "a second exclusive borrow of '%s' while the one made at %s \
+                       waits for its call" a.name l.made) a.loans;
+      touch m "a borrow" (if exclusive && not reserved then Writing else Reading)
+        a via first last;
+      let same l = not l.exclusive && l.parent == via && l.first = first
+                   && l.last = last in
+      let loan = match if exclusive then None else List.find_opt same a.loans with
+        | Some l -> l
+        | None ->
+            let l = { parent = via; exclusive; first; last; made = here m; reserved;
+                      held = 0; over = None } in
+            a.loans <- l :: a.loans; l in
+      Some { home = a; via = Some loan }
+  | _ -> origin
+
 (* The storage of a value of type [t] that is initialized. *)
-let readable_at m t where =
+let readable_at m ?(purpose = Reading) t where =
   let size = size_of m t in
-  let a, off = resolve m "a read" where size in
+  let a, off = reach m "a read" purpose where size in
   Option.iter (fun part ->
     violation "a read of '%s%s' %s" a.name part
       (if Bytes.contains (Bytes.sub a.content.init off size) '\002'
@@ -440,13 +542,13 @@ let readable_at m t where =
     (unwritten m t a.content off (if off = 0 then "" else Printf.sprintf "+%d" off));
   (a, off)
 
-let read m t where =
+let read m ?purpose t where =
   if form m t = Erased then Nothing
-  else let a, off = readable_at m t where in decode m t a.content off
+  else let a, off = readable_at m ?purpose t where in decode m t a.content off
 
-let write m t (address, origin) v =
+let write m ?(purpose = Writing) t (address, origin) v =
   if form m t <> Erased then begin
-    let a, off = resolve m "a write" (address, origin) (size_of m t) in
+    let a, off = reach m "a write" purpose (address, origin) (size_of m t) in
     if not a.writable then violation "a write to read-only '%s'" a.name;
     encode m t v a.content off
   end
@@ -463,7 +565,9 @@ let constant_bytes m s =
       Bytes.blit_string s 0 a.content.data 0 n;
       Hashtbl.replace m.strings s a; a
 
-let address_of a = Word (Int64.of_int a.base, Some a)
+let owned a = Some { home = a; via = None }
+
+let address_of a = Word (Int64.of_int a.base, owned a)
 
 let function_address m name =
   match Hashtbl.find_opt m.code_addresses name with
@@ -494,7 +598,7 @@ let constant m c t = match (c : Ir.const) with
   | Str s -> address_of (constant_bytes m s)
   | Bytes s ->
       let a = constant_bytes m s in
-      Fat (Int64.of_int a.base, Some a, String.length s)
+      Fat (Int64.of_int a.base, owned a, String.length s)
   | Function name -> function_address m name
   | Size_of t -> Word (Int64.of_int (size_of m t), None)
   | Align_of t -> Word (Int64.of_int (snd (layout m t)), None)
@@ -666,7 +770,7 @@ let convert m v ~target ~(range : Ir.evidence option) =
    is what a raw pointer refers to, so an index counts whole targets. *)
 type spot = {
   address : int64;
-  origin : allocation option;
+  origin : origin option;
   spot_ty : type_expr;
   length : int option;
   step : bool;
@@ -704,13 +808,13 @@ let spot_of m frame (place : Ir.place) =
           | Some v -> word "a borrowed parameter" v
           | None ->
               match Hashtbl.find_opt frame.storage id with
-              | Some a -> (Int64.of_int a.base, Some a)
+              | Some a -> (Int64.of_int a.base, owned a)
               | None -> violation "'%s' is used outside its scope" l.name in
         { address; origin; spot_ty = l.local_ty; length = None; step = false }
     | Global name ->
         (match Hashtbl.find_opt m.globals name with
          | Some (spot_ty, Ok a) ->
-             { address = Int64.of_int a.base; origin = Some a; spot_ty;
+             { address = Int64.of_int a.base; origin = owned a; spot_ty;
                length = None; step = false }
          | Some (_, Error why) -> refuse "global '%s': %s" name why
          | None -> refuse "the external symbol '%s'" name)
@@ -798,7 +902,6 @@ let extent m frame o =
   | Word (n, origin) -> ((n, origin), elem, 1)
   | _ -> refuse "internal: '%s' as a range" (text t)
 
-(* Every element written; the storage and the offset. *)
 let readable m (where, elem, count) =
   let size = size_of m elem in
   if size * count = 0 then None
@@ -808,7 +911,7 @@ let writable m (where, elem, count) =
   let size = size_of m elem in
   if size * count = 0 then None
   else begin
-    let a, off = resolve m "a write" where (size * count) in
+    let a, off = reach m "a write" Writing where (size * count) in
     if not a.writable then violation "a write to read-only '%s'" a.name;
     Some (a, off)
   end
@@ -818,8 +921,8 @@ let atomic m frame (spec : Atomic_spec.t) address operands ty =
   let p = pointer_size () in
   if Int64.unsigned_rem (fst where) (Int64.of_int p) <> 0L then
     violation "an atomic access at 0x%Lx, which is not aligned" (fst where);
-  let old () = read m TypeUsize where in
-  let store v = write m TypeUsize where v in
+  let old () = read m ~purpose:On_a_cell TypeUsize where in
+  let store v = write m ~purpose:On_a_cell TypeUsize where v in
   let result () = match ty with
     | Some t -> t | None -> refuse "internal: '%s' without a result" spec.name in
   let same a b = fst (word "a word" a) = fst (word "a word" b) in
@@ -900,9 +1003,9 @@ let extern m name arguments = match name, arguments with
   | _ -> refuse "a call of the external function '%s'" name
 
 (* These change nothing that is modelled: there is one context, no device and
-   no loan yet. *)
+   no authority yet. *)
 let no_effect : Ir.op -> bool = function
-  | Activate _ | Consume _ | Cpu_begin _ | Cpu_end _
+  | Consume _ | Cpu_begin _ | Cpu_end _
   | Fence (Signal_fence | Dma_publish | Dma_consume) -> true
   | _ -> false
 
@@ -910,6 +1013,21 @@ let no_effect : Ir.op -> bool = function
 let count m =
   m.steps <- m.steps - 1;
   if m.steps < 0 then refuse "a program this long: the limit of instructions is reached"
+
+let borrowed m (kind : Ir.borrow_kind) phase where size = match kind with
+  | Raw -> snd where
+  | Shared -> lend m ~exclusive:false ~reserved:false where size
+  | Exclusive -> lend m ~exclusive:true ~reserved:(phase = Ir.Reserved) where size
+
+(* B4: a loaded reference or slice is lent on. *)
+let reborrow m kind phase v t =
+  let size = match Ir_lower.pointee t with
+    | Some t -> size_of m t | None -> refuse "internal: a reborrow of '%s'" (text t) in
+  match v with
+  | Word (n, origin) -> Word (n, borrowed m kind phase (n, origin) size)
+  | Fat (n, origin, len) ->
+      Fat (n, borrowed m kind phase (n, origin) (size * len), len)
+  | v -> v
 
 let rec instruction m frame (i : Ir.instr) : value =
   let value = operand m frame and type_ = operand_type frame in
@@ -933,34 +1051,35 @@ let rec instruction m frame (i : Ir.instr) : value =
       let v = read m t (where spot) in
       (* A moved value is gone from where it was. *)
       (if use = Move && size_of m t > 0 then
-         let a, off = resolve m "a move" (where spot) (size_of m t) in
+         let a, off = reach m "a move" Writing (where spot) (size_of m t) in
          Bytes.fill a.content.init off (size_of m t) '\002');
-      v
+      (match use with
+       | Reborrow (kind, phase) -> reborrow m kind phase v t
+       | Copy | Move -> v)
   | Store (place, access, o) ->
       let v = value o in
       let spot = target_of m frame place in
       check_device m access spot;
       check_type m place.place_ty v;
       write m place.place_ty (where spot) v; Nothing
-  | Borrow (kind, _, place) ->
+  | Borrow (kind, phase, place) ->
       let spot = target_of m frame place in
       let count, elem = match spot.length, shape spot.spot_ty with
         | Some len, _ -> (len, spot.spot_ty)
         | None, TypeArray (elem, n) -> (n, elem)
         | None, _ -> (1, spot.spot_ty) in
-      (* A raw pointer promises nothing; a reference is to live storage. *)
-      if kind <> Raw then begin
-        let size = count * size_of m elem in
-        if size > 0 then ignore (resolve m "a borrow" (where spot) size)
-      end;
+      (* A raw pointer promises nothing and acts for the borrow it is made
+         from. A reference is to live storage. *)
+      let size = count * size_of m elem in
+      if kind <> Raw && size > 0 then ignore (resolve m "a borrow" (where spot) size);
+      let origin = borrowed m kind phase (where spot) size in
       (match form m (result ()) with
-       | Slice -> Fat (spot.address, spot.origin, count)
-       | Pointer -> Word (spot.address, spot.origin)
-       | Scalar _ | Struct_form _ | Variant_form _ | Array_form _ | Tuple_form _
-       | Erased ->
-           (* An owner lent to a `borrow` parameter: the type is the owner's. *)
-           Word (spot.address, spot.origin))
-  | Subslice { base; lo; hi; bounds; _ } ->
+       | Slice -> Fat (spot.address, origin, count)
+       | Pointer | Scalar _ | Struct_form _ | Variant_form _ | Array_form _
+       | Tuple_form _ | Erased ->
+           (* An owner lent to a `borrow` parameter has the owner's type. *)
+           Word (spot.address, origin))
+  | Subslice { kind; phase; base; lo; hi; bounds } ->
       let spot = spot_of m frame base in
       let elem, limit = match spot.length, spot.step, shape spot.spot_ty with
         | Some len, _, _ -> (spot.spot_ty, Some len)
@@ -976,8 +1095,10 @@ let rec instruction m frame (i : Ir.instr) : value =
         failed bounds "the range %s..<%s of %s elements" (show lo) (show hi)
           (match limit with Some n -> string_of_int n | None -> "unknown many");
       let by = Int64.mul (fst lo) (Int64.of_int (size_of m elem)) in
-      Fat (Int64.add spot.address by, spot.origin,
-           Int64.to_int (Int64.sub (fst hi) (fst lo)))
+      let address = Int64.add spot.address by in
+      let count = Int64.to_int (Int64.sub (fst hi) (fst lo)) in
+      Fat (address, borrowed m kind phase (address, spot.origin)
+             (count * size_of m elem), count)
   | Binary { operator; left; right; operand_ty; nonzero } ->
       binary m operator (value left, type_ left) (value right, type_ right)
         operand_ty nonzero (result ())
@@ -1049,7 +1170,7 @@ let rec instruction m frame (i : Ir.instr) : value =
        | Extern name -> extern m name arguments
        | Indirect f ->
            match word "a function" (value f) with
-           | address, Some { code = Some name; base; _ }
+           | address, Some { home = { code = Some name; base; _ }; _ }
              when address = Int64.of_int base ->
                if Hashtbl.mem m.functions name then call m name i.loc arguments
                else extern m name arguments
@@ -1061,8 +1182,15 @@ let rec instruction m frame (i : Ir.instr) : value =
   | Publish _ -> refuse "a published record"
   | Dma _ -> refuse "device memory"
   | Io_span _ -> refuse "a buffer lent to a system call"
-  | Activate _ | Consume _ | Cpu_begin _ | Cpu_end _ | Fence _ ->
-      refuse "internal: not reached"
+  | Activate id ->
+      (match operand m frame (Ir.Value id) with
+       | Word (_, Some { home; via = Some loan }) | Fat (_, Some { home; via = Some loan }, _)
+         when loan.reserved ->
+           loan.reserved <- false;
+           touch m "a borrow" Writing home (Some loan) loan.first loan.last
+       | _ -> ());
+      Nothing
+  | Consume _ | Cpu_begin _ | Cpu_end _ | Fence _ -> refuse "internal: not reached"
 
 and call m key loc arguments =
   let code = compile m key in
@@ -1084,8 +1212,13 @@ and call m key loc arguments =
     | (Borrowed | Owned | Sunk), _ ->
         let a = start_local m frame l in
         check_type m l.local_ty v;
-        write m l.local_ty (Int64.of_int a.base, Some a) v) parameters arguments;
+        write m l.local_ty (Int64.of_int a.base, owned a) v) parameters arguments;
+  let lent = List.filter_map (fun ((l : Ir.local), v) -> match l.kind, v with
+    | Param (Borrowed | Borrowed_mut), (Word (_, Some { via; _ }) | Fat (_, Some { via; _ }, _)) -> via
+    | _ -> None) (List.combine (List.map fst parameters) arguments) in
+  List.iter (fun l -> l.held <- l.held + 1) lent;
   let result = run_block m frame (List.hd code.func.blocks) in
+  List.iter (fun l -> l.held <- l.held - 1) lent;
   Hashtbl.iter (fun _ a ->
     end_storage m a (Printf.sprintf "'%s' has returned" key)) frame.storage;
   m.stack <- stack;
@@ -1135,7 +1268,7 @@ let rec initial m t : Ir.initial -> value = function
         | Constant (_, t) | Converted { ty = t; _ } | Negated { ty = t; _ } -> t
         | Zero | Composed _ | File_bytes _ | Dma_owner _ -> ty in
       (match initial m from value, form m ty with
-       | Word (n, Some a), Slice -> Fat (n, Some a, max 0 (a.size - 1))
+       | Word (n, (Some { home = a; _ } as o)), Slice -> Fat (n, o, max 0 (a.size - 1))
        | v, _ -> convert m v ~target:ty ~range:None)
   | Negated { value; ty } ->
       Word (fit m ty (Int64.neg (fst (word "a number" (initial m ty value)))), None)
@@ -1154,7 +1287,7 @@ let rec initial m t : Ir.initial -> value = function
              Bytes.fill b.init 0 n '\001')
        | Slice ->
            let a = constant_bytes m bytes in
-           Fat (Int64.of_int a.base, Some a, String.length bytes)
+           Fat (Int64.of_int a.base, owned a, String.length bytes)
        | _ -> refuse "a file as '%s'" (text t))
   | Dma_owner _ -> refuse "device memory"
 

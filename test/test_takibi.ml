@@ -40597,6 +40597,16 @@ let ir_interp_tests =
     fn main() !{unsafe} { let t = make(3); " ^ second ^ " }" in
   let copy target = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
       slice_copy(a[" ^ target ^ "], a[0..<4]); linux_exit(a[7] as i32); }" in
+  let vector body = "struct V { len: usize; other: usize; }
+    fn both(a: &mut V, b: &mut V) { a.len = 1; b.other = 2; }
+    fn push(a: &mut V, n: usize) { a.len = a.len + n; }
+    fn grow(a: &mut V) -> usize { a.len = 5; return 1; }
+    fn length(a: &V) -> usize { return a.len; }
+    fn main() !{unsafe} { let mut v: V = { 3, 0 }; " ^ body ^ "
+      linux_exit(v.len as i32); }" in
+  let halves second = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+      let low = a[0..<4]; let high = a[" ^ second ^ "]; low[0] = 9; high[0] = 9; low[1] = 9;
+      linux_exit(a[4] as i32); }" in
   let flag value = "fn main() !{unsafe} { let mut b: bool = false;
       let p: *u8 = unsafe { &b as usize as *u8 }; unsafe { *p = " ^ value ^ "; }
       if (b) { linux_exit(1); } linux_exit(0); }" in
@@ -40605,6 +40615,10 @@ let ir_interp_tests =
       (pointer "n = p[4];");
     violates "a write before the start" "out of bounds" (pointer "*(p - 1) = 5;");
     exits "control: the last element" 4 (pointer "n = p[3];");
+    violates "a pointer that leaves the element it borrows" "outside what was borrowed"
+      "struct V { a: u32; b: u32; } let mut two: [V; 2];
+       fn main() !{unsafe} { let r: &mut V = &two[0]; let p: *V = r as *V;
+         unsafe { (p + 1).a = 1; } linux_exit(0); }";
     exits "control: a pointer may leave the array and come back" 1
       (pointer "let q: *u8 = p + 100; n = *(q - 100);");
     (* Life *)
@@ -40619,7 +40633,12 @@ let ir_interp_tests =
       "struct S { a: u8; b: u32; }
        fn main() !{unsafe} { let mut s: S; s.a = 1; s.b = 6; let mut t: S = s;
          linux_exit(t.b as i32); }";
-    violates "a value given away twice" "after it was moved out"
+    violates "a value given away twice (#1745)" "after it was moved out"
+      "linear opaque struct Token; let mut byte: u8;
+       fn make() -> *Token { return &byte as *Token; }
+       fn release(t: sink *Token) { }
+       fn main() { let t: *Token = make(); let g: fn(*Token) = release; g(t); release(t); }";
+    violates "a value lent and given away in one call (#1747)" "which had ended: a move"
       (token "linux_exit(both(t, t) as i32);");
     exits "control: a value given away once" 3 (token "linux_exit(done(t) as i32);");
     (* The values of a type, and the checker's facts *)
@@ -40628,10 +40647,55 @@ let ir_interp_tests =
     violates "a bool that is 7" "'bool'" (flag "7");
     exits "control: a bool that is 1" 1 (flag "1");
     (* Other rules *)
-    violates "slice_copy between ranges that overlap" "overlap" (copy "2..<6");
+    violates "slice_copy between ranges that overlap" "a shared borrow of 'a'" (copy "2..<6");
+    (* An address made of two halves is no longer known to be of 'a'. *)
+    violates "the same through an address without an origin" "that overlap"
+      "struct Four { b: [u8; 4]; }
+       fn again(n: usize) -> *Four !{unsafe} {
+         return unsafe { (((n >> 32) << 32) | ((n << 32) >> 32)) as *Four }; }
+       fn main() !{unsafe} { let mut a: Four = { { 1, 2, 3, 4 } };
+         let n: usize = &a as *Four as usize;
+         let p = again(n); let q = again(n);
+         unsafe { slice_copy(p.b[1..<3], q.b[0..<2]); } linux_exit(0); }";
     exits "control: slice_copy between ranges that do not" 4 (copy "4..<8");
     violates "a write to a string literal" "read-only"
       "fn main() !{unsafe} { let p: *u8 = \"abc\"; unsafe { *p = 0; } }";
+    (* Borrows *)
+    violates "one place as two &mut arguments" "a second exclusive borrow of 'v'"
+      (vector "both(&v, &v);");
+    violates "E4: an argument that borrows what is reserved" "a second exclusive borrow of 'v'"
+      (vector "push(&v, grow(&v));");
+    exits "control: E4 lets an argument read what is reserved" 9
+      (vector "push(&v, v.len); push(&v, length(&v) - 3);");
+    violates "a read while an exclusive borrow is still used" "which had ended: a read"
+      (vector "let r: &mut V = &v; let n: usize = v.len; r.len = n;");
+    exits "control: the exclusive borrow is not used later" 4
+      (vector "let r: &mut V = &v; r.len = 4; let n: usize = v.len;");
+    violates "B4: the first name used while the second is" "which had ended: a write"
+      (vector "let r: &mut V = &v; let q: &mut V = r; r.len = 1; q.len = 2;");
+    exits "control: the second name is not used later" 1
+      (vector "let r: &mut V = &v; let q: &mut V = r; q.len = 2; r.len = 1;");
+    violates "E4: an argument that writes what is reserved" "waits for its call"
+      "struct V { len: usize; } let mut g: V;
+       fn push(a: &mut V, n: usize) { a.len = n; }
+       fn set() -> usize { g.len = 5; return 1; }
+       fn main() !{unsafe} { push(&g, set()); linux_exit(0); }";
+    violates "a write while a shared borrow is still used" "a shared borrow of 'v'"
+      (vector "let r: &V = &v; v.len = 4; let n: usize = r.other;");
+    exits "control: the shared borrow is not used later" 4
+      (vector "let r: &V = &v; let n: usize = r.other; v.len = 4;");
+    violates "a write through a pointer from a shared borrow" "a write through a shared borrow"
+      (vector "let r: &V = &v; let p: *V = r as *V; unsafe { p.len = 4; }");
+    violates "two writable ranges that overlap" "an exclusive borrow of 'a'" (halves "3..<8");
+    exits "control: two ranges that do not" 9 (halves "4..<8");
+    violates "a write to a place lent to a running call" "is lent to a running call"
+      "let mut a: [u8; 4];
+       fn f(s: borrow [u8; 4..]) { a[0] = 1; }
+       fn main() !{unsafe} { f(a as [u8; 4..]); linux_exit(0); }";
+    violates "a write to a slice that a loop walks" "which had ended: a write"
+      "fn main() !{unsafe} { let mut a: [u8; 4] = { 1, 2, 3, 4 }; let mut n: u32 = 0;
+         let s = a as []u8; for x in s { a[3] = 9; n = n + (x as u32); }
+         linux_exit(n as i32); }";
     (* A failed check of the program is not a violation. *)
     stops Trap "an index that the program checks" "out of the bounds of 4 elements"
       "fn get(i: usize) -> u8 { let mut a: [u8; 4] = { 1, 2, 3, 4 }; return a[i]; }

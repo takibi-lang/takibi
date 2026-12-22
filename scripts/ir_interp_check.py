@@ -6,6 +6,7 @@ interpreter of the common IR (docs/IR_INTERPRETER.md), and compares output and
 exit status. The interpreter must run a program to the same end, or refuse it
 for the reason that REFUSED names. A program that is refused without being
 listed, or that is listed and runs, is an error: nothing is skipped silently.
+The same holds for VIOLATIONS, the programs that break a rule.
 """
 import argparse
 import concurrent.futures
@@ -26,6 +27,18 @@ REFUSED = {
     "virtio_net_reply": "device memory",
     "virtio_net_tx": "device memory",
     "wait_status": "external function 'linux_syscall'",
+}
+# Programs that break a borrow rule nothing enforces yet (#2135), and the text
+# of the report. One that no longer does must leave this list.
+VIOLATIONS = {
+    "elf64_validate": "exclusive borrow of 'image'",
+    "foreach": "exclusive borrow of 'b'",
+    "intrusive_pool": "a second exclusive borrow of 'pool_r'",
+    "page_pool": "exclusive borrow of 'page_pool'",
+    "pool_space_replay": "a second exclusive borrow of 'replay_process'",
+    "record_loans": "exclusive borrow of 'loan_records'",
+    "runtime_bounds": "a second exclusive borrow of 'bounds_values'",
+    "user_abi": "exclusive borrow of 'buffer'",
 }
 # Its compile has a rule of its own, and every run needs linux_syscall.
 NOT_RUN = {"ext2_host"}
@@ -54,13 +67,15 @@ def run(name, command, long):
     ours = subprocess.run([*command, "--internal-ir-run", "main",
                            "--internal-ir-run-limit", str(limit)], capture_output=True)
     message = ours.stderr.decode(errors="replace")
-    if refusal:
-        if ours.returncode != 126 or refusal not in message:
-            return name, "FAIL", (f"expected the refusal '{refusal}', got status "
-                                  f"{ours.returncode}\n{message}")
-        # What it printed before the refusal must agree too.
-        if native.stdout.startswith(ours.stdout):
-            return name, "refused", refusal
+    for status, verdict, reason in ((126, "refused", refusal),
+                                    (124, "violates", VIOLATIONS.get(name))):
+        if reason:
+            if ours.returncode != status or reason not in message:
+                return name, "FAIL", (f"expected '{reason}', got status "
+                                      f"{ours.returncode}\n{message}")
+            # What it printed before that must agree too.
+            if native.stdout.startswith(ours.stdout):
+                return name, verdict, reason
     if (ours.returncode, ours.stdout) == (native.returncode, native.stdout):
         return name, "same", ""
     return name, "FAIL", (f"status {ours.returncode}, natively {native.returncode}\n"
@@ -80,10 +95,11 @@ def main():
     missing = [o for o in objects if o.split("/")[1] not in commands]
     if missing or not commands:
         sys.exit(f"ir_interp_check: no compile command found for {missing}")
-    unknown = sorted(set(REFUSED) - set(commands)) if len(objects) > len(REFUSED) else []
+    listed = set(REFUSED) | set(VIOLATIONS)
+    unknown = sorted(listed - set(commands)) if len(objects) > len(listed) else []
     if unknown:
-        sys.exit(f"ir_interp_check: REFUSED names no program: {unknown}")
-    counts = {"same": 0, "refused": 0, "FAIL": 0}
+        sys.exit(f"ir_interp_check: a listed program does not exist: {unknown}")
+    counts = {"same": 0, "refused": 0, "violates": 0, "FAIL": 0}
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
         for name, verdict, detail in pool.map(
                 lambda item: run(*item, args.long), sorted(commands.items())):
@@ -91,7 +107,8 @@ def main():
             if verdict != "same":
                 print(f"{verdict:8} {name}: {detail}")
     print(f"ir_interp_check: {counts['same']} programs end as the compiled ones do, "
-          f"{counts['refused']} refused as listed, {counts['FAIL']} failed, "
+          f"{counts['refused']} refused and "
+          f"{counts['violates']} breaking a borrow rule as listed, {counts['FAIL']} failed, "
           f"{len(args.objects) - len(objects)} not run ({', '.join(sorted(NOT_RUN))})")
     sys.exit(1 if counts["FAIL"] else 0)
 

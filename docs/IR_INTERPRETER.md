@@ -60,6 +60,31 @@ it was made from, also through a cast to `usize`, arithmetic and a cast back.
 | an atomic access is aligned | section 8, cells |
 | a reference or slice is made only of live storage | section 8, raw pointers |
 
+### Borrows
+
+A pointer also remembers the borrow it was made from, and a borrow the one it
+was derived from. A raw pointer acts for the borrow it comes from. A borrow
+lends all its bytes and ends at the first access to any of them that conflicts
+with it and does not go through it. That alone is legal: by B3 a borrow lasts
+until its last use. A later use of the ended borrow, or of anything derived
+from it, is the violation, and the report names both places.
+
+| Event | Ends | Rule |
+| --- | --- | --- |
+| a write, or a new exclusive borrow | every borrow of an overlapping place, except those it goes through | B1, B2, B5 |
+| a read, or a new shared borrow | the exclusive ones | B1 |
+| an atomic operation on a cell | the exclusive ones | B2 |
+| a load of a reference or a writable slice | as a new borrow derived from it | B4 |
+
+Reported at once:
+
+- an access that would end a borrow given to a `borrow` parameter of a call
+  that still runs (B3)
+- a write to, or a second exclusive borrow of, what a reserved borrow lends
+  (E4). Reads are legal until `Activate`
+- a write through a shared borrow (B8)
+- an access outside the bytes that were lent (obligation 5)
+
 The narrowed types make each value a test of the checker. A fact that a call
 made false is reported at the first load that relies on it.
 
@@ -67,8 +92,10 @@ made false is reported at the first load that relies on it.
 
 These run without a report, so a clean run says nothing about them:
 
-- borrows: B1 to B9 and E4. Two `&mut` of one place are not reported (slice 2)
-- pointers from one field to another inside one object (slice 2)
+- a struct that holds a writable slice and is copied: both copies act for one
+  borrow
+- a pointer that lost its origin: an access through it ends no borrow
+- the authority a borrow depends on (B9), and what a pin permits (S2)
 - authorities: S1 to S4, guards, pins, CPU values. A slot freed by a pool is
   still ordinary live memory here, with its old contents (slice 3)
 - the alignment of plain accesses, on which the memory model is silent
@@ -96,15 +123,16 @@ It stops with status 126. It never skips such an instruction:
   compares the type each place is given with the type its path leads to
 
 Some instructions have no effect here and are passed over, because nothing that
-is modelled depends on them: `Activate`, `Consume`, `Cpu_begin`, `Cpu_end` and
-the fences. All but the fences become checks in slices 2 and 3.
+is modelled depends on them: `Consume`, `Cpu_begin`, `Cpu_end` and
+the fences. All but the fences become checks in slice 3.
 
 ## Comparison with the compiled programs
 
 `make ir-interp-check` runs every `linux_user` program both ways and compares
-output and exit status. 110 of 122 end the same way, and `fdt` does too with
-`--long` (2 minutes). The others are refused, and `scripts/ir_interp_check.py`
-lists each with its reason and also checks that what they printed before that
+output and exit status. 102 of 122 end the same way, and `fdt` does too with
+`--long` (2 minutes). Eight break a borrow rule, which nothing enforces until
+#2135. The others are refused. `scripts/ir_interp_check.py` lists each with
+its reason and also checks that what they printed before that
 is right; `byte_slice` runs a loop too long for an
 interpreter, and `ext2_host` is not tried because it needs system calls.
 
@@ -116,6 +144,16 @@ A difference is a defect of one side. Known differences:
 | Program | Compiled | Here | Wrong side |
 | --- | --- | --- | --- |
 | `(a + b) as u32` with `u8` operands 200 and 100 | 300 | 44 | code generation: #1752 |
+
+The eight programs break the rules in three ways:
+
+- an array is written or lent again by its name while a writable slice of it is
+  still used (`user_abi`, `elf64_validate`, `foreach`, `record_loans`), or is
+  given twice to one call (`runtime_bounds`)
+- `pool_remove(&pool, guard, owner_new(&pool, ...))`, which E4 rejects
+  (`intrusive_pool`, `pool_space_replay`)
+- a function borrows a whole pool to return one page of it, while another page
+  is lent (`page_pool`)
 
 ## Slices
 
