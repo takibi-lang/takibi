@@ -3170,10 +3170,33 @@ private fn syscall_path_snapshot_capture(
     return syscall_copy_path_name(current, address, snapshot[0..<256]);
 }
 
+// The inode a path walk starts from, as Linux's path_init (fs/namei.c)
+// decides it before it looks at any component: the root for an absolute
+// path or AT_FDCWD (the one cwd is the root), else the directory dirfd
+// names -- EBADF when it is closed, ENOTDIR when it is open on anything
+// else. GitHub issue #1989: openat and newfstatat each had a copy that
+// answered EBADF for both, and readlinkat did not look at dirfd.
+must_use variant SyscallPathStart { Errno(usize); Inode(usize); }
+
+private fn kernel_syscall_path_start(dirfd: usize, absolute: bool) -> SyscallPathStart !{unsafe} {
+    if (absolute || dirfd == LINUX_AT_FDCWD) {
+        return SyscallPathStart::Inode(EXT2_ROOT_INODE);
+    }
+    match unified_fd_snapshot(kernel_syscall_process_key(), dirfd) {
+        UnifiedFdSnapshot::Missing => { return SyscallPathStart::Errno(LINUX_EBADF); }
+        UnifiedFdSnapshot::Found(fields) => {
+            if (fields.kind != UnifiedFdKind::Directory) {
+                return SyscallPathStart::Errno(LINUX_ENOTDIR);
+            }
+            return SyscallPathStart::Inode(fields.inode);
+        }
+    }
+}
+
 // The supported procfs link names the image selected by the last exec.
 private fn syscall_readlinkat_executable(
         current: borrow ProcessCurrent[process, ProcessState::Running],
-        path_address: usize, destination: usize, buffer_size: usize)
+        dirfd: usize, path_address: usize, destination: usize, buffer_size: usize)
         -> SyscallAction !{unsafe} {
     let size: usize = (buffer_size as u32) as usize;
     if (size == 0 || size > 0x7fffffff) {
@@ -3186,6 +3209,10 @@ private fn syscall_readlinkat_executable(
         SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
         SyscallPathResult::Name(found) => { found }
     };
+    match kernel_syscall_path_start(dirfd, span.start == 1) {
+        SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathStart::Inode(inode) => {}
+    }
     match bytes[0..<span.limit] {
         bs"/proc/self/exe" => {}
         _ => { return SyscallAction::Resume(LINUX_ENOENT); }
@@ -3234,20 +3261,10 @@ fn kernel_syscall_parent_of(mount: borrow &Ext2Mount, dirfd: usize, absolute: bo
             if (path_name[position] == 0x2F) { leaf_start = position + 1; }
         }
     }
-    let mut start_inode: usize = 2;
-    if (absolute == false && dirfd != LINUX_AT_FDCWD) {
-        match unified_fd_snapshot(kernel_syscall_process_key(), dirfd) {
-            UnifiedFdSnapshot::Missing => {
-                return SyscallParentResult::Errno(LINUX_EBADF);
-            }
-            UnifiedFdSnapshot::Found(fields) => {
-                if (fields.kind != UnifiedFdKind::Directory) {
-                    return SyscallParentResult::Errno(LINUX_ENOTDIR);
-                }
-                start_inode = fields.inode;
-            }
-        }
-    }
+    let start_inode: usize = match kernel_syscall_path_start(dirfd, absolute) {
+        SyscallPathStart::Errno(errno) => { return SyscallParentResult::Errno(errno); }
+        SyscallPathStart::Inode(inode) => { inode }
+    };
     let mut parent_inode: usize = start_inode;
     if (leaf_start > 1) {
         let parent_end: usize = leaf_start - 1;
@@ -9548,19 +9565,20 @@ private fn syscall_openat_with(slot: borrow SyscallSlot[0],
         }
         _ => {}
     }
-    match procfs_lookup(path_name) {
-        ProcfsLookupResult::Missing => {}
-        ProcfsLookupResult::Found(node) => {
-            return syscall_openat_procfs(node, x2);
-        }
-    }
     let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let mut lookup_inode: usize = 2;
-    if (path_view[0] != 0x2F && x0 != LINUX_AT_FDCWD) {
-        if (kernel_syscall_directory_is_open(x0) == false) {
-            return SyscallAction::Resume(LINUX_EBADF);
+    let lookup_inode: usize = match kernel_syscall_path_start(x0, path_view[0] == 0x2F) {
+        SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathStart::Inode(inode) => { inode }
+    };
+    // /proc hangs off the root only: under another directory `proc` is an
+    // ordinary name.
+    if (lookup_inode == EXT2_ROOT_INODE) {
+        match procfs_lookup(path_name) {
+            ProcfsLookupResult::Missing => {}
+            ProcfsLookupResult::Found(node) => {
+                return syscall_openat_procfs(node, x2);
+            }
         }
-        lookup_inode = kernel_syscall_directory_inode(x0);
     }
     match ext2_lookup_path_from(
         &mount,
@@ -9636,15 +9654,22 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
         }
         _ => {}
     }
-    match procfs_lookup(path_name) {
-        ProcfsLookupResult::Missing => {}
-        ProcfsLookupResult::Found(node) => {
-            if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
-            return syscall_openat_procfs(node, x2);
-        }
-    }
     let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let absolute: bool = path_view[0] == 0x2F;
+    let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
+        SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathStart::Inode(inode) => { inode }
+    };
+    // As in syscall_openat_with: /proc hangs off the root only.
+    if (lookup_inode == EXT2_ROOT_INODE) {
+        match procfs_lookup(path_name) {
+            ProcfsLookupResult::Missing => {}
+            ProcfsLookupResult::Found(node) => {
+                if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
+                return syscall_openat_procfs(node, x2);
+            }
+        }
+    }
     let parent: SyscallParent = match kernel_syscall_parent_of(&mount,
             x0, absolute, path_name) {
         SyscallParentResult::Errno(errno) => {
@@ -10088,18 +10113,10 @@ private fn syscall_faccessat_with(slot: borrow SyscallSlot[0],
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let mut lookup_inode: usize = 2;
-    if (path_view[0] != 0x2F && dirfd != LINUX_AT_FDCWD) {
-        match unified_fd_snapshot(kernel_syscall_process_key(), dirfd) {
-            UnifiedFdSnapshot::Missing => { return SyscallAction::Resume(LINUX_EBADF); }
-            UnifiedFdSnapshot::Found(fields) => {
-                if (fields.kind != UnifiedFdKind::Directory) {
-                    return SyscallAction::Resume(LINUX_ENOTDIR);
-                }
-                lookup_inode = fields.inode;
-            }
-        }
-    }
+    let lookup_inode: usize = match kernel_syscall_path_start(dirfd, path_view[0] == 0x2F) {
+        SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathStart::Inode(inode) => { inode }
+    };
     match ext2_lookup_path_from(
             &mount,
             lookup_inode,
@@ -10140,20 +10157,21 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-    match procfs_lookup(path_name) {
-        ProcfsLookupResult::Missing => {}
-        ProcfsLookupResult::Found(node) => {
-            return syscall_stat_write_procfs(current_authority, x2, node.inode,
-                procfs_node_is_directory(node));
-        }
-    }
     let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let mut lookup_inode: usize = 2;
-    if (path_view[0] != 0x2F && x0 != LINUX_AT_FDCWD) {
-        if (kernel_syscall_directory_is_open(x0) == false) {
-            return SyscallAction::Resume(LINUX_EBADF);
+    let lookup_inode: usize = match kernel_syscall_path_start(x0, path_view[0] == 0x2F) {
+        SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathStart::Inode(inode) => { inode }
+    };
+    // /proc hangs off the root only: under another directory `proc` is an
+    // ordinary name.
+    if (lookup_inode == EXT2_ROOT_INODE) {
+        match procfs_lookup(path_name) {
+            ProcfsLookupResult::Missing => {}
+            ProcfsLookupResult::Found(node) => {
+                return syscall_stat_write_procfs(current_authority, x2, node.inode,
+                    procfs_node_is_directory(node));
+            }
         }
-        lookup_inode = kernel_syscall_directory_inode(x0);
     }
     match user_range_check_write(current_authority, x2, 128) {
         UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -11572,8 +11590,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == AARCH64_NR_READLINKAT) {
+        let dfd: usize = x0;
+        let pathname: usize = x1;
+        let buf: usize = x2;
+        let bufsiz: usize = x3;
         return syscall_finish_current(frame,
-            syscall_readlinkat_executable(current_authority, x1, x2, x3),
+            syscall_readlinkat_executable(current_authority, dfd, pathname, buf, bufsiz),
             current_authority);
     }
 

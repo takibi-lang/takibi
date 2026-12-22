@@ -28,6 +28,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
  *     with a 10 s timeout that must not be slept out (#1957, #1970);
  *   - shared status flags on an open file, its duplicate, a socket and both pipe ends;
  *   - fstat, lseek and close per descriptor kind (#1987, #1988);
+ *   - newfstatat and openat check a relative path's dirfd first (#1989);
  *   - O_CLOEXEC: a plain pair at 3 and 4 and an O_CLOEXEC pair at 5 and 6,
  *     then an execve of /bin/pipe-cloexec-check, which finds 3 and 4 open
  *     and 5 and 6 closed.
@@ -52,6 +53,9 @@ const EXECVE_SYSCALL: usize = 221;
 const WAIT4_SYSCALL: usize = 260;
 const LSEEK_SYSCALL: usize = 62;
 const FSTAT_SYSCALL: usize = 80;
+const NEWFSTATAT_SYSCALL: usize = 79;
+const LINUX_ENOTDIR: usize = 0xFFFFFFFFFFFFFFEC;
+const LINUX_ENOENT: usize = 0xFFFFFFFFFFFFFFFE;
 const SEEK_SET: usize = 0;
 const SEEK_END: usize = 2;
 const O_DIRECTORY: usize = 0x4000;
@@ -102,6 +106,13 @@ private fn pipe_probe_say(line: borrow []const u8) !{unsafe} {
 private fn pipe_probe_fail(line: borrow []const u8) !{unsafe} {
     pipe_probe_say(line);
     svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0);
+}
+
+// One copy of the check and its text: the image is short of blocks.
+private fn pipe_probe_forked(child: usize) {
+    if (child >= PIPE_PROBE_ERROR_FLOOR) {
+        pipe_probe_fail(bs"pipe-probe: fork failed\n");
+    }
 }
 
 // The byte at stream position `at`: not periodic in the 4096-byte ring, so a
@@ -307,9 +318,7 @@ private fn pipe_probe_broken() {
     pipe_probe_sigpipe(0);
     let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_broken_child(write_end); }
-    if (child >= PIPE_PROBE_ERROR_FLOOR) {
-        pipe_probe_fail(bs"pipe-probe: fork failed\n");
-    }
+    pipe_probe_forked(child);
     pipe_probe_close(write_end);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
@@ -344,9 +353,7 @@ private fn pipe_probe_stream() {
     pipe_probe_move_to(0);
     let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_stream_child(read_end, write_end); }
-    if (child >= PIPE_PROBE_ERROR_FLOOR) {
-        pipe_probe_fail(bs"pipe-probe: fork failed\n");
-    }
+    pipe_probe_forked(child);
     pipe_probe_close(write_end);
     let mut buffer: [u8; PIPE_PROBE_READ];
     let mut received: usize = 0;
@@ -400,16 +407,14 @@ private fn pipe_probe_wake() {
     let (read_end, write_end) = pipe_probe_pipe(0);
     let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_wake_child(read_end, write_end); }
-    if (child >= PIPE_PROBE_ERROR_FLOOR) {
-        pipe_probe_fail(bs"pipe-probe: fork failed\n");
-    }
+    pipe_probe_forked(child);
     pipe_probe_close(write_end);
     let (answer, events) = pipe_probe_poll(read_end, POLLIN, false);
     // The writer exits right after its byte, so by the time this process
     // runs again the write end may be closed as well: POLLIN, with or
     // without POLLHUP, as on Linux. Each way to fail says which it is.
     if (answer != 1) {
-        pipe_probe_fail(bs"pipe-probe: a ppoll on an empty pipe returned without one ready descriptor\n");
+        pipe_probe_fail(bs"pipe-probe: empty-pipe ppoll: not one ready fd\n");
     }
     if ((events & POLLIN) == 0 || (events & ~(POLLIN | POLLHUP)) != 0) {
         pipe_probe_fail(bs"pipe-probe: a ppoll on an empty pipe woke with revents other than POLLIN and POLLHUP\n");
@@ -429,9 +434,7 @@ private fn pipe_probe_mixed_wake(timed: bool) {
     let (read_end, write_end) = pipe_probe_pipe(0);
     let child: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (child == 0) { pipe_probe_wake_child(read_end, write_end); }
-    if (child >= PIPE_PROBE_ERROR_FLOOR) {
-        pipe_probe_fail(bs"pipe-probe: fork failed\n");
-    }
+    pipe_probe_forked(child);
     pipe_probe_close(write_end);
     let mut wait: usize = 1;
     if (timed) { wait = 10; }
@@ -441,7 +444,7 @@ private fn pipe_probe_mixed_wake(timed: bool) {
         pipe_probe_fail(bs"pipe-probe: a timed ppoll on two pipes woke at its deadline, not at the write\n");
     }
     if (answer != 1) {
-        pipe_probe_fail(bs"pipe-probe: a ppoll on two empty pipes returned without one ready descriptor\n");
+        pipe_probe_fail(bs"pipe-probe: two-pipe ppoll: not one ready fd\n");
     }
     if (idle_events != 0 || (events & POLLIN) == 0) {
         pipe_probe_fail(bs"pipe-probe: a ppoll on two empty pipes reported the wrong descriptor\n");
@@ -490,10 +493,10 @@ private fn pipe_probe_kinds() {
     }
     let zero: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/zero" as *u8 as usize, 0, 0, 0);
     let null: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/dev/null" as *u8 as usize, 2, 0, 0);
-    let root: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/" as *u8 as usize, O_DIRECTORY, 0, 0);
+    let bin: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/bin" as *u8 as usize, O_DIRECTORY, 0, 0);
     let proc: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, "/proc" as *u8 as usize, O_DIRECTORY, 0, 0);
     if (zero >= PIPE_PROBE_ERROR_FLOOR || null >= PIPE_PROBE_ERROR_FLOOR ||
-        root >= PIPE_PROBE_ERROR_FLOOR || proc >= PIPE_PROBE_ERROR_FLOOR) {
+        bin >= PIPE_PROBE_ERROR_FLOOR || proc >= PIPE_PROBE_ERROR_FLOOR) {
         pipe_probe_fail(bs"fd-kinds: open\n");
     }
     let (zero_answer, zero_mode, zero_rdev, zero_size) = pipe_probe_stat(zero);
@@ -506,22 +509,35 @@ private fn pipe_probe_kinds() {
         svc5(LSEEK_SYSCALL, null, 7, SEEK_END, 0, 0) != 0) {
         pipe_probe_fail(bs"fd-kinds: device lseek\n");
     }
-    let (root_answer, root_mode, root_rdev, root_size) = pipe_probe_stat(root);
+    let (bin_answer, bin_mode, bin_rdev, bin_size) = pipe_probe_stat(bin);
     let (proc_answer, proc_mode, proc_rdev, proc_size) = pipe_probe_stat(proc);
-    if (root_answer != 0 || (root_mode & S_IFMT) != S_IFDIR ||
+    if (bin_answer != 0 || (bin_mode & S_IFMT) != S_IFDIR ||
         proc_answer != 0 || (proc_mode & S_IFMT) != S_IFDIR) {
         pipe_probe_fail(bs"fd-kinds: directory fstat\n");
     }
+    // GitHub issue #1989: fs/namei.c path_init checks dirfd before it walks
+    // a relative path: ENOTDIR for an open non-directory, EBADF (below) for
+    // a closed one, whatever the name; `proc` also shows a procfs lookup
+    // made too early. Under a directory the path starts there: /bin has no
+    // `proc`. The (null) stat buffer is never written.
+    let name: usize = "proc" as *u8 as usize;
+    if (svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_ENOTDIR ||
+        svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_ENOTDIR ||
+        svc5(OPENAT_SYSCALL, bin, name, 0, 0, 0) != LINUX_ENOENT) {
+        pipe_probe_fail(bs"fd-kinds: dirfd\n");
+    }
     if (svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != 0 || svc5(CLOSE_SYSCALL, null, 0, 0, 0, 0) != 0 ||
-        svc5(CLOSE_SYSCALL, root, 0, 0, 0, 0) != 0 || svc5(CLOSE_SYSCALL, proc, 0, 0, 0, 0) != 0) {
+        svc5(CLOSE_SYSCALL, bin, 0, 0, 0, 0) != 0 || svc5(CLOSE_SYSCALL, proc, 0, 0, 0, 0) != 0) {
         pipe_probe_fail(bs"fd-kinds: close\n");
     }
     let (gone_answer, gone_mode, gone_rdev, gone_size) = pipe_probe_stat(zero);
     if (gone_answer != LINUX_EBADF || svc5(CLOSE_SYSCALL, zero, 0, 0, 0, 0) != LINUX_EBADF ||
-        svc5(LSEEK_SYSCALL, zero, 0, SEEK_SET, 0, 0) != LINUX_EBADF) {
+        svc5(LSEEK_SYSCALL, zero, 0, SEEK_SET, 0, 0) != LINUX_EBADF ||
+        svc5(NEWFSTATAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_EBADF ||
+        svc5(OPENAT_SYSCALL, zero, name, 0, 0, 0) != LINUX_EBADF) {
         pipe_probe_fail(bs"fd-kinds: closed fd not EBADF\n");
     }
-    pipe_probe_say(bs"fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, / and /proc match Linux\n");
+    pipe_probe_say(bs"fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, /bin and /proc match Linux\n");
 }
 
 private fn pipe_probe_status(read_end: usize, write_end: usize) {

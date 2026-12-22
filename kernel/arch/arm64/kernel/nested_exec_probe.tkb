@@ -97,6 +97,11 @@ fn nested_exec_probe() !{unsafe} {
         nested_check_zero_device(inherited_zero) == false) {
         nested_fail(src_loc());
     }
+    // GitHub issue #1989: readlinkat checks a relative path's dirfd first,
+    // as Linux's path_init: ENOTDIR here, EBADF once it is closed (below).
+    if (svc5(78, inherited_zero, "x" as *u8 as usize, vector, 1, 0) != 0xFFFFFFFFFFFFFFEC) {
+        nested_fail(src_loc());
+    }
     let child: usize = svc5(220, 17, 0, 0, 0, 0);
     if (child == 0) {
         if (nested_check_executable_link(32) == false ||
@@ -113,7 +118,10 @@ fn nested_exec_probe() !{unsafe} {
         svc5(260, child, status as *u8 as usize, 0, 0, 0) != child ||
         status[0] != 0 || status[1] != 0 ||
         nested_check_zero_device(inherited_zero) == false ||
-        svc5(57, inherited_zero, 0, 0, 0, 0) != 0) { nested_fail(src_loc()); }
+        svc5(57, inherited_zero, 0, 0, 0, 0) != 0 ||
+        svc5(78, inherited_zero, "x" as *u8 as usize, vector, 1, 0) != 0xFFFFFFFFFFFFFFF7) {
+        nested_fail(src_loc());
+    }
     let line: []const u8 = bs"nested: executable link survives refused exec and fork; short copy leaves tail intact\nnested: zero device copied zeros through duplicate and inherited descriptors\nnested: ELOOP, ENOEXEC, ENOENT, EACCES, E2BIG ok\n";
     svc5(NESTED_WRITE, 1, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
     // GitHub issue #1039: keep roughly 470 argv bytes within execve's

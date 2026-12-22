@@ -87,7 +87,6 @@ UNBOUND_ARMS: dict = {
     "ppoll": "#1925",
     "prlimit64": "#1925",
     "read": "#1925",
-    "readlinkat": "#1925",
     "readv": "#1925",
     "reboot": "#1925",
     "rt_sigprocmask": "#1925",
