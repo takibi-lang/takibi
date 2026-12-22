@@ -734,6 +734,10 @@ CORE_SET = [
     # #1841 slice 16 (maintainer decision D1 A): the arch operations over
     # kernel/mm types. No image links them yet; this is their only compile.
     "kernel/arch/riscv/mm/mmu_space.tkb",
+    # #1841 slice 17: the line discipline. It uses terminal_state.tkb, which
+    # names its TerminalIoAfter and terminal_io_edit without `use` (a `use`
+    # back would be a cycle).
+    "kernel/drivers/serial/terminal_io.tkb",
 ]
 CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
 # The functions the core set's type-check reports undefined (#1841 slice
@@ -768,11 +772,6 @@ _NO_EVENT = (" has no lowering for target 'riscv32-unknown-none-elf': "
              "interrupt event wait/notify needs a retained event (ARM "
              "wfe/sev), and WFI is not a substitute")
 CORE_DIAGNOSTICS = frozenset([
-    # TerminalIoAfter is terminal_io.tkb's, which is not in the core set;
-    # `after` is the binding that fails with it.
-    ("kernel/drivers/serial/terminal_state.tkb",
-     "unknown enum or variant 'TerminalIoAfter'"),
-    ("kernel/drivers/serial/terminal_state.tkb", "Unbound variable: after"),
     # The event wait has no riscv lowering yet (docs/EVENT_WAIT_PORTING.md).
     ("kernel/kernel/workload_profile.tkb", "interrupt_wait" + _NO_EVENT),
     ("kernel/kernel/process.tkb", "interrupt_notify" + _NO_EVENT),
