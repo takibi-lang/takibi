@@ -40,6 +40,7 @@ from source_scan import function_header
 # in source-only mode so preflight works before the kernel is built.
 TKB_CHECKS = ("check_kernel_lib_limitations_header.py",
              "check_platform_file_parity.py",
+             "check_trusted_modules.py",
              "check_wall_clock_bounds.py")
 ASM_CHECKS = ("buildcheck_kernel_asm_entries.py",)
 RUNNER_CHECKS = ("check_lane_artifact_root.py", "check_qemu_lane_ports.py")

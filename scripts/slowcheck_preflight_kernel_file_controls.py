@@ -20,6 +20,7 @@ CASES = CaseCount()
 
 NEW_TKB = """// A planted file with mutable state and no limitations section.
 private let mut planted_state: usize;
+extern symbol planted_symbol;
 
 fn planted_read() -> usize {
     return planted_state;
@@ -100,6 +101,7 @@ def main() -> int:
         status, output = preflight(root, "kernel/kernel/planted.tkb")
         expect(output, status, 1, [
             "MISSING  check_kernel_lib_limitations_header.py",
+            "MISSING  check_trusted_modules.py",
             "MISSING  Makefile: in no KERNEL_UNUSED_* list",
             "AFTER BUILD buildcheck_kernel_source_coverage.py",
         ], "a new kernel file")
