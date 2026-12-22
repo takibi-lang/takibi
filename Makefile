@@ -1114,7 +1114,7 @@ linuxbuild: build
 compiler-fuzz: $(TAKIBI)
 	@$(NICE_HEAVY) python3 scripts/test_compiler_fuzz.py
 	@$(NICE_HEAVY) python3 scripts/fuzz_compiler.py --build-mutant
-	@$(NICE_HEAVY) timeout 180s python3 scripts/fuzz_compiler.py --cases 42 --seconds 60 --control
+	@$(NICE_HEAVY) timeout 180s python3 scripts/fuzz_compiler.py --cases 54 --seconds 60 --control
 
 ## compiler-fuzz-long: more generated programs, without rebuilding the control.
 FUZZ_CASES ?= 4000

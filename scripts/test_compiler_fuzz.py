@@ -62,6 +62,27 @@ class ExecutionControls(unittest.TestCase):
     def test_syntax_error_is_a_generator_failure(self):
         self.assertEqual(self.evaluate("invalid syntax;")[0], "generator-failure")
 
+    def test_violation_fails_although_the_result_is_right(self):
+        # The write ends the borrow that is used after it (B1).
+        source = """extern fn fuzz_observe(value: i32, lo: i32, hi: i32);
+fn fuzz_entry(x: i32) -> i32 {
+    let mut a: [i32; 2] = {1, 2};
+    let s = a as []i32;
+    a[0] = 5;
+    return s[1];
+}
+"""
+        pairs = [(0, 2), (1, 2)]
+        status, detail = fuzz.evaluate(self.compiler, source, fuzz.driver(pairs),
+                                       self.directory / "case", 5, pairs)
+        self.assertEqual(status, "model-violation", detail)
+        self.assertIn("exclusive borrow of 'a'", detail)
+
+    def test_interpreter_checks_the_result(self):
+        source = "fn fuzz_entry(x: i32) -> i32 { return x; }\n"
+        status, _ = fuzz.interpret(self.compiler, source, [(1, 2)], self.directory, 5)
+        self.assertEqual(status, "interpreter-failure")
+
     def test_reduction_preserves_diagnosis(self):
         source = '''// Reduction must not turn a range violation into a wrong result.
 extern fn fuzz_observe(value: i32, lo: i32, hi: i32);
@@ -101,7 +122,7 @@ fn fuzz_entry(x: i32) -> i32 {
         compiler.write_text("#!/bin/sh\necho 'Error: rejects every input' >&2\nexit 1\n")
         compiler.chmod(0o755)
         result = subprocess.run([sys.executable, str(fuzz.ROOT / "scripts/fuzz_compiler.py"),
-                                 "--compiler", str(compiler), "--cases", "7",
+                                 "--compiler", str(compiler), "--cases", str(len(fuzz.FAMILIES)),
                                  "--output", str(self.directory / "empty")],
                                 capture_output=True, text=True, timeout=10)
         self.assertNotEqual(result.returncode, 0)

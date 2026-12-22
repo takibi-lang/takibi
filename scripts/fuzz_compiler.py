@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Seeded native soundness probes, with an independent C execution oracle.
 
+Each accepted program also runs in the reference interpreter of the common IR
+(docs/IR_INTERPRETER.md), which must agree and report no violation.
+
 Generated sources and rejection logs stay below the requested output directory.
 This is bounded testing, not a proof of compiler soundness.
 """
@@ -18,7 +21,101 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-FAMILIES = ("refined", "arithmetic", "array", "slice", "loop", "variant", "inclusive")
+FAMILIES = ("refined", "arithmetic", "array", "slice", "loop", "variant", "inclusive",
+            "ownership", "borrow")
+# Families whose every program the checker rejects.
+REJECTED_FAMILIES = {"inclusive"}
+
+
+OWNER = """linear struct Tok[n: usize] { slot: usize @ n; }
+fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
+fn look(t: borrow Tok[n]) -> i32 { return t.slot as i32; }
+fn done(t: sink Tok[n]) -> i32 { return t.slot as i32; }
+"""
+
+
+def ownership(rng: random.Random) -> tuple[str, int]:
+    """Statements that make, lend, move and consume owners, and what they add
+    to `sum`. One program in three uses an owner after it was consumed, which
+    the checker must reject: natively it gives the expected result."""
+    lines, held, total, names = [], [], 0, 0
+    spent = None
+    for _ in range(rng.randint(3, 10)):
+        action = rng.choice(("make", "look", "move", "done", "branch"))
+        if action == "make" or not held:
+            slot = rng.randint(1, 9)
+            lines.append(f"let t{names} = make({slot});")
+            held.append((f"t{names}", slot))
+            names += 1
+            continue
+        index = rng.randrange(len(held))
+        name, slot = held[index]
+        if action == "look":
+            lines.append(f"sum = sum + look({name});")
+            total += slot
+        elif action == "move":
+            lines.append(f"let t{names} = {name};")
+            held[index] = (f"t{names}", slot)
+            names += 1
+        elif action == "done":
+            lines.append(f"sum = sum + done({name});")
+            total += slot
+            spent = held.pop(index)
+        else:
+            lines.append(f"if (x > 3) {{ sum = sum + done({name}); }} "
+                         f"else {{ sum = sum + look({name}); sum = sum + done({name}); "
+                         f"sum = sum - {slot}; }}")
+            total += slot
+            spent = held.pop(index)
+    if spent and rng.randrange(3) == 0:
+        lines.append(f"sum = sum + look({spent[0]});")
+        total += spent[1]
+    for name, slot in held:
+        lines.append(f"sum = sum + done({name});")
+        total += slot
+    return "\n".join(lines), total
+
+
+def borrow(rng: random.Random) -> tuple[str, int]:
+    """Statements that lend parts of `a` and `v` as the memory model allows.
+    A program that breaks a borrow rule is not generated: the checker accepts
+    many of them until GitHub issue #2135."""
+    a = [rng.randint(1, 50) for _ in range(8)]
+    v = [0, 0]
+    lines = [f"let mut a: [i32; 8] = {{{', '.join(map(str, a))}}};",
+             "let mut v: Pair = { 0, 0 };"]
+    total = 0
+    for step in range(rng.randint(3, 8)):
+        action = rng.choice(("halves", "shared", "exclusive", "argument"))
+        k, n = rng.randint(1, 7), rng.randint(1, 30)
+        if action == "halves":
+            i, j = rng.randrange(k), rng.randrange(8 - k)
+            lines.append(f"let l{step} = a[0..<{k}]; let h{step} = a[{k}..<8]; "
+                         f"l{step}[{i}] = {n}; h{step}[{j}] = {n} + 1; "
+                         f"sum = sum + l{step}[{i}];")
+            a[i], a[k + j] = n, n + 1
+            total += n
+        elif action == "shared":
+            lines.append(f"let r{step}: &Pair = &v; let q{step}: &Pair = &v; "
+                         f"sum = sum + first(r{step}) + q{step}.b; v.b = {n};")
+            total += v[0] + v[1]
+            v[1] = n
+        elif action == "exclusive":
+            lines.append(f"let m{step}: &mut Pair = &v; add(m{step}, {n}); "
+                         f"m{step}.b = {n}; sum = sum + v.a;")
+            v = [v[0] + n, n]
+            total += v[0]
+        else:
+            lines.append("add(&v, v.b); add(&v, first(&v));")
+            v[0] = 2 * (v[0] + v[1])
+    lines.append("for e in a as []const i32 { sum = sum + e; }")
+    return "\n".join(lines), total + sum(a)
+
+
+PAIR = """struct Pair { a: i32; b: i32; }
+fn first(p: &Pair) -> i32 { return p.a; }
+fn add(p: &mut Pair, n: i32) { p.a = p.a + n; }
+"""
 
 
 def generate(rng: random.Random, family: str) -> tuple[str, list[tuple[int, int]]]:
@@ -90,6 +187,12 @@ def generate(rng: random.Random, family: str) -> tuple[str, list[tuple[int, int]
                 f"    a[i] = {bias} + (i as i32);\n}}\n"
                 f"if (x >= 0 && x < {size}) {{ return a[x as usize]; }}")
         expected = [(x, bias + x if 0 <= x < size else -1) for x in inputs]
+    elif family in ("ownership", "borrow"):
+        statements, total = (ownership if family == "ownership" else borrow)(rng)
+        prefix += OWNER if family == "ownership" else PAIR
+        body = f"let mut sum: i32 = x;\n{statements}\nreturn sum;"
+        return (prefix + "fn fuzz_entry(x: i32) -> i32 {\n" + body + "\n}\n",
+                [(x, x + total) for x in inputs])
     else:
         prefix += ("variant Choice { Value(i32); Missing; }\n"
                    "fn choose(x: i32) -> Choice {\n"
@@ -132,12 +235,42 @@ int main(void) {
 '''
 
 
+def interpreted(source: str, pairs: list[tuple[int, int]]) -> str:
+    """The same program with the oracle's work written in Takibi: the
+    interpreter runs no C."""
+    observe = "extern fn fuzz_observe(value: i32, lo: i32, hi: i32);\n"
+    calls = "\n".join(f"    if (fuzz_entry({x}) != {y}) {{ linux_exit(91); }}"
+                      for x, y in pairs)
+    return (source.replace(observe, """fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} {
+    if (value < lo || value >= hi) { linux_exit(90); }
+}
+""") + "extern fn linux_exit(code: i32) -> void;\n"
+        + f"fn main() !{{unsafe}} {{\n{calls}\n}}\n")
+
+
+def interpret(compiler: Path, source: str, pairs: list[tuple[int, int]],
+              directory: Path, timeout: float) -> tuple[str, str]:
+    program = directory / "interpreted.tkb"
+    program.write_text(interpreted(source, pairs))
+    result = command([str(compiler), str(program), "--internal-allow-unused",
+                      "--external-entry", "main", "--internal-ir-run", "main",
+                      "-o", str(directory / "unused.o")], timeout)
+    output = result.stdout + result.stderr
+    (directory / "interpret.log").write_text(output)
+    if result.returncode == 0:
+        return "accepted", output
+    if result.returncode == 124:
+        return "model-violation", output
+    return "interpreter-failure", output or f"interpreter: exit={result.returncode}\n"
+
+
 def command(args: list[str], timeout: float) -> subprocess.CompletedProcess:
     return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
 
 
 def evaluate(compiler: Path, source: str, harness: str, directory: Path,
-             timeout: float) -> tuple[str, str]:
+             timeout: float, pairs: list[tuple[int, int]] | None = None) -> tuple[str, str]:
+    """With [pairs], a program that runs correctly is also interpreted."""
     directory.mkdir(parents=True, exist_ok=True)
     tkb, c, obj, exe = [directory / name for name in ("case.tkb", "oracle.c", "case.o", "case.exe")]
     tkb.write_text(source)
@@ -167,14 +300,20 @@ def evaluate(compiler: Path, source: str, harness: str, directory: Path,
         if result.returncode and not output:
             output = f"execution failed: exit={result.returncode}\n"
         (directory / "run.log").write_text(output)
-        return ("accepted" if result.returncode == 0 else "runtime-failure"), output
+        if result.returncode:
+            return "runtime-failure", output
+        if pairs is None:
+            return "accepted", output
+        return interpret(compiler, source, pairs, directory, timeout)
     except subprocess.TimeoutExpired as exc:
         return "timeout", f"command timed out: {exc.cmd}"
 
 
 def minimize(compiler: Path, source: str, harness: str, directory: Path,
-             timeout: float, failure_detail: str, budget: int = 64) -> str:
-    """Bounded line deletion; retain only accepted programs with a runtime failure.
+             timeout: float, failure_detail: str, budget: int = 64,
+             failure: str = "runtime-failure",
+             pairs: list[tuple[int, int]] | None = None) -> str:
+    """Bounded line deletion; retain only accepted programs with the same failure.
 
     Syntax/type errors and link failures cannot justify a reduction. The C
     harness is retained verbatim, so the input and oracle do not move.
@@ -189,8 +328,8 @@ def minimize(compiler: Path, source: str, harness: str, directory: Path,
             candidate = lines[:start] + lines[start + width:]
             attempts += 1
             status, detail = evaluate(compiler, "".join(candidate), harness,
-                                      directory, timeout)
-            if status == "runtime-failure" and detail.split(":", 1)[0] == diagnosis:
+                                      directory, timeout, pairs)
+            if status == failure and detail.split(":", 1)[0] == diagnosis:
                 lines = candidate
                 changed = True
                 break
@@ -210,7 +349,8 @@ TIMEOUT_RETRY_FACTOR = 4
 
 
 def campaign(compiler: Path, seed: int, cases: int, output: Path,
-             seconds: float, timeout: float, *, reduce: bool = True) -> dict:
+             seconds: float, timeout: float, *, reduce: bool = True,
+             families: tuple[str, ...] = FAMILIES) -> dict:
     rng = random.Random(seed)
     summary = {"seed": seed, "accepted": 0, "rejected": 0, "families": {},
                "executed_families": {}}
@@ -218,21 +358,24 @@ def campaign(compiler: Path, seed: int, cases: int, output: Path,
     for index in range(cases):
         if time.monotonic() >= deadline:
             raise RuntimeError(f"campaign exceeded {seconds}s before completing {cases} cases")
-        family = FAMILIES[index % len(FAMILIES)]
+        family = families[index % len(families)]
         source, pairs = generate(rng, family)
         directory = output / f"{index:05d}-{family}"
         harness = driver(pairs)
-        status, detail = evaluate(compiler, source, harness, directory, timeout)
+        status, detail = evaluate(compiler, source, harness, directory, timeout, pairs)
         if status == "timeout":
             summary["timeout_retries"] = summary.get("timeout_retries", 0) + 1
             status, detail = evaluate(compiler, source, harness, directory,
-                                      timeout * TIMEOUT_RETRY_FACTOR)
+                                      timeout * TIMEOUT_RETRY_FACTOR, pairs)
         summary["families"][family] = summary["families"].get(family, 0) + 1
         if status not in ("accepted", "rejected"):
             summary["failure"] = {"case": index, "family": family, "status": status,
                                   "detail": detail, "directory": str(directory)}
-            if reduce and status == "runtime-failure":
-                minimize(compiler, source, harness, directory / "reduction", timeout, detail)
+            if reduce and status in ("runtime-failure", "model-violation"):
+                # The oracle's own results need no reduction to stay the same:
+                # what is kept is the class of the failure.
+                minimize(compiler, source, harness, directory / "reduction", timeout, detail,
+                         failure=status, pairs=pairs)
             break
         summary[status] += 1
         if status == "accepted":
@@ -252,7 +395,8 @@ def head_commit() -> str:
 
 
 def build_mutant(scratch: Path) -> None:
-    """Build an isolated compiler with the <= upper-bound rule off by one.
+    """Build an isolated compiler with two rules broken: the <= upper bound is
+    off by one, and a consumed owner may be used again.
 
     Untimed on purpose: a build's duration follows the machine's load, not
     a hang, and a wall-clock limit here failed a land under a parallel build
@@ -271,15 +415,19 @@ def build_mutant(scratch: Path) -> None:
     archive = subprocess.run(["git", "archive", "HEAD"], cwd=ROOT,
                              capture_output=True, check=True)
     subprocess.run(["tar", "-x", "-C", str(scratch)], input=archive.stdout, check=True)
-    for file, pattern in (
-        ("lib/type_inf.ml", "| Ast.Le -> update n None           (Some d)       acc"),
-        ("lib/llvm_gen.ml", "| Le -> update n None           (Some d)       acc"),
+    for file, pattern, old, new in (
+        ("lib/type_inf.ml", "| Ast.Le -> update n None           (Some d)       acc",
+         "(Some d)", "(Some (d - 1))"),
+        ("lib/llvm_gen.ml", "| Le -> update n None           (Some d)       acc",
+         "(Some d)", "(Some (d - 1))"),
+        ("lib/type_inf.ml", "if is_tracked_path p && ResourceFlow.may_be_consumed p moved then",
+         "if is", "if false && is"),
     ):
         path = scratch / file
         text = path.read_text()
         if text.count(pattern) != 1:
             raise RuntimeError(f"seeded rule no longer unique: {file}")
-        path.write_text(text.replace(pattern, pattern.replace("(Some d)", "(Some (d - 1))")))
+        path.write_text(text.replace(pattern, pattern.replace(old, new)))
     result = subprocess.run(["dune", "build", "-j", "1", "bin/main.exe"], cwd=scratch,
                             # The Makefile exports DUNE_ROOT for worktrees;
                             # the scratch copy is its own workspace.
@@ -300,7 +448,7 @@ def seeded_control(compiler: Path, seed: int, output: Path, timeout: float,
         raise RuntimeError(f"no mutant compiler for HEAD {commit} in {scratch}; "
                            "run scripts/fuzz_compiler.py --build-mutant first")
     result = campaign(scratch / "_build/default/bin/main.exe", seed, 14,
-                      output / "mutant", 60, timeout)
+                      output / "mutant", 60, timeout, families=FAMILIES[:7])
     failure = result.get("failure", {})
     if failure.get("status") == "timeout":
         raise RuntimeError("seeded control: case " + str(failure.get("case")) + " timed out twice "
@@ -325,7 +473,30 @@ def seeded_control(compiler: Path, seed: int, output: Path, timeout: float,
         "failure_case": failure["case"], "minimized": str(minimized),
         "mutant_replay": "refinement violated", "original_replay": "rejected",
     }, indent=2) + "\n")
+    ownership_control(compiler, seed, output, timeout, scratch)
     print(f"PASS compiler-fuzz control: injected <= defect found at case {failure['case']}; minimized source retained")
+
+
+def ownership_control(compiler: Path, seed: int, output: Path, timeout: float,
+                      scratch: Path) -> None:
+    """A checker that lets a consumed owner be used again: the program's
+    results stay right, so only the interpreter can report it."""
+    mutant = scratch / "_build/default/bin/main.exe"
+    result = campaign(mutant, seed, 14, output / "mutant-ownership", 60, timeout,
+                      reduce=False, families=("ownership",))
+    failure = result.get("failure", {})
+    if (failure.get("status") != "model-violation"
+            or "after it was moved out" not in failure.get("detail", "")):
+        raise RuntimeError("the interpreter did not find the injected ownership defect: "
+                           + json.dumps(failure))
+    directory = Path(failure["directory"])
+    status, detail = evaluate(compiler, (directory / "case.tkb").read_text(),
+                              (directory / "oracle.c").read_text(),
+                              output / "ownership-replay", timeout)
+    if status != "rejected" or "was already consumed" not in detail:
+        raise RuntimeError("original compiler did not reject the injected ownership defect")
+    print("PASS compiler-fuzz control: injected ownership defect found by the "
+          f"interpreter at case {failure['case']}")
 
 
 def main() -> int:
@@ -348,7 +519,7 @@ def main() -> int:
             print(f"FAIL compiler-fuzz: {exc}")
             return 1
     if args.cases < len(FAMILIES) or args.seconds <= 0 or args.command_timeout <= 0:
-        parser.error("require at least seven cases and positive time bounds")
+        parser.error(f"require at least {len(FAMILIES)} cases and positive time bounds")
     try:
         if args.output is None:
             base = ROOT / "_build/compiler-fuzz"
@@ -362,12 +533,12 @@ def main() -> int:
             return 1
         if not result["accepted"]:
             raise RuntimeError("no accepted program was executed")
-        missing = set(FAMILIES[:-1]) - result["executed_families"].keys()
+        missing = set(FAMILIES) - REJECTED_FAMILIES - result["executed_families"].keys()
         if missing:
             raise RuntimeError(f"no executed program for families: {sorted(missing)}")
         if args.control:
             seeded_control(args.compiler.resolve(), args.seed, args.output, args.command_timeout)
-        print(f"PASS compiler-fuzz: seed={args.seed}, {result['accepted']} accepted and executed, "
+        print(f"PASS compiler-fuzz: seed={args.seed}, {result['accepted']} accepted, executed and interpreted, "
               f"{result['rejected']} rejected; {len(result['families'])} families; logs={args.output}")
         return 0
     except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
