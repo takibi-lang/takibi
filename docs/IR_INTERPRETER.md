@@ -85,6 +85,28 @@ Reported at once:
 - a write through a shared borrow (B8)
 - an access outside the bytes that were lent (obligation 5)
 
+### Authorities
+
+An authority is a value in a local, and what is reached with it borrows that
+local (B9). So the rules for borrows apply: when the owner or guard is moved,
+everything reached with it ends. A view has no bytes; its local gets one here
+so that the same holds for it.
+
+| Check | Rule |
+| --- | --- |
+| a place `under` a guard, a CPU value, a stop token or a slot token is not used after that is given up | B9 |
+| the same for a result whose type names the authority (`-> &mut T @ n`). `!{loan_transfer}` moves it to the authority of the signature | B9 |
+| a linear value is not overwritten, and its scope does not end, before it is consumed | section 2, "consumed exactly once" |
+| arguments that name one index (`G[l]` and `*T @ l`) have the same index at run time | indexed types |
+| a handle is not read after a function that `invalidates_T`, unless its witness is still held | SPEC.md, handles |
+
+The names the checker gives to indices are not compared here, but the numbers
+and addresses they stand for. That is how #2087 is found.
+
+No test reaches three of the checks, because the checker rejects every program
+tried: a second move of a view, a place reached with a guard that is already
+gone, and a borrow that outlives a `preempt_off` block.
+
 The narrowed types make each value a test of the checker. A fact that a call
 made false is reported at the first load that relies on it.
 
@@ -95,9 +117,14 @@ These run without a report, so a clean run says nothing about them:
 - a struct that holds a writable slice and is copied: both copies act for one
   borrow
 - a pointer that lost its origin: an access through it ends no borrow
-- the authority a borrow depends on (B9), and what a pin permits (S2)
-- authorities: S1 to S4, guards, pins, CPU values. A slot freed by a pool is
-  still ordinary live memory here, with its old contents (slice 3)
+- a raw pointer made from what an authority protects: it does not end with
+  the authority
+- a view inside a struct, a tuple or a variant. Only a view in a local, or a
+  parameter, has storage that can be borrowed and moved out of
+- S1; what a pin permits (S2); that a new pool slot is uninitialized (S3): it
+  holds its old contents here. S4 only as far as a value is moved twice
+- indices that are not known here, for example of an owner that came out of a
+  variant and has no field of that index
 - the alignment of plain accesses, on which the memory model is silent
 - a number that lost its pointer, for example because it was copied byte by
   byte, may reach any live object
@@ -123,8 +150,8 @@ It stops with status 126. It never skips such an instruction:
   compares the type each place is given with the type its path leads to
 
 Some instructions have no effect here and are passed over, because nothing that
-is modelled depends on them: `Consume`, `Cpu_begin`, `Cpu_end` and
-the fences. All but the fences become checks in slice 3.
+is modelled depends on them: the fences, `Cpu_begin`, and `Consume`, because the move
+before it already ends what depends on the authority.
 
 ## Comparison with the compiled programs
 
@@ -159,5 +186,6 @@ The eight programs break the rules in three ways:
 
 1. Memory, life, initialization, the values of types; the comparison.
 2. Borrows.
-3. Authorities, pools.
-4. `make compiler-fuzz` runs its accepted programs here too.
+3. Authorities: guards, views, indices, handles, owners that get lost.
+4. `make compiler-fuzz` runs its accepted programs here too, and generates
+   programs with owners and borrows (docs/COMPILER_FUZZING.md).

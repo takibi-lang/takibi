@@ -40604,6 +40604,33 @@ let ir_interp_tests =
     fn length(a: &V) -> usize { return a.len; }
     fn main() !{unsafe} { let mut v: V = { 3, 0 }; " ^ body ^ "
       linux_exit(v.len as i32); }" in
+  let guarded use = "struct Lock { private word: usize; } let mut lock: Lock;
+    linear struct Guard[l: addr] { private cpu: usize; }
+    struct State { private batch: [u8; 8] guarded_by(lock); } private let mut state: State;
+    fn take() -> Guard[&lock] { let mut g: Guard[&lock] = { 0 }; return g; }
+    fn give(g: sink Guard[&lock]) -> usize { let c: usize = g.cpu; return c; }
+    let mut seen: usize;
+    fn poke(out: borrow [u8; 4..], v: usize) { out[1] = v as u8; seen = v; }
+    fn main() !{unsafe} { let g = take(); " ^ use ^ " linux_exit(seen as i32); }" in
+  let handle between = "linear view Current[id: usize]; linear view Zombie[id: usize];
+    struct Handle { slot: usize; generation: usize; }
+    fn reap(z: sink Zombie[id]) !{invalidates_Handle} {}
+    fn current(c: borrow Current[id]) -> Handle !{handle_of_witness} {
+      let mut h: Handle = { 5, 0 }; return h; }
+    fn take() -> Current[1] { return view Current[1]; }
+    fn leave(c: sink Current[id]) {}
+    fn deliver() { let z = view Zombie[3]; reap(z); }
+    fn main() !{unsafe} { let mut c = take(); let mut me: Handle = current(c); " ^ between ^ "
+      deliver(); let n: usize = me.slot; leave(c); linux_exit(n as i32); }" in
+  let lock_of between = "linear view G[l: addr]; struct Slot { m: i32; }
+    let mut slots: [Slot; 4];
+    fn add(p: *i32, d: i32) { *p = *p + d; }
+    fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+    fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+    fn set(p: *{0..<4 as usize}) { *p = 3; }
+    fn main() !{unsafe} { let mut i: {0..<4 as usize} = 0;
+      let g = lock(&slots[i].m); " ^ between ^ " unlock(g, &slots[i].m);
+      linux_exit(slots[0].m); }" in
   let halves second = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
       let low = a[0..<4]; let high = a[" ^ second ^ "]; low[0] = 9; high[0] = 9; low[1] = 9;
       linux_exit(a[4] as i32); }" in
@@ -40696,6 +40723,41 @@ let ir_interp_tests =
       "fn main() !{unsafe} { let mut a: [u8; 4] = { 1, 2, 3, 4 }; let mut n: u32 = 0;
          let s = a as []u8; for x in s { a[3] = 9; n = n + (x as u32); }
          linux_exit(n as i32); }";
+    (* Authorities *)
+    violates "an owner overwritten before it is consumed (#1746)" "that nothing consumed"
+      (token "let mut u = make(1); done(u); for i: usize in 0..<2 { u = make(1); }
+              linux_exit(done(t) as i32);");
+    exits "control: consumed in every turn" 3
+      (token "let mut u = make(1); done(u); for i: usize in 0..<2 { u = make(1); done(u); }
+              linux_exit(done(t) as i32);");
+    violates "a scope that ends with an owner" "the scope ends of 'u'"
+      (token "{ let mut u = make(1); done(u); for i: usize in 0..<1 { u = make(1); } }
+              linux_exit(done(t) as i32);");
+    violates "a function that returns with an owner" "the function returns from 'u'"
+      "linear struct Tok[n: usize] { slot: usize @ n; }
+       fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
+       fn done(t: sink Tok[n]) { }
+       fn lose() -> usize { let mut u = make(1); done(u);
+         for i: usize in 0..<1 { u = make(1); } return 1; }
+       fn main() !{unsafe} { linux_exit(lose() as i32); }";
+    exits "control: an owner taken apart is consumed" 7
+      "linear struct Tok[n: usize] { slot: usize @ n; }
+       linear struct Pair[n: usize] { tok: Tok[n]; other: usize; }
+       fn make(slot: usize @ n) -> Tok[n] { let mut t: Tok[n] = { slot }; return t; }
+       fn done(t: sink Tok[n]) -> usize { return t.slot; }
+       fn apart(p: sink Pair[n]) -> usize { let q = p; return done(q.tok); }
+       fn main() !{unsafe} { let mut p: Pair[7] = { make(7), 1 };
+         linux_exit(apart(p) as i32); }";
+    violates "a guarded place used after the guard is given up (#1778)"
+      "a shared borrow of 'g'" (guarded "poke(guarded_ref(g, state.batch)[4..<8], give(g));");
+    exits "control: the guard is given up after the call" 9
+      (guarded "poke(guarded_ref(g, state.batch)[4..<8], 9); give(g);");
+    violates "a handle whose witness is gone (#1779)" "may have destroyed what it names"
+      (handle "leave(c); c = take();");
+    exits "control: the witness is still held" 5 (handle "");
+    violates "two arguments that do not belong together (#2087)" "is of index"
+      (lock_of "set(&i);");
+    exits "control: the index did not change" 0 (lock_of "");
     (* A failed check of the program is not a violation. *)
     stops Trap "an index that the program checks" "out of the bounds of 4 elements"
       "fn get(i: usize) -> u8 { let mut a: [u8; 4] = { 1, 2, 3, 4 }; return a[i]; }

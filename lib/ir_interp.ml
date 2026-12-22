@@ -38,8 +38,9 @@ let refuse fmt = Printf.ksprintf (fun s -> raise (Stop (Refused, s))) fmt
    from, by the offset of its first byte. *)
 type bytes_ = {
   data : Bytes.t;
-  init : Bytes.t;                       (* '\001': initialized; '\002': moved out *)
+  init : Bytes.t;   (* '\001': initialized; '\002': moved out; '\003': a stale handle *)
   origins : (int, origin) Hashtbl.t;
+  mutable vouched : loan option;        (* the witness of a handle *)
 }
 
 and allocation = {
@@ -51,6 +52,9 @@ and allocation = {
   mutable ended : string option;        (* why it is no longer live *)
   code : string option;                 (* a function's address *)
   mutable loans : loan list;            (* those that have not ended *)
+  mutable view : int64 option list option;
+      (* This is the storage of a view. A view has no bytes; it gets one here,
+         to be moved out of and borrowed. The list is its known indices. *)
 }
 
 (* A pointer acts for one borrow, or for the owner of the object. *)
@@ -61,9 +65,11 @@ and origin = { home : allocation; via : loan option }
    later: that is B3 seen from the end. *)
 and loan = {
   parent : loan option;
+  needs : loan list;                    (* the authorities it was reached with (B9) *)
   exclusive : bool;
   first : int;                          (* the bytes it lends, as addresses *)
   last : int;                           (* one more than the last *)
+  of_ : string;                         (* the object *)
   made : string;
   mutable reserved : bool;              (* until its Activate (E4) *)
   mutable held : int;                   (* the running calls it was lent to *)
@@ -75,13 +81,14 @@ and loan = {
 type value =
   | Word of int64 * origin option
   | Fat of int64 * origin option * int   (* a slice *)
+  | View of int64 option list            (* and its indices, where known *)
   | Whole of bytes_                          (* a struct, array, tuple, variant *)
   | Nothing                                  (* void, or an erased view *)
 
 let fresh_bytes size initialized = {
   data = Bytes.make size '\000';
   init = Bytes.make size (if initialized then '\001' else '\000');
-  origins = Hashtbl.create 1 }
+  origins = Hashtbl.create 1; vouched = None }
 
 (* The offsets in [from, from + len) that hold a pointer's origin. *)
 let origins_in b from len =
@@ -124,6 +131,7 @@ type frame = {
   storage : (int, allocation) Hashtbl.t;     (* the live locals *)
   lent : (int, value) Hashtbl.t;             (* a borrowed parameter: the
                                                 caller's place *)
+  indices : (string, int64) Hashtbl.t;       (* the `n` of its parameter types *)
 }
 
 type machine = {
@@ -144,6 +152,9 @@ type machine = {
   mutable steps : int;                  (* instructions left to run *)
   mutable stack : (string * Ast.loc) list;
   mutable current : (string * Ast.loc * string Lazy.t);
+  mutable frames : frame list;          (* the running calls *)
+  linear : (string, unit) Hashtbl.t;    (* structs and views *)
+  statics : (string, string list) Hashtbl.t;
 }
 
 let pointer_size () = Target_info.layout_pointer_bit_width () / 8
@@ -156,7 +167,7 @@ let allocate m ?(writable = true) ?code ~initialized name size align =
   let base = align_up (m.next_address + 16) align in
   m.next_address <- base + size;
   let a = { name; base; size; content = fresh_bytes size initialized; writable;
-            ended = None; code; loans = [] } in
+            ended = None; code; loans = []; view = None } in
   m.live <- Addresses.add base a m.live;
   a
 
@@ -437,10 +448,12 @@ let here m =
 let rec comes_from loan other = other == loan
   || match other.parent with Some p -> comes_from loan p | None -> false
 
-let rec ended loan = match loan.over, loan.parent with
-  | Some why, _ -> Some (loan, why)
-  | None, Some p -> ended p
-  | None, None -> None
+let rec ended loan = match loan.over with
+  | Some why -> Some (loan, why)
+  | None ->
+      match Option.bind loan.parent ended with
+      | Some _ as found -> found
+      | None -> List.find_map ended loan.needs
 
 let kind_of loan = if loan.exclusive then "an exclusive" else "a shared"
 
@@ -452,7 +465,7 @@ let touch m what purpose a via first last =
     (match ended loan with
      | Some (l, why) ->
          violation "%s through %s borrow of '%s' made at %s, which had ended: %s"
-           what (kind_of l) a.name l.made why
+           what (kind_of l) l.of_ l.made why
      | None -> ());
     if purpose = Writing && not loan.exclusive then
       violation "%s through a shared borrow of '%s' made at %s" what a.name loan.made;
@@ -506,7 +519,7 @@ let reach m what purpose (address, origin) size =
   (a, off)
 
 (* A new borrow of [size] bytes. *)
-let lend m ~exclusive ~reserved (address, origin) size =
+let lend m ?(needs = []) ~exclusive ~reserved (address, origin) size =
   match origin with
   | Some { home = a; via } when size > 0 ->
       let first = Int64.to_int address in
@@ -520,12 +533,12 @@ let lend m ~exclusive ~reserved (address, origin) size =
                        waits for its call" a.name l.made) a.loans;
       touch m "a borrow" (if exclusive && not reserved then Writing else Reading)
         a via first last;
-      let same l = not l.exclusive && l.parent == via && l.first = first
+      let same l = not l.exclusive && l.parent == via && l.needs = [] && needs = [] && l.first = first
                    && l.last = last in
       let loan = match if exclusive then None else List.find_opt same a.loans with
         | Some l -> l
         | None ->
-            let l = { parent = via; exclusive; first; last; made = here m; reserved;
+            let l = { parent = via; needs; of_ = a.name; exclusive; first; last; made = here m; reserved;
                       held = 0; over = None } in
             a.loans <- l :: a.loans; l in
       Some { home = a; via = Some loan }
@@ -538,7 +551,10 @@ let readable_at m ?(purpose = Reading) t where =
   Option.iter (fun part ->
     violation "a read of '%s%s' %s" a.name part
       (if Bytes.contains (Bytes.sub a.content.init off size) '\002'
-       then "after it was moved out" else "before it was written"))
+       then "after it was moved out"
+       else if Bytes.contains (Bytes.sub a.content.init off size) '\003'
+       then "after a call that may have destroyed what it names"
+       else "before it was written"))
     (unwritten m t a.content off (if off = 0 then "" else Printf.sprintf "+%d" off));
   (a, off)
 
@@ -667,7 +683,7 @@ let is_pointer t = match shape t with
 
 let word what = function
   | Word (n, origin) -> (n, origin)
-  | Nothing -> (0L, None)
+  | Nothing | View _ -> (0L, None)
   | Fat _ | Whole _ -> refuse "internal: %s is not a number" what
 
 let truth b = Word ((if b then 1L else 0L), None)
@@ -738,7 +754,7 @@ let binary m operator (left, lt) (right, rt) operand_ty nonzero result_ty =
 
 let convert m v ~target ~(range : Ir.evidence option) =
   match v with
-  | Nothing | Whole _ -> v
+  | Nothing | View _ | Whole _ -> v
   | Fat (n, origin, len) ->
       (match form m target with
        | Slice ->
@@ -774,6 +790,7 @@ type spot = {
   spot_ty : type_expr;
   length : int option;
   step : bool;
+  under : loan list;   (* of the authorities on its path *)
 }
 
 let operand m frame = function
@@ -800,7 +817,7 @@ let within (n, _) limit = Int64.compare n 0L >= 0 && Int64.compare n (Int64.of_i
 
 let show (n, signed) = if signed then Int64.to_string n else Printf.sprintf "%Lu" n
 
-let spot_of m frame (place : Ir.place) =
+let rec spot_of m frame (place : Ir.place) =
   let start = match place.root with
     | Local id ->
         let l = Hashtbl.find frame.code.locals id in
@@ -810,24 +827,26 @@ let spot_of m frame (place : Ir.place) =
               match Hashtbl.find_opt frame.storage id with
               | Some a -> (Int64.of_int a.base, owned a)
               | None -> violation "'%s' is used outside its scope" l.name in
-        { address; origin; spot_ty = l.local_ty; length = None; step = false }
+        { address; origin; spot_ty = l.local_ty; length = None; step = false; under = [] }
     | Global name ->
         (match Hashtbl.find_opt m.globals name with
          | Some (spot_ty, Ok a) ->
              { address = Int64.of_int a.base; origin = owned a; spot_ty;
-               length = None; step = false }
+               length = None; step = false; under = [] }
          | Some (_, Error why) -> refuse "global '%s': %s" name why
          | None -> refuse "the external symbol '%s'" name)
     | Pointee o ->
         let t = operand_type frame o in
         match operand m frame o, Ir_lower.pointee t with
         | Fat (address, origin, len), Some elem ->
-            { address; origin; spot_ty = elem; length = Some len; step = false }
+            { address; origin; spot_ty = elem; length = Some len; step = false; under = [] }
         | Word (address, origin), Some target ->
-            { address; origin; spot_ty = target; length = None; step = is_pointer t }
+            { address; origin; spot_ty = target; length = None; step = is_pointer t; under = [] }
         | _ -> refuse "internal: a dereference of '%s'" (text t) in
   List.fold_left (fun spot (step : Ir.projection) -> match step with
-    | Under _ -> spot
+    | Under (Guard { holder; _ } | Cpu { holder; _ } | Stopped { holder }
+             | Slot_token { holder }) ->
+        { spot with under = authority m frame holder @ spot.under }
     | Field { owner; field } ->
         let off, t = field_offset m owner field in
         moved spot off t
@@ -865,8 +884,25 @@ let spot_of m frame (place : Ir.place) =
              failed bounds "index %s is out of the bounds of %d elements" (show i) n
          | _ -> ());
         let by = Int64.mul (fst i) (Int64.of_int (size_of m elem)) in
-        { address = Int64.add spot.address by; origin = spot.origin; spot_ty = elem;
-          length = None; step = false }) start place.path
+        { spot with address = Int64.add spot.address by; spot_ty = elem;
+                    length = None; step = false }) start place.path
+
+(* Reaching a place with an authority borrows the authority: when it is given
+   up, what was reached ends with it. *)
+and authority m frame holder =
+  let spot = spot_of m frame holder in
+  let size = match spot.origin with
+    | Some { home = { view = Some _; _ }; _ } -> 1
+    | _ -> size_of m spot.spot_ty in
+  match spot.origin with
+  | Some { home; _ } when size > 0 ->
+      let _, off = reach m "a use of the authority" Reading (spot.address, spot.origin) size in
+      if Bytes.contains (Bytes.sub home.content.init off size) '\002' then
+        violation "a use of the authority '%s' after it was given up" home.name;
+      (match lend m ~exclusive:false ~reserved:false (spot.address, spot.origin) size with
+       | Some { via = Some loan; _ } -> loan :: spot.under
+       | _ -> spot.under)
+  | _ -> spot.under
 
 (* The spot of a place that is read, written or borrowed. The type the
    lowering gave the place must be the one its path leads to. *)
@@ -985,7 +1021,9 @@ let start_local m frame (l : Ir.local) =
     (Hashtbl.find_opt frame.storage l.local_id);
   let size, align = layout m l.local_ty in
   let align = max align (Option.value l.align ~default:1) in
-  let a = allocate m ~initialized:false l.name size align in
+  let view = form m l.local_ty = Erased in
+  let a = allocate m ~initialized:false l.name (if view then 1 else size) align in
+  if view then a.view <- Some [];
   Hashtbl.replace frame.storage l.local_id a;
   a
 
@@ -1005,7 +1043,7 @@ let extern m name arguments = match name, arguments with
 (* These change nothing that is modelled: there is one context, no device and
    no authority yet. *)
 let no_effect : Ir.op -> bool = function
-  | Consume _ | Cpu_begin _ | Cpu_end _
+  | Consume _ | Cpu_begin _
   | Fence (Signal_fence | Dma_publish | Dma_consume) -> true
   | _ -> false
 
@@ -1014,10 +1052,195 @@ let count m =
   m.steps <- m.steps - 1;
   if m.steps < 0 then refuse "a program this long: the limit of instructions is reached"
 
-let borrowed m (kind : Ir.borrow_kind) phase where size = match kind with
+let borrowed m ?needs (kind : Ir.borrow_kind) phase where size = match kind with
   | Raw -> snd where
-  | Shared -> lend m ~exclusive:false ~reserved:false where size
-  | Exclusive -> lend m ~exclusive:true ~reserved:(phase = Ir.Reserved) where size
+  | Shared -> lend m ?needs ~exclusive:false ~reserved:false where size
+  | Exclusive -> lend m ?needs ~exclusive:true ~reserved:(phase = Ir.Reserved) where size
+
+(* ---- Owners and views --------------------------------------------------- *)
+
+(* The storage of a whole view, if this is one. *)
+let view_at spot = match spot.origin with
+  | Some { home = { view = Some indices; _ } as a; _ }
+    when spot.address = Int64.of_int a.base -> Some (a, indices)
+  | _ -> None
+
+let load_view m spot use = match view_at spot with
+  | None -> View []
+  | Some (a, indices) ->
+      ignore (reach m "a read" Reading (where spot) 1);
+      if Bytes.get a.content.init 0 = '\002' then
+        violation "a read of '%s' after it was moved out" a.name;
+      if use = Ir.Move then begin
+        ignore (reach m "a move" Writing (where spot) 1);
+        Bytes.set a.content.init 0 '\002'
+      end;
+      View indices
+
+let store_view m spot v = match view_at spot with
+  | None -> ()
+  | Some (a, _) ->
+      ignore (reach m "a write" Writing (where spot) 1);
+      a.view <- Some (match v with View indices -> indices | _ -> []);
+      Bytes.set a.content.init 0 '\001'
+
+(* A linear value in these bytes that nobody consumed. *)
+let rec unconsumed m t b off =
+  let any types offsets = List.find_map (fun x -> x)
+      (List.map2 (fun t at -> unconsumed m t b (off + at)) types offsets) in
+  match form m t with
+  | Scalar _ | Pointer | Slice | Erased -> None
+  | Array_form (elem, n) ->
+      (match form m elem with
+       | Scalar _ | Pointer | Slice | Erased -> None
+       | _ ->
+           let size = size_of m elem in
+           let rec go i = if i = n then None else
+             match unconsumed m elem b (off + i * size) with
+             | None -> go (i + 1) | found -> found in
+           go 0)
+  | Struct_form (fields, packed, align) ->
+      let size = size_of m t in
+      let types = List.map snd fields in
+      (match shape t with
+       | TypeNamed name | TypeIndexed (name, _) when Hashtbl.mem m.linear name ->
+           let state = Bytes.sub b.init off size in
+           if Bytes.contains state '\001' && not (Bytes.contains state '\002')
+           then Some (text t) else None
+       | _ -> any types (fst (walk m ~packed ?align types)))
+  | Tuple_form ts -> any ts (fst (walk m ts))
+  | Variant_form cases ->
+      if not (initialized b off 4) then None
+      else
+        let tag = Int64.to_int (get_word b off 4 ~signed:false) in
+        match List.nth_opt cases tag with
+        | Some (_, Some payload) ->
+            unconsumed m payload b (off + payload_offset m cases tag)
+        | _ -> None
+
+(* A local that is overwritten or ends must not hold one. *)
+let check_consumed m (l : Ir.local) a what =
+  let found = match a.view, shape l.local_ty with
+    | Some _, (TypeView (name, _) | TypeNamed name | TypeIndexed (name, _)) ->
+        if Hashtbl.mem m.linear name && Bytes.get a.content.init 0 = '\001'
+        then Some (text l.local_ty) else None
+    | _ -> unconsumed m l.local_ty a.content 0 in
+  Option.iter (fun t ->
+    violation "%s '%s' while it holds a '%s' that nothing consumed" what l.name t) found
+
+(* ---- Indices ------------------------------------------------------------ *)
+
+let rec static m indices : static_arg -> int64 option = function
+  | StaticName n -> Hashtbl.find_opt indices n
+  | StaticInt n -> Some (Int64.of_int n)
+  | StaticGlobal (name, _) ->
+      (match Hashtbl.find_opt m.globals name with
+       | Some (_, Ok a) -> Some (Int64.of_int a.base) | _ -> None)
+  | StaticAdd (a, b) -> both m indices Int64.add a b
+  | StaticSub (a, b) -> both m indices Int64.sub a b
+  | StaticMul (a, b) -> both m indices Int64.mul a b
+  | _ -> None
+and both m indices f a b = match static m indices a, static m indices b with
+  | Some a, Some b -> Some (f a b) | _ -> None
+
+(* The parameter types of a call name the same index more than once to say
+   that two arguments belong together. The checker compares the names it gave
+   the indices; here their values are compared. *)
+let agree m indices (l : Ir.local) index n =
+  match static m indices index, index with
+  | Some known, _ when known <> n ->
+      violation "'%s' is of index %Ld where the call has %Ld" l.name n known
+  | None, StaticName name -> Hashtbl.replace indices name n
+  | _ -> ()
+
+let bind_indices m indices (l : Ir.local) v =
+  let args = List.iter2 (fun index n -> Option.iter (agree m indices l index) n) in
+  let rec go t v = match t, v with
+    | (TypeBorrow t | TypeBorrowMut t | TypeSink t), v -> go t v
+    | TypeSingleton (_, index), Word (n, _) -> agree m indices l index n
+    | (TypeView (_, a) | TypeIndexed (_, a)), View known
+      when List.compare_lengths a known = 0 -> args a known
+    | (TypeView (_, a) | TypeIndexed (_, a)), Word (_, Some { home = { view = Some known; _ }; _ })
+      when List.compare_lengths a known = 0 -> args a known
+    | TypeIndexed (name, a), (Whole _ | Word _) ->
+        (match Hashtbl.find_opt m.structs name, Hashtbl.find_opt m.statics name, v with
+         | Some (fields, packed, align), Some names, (Whole _ | Word (_, Some _)) ->
+             let bytes, start = match v with
+               | Whole b -> (b, 0)
+               | Word (at, Some { home; _ }) -> (home.content, Int64.to_int at - home.base)
+               | _ -> assert false in
+             let offsets = fst (walk m ~packed ?align (List.map snd fields)) in
+             List.iter2 (fun (_, t) at -> match t with
+               | TypeSingleton (base, StaticName n)
+                 when initialized bytes (start + at) (size_of m base) ->
+                   (match decode m base bytes (start + at),
+                          List.find_opt (fun (name, _) -> name = n)
+                            (if List.compare_lengths names a = 0 then List.combine names a else []) with
+                    | Word (n, _), Some (_, index) -> agree m indices l index n
+                    | _ -> ())
+               | _ -> ()) fields offsets
+         | _ -> ())
+    | _ -> () in
+  go l.local_ty v
+
+(* ---- Handles ------------------------------------------------------------ *)
+
+(* After a function that declares `invalidates_T` a local of type T is dead,
+   unless the witness it came from is still held. *)
+let invalidate m effects =
+  let kinds = List.filter_map (fun e ->
+    if String.starts_with ~prefix:"invalidates_" e then
+      Some (String.sub e 12 (String.length e - 12)) else None) effects in
+  if kinds <> [] then List.iter (fun frame ->
+    Hashtbl.iter (fun id a ->
+      match shape (Hashtbl.find frame.code.locals id).local_ty with
+      | TypeNamed name | TypeIndexed (name, _) when List.mem name kinds ->
+          let vouched = match a.content.vouched with
+            | Some loan -> ended loan = None | None -> false in
+          if not vouched then
+            Bytes.iteri (fun i c ->
+              if c = '\001' then Bytes.set a.content.init i '\003') a.content.init
+      | _ -> ()) frame.storage) m.frames
+
+let effects m key = match Hashtbl.find_opt m.functions key with
+  | Some f -> f.effects | None -> []
+
+(* Whether a type is a borrow, if it is exclusive, and of what. *)
+let lends t = match shape t with
+  | TypeRef t | TypeSlice (t, _, SliceReadonly) -> Some (false, t)
+  | TypeRefMut t | TypeSlice (t, _, _) -> Some (true, t)
+  | _ -> None
+
+let via_of = function
+  | Word (_, Some { via; _ }) | Fat (_, Some { via; _ }, _) -> via
+  | _ -> None
+
+(* What the signature says about the result: whose authority it is reached
+   with, and that it is a handle an argument vouches for. *)
+let result_of m effects (sources : Expr_types.sources) arguments t v =
+  let needs = match sources with
+    | From { authorities; _ } ->
+        List.filter_map (fun i -> Option.bind (List.nth_opt arguments i) via_of) authorities
+    | No_borrow | Unknown -> [] in
+  let lent exclusive origin address size =
+    (* `loan_transfer`: the result leaves the authority the body reached it
+       with, and depends only on those the signature names. *)
+    let origin = if List.mem "loan_transfer" effects then
+        Option.map (fun o -> { o with via = None }) origin else origin in
+    if needs = [] then origin
+    else lend m ~needs ~exclusive ~reserved:false (address, origin) size in
+  match t, v with
+  | _, Whole b when List.mem "handle_of_witness" effects ->
+      b.vouched <- List.find_map via_of arguments; v
+  | Some t, Word (n, origin) ->
+      (match lends t with
+       | Some (exclusive, elem) -> Word (n, lent exclusive origin n (size_of m elem))
+       | None -> v)
+  | Some t, Fat (n, origin, len) ->
+      (match lends t with
+       | Some (exclusive, elem) -> Fat (n, lent exclusive origin n (len * size_of m elem), len)
+       | None -> v)
+  | _ -> v
 
 (* B4: a loaded reference or slice is lent on. *)
 let reborrow m kind phase v t =
@@ -1040,6 +1263,7 @@ let rec instruction m frame (i : Ir.instr) : value =
   | Storage_dead id ->
       (match Hashtbl.find_opt frame.storage id with
        | Some a ->
+           check_consumed m (Hashtbl.find frame.code.locals id) a "the scope ends of";
            end_storage m a "its scope has ended";
            Hashtbl.remove frame.storage id
        | None -> refuse "internal: the end of a local that is not live");
@@ -1048,7 +1272,11 @@ let rec instruction m frame (i : Ir.instr) : value =
       let spot = target_of m frame place in
       check_device m access spot;
       let t = place.place_ty in
+      if form m t = Erased then load_view m spot use else
       let v = read m t (where spot) in
+      (match v, spot.origin with
+       | Whole b, Some { home; _ } when place.path = [] -> b.vouched <- home.content.vouched
+       | _ -> ());
       (* A moved value is gone from where it was. *)
       (if use = Move && size_of m t > 0 then
          let a, off = reach m "a move" Writing (where spot) (size_of m t) in
@@ -1061,7 +1289,14 @@ let rec instruction m frame (i : Ir.instr) : value =
       let spot = target_of m frame place in
       check_device m access spot;
       check_type m place.place_ty v;
-      write m place.place_ty (where spot) v; Nothing
+      (match place, spot.origin with
+       | { root = Local id; path = []; _ }, Some { home; _ } when Hashtbl.mem frame.storage id ->
+           check_consumed m (Hashtbl.find frame.code.locals id) home "a write to";
+           home.content.vouched <- (match v with Whole b -> b.vouched | _ -> None)
+       | _ -> ());
+      if form m place.place_ty = Erased then store_view m spot v
+      else write m place.place_ty (where spot) v;
+      Nothing
   | Borrow (kind, phase, place) ->
       let spot = target_of m frame place in
       let count, elem = match spot.length, shape spot.spot_ty with
@@ -1070,9 +1305,9 @@ let rec instruction m frame (i : Ir.instr) : value =
         | None, _ -> (1, spot.spot_ty) in
       (* A raw pointer promises nothing and acts for the borrow it is made
          from. A reference is to live storage. *)
-      let size = count * size_of m elem in
+      let size = if view_at spot <> None then 1 else count * size_of m elem in
       if kind <> Raw && size > 0 then ignore (resolve m "a borrow" (where spot) size);
-      let origin = borrowed m kind phase (where spot) size in
+      let origin = borrowed m ~needs:spot.under kind phase (where spot) size in
       (match form m (result ()) with
        | Slice -> Fat (spot.address, origin, count)
        | Pointer | Scalar _ | Struct_form _ | Variant_form _ | Array_form _
@@ -1097,7 +1332,7 @@ let rec instruction m frame (i : Ir.instr) : value =
       let by = Int64.mul (fst lo) (Int64.of_int (size_of m elem)) in
       let address = Int64.add spot.address by in
       let count = Int64.to_int (Int64.sub (fst hi) (fst lo)) in
-      Fat (address, borrowed m kind phase (address, spot.origin)
+      Fat (address, borrowed m ~needs:spot.under kind phase (address, spot.origin)
              (count * size_of m elem), count)
   | Binary { operator; left; right; operand_ty; nonzero } ->
       binary m operator (value left, type_ left) (value right, type_ right)
@@ -1109,7 +1344,10 @@ let rec instruction m frame (i : Ir.instr) : value =
   | Aggregate (kind, os) -> aggregate m (result ()) kind (List.map value os)
   | Mint ((Struct_mint s | Cpu_mint s), os) ->
       aggregate m (result ()) (Struct_value s) (List.map value os)
-  | Mint (View_mint _, _) -> Nothing
+  | Mint (View_mint _, _) ->
+      View (match result () with
+        | TypeView (_, a) | TypeIndexed (_, a) -> List.map (static m frame.indices) a
+        | _ -> [])
   | Component (o, n) ->
       (match value o, form m (type_ o) with
        | Whole b, Tuple_form ts ->
@@ -1163,10 +1401,11 @@ let rec instruction m frame (i : Ir.instr) : value =
       write m place.place_ty (where spot) content; old
   | Atomic_op { spec; address; operands } ->
       atomic m frame spec address (List.map value operands) i.ty
-  | Call { callee; arguments; _ } ->
+  | Call { callee; arguments; sources } ->
       let arguments = List.map value arguments in
       (match callee with
-       | Direct key -> call m key i.loc arguments
+       | Direct key ->
+           result_of m (effects m key) sources arguments i.ty (call m key i.loc arguments)
        | Extern name -> extern m name arguments
        | Indirect f ->
            match word "a function" (value f) with
@@ -1175,8 +1414,16 @@ let rec instruction m frame (i : Ir.instr) : value =
                if Hashtbl.mem m.functions name then call m name i.loc arguments
                else extern m name arguments
            | address, _ -> violation "a call of 0x%Lx, which is not a function" address)
-  | Pool { body; arguments; _ } | Protocol { body; arguments; _ } ->
-      call m body i.loc (List.map value arguments)
+  | Pool { body; arguments; sources; _ } | Protocol { body; arguments; sources; _ } ->
+      let arguments = List.map value arguments in
+      result_of m (effects m body) sources arguments i.ty (call m body i.loc arguments)
+  | Cpu_end id ->
+      (* What was reached with the CPU's authority ends with the block. *)
+      Option.iter (fun a -> if a.size > 0 then
+          ignore (reach m "the end of the CPU's block" Writing
+                    (Int64.of_int a.base, owned a) a.size))
+        (Hashtbl.find_opt frame.storage id);
+      Nothing
   | Machine { spec; _ } -> refuse "the machine instruction '%s'" spec.name
   | Cpu_event _ -> refuse "waiting for, or notifying, another core"
   | Publish _ -> refuse "a published record"
@@ -1190,14 +1437,15 @@ let rec instruction m frame (i : Ir.instr) : value =
            touch m "a borrow" Writing home (Some loan) loan.first loan.last
        | _ -> ());
       Nothing
-  | Consume _ | Cpu_begin _ | Cpu_end _ | Fence _ -> refuse "internal: not reached"
+  | Consume _ | Cpu_begin _ | Fence _ -> refuse "internal: not reached"
 
 and call m key loc arguments =
   let code = compile m key in
   let caller = m.current and stack = m.stack in
   m.stack <- (key, loc) :: stack;
   let frame = { code; results = Array.make code.values None;
-                storage = Hashtbl.create 8; lent = Hashtbl.create 1 } in
+                storage = Hashtbl.create 8; lent = Hashtbl.create 1;
+                indices = Hashtbl.create 4 } in
   let parameters = List.filter_map (fun (l : Ir.local) -> match l.kind with
     | Param mode -> Some (l, mode) | Binding | Slot -> None) code.func.locals in
   if List.compare_lengths parameters arguments <> 0 then
@@ -1205,21 +1453,36 @@ and call m key loc arguments =
   List.iter2 (fun ((l : Ir.local), (mode : Ir.param_mode)) v ->
     let aggregate = match form m l.local_ty with
       | Struct_form _ | Variant_form _ | Array_form _ | Tuple_form _ -> true
-      | Scalar _ | Pointer | Slice | Erased -> false in
+      | Erased -> true
+      | Scalar _ | Pointer | Slice -> false in
+    bind_indices m frame.indices l v;
     match mode, v with
     | Borrowed_mut, _ -> Hashtbl.replace frame.lent l.local_id v
     | Borrowed, Word _ when aggregate -> Hashtbl.replace frame.lent l.local_id v
     | (Borrowed | Owned | Sunk), _ ->
         let a = start_local m frame l in
         check_type m l.local_ty v;
-        write m l.local_ty (Int64.of_int a.base, owned a) v) parameters arguments;
+        if a.view <> None then begin
+          a.view <- Some (match v with View known -> known | _ -> []);
+          Bytes.set a.content.init 0 '\001'
+        end else write m l.local_ty (Int64.of_int a.base, owned a) v;
+        a.content.vouched <- (match v with Whole b -> b.vouched | _ -> None))
+    parameters arguments;
   let lent = List.filter_map (fun ((l : Ir.local), v) -> match l.kind, v with
     | Param (Borrowed | Borrowed_mut), (Word (_, Some { via; _ }) | Fat (_, Some { via; _ }, _)) -> via
     | _ -> None) (List.combine (List.map fst parameters) arguments) in
   List.iter (fun l -> l.held <- l.held + 1) lent;
+  let outer = m.frames in
+  m.frames <- frame :: outer;
   let result = run_block m frame (List.hd code.func.blocks) in
+  m.frames <- outer;
+  invalidate m code.func.effects;
   List.iter (fun l -> l.held <- l.held - 1) lent;
-  Hashtbl.iter (fun _ a ->
+  Hashtbl.iter (fun id a ->
+    let l = Hashtbl.find code.locals id in
+    (match l.kind with
+     | Binding | Slot -> check_consumed m l a "the function returns from"
+     | Param _ -> ());
     end_storage m a (Printf.sprintf "'%s' has returned" key)) frame.storage;
   m.stack <- stack;
   m.current <- caller;
@@ -1297,15 +1560,20 @@ let create ?(output = fun _ _ -> ()) ?(limit = max_int) (program : Ir.program) =
             enums = table (); variants = table (); views = table (); layouts = table ();
             globals = table (); strings = table (); code_addresses = table (); output;
             live = Addresses.empty; next_address = 0x100000; steps = limit; stack = [];
-            current = ("", Lexing.dummy_pos, lazy "") } in
+            current = ("", Lexing.dummy_pos, lazy ""); frames = [];
+            linear = table (); statics = table () } in
   List.iter (fun (f : Ir.func) -> Hashtbl.replace m.functions f.key f) program.functions;
   List.iter (function
-    | Ir.Struct { name; fields; packed; align; _ } ->
+    | Ir.Struct { name; fields; packed; align; kind; statics; _ } ->
+        if kind = Some KindLinear then Hashtbl.replace m.linear name ();
+        Hashtbl.replace m.statics name (List.map fst statics);
         Hashtbl.replace m.structs name (fields, packed, align)
     | Enum { name; underlying; cases; open_ } ->
         Hashtbl.replace m.enums name (underlying, cases, open_)
     | Variant { name; types; cases; _ } -> Hashtbl.replace m.variants name (types, cases)
-    | View { name; _ } -> Hashtbl.replace m.views name ()
+    | View { name; kind; _ } ->
+        if kind = KindLinear then Hashtbl.replace m.linear name ();
+        Hashtbl.replace m.views name ()
     | Opaque _ -> ()) program.declarations;
   List.iter (fun (g : Ir.global) ->
     let content = try
