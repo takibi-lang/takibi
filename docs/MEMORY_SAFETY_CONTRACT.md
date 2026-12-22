@@ -2,7 +2,12 @@
 
 This is a property and premise inventory, not a soundness theorem or a
 Rust-equivalence claim. Source baseline: 7749c2a0 (2026-11-17), containing the
-7a3c452c initialization integration. SPEC.md is normative. Historical pilot
+7a3c452c initialization integration. SPEC.md is normative for the language,
+and [MEMORY_MODEL.md](MEMORY_MODEL.md) defines what a correct memory access
+is: places, permissions, borrows, facts, data races and the obligations of
+`unsafe`. This file does not restate those definitions. It records which
+properties had what evidence, and which premises they rest on, at the
+revisions it names. Historical pilot
 results in MEMORY_LINK_PILOT.md and MEMORY_CROSS_STRUCTURE_PILOT.md describe
 experiments at their stated revisions, not today's acceptance verdicts.
 
@@ -30,23 +35,16 @@ no new accepted programs, exclusion flag, trust allowance or runtime fallback.
 The final supported subset and any narrowing of the target claim require a
 maintainer decision after the inventory has been exercised.
 
-An object is inline local/global storage or an allocation supplied by an
-allocator contract. A range is a half-open byte interval within that object.
-An index or numeric address does not by itself establish allocation identity,
-permission, lifetime or freshness. Alignment and valid typed representation
-are independent of initialized-byte coverage. Typed record reads require
-fields; byte disclosure also requires padding. An initialized pointer value
-does not establish initialized or valid pointee storage.
-
-Aliases name the same object or overlapping ranges; distinct parameter names,
-selector spellings or lifetime indices alone do not establish separation.
-A permission is the access an owner/guard/view contract grants, conditional
-on a valid mint. Storage reuse begins a new ownership interval: retained
-numeric addresses are not automatically permissions for the new interval.
-Other cores and devices can access storage only under the relevant protocol
-premises; an arithmetic proof cannot establish their ordering or completion.
-Leaks, fairness, deadlock and functional correctness are separate properties,
-except where safe reclamation explicitly needs progress or quiescence.
+The rows below use the terms of MEMORY_MODEL.md. In reading them, note what
+one kind of evidence does not show about another. An index or numeric address
+does not establish allocation identity, permission, lifetime or freshness.
+Alignment and valid representation are independent of initialized-byte
+coverage. An initialized pointer value says nothing about its pointee.
+Distinct parameter names, selector spellings or lifetime indices do not
+establish separation. An arithmetic proof cannot establish the ordering or
+completion of another core or a device. Fairness and functional correctness
+are separate properties, except where safe reclamation explicitly needs
+progress or quiescence.
 
 Final claim (maintainer decision 2026-12-09, #1513): the claim of #1513 is
 this document's scope, conditional on the trust premises it names. These

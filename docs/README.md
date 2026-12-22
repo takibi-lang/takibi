@@ -8,6 +8,11 @@ after the issue or development session which produced it has ended.
   behavior from optional behavior, and states what change requires a new
   audit. `compatibility/METHOD.md` records how to establish such a contract,
   and the evidence ordering that applies to hardware bring-up as well.
+- `MEMORY_MODEL.md` defines what a correct memory access is: places,
+  permissions, borrows, facts, data races and what `unsafe` must uphold. It is
+  normative, and says which rules the compiler does not enforce yet.
+- `MEMORY_SAFETY_CONTRACT.md` is the matching inventory of evidence and
+  premises at dated revisions. It defines nothing.
 - `BUILD_CHECKS.md` is the complete inventory of repository policy checks
   executed by `make langcheck`.
 - `SOAK_BACKLOG.md` collects the situations only a long-running soak can

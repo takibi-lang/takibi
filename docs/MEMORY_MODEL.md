@@ -1,0 +1,575 @@
+# Memory model
+
+This document defines what a correct memory access is in Takibi. It is
+normative: when `SPEC.md`, a comment or the compiler disagrees with a rule
+here, one of them is wrong and must be changed. `SPEC.md` stays normative for
+syntax, types and what the compiler accepts today.
+[MEMORY_SAFETY_CONTRACT.md](MEMORY_SAFETY_CONTRACT.md) is different: it lists,
+at a dated revision, which properties the compiler and kernel had evidence
+for. It defines nothing, and this document gives no evidence counts for it.
+
+**Many rules here are not enforced yet.** Section 10 says, rule by rule, what
+the compiler does today and which issue will enforce the rest. Until then an
+unenforced rule is a duty of the programmer and the reviewer.
+
+The decisions behind the rules are recorded in `DECISIONS.md` (2026-12-22,
+#2131).
+
+## 1. The claim
+
+> As long as every `unsafe` site upholds the obligations in section 8, a
+> program the compiler accepts has no out-of-bounds access, no use after
+> free, no uninitialized read and no data race.
+
+The claim is a goal until the rules in section 10 are enforced.
+
+The central idea: mutable shared storage is reached only through an
+authority, and every place that makes an authority from nothing is visible as
+`unsafe`.
+
+The claim does not cover:
+
+- stack overflow, deadlock, leaks, side channels
+- integer truncation that no range proof depends on
+- reading user memory twice and trusting that both reads agree
+- whether a lock-free algorithm is correct. Types show only that it has no
+  data race. Its ordering is checked with herd7 and TLA+
+- errors in the compiler, LLVM or assembly code
+
+## 2. Terms
+
+**Place.** Storage that a program can name: a variable, a field of a place, an
+element or range of a place, or the target of a pointer. A place has a type,
+an address and a size. Two places **overlap** when they share a byte.
+
+**Live.** A place is live from its creation to its end. A local ends with its
+scope. A global never ends. A pool slot ends when it is freed. A new holder of
+the same bytes gets a new place, even at the same address.
+
+**Initialized.** A byte is initialized once a value has been written to it
+since the place became live. A zeroed global is initialized. A value is
+initialized when every byte of its fields is; its padding may not be. For a
+variant, only the fields of its current case count.
+
+**Access.** One read or write of a place. There are three kinds:
+
+- **plain**: an ordinary load or store. The compiler may split, merge, move
+  or remove it
+- **volatile**: an access through an `io` type. It is emitted once, as
+  written, and kept in order with other volatile accesses. It is for device
+  registers. It is not atomic and orders no other memory
+- **atomic**: one indivisible access to an atomic cell, with an ordering:
+  relaxed, acquire, release, or both
+
+**Cell type.** A type whose value may change while it is shared: `AtomicWord`,
+`Atomic(T)`, and lock types built from them (`Mutex`, `TaskMutex`). A cell is
+accessed only by atomic operations.
+
+**Context.** A flow of control that can run between two instructions of
+another: a core, an interrupt handler, an exception handler, or a device that
+reads or writes memory. The hardware page-table walker counts as a device.
+
+**Permission.** The right to access a place. There are three:
+
+- **shared**: read plain data; use atomic operations on cells
+- **exclusive**: read and write, and nobody else may access the place
+- **none**: no access. A place lent out exclusively gives its owner none until
+  the borrow ends
+
+**Authority.** A value that proves a permission: an owner, a guard, a slot, a
+pin, a CPU authority, a DMA token. An authority that must be unique is linear:
+it is consumed exactly once. **Making an authority from nothing** (minting)
+means creating one without consuming another that proves the same thing.
+
+**Borrow.** A permission lent for a while. `&T` and `[]const T` lend shared
+permission. `&mut T` and `[]T` lend exclusive permission. A borrow is
+**derived** from the place or authority it was made from. A pointer computed
+or cast from a borrow is derived from that borrow.
+
+**Fact.** Something the compiler has proved and may use later: a range
+(`n < 4`), a variant case, that bytes are initialized, or that a lock is held.
+
+**Ordered before.** Access A is ordered before access B when one of these
+holds, directly or through a chain:
+
+- A comes before B in one context
+- A comes before a release write, an acquire read sees that write, and B
+  comes after the read
+- A comes before a lock is released, and B comes after its next acquisition
+- both are on one core, and interrupts were masked so that the handler ran
+  entirely before or entirely after the other
+- A and B are on the two sides of a DMA hand-over (section 7)
+- A comes before a core stops for the stopped world, and B is made with
+  `MachineStopped`
+
+**Data race.** Two accesses to overlapping bytes from different contexts,
+where at least one is a write, not both are atomic, and neither is ordered
+before the other. A handler and the code it interrupted are different
+contexts, even on one core. Volatile does not prevent a race.
+
+Orderings are written as acquire and release. How a target implements them
+(`ldar`, `fence r, rw`, and so on) is not part of the model.
+
+## 3. Rules for borrows
+
+**B1. `&mut T` and `[]T` are exclusive while lent.** Until the borrow ends,
+every access to the place goes through it or through something derived from it.
+
+**B2. `&T` and `[]const T` are frozen while lent.** Nobody writes the place.
+The only exception is a field of a cell type: any holder of `&T` may use
+atomic operations on it, and a value read from it is not a fact about its next
+value. The other fields of the same struct stay frozen. So an operation on a
+cell takes `&AtomicWord`, not `&mut AtomicWord`.
+
+**B3. A borrow lasts from its creation to its last use.** Uses of anything
+derived from it count. A use in a later turn of a loop counts. The end of the
+scope does not. Three borrows have fixed ends:
+
+- a `borrow` argument lasts for the whole call
+- the slice of a `for x in s` loop is lent until the loop ends
+- a borrow from an authority ends at the latest when the authority is consumed
+
+An authority itself does not end at its last use. A guard is held until it is
+consumed.
+
+**B4. `let b = a;` reborrows.** `a` cannot be used until the last use of `b`.
+A borrow of one field or element lends only that part.
+
+**B5. Two borrows conflict when their places may overlap and at least one is
+exclusive.** Only these are known not to overlap:
+
+1. different constant indices
+2. different fields
+3. constant ranges that do not overlap
+4. the two sides of a split at a shared boundary, `s[0..<k]` and `s[k..<n]`
+
+Everything else is rejected, even when it happens not to overlap.
+
+**B6. One call may not use a place in conflicting ways.** This covers shared,
+exclusive and consumed arguments. Passing an owner as `borrow` and `sink` in
+one call is a conflict.
+
+**B7. `&T` and `&mut T` cannot be stored** in a field, a global or an array
+element. A local variant may carry one. A slice may be stored in a global. A
+slice loaded from a global has unknown origin, so using it together with
+another borrow is rejected unless both are read-only.
+
+**B8. A shared borrow never becomes a writable one.** Casting `&T` to `*T` is
+allowed, but writing through that pointer violates B2.
+
+**B9. Borrowing the inside of an authority uses the authority.** `region_at`,
+`guarded_ref` and the pool record functions follow B1 to B6 like any other
+borrow.
+
+The compiler does not give LLVM `noalias`. The rules protect the program's
+meaning and the compiler's own facts, not an optimization.
+
+## 4. Evaluation order
+
+**E1.** Operands and arguments are evaluated from left to right, each to a
+value. `&&` and `||` skip the right operand as usual.
+
+**E2.** An assignment `p = e` evaluates the address of `p` first, then `e`,
+then stores. The store needs its permission at the store, not before. So
+`v.len = next(&v)` is legal. Whatever authority `p` goes through must still be
+held at the store.
+
+**E3.** `p op= e` means `p = p op e`, as `SPEC.md` says. So the address of `p`
+is evaluated twice, and a call inside it runs twice: `a[next()] += 1` reads one
+element and may write another. Each use needs its own permission and bounds.
+
+**E4. A borrow made as an argument is reserved when it is evaluated and
+becomes active when the call starts.** While it is reserved, the other
+arguments may read the place. They may not write it, borrow it exclusively,
+consume it, or release the authority it is derived from.
+
+| Call | Result |
+| --- | --- |
+| `push(&v, v.len)` | legal; `v.len` is read before the call |
+| `push(&v, grow(&v))` | rejected; `grow` borrows `v` exclusively |
+| `use2(record_of(owner), drop(owner))` | rejected; the authority is gone |
+
+**Why E4.** The kernel has the first form: a text search finds about 40 calls
+that lend a place and name a field of it in the same argument list, almost all
+of them `place_take(guard, &c.mutex, c.value)`, which B5 already allows. The
+other two are the shapes behind #1747 and #1778. Rejecting the first form as
+well would force a temporary for no gain in safety. Allowing the second would
+need the reader to know the order in which borrows start.
+
+## 5. Rules for storage and authorities
+
+**S1. Shared storage needs an authority.** A mutable global must be one of:
+atomic, protected by `guarded_by`, per-CPU, a region or pool, a `Place`, or
+initialized once. A plain `let mut` global is banned in every program,
+`linux_user/` included. A global that assembly or a debugger must see is
+touched only inside `unsafe`.
+
+**S2. What each authority gives.**
+
+| Authority | Permission |
+| --- | --- |
+| owner of a value, `region(T)[b, n]`, `RegionSlot` | exclusive, on all of it |
+| guard of lock L | exclusive, on the places guarded by L only |
+| `RegionPin`, `RegionHeldView` | the element is live; shared permission only |
+| `RegionInspection` | the element is live; shared, read only |
+| `CpuHere` (from `preempt_off` or a masked handler) | this core's per-CPU element, as in section 6 |
+| `MachineStopped` | read any core's data by value; write through `stopped_store` |
+| the running process's `ProcessCurrent` | its record is live; see section 9 |
+| DMA CPU token, protocol state with `access write` | exclusive, for the CPU |
+| DMA device token, protocol `device` state | none for the CPU, except as section 7 says |
+
+Many pins of one element exist by design, so a pin cannot give exclusive
+permission. That needs a lock or an owner as well.
+
+**S3. A slot from a pool is uninitialized** at every allocation, whatever the
+last holder left there. Reading it, or passing it where an initialized value
+is required, is rejected until it is zeroed or every field is written. Code
+that means to keep old contents says so in a type or uses `unsafe`. Bytes
+given to a user program or a device need their padding initialized too.
+
+**S4. An authority is never duplicated.** Copying, storing or re-making one
+that must be unique is a violation. Turning one authority into another by
+consuming it needs no mark when types check that they match.
+
+## 6. Per-CPU data
+
+**P1. Plain per-CPU fields are read and written by value.** `store[cpu].f` and
+`store[cpu].f = v` are the whole interface. A reference or slice into a plain
+per-CPU field is not allowed.
+
+**P2. A cell field of a per-CPU element may be borrowed with `&`** until the
+end of the block that supplied the CPU authority.
+
+**P3. A large per-CPU buffer is used in place only through a second, unique
+authority**: a linear token taken by an atomic claim on a cell of the same
+element, or a `Place`. The crash snapshot reader works this way.
+
+**P4. A plain per-CPU field that an interrupt handler also uses is accessed
+only with that interrupt masked.** Otherwise it must be a cell. Stopping
+preemption does not stop interrupts.
+
+**Why.** A `CpuHere` is not unique. An interrupt handler, or a second
+`preempt_off` inside the first, makes another one for the same core. A borrow
+through either would claim to be exclusive while the other exists. By-value
+access needs no exclusivity between statements, and the task cannot move to
+another core inside the block. Existing code already prefers this: of about 400
+uses of per-CPU globals, 13 borrow, and 4 of those borrow a cell (section 9).
+
+## 7. Devices
+
+**D1. `io` is for device registers only.** Sharing with an interrupt handler or
+another core uses a cell or a guard.
+
+**D2. A buffer passes to the device when its CPU authority is consumed**:
+
+- `dma_begin_tx` / `dma_begin_rx`, or
+- a protocol transition from a CPU state into a `device` state
+
+That step does the cache work first, then gives a device authority. From then
+on the CPU may not write the buffer. The CPU's earlier writes must be ordered
+before the write that lets the device find the buffer, such as a ring index,
+and that write before the doorbell. The device may start at the first of
+these two, not only at the doorbell.
+
+**D3. It comes back when the device authority is consumed**:
+
+- `dma_finish_owned_tx` / `dma_finish_owned_rx`, or
+- a protocol transition from a `device` state back to a CPU state
+
+This is allowed only after the device is **observed** to be finished: a
+completion for this request, or a confirmed reset or halt. A timeout is not an
+observation. Without one the buffer stays with the device for good (the
+`Unconfirmed` state). The observation is ordered before the CPU's first read,
+and for received data the cache lines are invalidated in between.
+
+**D4. While the device owns a buffer the CPU may read it in two ways**:
+
+- a buffer the device only reads may be read (`access read`), such as a packet
+  kept for retransmission
+- one element of a buffer the device writes may be copied out through a
+  `snapshot` observation, which invalidates its cache lines first. The copy
+  may be stale or half written, and it is not a fact about the buffer
+
+**D5. A ring that is never idle changes hands one element at a time.** The
+ring as a whole stays with the device. Its descriptors are read by snapshot,
+and the packet buffer behind each one has its own owner that follows D2 and D3.
+
+**D6. The page-table walker reads live tables at any time.** An entry in a
+live table is written with one indivisible store. It is not reused until the
+translation has been invalidated on every core that may hold it.
+
+**Why these points.** They are what the kernel's drivers already do. The fixed
+buffers of xHCI and virtio-blk use the built-ins (8 `dma_begin_*` sites). The
+rings and packets of virtio-net, GEM and xHCI use protocols. The
+generated code already ties the cache work to the state change.
+
+## 8. Facts, and the obligations of `unsafe`
+
+### When a fact ends
+
+**F1.** A fact about a place ends when the place is written, or when an
+exclusive borrow of it, or of a place that contains it, is made or passed on.
+
+**F2.** A call ends every fact about places the callee can reach by its
+arguments or by authorities it can take.
+
+**F3.** A fact learned under a guard belongs to that acquisition. It ends when
+the guard is released. Taking the lock again does not bring it back.
+
+**F4.** Testing a mutable global, a cell or a volatile place gives no fact
+about it. Copy it to a local first. Facts about the copy stay true.
+
+**F5.** When a place ends, every fact and borrow derived from it ends.
+
+**F6.** At a join, a fact survives only if it holds on every path. In a loop it
+must also hold after the body.
+
+### What `unsafe` must uphold
+
+Even inside `unsafe`, code must not:
+
+1. touch storage that is not live, or go outside its bounds
+2. read an uninitialized value
+3. make a value its type does not allow, such as a `bool` that is 7
+4. cause a data race
+5. access a lent place in a way that conflicts with section 3
+6. duplicate an authority that must be unique
+
+Obligation 5 applies to raw pointers as well. A pointer derived from a borrow
+acts for that borrow: using it is legal while the borrow could be used, and it
+keeps the borrow alive. This may be relaxed when a real case shows it is too
+strict.
+
+`unsafe { }` says these are met here. `unsafe fn` passes a condition to the
+caller, and states it in a comment. `!{unsafe}`, which only says that a
+function contains `unsafe`, is removed; the compiler lists such functions
+instead (#2137).
+
+`unsafe` is needed to:
+
+- make an authority from nothing
+- read or write through a raw pointer, `*T` or `*io T`
+- call an `extern fn`
+- call a function whose safety depends on its arguments
+- do anything that needs it today, such as an unchecked index
+
+It is not needed to make or compare a pointer, to turn one authority into
+another when types check it, or to make a token that carries only a duty and
+gives no access.
+
+A built-in whose safety depends on its arguments counts as an `unsafe fn`.
+Examples are the instructions that change address translation, and cache
+invalidation of a caller-supplied range.
+
+### Table of operations
+
+This covers every operation of the language at 27230cc5. An operation not in
+the table is rejected until it is added. "Ends" lists the facts it ends,
+besides F5 and F6. In the last column, "now" is what the compiler asks today
+and "goal" is the rule.
+
+| Operation | Permission it needs | Ends | `unsafe` |
+| --- | --- | --- | --- |
+| **Values** | | | |
+| literals, `sizeof`, `alignof`, `offsetof`, `static_assert`, `src_loc`, `contains_stable_owner` | none | nothing | no |
+| string, `bs"..."`, `embed_file` | none; gives a borrow of read-only storage that is always live | nothing | no |
+| integer casts, arithmetic, comparison, `checked_*`, `min`, `max`, `wrapping_*` | none; operands initialized | nothing | no |
+| `&&`, `\|\|`, `if`, `match`, loops | as their parts | as their parts; F6 | no |
+| struct, tuple, variant, enum value | moves linear parts in | nothing | no; a literal of a private authority type is a mint (below) |
+| **Places** | | | |
+| declare a local without a value | none; the place is uninitialized. A global without a value is zero | nothing | no |
+| read a variable, field or element | shared; initialized; in bounds | nothing | no |
+| write a variable, field or element | exclusive | facts about it | no |
+| copy a whole struct or array | shared on the source, exclusive on the target | facts about the target | no |
+| move a linear value | exclusive | the source is no longer initialized | no |
+| assignment, `op=` | read and write as above, in the order of E2 and E3 | facts about the target | no |
+| index or slice without a proof of bounds | as an element | as an element | now yes, goal yes |
+| `&place` as `&T` | shared; initialized | nothing | no |
+| `&place` as `&mut T`; slice as `[]T` | exclusive; initialized unless the type says `uninit` | facts about it (F1) | no |
+| `a[i..<j]`, header overlay `bytes as &T` | as the borrow it is made from | as that borrow | no |
+| `for x in s` | shared on `s` for the loop | nothing | no |
+| **Raw pointers** | | | |
+| `&x as *T`, `&T` or `&mut T` as `*T`, `p + n`, `p == q` | none | nothing | no |
+| computed integer to pointer | none | nothing | now yes, goal yes |
+| literal address to `*T` | none | nothing | now no, goal no |
+| any address to `*io T`; `*T` to a type with a stricter claim | none | nothing | now yes, goal yes |
+| `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | now no, goal yes |
+| `*p`, `p.f` for `*io T` | the address is a device register | nothing; F4 | now no, goal yes |
+| `p[a..<b]`, `raw as &T`, `raw as &mut T` | the pointee is live and initialized, and the borrow rules hold | nothing | now yes, goal yes |
+| **Calls** | | | |
+| direct call; `borrow mut` argument | what the signature says | F1, F2 | no |
+| call of an `unsafe fn` | what its comment says | F1, F2 | not in the language yet; goal yes |
+| call through a function pointer | as the pointer type says | every fact about places reachable by arguments or authorities; all moves of its arguments | no; an `unsafe fn` cannot become an ordinary pointer |
+| `extern fn` | what its declaration says | as an indirect call | now no, goal yes |
+| `return`, `break`, `continue` | no borrow of a local leaves its scope | facts about ended places | no |
+| **Authorities** | | | |
+| `view V[...]`; literal of a private linear, `cpu_authority` or lock-guard type | the writer shows that no other exists | nothing | now no, goal yes if it gives access to memory |
+| consume an authority (`sink`, release, transition) | the authority; no live borrow from it | every fact and borrow derived from it | no |
+| `guarded_ref(g, p)` | `g` holds the lock of `p` | as the borrow it makes; F3 | no |
+| `stopped_read`, `stopped_store` | `MachineStopped` | facts about the target of a store | no |
+| `preempt_off (c) { }` | none; gives a CPU authority for the block | at the end, borrows from `c` | no |
+| `store[c].f` on per-CPU data | `CpuHere`; section 6 | facts about the field on a write | no |
+| `place_take`, `place_put`, `field_take`, `field_put` | exclusive on the place (its guard) | facts about the place; `take` leaves it empty | no |
+| `place_is_full`, `place_borrow` | the guard of the place | nothing | no |
+| **Regions and pools** | | | |
+| `region_of`, `region_table_of` | first claim of the backing, checked at run time | nothing | no |
+| `region_split`, `region_merge`, `region_count`, `region_release`, `places_*`, `slots_*` | the region | facts about it when it is consumed | no |
+| `region_at` | borrow of the region; `&mut` needs it exclusively | F1 | no |
+| `region_into_bytes`, `region_bytes_typed` | the region | the target is uninitialized unless zeroed | no |
+| `region_bytes_assume`, `*_unproven` | the caller shows what the name claims | nothing | now no, goal yes |
+| `io_handle_attach` | consumes the byte region of the registers | nothing | no |
+| `region_table_lock`, `region_pool_lock`, `region_pool_unlock` | as any lock | F3 at the release | no |
+| `region_pool_grow`, `region_pool_shrink`, the pool's counts | the pool guard; growing consumes a region | the chunk that leaves the pool | no |
+| `region_handle_*`, `region_held_*` words | none; a handle is a number and gives no access | nothing | no |
+| `region_alloc` | the pool guard | the slot is uninitialized (S3) | no |
+| `region_give`, `region_hold` | the slot, initialized | borrows from the slot | no |
+| `region_take`, `region_take_held`, `region_probe_held`, `region_pin` | the pool guard, or the pool's own check | nothing | no |
+| `region_unpin`, `region_retire`, `region_free` | the authority it consumes; no live borrow | facts and borrows from it; the place ends | no |
+| `region_slot_record` | the slot; exclusive | F1 | no |
+| `region_pin_record`, `region_held_record`, `region_inspection_record` | a pin, a held view, an inspection; shared (S2) | nothing | no |
+| `region_slot_zero` | the slot; exclusive | facts about it; all bytes become initialized | no |
+| **Memory helpers** | | | |
+| `slice_copy(d, s)` | exclusive on `d`, shared on `s`; no overlap | facts about `d` | no |
+| overlapping copy (memmove) | exclusive on the whole range | facts about it | not in the language yet; #2135 |
+| `slice_eq` | shared on both | nothing | no |
+| `zero_fill` | exclusive; zero is valid for the type | facts about it; bytes become initialized | no |
+| `assume_init` | the bytes are initialized | nothing | now yes, goal yes |
+| **Cells and publication** | | | |
+| `atomic_word_*`, `Atomic(T)` load and store | shared on the cell | nothing; F4 | no |
+| `atomic_*` on an address | the address is live, aligned and used only atomically | nothing; F4 | now yes, goal yes |
+| `publish_begin`, store through the token | exclusive on the payload, against other writers | facts about the record | no |
+| `publish_commit`, `publish_abandon` | the token | the token | no |
+| `publish_copy` | shared on the record, exclusive on the copy | facts about the copy | no |
+| `signal_fence` | none; orders accesses against a handler on this core | nothing | no |
+| **Devices** | | | |
+| `io struct` register, `IoHandle` read and write | the handle, or the declared register block | nothing; F4 | no |
+| `dma_publish`, `dma_consume` | none; orders memory against a device | nothing | no |
+| `dma_prepare_tx(p, n)` | the range is live | nothing | now no, goal yes |
+| `dma_prepare_rx(p, n)`, `dma_finish_rx(p, n)` | exclusive on whole cache lines | facts about the range | now no, goal yes |
+| `dma_begin_*`, `dma_finish_owned_*`, protocol transitions | the token; D2 or D3 | facts and borrows from the consumed token | no; the observation is trusted and limited to named files |
+| `dma_cpu_slice`, `P_S_read`, `P_S_write`, `P_S_bytes` | the CPU-side token; shared or exclusive | facts about what is written | no |
+| `dma_device_span`, `P_S_span`, `dma_span_length` | the device token; no access to the bytes | nothing | no |
+| `dma_span_address` | the address leaves the checker | nothing | now yes, goal yes |
+| snapshot observation | the device token; D4 | nothing | no |
+| `io_read_span`, `io_write_span`, `io_readv`, `io_writev` | exclusive or shared on the buffer, for the call | facts about a buffer read into | now yes, goal yes |
+| **Machine** | | | |
+| `mrs_*`, `csrr_*`, `read_tp` | none | nothing | no |
+| `isb`, `dsb_*`, `fence*`, `wfi`, `interrupt_wait`, `interrupt_notify` | none | nothing | no |
+| `tlbi_*`, `sfence_vma*` | none; removing a translation twice is harmless | nothing | no |
+| `msr_*`, `csrw_*` that change translation, vectors or the stack | every live place keeps its address | every fact, unless the caller shows otherwise | now no, goal yes |
+| `msr_*`, `csrw_*` that mask or unmask interrupts | none | unmasking ends what P4 relied on | no |
+| `smc4`, `hvc4`, `svc5` | what the callee does | as an `extern fn` | now no, goal yes |
+| `vector_table`, `exception_entry`, `exception_restore` | the saved frame belongs to the interrupted context | nothing in that context | trusted generated code |
+
+Two points need more than a cell:
+
+- **`publish_copy` may read while a writer writes.** This is the one read that
+  may overlap a plain write. The values read are unknown and are thrown away
+  unless the sequence word is the same before and after. Nothing else may read
+  a record's payload while a writer may be active.
+- **Volatile access to shared memory is not in the table** because it is not
+  allowed. `io` on ordinary shared memory gives no order and no indivisibility.
+
+## 9. The rules against the kernel
+
+Counts are from text searches at 27230cc5 and are approximate.
+
+| Pattern | Verdict |
+| --- | --- |
+| Scheduler and per-CPU state, about 400 uses | legal by value. 9 borrows of plain fields become illegal: 5 in `exception_evidence.tkb` (3467, 3468, 3506, 3573, 4013) and 4 probe traces in `process.tkb` (12962, 13538, 13588, 13804). They need the claim token of P3 |
+| Spinlock guards, 451 `guarded_ref` | legal. The compiler already refuses two slices of one guarded field in one call |
+| Process, pipe, socket and descriptor records | **not legal as written**; see below |
+| Page tables, 2 raw accesses in `mmu.tkb` | legal inside `unsafe`. The entry write is a plain 8-byte store and must become an indivisible one (D6) |
+| User memory, 7 raw accesses in `user_memory.tkb` | legal inside `unsafe`. User bytes can change at any time, so they are copied once and give no facts |
+| Pools and slot reuse, about 26 allocation sites | legal. 19 `region_slot_zero` calls cover the production records; the others fill the slot or are tests. #2139 checks each |
+| DMA buffers and rings | legal; section 7 describes them. #2047 reports two virtio stores in the wrong order for D2 |
+| Atomics, about 1,900 calls | legal. About 60 parameters must change from `&mut` cell to `&` cell (#2135's count) |
+| Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
+| `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
+| Raw pointer parameters, 188 | legal; each access through one needs `unsafe` |
+
+### Records reached through a pin or a witness
+
+This is the one pattern the rules make impossible as the kernel writes it.
+Every pool record function returns `&mut` to the whole record, although
+several holders can have one at once:
+
+- **Pipes** (`pipe.tkb`). `pipe_poll_state` reads the `poll_state` cell through
+  a pin and no lock, while the lock holder has `&mut Pipe` from `pipe_of`.
+  Tasks waiting for the lock also use the record.
+- **Sockets** (`net/tcp.tkb`, `tcp_connection_of`) have the same shape.
+- **Processes** (`process.tkb`). The running process reaches its record with
+  no lock (`scheduled_process_record_current`), while another core holds the
+  run lock and `&mut` to the same record.
+
+About 200 calls take a record from a pin or held view, and about 380 use the
+four main process record functions. Eight record types are pinned.
+
+It is not only a matter of form. `kernel_process_is_child` reads `has_parent`
+and then `orphaned` of its own record with no lock (`process.tkb:14158`).
+`kernel_process_orphan_children` on another core clears the first and then sets
+the second (`process.tkb:15224`). A reader between them sees neither, and an
+exiting child is then handled as process 1.
+
+What the rules already fix: a pin or witness gives `&T` (S2), cells are used
+through it, and `&mut` covers only what a lock or an owner protects. What is
+**open** is how a program writes down which lock or owner protects each plain
+field of a record. `guarded_by` can name only a global lock, not the lock
+inside the record. See section 11.
+
+## 10. What is enforced today
+
+"Enforced" means the compiler checks the rule by design. Open compiler defects
+still let some programs through; they are in the issue tracker, not here.
+
+"Today" was checked with small programs compiled at 27230cc5.
+
+| Rule | Today | Enforced by |
+| --- | --- | --- |
+| B1, B2 exclusive and frozen borrows | not enforced: `two(&p, &p)` and a write while lent compile. Enforced only for two slices of one `guarded_by` field and two `borrow mut` of one owner in a call | #2135 |
+| B2 cells through `&T` | not enforced: `&p.word` through `&P` is refused as a raw `*AtomicWord` and accepted as `&AtomicWord` | #2135 |
+| B3, B4 length of a borrow, reborrow | not enforced for locals. Use after the owner is consumed is rejected | #2135, #2136 |
+| B5, B6 conflicts in a call | not enforced for ordinary places | #2135 |
+| B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
+| B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
+| B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile | #2135; notation open |
+| E1, E2, E3 order | holds in the generated code | #2133 writes it down |
+| E4 reserved arguments | partly: consuming the owner of an earlier argument's borrow is rejected for indexed references. `put(&v, set(&v, 6))` compiles | #2135, #2136 |
+| S1 no plain globals | not enforced by the compiler. The kernel has a build check | #2138 |
+| S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
+| S3 reused slots | not enforced: reading a fresh slot compiles | #2139 |
+| S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
+| P1 per-CPU by value | partly: a whole element cannot be passed to a function. A borrow of a field compiles, and can outlive the block | no issue yet |
+| P4 fields shared with a handler | not enforced: compiles without masking | no issue yet; #2138 covers plain globals |
+| D1 `io` only for registers | not enforced: an `io` global compiles | #2138 |
+| D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked | trusted; #2047 |
+| D6 page-table entries | trusted code | trusted |
+| F1, F2 facts and writes | partly: a fact about a mutable global survives a call that writes it | #2136, #1715 |
+| F3 facts under a guard | range facts about a guarded field are not kept at all today. Other facts are not tied to the acquisition | #2140 |
+| F4 globals and cells | cells give no facts. Plain globals do | #2138 |
+| uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
+| `unsafe` for raw access, `extern fn`, mints, `unsafe fn` | not enforced | #2137 |
+| `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
+
+The common IR (#2133) must be able to express every row of the operation
+table, and the reference interpreter (#2134) checks programs against this
+document. If the interpreter shows that an accepted program breaks a rule,
+either the program is a compiler defect or this document is wrong. Correct the
+document first when it is.
+
+## 11. Questions
+
+Settled while writing:
+
+| Question | Answer |
+| --- | --- |
+| How far may per-CPU contents be borrowed? | Only cells, with `&` (section 6) |
+| What if a call lends a place and also reads it? | Reads are fine, everything else is rejected (E4) |
+| When does a local `&mut` end? | At its last use (B3). Takibi runs no code at the end of a scope, so nothing hidden can use a borrow later |
+| When does a DMA buffer change hands? | When its token is consumed (D2, D3) |
+
+Open:
+
+- **How to state which lock or owner protects each plain field of a pooled
+  record** (section 9). It must be decided before #2135 checks borrows from
+  pool records. Until then such fields are the programmer's duty.

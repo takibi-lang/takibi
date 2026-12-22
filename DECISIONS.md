@@ -1,5 +1,33 @@
 # Maintainer decisions
 
+- 2026-12-22 #2131: a normative memory model, docs/MEMORY_MODEL.md, defines a
+  correct access. Claim: if every `unsafe` site upholds its obligations, an
+  accepted program has no out-of-bounds access, use after free, uninitialized
+  read or data race. The compiler checks memory rules on a common IR in
+  OCaml, used only for analysis at first; types guarantee only the absence of
+  data races, and lock-free ordering is checked by herd7 and TLA+. [active] #2131
+- 2026-12-22 #2131 borrows: `&mut T` and writable `[]T` are exclusive while
+  lent, and disjointness that cannot be decided is rejected; `&T` and
+  `[]const T` are frozen except for cell-type fields. References are not
+  stored in fields, globals or array elements. A slice loaded from a global
+  has unknown origin and is rejected beside another borrow. No LLVM `noalias`
+  for now. [active] #2131 #2135
+- 2026-12-22 #2131 shared storage: plain `let mut` globals are banned in every
+  program, linux_user included; a slot from a pool is uninitialized; a fact
+  learned under a guard ends when it is released. [active] #2138 #2139 #2140
+- 2026-12-22 #2131 unsafe: `unsafe { }` is required to make an authority from
+  nothing, to read or write through a raw pointer, to call an `extern fn` and
+  to call a function whose safety depends on its arguments; a type-checked
+  conversion of an authority needs no mark. `unsafe fn` imposes a condition
+  on the caller, and `!{unsafe}` is removed. This widens the 2026-10-16 #794
+  entry, whose rule for byte views stays. [active] #2137
+- 2026-12-22 #2132 settled in the model as its issue recommended: plain
+  per-CPU fields are accessed by value and only cells are borrowed; arguments
+  are evaluated left to right and a lent argument may still be read, not
+  written, by later ones; a borrow ends at its last use; a DMA buffer changes
+  hands when its token is consumed, and returns only after an observed
+  completion or quiescence. [active] #2132
+
 - 2026-12-20 #1783 (A): in a function generic over a value parameter
   discovered from a parameter's generic struct type (`fn f(b: &B(N))`), a
   binder that reuses that name is a compile error, chosen over making the

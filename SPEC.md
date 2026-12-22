@@ -2891,6 +2891,11 @@ reversing this). `--forbid-unsafe` remains the opt-in, whole-program
 "reject if unsafe is reachable anywhere" mode for a subtree that wants
 that stronger guarantee.
 
+`!{unsafe}` therefore says that a function contains unsafe code, not that its
+caller must do something. A condition the caller must meet cannot be written in
+the language yet; state it in a comment on the function. #2137 replaces this
+effect with `unsafe fn`, which states such a condition.
+
 `noreturn` is a checked contract on a Takibi function and a trusted contract
 on an extern function. A Takibi body must have no reachable normal return or
 fallthrough path: direct calls to declared non-returning targets and
@@ -4298,7 +4303,9 @@ fn f() {
   The same restriction applies to nested fields, inline array elements and
   explicit `(*r).field` places. Their addresses may produce a shared
   reference, but cannot produce a mutable reference or a writable raw alias
-  through a shared reference.
+  through a shared reference. Widening the shared reference itself to `*T` is
+  accepted, and the compiler does not stop a write through that pointer; the
+  write breaks the memory model.
   An inline array reached through a shared reference becomes a readonly
   slice (`[]const T`) when converted with `as []T` or subsliced, at any
   field, index, or `(*r)` depth (GitHub issue #724). The readonly type
@@ -4307,9 +4314,9 @@ fn f() {
   pointer outside `unsafe`, a cast back to `[]T`, and passing it where `[]T`
   is required (including `slice_copy`'s destination) are compile errors.
   Such a field cannot decay to a bare `*T` either. This is a permission
-  guarantee for the slice derived from `&T`, not alias exclusivity: a
-  `&mut T` or a writable slice of the same storage held elsewhere can still
-  write it.
+  guarantee for the slice derived from `&T`. That nobody else writes the
+  storage meanwhile is a rule of the memory model, not yet checked (see
+  "Exclusivity" below).
 - **No arithmetic, no indexing, no other casts -- bit-opaque, no `unsafe`
   escape.** `r + 1`, `r[i]`, and any cast into `&T`/`&mut T` other than
   the two forms below are compile errors, unconditionally (forgery
@@ -4374,11 +4381,12 @@ fn f() {
   Returning a local address or its aliases, or relabelling an unindexed
   reference parameter with an unrelated authority, is rejected. Raw-pointer
   to reference conversion remains an explicit unsafe mint assertion.
-- **No aliasing/exclusivity proof.** `&mut T` guarantees "only this
-  parameter may write field/deref targets," by construction of who can
-  call it with what -- it does not prove no other alias of the same place
-  exists concurrently. That stronger guarantee (a general borrow checker)
-  is out of scope; see #132.
+- **Exclusivity is a rule that is not checked yet.** While a place is lent
+  as `&mut T`, nothing else may access it; while it is lent as `&T`, nobody
+  may write it, except cells through atomic operations.
+  [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 3 states the rules.
+  The compiler does not enforce them in general: `two(&p, &p)` compiles.
+  Code must follow them, and #2135 makes a violation a compile error.
 - **Codegen: identical to `*T`.** Same bare pointer representation, same
   calling convention, zero runtime cost -- the distinction is entirely in
   the OCaml-side type checker.
@@ -4415,11 +4423,11 @@ project's usual practice.
 - `io` is stripped on dereference: `*p` where `p: *io i32` has result
   type `i32` (not `io i32`); volatility is confined to the load
   instruction itself.
-- A global variable shared with an interrupt handler (a flag polled in a
-  spin loop) must be declared `io` -- otherwise LLVM may hoist the load
-  out of the loop and produce an infinite `cbz`-style spin, since a plain
-  (non-`io`) global load has no ordering guarantee against a concurrent
-  ISR write.
+- `io` is for device registers only. Do not use it for a variable shared
+  with an interrupt handler or another core: a volatile access is neither
+  atomic nor ordered with other memory, so it does not prevent a data race.
+  Use an atomic cell (`AtomicWord`) for a flag, or a lock guard that masks
+  the interrupt. The compiler does not reject an `io` global yet (#2138).
 - `p.field` where `p: *io Struct` is a volatile field load.
 - An integer literal can be assigned directly to an MMIO pointer type
   (`let dr: *io u8 = unsafe { 0x09000000 };`) -- coerces via `inttoptr`.
@@ -4429,7 +4437,10 @@ project's usual practice.
   unlike an ordinary (non-kinded) pointer, which still keeps one (#218).
 
 **DMA / synchronization builtins** (no user-callable `extern fn`
-needed): `dma_publish()`, `dma_consume()` (ARM/AArch64
+needed): `dma_publish()` orders the CPU's earlier writes
+before its later ones as a device sees them; `dma_consume()` orders the read
+that observed a completion before the CPU's later reads of the buffer. They
+are lowered per target (ARM/AArch64
 lower to `DSB SY`; AMD64 to `MFENCE`; RISC-V uses direction-preserving
 fences). Cache-aware: `dma_prepare_tx(ptr, len)`, `dma_prepare_rx(ptr,
 len)`, `dma_finish_rx(ptr, len)` (Cortex-M7 rounds to 32-byte cache
@@ -4713,6 +4724,12 @@ atomic_word_compare_swap(cell: *AtomicWord, expected: usize,
 atomic_word_compare_swap_acq_rel(cell: *AtomicWord, expected: usize,
                          desired: usize) -> CasResult         // acq_rel
 ```
+
+The orderings in the comments are the rule: a load that acquires sees every
+write made before the store or read-modify-write that released the value it
+read. [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 2 defines "ordered
+before" in these terms. Programs may rely on the orderings, not on the
+instruction a target uses for them.
 
 They need no `unsafe`: the field is private to its file, so every access to
 the cell is one of these atomic instructions, and the cell's address comes
@@ -6343,8 +6360,14 @@ Currently gates these six categories:
   protection used by the bulk-access gate and requires an explicit trust
   boundary, even when the source's value bits have no restricted pattern.
 
-`unsafe` is **not** currently extended to general pointer
-arithmetic/dereference, or an exhaustive enum's runtime variant check
+The compiler does **not** yet ask for `unsafe` on a raw pointer dereference,
+on field access or indexing through a raw pointer, on a call of an `extern
+fn`, or on a literal that makes an authority. These still carry the
+obligations of [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and
+#2137 makes `unsafe` required there. Pointer arithmetic alone needs none and
+will not.
+
+`unsafe` is also not extended to an exhaustive enum's runtime variant check
 (the latter is deliberately left checked: skipping it risks LLVM
 `unreachable`-based undefined behavior, not merely a redundant check).
 
