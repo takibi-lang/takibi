@@ -30,6 +30,7 @@ type context = {
   callees : (string, callee_info) Hashtbl.t;       (* by definition key *)
   externs : (string, callee_info) Hashtbl.t;       (* by name *)
   consts : (string, type_expr * expr) Hashtbl.t;
+  mask_effect : string -> Ir_interrupts.effect_;
 }
 
 (* Definitions the compiler writes have a file name no source path can
@@ -52,7 +53,8 @@ let context (types : Types.program_types) (prog : toplevel list) =
         Hashtbl.replace externs name (info params effects true loc)
     | ConstDef (name, ty, init, _) -> Hashtbl.replace consts name (ty, init)
     | _ -> ()) prog;
-  { types; callees; externs; consts }
+  { types; callees; externs; consts;
+    mask_effect = Ir_interrupts.effects types prog }
 
 (* ---- Types --------------------------------------------------------------- *)
 
@@ -131,6 +133,12 @@ let is_io = function TypeIo _ -> true | _ -> false
 
 (* ---- One function --------------------------------------------------------- *)
 
+(* An open scope: its live locals, and what the program must still do when
+   control leaves it early (the end of a preempt_off block). *)
+type frame = { live : int list; leave : (loc -> unit) option }
+
+let no_frame = { live = []; leave = None }
+
 type loop = { break_to : int; continue_to : int; depth : int }
 
 type state = {
@@ -148,8 +156,10 @@ type state = {
   mutable blocks : Ir.block list;     (* finished, newest first *)
   mutable scopes : Ir.scope list;     (* newest first *)
   mutable scope : int option;
-  mutable frames : int list list;     (* live locals of each open scope *)
+  mutable frames : frame list;        (* innermost first *)
   mutable loops : loop list;
+  mutable checked : bool;             (* `unsafe` does not waive a check here *)
+  mutable stopped : Ir.place option;  (* the stop authority of a stopped_* place *)
   mutable yield_to : Ir.place option; (* the let-match being lowered *)
   mutable unsupported : unsupported list;
 }
@@ -183,7 +193,7 @@ let emit st loc ?ty op =
   let id = st.next_id in
   st.next_id <- id + 1;
   Option.iter (Hashtbl.replace st.value_types id) ty;
-  st.instrs <- { Ir.id; loc; scope = st.scope; ty; op } :: st.instrs;
+  st.instrs <- { Ir.id; loc; scope = st.scope; ty; op; irq = None } :: st.instrs;
   id
 
 let value_of st loc ty op = Ir.Value (emit st loc ~ty op)
@@ -212,7 +222,7 @@ let declare st ?align id name kind local_ty local_loc =
 let storage_live st loc id =
   perform st loc (Ir.Storage_live id);
   match st.frames with
-  | frame :: rest -> st.frames <- (id :: frame) :: rest
+  | frame :: rest -> st.frames <- { frame with live = id :: frame.live } :: rest
   | [] -> assert false
 
 let slot st loc name ty =
@@ -223,10 +233,10 @@ let slot st loc name ty =
   { Ir.root = Ir.Local id; path = []; place_ty = ty }
 
 let end_frame st loc frame =
-  List.iter (fun id -> perform st loc (Ir.Storage_dead id)) frame
+  List.iter (fun id -> perform st loc (Ir.Storage_dead id)) frame.live
 
-let scoped st loc body =
-  st.frames <- [] :: st.frames;
+let scoped st loc ?leave body =
+  st.frames <- { no_frame with leave } :: st.frames;
   body ();
   match st.frames with
   | frame :: rest -> end_frame st loc frame; st.frames <- rest
@@ -235,10 +245,16 @@ let scoped st loc body =
 (* `break` and `continue` leave the scopes opened inside the loop. *)
 let leave_to st loc depth label =
   let rec go frames n = match frames with
-    | frame :: rest when n > depth -> end_frame st loc frame; go rest (n - 1)
+    | frame :: rest when n > depth ->
+        Option.iter (fun leave -> leave loc) frame.leave;
+        end_frame st loc frame; go rest (n - 1)
     | _ -> () in
   go st.frames (List.length st.frames);
   finish_dead st loc (Ir.Goto label)
+
+(* `return` ends every local by itself, but not a preempt_off block. *)
+let leave_all st loc =
+  List.iter (fun f -> Option.iter (fun leave -> leave loc) f.leave) st.frames
 
 let in_unsafe st loc body =
   let outer = st.scope in
@@ -250,7 +266,7 @@ let in_unsafe st loc body =
 (* No proof: `unsafe` trusts the program, safe code tests at run time. *)
 let evidence st proven =
   if proven then Ir.Proved
-  else if st.scope <> None then Ir.Trusted
+  else if st.scope <> None && not st.checked then Ir.Trusted
   else Ir.Checked
 
 let unit_value = Ir.Const (Ir.Unit, TypeVoid)
@@ -325,6 +341,11 @@ let integer_base t = match shape t with
   | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> base
   | t -> t
 
+(* The operation behind a call the program wrote as a built-in. *)
+let builtin_call st (e : expr) name =
+  not (StringMap.mem (Types.loc_key e.loc) st.ctx.types.call_targets)
+  && (match e.desc with Call (n, _) -> n = name | _ -> false)
+
 let is_per_cpu_store t = match struct_name t with
   | Some s -> Per_cpu_registry.is_store s
   | None -> false
@@ -364,6 +385,7 @@ let rec is_place st (e : expr) = match e.desc with
        | TypeSlice _, "len" -> false
        | _ -> pointee ty <> None || is_place st base)
   | Unsafe e -> is_place st e
+  | Call (("guarded_ref" | "stopped_read") as name, _) -> builtin_call st e name
   | _ -> false
 
 (* The place [e] names and the access its type asks for. Loads the pointers
@@ -379,11 +401,12 @@ let rec place_of st (e : expr) : Ir.place * Ir.access =
              | None -> unsupported e.loc "internal: binding '%s' is not declared" name in
            ({ root = Local id; path = []; place_ty = ty }, access false ty)
        | Global_var ty ->
+           (* Index adds the authority; without one these are not reached. *)
            if Owned_by_registry.mem name then
-             unsupported e.loc "owned_by global '%s'" name;
+             unsupported e.loc "owned_by global '%s' as a whole" name;
            (match shape ty with
             | TypeArray (t, _) when is_per_cpu_store t ->
-                unsupported e.loc "per-CPU storage '%s'" name
+                unsupported e.loc "per-CPU storage '%s' as a whole" name
             | _ -> ());
            let ty = clean st ty in
            ({ root = Global name; path = []; place_ty = ty }, access false ty)
@@ -392,26 +415,40 @@ let rec place_of st (e : expr) : Ir.place * Ir.access =
       let ty = actual st pointer in
       let target = target_of pointer ty in
       (through (pointer_value st pointer) target, access false target)
-  | FieldGet (base, field) ->
-      let base_ty = actual st base in
-      let { Expr_types.owner; field_ty } =
-        match Expr_types.Table.find_opt Expr_types.field base with
-        | Some f -> f
-        | None -> unsupported e.loc "internal: the checker recorded no field '.%s'" field in
-      let field_ty = clean st (Types.to_ast field_ty) in
-      let base_target = Option.value (pointee base_ty) ~default:base_ty in
-      if Publish_registry.is_publish owner then
-        unsupported e.loc "field of publication record '%s'" owner;
-      if struct_name base_target <> Some owner then
-        unsupported e.loc "register access through an IoHandle";
-      if Guarded_registry.lock_of owner field <> None then
-        unsupported e.loc "guarded_by field '%s.%s'" owner field;
-      let place, base_access =
-        if pointee base_ty <> None then
-          (through (pointer_value st base) base_target, access false base_target)
-        else place_of st base in
-      (extend place (Field { owner; field }) field_ty,
-       access (base_access = Volatile || Io_struct_registry.is_io owner) field_ty)
+  | FieldGet (base, field) -> field_of st e base field ~guard:None
+  | Call ("guarded_ref", [guard; { desc = FieldGet (base, field); _ } as inner])
+    when builtin_call st e "guarded_ref" ->
+      field_of st inner base field ~guard:(Some (guard, None))
+  | Call ("stopped_read", [authority; place]) when builtin_call st e "stopped_read" ->
+      stopped_place st authority place
+  | Index ({ desc = Var name; _ } as base, index) when needs_authority st base name ->
+      let elem, n, ty = match variable st base name with
+        | Global_var t ->
+            (match shape t with
+             | TypeArray (elem, n) -> (clean st elem, n, clean st t)
+             | _ -> unsupported e.loc "internal: '%s' is not an array" name)
+        | _ -> unsupported e.loc "internal: '%s' is not a global" name in
+      let authority =
+        if Owned_by_registry.mem name then
+          Ir.Slot_token { holder = token_holder st e index }
+        else match Per_cpu_registry.rewritten_global index.loc, index.desc with
+          | Some _, FieldGet (cpu, _) ->
+              (* [Ir_interrupts] fills in the mask. *)
+              Ir.Cpu { holder = fst (place_of st cpu); masked = None }
+          | _ ->
+              match st.stopped with
+              | Some holder -> Ir.Stopped { holder }
+              | None -> unsupported e.loc
+                  "per-CPU storage '%s' without an authority" name in
+      let stopped = st.stopped in
+      st.stopped <- None;
+      let index_v = value st plain index in
+      st.stopped <- stopped;
+      let bounds = index_evidence st index (Some n) in
+      let place = { Ir.root = Global name; path = []; place_ty = ty } in
+      (extend (extend place (Index { index = index_v; bounds }) elem)
+         (Under authority) elem,
+       access false elem)
   | Index (base, index) ->
       let base_ty = index_base st base in
       (match shape base_ty with
@@ -437,6 +474,96 @@ let rec place_of st (e : expr) : Ir.place * Ir.access =
        | t -> unsupported e.loc "internal: index into '%s'" (Ir.type_text t))
   | Unsafe inner -> in_unsafe st e.loc (fun () -> place_of st inner)
   | _ -> spill st e
+
+(* `base.field`, with the guard and the mutex argument of an operation that
+   takes them. *)
+and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
+  let access inherited ty = if inherited || is_io ty then Ir.Volatile else Ir.Plain in
+  let base_ty = actual st base in
+  let { Expr_types.owner; field_ty } =
+    match Expr_types.Table.find_opt Expr_types.field base with
+    | Some f -> f
+    | None -> unsupported e.loc "internal: the checker recorded no field '.%s'" field in
+  let field_ty = clean st (Types.to_ast field_ty) in
+  let base_target = Option.value (pointee base_ty) ~default:base_ty in
+  if Publish_registry.is_publish owner then
+    unsupported e.loc "field of publication record '%s'" owner;
+  if struct_name base_target <> Some owner then
+    unsupported e.loc "register access through an IoHandle";
+  let lock = Guarded_registry.lock_of owner field in
+  if lock <> None && guard = None then
+    unsupported e.loc "guarded_by field '%s.%s' without its guard" owner field;
+  let authority = Option.map (fun (guard, mutex) ->
+    let holder = fst (place_of st guard) in
+    let lock = match lock, mutex with
+      | Some l, _ -> Ir.Global_lock l
+      | None, Some { desc = AddrOf mutex; _ } ->
+          Ir.Lock_place (fst (place_of st mutex))
+      | None, _ -> unsupported e.loc "internal: no lock for '%s.%s'" owner field in
+    Ir.Guard { holder; lock }) guard in
+  let place, base_access =
+    if pointee base_ty <> None then
+      (through (pointer_value st base) base_target, access false base_target)
+    else place_of st base in
+  let place = extend place (Field { owner; field }) field_ty in
+  let place = match authority with
+    | Some a -> extend place (Under a) field_ty
+    | None -> place in
+  (place,
+   access (base_access = Volatile || Io_struct_registry.is_io owner) field_ty)
+
+(* A per-CPU store or an owned_by array: an element is reached only with an
+   authority. *)
+and needs_authority st (base : expr) name =
+  match variable st base name with
+  | Global_var t ->
+      Owned_by_registry.mem name
+      || (match shape t with TypeArray (t, _) -> is_per_cpu_store t | _ -> false)
+  | _ -> false
+
+(* The `t` of `g[t.f * S + k]`, which the checker marked. *)
+and token_holder st (e : expr) (index : expr) =
+  let rec find (x : expr) = match x.desc with
+    | FieldGet (token, _) when Owned_by_registry.is_select x.loc -> Some token
+    | FieldGet (x, _) | Cast (_, x) | Unsafe x -> find x
+    | BinOp (_, a, b) -> (match find a with Some t -> Some t | None -> find b)
+    | _ -> None in
+  match find index with
+  | Some token -> fst (place_of st token)
+  | None -> unsupported e.loc "internal: no token selects this owned_by element"
+
+and stopped_place st authority place =
+  let holder = fst (place_of st authority) in
+  (* The checker keeps every bounds check of such a place, even in unsafe. *)
+  let outer = st.stopped and scope = st.scope in
+  st.stopped <- Some holder;
+  if scope <> None then st.checked <- true;
+  Fun.protect ~finally:(fun () -> st.stopped <- outer; st.checked <- false)
+    (fun () -> place_of st place)
+
+(* place_take and place_put store one content and give the other. The new
+   content is built by Generic_variant and has no type of its own. *)
+and exchange st (e : expr) (inner : expr) =
+  let run guard mutex (target : expr) (replacement : expr) =
+    let base, field = match target.desc with
+      | FieldGet (b, f) -> (b, f)
+      | _ -> unsupported e.loc "internal: a place operation without a field" in
+    let place, _ = field_of st target base field ~guard:(Some (guard, mutex)) in
+    let name = match shape place.place_ty with
+      | TypeVariant (s, _, _) -> s
+      | t -> unsupported e.loc "internal: a place of '%s'" (Ir.type_text t) in
+    let case, parts = match replacement.desc with
+      | EnumVariant (_, case) -> (case, [])
+      | VariantCtor (_, case, v) -> (case, [coerced st v])
+      | _ -> unsupported e.loc "internal: a place operation without a content" in
+    let content = value_of st e.loc place.place_ty
+        (Aggregate (Variant_value (name, case), parts)) in
+    value_of st e.loc (actual st e) (Exchange (place, content)) in
+  match inner.desc with
+  | Call (_, [guard; target; replacement]) -> run guard None target replacement
+  | Call (_, [guard; mutex; target; replacement]) ->
+      run guard (Some mutex) target replacement
+  | _ -> unsupported e.loc "internal: an unknown place operation"
 
 (* A value whose part is wanted, for example `make().field`. *)
 and spill st (e : expr) =
@@ -496,13 +623,9 @@ and value st (want : want) (e : expr) : Ir.operand =
     when (match shape (actual st base) with TypeSlice _ -> true | _ -> false) ->
       let s = pointer_value st base in
       value_of st e.loc (actual st e) (Length s)
-  | Var _ | FieldGet _ | Index _ | Deref _ ->
-      let place, access = place_of st e in
-      (match shape place.place_ty with
-       | TypeArray _ ->
-           (* An array read as a value is the address of its first element. *)
-           value_of st e.loc (actual st e) (Borrow (Raw, Active, place))
-       | _ -> load st e.loc want (place, access) (actual st e))
+  | Var _ | FieldGet _ | Index _ | Deref _ -> read_place st want e
+  | Call (("guarded_ref" | "stopped_read"), _) when is_place st e ->
+      read_place st want e
   | AddrOf inner ->
       let kind, ty = lent want (actual st e) in
       let place, _ = place_of st inner in
@@ -584,9 +707,17 @@ and value st (want : want) (e : expr) : Ir.operand =
       let v = coerced st rhs in
       perform st e.loc (Store (place, access, v));
       unit_value
-  | ViewLit (name, _) -> unsupported e.loc "literal of view '%s' (a mint)" name
+  | ViewLit (name, _) -> value_of st e.loc (actual st e) (Mint (View_mint name, []))
   | EmbedFile _ -> unsupported e.loc "embed_file"
   | Call (name, args) -> call st want e name args
+
+and read_place st want (e : expr) =
+  let place, access = place_of st e in
+  (match shape place.place_ty with
+   | TypeArray _ ->
+       (* An array read as a value is the address of its first element. *)
+       value_of st e.loc (actual st e) (Borrow (Raw, Active, place))
+   | _ -> load st e.loc want (place, access) (actual st e))
 
 and const_value st (e : expr) name =
   let folded = match Hashtbl.find_opt st.ctx.consts name with
@@ -604,12 +735,14 @@ and struct_value st (e : expr) ty =
     | TypeArray _ -> Ir.Array_value
     | t ->
         (match struct_name t with
-         | Some s when is_owning t || Per_cpu_registry.authority_name () = Some s ->
-             unsupported e.loc "literal of authority type '%s' (a mint)" s
          | Some s -> Ir.Struct_value s
          | None -> unsupported e.loc "internal: literal of '%s'" (Ir.type_text t)) in
   let vs = List.map (coerced st ~reserve:None) parts in
-  value_of st e.loc ty (Aggregate (kind, vs))
+  value_of st e.loc ty (match kind with
+    | Struct_value s when Per_cpu_registry.authority_name () = Some s ->
+        Mint (Cpu_mint s, vs)
+    | Struct_value s when is_owning ty -> Mint (Struct_mint s, vs)
+    | kind -> Aggregate (kind, vs))
 
 and cast st want (e : expr) target (inner : expr) =
   let ty = actual st e in
@@ -644,7 +777,8 @@ and cast st want (e : expr) target (inner : expr) =
            let place = through (pointer_value st inner)
                (target_of inner (actual st inner)) in
            borrow st e.loc want kind (extend place (View_as bytes) bytes) ty
-       | Call (name, _) -> unsupported inner.loc "built-in '%s'" name
+       | Call (name, _) when not (is_place st inner) ->
+           unsupported inner.loc "built-in '%s' as a slice" name
        | _ -> borrow st e.loc want kind (fst (place_of st inner)) ty)
   | (TypeRef _ | TypeRefMut _), (TypeRef _ | TypeRefMut _) ->
       convert (value st inner_want inner)
@@ -667,9 +801,15 @@ and call st _want (e : expr) name args =
      checker types in its own way is named, not its missing type. *)
   let result_ty = lazy (actual st e) in
   let pending = ref [] in
-  let finish_call callee arguments noreturn =
+  let finish_call ?(modes = []) callee arguments sources noreturn =
     List.iter (fun id -> perform st e.loc (Activate id)) (List.rev !pending);
-    let op = Ir.Call { callee; arguments } in
+    List.iteri (fun i v -> match v, List.nth_opt modes i with
+      | _, Some (Some (TypeBorrow _ | TypeBorrowMut _)) | Ir.Const _, _ -> ()
+      | Ir.Value _, mode when is_owning (type_of_operand st v) ->
+          let ends = match mode with Some (Some (TypeSink _)) -> true | _ -> false in
+          perform st e.loc (Consume { authority = v; ends })
+      | _ -> ()) arguments;
+    let op = Ir.Call { callee; arguments; sources } in
     let result = match Lazy.force result_ty with
       | ty when shape ty = TypeVoid -> perform st e.loc op; unit_value
       | ty -> value_of st e.loc ty op in
@@ -699,8 +839,12 @@ and call st _want (e : expr) name args =
       if info.generated then unsupported e.loc "compiler-generated operation '%s'"
           (List.hd (String.split_on_char '$' name));
       let arguments = List.map2 argument info.params args in
-      finish_call (if info.external_ then Extern name else Direct key)
-        arguments info.noreturn
+      let sources = Option.value ~default:Expr_types.Unknown
+          (Hashtbl.find_opt Expr_types.result_sources
+             (if info.external_ then name else key)) in
+      finish_call ~modes:info.params
+        (if info.external_ then Extern name else Direct key)
+        arguments sources info.noreturn
   | None ->
       let callee : expr = { desc = Var name; loc = e.loc } in
       let load_function place ty =
@@ -717,7 +861,13 @@ and call st _want (e : expr) name args =
             | None, None -> unsupported callee.loc "internal: call of '%s'" name in
           let f = load_function place place.place_ty in
           let arguments = List.map (argument None) args in
-          finish_call (Indirect f) arguments false
+          (* A function type says nothing about what its result borrows. *)
+          let sources = match bare (Lazy.force result_ty) with
+            | TypeVoid | TypeBool | TypeI8 | TypeI16 | TypeI32 | TypeI64 | TypeU8
+            | TypeU16 | TypeU32 | TypeU64 | TypeIsize | TypeUsize ->
+                Expr_types.No_borrow
+            | _ -> Expr_types.Unknown in
+          finish_call (Indirect f) arguments sources false
 
 and builtin st (e : expr) result_ty name args =
   let atomic spec address operands =
@@ -768,6 +918,26 @@ and builtin st (e : expr) result_ty name args =
           borrowing [(false, target)] (fun vs -> action (Zero_range (List.hd vs)))
       | "assume_init", [target] ->
           borrowing [(false, target)] (fun vs -> action (Assume_init (List.hd vs)))
+      | ("place_take" | "place_put"), _
+        when Generic_variant.place_exchange e <> None ->
+          exchange st e (Option.get (Generic_variant.place_exchange e))
+      | "place_is_full", [guard; { desc = FieldGet (base, field); _ } as place] ->
+          let place, _ = field_of st place base field ~guard:(Some (guard, None)) in
+          (* The tag of the place: Empty is case 0. *)
+          let tag = result TypeU32 (Discriminant place) in
+          result TypeBool (Binary { operator = Ne; left = tag;
+            right = int_const 0L TypeU32; operand_ty = TypeU32; nonzero = None })
+      | "field_take", [place] ->
+          let place, access = place_of st place in
+          load st e.loc plain (place, access) place.place_ty
+      | "field_put", [place; v] ->
+          let place, access = place_of st place in
+          let v = value st plain v in
+          action (Store (place, access, v))
+      | "stopped_store", [authority; place; v] ->
+          let place, access = stopped_place st authority place in
+          let v = coerced st v in
+          action (Store (place, access, v))
       | "signal_fence", [] -> action (Fence Signal_fence)
       | "dma_publish", [] -> action (Fence Dma_publish)
       | "dma_consume", [] -> action (Fence Dma_consume)
@@ -844,9 +1014,10 @@ and lower_stmt st (s : stmt) =
        | Some place ->
            let v = coerced st e in
            perform st s.loc (Store (place, Plain, v)))
-  | Return None -> finish_dead st s.loc (Return None)
+  | Return None -> leave_all st s.loc; finish_dead st s.loc (Return None)
   | Return (Some e) ->
       let v = coerced st e in
+      leave_all st s.loc;
       finish_dead st s.loc (Return (Some v))
   | Break | Continue ->
       (match st.loops with
@@ -856,9 +1027,24 @@ and lower_stmt st (s : stmt) =
        | [] -> unsupported s.loc "internal: break outside a loop")
   | StaticAssert _ -> ()
   | Block body ->
-      if Per_cpu_registry.preempt_off_block body <> None then
-        unsupported s.loc "preempt_off block";
-      scoped st s.loc (fun () -> stmts st body)
+      (match Per_cpu_registry.preempt_off_block body with
+       | None -> scoped st s.loc (fun () -> stmts st body)
+       | Some exit ->
+           (* The parser wrote the first statement (the CPU's mint) and the
+              last (the exit). Every way out of the block runs the exit. *)
+           let enter, inside = List.hd body, List.tl body in
+           let inside = List.filter (fun st -> st != exit) inside in
+           let cpu = List.hd (Local_bindings.ids_for_stmt st.info.bindings enter) in
+           (* The exit is a call with no arguments of a function that the
+              kernel's policy keeps free of borrows. *)
+           let leave _ =
+             perform st exit.loc (Cpu_end cpu);
+             lower_stmt st exit in
+           scoped st s.loc ~leave (fun () ->
+             stmt st enter;
+             perform st enter.loc (Cpu_begin cpu);
+             stmts st inside;
+             leave s.loc))
   | UnsafeBlock body ->
       in_unsafe st s.loc (fun () -> scoped st s.loc (fun () -> stmts st body))
   | Let (_, name, _, init, align) ->
@@ -890,7 +1076,7 @@ and lower_stmt st (s : stmt) =
       goto_and_start st s.loc head;
       (* What the condition needed ends on both ways out of it, so a turn of
          the loop leaves nothing behind. *)
-      st.frames <- [] :: st.frames;
+      st.frames <- no_frame :: st.frames;
       condition st cond enter leave;
       let frame = List.hd st.frames in
       st.frames <- List.tl st.frames;
@@ -1098,8 +1284,9 @@ and lower_match st (s : stmt) (disc : expr) arms =
 
 (* ---- Functions ------------------------------------------------------------ *)
 
-(* Blocks that hold only what ends a scope and that nothing reaches: the
-   lowering made them after a `return`. A dead block with a program's own
+(* Blocks that hold only what ends a scope (a preempt_off block's exit
+   included) and that nothing reaches: the lowering made them after a
+   `return`. A dead block with a program's own
    instruction stays. *)
 let rec prune (blocks : Ir.block list) =
   let reached = Hashtbl.create 16 in
@@ -1108,7 +1295,9 @@ let rec prune (blocks : Ir.block list) =
   let keep i (b : Ir.block) =
     i = 0 || Hashtbl.mem reached b.label
     || List.exists (fun (i : Ir.instr) -> match i.op with
-         | Storage_dead _ -> false | _ -> true) b.instrs in
+         | Storage_dead _ | Cpu_end _ -> false
+         | Call _ -> not (Per_cpu_registry.is_preempt_off_exit i.loc)
+         | _ -> true) b.instrs in
   let kept = List.filteri keep blocks in
   if List.length kept = List.length blocks then blocks else prune kept
 
@@ -1130,8 +1319,8 @@ let lower_func ctx (f : func) : (Ir.func, unsupported list) result =
                  locals = Hashtbl.create 16;
                  value_types = Hashtbl.create 64; next_local = first_free;
                  next_id = 0; next_block = 1; label = 0; instrs = []; blocks = [];
-                 scopes = []; scope = None; frames = [[]]; loops = [];
-                 yield_to = None; unsupported = [] } in
+                 scopes = []; scope = None; frames = [no_frame]; loops = [];
+                 stopped = None; checked = false; yield_to = None; unsupported = [] } in
       List.iter2 (fun id ((name, mode), (_, ty)) ->
         let mode = match mode with
           | Some (TypeBorrow _) -> Ir.Borrowed
@@ -1151,8 +1340,10 @@ let lower_func ctx (f : func) : (Ir.func, unsupported list) result =
           let locals = Hashtbl.fold (fun _ l acc -> l :: acc) st.locals []
             |> List.sort (fun (a : Ir.local) (b : Ir.local) ->
                  compare a.local_id b.local_id) in
-          let func = { Ir.key; def_loc = f.def_loc; ret; locals;
+          let func = { Ir.key; def_loc = f.def_loc;
+                       effects = Option.value f.effects ~default:[]; ret; locals;
                        scopes = List.rev st.scopes; blocks } in
+          let func = Ir_interrupts.annotate ctx.mask_effect func in
           match Ir.problems func with
           | [] -> Ok func
           | problems -> Error (List.map (fun p ->

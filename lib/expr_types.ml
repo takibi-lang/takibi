@@ -36,13 +36,28 @@ let arm : (Ast.loc * int, Types.ty) Hashtbl.t = Hashtbl.create 16
 (* The subslices whose bounds the checker proved from their ranges. *)
 let proven_subslices : unit Table.t = Table.create 16
 
+(* Which arguments a call's result borrows from, by parameter position. *)
+type sources =
+  | No_borrow       (* the result holds no pointer, reference or slice *)
+  | From of { authorities : int list;  (* named by the `@` of the return type *)
+              data : int list }        (* a `borrows` clause, or inferred *)
+  | Unknown         (* an extern: its body is not seen *)
+
+(* By definition key, or by an extern's name. *)
+let result_sources : (string, sources) Hashtbl.t = Hashtbl.create 16
+
+(* The guard types whose acquire masked interrupts (irq_masking_guard). *)
+let irq_guards : (string, unit) Hashtbl.t = Hashtbl.create 16
+
 let reset () =
   Table.reset actual;
   Table.reset expected;
   Table.reset place;
   Table.reset field;
   Hashtbl.reset arm;
-  Table.reset proven_subslices
+  Table.reset proven_subslices;
+  Hashtbl.reset result_sources;
+  Hashtbl.reset irq_guards
 
 let record table e ty = if !enabled then Table.replace table e ty
 

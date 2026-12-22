@@ -10,6 +10,7 @@ does not build it. `docs/MEMORY_MODEL.md` defines the terms used here (place,
 access, borrow, E1 to E4); this document says how the IR expresses them.
 
 Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
+`lib/ir_interrupts.ml` (where interrupts are masked),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape
@@ -28,6 +29,7 @@ and projection =
   | Index of { index : operand; bounds : evidence }
   | Case of { variant : string; case : string }   (* a variant's payload *)
   | View_as of Ast.type_expr                      (* the same bytes, another type *)
+  | Under of authority                            (* section 4 *)
 
 type instr = {
   id : int;                 (* unique in the function; %id names the result *)
@@ -185,9 +187,100 @@ shows only when `e` or `i` changes `base`. An analysis on the IR is valid for
 the generated code once code generation follows E2 (section 10 of the memory
 model).
 
-## 4. Lowering of each operation
+## 4. Authorities
 
-"Slice" is the implementation slice of section 5 that adds the lowering.
+**An access names its authority.** `Under a` in a path is not a step. It says
+that the place before it is reached with authority `a`, and so is everything
+after it. A borrow of such a place is derived from `a`.
+
+```text
+%3 = borrow exclusive ((*%2).rows under guard g#0 of @lock)[%1 proved] : &mut Row
+4: store plain (@slots[%5 proved] under cpu c#1, interrupts not known).value := %6
+```
+
+| Authority | Written as | What it carries |
+| --- | --- | --- |
+| `Guard` | `guarded_ref(g, p)`, `place_*(g, ...)` | the place of the guard; the global lock, or the place of the mutex |
+| `Cpu` | `store[cpu]` | the place of the CPU value; whether interrupts are masked |
+| `Stopped` | `stopped_read`, `stopped_store` | the place of the `MachineStopped` |
+| `Slot_token` | an element of an `owned_by` global | the place of the token |
+
+The holder is a place, not a value, because the place is what ends. Two paths
+are compared without their `Under` parts.
+
+**Through a call.** A `Call` says which arguments its result borrows from:
+those that the `@` of the return type names (`authority`) and those the
+checker's loan inference finds (`data`). The result of an extern or of a call
+through a pointer is `unknown` when it can hold a borrow. An analysis must
+take `unknown` as "any argument".
+
+**Where an authority starts.** `Mint` makes one from nothing: a literal of a
+linear or affine struct, a view literal, or a literal of the CPU authority.
+Its operands are the parts, so an authority that is consumed to make another
+one is visible there. The unsafe scope is on the instruction, as everywhere.
+
+**Where an authority ends.**
+
+- `Load move` empties the place that held it.
+- `Consume` comes directly before the `Call` that takes it, after every
+  `Activate`. A borrow derived from it and passed to the same call is
+  therefore still live at the `Consume`, which is the violation to report.
+  `ends` is true for a `sink` parameter; otherwise the callee may pass the
+  authority on. For the caller, borrows end in both cases.
+- `Cpu_end` ends the CPU authority of a `preempt_off` block. It is on every
+  way out: the end of the block, `return`, `break` and `continue`. The value
+  of a `return` is computed before it. A copy of the CPU value ends with it.
+- A CPU value or a borrowed authority that is a parameter lasts for the whole
+  function.
+
+**Masked interrupts.** Rule P4 asks this of each per-CPU access, so the access
+carries the answer: masked `by guard` (a guard of an `irq_masking_guard`
+function is live), `by instruction` (this function masked them), `by contract`
+(the function is declared `!{interrupt}`), or `not known`. It holds on every
+path to the access. "Not known" does not mean unmasked. `preempt_off` does not
+mask, so it changes nothing here.
+
+**What changes the mask.** Every `Call`, every machine instruction that reads
+or writes the mask, and every `Consume` of a masking guard carries a note: how
+interrupts stand before it, and what it does to them.
+
+```text
+%3 = call take() : G[0] [interrupts masked by guard, acquires]
+7: consume %6 [interrupts masked by guard, releases, order not known]
+0: machine csrw_sstatus(%2) [interrupts not known, writes]
+```
+
+| Note | Instruction |
+| --- | --- |
+| `masks`, `unmasks`, `saves` | `msr_daifset_irq`, `msr_daifclr_irq`, `mrs_daif`; `saves` also `csrr_sie` and `csrr_sstatus`; `masks` also a call of a `masks_irq` function |
+| `writes` | `csrw_sie`, `csrw_sstatus`: the value, an operand, decides |
+| `restores` | a call of a `restores_saved_irq` function |
+| `may unmask` | a call that can reach an unmask or a RISC-V write, or a call through a pointer |
+| `acquires`, `releases` | a call that returns a masking guard; the `Consume` of one. `order not known`: it is not known to be the newest guard |
+
+A `Call` without a note has "not known" before it and does not change the mask.
+The note stands before the call and after its `Consume`s, so a guard that is
+given to the callee no longer counts for that call. An `exception` or `nmi`
+function starts as masked `by exception`: the hardware masks on entry, but no
+rule makes its other callers do so. A check decides whether that is enough.
+
+The answer falls back to "not known" after a call that may unmask, a call
+through a pointer, a write to `sstatus` or `sie` on RISC-V, guards released
+in another order than their acquires, and a guard stored in a field or a
+variant. It trusts what the checker trusts: the
+four effect words `irq_masking_guard`, `restores_saved_irq`, `masks_irq` and
+`interrupt`, and that an extern function leaves the mask as it was. A store to
+an interrupt controller's register is not seen, nor a guard that a call returns
+inside a variant or a tuple. "By contract" is the weakest
+answer: the checker accepts a call of an `interrupt` function from another
+`interrupt` or `exception` function that has unmasked interrupts before it.
+
+**Function effects.** A function carries its declared effects, so an analysis
+can find the interrupt functions.
+
+## 5. Lowering of each operation
+
+"Slice" is the implementation slice of section 6 that adds the lowering.
 Until then the operation is reported as unsupported.
 
 | Operation of the memory model | Instruction | Slice |
@@ -234,7 +327,17 @@ Until then the operation is reported as unsupported.
 | `extern fn` | `Call` marked as external | 1 |
 | `return`, `break`, `continue` | `Storage_dead` for the scopes left, then `Goto`; `Return` ends every local | 1 |
 | call of a `noreturn` function | `Call`, then `Unreachable` | 1 |
-| **Authorities** | `Mint`, `Consume`, `Guarded` projection, `Exchange`, `Region_enter`, `Region_exit` | 3 |
+| **Authorities** (section 4) | | |
+| `view V[...]`; literal of a linear or affine struct, or of the CPU authority | `Mint` | 3 |
+| pass an authority to a `sink` or by-value parameter | `Consume`, then `Call` | 3 |
+| `guarded_ref(g, p)` | an access or borrow `Under Guard` | 3 |
+| `place_take`, `place_put`; `place_borrow` is a take and a put | `Exchange` `Under Guard` | 3 |
+| `place_is_full` | `Discriminant` `Under Guard` | 3 |
+| `field_take`, `field_put` | `Load move`, `Store` | 3 |
+| `preempt_off (c) { }` | `Cpu_begin`, `Cpu_end`, and calls of the kernel's enter and exit functions | 3 |
+| `store[c].f` | an access `Under Cpu` | 3 |
+| `stopped_read`, `stopped_store` | `Load`, `Store` `Under Stopped`; its index is checked even in `unsafe` | 3 |
+| an element of an `owned_by` global | an access `Under Slot_token` | 3 |
 | **Regions and pools** | one closed `Pool` family over the names in `Region_builtin` | 4 |
 | **Memory helpers** (`slice_copy`, `slice_eq`, `zero_fill`, `assume_init`) | `Copy_range`, `Slice_equal`, `Zero_range`, `Assume_init`. Their borrows are arguments, so a target is reserved and then activated (E4) | 2 |
 | **Cells**: `atomic_word_*`, `atomic_*` | `Atomic` with the row of `Atomic_spec` | 1 |
@@ -253,7 +356,7 @@ device protocol is reported as unsupported, although its body is ordinary
 code. As an ordinary call it would lose what the memory model says about the
 operation.
 
-## 5. Slices
+## 6. Slices
 
 1. Types, printer, recording, driver flag; the rows marked 1.
 2. Memory helpers, value built-ins, fences, `src_loc`, machine instructions.

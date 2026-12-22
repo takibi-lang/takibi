@@ -6250,6 +6250,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                 "place_is_full guard does not hold '%s', the lock that guards '%s.%s'"
                 lock sname fname)));
            check_private_field_access field_expr.loc sname fname;
+           if !Expr_types.enabled then
+             Option.iter (fun (fields, _, _) ->
+               Option.iter (fun ft ->
+                 Expr_types.record_field base_expr sname (Types.of_ast ft))
+                 (List.assoc_opt fname fields)) (StringMap.find_opt sname senv);
            TBool
        | _ -> raise (TypeError (e.loc,
            "place_is_full expects 2 arguments: place_is_full(guard, r.field)")))
@@ -6334,6 +6339,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                bind_static scope "self" holder;
                of_ast_in_decl_scope scope field_ast
            in
+           Expr_types.record_field base_expr sname field_ty;
            let rt = infer_expr senv eenv tyenv fenv replacement in
            let rt = adapt_actual_to_expected tyenv replacement rt field_ty in
            unify_at replacement.loc rt field_ty;
@@ -6413,6 +6419,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | None -> raise (TypeError (field_expr.loc,
                  Printf.sprintf "no field '%s' in struct '%s'" fname sname))
            in
+           Expr_types.record_field base_expr sname field_ty;
            let rt = infer_expr senv eenv tyenv fenv replacement in
            let rt = adapt_actual_to_expected tyenv replacement rt field_ty in
            unify_at replacement.loc rt field_ty;
@@ -14447,6 +14454,24 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           StringMap.add key (inputs, outputs) rows
         end
     | _ -> rows) checked_loans prog in
+  if !Expr_types.enabled then
+    List.iter (function
+      | Ast.FuncDef f ->
+          let key = overload_key f.name f.params in
+          let borrows = type_contains_region_alias
+              (StringMap.find key functions).ret_type in
+          let authorities = match StringMap.find_opt key region_return_info with
+            | Some (indices, _) -> indices | None -> [] in
+          let data = List.filter (fun i -> not (List.mem i authorities))
+              (Loan_inference.Bits.elements
+                 (Loan_inference.Names.find key inferred_loans).returned) in
+          Hashtbl.replace Expr_types.result_sources key
+            (if borrows then From { authorities; data } else No_borrow)
+      | Ast.ExternFuncDef (name, _, ret, _, _) ->
+          let borrows = Option.fold ~none:false ~some:type_contains_region_alias ret in
+          Hashtbl.replace Expr_types.result_sources name
+            (if borrows then Unknown else No_borrow)
+      | _ -> ()) prog;
   let checked_loan_bodies = List.fold_left (fun keys -> function
     | Ast.FuncDef f -> StringSet.add (overload_key f.name f.params) keys
     | _ -> keys) StringSet.empty prog in
@@ -14779,6 +14804,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
   in
   let lock_guard_types = inherit_stored_guard_types lock_guard_types in
   let irq_guard_types = inherit_stored_guard_types irq_guard_types in
+  if !Expr_types.enabled then
+    StringMap.iter (fun name _ -> Hashtbl.replace Expr_types.irq_guards name ())
+      irq_guard_types;
   (* GitHub issue #638 stage 4 (maintainer, D1 (a)): an `interrupt`
      function runs with ordinary IRQs masked, so it cannot be preempted --
      which holds only if every call to it is made masked. check_affine_func

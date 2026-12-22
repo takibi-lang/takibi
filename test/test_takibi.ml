@@ -40533,6 +40533,21 @@ let wait_queue_tests = [
 
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
 let common_ir_tests =
+  (* The fixture's guard uses AArch64 mask instructions. *)
+  let on_arm64 f () =
+    Target_info.configure ~pointer_bits:64 "aarch64-none-elf"; f () in
+  let per_cpu_ir = "struct cpu_authority Cpu { private id: {0..<2 as usize}; }
+    struct per_cpu Store { v: usize; }
+    private let mut s: [Store; 2];
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = { 0 }; return c; }
+    private fn preempt_off_exit() { }
+    linear struct Irq[unit: usize] { private flags: usize; }
+    fn restore(flags: usize) !{restores_saved_irq} {
+      if (flags == 0) { msr_daifclr_irq(); } }
+    fn take() -> Irq[0] !{irq_masking_guard} {
+      msr_daifset_irq(); let mut g: Irq[0] = { 0 }; return g; }
+    fn give(g: sink Irq[0]) { restore(g.flags); }
+    " in
   let lower src =
     let prog = Declared_type_resolver.run
         (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (parse src)))) in
@@ -40651,6 +40666,122 @@ fn push(h: &mut H, n: usize) { h.len = n; }
                      fn f(o: O) -> usize { match o {\n\
                      O::Some(n) => { return n; } O::None => { return 0; } } }"
         [ "discriminant match#"; " as O::Some"; "switch" ]);
+    Alcotest.test_case "guarded_ref: the access names the guard and its lock" `Quick
+      (shows "f" (guarded_ref_base ^ "
+         fn f(g: borrow G1159[&m1159], s: &mut State1159) {
+           guarded_ref(g, s.count) = 1;
+           slice_copy(guarded_ref(g, s.rows)[0].bytes as []u8, bs\"x\"); }")
+        [ "bb0:";
+          "%0 = load copy plain s#1 : &mut State1159";
+          "1: store plain ((*%0).count under guard g#0 of @m1159) := 1 usize";
+          "%2 = load copy plain s#1 : &mut State1159";
+          "%3 = borrow exclusive reserved ((*%2).rows under guard g#0 of @m1159)[0 usize proved].bytes : [u8; 4..]";
+          "4: activate %3";
+          "%5 = copy_range %3 := bs\"x\" : usize";
+          "return" ]);
+    Alcotest.test_case "an authority is minted, lent, and lost at the call" `Quick
+      (contains "f" "linear struct T[n: usize] { v: usize; }\n\
+                     fn at(t: borrow T[n]) -> usize { return t.v; }\n\
+                     fn pass(t: T[n]) -> T[n] { return t; }\n\
+                     fn drop(t: sink T[n]) {}\n\
+                     fn f() -> usize { let mut t: T[0] = { 7 }; let n = at(t);\n\
+                     drop(pass(t)); return n; }"
+        [ "mint struct T {7 usize}"; "borrow shared t#"; "consume to callee %";
+          "consume %" ]);
+    Alcotest.test_case "a result says which argument it borrows" `Quick
+      (contains "f" "fn at(n: usize, p: []u8) -> []u8 { return p; }\n\
+                     fn f(p: []u8) { zero_fill(at(1, p)); }"
+        [ "borrows data 1 : []u8" ]);
+    Alcotest.test_case "a place operation is one exchange under its guard" `Quick
+      (contains "f" "linear struct Tok[u: usize] { v: usize; }\n\
+                     linear view Held[lock: addr];\n\
+                     struct Cell { private mutex: i32; private tok: Place(Tok[0]); }\n\
+                     private let mut cell: Cell;\n\
+                     fn hold(m: *i32 @ lock) -> Held[lock] { return view Held[lock]; }\n\
+                     fn give(g: sink Held[lock], m: *i32 @ lock) {}\n\
+                     fn f() -> Place(Tok[0]) { let g = hold(&cell.mutex);\n\
+                     let t: Place(Tok[0]) = place_take(g, &cell.mutex, cell.tok);\n\
+                     give(g, &cell.mutex); return t; }"
+        [ "= exchange (@cell.tok under guard g#0 of @cell.mutex) := %";
+          "consume %" ]);
+    Alcotest.test_case "stopped_read and owned_by name their authority" `Quick (fun () ->
+      contains "f" (stopped_read_base ^ "
+        fn f(stopped: borrow MachineStopped[&stop1159], c: {0..<4 as usize}) -> usize {
+          return stopped_read(stopped, words1159[c].word); }")
+        [ "under stopped stopped#0).word" ] ();
+      contains "touch" (owned_by_fixture ^ owned_by_ok)
+        [ "(@tick[%0 proved] under token slot#0)" ] ());
+    Alcotest.test_case "a preempt_off block ends its CPU on every way out" `Quick (on_arm64 (fun () ->
+      let lines = body "f" (per_cpu_ir ^ "fn f(b: bool) -> usize {
+        preempt_off (c) { if (b) { return s[c].v; } s[c].v = 1; } return 0; }") in
+      let count w = List.length (List.filter (fun l -> contains_substring l w) lines) in
+      Alcotest.(check (list int)) "begin, end, exit" [1; 2; 2]
+        [count "cpu_begin"; count "cpu_end"; count "call preempt_off_exit"]));
+    Alcotest.test_case "per-CPU access: preempt_off does not mask interrupts" `Quick
+      (on_arm64 (contains "f" (per_cpu_ir ^ "fn f() { preempt_off (c) { s[c].v = 1; } }")
+        [ "under cpu c#0, interrupts not known).v := 1" ]));
+    Alcotest.test_case "per-CPU access: an interrupt function is masked by contract" `Quick
+      (on_arm64 (contains "f" (per_cpu_ir ^ "fn f(c: Cpu) !{interrupt} { s[c].v = 1; }")
+        [ "interrupts masked by contract).v" ]));
+    Alcotest.test_case "per-CPU access: masked until something may unmask" `Quick (on_arm64 (fun () ->
+      let masks src =
+        let lines = body "f" (per_cpu_ir ^ src) in
+        List.filter_map (fun l ->
+          if not (contains_substring l ".v :=") then None
+          else Some (List.find (contains_substring l)
+            ["not known"; "by guard"; "by instruction"; "by contract"])) lines in
+      let check name src expected =
+        Alcotest.(check (list string)) name expected (masks src) in
+      check "instructions" "fn f(c: Cpu) { msr_daifset_irq(); s[c].v = 1;
+        msr_daifclr_irq(); s[c].v = 2; }" ["by instruction"; "not known"];
+      check "one branch only" "fn f(c: Cpu, b: bool) {
+        if (b) { msr_daifset_irq(); } s[c].v = 1; }" ["not known"];
+      check "a callee that unmasks" "fn on() { msr_daifclr_irq(); }
+        fn via() { on(); }
+        fn f(c: Cpu) !{interrupt} { s[c].v = 1; via(); s[c].v = 2; }"
+        ["by contract"; "not known"];
+      check "an unknown callee" "fn f(c: Cpu, g: fn() -> usize) { msr_daifset_irq();
+        g(); s[c].v = 1; }" ["not known"];
+      check "a guard, until its release" "fn f(c: Cpu) { let g = take();
+        s[c].v = 1; give(g); s[c].v = 2; }" ["by guard"; "not known"];
+      check "what held before the guard" "fn f(c: Cpu) { msr_daifset_irq();
+        let g = take(); s[c].v = 1; give(g); s[c].v = 2; }"
+        ["by guard"; "by instruction"];
+      check "guards released out of order" "fn f(c: Cpu) { let a = take();
+        let b = take(); give(a); s[c].v = 1; give(b); }" ["not known"]));
+    Alcotest.test_case "a call says how interrupts stand and what it does to them" `Quick
+      (on_arm64 (fun () ->
+        let notes key src =
+          List.filter_map (fun l ->
+            match String.rindex_opt l '[' with
+            | Some i when contains_substring l "[interrupts " ->
+                Some (String.sub l (i + 12) (String.length l - i - 13))
+            | _ -> None) (body key (per_cpu_ir ^ src)) in
+        let check name key src expected =
+          Alcotest.(check (list string)) name expected (notes key src) in
+        let handler = "fn handler() !{interrupt} { } " in
+        check "an exception function that unmasks" "f" (handler ^
+          "fn f() !{exception} { handler(); msr_daifclr_irq(); handler(); }")
+          ["masked by exception"; "masked by exception, unmasks"];
+        check "the first guard given back first" "f" (handler ^
+          "fn f() { let a = take(); let b = take(); give(a); handler(); give(b); }")
+          ["not known, acquires"; "masked by guard, acquires";
+           "masked by guard, releases, order not known";
+           "not known, releases, order not known"];
+        check "save, mask, restore" "f"
+          "fn f() { let old = mrs_daif(); msr_daifset_irq(); restore(old); }"
+          ["not known, saves"; "not known, masks";
+           "masked by instruction, restores"]));
+    Alcotest.test_case "RISC-V: a write of sstatus or sie may unmask" `Quick (fun () ->
+      Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf";
+      contains "f" "linear struct Irq[unit: usize] { private flags: usize; }
+        fn take() -> Irq[0] !{irq_masking_guard} {
+          let old = csrr_sie(); csrw_sie(0); let mut g: Irq[0] = { old }; return g; }
+        fn give(g: sink Irq[0]) !{restores_saved_irq} { csrw_sie(g.flags); }
+        fn enable() { csrw_sstatus(csrr_sstatus() | 2); }
+        fn f() { let a = take(); enable(); give(a); csrw_sstatus(csrr_sstatus()); }"
+        [ "[interrupts masked by guard, may unmask]";
+          "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ());
     Alcotest.test_case "every construct without a lowering is an error naming it" `Quick
       (rejects "f" "fn f(a: []u8, n: usize) -> usize {\n\
                     let s = io_read_span(a);\n\
@@ -40667,16 +40798,15 @@ fn push(h: &mut H, n: usize) { h.len = n; }
           "2: activate %0";
           "%3 = copy_range %0 := %1 : usize";
           "return %3" ]);
-    Alcotest.test_case "value, memory and machine built-ins" `Quick (fun () ->
-      Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
-      contains "f" "fn f(a: []u8, n: usize) -> usize !{unsafe} {\n\
+    Alcotest.test_case "value, memory and machine built-ins" `Quick
+      (on_arm64 (contains "f" "fn f(a: []u8, n: usize) -> usize !{unsafe} {\n\
                      zero_fill(a); unsafe { assume_init(a); }\n\
                      signal_fence(); msr_daifset_irq();\n\
                      if (slice_eq(a, bs\"x\")) { return mrs_daif(); }\n\
                      return min(n, 8); }"
         [ "zero_range %"; "assume_init %"; "fence signal";
           "machine msr_daifset_irq()"; "slice_equal %"; "machine mrs_daif()";
-          "compute min(%" ] ());
+          "compute min(%" ]));
     Alcotest.test_case "dead code is not skipped" `Quick
       (rejects "f" "fn f(a: []u8) { return;\n\
                     let s = io_read_span(a); io_span_end(s); }"

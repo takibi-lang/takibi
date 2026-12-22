@@ -46,18 +46,55 @@ type operand =
   | Value of int                    (* the result of that instruction *)
   | Const of const * Ast.type_expr
 
+(* Why ordinary interrupts cannot arrive at an access. *)
+type mask =
+  | By_guard        (* an irq_masking_guard guard is live *)
+  | By_instruction  (* the function masked them, and nothing since unmasks *)
+  | By_contract     (* the function is declared !{interrupt} *)
+  | By_exception    (* it is declared !{exception} or !{nmi}: the hardware
+                       masks on entry, but no rule checks its callers *)
+
+(* What an instruction does to the interrupt mask. *)
+type irq_change =
+  | Irq_mask
+  | Irq_unmask
+  | Irq_save         (* reads the mask *)
+  | Irq_write        (* RISC-V sie or sstatus: the value decides *)
+  | Irq_restore      (* a !{restores_saved_irq} callee *)
+  | Irq_may_unmask   (* a callee that can reach an unmask, or is unknown *)
+  | Irq_acquire      (* the result is a guard: it saves, then masks *)
+  | Irq_release of { last : bool }
+      (* a guard is given up; [last]: it is known to be the newest one *)
+
+type irq_note = {
+  before : mask option;         (* None: not known *)
+  change : irq_change option;   (* None: leaves the mask as it is *)
+}
+
 type root =
   | Local of int
   | Global of string
   | Pointee of operand  (* what a loaded pointer, reference or slice refers to *)
 
-type projection =
+and projection =
   | Field of { owner : string; field : string }
   | Index of { index : operand; bounds : evidence }
   | Case of { variant : string; case : string }
   | View_as of Ast.type_expr  (* the same bytes read as another type *)
 
-type place = {
+  | Under of authority
+      (* No step: what came before is reached with this authority, and so is
+         everything after it. *)
+and authority =
+  | Guard of { holder : place; lock : lock }  (* guarded_ref, place_* *)
+  | Cpu of { holder : place;                  (* store[cpu] *)
+             masked : mask option (* None: not known at this access *) }
+  | Stopped of { holder : place }             (* stopped_read, stopped_store *)
+  | Slot_token of { holder : place }          (* an owned_by element *)
+and lock =
+  | Global_lock of string
+  | Lock_place of place     (* the mutex a place_* operation names *)
+and place = {
   root : root;
   path : projection list;  (* outermost first *)
   place_ty : Ast.type_expr;
@@ -76,6 +113,12 @@ type callee =
 
 (* The arithmetic built-ins. The operands are of the result's type, or of
    usize for the two that return CheckedUsize. *)
+(* An authority made from nothing. *)
+type mint =
+  | Struct_mint of string   (* a literal of a linear or affine struct *)
+  | View_mint of string
+  | Cpu_mint of string      (* a literal of the cpu_authority struct *)
+
 type compute = Min | Max | Wrapping_mul | Checked_add | Checked_mul
 
 type fence =
@@ -132,7 +175,16 @@ type op =
       address : operand;             (* the cell, or a raw address *)
       operands : operand list;
     }
-  | Call of { callee : callee; arguments : operand list }
+  | Mint of mint * operand list      (* the parts may be authorities it takes *)
+  | Consume of { authority : operand; ends : bool }
+      (* The caller loses it here, just before the call that takes it: every
+         borrow derived from it must be dead. [ends]: a `sink` parameter;
+         otherwise the callee may pass it on. *)
+  | Exchange of place * operand      (* stores, and gives the old content *)
+  | Cpu_begin of int                 (* preempt_off: the local is the CPU's *)
+  | Cpu_end of int                   (* borrows derived from it end *)
+  | Call of { callee : callee; arguments : operand list;
+              sources : Expr_types.sources }
 
 type instr = {
   id : int;
@@ -140,6 +192,8 @@ type instr = {
   scope : int option;           (* the innermost unsafe scope *)
   ty : Ast.type_expr option;    (* of the result *)
   op : op;
+  irq : irq_note option;
+      (* on every Call and on what changes or reads the mask *)
 }
 
 type label =
@@ -182,6 +236,7 @@ type scope = { scope_id : int; parent : int option; scope_loc : Ast.loc }
 type func = {
   key : string;         (* Call_graph.definition_key *)
   def_loc : Ast.loc;
+  effects : string list;  (* as declared *)
   ret : Ast.type_expr;
   locals : local list;
   scopes : scope list;
@@ -190,22 +245,38 @@ type func = {
 
 (* ---- Traversal ---------------------------------------------------------- *)
 
+let authority_places = function
+  | Guard { holder; lock = Lock_place p } -> [holder; p]
+  | Guard { holder; lock = Global_lock _ }
+  | Cpu { holder; _ } | Stopped { holder } | Slot_token { holder } -> [holder]
+
+(* A place and the places of the authorities it is reached with. *)
+let rec nested_places place =
+  place :: List.concat_map (function
+    | Under a -> List.concat_map nested_places (authority_places a)
+    | Field _ | Index _ | Case _ | View_as _ -> []) place.path
+
 let place_operands place =
-  (match place.root with Pointee o -> [o] | Local _ | Global _ -> [])
-  @ List.filter_map (function
-      | Index { index; _ } -> Some index
-      | Field _ | Case _ | View_as _ -> None) place.path
+  List.concat_map (fun place ->
+    (match place.root with Pointee o -> [o] | Local _ | Global _ -> [])
+    @ List.filter_map (function
+        | Index { index; _ } -> Some index
+        | Field _ | Case _ | View_as _ | Under _ -> None) place.path)
+    (nested_places place)
 
 let op_places = function
   | Load (p, _, _) | Store (p, _, _) | Borrow (_, _, p) | Discriminant p
+  | Exchange (p, _)
   | Subslice { base = p; _ } -> [p]
   | _ -> []
 
 let op_operands op =
   List.concat_map place_operands (op_places op) @
   (match op with
-   | Storage_live _ | Storage_dead _ | Load _ | Borrow _ | Discriminant _ -> []
-   | Store (_, _, o) | Bitnot o | Convert { operand = o; _ }
+   | Storage_live _ | Storage_dead _ | Load _ | Borrow _ | Discriminant _
+   | Cpu_begin _ | Cpu_end _ -> []
+   | Mint (_, os) -> os
+   | Consume { authority = o; _ } | Exchange (_, o) | Store (_, _, o) | Bitnot o | Convert { operand = o; _ }
    | Component (o, _) | Length o | Zero_range o | Assume_init o -> [o]
    | Copy_range { target; source } -> [target; source]
    | Compute (_, os) | Machine { operands = os; _ } -> os
@@ -215,7 +286,7 @@ let op_operands op =
    | Binary { left; right; _ } | Slice_equal (left, right) -> [left; right]
    | Aggregate (_, os) -> os
    | Atomic_op { address; operands; _ } -> address :: operands
-   | Call { callee; arguments } ->
+   | Call { callee; arguments; _ } ->
        (match callee with Indirect o -> [o] | Direct _ | Extern _ -> [])
        @ arguments)
 
@@ -285,7 +356,12 @@ let problems (f : func) : string list =
     List.iter (fun i ->
       let where = Printf.sprintf "instruction %d" i.id in
       List.iter (use where) (op_operands i.op);
-      List.iter (check_root where) (op_places i.op);
+      List.iter (check_root where)
+        (List.concat_map nested_places (op_places i.op));
+      (match i.op with
+       | (Storage_live n | Storage_dead n | Cpu_begin n | Cpu_end n)
+         when not (Hashtbl.mem locals n) -> bad "%s names undeclared local #%d" where n
+       | _ -> ());
       if i.ty <> None then live := S.add i.id !live) b.instrs;
     List.iter (use (Printf.sprintf "bb%d's terminator" b.label))
       (term_operands b.term);
@@ -403,6 +479,26 @@ let loc_text ~file (loc : Ast.loc) =
   let at = Printf.sprintf "%d:%d" loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1) in
   if own = file then at else own ^ ":" ^ at
 
+let mask_text = function
+  | By_guard -> "masked by guard"
+  | By_instruction -> "masked by instruction"
+  | By_contract -> "masked by contract"
+  | By_exception -> "masked by exception"
+
+let irq_text = function
+  | None | Some { before = None; change = None } -> ""
+  | Some { before; change } ->
+      Printf.sprintf " [interrupts %s%s]"
+        (Option.fold ~none:"not known" ~some:mask_text before)
+        (match change with
+         | None -> ""
+         | Some c -> ", " ^ (match c with
+             | Irq_mask -> "masks" | Irq_unmask -> "unmasks" | Irq_save -> "saves"
+             | Irq_write -> "writes" | Irq_restore -> "restores"
+             | Irq_may_unmask -> "may unmask" | Irq_acquire -> "acquires"
+             | Irq_release { last } ->
+                 if last then "releases" else "releases, order not known"))
+
 let func_text (f : func) : string =
   let b = Buffer.create 4096 in
   let line fmt = Printf.ksprintf (fun s ->
@@ -413,7 +509,7 @@ let func_text (f : func) : string =
   List.iter (fun l -> Hashtbl.replace names l.local_id l.name) f.locals;
   let local n = Printf.sprintf "%s#%d"
       (Option.value (Hashtbl.find_opt names n) ~default:"?") n in
-  let place p =
+  let rec place p =
     let root = match p.root with
       | Local n -> local n
       | Global g -> "@" ^ g
@@ -423,7 +519,19 @@ let func_text (f : func) : string =
       | Index { index; bounds } ->
           Printf.sprintf "%s[%s %s]" text (operand_text index) (evidence_text bounds)
       | Case { variant; case } -> Printf.sprintf "(%s as %s::%s)" text variant case
-      | View_as t -> Printf.sprintf "(%s view %s)" text (type_text t)) root p.path in
+      | View_as t -> Printf.sprintf "(%s view %s)" text (type_text t)
+      | Under a -> Printf.sprintf "(%s under %s)" text (authority a)) root p.path
+  and authority = function
+    | Guard { holder; lock = Global_lock l } ->
+        Printf.sprintf "guard %s of @%s" (place holder) l
+    | Guard { holder; lock = Lock_place l } ->
+        Printf.sprintf "guard %s of %s" (place holder) (place l)
+    | Cpu { holder; masked } ->
+        Printf.sprintf "cpu %s, interrupts %s" (place holder) (match masked with
+          | None -> "not known"
+          | Some m -> mask_text m)
+    | Stopped { holder } -> "stopped " ^ place holder
+    | Slot_token { holder } -> "token " ^ place holder in
   let args os = String.concat ", " (List.map operand_text os) in
   let optional what = function
     | None -> "" | Some e -> Printf.sprintf " %s %s" what (evidence_text e) in
@@ -484,13 +592,37 @@ let func_text (f : func) : string =
     | Atomic_op { spec; address; operands } ->
         Printf.sprintf "atomic %s (*%s)%s" spec.name (operand_text address)
           (if operands = [] then "" else " with " ^ args operands)
-    | Call { callee; arguments } ->
+    | Mint (kind, os) ->
+        let what, name = match kind with
+          | Struct_mint s -> "struct", s | View_mint v -> "view", v
+          | Cpu_mint s -> "cpu", s in
+        Printf.sprintf "mint %s %s {%s}" what name (args os)
+    | Consume { authority; ends } ->
+        Printf.sprintf "consume%s %s" (if ends then "" else " to callee")
+          (operand_text authority)
+    | Exchange (p, o) -> Printf.sprintf "exchange %s := %s" (place p) (operand_text o)
+    | Cpu_begin n -> "cpu_begin " ^ local n
+    | Cpu_end n -> "cpu_end " ^ local n
+    | Call { callee; arguments; sources } ->
+        let list what = function
+          | [] -> ""
+          | l -> Printf.sprintf " %s %s" what
+                   (String.concat ", " (List.map string_of_int l)) in
+        let sources = match sources with
+          | No_borrow -> ""
+          | Unknown -> " borrows unknown"
+          | From { authorities = []; data = [] } -> " borrows no argument"
+          | From { authorities; data } ->
+              " borrows" ^ list "authority" authorities ^ list "data" data in
         let callee = match callee with
           | Direct k -> k
           | Extern n -> "extern " ^ n
           | Indirect o -> Printf.sprintf "indirect %s" (operand_text o) in
-        Printf.sprintf "call %s(%s)" callee (args arguments) in
-  line "fn %s -> %s at %s:%s" f.key (type_text f.ret) file (at f.def_loc);
+        Printf.sprintf "call %s(%s)%s" callee (args arguments) sources in
+  line "fn %s -> %s%s at %s:%s" f.key (type_text f.ret)
+    (if f.effects = [] then ""
+     else Printf.sprintf " !{%s}" (String.concat ", " f.effects))
+    file (at f.def_loc);
   List.iter (fun l ->
     let kind = match l.kind with
       | Param Owned -> "param" | Param Borrowed -> "param borrow"
@@ -506,7 +638,7 @@ let func_text (f : func) : string =
   List.iter (fun block ->
     line "bb%d:" block.label;
     List.iter (fun i ->
-      let tail = Printf.sprintf "  ; %s%s" (at i.loc)
+      let tail = Printf.sprintf "%s  ; %s%s" (irq_text i.irq) (at i.loc)
           (match i.scope with None -> "" | Some n -> Printf.sprintf " u%d" n) in
       match i.ty with
       | Some ty -> line "  %%%d = %s : %s%s" i.id (op i.op) (type_text ty) tail
