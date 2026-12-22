@@ -2215,3 +2215,16 @@ three-page chunk: 2 x about 4.2 KiB), each process record gains two flags,
 and a sleeping ppoll holds 48 words of entry and pipe arrays on its own
 kernel stack (the static stack-depth check passes on both kernels). No
 allocator, pool size or page reservation changes; adopted as is.
+
+## #1957 slice 2b re-measured on 9f40d06b, with the sigsetsize check (measured)
+
+Same feature and workload as the slice 2b section above, after the rebase
+onto #1989 and with ppoll's `sigsetsize` check. `scripts/space_delta.py`
+against origin/main 9f40d06b4: text +5880 bytes on qemu (947876 -> 953756;
+production 704144 -> 710024) and +6200 on rpi5 (4378088 -> 4384288;
+production 4133652 -> 4139852); data and `usable_ram_start` unchanged; BSS
+unchanged on qemu and -8192 on rpi5 (section alignment);
+`syscall_test_evidence` 112 -> 120. The EL0 test ext2 image keeps 128 free
+blocks: `/bin/pipe-probe` holds its size class by sharing one two-pipe wait,
+and `/bin/signal-boundary` fills its last block exactly. The run-time costs
+stated above are unchanged. Adopted.
