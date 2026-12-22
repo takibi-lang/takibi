@@ -1,9 +1,10 @@
 # Takibi Compiler Output Exception, version 1
 
 This is an additional permission under section 7 of the GNU General Public
-License, version 3 ("GPLv3"). It is granted by the copyright holder of
-Takibi, Kiwamu Okabe, and applies to every file of this repository that is
-distributed under the GPLv3, in addition to the GPLv3 itself.
+License, version 3. It is granted by the copyright holder of Takibi, Kiwamu
+Okabe, and applies to every file of this repository that is distributed
+under that license, version 3 or (at your option) any later version
+("GPLv3" below), in addition to the GPLv3 itself.
 
 ## Why it exists
 
@@ -56,7 +57,7 @@ otherwise covered by the GPLv3.
   part of your program, other than the Runtime Support Files, keep the
   GPLv3; compiling them does not change that.
 - The other tools of this repository (`scripts/`, the model files and
-  the tests), which remain under the GPLv3 alone.
+  the tests), which remain under the GPLv3 without this permission.
 
 ## Removal
 

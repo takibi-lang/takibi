@@ -7,7 +7,9 @@ failures into compile-time errors.
 The compiler is written in OCaml and emits native code through LLVM 20. The
 kernel boots on QEMU/AArch64 and Raspberry Pi 5 with several cores, runs
 existing Alpine AArch64 binaries (BusyBox, musl) unmodified at EL0, mounts an
-ext2 root, and serves files with BusyBox HTTPd over its own TCP/IP stack.
+ext2 root, and serves files with BusyBox HTTPd over its own TCP/IP stack. A
+port to 32-bit RISC-V has begun: its trap, timer and page-table code passes
+tests in QEMU, but the kernel itself does not run there yet.
 
 Takibi is a research prototype, not a production operating system, and its
 purpose is not to reproduce Linux. It is to exercise a new language against
@@ -17,8 +19,10 @@ failures found there into the type system.
 
 ## See it run in QEMU
 
-The commands below assume Debian GNU/Linux stable. Everything needed comes
-from apt and opam.
+The commands below assume Ubuntu 24.04 on x86-64, which the project's CI also
+uses. Debian's archive does not carry the LLVM 20 packages. Besides apt and
+opam, the build downloads pinned, checksum-verified files: the model tools
+below and the Alpine packages for the root filesystem.
 
 ```bash
 # System packages: LLVM 20, QEMU, filesystem tools, Python, Java
@@ -46,7 +50,9 @@ make kernelsh-qemu
 
 This builds the compiler, the kernel and the root filesystem image, starts
 QEMU, and after the `interactive shell: uart blocked` marker shows the
-BusyBox ash prompt. init starts HTTPd by itself, so opening
+BusyBox ash prompt. The boot runs the kernel's own tests first, so the prompt
+takes about half a minute to appear; then try `ls /`, `ps` or `uname -a`.
+init starts HTTPd by itself, so opening
 <http://127.0.0.1:18080/> in a browser serves a page from the ext2 root
 through Takibi's syscall, socket, virtio-net and TCP/IP paths. Set
 `KERNEL_QEMU_SHELL_HTTP_PORT` to choose another host port. Press Ctrl-] to
@@ -64,8 +70,10 @@ board, SWD probe, physical NIC or raw-socket privileges.
 
 Raspberry Pi 5 is the real-hardware authority for USB Mass Storage, RP1
 Ethernet, DMA and cache behavior, and interrupt timing, but it is not needed
-to start. Its wiring, its destructive-storage warning, its test procedure and
-the development container are in [`kernel/README.md`](kernel/README.md).
+to start. Its wiring, its destructive-storage warning and its test procedure
+are in [`kernel/README.md`](kernel/README.md). The container definition in
+`.devcontainer/` is the maintainer's own: it bind-mounts host directories that
+a new machine does not have.
 
 ## Why make another systems language?
 
@@ -148,13 +156,14 @@ brings together four ideas with long research histories.
 - **Linear and affine types.** A value that stands for a resource is
   guaranteed by its type to be consumed exactly once (linear) or at most
   once (affine). Pages, process records, network descriptors and allocator
-  handles take this form, so a double free, a forgotten release or a stale
-  handle is a compile error. An owner's type carries the index of the thing
-  it owns, so one slot's owner cannot stand in for another's.
+  handles take this form, so a double free or the use of a consumed handle
+  is a compile error, and for a linear value so is a forgotten release. An
+  owner's type carries the index of the thing it owns, so one slot's owner
+  cannot stand in for another's.
 - **Effect types.** A function's type says whether it may block, whether it
   runs in interrupt context, and whether it crosses a trust boundary. The
-  checker rejects context violations such as an interrupt handler taking a
-  lock or calling a blocking operation.
+  checker rejects context violations such as an interrupt handler that calls
+  a blocking operation or takes a lock whose holder leaves interrupts on.
 - **Types as capabilities.** Per-CPU storage, buffers a device owns, and the
   kernel's own authority are tokens that only their holder can use and that
   cannot escape their scope. A device protocol is written once and generates
@@ -206,7 +215,7 @@ record: which real bugs produced which rules.
 
 The maintained kernel provides:
 
-- AArch64 EL1 boot on QEMU `virt` and Raspberry Pi 5, on several cores;
+- AArch64 EL1 boot on QEMU `virt` and Raspberry Pi 5, on up to four cores;
 - EL0 processes loaded from existing AArch64 ELF binaries, demand-grown page
   tables, and copy-on-write fork;
 - the Linux AArch64 syscall subset the BusyBox and musl workloads use,
@@ -223,8 +232,9 @@ The maintained kernel provides:
 The syscall subset and its deliberately partial semantics are in
 [`kernel/SYSCALLS.md`](kernel/SYSCALLS.md); the current limits are in
 [`kernel/README.md`](kernel/README.md). Not implemented: preemption inside
-the kernel (in progress), threads, a general VFS, broad Linux compatibility,
-and production hardening.
+the kernel, threads, job control, a general VFS, broad Linux compatibility,
+and production hardening. In the language, the compiler does not yet check
+that a place lent as `&mut` has no other access at the same time.
 
 ## Repository map
 
@@ -250,10 +260,13 @@ make test               # compiler acceptance/rejection and IR tests
 make linuxcheck         # host-native Takibi tests and the compiler fuzzer
 make langcheck          # the fast gate: language and build checks
 make kernelcheck-qemu   # boot the kernel and verify it
-make modelcheck         # TLA+ and litmus
-make allcheck           # everything, before a change reaches main
+make modelcheck         # TLA+ and litmus; needs herd7 (opam install herdtools7.7.58)
+make cicheck            # everything that needs no board
+make allcheck           # cicheck and the Raspberry Pi 5 lane, before a change reaches main
 ```
 
+`make allcheck` needs the Raspberry Pi 5 test setup; without a board, use
+`make cicheck`.
 Builds are parallel by default. The Raspberry Pi 5 integration targets
 reformat their dedicated USB drive, so do not run them to explore the
 project; their procedure is in [`kernel/README.md`](kernel/README.md). The
@@ -277,7 +290,7 @@ compiler's flags are generated into [`CLI.md`](CLI.md).
 - [`docs/BUILD_CHECKS.md`](docs/BUILD_CHECKS.md) -- the complete inventory of
   build checks;
 - [`kernel/README.md`](kernel/README.md) -- kernel architecture, QEMU,
-  Raspberry Pi 5, the development container;
+  Raspberry Pi 5;
 - [`kernel/SYSCALLS.md`](kernel/SYSCALLS.md) -- the syscall support matrix;
 - [`kernel/models/README.md`](kernel/models/README.md) -- the TLA+ models and
   their ties to the code;
@@ -314,7 +327,8 @@ and debugging tools all have hardware-independent paths.
 
 ## License
 
-Takibi is distributed under the [GNU General Public License version 3](LICENSE),
+Takibi is distributed under the [GNU General Public License](LICENSE), version 3
+or (at your option) any later version,
 with an additional permission, the
 [Takibi Compiler Output Exception](COMPILER_OUTPUT_EXCEPTION.md): programs
 compiled with the Takibi compiler may be distributed under terms of their

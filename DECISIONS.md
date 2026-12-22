@@ -743,7 +743,8 @@ condition below applies, and reports the land afterwards.
   Untrusted FFI re-validates what it returns (#1134). A pseudo-.tkb model of
   assembly is YAGNI: checking it would shake the trusted base.
   [active] #1080 #1133 #1134
-- 2026-10-26 Licensing: Takibi stays GPLv3, with an additional permission
+- 2026-10-26 Licensing: Takibi stays GPLv3 ("version 3 or any later version",
+  maintainer 2026-12-22, in every document as in dune-project), with an additional permission
   for the compiler's output and the listed Linux runtime support files
   (COMPILER_OUTPUT_EXCEPTION.md) so compiled programs are not GPLv3 works
   by compilation alone; the kernel and the compiler keep the GPLv3.

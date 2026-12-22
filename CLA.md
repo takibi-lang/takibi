@@ -1,7 +1,7 @@
 # Takibi Contributor License Agreement, version 1
 
-Takibi is distributed under the GNU General Public License, version 3,
-with the additional permission in `COMPILER_OUTPUT_EXCEPTION.md`. Its
+Takibi is distributed under the GNU General Public License, version 3 or
+(at your option) any later version, with the additional permission in `COMPILER_OUTPUT_EXCEPTION.md`. Its
 maintainer may also offer it under other terms, including commercial
 licenses that fund the project. To keep that possible, every contribution
 from someone other than the maintainer is accepted under this agreement.
