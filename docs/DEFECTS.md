@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2372 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2373 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 333 |
+| compiler | 334 |
 | kernel | 674 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 757 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1354 |
+| review | 1355 |
 | design | 11 |
 
 ### Prevention rung
@@ -113,7 +113,7 @@ every total and trend below leaves them out.
 | model check | 67 |
 | build check | 784 |
 | test | 515 |
-| none | 623 |
+| none | 624 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 125 | 6 | 10 | 118 | 204 | 23 | 4 | 9 | 0 | 0 | 579 |
+| 2026-12 | 81 | 125 | 6 | 10 | 118 | 204 | 23 | 4 | 9 | 0 | 0 | 580 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 144 | 6 | 15 | 399 | 1 | 579 |
+| 2026-12 | 8 | 4 | 2 | 144 | 6 | 15 | 400 | 1 | 580 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 10 | 234 | 136 | 139 | 579 |
+| 2026-12 | 51 | 9 | 10 | 234 | 136 | 140 | 580 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -420,3 +420,4 @@ every total and trend below leaves them out.
 | D2901 | 2026-12-22 | test | the gdb-helpers lane opened its gdbstub on the fixed port 18941 outside the per-worktree port blocks and the port guard, so two worktrees running it at once could attach GDB to, and kill, each other's guest | none | #1832 |
 | D2910 | 2026-12-22 | tooling | every wait for a land shared the 2700 s lease limit, set for a board or suite hold, while a hardware.lock land held land.lock for 3374 s (and a full land up to 3482 s), so worker lanes that only had to wait ended red; 38 of the lock land's 56 minutes were one single-threaded simulator during which the host stood idle | test | #2006 |
 | D2911 | 2026-12-22 | worker-slip | the new timing control slowcheck_land_quiet.sh was committed without its recorded run beside a CPU hog, so langcheck and the relayout member that reruns it went red | build check | #2006 |
+| D2940 | 2026-12-22 | compiler | code generation loads the slice or pointer base of an indexed place after it evaluates the index, and after the assigned value, so h.p[0] = move_it(&h) stores into the slice that move_it installed | none | #2133 |
