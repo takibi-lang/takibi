@@ -65,6 +65,12 @@ rv_probe_store:
     ret
 
     .balign 4
+    .globl rv_probe_load
+rv_probe_load:
+    lw    a0, 0(a0)
+    ret
+
+    .balign 4
     .globl rv_probe_jump
 rv_probe_jump:
     jr    a0

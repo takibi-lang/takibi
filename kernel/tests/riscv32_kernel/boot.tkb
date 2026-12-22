@@ -12,7 +12,8 @@
 //      timer, with no tick sent between harts, and prints PASS (#1675);
 //   5. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
 //      identity, a root and kernel_mmu_activate), checks that the live
-//      tables keep W^X and prints PASS;
+//      tables keep W^X and that activating a root under ASID 0 flushes,
+//      and prints PASS;
 //   6. copies a small user program into a user page and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
@@ -113,6 +114,7 @@ let USER_CODE_MAPPING: Sv32Mapping = Sv32Mapping::UserCode;
 
 extern fn rv_probe_breakpoint();
 extern fn rv_probe_illegal();
+extern fn rv_probe_load(address: usize) -> usize;
 // The breakpoint probe's ebreak address (probes.S, #1894).
 extern fn rv_probe_breakpoint_address() -> usize;
 // The caller's s0 (probes.S, #1863).
@@ -204,7 +206,7 @@ fn sv32_fail_line() -> []const u8 {
 }
 
 fn mmu_pass_line() -> []const u8 {
-    return bs"PASS riscv32 mmu: kernel identity W^X, satp names the root\n";
+    return bs"PASS riscv32 mmu: kernel identity W^X, satp names the root, ASID 0 flushes\n";
 }
 
 fn mmu_wx_fail_line() -> []const u8 {
@@ -213,6 +215,10 @@ fn mmu_wx_fail_line() -> []const u8 {
 
 fn mmu_satp_fail_line() -> []const u8 {
     return bs"FAIL riscv32 mmu: satp does not name the root and its ASID\n";
+}
+
+fn mmu_asid0_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 mmu: activating a root under ASID 0 kept a stale translation\n";
 }
 
 fn user_pass_line() -> []const u8 {
@@ -753,7 +759,40 @@ fn mmu_check() {
         uart_puts(mmu_wx_fail_line());
         stop();
     }
+    if (mmu_asid0_flushes() == false) {
+        uart_puts(mmu_asid0_fail_line());
+        stop();
+    }
     uart_puts(mmu_pass_line());
+}
+
+// A free page of the user window, mapped for S only.
+const ASID0_PROBE_VA: usize = 0x40002000;
+
+fn asid0_probe_map(frame_physical: usize) {
+    sv32_user_leaf[2] = ((frame_physical >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
+        | SV32_PTE_V | SV32_PTE_R | SV32_PTE_A;
+}
+
+// #1841 slice 18: every root shares ASID 0 on a hart without ASID bits, so
+// mmu_activate_root must flush for it whatever satp reads back. QEMU itself
+// flushes when a satp write changes the value, and the takibi-hardware core
+// on every satp write, so two roots cannot show the decision on either.
+// Activating the SAME root again leaves QEMU's TLB alone: the leaf entry is
+// changed without an sfence.vma, and only mmu_activate_root's own flush makes
+// the second load see the new frame. The runner plants a bare satp write in
+// its place, which must print the FAIL line.
+fn mmu_asid0_flushes() -> bool {
+    let root: usize = sv32_root_physical();
+    asid0_probe_map((user_code_page as *u32) as usize);
+    kernel_mmu_activate(root, 0);
+    let before: usize = rv_probe_load(ASID0_PROBE_VA);
+    asid0_probe_map((user_stack_page as *u8) as usize);
+    mmu_activate_root(root, 0);
+    let after: usize = rv_probe_load(ASID0_PROBE_VA);
+    sv32_user_leaf[2] = 0;
+    kernel_mmu_activate(root, HARNESS_ASID);
+    return before == user_code_page[0] as usize && after == 0;
 }
 
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).

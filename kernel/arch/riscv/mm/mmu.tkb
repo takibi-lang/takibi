@@ -18,7 +18,8 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 //   no riscv image runs asid_init yet.
 // - The takibi-hardware core implements no ASID bits (ASIDLEN 0), and
 //   kernel/mm/asid.tkb has no mode for that yet. mmu_activate_root is
-//   ready for it: it flushes when satp did not keep the ASID.
+//   ready for it: it flushes when satp did not keep the ASID, and always
+//   for ASID 0. mm/mmu_space.tkb names what else such a mode must settle.
 // - The static stacks have no guard pages: no riscv linker script lays out
 //   the stack runs arm64's mmu_identity_page_is_stack_guard names.
 // - Every flush here is THIS hart only (mmu_tlb_invalidate_all, the
@@ -195,11 +196,17 @@ private const SV32_SATP_PPN_LOW_MASK: usize = 0xFFFFF;
 // A switch flushes nothing when the hart tags translations with this ASID.
 // When satp did not keep the number (ASIDLEN is shorter, 0 on the
 // takibi-hardware core), translations of the previous root carry no tag
-// that tells them apart, so all of this hart's go.
+// that tells them apart, so all of this hart's go. ASID 0 reads back as 0
+// whether or not the hart has ASID bits, so the read-back proves nothing for
+// it: it always flushes. kernel/mm/asid.tkb gives no live root 0 where ASIDs
+// work, so that costs no switch there. A caller must stay inside the width
+// mmu_asid_bits reports, as asid.tkb does: past it, two numbers could share
+// a tag that reads back as one of them.
 fn mmu_activate_root(root_physical: usize, asid: usize) {
     csrw_satp(SV32_SATP_MODE_SV32 | ((asid & SV32_SATP_ASID_MASK) << SV32_SATP_ASID_SHIFT)
               | (root_physical >> 12));
-    if (((csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK) != asid) {
+    if (asid == 0 ||
+            ((csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK) != asid) {
         sfence_vma();
     }
 }

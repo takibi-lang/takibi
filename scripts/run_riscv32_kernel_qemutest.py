@@ -69,7 +69,8 @@ matching frames FAIL line and stop cleanly.
 
 An S-mode store to the kernel text and a fetch from kernel data must print
 the exception evidence and park; a writable and executable kernel megapage
-and a wrong ASID in satp must print their mmu FAIL lines (#1841 slice 15).
+and a wrong ASID in satp must print their mmu FAIL lines (#1841 slice 15),
+and so must a satp write under ASID 0 with no flush (#1841 slice 18).
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -113,7 +114,8 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
             + b"PASS riscv32 dma: zicbom clean\n"
             + b"PASS riscv32 plic: claim uart complete\n"
-            + b"PASS riscv32 mmu: kernel identity W^X, satp names the root\n"
+            + b"PASS riscv32 mmu: kernel identity W^X, satp names the root, "
+            + b"ASID 0 flushes\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
@@ -160,7 +162,7 @@ PLIC_NO_ENABLE = "    // riscv_plic_source_enable(context, PLIC_UART_SOURCE);\n"
 # GitHub issue #1841 slice 15: Sv32 comes on through
 # kernel/arch/riscv/mm/mmu.tkb, and boot.tkb walks the live tables.
 MMU_PASS = PLIC_PASS + (b"PASS riscv32 mmu: kernel identity W^X, satp names "
-                        b"the root\n")
+                        b"the root, ASID 0 flushes\n")
 MMU_WX_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: a kernel page is mapped with "
                            b"the wrong permissions\n")
 MMU_SATP_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: satp does not name the root "
@@ -174,6 +176,14 @@ MMU_PLANT_RWX = ("    sv32_mapped(sv32_map_megapage(sv32_root as [usize; "
                  "1024..], 0x80400000, 0x80400000, Sv32Mapping::KernelRwx));\n"
                  + MMU_ACTIVATE)
 MMU_PLANT_ASID = "    kernel_mmu_activate(root_physical, 2);\n"
+# A bare write of the same satp value in place of the second activation: no
+# flush, so the stale leaf must show (#1841 slice 18). Not a second call to
+# mmu_activate_root's old rule by name: a copy of mm/mmu.tkb cannot join
+# `module arch`.
+MMU_ASID0_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: activating a root under "
+                              b"ASID 0 kept a stale translation\n")
+MMU_ASID0_ACTIVATE = "    mmu_activate_root(root, 0);\n"
+MMU_ASID0_BARE = "    csrw_satp(csrr_satp());\n"
 MMU_CHECK = "    mmu_check();\n"
 MMU_STORE_TEXT = MMU_CHECK + "    rv_probe_store(rv_probe_breakpoint_address());\n"
 MMU_JUMP_DATA = MMU_CHECK + "    rv_probe_jump(sv32_root_physical());\n"
@@ -728,6 +738,10 @@ def main(argv):
 
     mmu_rwx = mmu_plant("mmu-rwx", MMU_ACTIVATE, MMU_PLANT_RWX)
     mmu_asid = mmu_plant("mmu-asid", MMU_ACTIVATE, MMU_PLANT_ASID)
+    if main_text.count(MMU_ASID0_ACTIVATE) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, MMU_ASID0_ACTIVATE, MAIN))
+    mmu_asid0 = mmu_plant("mmu-asid0", MMU_ASID0_ACTIVATE, MMU_ASID0_BARE)
     mmu_store = mmu_plant("mmu-store-text", MMU_CHECK, MMU_STORE_TEXT)
     mmu_jump = mmu_plant("mmu-jump-data", MMU_CHECK, MMU_JUMP_DATA)
     mmu_store_evidence = MMU_PASS + UNEXPECTED[len(BOOT):] + \
@@ -779,6 +793,8 @@ def main(argv):
              "line", rom, mmu_rwx, MMU_WX_FAIL, TIMEOUT, False),
             ("satp with another ASID prints its FAIL line", rom, mmu_asid,
              MMU_SATP_FAIL, TIMEOUT, False),
+            ("a satp write without a flush under ASID 0 prints its FAIL "
+             "line", rom, mmu_asid0, MMU_ASID0_FAIL, TIMEOUT, False),
             ("an S-mode store to the kernel text faults", rom, mmu_store,
              mmu_store_evidence, TIMEOUT, True),
             ("an S-mode fetch from kernel data faults", rom, mmu_jump,
@@ -828,7 +844,8 @@ def main(argv):
                 "access fault prints the exception evidence (scause, sepc, "
                 "stval) and parks, so do an S-mode store to the kernel "
                 "text and a fetch from kernel data, a writable and "
-                "executable kernel megapage and a wrong ASID in satp print "
+                "executable kernel megapage, a wrong ASID in satp and an "
+                "ASID 0 satp write with no flush print "
                 "their mmu FAIL lines, an S-mode ecall prints "
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
                 "silently, and a user load from a kernel page and a user "
