@@ -2,8 +2,8 @@
   "date": "2026-12-22",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "3de1b46c80a138febf26baa266ed2cd54c476853b5bdfc314bdc4842512bb0b6",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4bb39759: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2133 slice 2: more lowerings of the analysis-only common IR in the compiler. No .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user have the SHA-256 they had before the IR existed (compiler of 5d73b6a42), for the QEMU and RPi5 kernels included. Accounting boundary: both linked arm64 kernels and production images. Previous review: 27230cc5f, issue #1841 slice 15.",
+  "source_sha256": "3342bdff9f68b7f5ed47adce39adf393e7c0708be0e14549d90744b7bc2866ae",
+  "workload": "Issue #2133 slice 3: more lowerings of the analysis-only common IR in the compiler. No .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user have the SHA-256 that the compiler of 664ac8ad6 (slice 2) gives them, for the QEMU and RPi5 kernels included. Accounting boundary: both linked arm64 kernels and production images. Previous review: 664ac8ad6, issue #2133 slice 2.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
