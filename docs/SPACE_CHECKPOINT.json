@@ -2,8 +2,8 @@
   "date": "2026-12-22",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "6d18221819c9835edbb0a7075c6f2315137fd2964bad28eddb57e9ad01c5942a",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto b1a677cc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #1946: core 0's three bring-up waits read the awaited word once more after their deadline. Accounting boundary: both linked arm64 kernels and both production images, scripts/space_delta.py against 66207fe81. Previous review: 4e3810e55, issue #2133 slice 4.",
+  "source_sha256": "6217b14146e4c7828b03b97afe59d3cb5a82d2473f2c779a0d5a00d546a272a0",
+  "workload": "Issue #2134 slices 1-4: a reference interpreter of the analysis-only common IR, and two corrections of its lowering, in the compiler, and generated programs that run in it. No .tkb, C, assembly or linker source changes. All 226 object, ELF and image files under kernel/build and linux_user have the SHA-256 that the compiler of 47060040a gives them, for the QEMU and RPi5 kernels included. Accounting boundary: both linked arm64 kernels and production images. Previous review: issue #2133 slice 6.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
