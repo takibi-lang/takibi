@@ -185,6 +185,10 @@ type op =
   | Cpu_end of int                   (* borrows derived from it end *)
   | Call of { callee : callee; arguments : operand list;
               sources : Expr_types.sources }
+  | Pool of { spec : Region_spec.t;  (* a region or pool operation *)
+              body : string;         (* the definition key of its body *)
+              arguments : operand list;
+              sources : Expr_types.sources }
 
 type instr = {
   id : int;
@@ -193,7 +197,7 @@ type instr = {
   ty : Ast.type_expr option;    (* of the result *)
   op : op;
   irq : irq_note option;
-      (* on every Call and on what changes or reads the mask *)
+      (* on every Call and Pool, and on what changes or reads the mask *)
 }
 
 type label =
@@ -286,6 +290,7 @@ let op_operands op =
    | Binary { left; right; _ } | Slice_equal (left, right) -> [left; right]
    | Aggregate (_, os) -> os
    | Atomic_op { address; operands; _ } -> address :: operands
+   | Pool { arguments; _ } -> arguments
    | Call { callee; arguments; _ } ->
        (match callee with Indirect o -> [o] | Direct _ | Extern _ -> [])
        @ arguments)
@@ -479,6 +484,18 @@ let loc_text ~file (loc : Ast.loc) =
   let at = Printf.sprintf "%d:%d" loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1) in
   if own = file then at else own ^ ":" ^ at
 
+let sources_text sources =
+  let list what = function
+    | [] -> ""
+    | l -> Printf.sprintf " %s %s" what
+             (String.concat ", " (List.map string_of_int l)) in
+  match (sources : Expr_types.sources) with
+  | No_borrow -> ""
+  | Unknown -> " borrows unknown"
+  | From { authorities = []; data = [] } -> " borrows no argument"
+  | From { authorities; data } ->
+      " borrows" ^ list "authority" authorities ^ list "data" data
+
 let mask_text = function
   | By_guard -> "masked by guard"
   | By_instruction -> "masked by instruction"
@@ -603,22 +620,17 @@ let func_text (f : func) : string =
     | Exchange (p, o) -> Printf.sprintf "exchange %s := %s" (place p) (operand_text o)
     | Cpu_begin n -> "cpu_begin " ^ local n
     | Cpu_end n -> "cpu_end " ^ local n
+    | Pool { spec; body; arguments; sources } ->
+        Printf.sprintf "pool %s%s %s(%s)%s by %s"
+          (Region_spec.action_text spec.action)
+          (if spec.unproven then " unproven" else "") spec.name (args arguments)
+          (sources_text sources) body
     | Call { callee; arguments; sources } ->
-        let list what = function
-          | [] -> ""
-          | l -> Printf.sprintf " %s %s" what
-                   (String.concat ", " (List.map string_of_int l)) in
-        let sources = match sources with
-          | No_borrow -> ""
-          | Unknown -> " borrows unknown"
-          | From { authorities = []; data = [] } -> " borrows no argument"
-          | From { authorities; data } ->
-              " borrows" ^ list "authority" authorities ^ list "data" data in
         let callee = match callee with
           | Direct k -> k
           | Extern n -> "extern " ^ n
           | Indirect o -> Printf.sprintf "indirect %s" (operand_text o) in
-        Printf.sprintf "call %s(%s)%s" callee (args arguments) sources in
+        Printf.sprintf "call %s(%s)%s" callee (args arguments) (sources_text sources) in
   line "fn %s -> %s%s at %s:%s" f.key (type_text f.ret)
     (if f.effects = [] then ""
      else Printf.sprintf " !{%s}" (String.concat ", " f.effects))

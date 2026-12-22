@@ -40548,14 +40548,42 @@ let common_ir_tests =
       msr_daifset_irq(); let mut g: Irq[0] = { 0 }; return g; }
     fn give(g: sink Irq[0]) { restore(g.flags); }
     " in
-  let lower src =
+  let region_program = "struct Rec { v: usize; }
+    linear struct Own[n: usize] { private id: usize; }
+    private let mut pool: RegionPool(Rec);
+    io struct Regs { status: u32 at 0; }
+    private let mut device: IoHandle(Regs);
+    private region let mut table: [Rec; 2];
+    fn t() !{unsafe} { let t = region_table_lock(table); region_table_unlock(t); }
+    fn end_(o: sink Own[n]) {}
+    fn h(a: borrow slots(Own)[b, n], i: usize @ k) where k < n {
+      match place_take(a[i]) { Place::Empty => {} Place::Full(o) => { end_(o); } } }
+    fn f() !{unsafe} {
+      let g = region_pool_lock(&pool);
+      match region_alloc(g) {
+        RegionPoolAlloc(Rec)::Full => {}
+        RegionPoolAlloc(Rec)::Exhausted => {}
+        RegionPoolAlloc(Rec)::Allocated(slot) => {
+          region_slot_zero(slot);
+          region_slot_record(slot).v = 1;
+          let mut name: RegionHandle(Rec) = region_give(g, slot);
+          match region_pin(g, name) {
+            RegionPinned(Rec)::Stale => {}
+            RegionPinned(Rec)::Pinned(pin) => {
+              let v: usize = region_pin_record(pin).v;
+              match region_unpin(pin) {
+                RegionUnpin(Rec)::Unpinned => {}
+                RegionUnpin(Rec)::Last(last) => { region_free(g, last); } } } } } }
+      region_pool_unlock(g); }" in
+  let with_ir ?(regions = false) src k =
+    let prog = Region_builtin.run ~enabled:regions (parse src) in
+    let prog = Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog)) in
     let prog = Declared_type_resolver.run
-        (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (parse src)))) in
+        (if regions then Region_builtin.lower prog else prog) in
     Expr_types.enabled := true;
-    Fun.protect ~finally:(fun () -> Expr_types.enabled := false) (fun () ->
-      let types = Type_inf.infer_program prog in
-      let result = Ir_lower.lower_program types prog in
-      Expr_types.reset (); result) in
+    Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
+      (fun () -> k (Type_inf.infer_program prog) prog) in
+  let lower src = with_ir src Ir_lower.lower_program in
   let result name src =
     snd (List.find (fun ((f : Ast.func), _) -> f.name = name) (lower src)) in
   let lowered name src = match result name src with
@@ -40782,6 +40810,57 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         fn f() { let a = take(); enable(); give(a); csrw_sstatus(csrr_sstatus()); }"
         [ "[interrupts masked by guard, may unmask]";
           "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ());
+    Alcotest.test_case "every public region operation has a row, and no other" `Quick (fun () ->
+      let public = Hashtbl.create 64 in
+      List.iter (function
+        | Ast.FuncDef { name; is_private = false; _ } ->
+            Hashtbl.replace public name (Region_spec.find name)
+        | _ -> ())
+        (Region_builtin.run ~enabled:true (parse region_program));
+      let missing = Hashtbl.fold (fun name row acc ->
+        if row = None && name <> "f" && name <> "h" && name <> "t" && name <> "end_" then name :: acc
+        else acc) public [] in
+      Alcotest.(check (list string)) "without a row" [] missing;
+      let used = Hashtbl.fold (fun _ row acc -> Option.to_list row @ acc) public [] in
+      let stale = List.filter_map (fun (row : Region_spec.t) ->
+        if List.memq row used then None else Some row.name) Region_spec.all in
+      Alcotest.(check (list string)) "without an operation" [] stale);
+    Alcotest.test_case "pool operations say what they do" `Quick (fun () ->
+      with_ir ~regions:true region_program (fun types prog ->
+        let results = Ir_lower.lower_program types prog in
+        List.iter (fun ((f : Ast.func), r) -> match r with
+          | Ok _ -> ()
+          | Error (u :: _) -> Alcotest.failf "%s: %s" f.name u.Ir_lower.construct
+          | Error [] -> assert false) results;
+        let text = match List.find (fun ((f : Ast.func), _) -> f.name = "f") results with
+          | _, Ok f -> Ir.func_text f | _ -> assert false in
+        List.iter (fun w ->
+          if not (contains_substring text w) then
+            Alcotest.failf "no %S in:\n%s" w text)
+          [ "= pool lock region_pool_lock("; "= pool allocate region_alloc(";
+            "pool zero region_slot_zero(";
+            "= pool element exclusive region_slot_record(";
+            "= pool store region_give("; "= pool share shared region_pin(";
+            "= pool element shared region_pin_record(";
+            ") borrows authority 0 by "; "= pool drop_share region_unpin(";
+            "pool unlock region_pool_unlock(" ]));
+    Alcotest.test_case "the coverage table names every function left out, and why" `Quick (fun () ->
+      let dir = Filename.temp_dir "takibi-ir-" "" in
+      let read name = In_channel.with_open_bin (Filename.concat dir name) In_channel.input_all in
+      Fun.protect ~finally:(fun () ->
+        List.iter (fun n -> Sys.remove (Filename.concat dir n)) ["ir.txt"; "ir-coverage.tsv"];
+        Sys.rmdir dir) (fun () ->
+        with_ir "fn good() { }\nfn bad(a: []u8) { let s = io_read_span(a); io_span_end(s); }"
+          (fun types prog -> ignore (Ir_lower.write ~dir types prog));
+        let rows = List.filter_map (fun l -> match String.split_on_char '\t' l with
+          | [f; _; _; status; at; why] -> Some (f, (status, (at, why))) | _ -> None)
+          (List.tl (String.split_on_char '\n' (read "ir-coverage.tsv"))) in
+        Alcotest.(check (list (pair string (pair string (pair string string))))) "rows"
+          [ "good", ("lowered", ("-", "-"));
+            "bad", ("unsupported", ("2:27", "built-in 'io_read_span'"));
+            "bad", ("unsupported", ("2:44", "built-in 'io_span_end'")) ] rows;
+        Alcotest.(check bool) "not in ir.txt" false
+          (contains_substring (read "ir.txt") "fn bad")));
     Alcotest.test_case "every construct without a lowering is an error naming it" `Quick
       (rejects "f" "fn f(a: []u8, n: usize) -> usize {\n\
                     let s = io_read_span(a);\n\

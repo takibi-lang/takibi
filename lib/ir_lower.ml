@@ -22,7 +22,7 @@ type callee_info = {
   params : type_expr option list;
   noreturn : bool;
   external_ : bool;
-  generated : bool;  (* a region, pool, protocol or DMA operation's body *)
+  file : string;     (* where it is defined *)
 }
 
 type context = {
@@ -35,8 +35,7 @@ type context = {
 
 (* Definitions the compiler writes have a file name no source path can
    have: `<builtin region>`, `<protocol NAME>`, `<compiler: ...>`. *)
-let is_generated loc =
-  String.starts_with ~prefix:"<" (source_file_of_loc loc)
+let is_generated file = String.starts_with ~prefix:"<" file
 
 let context (types : Types.program_types) (prog : toplevel list) =
   let callees = Hashtbl.create 256 and externs = Hashtbl.create 16 in
@@ -44,7 +43,7 @@ let context (types : Types.program_types) (prog : toplevel list) =
   let info params effects external_ loc = {
     params = List.map snd params;
     noreturn = List.mem "noreturn" (Option.value effects ~default:[]);
-    external_; generated = is_generated loc } in
+    external_; file = source_file_of_loc loc } in
   List.iter (function
     | FuncDef f ->
         Hashtbl.replace callees (Call_graph.definition_key types f)
@@ -144,6 +143,7 @@ type loop = { break_to : int; continue_to : int; depth : int }
 type state = {
   ctx : context;
   key : string;
+  file : string;
   info : Types.func_info;
   statics : (string, string) Hashtbl.t;
   locals : (int, Ir.local) Hashtbl.t;
@@ -797,11 +797,16 @@ and cast st want (e : expr) target (inner : expr) =
   | _ -> convert (value st plain inner)
 
 and call st _want (e : expr) name args =
+  (* `place_take(a[i])` is a region operation with another name. *)
+  let name, args = match Generic_variant.place_exchange e with
+    | Some { desc = Call (("__places_take" | "__places_put") as name, args); _ } ->
+        (name, args)
+    | _ -> (name, args) in
   (* Asked for only once the operation is known, so that a built-in the
      checker types in its own way is named, not its missing type. *)
   let result_ty = lazy (actual st e) in
   let pending = ref [] in
-  let finish_call ?(modes = []) callee arguments sources noreturn =
+  let finish_call ?(modes = []) make arguments sources noreturn =
     List.iter (fun id -> perform st e.loc (Activate id)) (List.rev !pending);
     List.iteri (fun i v -> match v, List.nth_opt modes i with
       | _, Some (Some (TypeBorrow _ | TypeBorrowMut _)) | Ir.Const _, _ -> ()
@@ -809,7 +814,7 @@ and call st _want (e : expr) name args =
           let ends = match mode with Some (Some (TypeSink _)) -> true | _ -> false in
           perform st e.loc (Consume { authority = v; ends })
       | _ -> ()) arguments;
-    let op = Ir.Call { callee; arguments; sources } in
+    let op = make arguments sources in
     let result = match Lazy.force result_ty with
       | ty when shape ty = TypeVoid -> perform st e.loc op; unit_value
       | ty -> value_of st e.loc ty op in
@@ -818,6 +823,8 @@ and call st _want (e : expr) name args =
       (* The dead block cannot use a value of the finished one. *)
       unit_value
     end else result in
+  let to_callee callee arguments sources =
+    Ir.Call { callee; arguments; sources } in
   let argument mode (arg : expr) =
     let lend kind lent_ty =
       let place = if is_place st arg then fst (place_of st arg)
@@ -836,15 +843,24 @@ and call st _want (e : expr) name args =
             match Hashtbl.find_opt st.ctx.externs name with
             | Some info -> info
             | None -> unsupported e.loc "internal: no definition of '%s'" key in
-      if info.generated then unsupported e.loc "compiler-generated operation '%s'"
-          (List.hd (String.split_on_char '$' name));
+      (* A generated body calls the helpers of its own file as ordinary code.
+         Everyone else sees what the operation means. *)
+      let make =
+        if info.external_ then to_callee (Extern name)
+        else if is_generated info.file && info.file <> st.file then begin
+          let written = List.hd (String.split_on_char '$' name) in
+          let spec = if info.file = Region_builtin.builtin_file
+            then Region_spec.find written else None in
+          match spec with
+          | Some spec -> fun arguments sources ->
+              Ir.Pool { spec; body = key; arguments; sources }
+          | None -> unsupported e.loc "compiler-generated operation '%s'" written
+        end else to_callee (Direct key) in
       let arguments = List.map2 argument info.params args in
       let sources = Option.value ~default:Expr_types.Unknown
           (Hashtbl.find_opt Expr_types.result_sources
              (if info.external_ then name else key)) in
-      finish_call ~modes:info.params
-        (if info.external_ then Extern name else Direct key)
-        arguments sources info.noreturn
+      finish_call ~modes:info.params make arguments sources info.noreturn
   | None ->
       let callee : expr = { desc = Var name; loc = e.loc } in
       let load_function place ty =
@@ -867,7 +883,7 @@ and call st _want (e : expr) name args =
             | TypeU16 | TypeU32 | TypeU64 | TypeIsize | TypeUsize ->
                 Expr_types.No_borrow
             | _ -> Expr_types.Unknown in
-          finish_call (Indirect f) arguments sources false
+          finish_call (to_callee (Indirect f)) arguments sources false
 
 and builtin st (e : expr) result_ty name args =
   let atomic spec address operands =
@@ -1315,7 +1331,7 @@ let lower_func ctx (f : func) : (Ir.func, unsupported list) result =
           info.bindings.stmt_ids;
         Hashtbl.iter (fun _ id -> see id) info.bindings.arm_ids;
         !top + 1 in
-      let st = { ctx; key; info; statics = Hashtbl.create 8;
+      let st = { ctx; key; file = source_file_of_loc f.def_loc; info; statics = Hashtbl.create 8;
                  locals = Hashtbl.create 16;
                  value_types = Hashtbl.create 64; next_local = first_free;
                  next_id = 0; next_block = 1; label = 0; instrs = []; blocks = [];

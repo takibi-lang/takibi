@@ -11,6 +11,7 @@ access, borrow, E1 to E4); this document says how the IR expresses them.
 
 Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/ir_interrupts.ml` (where interrupts are masked),
+`lib/region_spec.ml` (what each region and pool operation does),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape
@@ -278,9 +279,55 @@ answer: the checker accepts a call of an `interrupt` function from another
 **Function effects.** A function carries its declared effects, so an analysis
 can find the interrupt functions.
 
-## 5. Lowering of each operation
+## 5. Regions and pools
 
-"Slice" is the implementation slice of section 6 that adds the lowering.
+A `Pool` instruction is one public operation of the region library. It has the
+arguments and the `sources` of a `Call`, and its `sink` arguments are
+`Consume`d in the same way. It also has:
+
+- `spec`, a row of `lib/region_spec.ml`. Its `action` says what the operation
+  does to storage and authorities, and `unproven` that the caller must show
+  something the compiler cannot.
+- `body`, the definition key of the function that implements it.
+
+```text
+%11 = pool allocate region_alloc(%10) by ... : RegionPoolAlloc__Rec[&pool]
+%31 = pool element shared region_pin_record(%30) borrows authority 0 by ... : &mut Rec
+```
+
+| Action | Meaning |
+| --- | --- |
+| `claim`, `assume` | an authority over memory from a declared array, once; from an address the caller owns |
+| `reshape` | other authorities over the same memory. A new element type starts uninitialized, except that `slots_from_bytes` writes the empty places |
+| `give_up` | the authority ends and nobody receives the memory |
+| `attach` | the memory is a device's registers from here on |
+| `element` | a borrow of an element, derived from argument 0 |
+| `take_place`, `put_place` | an element's authority out of an array of places and back |
+| `zero` | every byte of a slot becomes zero |
+| `lock`, `unlock` | the guard of a pool or table |
+| `grow`, `shrink` | the pool takes a region; an unused chunk leaves it |
+| `allocate` | a free slot to its owner, uninitialized (S3) |
+| `store`, `take_out` | the owner gives the slot to the pool, where it stays live; and gets it back |
+| `adopt` | an owned slot whose pool is checked at run time |
+| `share`, `drop_share`, `retire` | a pin, a held view or an inspection starts and ends. The last `drop_share` may receive the slot |
+| `free` | the slot ends |
+| `query` | numbers or names only, and no access |
+
+**`element` and `share` give the permission of S2, not that of the type.**
+`region_pin_record` returns `&mut T`, but a pin gives shared permission only,
+so the row says `shared`. The difference is what #2135 has to report.
+
+**When it can fail.** The result's type has a case for it. The action happens
+only in the case that carries the authority.
+
+**The bodies are lowered too.** Inside the library a call of another of its
+functions is a `Call`. An analysis of programs reads the `Pool` instruction
+and leaves out the functions whose file is `<builtin region>`. An interpreter
+may run the body instead of the action.
+
+## 6. Lowering of each operation
+
+"Slice" is the implementation slice of section 7 that adds the lowering.
 Until then the operation is reported as unsupported.
 
 | Operation of the memory model | Instruction | Slice |
@@ -338,7 +385,10 @@ Until then the operation is reported as unsupported.
 | `store[c].f` | an access `Under Cpu` | 3 |
 | `stopped_read`, `stopped_store` | `Load`, `Store` `Under Stopped`; its index is checked even in `unsafe` | 3 |
 | an element of an `owned_by` global | an access `Under Slot_token` | 3 |
-| **Regions and pools** | one closed `Pool` family over the names in `Region_builtin` | 4 |
+| **Regions and pools** (section 5) | | |
+| `region_*`, `places_*`, `slots_*`, `io_handle_attach` | `Pool` with the row of `Region_spec` | 4 |
+| `region_of`, `region_table_of`, `region_table_lock` | `Pool` with the row `claim` or `lock`; the array, its size and its claimed flag are arguments | 4 |
+| `place_take(a[i])`, `place_put(a[i], v)`, `place_borrow(a[i])` | `Pool` with the row `take_place` or `put_place` | 4 |
 | **Memory helpers** (`slice_copy`, `slice_eq`, `zero_fill`, `assume_init`) | `Copy_range`, `Slice_equal`, `Zero_range`, `Assume_init`. Their borrows are arguments, so a target is reserved and then activated (E4) | 2 |
 | **Cells**: `atomic_word_*`, `atomic_*` | `Atomic` with the row of `Atomic_spec` | 1 |
 | `Atomic(T)` | its functions are ordinary code over `atomic_word_*` | 1 |
@@ -351,12 +401,22 @@ Until then the operation is reported as unsupported.
 | `interrupt_wait`, `interrupt_notify` | `Cpu_event` | 2 |
 | `vector_table`, `exception_entry`, `exception_restore` | not functions; listed as roots of the program | 6 |
 
-A call of a function that the compiler generated for a region, a pool or a
-device protocol is reported as unsupported, although its body is ordinary
+A call of a function that the compiler generated for a device protocol is
+reported as unsupported outside that protocol, although its body is ordinary
 code. As an ordinary call it would lose what the memory model says about the
 operation.
 
-## 6. Slices
+**What is left out.** `ir-coverage.tsv` has a row for every function, with the
+columns `function`, `file`, `defined`, `status`, `at` and `construct`. A
+function that lowers has one row with the status `lowered` and is in `ir.txt`.
+A function that does not has one row with the status `unsupported` for each
+construct, and is not in `ir.txt`. A list of violations is complete only for
+the `lowered` functions, so a tool that prints one also prints the others.
+Both files are written before the compiler reports the errors. An `extern fn`,
+`vector_table`, `exception_entry` and `exception_restore` have no body and no
+row.
+
+## 7. Slices
 
 1. Types, printer, recording, driver flag; the rows marked 1.
 2. Memory helpers, value built-ins, fences, `src_loc`, machine instructions.
@@ -368,4 +428,8 @@ operation.
    interpreter can start a program. From here a function that does not lower
    is an error in `make langcheck`.
 
-Each slice lands alone. The reference interpreter (#2134) can start on slice 1.
+Each slice lands alone. The reference interpreter (#2134) can start on slices
+1 to 4: the accepted programs of `make compiler-fuzz` and the reproducers of
+the issues it must report lower completely. Until slice 6 it takes the initial
+values of globals from the program, not from the IR. It needs slice 5 only for
+programs that use publication or devices.

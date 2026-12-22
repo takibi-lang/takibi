@@ -144,7 +144,11 @@ let step effect_of guards s (i : instr) =
        | Some Irq_mask -> { s with masked = Some By_instruction }
        | Some (Irq_unmask | Irq_write) -> { nothing with stray = s.stray }
        | _ -> s)
-  | Call { callee; _ } ->
+  | (Call _ | Pool _) as op ->
+      let callee = match op with
+        | Call { callee; _ } -> callee
+        | Pool { body; _ } -> Direct body
+        | _ -> assert false in
       let before = s in
       let s = match callee with
         | Extern _ -> s
@@ -175,10 +179,10 @@ let note effect_of guards s (i : instr) =
   | Consume { authority = Value n; _ } when Hashtbl.mem guards n ->
       changes (Some (Irq_release { last = (match s.guards with
         | g :: _ -> g.holder = In_value n | [] -> false) }))
-  | Call _ when Hashtbl.mem guards i.id -> changes (Some Irq_acquire)
+  | (Call _ | Pool _) when Hashtbl.mem guards i.id -> changes (Some Irq_acquire)
   | Call { callee = Indirect _; _ } -> changes (Some Irq_may_unmask)
   | Call { callee = Extern _; _ } -> changes None
-  | Call { callee = Direct key; _ } ->
+  | Call { callee = Direct key; _ } | Pool { body = key; _ } ->
       changes (match effect_of key with
         | Preserves -> None | Masks -> Some Irq_mask
         | Restores -> Some Irq_restore | May_unmask -> Some Irq_may_unmask)
