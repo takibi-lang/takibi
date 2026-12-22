@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2363 | 2026-10-12 .. 2026-12-21 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2364 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -83,7 +83,7 @@ every total and trend below leaves them out.
 | kernel | 671 |
 | linux_user | 24 |
 | model | 53 |
-| test | 515 |
+| test | 516 |
 | tooling | 577 |
 | docs | 99 |
 | hardware | 12 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 754 |
+| test | 755 |
 | qemu | 51 |
 | hardware | 51 |
 | review | 1349 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 317 |
 | compiler lint | 20 |
 | model check | 67 |
-| build check | 781 |
+| build check | 782 |
 | test | 511 |
 | none | 622 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 80 | 122 | 6 | 10 | 114 | 203 | 23 | 4 | 9 | 0 | 0 | 571 |
+| 2026-12 | 80 | 122 | 6 | 10 | 115 | 203 | 23 | 4 | 9 | 0 | 0 | 572 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 141 | 6 | 15 | 394 | 1 | 571 |
+| 2026-12 | 8 | 4 | 2 | 142 | 6 | 15 | 394 | 1 | 572 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 51 | 9 | 10 | 231 | 132 | 138 | 571 |
+| 2026-12 | 51 | 9 | 10 | 232 | 132 | 138 | 572 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -411,3 +411,4 @@ every total and trend below leaves them out.
 | D2892 | 2026-12-21 | kernel | read(2) dispatched through a chain of per-kind lookups ending in EBADF, so a directory descriptor, which no lookup named, answered EBADF where Linux's generic_read_dir answers EISDIR | type system | #1980 |
 | D2893 | 2026-12-21 | kernel | openat(/dev/zero) refused O_WRONLY and O_RDWR with EACCES and a create-mode open fell to the ext2 lookup, where Linux opens the device in any mode and discards writes | test | #1978 |
 | D2894 | 2026-12-21 | kernel | lseek dispatched through a chain of per-kind lookups ending in EBADF, so /dev/null and /dev/zero descriptors, which no lookup named, answered EBADF where Linux's null_lseek answers 0 for any offset and whence | type system | #1988 |
+| D2895 | 2026-12-22 | test | in the console, log storm, pool walk and ext2 mutation boot probes a peer waited for core 0 on its own 16- or 32-tick window while core 0 still waited for the later peers one after another, up to a window each, so on a loaded host the first peer could give up while core 0 was correctly waiting and the probe failed with every core healthy | build check | #854 |
