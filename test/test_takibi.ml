@@ -41855,6 +41855,204 @@ fn run(h: fn(usize) -> usize) -> usize { return h(3); }
           [ "masks_irq"; "starts_debug_stop"; "irq_masking_guard"; "acquires_lock_1_a";
             "invalidates_T"; "handle_of_witness"; "loan_transfer"; "no_such_word" ]) ]
 
+(* Programs of issues that the rules of other issues came to refuse: #1927 for
+   #1751, #1714 for #2148, #2256 for #2269 and #2271, #2236 for #2337. *)
+let settled_program_tests =
+  let row name run = Alcotest.test_case name `Quick (fun () ->
+    with_codegen_target "aarch64-none-elf" run) in
+  let bad name message src = row (name ^ " is refused") (expect_type_error message src) in
+  let trap name message src = row (name ^ " keeps its check") (fun () ->
+    expect_codegen_ok src ();
+    if not (List.exists (fun (_, what) -> contains_substring what message)
+              !Llvm_gen.trap_sites) then
+      Alcotest.failf "no trap site says %S" message) in
+  let ok name src = row (name ^ " needs no check") (expect_trap_sites 0 src) in
+  [
+  bad "#1751: a count under the else branch of n < 64" "is not proved below 64"
+    {|let mut buf: [u8; 8];
+
+fn put(x: u64, n: u64, v: u8) {
+    if (n < 64) {
+        buf[((x >> n) & 7) as usize] = v;
+    } else {
+        buf[((x >> n) & 7) as usize] = v;
+    }
+}|};
+  bad "#1751: a count under n >= 64" "is not proved below 64"
+    {|let mut buf: [u8; 8];
+
+fn get(x: u64, n: u64) -> u8 {
+    if (n >= 64) {
+        return buf[((x >> n) & 7) as usize];
+    }
+    return 1 as u8;
+}|};
+  bad "#1751: a count held in a local" "is not proved below 64"
+    {|let mut buf: [u8; 8];
+
+fn loc(x: u64) -> u8 {
+    let n: u64 = 64;
+    return buf[((x >> n) & 7) as usize];
+}|};
+  trap "#2148: a copy of a parameter tested after it changed (in_branch)" "division by zero check remains"
+    {|extern fn ext(x: usize) -> usize;
+noinline fn in_branch(n: u32, k: u32) -> u32 {
+    let d: u32 = k;
+    k = 5;
+    if (k != 0) { return n / d; }
+    return 9;
+}|};
+  trap "#2148: a copy of a parameter tested after it changed (after_return)" "division by zero check remains"
+    {|extern fn ext(x: usize) -> usize;
+noinline fn after_return(n: u32, k: u32) -> u32 {
+    let d: u32 = k;
+    k = ext(5) as u32;
+    if (k == 0) { return 1; }
+    return n / d;
+}|};
+  trap "#2148: a copy of a parameter tested after it changed (signed_div)" "division by zero check remains"
+    {|extern fn ext(x: usize) -> usize;
+noinline fn signed_div(n: i32, k: i32) -> i32 {
+    let d: i32 = k;
+    k = ext(5) as i32;
+    if (k > 0) { return n / d; }
+    return 1;
+}|};
+  ok "#2148: a copy of a parameter that keeps its value"
+    {|fn g(n: u32, k: u32) -> u32 { let d: u32 = k; if (k != 0) { return n / d; } return 9; }|};
+  bad "#2269: a field of an element, the index sets the slice (store)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: u8; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> {0..<8 as usize} { s.r = g[0..<8]; s.n = 3; g[1].x = 7; return 1; }
+fn set9(p: &mut R) { p.x = 9; }
+fn store() -> usize { let mut s: S; s.r[fill(&s)].x = 8; return g[1].x as usize; }|};
+  bad "#2269: a field of an element, the index sets the slice (load)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: u8; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> {0..<8 as usize} { s.r = g[0..<8]; s.n = 3; g[1].x = 7; return 1; }
+fn set9(p: &mut R) { p.x = 9; }
+fn load() -> usize { let mut s: S; return s.r[fill(&s)].x as usize; }|};
+  bad "#2269: a field of an element, the index sets the slice (elem)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: u8; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> {0..<8 as usize} { s.r = g[0..<8]; s.n = 3; g[1].x = 7; return 1; }
+fn set9(p: &mut R) { p.x = 9; }
+fn elem() -> usize { let mut s: S; set9(&s.r[fill(&s)]); return g[1].x as usize; }|};
+  ok "#2269: the slice set by an earlier statement"
+    {|struct R { x: u8; y: u8; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> {0..<8 as usize} { s.r = g[0..<8]; s.n = 3; g[1].x = 7; return 1; }
+fn set9(p: &mut R) { p.x = 9; }
+fn store() -> usize { let mut s: S; let i = fill(&s); s.r[i].x = 8; return g[1].x as usize; }|};
+  bad "#2271: part of an element of an unset slice (branch)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn branch(k: usize) -> usize { let mut s: S; if (k > 1) { let a = fill(&s); } s.r[1].x = 8; return g[1].x as usize; }|};
+  bad "#2271: part of an element of an unset slice (value)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn value() -> usize { let mut s: S; s.r[1].x = fill(&s); return g[1].x as usize; }|};
+  bad "#2271: part of an element of an unset slice (field)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn field() -> usize { let mut s: S; s.r[1].x = 8; return g[1].x as usize; }|};
+  bad "#2271: part of an element of an unset slice (zero)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn zero() -> usize { let mut s: S; zero_fill(s.r[1].y); return g[1].y[2] as usize; }|};
+  bad "#2271: part of an element of an unset slice (local)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn local() -> usize { let mut r: [R; 8..]; r[1].x = 8; return g[1].x as usize; }|};
+  bad "#2271: part of an element of an unset slice (y2)" "is uninitialized on some path to this point"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn q() { let mut s: S; s.r[1].y[2] = 8; }|};
+  ok "#2271: part of an element of a set slice"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn field() -> usize { let mut s: S; let a0 = fill(&s); s.r[1].x = 8; return g[1].x as usize; }|};
+  ok "#2271: part of an element of an array"
+    {|struct R { x: u8; y: [u8; 4]; }
+struct S { r: [R; 8..]; n: usize; }
+private let mut g: [R; 8];
+fn fill(s: borrow uninit &mut S) -> u8 { s.r = g[0..<8]; s.n = 3; return 8; }
+fn q() { let mut q: [R; 8]; q[1].x = 8; }|};
+  bad "#2337: a borrow mut parameter in an inferred function value (store)" "whether parameter 'o' consumes"
+    {|linear struct O[k: usize] { n: usize; }
+private let mut victim: usize;
+noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = { n }; return o; }
+noinline fn end(o: sink O[k]) { let i = o.n; }
+noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
+fn main() -> i32 {
+  let mut o = mk(adr());
+  let f = set;
+  f(o, 77);
+  end(o);
+  return victim as i32;
+}|};
+  bad "#2337: a borrow mut parameter in an inferred function value (affine)" "whether parameter 'o' consumes"
+    {|affine struct O[k: usize] { n: usize; }
+private let mut victim: usize;
+noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = { n }; return o; }
+noinline fn end(o: sink O[k]) { let i = o.n; }
+noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
+fn main() -> i32 {
+  let mut o = mk(adr());
+  let f = set;
+  f(o, 77);
+  return victim as i32;
+}|};
+  bad "#2337: a borrow mut parameter in an inferred function value (mutf)" "whether parameter 'o' consumes"
+    {|linear struct O[k: usize] { n: usize; }
+private let mut victim: usize;
+noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = { n }; return o; }
+noinline fn end(o: sink O[k]) { let i = o.n; }
+noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
+noinline fn add(o: borrow mut O[k], n: usize) { o.n = o.n + n; }
+fn main() -> i32 {
+  let mut o = mk(adr());
+  let mut f = set; if (victim == 0) { f = add; }
+  f(o, 77);
+  end(o);
+  return victim as i32;
+}|};
+  ok "#2337: the direct call"
+    {|linear struct O[k: usize] { n: usize; }
+private let mut victim: usize;
+noinline fn adr() -> usize { let mut p: *usize = &victim; return p as usize; }
+noinline fn mk(n: usize) -> O[1] { let mut o: O[1] = { n }; return o; }
+noinline fn end(o: sink O[k]) { let i = o.n; }
+noinline fn set(o: borrow mut O[k], n: usize) { o.n = n; }
+fn main() -> i32 {
+  let mut o = mk(adr());
+  set(o, 77);
+  end(o);
+  return victim as i32;
+}|};
+  ]
+
 (* Rules E1, E2 and E4 of docs/MEMORY_MODEL.md: the checker walks the operands
    of every operation in the order they run, and judges each when the operation
    uses it (#2256, #2257, #2254, #2248, #2184, #1747, #1778, #2200). Each
@@ -43429,6 +43627,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
 let named_groups_unisolated = [
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;
+  "settled-programs", settled_program_tests;
   "function-value", function_value_tests;
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;

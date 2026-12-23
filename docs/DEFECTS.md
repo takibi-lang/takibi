@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2491 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2493 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 395 |
+| compiler | 397 |
 | kernel | 682 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 770 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1437 |
+| review | 1439 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 373 |
+| type system | 375 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 142 | 133 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 683 |
+| 2026-12 | 144 | 133 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 685 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 482 | 1 | 683 |
+| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 484 | 1 | 685 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 107 | 9 | 12 | 245 | 165 | 145 | 683 |
+| 2026-12 | 109 | 9 | 12 | 245 | 165 | 145 | 685 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -351,7 +351,7 @@ every total and trend below leaves them out.
 | D2832 | 2026-12-20 | kernel | syscall_poll_fd_ready asked only whether a connected fd had buffered data or a FIN; after #1908 released the connection on SHUT_WR/SHUT_RDWR the pin was stale, so ppoll reported 0 where Linux tcp_poll reports POLLIN|POLLOUT|POLLHUP | test | #1923,#1908 |
 | D2833 | 2026-12-20 | worker-slip | the worker edited kernel sources while its own red kernelcheck-qemu-main ran, so buildcheck-user-write-result read tcp.tkb before and syscall.tkb after the edit and failed with an undefined function, voiding the red run | none | #1923 |
 | D2834 | 2026-12-20 | tooling | the Makefile defined a variable KERNEL_RPI5_SHELL_ELF (the test kernel-shell.elf path) with the same name as run_kernel_shell_rpi5.sh's override; GNU make re-exports an environment variable with the Makefile's value, so the make kernelsh-rpi5 sub-make that run_kernel_load.py starts handed the test kernel to the runner, and perf-weekly and hwcheck-load-rpi5 booted it | build check | #1799 |
-| D2835 | 2026-12-20 | compiler | a shift amount that was not a compile-time constant was never checked against the operand width, so a count at or past it reached LLVM as poison and riscv32 hardware took it modulo 32 | type system | #1927 |
+| D2835 | 2026-12-20 | compiler | a shift amount that was not a compile-time constant was never checked against the operand width, so a count at or past it reached LLVM as poison and riscv32 hardware took it modulo 32 | type system | #1927,#1751 |
 | D2836 | 2026-12-20 | kernel | the usize hex printers (uart_put_hex_digits, ddb_put_hex) shifted by a fixed 60 and procfs_put_hex by up to 60, which wraps modulo 32 on a 32-bit usize and prints the low word twice | type system | #1927,#1844 |
 | D2837 | 2026-12-20 | kernel | siphash_rotl took any u64 count, so a rotation by 0 would also shift by 64; every caller passes a constant in 13..32, so it was unreachable | type system | #1927 |
 | D2838 | 2026-12-20 | compiler | check_const_shadowing ended in a wildcard, so a let-match or tuple binder could shadow a const while name-based folding proved a range from the const's value and the machine used the local | type system | #1930,#1713 |
@@ -458,13 +458,13 @@ every total and trend below leaves them out.
 | D3080 | 2026-12-22 | tooling | the CI time budget judged the whole job, so 20 to 60 minutes of toolchain setup on a slow package mirror read as growth of the checks | test | #2233 |
 | D3081 | 2026-12-22 | tooling | each CI part fetched 333 MB of packages afresh, 181 MB of them inside setup-ocaml, with no cache; the opam cache was taken to cover setup | test | #2233 |
 | D3082 | 2026-12-22 | compiler | a condition on a local gave a lasting fact (range, nonzero divisor, slice minimum length) although the function had made a pointer to that local, so a store through the pointer, a callee or a call inside the condition changed the value after the check and the access was out of bounds with no trap | type system | #1714,#2015 |
-| D3083 | 2026-12-22 | compiler | a condition on a reassigned parameter proved a divisor that had been copied from the parameter's earlier value, so the division by zero check was dropped | type system | #1714 |
+| D3083 | 2026-12-22 | compiler | a condition on a reassigned parameter proved a divisor that had been copied from the parameter's earlier value, so the division by zero check was dropped | type system | #1714,#2148 |
 | D3084 | 2026-12-22 | compiler | a condition on a mutable global gave a range or a slice minimum length that survived a call or a store through a pointer that changed the global | type system | #1714,#1715 |
 | D3085 | 2026-12-22 | compiler | the compile-time identity of a lock reached through an index survived a write to that index through a pointer, a callee, a field store or a global, so a guard of one element released another element's lock | type system | #1714,#2087 |
 | D3086 | 2026-12-22 | compiler | a place taken empty through an accessor call was still known empty after the accessor's index argument was assigned, so the put wrote over another record's live value and lost it | type system | #1714,#2097 |
 | D3087 | 2026-12-22 | compiler | two facts keyed by a local survived a store through an earlier pointer to it: the initialized state of a scratch element selected by it, and the witness that keeps a handle alive | type system | #1714 |
 | D3088 | 2026-12-22 | worker-slip | the first version of the #1714 fix asked whether a global name was ever bound locally, which an earlier inner shadow defeated, and its lock identity rule covered a bare index only and missed a field index | test | #1714 |
-| D3100 | 2026-12-22 | compiler | an index, a field or a slice that only a later part of the same assignment or slice expression initializes was accepted as initialized, so the store went through an unset index | type system | #2256 |
+| D3100 | 2026-12-22 | compiler | an index, a field or a slice that only a later part of the same assignment or slice expression initializes was accepted as initialized, so the store went through an unset index | type system | #2256,#2269 |
 | D3101 | 2026-12-22 | compiler | a slice or a reference was used after a later operand of the same expression had released its owner: a subslice bound, slice_copy, slice_eq, zero_fill, for-in, and stores through a field or a pointer | type system | #2257,#2184 |
 | D3102 | 2026-12-22 | compiler | a handle argument was read by the callee after a later argument had destroyed the object that it names | type system | #2254 |
 | D3103 | 2026-12-22 | compiler | a guard given as an argument counted as released while the later arguments still ran, so they could take a lower ranked or the same lock, block, or unmask IRQs under it | type system | #2248 |
@@ -484,7 +484,7 @@ every total and trend below leaves them out.
 | D3138 | 2026-12-23 | compiler | a function that returns with IRQs masked, or is marked masks_irq, could be used as a value, and the caller then counted as unmasked | type system | #2264 |
 | D3139 | 2026-12-23 | compiler | an interrupt function or the start of a debug stop could be called from any context through a value | type system | #2195 |
 | D3140 | 2026-12-23 | compiler | a consumer of a linear or affine handle or variant could be used as a value and consumed the same value any number of times | type system | #1745 |
-| D3141 | 2026-12-23 | compiler | a linear, affine or must-use result was dropped without a message when the function was called through a value | type system | #2236 |
+| D3141 | 2026-12-23 | compiler | a linear, affine or must-use result was dropped without a message when the function was called through a value | type system | #2236,#2290 |
 | D3142 | 2026-12-23 | compiler | the equality that one static name on two parameters states, or a constant static argument, was lost when the function was passed as an argument | type system | #2236 |
 | D3143 | 2026-12-23 | compiler | --external-entry and a vector table slot accepted functions with where or requires clauses, whose premises nobody establishes | type system | #2236,#2259 |
 | D3144 | 2026-12-23 | tooling | the network peers accepted TCP frames from the guest without checking their IPv4 and TCP checksums, except in the echo exchange | test | #2135 |
@@ -495,6 +495,8 @@ every total and trend below leaves them out.
 | D3149 | 2026-12-23 | tooling | the kernelsh-qemu HTTP bridge took one connection at a time and waited for its request without a limit, so a speculative connection a browser never used kept the page from loading | test | #2359 |
 | D3201 | 2026-12-23 | compiler | a u32 cast to i64 was sign-extended and a signed value cast to u64 zero-extended, so a proved index went 4 GiB below its array and a divisor proved nonzero was 0 | type system | #1753,#2316 |
 | D3202 | 2026-12-23 | compiler | an address written as an operator over literals was computed at i32 and lost its upper bits | type system | #2399 |
+| D3203 | 2026-12-23 | compiler | a store to a field of an element, through a slice that was never set, was accepted and wrote through a stale stack address | type system | #2271 |
+| D3204 | 2026-12-23 | compiler | a function with a borrow mut owner, called through an inferred function value, got the owner by value and used its bytes as an address, so safe code wrote to any address | type system | #2337 |
 | D3230 | 2026-12-23 | tooling | every build judged the z3 proof time against a wall budget set on the development host, so a correct tree failed to build on a slower machine: the first build of a new user, and a CI runner on f4bf6949e | build check | #2389 |
 | D3231 | 2026-12-23 | tooling | check_per_cpu_carried_fields.py matched its patterns over every kernel file although only a file with a per_cpu struct can declare a field, and so used 1.8 s of its 2 s CPU budget; a loaded host turned a land red | build check | #2397 |
 | D3232 | 2026-12-23 | worker-slip | the first form of the RPi5 firmware request did not write the CPU's request back to memory before dma_begin_rx invalidated its lines, while the file header said that it did | build check | #2322 |
