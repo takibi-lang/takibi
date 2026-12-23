@@ -2446,4 +2446,5 @@ Adopted.
 
 A compiler pass that acts on riscv32 only, and adds no storage there: the
 calls it makes are of the functions measured above. On arm64 it returns the
-program unchanged. The measurement of #85 slices A and B is reused.
+program unchanged. The measurement of #85 slices A and B is reused. The name rule that joined it later only accepts
+programs it refused before, and generates nothing.
