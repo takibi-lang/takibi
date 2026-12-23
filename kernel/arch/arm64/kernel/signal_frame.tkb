@@ -1,0 +1,165 @@
+// GitHub issue #1841 slice 23: the machine context of a signal frame, as
+// Linux arm64's struct rt_sigframe lays it out (arch/arm64/kernel/signal.c):
+// siginfo at 0, ucontext at 128, its sigcontext at 304 and the FPSIMD record
+// after it. kernel/kernel/syscall.tkb keeps what no register is part of
+// (siginfo, the mask, uc_stack, stack growth, the policy); a riscv tree
+// supplies the same names over its own frame.
+//
+// The validated-PC rule: the user stack is memory another thread can change
+// at any time. signal_context_read reads each value once,
+// signal_context_valid judges those copies, and signal_context_restore
+// installs the PC, SP and PSTATE from the same copies. None of the three may
+// be read from user memory again after the check. The general and vector
+// registers need no check, so restore reads them directly.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Only the FPSIMD record is written and accepted; no ESR or SVE record.
+// - signal_context_restore drops the `ok` of its register reads. It says only
+//   that the offset lies in the range, which the caller checked for
+//   SIGFRAME_SIZE bytes.
+use "kernel/arch/arm64/kernel/arch_frame.tkb";
+use "kernel/arch/arm64/kernel/frame_ref.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/mm/user_memory.tkb";
+
+const SIGFRAME_SIZE: usize = 4688;
+const SIGFRAME_UC_STACK: usize = 144;
+const SIGFRAME_UC_SIGMASK: usize = 168;
+// arm64's MINSIGSTKSZ (uapi asm/signal.h), the smallest alternate stack
+// accepted.
+const LINUX_MINSIGSTKSZ: usize = 5120;
+
+private const SIGFRAME_REGS: usize = 312;
+private const SIGFRAME_SP: usize = 560;
+private const SIGFRAME_PC: usize = 568;
+private const SIGFRAME_PSTATE: usize = 576;
+private const SIGFRAME_FPSIMD: usize = 592;
+private const SIGFRAME_FPSIMD_MAGIC: usize = 0x46508001;
+private const SIGFRAME_FPSIMD_SIZE: usize = 528;
+// EL0 may choose only the condition flags of the PSTATE it returns to.
+private const SIGFRAME_PSTATE_USER_BITS: usize = 0xF0000000;
+
+// Write the interrupted machine context into the frame at `range`, joining
+// each write's result to `sofar`: x0 as `value`, the SP as `user_sp`, and
+// everything else as `frame` holds it.
+inline fn signal_context_write(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        range: borrow UserWriteRange[current_process],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        value: usize, user_sp: usize, sofar: UserWriteResult)
+        -> UserWriteResult !{unsafe} {
+    let mut written: UserWriteResult = sofar;
+    for index: usize in 0..<31 {
+        let register: usize = frame_general(frame, index);
+        let mut saved: usize = register;
+        if (index == 0) { saved = value; }
+        written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_REGS + index * 8,
+                                  saved as u64));
+    }
+    written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_SP, user_sp as u64));
+    written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PC,
+        frame_return_address(frame) as u64));
+    written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PSTATE,
+        frame_saved_state(frame) as u64));
+    written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD,
+                              SIGFRAME_FPSIMD_MAGIC as u32));
+    written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 4,
+                              SIGFRAME_FPSIMD_SIZE as u32));
+    written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 8,
+        frame_fpsr(frame) as u32));
+    written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 12,
+        frame_fpcr(frame) as u32));
+    for word: usize in 0..<64 {
+        written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_FPSIMD + 16 + word * 8,
+            frame_vector_word(frame, word) as u64));
+    }
+    return written;
+}
+
+// The one copy of what the check judges and the restore installs.
+struct SignalContext {
+    magic_ok: bool;
+    size_ok: bool;
+    pc_ok: bool;
+    sp_ok: bool;
+    pstate_ok: bool;
+    magic: u32;
+    size: u32;
+    pc: u64;
+    sp: u64;
+    pstate: u64;
+}
+
+inline fn signal_context_read(range: borrow UserReadRange[process])
+        -> SignalContext !{unsafe} {
+    let (magic_ok, magic) = user_read_u32(range, SIGFRAME_FPSIMD);
+    let (size_ok, size) = user_read_u32(range, SIGFRAME_FPSIMD + 4);
+    let (pc_ok, pc) = user_read_u64(range, SIGFRAME_PC);
+    let (sp_ok, sp) = user_read_u64(range, SIGFRAME_SP);
+    let (pstate_ok, pstate) = user_read_u64(range, SIGFRAME_PSTATE);
+    let mut context: SignalContext = {
+        magic_ok, size_ok, pc_ok, sp_ok, pstate_ok,
+        magic, size, pc, sp, pstate
+    };
+    return context;
+}
+
+// Whether the frame is one this kernel wrote or could have written: the
+// FPSIMD record is where it belongs, and the PC is a possible instruction
+// address.
+inline fn signal_context_valid(context: SignalContext) -> bool {
+    if (context.magic_ok == false || context.size_ok == false ||
+        context.pc_ok == false || context.sp_ok == false ||
+        context.pstate_ok == false ||
+        context.magic as usize != SIGFRAME_FPSIMD_MAGIC ||
+        context.size as usize != SIGFRAME_FPSIMD_SIZE ||
+        ((context.pc as usize) & 3) != 0) {
+        return false;
+    }
+    return true;
+}
+
+// The user SP the frame returns to.
+inline fn signal_context_stack(context: SignalContext) -> usize {
+    return context.sp as usize;
+}
+
+// Put the machine context at `range` back into `here`, with the SP, PC and
+// PSTATE of `context`, which signal_context_valid accepted. Answers x0.
+inline fn signal_context_restore(range: borrow UserReadRange[current_process],
+                                 here: borrow FrameRef[process, ExceptionLevel::El0],
+                                 context: SignalContext) -> usize !{unsafe} {
+    let mut x0: usize = 0;
+    for index: usize in 0..<31 {
+        let (register_ok, register) =
+            user_read_u64(range, SIGFRAME_REGS + index * 8);
+        if (index == 0) { x0 = register as usize; }
+        frame_general_set(here, index, register as usize);
+    }
+    for word: usize in 0..<64 {
+        let (vector_ok, vector) =
+            user_read_u64(range, SIGFRAME_FPSIMD + 16 + word * 8);
+        frame_vector_word_set(here, word, vector as usize);
+    }
+    let (fpsr_ok, fpsr) = user_read_u32(range, SIGFRAME_FPSIMD + 8);
+    let (fpcr_ok, fpcr) = user_read_u32(range, SIGFRAME_FPSIMD + 12);
+    frame_fpsr_set(here, fpsr as usize);
+    frame_fpcr_set(here, fpcr as usize);
+    let kept_pstate: usize = frame_saved_state(here);
+    frame_saved_state_set(here,
+        (kept_pstate & ~SIGFRAME_PSTATE_USER_BITS) |
+        ((context.pstate as usize) & SIGFRAME_PSTATE_USER_BITS));
+    frame_user_stack_set(here, context.sp as usize);
+    frame_return_address_set(here, context.pc as usize);
+    return x0;
+}
+
+// The handler's arguments after the signal number, and its return address:
+// siginfo in x1, ucontext in x2, the restorer in x30.
+inline fn signal_handler_arguments_set(here: borrow FrameRef[process, ExceptionLevel::El0],
+                                       base: usize, restorer: usize) !{unsafe} {
+    frame_general_set(here, 1, base);
+    frame_general_set(here, 2, base + 128);
+    frame_general_set(here, 30, restorer);
+}

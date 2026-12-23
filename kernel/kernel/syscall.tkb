@@ -9,6 +9,7 @@ use "kernel/mm/user_memory.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/syscall_number.tkb";
 use "kernel/arch/@/kernel/syscall_entry.tkb";
+use "kernel/arch/@/kernel/signal_frame.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/arch_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
@@ -8348,17 +8349,6 @@ const LINUX_SI_KERNEL: u32 = 0x80;
 const LINUX_SA_RESTORER: usize = 0x04000000;
 const LINUX_SA_NODEFER: usize = 0x40000000;
 const LINUX_SA_RESETHAND: usize = 0x80000000;
-const SIGFRAME_SIZE: usize = 4688;
-const SIGFRAME_UC_SIGMASK: usize = 168;
-const SIGFRAME_REGS: usize = 312;
-const SIGFRAME_SP: usize = 560;
-const SIGFRAME_PC: usize = 568;
-const SIGFRAME_PSTATE: usize = 576;
-const SIGFRAME_FPSIMD: usize = 592;
-const SIGFRAME_FPSIMD_MAGIC: usize = 0x46508001;
-const SIGFRAME_FPSIMD_SIZE: usize = 528;
-// EL0 may choose only the condition flags of the PSTATE it returns to.
-const SIGFRAME_PSTATE_USER_BITS: usize = 0xF0000000;
 
 // GitHub issue #1138: sigaltstack(2), as Linux's do_sigaltstack. stack_t is
 // { ss_sp (u64), ss_flags (int), ss_size (u64) }: 24 bytes.
@@ -8366,9 +8356,6 @@ const LINUX_SA_ONSTACK: usize = 0x08000000;
 const LINUX_SS_ONSTACK: usize = 1;
 const LINUX_SS_DISABLE: usize = 2;
 const LINUX_SS_AUTODISARM: usize = 0x80000000;
-// arm64's MINSIGSTKSZ (uapi asm/signal.h), the smallest stack accepted.
-const LINUX_MINSIGSTKSZ: usize = 5120;
-const SIGFRAME_UC_STACK: usize = 144;
 
 // Linux's on_sig_stack: `sp` lies on the alternate stack. A stack armed
 // with SS_AUTODISARM never counts, since delivery disarms it.
@@ -8690,30 +8677,8 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
                                       altstack.flags as u32));
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK + 16,
                                       altstack.size as u64));
-            for index: usize in 0..<31 {
-                let register: usize = frame_general(frame, index);
-                let mut saved: usize = register;
-                if (index == 0) { saved = value; }
-                written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_REGS + index * 8,
-                                          saved as u64));
-            }
-            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_SP, user_sp as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PC,
-                frame_return_address(frame) as u64));
-            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_PSTATE,
-                frame_saved_state(frame) as u64));
-            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD,
-                                      SIGFRAME_FPSIMD_MAGIC as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 4,
-                                      SIGFRAME_FPSIMD_SIZE as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 8,
-                frame_fpsr(frame) as u32));
-            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_FPSIMD + 12,
-                frame_fpcr(frame) as u32));
-            for word: usize in 0..<64 {
-                written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_FPSIMD + 16 + word * 8,
-                    frame_vector_word(frame, word) as u64));
-            }
+            written = signal_context_write(current_authority, range, frame,
+                                           value, user_sp, written);
             match written {
                 UserWriteResult::Fault => { return (false, 0); }
                 UserWriteResult::Written => { return (true, base); }
@@ -9011,9 +8976,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
         let mut reset: SignalAction = { 0, handler.flags, handler.restorer, handler.mask };
         kernel_process_current_set_signal_action(current_authority, signum, reset);
     }
-    frame_general_set(here, 1, base);
-    frame_general_set(here, 2, base + 128);
-    frame_general_set(here, 30, handler.restorer);
+    signal_handler_arguments_set(here, base, handler.restorer);
     frame_user_stack_set(here, base);
     frame_return_address_set(here, handler.handler);
     return true;
@@ -9363,11 +9326,7 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
             return kernel_syscall_exit_current_process_frame(here, current_authority, process_end_signaled(LINUX_SIGSEGV));
         }
         UserReadRangeResult::Ok(range) => {
-            let (magic_ok, magic) = user_read_u32(range, SIGFRAME_FPSIMD);
-            let (size_ok, size) = user_read_u32(range, SIGFRAME_FPSIMD + 4);
-            let (pc_ok, pc) = user_read_u64(range, SIGFRAME_PC);
-            let (sp_ok, sp) = user_read_u64(range, SIGFRAME_SP);
-            let (pstate_ok, pstate) = user_read_u64(range, SIGFRAME_PSTATE);
+            let mut context: SignalContext = signal_context_read(range);
             let (mask_ok, mask) = user_read_u64(range, SIGFRAME_UC_SIGMASK);
             let (stack_sp_ok, stack_sp) = user_read_u64(range, SIGFRAME_UC_STACK);
             let (stack_flags_ok, stack_flags) = user_read_u32(range, SIGFRAME_UC_STACK + 8);
@@ -9377,43 +9336,18 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
                 return kernel_syscall_exit_current_process_frame(here, current_authority,
                     process_end_signaled(LINUX_SIGSEGV));
             }
-            if (magic_ok == false || size_ok == false || pc_ok == false ||
-                sp_ok == false || pstate_ok == false || mask_ok == false ||
-                magic as usize != SIGFRAME_FPSIMD_MAGIC ||
-                size as usize != SIGFRAME_FPSIMD_SIZE ||
-                ((pc as usize) & 3) != 0) {
+            if (signal_context_valid(context) == false || mask_ok == false) {
                 return kernel_syscall_exit_current_process_frame(here, current_authority,
                     process_end_signaled(LINUX_SIGSEGV));
             }
-            let mut x0: usize = 0;
-            for index: usize in 0..<31 {
-                let (register_ok, register) =
-                    user_read_u64(range, SIGFRAME_REGS + index * 8);
-                if (index == 0) { x0 = register as usize; }
-                frame_general_set(here, index, register as usize);
-            }
-            for word: usize in 0..<64 {
-                let (vector_ok, vector) =
-                    user_read_u64(range, SIGFRAME_FPSIMD + 16 + word * 8);
-                frame_vector_word_set(here, word, vector as usize);
-            }
-            let (fpsr_ok, fpsr) = user_read_u32(range, SIGFRAME_FPSIMD + 8);
-            let (fpcr_ok, fpcr) = user_read_u32(range, SIGFRAME_FPSIMD + 12);
-            frame_fpsr_set(here, fpsr as usize);
-            frame_fpcr_set(here, fpcr as usize);
-            let kept_pstate: usize = frame_saved_state(here);
-            frame_saved_state_set(here,
-                (kept_pstate & ~SIGFRAME_PSTATE_USER_BITS) |
-                ((pstate as usize) & SIGFRAME_PSTATE_USER_BITS));
-            frame_user_stack_set(here, sp as usize);
-            frame_return_address_set(here, pc as usize);
+            let x0: usize = signal_context_restore(range, here, context);
             kernel_process_current_set_signal_mask(mask);
             // GitHub issue #1138, Linux's restore_altstack: uc_stack goes
             // back in as a sigaltstack call from the restored SP would put
             // it, and a refusal (EPERM on that stack, EINVAL, ENOMEM) is
             // ignored as Linux ignores it.
             let restored: usize = signal_altstack_change(current_authority,
-                sp as usize, stack_sp as usize, stack_flags as usize,
+                signal_context_stack(context), stack_sp as usize, stack_flags as usize,
                 stack_size as usize);
             return syscall_signal_deliver_into(current_authority, here, x0);
         }
