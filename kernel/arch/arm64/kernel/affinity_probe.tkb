@@ -415,22 +415,44 @@ fn affinity_probe() !{unsafe} {
         svc5(WRITE_SYSCALL, AFFINITY_ABSENT_PID, descriptor_bytes as *u8 as usize, 1, 0, 0) != LINUX_EBADF) {
         affinity_fail(bs"affinity: invalid descriptor results changed on cpu 1\n");
     }
+    let descriptor_address: usize = descriptor_bytes as *u8 as usize;
     let listener: usize = svc5(SOCKET_SYSCALL, 2, 1, 0, 0, 0);
     if (listener >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: socket allocation failed on cpu 1\n");
     }
-    affinity_expect_result(bs"affinity: socket fcntl on cpu 1 expected EBADF, actual=",
-        svc5(FCNTL_SYSCALL, listener, LINUX_F_DUPFD, AFFINITY_DUP_FLOOR, 0, 0),
-        LINUX_EBADF);
     affinity_expect_result(bs"affinity: socket dup3 on cpu 1 expected EINVAL, actual=",
         svc5(DUP3_SYSCALL, listener, listener, 0, 0, 0), LINUX_EINVAL);
     // #1116: a socket that has never connected is valid, but cannot receive.
     // The read handler distinguishes ENOTCONN from an invalid descriptor.
     affinity_expect_result(bs"affinity: socket read on cpu 1 expected ENOTCONN, actual=",
-        svc5(READ_SYSCALL, listener, descriptor_bytes as *u8 as usize, 1, 0, 0),
+        svc5(READ_SYSCALL, listener, descriptor_address, 1, 0, 0),
         LINUX_ENOTCONN);
+    // #1986: F_DUPFD and dup3 share a socket as they share a file, and the
+    // copy outlives the original.
+    let copy: usize = svc5(FCNTL_SYSCALL, listener, LINUX_F_DUPFD,
+                           AFFINITY_DUP_FLOOR, 0, 0);
+    if (copy < AFFINITY_DUP_FLOOR || copy >= AFFINITY_ERROR_FLOOR) {
+        affinity_fail(bs"affinity: fcntl F_DUPFD of a socket did not answer\n");
+    }
     affinity_expect_result(bs"affinity: socket close on cpu 1 expected zero, actual=",
         svc5(CLOSE_SYSCALL, listener, 0, 0, 0, 0), 0);
+    affinity_expect_result(bs"affinity: socket copy read expected ENOTCONN, actual=",
+        svc5(READ_SYSCALL, copy, descriptor_address, 1, 0, 0),
+        LINUX_ENOTCONN);
+    // A socket onto a free number, a terminal over a socket, a socket over
+    // a terminal.
+    if (svc5(DUP3_SYSCALL, copy, copy + 1, 0, 0, 0) != copy + 1 ||
+        svc5(DUP3_SYSCALL, 1, copy + 1, 0, 0, 0) != copy + 1 ||
+        svc5(DUP3_SYSCALL, copy, copy + 1, 0, 0, 0) != copy + 1) {
+        affinity_fail(bs"affinity: dup3 of or over a socket did not answer\n");
+    }
+    // A closed source is EBADF and leaves the target open.
+    affinity_expect_result(bs"affinity: dup3 of a closed fd expected EBADF, actual=",
+        svc5(DUP3_SYSCALL, AFFINITY_ABSENT_PID, copy, 0, 0, 0), LINUX_EBADF);
+    if (svc5(CLOSE_SYSCALL, copy, 0, 0, 0, 0) != 0 ||
+        svc5(CLOSE_SYSCALL, copy + 1, 0, 0, 0, 0) != 0) {
+        affinity_fail(bs"affinity: socket copies did not close\n");
+    }
     // Null-terminated /proc in owned storage for the raw syscall ABI.
     let mut proc_path: [u8; 6];
     proc_path[0] = 0x2f;

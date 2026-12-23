@@ -539,6 +539,7 @@ fn initial_user_payload() !{unsafe} {
     for index: usize in 6..<32 { fail_if(src_loc(), peer[index] != 0xAA); }
     getpeername_connected_probe(peer as [u8; 40..], fd5_peer as [const u8; 16..]);
 
+    connected_duplicate_probe();
     let connection_b_response: [const u8; 8..] = bs"conn-B\n!";
     let socket_response: [const u8; 19..] = bs"HTTP/1.0 200 OK\r\n\r\n";
     // GitHub issue #228 (found on real hardware), reconfirmed under the
@@ -824,13 +825,20 @@ fn initial_user_payload() !{unsafe} {
     // GitHub issue #1953: listen again, let the host's C3 be queued, and
     // close the listener with C3 unaccepted: the close resets C3, as
     // Linux's inet_csk_listen_stop, and frees it (the fixture's evidence
-    // requires no connection left in the pool).
+    // requires no connection left in the pool). #1986: a duplicate made with
+    // F_DUPFD keeps the queue when fd 4 closes; its own close, the last,
+    // resets C3.
     fail_if(src_loc(), svc5(201, 4, 1, 0, 0, 0) != 0);
     payload_write_u64(signal_base, 0, 4 | (0x1 << 32));
     fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
-    payload_write_u64(signal_base, 0, 0);
+    fail_if(src_loc(), svc5(25, 4, 0, 7, 0, 0) != 7);
     fail_if(src_loc(), svc5(57, 4, 0, 0, 0, 0) != 0);
+    payload_write_u64(signal_base, 0, 7 | (0x1 << 32));
+    fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
+    payload_write_u64(signal_base, 0, 0);
+    fail_if(src_loc(), svc5(57, 7, 0, 0, 0, 0) != 0);
 
 
     /* GitHub issue #241 hardware finding: SCHEDULER_PROBE_VA used to be
@@ -2546,6 +2554,19 @@ fn getpeername_connected_probe(bytes: borrow [u8; 40..],
     // are EBADF.
     fail_if(src_loc(), svc5(210, 99, 1, 0, 0, 0) != EBADF_RC);
     fail_if(src_loc(), svc5_buffer(206, 99, bytes[0..<32], 0, 0, 0) != EBADF_RC);
+}
+
+// GitHub issue #1986: a duplicate of the connected fd 5 keeps the connection
+// when fd 5 closes, and dup3 puts it back. Everything the caller then sends
+// and reads on fd 5 goes over the connection both closes left open.
+fn connected_duplicate_probe() !{unsafe} {
+    // F_DUPFD_CLOEXEC at or above 7, then F_GETFD.
+    fail_if(src_loc(), svc5(25, 5, 1030, 7, 0, 0) != 7);
+    fail_if(src_loc(), svc5(25, 7, 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), svc5(57, 5, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(24, 7, 5, 0, 0, 0) != 5);
+    fail_if(src_loc(), svc5(25, 5, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, 7, 0, 0, 0, 0) != 0);
 }
 
 // GitHub issue #1901: accept4's SOCK_CLOEXEC sets fd 5's FD_CLOEXEC, and
