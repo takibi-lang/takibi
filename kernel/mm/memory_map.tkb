@@ -59,6 +59,16 @@ fn memory_map_empty_extents() -> RegionTyped(PageExtent) !{unsafe} {
     return region_bytes_typed__PageExtent(none);
 }
 
+// The metadata bytes as page records. The bytes are whatever RAM held at
+// boot, and `occupied` and `owner` are not valid for every byte, so this is
+// an assertion (GitHub issue #2243): the caller stores every record before
+// it reads one. page_allocator_fill_metadata does, and answers false when it
+// did not reach the last page; the region is then given up unread.
+fn memory_map_metadata_records(bytes: sink region(u8)[c, n])
+        -> RegionTyped(PageMeta) !{unsafe} {
+    return unsafe { region_bytes_typed__PageMeta(bytes) };
+}
+
 // `count` pages of RAM from `base` as page permissions: the bootstrap
 // pages and each discovered extent, once, when the allocator builds their
 // places; and a transferred page or run its holder gives back by address

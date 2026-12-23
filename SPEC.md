@@ -921,7 +921,8 @@ Rules:
   pointer's pointee, padding included, and makes the place `init`. The
   target's type must accept all-zero bytes (GitHub issue #794): a refined
   range or singleton without 0, an exhaustive enum without a 0 case, a
-  variant or a reference anywhere in it is an error, with no `unsafe`
+  slice with a minimum length, a variant, a reference or an affine or
+  linear handle anywhere in it is an error, with no `unsafe`
   escape -- initialize such a place with a value of its type.
   `assume_init(dst)` emits nothing and asserts the same inside `unsafe`; an
   `unsafe` region holding only `assume_init` calls is not a raw-authority
@@ -2172,8 +2173,10 @@ it is stored like an integer or a plain struct:
   initializer: zeroed storage selects case zero with a zeroed payload, and a
   variant initializer is rejected. Like every global without an
   initializer, its type must admit the zeroed value: a refined integer
-  whose range excludes zero, or a reference, reached through a struct
-  field, an array element or case zero's payload is rejected. A shared global still needs the ordinary synchronization
+  whose range excludes zero, an exhaustive enum without a 0 case, a slice
+  with a minimum length (`[T; N..]`), or a reference, reached through a
+  struct field, an array element or case zero's payload is rejected
+  (GitHub issue #1719). A shared global still needs the ordinary synchronization
   rules; a tag and payload read without them can tear like any multi-word
   struct.
 
@@ -4432,7 +4435,9 @@ fn f() {
   Accepted only when every byte pattern is a valid `T` and the bytes are
   there: `T` is a `packed` struct with no declared `align(N)`, every field
   is an integer (host or wire order, unrefined), an array of such, or such
-  a header in turn (no `bool`, enum, refined integer or pointer field); and
+  a header in turn. The slice's elements must be `u8` (GitHub issue
+  #2234): the minimum length counts elements, and a header over other
+  elements could write bytes that their type excludes (no `bool`, enum, refined integer or pointer field); and
   the slice's proven minimum length covers `sizeof(T)`. `&mut T` needs a
   writable slice; a readonly `[]const u8` gives only `&T`. The reference is
   derived from the slice, so it carries the slice's borrow like any
@@ -4951,7 +4956,17 @@ bytes start at `T`'s alignment and hold a whole number of elements;
 otherwise it answers `Misaligned(bytes)` and hands the bytes back
 unchanged. The typed region has a new identity, and the byte region is
 consumed. An element is indexed with `region_at` under a check of
-`region_count`.
+`region_count`. Nobody stored these bytes as a `T`, so the call needs
+`unsafe { ... }` when `T` claims more than its bytes (GitHub issue #2243;
+the list is under "Unsafe Operations", with the cast rule of #772).
+`region_slot_zero` is refused for a slot whose type does not admit zero,
+by the rule of `zero_fill`.
+
+The bytes of a fresh pool slot are not covered yet. `region_alloc` hands
+out a slot with the bytes that its chunk, or its last occupant, left in it,
+and no rule asks the program to zero or fill it before it reads a field.
+Until #2139 adds that rule, a program must do so itself when `T` claims
+more than its bytes.
 
 **Arrays of places** (GitHub issue #749, first phase) make every element
 of a region a place of its own. `places_from(r, tags)` turns
@@ -5432,7 +5447,11 @@ publish_commit(w, sequence);             // consumes w, release-stores it
   would write the publication field with an ordinary store, which no token
   orders after the payload. A record is written through the token and read
   out with `publish_copy`. Taking `&slot` for those two, and reading a
-  copied record's fields, are unaffected.
+  copied record's fields, are unaffected. The bulk forms store the field in
+  the same way and are refused too (GitHub issue #2237): `slice_copy` into
+  records, `zero_fill` of one, and a writable byte view (`p as []u8`). A
+  readonly byte view (`p as []const u8`) writes nothing and is accepted. A
+  cast of a record's pointer to another raw pointee needs `unsafe`.
 - **A record named by `&place` is taken as a reference** (GitHub issue
   #731). `publish_begin(&records[i])` (a refined index or another checked
   place) returns a `&mut` token, and the payload stores through it are not
@@ -6437,8 +6456,10 @@ Currently gates these six categories:
 - A raw cast that reinterprets memory as a pointee `U` whose type claims
   more than its bytes (GitHub issue #772): `*T as *U`, `bytes as *U`, or a
   literal address `as *U`, where `U` is, or contains through struct fields
-  and arrays, a refined or singleton integer, a `bool`, an exhaustive enum,
-  a variant or a reference. Arbitrary bytes would make that claim false
+  and arrays, a refined, singleton or `multiple(N)` integer, a `bool`, an
+  exhaustive enum, a variant, a reference, a slice, a function pointer, a
+  `SrcLoc`, or an affine or linear value or handle. Arbitrary bytes would
+  make that claim false
   when read. Plain integers, wire-order integers, raw pointers, and
   non-exhaustive enums (`_;`) name every byte pattern and stay free;
   casting to the source's own pointee (with or without `io`) makes no new
@@ -6450,9 +6471,13 @@ Currently gates these six categories:
   value claim, but the independent no_copy/guarded_by storage boundary still
   rejects whole-container byte views in both access modes (see Slices).
 - Reinterpreting a pointer or slice to a different raw pointee when the
-  source contains no_copy or guarded_by storage. This erases the type-level
+  source contains no_copy or guarded_by storage, or a publish record. This erases the type-level
   protection used by the bulk-access gate and requires an explicit trust
   boundary, even when the source's value bits have no restricted pattern.
+
+An integer, a `bool` or a pointer cannot be cast to a function pointer, a
+variant, an array or a struct at all, inside `unsafe` either (GitHub issue
+#2038). A function pointer comes from a function's name.
 
 The compiler does **not** yet ask for `unsafe` on a raw pointer dereference,
 on field access or indexing through a raw pointer, on a call of an `extern

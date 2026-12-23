@@ -3954,9 +3954,9 @@ private fn crash_snapshot_publish(cpu: CpuHere) !{unsafe} {
     write.activity_syscall = crash_snapshot_per_core[cpu].capture.activity_syscall;
     // Cache maintenance for the external debugger, not a DMA submission.
     // Flush payload before the release commit, then flush its publication word.
-    dma_prepare_tx((&crash_snapshot_published[core]) as *usize, sizeof(CrashSnapshot));
+    dma_prepare_tx(&crash_snapshot_published[core], sizeof(CrashSnapshot));
     publish_commit(write, crash_snapshot_per_core[cpu].capture.sequence);
-    dma_prepare_tx((&crash_snapshot_published[core]) as *usize, sizeof(usize));
+    dma_prepare_tx(&crash_snapshot_published[core], sizeof(usize));
     crash_report_claim();
     crash_snapshot_render(cpu);
     crash_report_release();

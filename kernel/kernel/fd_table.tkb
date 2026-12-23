@@ -878,7 +878,7 @@ struct SharedObject {
     accept_generation: [usize; LISTENER_QUEUE_CAP];
     accept_order: [u64; LISTENER_QUEUE_CAP];
     accept_next_order: u64;
-    accept_backlog: {1..<LISTENER_QUEUE_CAP + 1 as usize};
+    accept_backlog: {0..<LISTENER_QUEUE_CAP + 1 as usize};
     // GitHub issue #1953: the last reference went while the queue still
     // named connections. The object stays in the pool, unreachable by any
     // descriptor, until unified_listener_orphan_take hands its queue to the

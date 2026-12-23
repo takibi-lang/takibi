@@ -23,8 +23,10 @@ let mut first: [u8; 4];
 let mut second: [u8; 4];
 
 struct Holder { s: [u8; 4..]; }
-let mut holder: Holder;
-let mut global_slice: [u8; 4..];
+// A zeroed slice is empty, so a global one cannot promise a minimum length
+// (#1719). The places in global storage below are indexed under the runtime
+// check instead; the Makefile passes --allow-trap for them.
+let mut global_slice: []u8;
 let mut global_ptr: *u8;
 
 struct Row { n: u8; }
@@ -40,11 +42,11 @@ let mut nested: [Inner; 2];
 struct GuardLock { private word: usize; }
 let mut guard_lock: GuardLock;
 linear struct Guard[lock: addr] { private cpu: usize; }
-struct Guarded { private s: [u8; 4..] guarded_by(guard_lock); }
+struct Guarded { private s: []u8 guarded_by(guard_lock); }
 private let mut guarded: Guarded;
 
 struct cpu_authority Cpu { private id: {0..<1 as usize}; }
-struct per_cpu PerCpu { s: [u8; 4..]; bytes: [u8; 4]; }
+struct per_cpu PerCpu { s: []u8; bytes: [u8; 4]; }
 private let mut slots: [PerCpu; 1];
 
 linear struct MachineStopped[stop: addr] { private mask: usize; }
@@ -55,8 +57,7 @@ private fn preempt_off_exit() {}
 
 fn reset() {
     for i: usize in 0..<4 { first[i] = 7; second[i] = 4; }
-    holder.s = first as [u8; 4..];
-    global_slice = first as [u8; 4..];
+    global_slice = first as []u8;
     global_ptr = first;
 }
 
@@ -74,17 +75,20 @@ fn field_value(h: &mut Holder) -> u8 { field_index(h); return 9; }
 fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} { *s = second as [u8; 4..]; return 1; }
 fn local_value(s: *[u8; 4..]) -> u8 { local_index(s); return 9; }
 fn global_index() -> {0..<4 as usize} {
-    global_slice = second as [u8; 4..]; global_ptr = second; return 1;
+    global_slice = second as []u8; global_ptr = second; return 1;
 }
 fn global_value() -> u8 { global_index(); return 9; }
 
+fn holder_reset(h: &mut Holder) { reset(); h.s = first as [u8; 4..]; }
+
 fn slices() {
-    reset(); show_read("slice field load", holder.s[field_index(&holder)]);
-    reset(); holder.s[field_index(&holder)] = 9; show_store("slice field store, index");
-    reset(); holder.s[1] = field_value(&holder); show_store("slice field store, value");
+    let mut holder: Holder = { first as [u8; 4..] };
+    holder_reset(&holder); show_read("slice field load", holder.s[field_index(&holder)]);
+    holder_reset(&holder); holder.s[field_index(&holder)] = 9; show_store("slice field store, index");
+    holder_reset(&holder); holder.s[1] = field_value(&holder); show_store("slice field store, value");
     // E3: `p += e` is `p = p + e`. The place on the left is evaluated first,
     // so the sum of the new base's 4 and 5 lands in the old one.
-    reset(); holder.s[field_index(&holder)] += 5; show_store("slice field compound");
+    holder_reset(&holder); holder.s[field_index(&holder)] += 5; show_store("slice field compound");
 
     let mut s: [u8; 4..] = first as [u8; 4..];
     reset(); show_read("local slice load", s[local_index(&s)]);
@@ -96,7 +100,7 @@ fn slices() {
     reset(); show_read("global slice load", global_slice[global_index()]);
     reset(); global_slice[1] = global_value(); show_store("global slice store, value");
 
-    reset();
+    holder_reset(&holder);
     let part = holder.s[field_index(&holder)..<4];
     show_read("subslice", part[0]);
 }
@@ -147,7 +151,7 @@ fn min_length() {
 // -- Storage behind an authority.
 fn guard_index() -> {0..<4 as usize} {
     let inner: Guard[&guard_lock] = guard_take();
-    guarded_ref(inner, guarded.s) = second as [u8; 4..];
+    guarded_ref(inner, guarded.s) = second as []u8;
     guard_give(inner);
     return 1;
 }
@@ -159,23 +163,23 @@ fn guard_give(g: sink Guard[&guard_lock]) { let cpu: usize = g.cpu; }
 fn guard_value() -> u8 { guard_index(); return 9; }
 fn guarded_places() {
     let g = guard_take();
-    reset(); guarded_ref(g, guarded.s) = first as [u8; 4..];
+    reset(); guarded_ref(g, guarded.s) = first as []u8;
     show_read("guarded_ref load", guarded_ref(g, guarded.s)[guard_index()]);
-    reset(); guarded_ref(g, guarded.s) = first as [u8; 4..];
+    reset(); guarded_ref(g, guarded.s) = first as []u8;
     guarded_ref(g, guarded.s)[1] = guard_value();
     show_store("guarded_ref store");
     guard_give(g);
 }
 
 fn cpu_index(cpu: Cpu) -> {0..<4 as usize} {
-    slots[cpu].s = second as [u8; 4..]; return 1;
+    slots[cpu].s = second as []u8; return 1;
 }
 fn cpu_value(cpu: Cpu) -> u8 { cpu_index(cpu); return 9; }
 fn per_cpu_places() {
     preempt_off (cpu) {
-        reset(); slots[cpu].s = first as [u8; 4..];
+        reset(); slots[cpu].s = first as []u8;
         show_read("per-CPU load", slots[cpu].s[cpu_index(cpu)]);
-        reset(); slots[cpu].s = first as [u8; 4..];
+        reset(); slots[cpu].s = first as []u8;
         slots[cpu].s[1] = cpu_value(cpu);
         show_store("per-CPU store");
     }

@@ -43,7 +43,9 @@ use "kernel/lib/freelist.tkb";
 // copy keeps the generic type-and-capacity shape covered.
 generic struct Freelist(T: type, N: usize) {
     core: FreelistCore(N);
-    data: [T; N..];
+    // No minimum length: a pool starts zeroed, and a zeroed slice is empty
+    // (#1719). freelist_init's parameter still fixes the capacity.
+    data: []T;
 }
 
 fn freelist_init(T: type, target: &mut Freelist(T, N), data_backing: [T; N..]) {

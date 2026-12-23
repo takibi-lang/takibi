@@ -1067,6 +1067,8 @@ LINUX_USER_EXTRA_FLAGS :=
 $(LINUX_USER_DIR)/runtime_bounds/runtime_bounds_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --check-unused-file $(LINUX_USER_DIR)/runtime_bounds/contracts.tkb
 $(LINUX_USER_DIR)/runtime_bounds/runtime_bounds_exe.o: $(LINUX_USER_DIR)/runtime_bounds/contracts.tkb
 $(LINUX_USER_DIR)/runtime_bounds/runtime_bounds_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/runtime_bounds/contracts.tkb
+# Slices in global storage have no minimum length, so their places are checked at run time (#1719).
+$(LINUX_USER_DIR)/index_base_order/index_base_order_exe.o: LINUX_USER_EXTRA_FLAGS := --allow-trap
 $(LINUX_USER_DIR)/region_proto/region_proto_exe.o: LINUX_USER_EXTRA_FLAGS := --regions
 $(LINUX_USER_DIR)/place_array/place_array_exe.o: LINUX_USER_EXTRA_FLAGS := --regions
 $(LINUX_USER_DIR)/region_inspection/region_inspection_exe.o: LINUX_USER_EXTRA_FLAGS := --regions

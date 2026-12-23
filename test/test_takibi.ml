@@ -15602,7 +15602,7 @@ linear struct Owner746b[page: usize] {
 
   (* GitHub issue #744: a byte region read as typed elements. *)
   Alcotest.test_case "region_bytes_typed: typed region indexed under a count check" `Quick
-    (fun () -> ignore (infer_regions "struct Meta744 { occupied: bool; next: usize; }
+    (fun () -> ignore (infer_regions "struct Meta744 { occupied: u8; next: usize; }
         private let mut backing744: [u8; 64] align(16);
         fn use744(i: usize) -> usize !{unsafe} {
           let RegionBytes::Assumed(bytes) = region_bytes_assume((&backing744) as usize, 64) else {};
@@ -15618,7 +15618,7 @@ linear struct Owner746b[page: usize] {
         }"));
 
   Alcotest.test_case "region_bytes_typed: an index the count does not bound is refused" `Quick
-    (expect_region_error "region_at requires" "struct Meta744 { occupied: bool; next: usize; }
+    (expect_region_error "region_at requires" "struct Meta744 { occupied: u8; next: usize; }
         private let mut backing744: [u8; 64] align(16);
         fn use744(i: usize) -> usize !{unsafe} {
           let RegionBytes::Assumed(bytes) = region_bytes_assume((&backing744) as usize, 64) else {};
@@ -20649,6 +20649,11 @@ let codegen_tests = [
        rejects "refined scalar" "let mut g: {1..<10 as u8};";
        rejects "struct field" "struct S { a: u8; b: {1..<10 as u8}; }\nlet mut g: S;";
        rejects "array element" "let mut g: [{1..<10 as u8}; 4];";
+       (* GitHub issue #1719. *)
+       rejects "slice with a minimum length" "let mut g: [u8; 4..];";
+       rejects "exhaustive enum without a 0 case"
+         "enum Kind: u8 { A = 1; B = 2; }\nlet mut g: Kind;";
+       accepts "slice without one" "let mut g: []u8;";
        rejects "case-zero payload" "variant V { A({1..<10 as u8}); B; }\nlet mut g: V;";
        accepts "range containing zero" "let mut g: {0..<10 as u8};";
        accepts "non-zero payload outside case zero"
@@ -26558,7 +26563,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        (* An enum payload is fine: it decodes from the emitted layout the
           same way an integer does. *)
        expect_ok
-         "enum Kind: usize { Wake = 1; Break = 2; }
+         "enum Kind: usize { Wake = 0; Break = 2; }
           struct publish Ev { seq: usize; kind: Kind; }
           let mut slot: Ev;
           fn issue299_enum() {
@@ -28413,7 +28418,7 @@ fn check() {
 
           let mut dwarf_global_state: DwarfState = DwarfState::Busy;
           let mut dwarf_global_pair: DwarfPair = { DwarfState::Idle, 42 };
-          let mut dwarf_global_slice: [u8; 4..];
+          let mut dwarf_global_slice: []u8;
 
           fn codegen_debug_info(n: i32) -> i32 {
             let mut total: i32 = 0;
@@ -33429,7 +33434,7 @@ private inline fn transfer(source: borrow PoolLive[g], destination: borrow Runni
 |}
 
 let indexed_reference_fixture = {|
-struct RefRecord { value: usize; elements: [usize; 1..]; }
+struct RefRecord { value: usize; elements: []usize; }
 linear view RefOwner[g: usize];
 private let mut ref_record: RefRecord;
 private fn ref_new() -> RefOwner[1] { return view RefOwner[1]; }
@@ -33441,6 +33446,163 @@ private fn ref_read(owner: borrow RefOwner[g]) -> &RefRecord @ g {
   return ref_at(owner) as &RefRecord;
 }
 |}
+
+(* GitHub issues #2234, #2237, #2243, #1719, #2038: every operation that
+   changes the type of memory asks Byte_claim, so each is tried with each
+   kind of field. A row says what the type promises; a cell of the matrix is
+   an acceptance or a refusal, and both are checked. *)
+let byte_claim_tests =
+  let decls = {|enum Col: u8 { A = 0; B = 1; }
+enum NoZero: u8 { A = 1; B = 2; }
+enum Open: u8 { A = 1; _; }
+variant Var { None; Some(usize); }
+struct Rf { k: {0..<4 as usize}; }
+struct publish Pub { seq: usize; c: usize; }
+|} in
+  let t = Alcotest.test_case in
+  (* name, type, any bytes are valid, zero bytes are valid, publish *)
+  let rows = [
+    "integer", "usize", true, true, false;
+    "wire integer", "u16be", true, true, false;
+    "refined with 0", "{0..<4 as usize}", false, true, false;
+    "refined without 0", "{1..<4 as usize}", false, false, false;
+    "multiple", "multiple(8) usize", false, true, false;
+    "bool", "bool", false, true, false;
+    "enum with 0", "Col", false, true, false;
+    "enum without 0", "NoZero", false, false, false;
+    "open enum", "Open", true, true, false;
+    "slice", "[]u8", false, true, false;
+    "slice with a minimum", "[u8; 4..]", false, false, false;
+    "function pointer", "fn(usize) -> usize", false, true, false;
+    "SrcLoc", "SrcLoc", false, true, false;
+    "array", "[bool; 2]", false, true, false;
+    "nested struct", "Rf", false, true, false;
+    "publish record", "Pub", true, true, true ] in
+  let outcome infer src =
+    match infer src with
+    | _ -> None
+    | exception Types.TypeError (_, msg) -> Some msg
+    | exception Types.MultiTypeError errors ->
+        Some (String.concat "\n" (List.map snd errors)) in
+  let cell ?(infer = infer) operation accepted fragment row src =
+    match outcome infer src, accepted with
+    | None, true -> ()
+    | Some msg, false when contains_substring msg fragment -> ()
+    | None, false -> Alcotest.failf "%s of %s was accepted" operation row
+    | Some msg, _ -> Alcotest.failf "%s of %s: unexpected %s" operation row msg in
+  let regions src = infer_regions src in
+  let each operation f = t operation `Quick (fun () ->
+    List.iter (fun (row, ty, bytes, zero, publish) ->
+      f row (Printf.sprintf "%sstruct W { f: %s; }\n" decls ty)
+        ~bytes ~zero ~publish) rows) in
+  let typed_region w call = w ^ Printf.sprintf {|
+private region let mut raw: [u8; 1024] align(16);
+fn f() !{unsafe} {
+  let RegionOf(u8)::Taken(b) = region_of(raw) else { RegionOf(u8)::Gone => { return; } };
+  match %s {
+    RegionTyped(W)::Misaligned(x) => { region_release(x); }
+    RegionTyped(W)::Typed(r) => { region_release(r); }
+  }
+}|} call in
+  [ each "bytes cast to a pointer" (fun row w ~bytes ~zero:_ ~publish:_ ->
+      cell "cast" bytes "#772" row (w ^ "fn f(p: *u8) { let q = p as *W; }"));
+    each "writable byte view" (fun row w ~bytes ~zero:_ ~publish ->
+      cell "view" (bytes && not publish) (if publish then "#2237" else "#794") row
+        (w ^ "fn f(p: &mut W) { let b = p as []u8; }"));
+    each "readonly byte view" (fun row w ~bytes:_ ~zero:_ ~publish:_ ->
+      cell "view" true "" row (w ^ "fn f(p: &W) { let b = p as []const u8; }"));
+    each "raw pointer over the source" (fun row w ~bytes ~zero:_ ~publish ->
+      cell "cast" (bytes && not publish)
+        (if publish then "erasing protected storage" else "#794") row
+        (w ^ "fn f(p: &mut W) { let b = (p as *W) as *u8; }"));
+    each "zeroed global" (fun row w ~bytes:_ ~zero ~publish:_ ->
+      cell "global" zero "does not admit zero" row (w ^ "let mut g: W;"));
+    each "zero_fill" (fun row w ~bytes:_ ~zero ~publish ->
+      cell "zero_fill" (zero && not publish)
+        (if publish then "#2237" else "makes a claim zero breaks") row
+        (w ^ "fn f(p: &mut W) { zero_fill(p); }"));
+    each "slice_copy" (fun row w ~bytes:_ ~zero:_ ~publish ->
+      cell "slice_copy" (not publish) "#2237" row
+        (w ^ "fn f(d: []W, s: []const W) { let n = slice_copy(d, s); }"));
+    each "region_bytes_typed" (fun row w ~bytes ~zero:_ ~publish:_ ->
+      cell ~infer:regions "region_bytes_typed" bytes "#2243" row
+        (typed_region w "region_bytes_typed__W(b)");
+      if not bytes then
+        cell ~infer:regions "region_bytes_typed in unsafe" true "" row
+          (typed_region w "unsafe { region_bytes_typed__W(b) }"));
+    each "region_slot_zero" (fun row w ~bytes:_ ~zero ~publish:_ ->
+      cell ~infer:regions "region_slot_zero" zero "#2243" row (w ^ {|
+private let mut pool: RegionPool(W);
+fn f() !{unsafe} {
+  let g = region_pool_lock(&pool);
+  let RegionPoolAlloc(W)::Allocated(s) = region_alloc(g) else {
+    RegionPoolAlloc(W)::Full => { region_pool_unlock(g); return; }
+    RegionPoolAlloc(W)::Exhausted => { region_pool_unlock(g); return; }
+  };
+  region_slot_zero(s);
+  region_free(g, s);
+  region_pool_unlock(g);
+}|}));
+    t "header overlay needs u8 elements" `Quick (fun () ->
+      List.iter (fun (row, ty, accepted) ->
+        List.iter (fun reference ->
+          cell "overlay" accepted "elements of type" row (Printf.sprintf
+            "%sstruct packed Hdr { a: u8; b: u8; }\n\
+             fn f(s: borrow [%s; 16..]) { let h = s as %s Hdr; }"
+            decls ty reference)) ["&"; "&mut"])
+        (("u8", "u8", true)
+         :: ("i8", "i8", false) :: ("raw pointer", "*u8", false)
+         :: List.map (fun (row, ty, _, _, _) -> row, ty, false) rows));
+    t "a number becomes no function, variant, array or struct" `Quick (fun () ->
+      List.iter (fun source ->
+        List.iter (fun (target, accepted) ->
+          cell "cast" accepted "cannot cast" target (Printf.sprintf
+            "%sfn f(x: %s) !{unsafe} { let y = unsafe { x as %s }; }"
+            decls source target))
+          [ "fn(usize) -> usize", false; "Var", false; "[bool; 2]", false;
+            "usize", true; "bool", true ])
+        ["usize"; "u8"; "bool"]);
+    t "a pointer becomes no function" `Quick
+      (expect_type_error "an address is no evidence of a function"
+        "fn f(p: *u8) !{unsafe} { let y = unsafe { p as fn(u8) -> u8 }; }");
+    t "a number is stored, passed or returned as no function" `Quick (fun () ->
+      List.iter (fun body ->
+        expect_type_error "#2038" ("struct H { f: fn(u8) -> u8; }\n\
+          fn call(f: fn(u8) -> u8) -> u8 { return f(1); }\n" ^ body) ())
+        [ "fn s(h: &mut H, p: usize) { h.f = p as fn(u8) -> u8; }";
+          "fn s(p: usize) -> u8 { return call(p as fn(u8) -> u8); }";
+          "fn s(p: usize) -> fn(u8) -> u8 { return p as fn(u8) -> u8; }" ]);
+    t "a handle is a permission" `Quick (fun () ->
+      expect_type_error "handle"
+        "linear opaque struct Tok;\nfn f(s: []*Tok) { zero_fill(s); }" ());
+    t "a publish record inside a struct is still a record" `Quick (fun () ->
+      List.iter (fun body ->
+        expect_type_error "#2237" (decls ^ "struct Box { a: u8; e: [Pub; 2]; }\n" ^ body) ())
+        [ "fn f(d: []Box, s: []const Box) { slice_copy(d, s); }";
+          "fn f(p: &mut Box) { zero_fill(p); }";
+          "fn f(p: &mut Box) { let b = p as []u8; }" ]);
+    t "nor is it assigned inside a variant or an indexed struct (#2279)" `Quick (fun () ->
+      let decls = decls ^ {|variant V { N; A(Pub); }
+variant P { N; A(usize); }
+struct H { v: V; }
+struct W[n: usize] { k: usize @ n; r: Pub; }
+struct Q[n: usize] { k: usize @ n; r: usize; }
+let mut g: V; let mut src: Pub; let mut h: H; let mut h2: H;
+let mut p1: P; let mut p2: P;
+|} in
+      List.iter (fun body ->
+        expect_type_error "cannot be assigned as a whole" (decls ^ body) ())
+        [ "fn f(p: *W[3], q: *W[3]) { *p = *q; }"; "fn f() { g = V::A(src); }";
+          "fn f() { h = h2; }"; "fn f() { h.v = h2.v; }" ];
+      List.iter (fun body -> ignore (infer (decls ^ body)))
+        [ "fn f(p: *Q[3], q: *Q[3]) { *p = *q; }"; "fn f() { p1 = p2; }" ]);
+    t "a zeroed tuple payload (#2272)" `Quick (fun () ->
+      let global payload =
+        "struct S { a: u32; }\nvariant V { A(" ^ payload ^ "); N; }\nlet mut g: V;" in
+      List.iter (fun payload ->
+        expect_type_error "does not admit zero" (global payload) ())
+        [ "({5..<9 as usize}, u8)"; "(&S, u8)" ];
+      ignore (infer (global "({0..<9 as usize}, u8)"))) ]
 
 (* GitHub issue #988: --require-execution-model. Each case writes its files
    and policy to a fresh directory, parses them as distinct source files
@@ -42713,6 +42875,7 @@ let named_groups_unisolated = [
   "protocol-action-values", protocol_value_tests;
   "net-capability", net_capability_tests;
   "protocol-state-access", sealed_access_tests;
+  "byte-claims", byte_claim_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
 ]

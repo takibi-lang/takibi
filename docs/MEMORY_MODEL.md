@@ -426,7 +426,7 @@ and "goal" is the rule.
 | `region_of`, `region_table_of` | first claim of the backing, checked at run time | nothing | no |
 | `region_split`, `region_merge`, `region_count`, `region_release`, `places_*`, `slots_*` | the region | facts about it when it is consumed | no |
 | `region_at` | borrow of the region; `&mut` needs it exclusively | F1 | no |
-| `region_into_bytes`, `region_bytes_typed` | the region | the target is uninitialized unless zeroed | no |
+| `region_into_bytes`, `region_bytes_typed` | the region | the target is uninitialized unless zeroed | `region_bytes_typed` to a type with a claim: now yes, goal yes; otherwise no |
 | `region_bytes_assume`, `*_unproven` | the caller shows what the name claims | nothing | now no, goal yes |
 | `io_handle_attach` | consumes the byte region of the registers | nothing | no |
 | `region_table_lock`, `region_pool_lock`, `region_pool_unlock` | as any lock | F3 at the release | no |
@@ -444,7 +444,7 @@ and "goal" is the rule.
 | `region_held_view_drop`, `region_inspection_drop` | the authority; no live borrow | borrows from it; the element stays | no |
 | `region_pool_next`, `region_pool_holds`, `region_pool_holds_slot`, `region_pool_empty_chunks` | the pool guard; they give numbers and names, not access | nothing | no |
 | `region_pool_lock_is_held`, `region_pool_lock_contended_hint` | none; the answer may be old at once | nothing | no |
-| `region_slot_zero` | the slot; exclusive | facts about it; all bytes become initialized | no |
+| `region_slot_zero` | the slot; exclusive; zero is valid for the type | facts about it; all bytes become initialized | no |
 | **Memory helpers** | | | |
 | `slice_copy(d, s)` | exclusive on `d`, shared on `s`; no overlap | facts about `d` | no |
 | overlapping copy (memmove) | exclusive on the whole range | facts about it | not in the language yet; #2135 |

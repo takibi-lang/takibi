@@ -73,9 +73,9 @@ def publisher_body(schema):
         else:
             parts.append('write.' + field + '=crash_snapshot_per_core[cpu].capture.' + field + ';')
     parts.extend([
-        'dma_prepare_tx((&crash_snapshot_published[core]) as *usize,sizeof(CrashSnapshot));',
+        'dma_prepare_tx(&crash_snapshot_published[core],sizeof(CrashSnapshot));',
         'publish_commit(write,crash_snapshot_per_core[cpu].capture.sequence);',
-        'dma_prepare_tx((&crash_snapshot_published[core]) as *usize,sizeof(usize));',
+        'dma_prepare_tx(&crash_snapshot_published[core],sizeof(usize));',
         'crash_report_claim();crash_snapshot_render(cpu);crash_report_release();}'])
     return re.sub(r'\s+', '', ''.join(parts))
 

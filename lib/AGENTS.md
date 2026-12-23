@@ -76,6 +76,13 @@ unless `type_inf.ml`'s `check_integer_literal_target_shape` names `T`. Add its
 arm, and an Alcotest case per literal position (return, `let`, argument,
 struct literal field, assignment); #1024 found `SrcLoc` accepting `5` this way.
 
+What a type claims beyond its bytes is decided in one place,
+`byte_claim.ml`: whether every byte pattern is a value, whether zero bytes
+are, and whether the storage holds a permission or a publish record. A new
+operation that changes the type of memory (a cast, a view, a built-in over a
+region) asks it, and does not carry a list of its own. It names every
+`Ast.type_expr` constructor, and a missing one is a build error.
+
 For a new wrapper or pointer-shaped `Ast.type_expr` constructor, check
 `type_inf.ml`'s core type matches, which the compiler checks for
 exhaustiveness; `llvm_gen.ml`'s `Ast.type_expr` matches, which it does not;

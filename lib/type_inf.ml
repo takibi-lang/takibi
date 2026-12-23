@@ -1209,71 +1209,6 @@ and overlay_invalid_reason (senv : senv) (ty : Ast.type_expr) : string option =
   | _ -> Some (Printf.sprintf "%s has invalid bit patterns or is not \
                                plain bytes" (Ast.show_type_expr ty))
 
-(* GitHub issue #772: the narrower question for a raw reinterpreting
-   pointer cast (`*u8 as *T`, `addr as *T`, `slice as *T`): does T hold a
-   value whose type claims more than its bytes do -- a refined or singleton
-   integer, a bool, an enum or variant, or a reference? Raw pointers,
-   integers of any width, padding and fn pointers stay raw-world data. *)
-let rec raw_claim_reason (senv : senv) eenv (seen : string list) (ty : Ast.type_expr)
-    : string option =
-  match ty with
-  | Ast.TypeRefined _ -> Some "a refined integer field"
-  | Ast.TypeSingleton _ -> Some "a singleton integer field"
-  | Ast.TypeBool -> Some "a bool field"
-  | Ast.TypeRef _ | Ast.TypeRefMut _ -> Some "a reference field"
-  | Ast.TypeVariant _ -> Some "a variant field"
-  | Ast.TypeArray (elem, _) | Ast.TypeIo elem -> raw_claim_reason senv eenv seen elem
-  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
-      if StringMap.mem name eenv then
-        (* A non-exhaustive enum names every value of its underlying type. *)
-        (match StringMap.find name eenv with
-         | (_, _, true) -> None
-         | _ -> Some (Printf.sprintf "exhaustive enum '%s'" name))
-      else if Hashtbl.mem variant_defs name then
-        Some (Printf.sprintf "variant '%s'" name)
-      else if List.mem name seen then None
-      else
-        (match StringMap.find_opt name senv with
-         | Some (fields, _, _) ->
-             List.find_map (fun (fname, fty) ->
-               Option.map (fun why -> Printf.sprintf "field '%s.%s': %s" name fname why)
-                 (raw_claim_reason senv eenv (name :: seen) fty)) fields
-         | None -> None)
-  | _ -> None
-
-(* GitHub issue #794: does an all-zero byte pattern make a false claim in T?
-   `zero_fill` stores exactly that pattern, so it is refused (no `unsafe`
-   escape) when the answer is yes: a refined range or singleton without 0,
-   an exhaustive enum without a 0 case, a variant, or a reference. *)
-let rec zero_invalid_reason (senv : senv) eenv (seen : string list) (ty : Ast.type_expr)
-    : string option =
-  match ty with
-  | Ast.TypeRefined (lo, hi, _, _) ->
-      if lo <= 0 && 0 < hi then None
-      else Some (Printf.sprintf "a refined integer {%d..<%d} excludes 0" lo hi)
-  | Ast.TypeSingleton (base, Ast.StaticInt 0) -> zero_invalid_reason senv eenv seen base
-  | Ast.TypeSingleton _ -> Some "a singleton integer other than 0"
-  | Ast.TypeRef _ | Ast.TypeRefMut _ -> Some "a reference (zero is null)"
-  | Ast.TypeVariant _ -> Some "a variant"
-  | Ast.TypeArray (elem, _) | Ast.TypeIo elem -> zero_invalid_reason senv eenv seen elem
-  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
-      if StringMap.mem name eenv then
-        (match StringMap.find name eenv with
-         | (_, _, true) -> None
-         | (_, cases, _) when List.exists (fun (_, v) -> v = 0) cases -> None
-         | _ -> Some (Printf.sprintf "exhaustive enum '%s' has no 0 case" name))
-      else if Hashtbl.mem variant_defs name then
-        Some (Printf.sprintf "variant '%s'" name)
-      else if List.mem name seen then None
-      else
-        (match StringMap.find_opt name senv with
-         | Some (fields, _, _) ->
-             List.find_map (fun (fname, fty) ->
-               Option.map (fun why -> Printf.sprintf "field '%s.%s': %s" name fname why)
-                 (zero_invalid_reason senv eenv (name :: seen) fty)) fields
-         | None -> None)
-  | _ -> None
-
 let rec const_type_size (senv : senv) (ty : Ast.type_expr) : int option =
   match ty with
   | Ast.TypeBool | Ast.TypeU8 | Ast.TypeI8 -> Some 1
@@ -2613,6 +2548,32 @@ let affine_opaque_names = ref StringSet.empty
    and cast-away; affine alone permits weakening. *)
 let linear_opaque_names = ref StringSet.empty
 
+(* What a type promises beyond its bytes; see lib/byte_claim.ml. *)
+let byte_claim ?zero_variant (senv : senv) eenv (ty : Ast.type_expr) : Byte_claim.t =
+  let held_kind = function
+    | Some (Ast.KindAffine | Ast.KindLinear) -> true
+    | Some Ast.KindPlain | None -> false in
+  let variant name args =
+    let params = Option.fold ~none:0 ~some:List.length
+      (Hashtbl.find_opt generic_variant_params name) in
+    Option.map (fun cases ->
+      if params = 0 || params <> List.length args then cases
+      else with_variant_type_args name (List.map of_ast args) (fun () ->
+        List.map (fun (case, payload) ->
+          (case, Option.map (fun ty -> to_ast (of_ast ty)) payload)) cases))
+      (Hashtbl.find_opt variant_defs name) in
+  Byte_claim.of_type ?zero_variant
+    { fields = (fun name ->
+        Option.map (fun (fields, _, _) -> fields) (StringMap.find_opt name senv));
+      enum = (fun name ->
+        Option.map (fun (_, cases, non_exhaustive) ->
+          (non_exhaustive, List.map snd cases)) (StringMap.find_opt name eenv));
+      variant;
+      handle = (fun name -> StringSet.mem name !affine_opaque_names
+                            || StringSet.mem name !linear_opaque_names);
+      owner = (fun name -> held_kind (Hashtbl.find_opt indexed_struct_kinds name));
+      is_publish = Publish_registry.is_publish } ty
+
 (* The ownership kind of a resolved type, once the program's declarations
    are registered. The flow checks and the common IR (lib/ir_lower.ml) ask
    the same functions. *)
@@ -3194,23 +3155,8 @@ let rec contains_stable_owner_value_ty t = match repr t with
    the token; these store the record itself. A record embedded by value in
    an ordinary struct is stored by assigning that struct, so fields are
    followed. Pointers are not -- storing a pointer writes no record. *)
-let rec type_contains_publish (senv : senv) (t : Ast.type_expr) = match t with
-  | Ast.TypeNamed name ->
-      Publish_registry.is_publish name
-      || (match StringMap.find_opt name senv with
-          | Some (fields, _, _) ->
-              List.exists (fun (_, ft) -> type_contains_publish senv ft) fields
-          | None -> false)
-  | Ast.TypeArray (t, _) | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeIo t
-  | Ast.TypeSingleton (t, _) -> type_contains_publish senv t
-  | _ -> false
-
-let rec contains_publish_value_ty (senv : senv) t = match repr t with
-  | TStruct name -> type_contains_publish senv (Ast.TypeNamed name)
-  | TIo t | TArray (t, _) | TSingleton (t, _) | TExists (_, _, _, t) ->
-      contains_publish_value_ty senv t
-  | TTuple ts -> List.exists (contains_publish_value_ty senv) ts
-  | _ -> false
+let contains_publish_value_ty (senv : senv) t =
+  (byte_claim senv StringMap.empty (to_ast t)).publish <> None
 
 let publish_whole_store_message =
   "a publish record cannot be assigned as a whole: the store would write its \
@@ -3287,6 +3233,19 @@ let reject_bulk_access senv loc ty =
   | Some name -> raise (TypeError (loc, Printf.sprintf
       "bulk access contains no_copy storage '%s'; use its field API or explicit trusted initialization"
       name))
+
+(* GitHub issue #2237: a bulk write stores the publication field of a
+   publish record with ordinary stores, exactly as a whole assignment does
+   (#554). Reading the bytes writes no record and stays legal. *)
+let reject_bulk_write senv loc ty =
+  reject_bulk_access senv loc ty;
+  if contains_publish_value_ty senv ty then
+    raise (TypeError (loc, Printf.sprintf
+      "bulk write to %s, which is or holds a publish record: it would store \
+       the publication field with no write token to order it after the \
+       payload. Write the payload through publish_begin's token; the bytes \
+       can be read through `as []const u8` (GitHub issue #2237)"
+      (to_string ty)))
 
 let reject_no_copy_whole_store senv loc ty =
   reject_guarded_aggregate senv loc ty;
@@ -3404,40 +3363,13 @@ let check_private_default_construction ~zeroed (senv : senv) loc ty =
   walk [] ty
 
 (* GitHub issue #906: a global without an initializer is zero-filled, so
-   its type must admit the all-zero bit pattern. Walks struct fields,
-   array elements and variant case zero's payload; a refined integer
-   whose range excludes zero has no zeroed value. *)
-let check_zero_admissible (senv : senv) loc name ty =
-  let reject what =
-    raise (TypeError (loc, Printf.sprintf
-      "global '%s' has no initializer, so it starts zeroed, but %s does not \
-       admit zero; give it an initializer" name what)) in
-  let rec walk seen ty =
-    let ty = repr ty in
-    if not (List.mem ty seen) then begin
-      let seen = ty :: seen in
-      match ty with
-      | TRefinedInt (lo, hi, _) ->
-          if not (lo <= 0 && 0 < hi) then
-            reject (Printf.sprintf "its refined range {%d..<%d}" lo hi)
-      | TRef _ | TRefMut _ -> reject "a reference type"
-      | TIndexedStruct (sname, _) | TStruct sname ->
-          (match StringMap.find_opt sname senv with
-           | Some (fields, _, _) ->
-               List.iter (fun (_, fty) -> walk seen (of_ast fty)) fields
-           | None -> ())
-      | TVariant (vname, _, targs) ->
-          (match Hashtbl.find_opt variant_defs vname with
-           | Some ((_, payload) :: _) ->
-               with_variant_type_args vname targs (fun () ->
-                 Option.iter (fun pty -> walk seen (of_ast pty)) payload)
-           | _ -> ())
-      | TArray (ety, n) -> if n > 0 then walk seen ety
-      | TIo ety | TSingleton (ety, _) | TExists (_, _, _, ety) -> walk seen ety
-      | _ -> ()
-    end
-  in
-  walk [] ty
+   its type must admit the all-zero bit pattern. *)
+let check_zero_admissible (senv : senv) eenv loc name ty =
+  match (byte_claim senv eenv (to_ast ty)).zero with
+  | None -> ()
+  | Some why -> raise (TypeError (loc, Printf.sprintf
+      "global '%s' has no initializer, so it starts zeroed, but its type \
+       does not admit zero (%s); give it an initializer" name why))
 
 let dma_prefix_constructors : (string, Ast.loc) Hashtbl.t = Hashtbl.create 4
 let dma_prefix_owner_candidates = ref StringSet.empty
@@ -4028,7 +3960,7 @@ let check_null_pointer_literal loc (src_expr : Ast.expr) (tgt : ty) =
 (* GitHub issue #772: a raw cast that reinterprets memory as a different
    pointee (`*u8 as *T`, `slice as *T`, a literal address `as *T`) lets
    arbitrary bytes stand for T. When T holds a value whose type claims more
-   than its bytes (raw_claim_reason), reading it could yield a false claim
+   than its bytes (Byte_claim), reading it could yield a false claim
    -- a refined field out of range, a bool that is neither -- so the cast
    needs `unsafe`. Casting to the source's own pointee makes no new claim. *)
 let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
@@ -4042,7 +3974,7 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
     | _ -> false in
   match tgt_pointee with
   | Some p when not (same_pointee p) ->
-      (match raw_claim_reason senv eenv [] (to_ast p) with
+      (match (byte_claim senv eenv (to_ast p)).bytes with
        | None -> ()
        | Some why ->
            if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
@@ -4066,11 +3998,12 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
            (* A reinterpretation must not silently erase the protection that
               the bulk-access gate reads from the pointee's type. *)
            if no_copy_in_value_ty senv sp <> None
-              || guarded_storage_in_ast senv [] (to_ast sp) <> None then
+              || guarded_storage_in_ast senv [] (to_ast sp) <> None
+              || contains_publish_value_ty senv sp then
              if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
              else raise (TypeError (loc,
-               "erasing protected storage through a raw-pointer cast requires unsafe; its no_copy or guarded_by boundary would be lost"));
-           (match raw_claim_reason senv eenv [] (to_ast sp) with
+               "erasing protected storage through a raw-pointer cast requires unsafe; its no_copy, guarded_by or publish boundary would be lost"));
+           (match (byte_claim senv eenv (to_ast sp)).bytes with
             | None -> ()
             | Some why ->
                 if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
@@ -4082,6 +4015,70 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
                      as %s }` to mark it (GitHub issue #794)"
                     (to_string src_ty) (to_string tgt) why (to_string tgt)))))
   | _ -> ()
+
+(* GitHub issue #2038: the types an integer (or a bool) may be cast to. The
+   other arms of the cast rule have settled references, slices, enums and
+   the wire-order integers; what is left either has a rule of its own below
+   (pointers, refined integers) or is not made from a number at all. Every
+   constructor is named, so a new type is refused or allowed here by a
+   decision and not by a default. *)
+let check_scalar_cast_target loc (src_ty : ty) (tgt : ty) =
+  let refuse how = raise (TypeError (loc, Printf.sprintf
+    "cannot cast %s to %s: %s" (to_string src_ty) (to_string tgt) how)) in
+  let rec go t = match repr t with
+    | TBool | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64
+    | TIsize | TUsize | TU16Be | TU32Be
+    | TRefinedInt _ | TMultiple _ | TPtr _ | TAlignedPtr _ | TVar _ -> ()
+    | TIo inner | TSingleton (inner, _) -> go inner
+    | TFun _ ->
+        refuse "a number is no evidence of a function; use a function's name \
+                (GitHub issue #2038)"
+    | TVariant _ -> refuse "construct a variant with one of its cases"
+    | TArray _ -> refuse "an array is initialized element by element"
+    | TStruct _ | TIndexedStruct _ -> refuse "a struct is initialized field by field"
+    | TTuple _ | TExists _ | TView _ | TSlice _ | TRef _ | TRefMut _
+    | TSrcLoc | TVoid -> refuse "it is not a number or an address" in
+  go tgt
+
+(* GitHub issue #2243: two region built-ins give a type to bytes that nobody
+   stored as that type. region_bytes_typed__T reads existing bytes, so it
+   follows the rule of the cast `bytes as *T` (#772). region_slot_zero stores
+   zeros, so it follows the rule of zero_fill (#794). Both names are
+   generated per element type (Region_builtin), which is the one place the
+   type is still written: in the name. *)
+let check_region_claims senv eenv loc fname (param_tys : ty list) =
+  let after prefix name =
+    let n = String.length prefix in
+    if String.starts_with ~prefix name
+    then Some (String.sub name n (String.length name - n)) else None in
+  let claim_of elem =
+    let ty = match elem with
+      | "u8" -> Ast.TypeU8 | "u16" -> Ast.TypeU16 | "u32" -> Ast.TypeU32
+      | "u64" -> Ast.TypeU64 | "usize" -> Ast.TypeUsize
+      | "i8" -> Ast.TypeI8 | "i16" -> Ast.TypeI16 | "i32" -> Ast.TypeI32
+      | "i64" -> Ast.TypeI64 | "isize" -> Ast.TypeIsize
+      | "bool" -> Ast.TypeBool
+      | name -> Ast.TypeNamed name in
+    byte_claim senv eenv ty in
+  match after "region_bytes_typed__" fname, param_tys with
+  | Some elem, _ ->
+      Option.iter (fun why ->
+        if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+        else raise (TypeError (loc, Printf.sprintf
+          "%s lets arbitrary bytes stand for a value whose type claims more \
+           than its bytes (%s); write `unsafe { %s(...) }` to mark it \
+           (GitHub issue #2243)" fname why fname))) (claim_of elem).bytes
+  | None, slot :: _ when fname = "region_slot_zero" ->
+      let elem = match strip_singleton slot with
+        | TIndexedStruct (name, _) -> after "RegionSlot__" name
+        | _ -> None in
+      Option.iter (fun elem ->
+        Option.iter (fun why -> raise (TypeError (loc, Printf.sprintf
+          "region_slot_zero would store all-zero bytes into '%s', whose type \
+           makes a claim zero breaks (%s); widen the field to admit zero, or \
+           initialize the slot field by field (GitHub issue #2243)" elem why)))
+          (Byte_claim.zero_store (claim_of elem))) elem
+  | None, _ -> ()
 
 let check_nonliteral_ptr_cast_needs_unsafe loc (src_expr : Ast.expr) (tgt : ty) =
   if not (is_literal_derived src_expr) then
@@ -5380,7 +5377,16 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                          (to_string src_ty) (to_string tgt) (to_string tgt)));
                      note_type_checker_unsafe_use ();
                      tgt
-                 | TSlice (_, n, access) ->
+                 | TSlice (elem, n, access) ->
+                     (* GitHub issue #2234: the length test below counts
+                        bytes, and writes through the header store bytes;
+                        both hold for a u8 element only. *)
+                     if repr elem <> TU8 then
+                       raise (TypeError (e.loc, Printf.sprintf
+                         "cannot view %s as %s: a header overlay views the \
+                          bytes of a u8 slice, and this slice has elements \
+                          of type %s"
+                         (to_string src_ty) (to_string tgt) (to_string elem)));
                      let pointee = match tgt with
                        | TRef t | TRefMut t -> t | _ -> assert false in
                      (* GitHub issue #637: a checked header overlay. The
@@ -5623,6 +5629,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                            `unsafe { ... as %s }` to mark it"
                           (to_string src_ty) (to_string tgt) n_dst n_dst
                           (to_string tgt))))
+                 | TFun _ ->
+                     raise (TypeError (e.loc, Printf.sprintf
+                       "cannot cast pointer to %s: an address is no evidence \
+                        of a function; use a function's name (GitHub issue #2038)"
+                       (to_string tgt)))
                  | _ ->
                      raise (TypeError (e.loc,
                        Printf.sprintf
@@ -5758,6 +5769,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                         refined_or_base ?ob tgt (Some lo) (Some hi)
                       with Unify_error _ -> tgt)
                  | _ ->
+                     check_scalar_cast_target e.loc src_ty tgt;
                      (* A refined integer (e.g. a for-loop-proven
                         `{0..<4 as usize}` index) cast straight to a
                         pointer -- same GitHub issue #15/#102 checks as the
@@ -5781,6 +5793,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                    even for a literal address. Literal-derived non-io
                    addresses and real-object addresses (`&x`) remain legal
                    without unsafe, subject to the aligned-pointer proof. *)
+                check_scalar_cast_target e.loc src_ty tgt;
                 check_kinded_ptr_cast_needs_unsafe e.loc e tgt;
                 check_aligned_ptr_cast_needs_unsafe e.loc e tgt;
                 check_io_ptr_cast_needs_unsafe e.loc tgt;
@@ -7452,7 +7465,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            let ev = fresh () in
            unify_at d.loc dt (TSlice (ev, 0, Ast.SliceWritable));
            unify_at s.loc st (TSlice (ev, 0, Ast.SliceReadonly));
-           reject_bulk_access senv e.loc ev;
+           reject_bulk_write senv e.loc ev;
            TUsize
        | _ -> raise (TypeError (e.loc,
            "slice_copy expects 2 arguments: slice_copy(dst, src)")))
@@ -7472,14 +7485,15 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            let dt = infer_expr senv eenv tyenv fenv d in
            (match fname, repr dt with
             | "zero_fill", (TSlice (p, _, _) | TPtr p | TAlignedPtr (_, p) | TRefMut p) ->
-                reject_bulk_access senv d.loc p
+                reject_bulk_write senv d.loc p
             | _ -> ());
            (* GitHub issue #794: zeroes must be a valid pattern of the
               target; there is no `unsafe` escape -- initialize by type. *)
            (match fname, repr dt with
             | "zero_fill", (TSlice (p, _, _) | TPtr p | TRefMut p)
               when (match repr p with TVar _ -> false | _ -> true) ->
-                (match zero_invalid_reason senv eenv [] (to_ast p) with
+                (match Byte_claim.zero_store
+                         (byte_claim ~zero_variant:false senv eenv (to_ast p)) with
                  | Some why ->
                      raise (TypeError (d.loc, Printf.sprintf
                        "zero_fill would store all-zero bytes into %s, whose \
@@ -7771,6 +7785,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               it here would trade a clean, expected TypeError for an
               internal-error codegen crash, so this keeps the exact
               pre-#323 rejection for this one shape instead. *)
+           check_region_claims senv eenv e.loc fname param_tys;
            let arg_tys = List.map2 (fun (arg : Ast.expr) pt ->
              match arg.desc with
              | StructLit _ -> infer_expr senv eenv tyenv fenv arg
@@ -8612,11 +8627,12 @@ and byte_view_cast senv eenv (e : Ast.expr) src_ty tgt el_want want_min want_acc
       ~claim:(Printf.sprintf "sizeof(%s) >= %d" (size_claim_name (to_ast pointee)) want_min)
       (to_ast pointee) (fun size -> Printf.sprintf "(>= %s %d)" size want_min);
   if want_access = Ast.SliceWritable then begin
+    reject_bulk_write senv e.loc pointee;
     if shared then
       raise (TypeError (e.loc, Printf.sprintf
         "cannot cast shared %s to writable %s; use `[]const u8`"
         (to_string src_ty) (to_string tgt)));
-    match raw_claim_reason senv eenv [] (to_ast pointee) with
+    match (byte_claim senv eenv (to_ast pointee)).bytes with
     | None -> ()
     | Some why ->
         if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
@@ -13420,7 +13436,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                raise (TypeError (loc,
                  Printf.sprintf "immutable global '%s' must have an initializer; use 'let mut' for uninitialized globals" name));
              check_private_default_construction ~zeroed:true senv loc ty;
-             check_zero_admissible senv loc name ty;
+             check_zero_admissible senv eenv loc name ty;
              genv
          | Some { desc = Ast.StructLit exprs; loc } ->
              (match repr ty with

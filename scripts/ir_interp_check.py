@@ -38,7 +38,7 @@ REFUSED = {
 VIOLATIONS = {
     "elf64_validate": "exclusive borrow of 'image'",
     "foreach": "exclusive borrow of 'b'",
-    "index_base_order": "exclusive borrow of 'first'",
+    "index_base_order": "exclusive borrow of 'second'",
     "intrusive_pool": "a second exclusive borrow of 'pool_r'",
     "page_pool": "exclusive borrow of 'page_pool'",
     "pool_space_replay": "a second exclusive borrow of 'replay_process'",
