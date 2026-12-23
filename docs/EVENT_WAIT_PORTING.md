@@ -8,9 +8,8 @@ and lists what a RISC-V arch layer must provide.
 ## 1. The arm64 contract the kernel relies on
 
 Lowering today (`lib/llvm_gen.ml`): `interrupt_wait()` is `WFE`,
-`interrupt_notify()` is `SEV`. Other targets are refused with "interrupt
-event wait/notify is not implemented" (compile-only probe on #85; #1557
-moves the refusal to type checking). The idle loops use `wfi()` directly
+`interrupt_notify()` is `SEV`; on riscv32 they are calls (2.2). Other
+targets are refused at type checking (#1557). The idle loops use `wfi()` directly
 (`cpu_wait_for_interrupt()` on the unlanded #1551 branch).
 
 The properties callers depend on:
@@ -99,7 +98,9 @@ The IPI is the ACLINT SSWI (D58).
 
 `kernel/arch/riscv/kernel/event_wait.tkb` implements it as `arch_event_wait`
 and `arch_event_notify`; its header says how one SSWI serves both a notify
-and a stop. The compiler does not lower the two builtins to them yet.
+and a stop. On riscv32 the compiler turns each call of the two builtins into
+a call of these functions (`lib/event_call.ml`), and refuses a program that
+does not define them.
 
 Lost-wakeup argument: (a) a local ISR before the mask sets `event[self]`
 on its return, so the check skips `wfi`; (b) a local interrupt after the

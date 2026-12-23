@@ -455,7 +455,7 @@ Until then the operation is reported as unsupported.
 | functions that a `protocol` generates | `Protocol` | 5 |
 | `io_read_span`, `io_write_span`, `io_span_*`, `io_readv`, `io_writev` | `Io_span` | 5 |
 | **Machine** | `Machine` with the row of `Instr_spec`, whose `role` says whether it masks or unmasks interrupts | 2 |
-| `interrupt_wait`, `interrupt_notify` | `Cpu_event` | 2 |
+| `interrupt_wait`, `interrupt_notify` | `Cpu_event`; on riscv32 a `call` of `arch_event_wait` or `arch_event_notify` (#85) | 2 |
 | `vector_table`, `exception_entry`, `exception_restore` | not functions; `entry` items of the program (section 8) | 6 |
 
 A call of a compiler-generated function that has no row and no operation is

@@ -746,6 +746,8 @@ CORE_SET = [
     "kernel/platform/soc_i9/memory.tkb",
     "kernel/platform/soc_i9/uart.tkb",
     "kernel/platform/soc_i9/world_stop.tkb",
+    # #85: what interrupt_wait and interrupt_notify call on riscv32.
+    "kernel/arch/riscv/kernel/event_wait.tkb",
 ]
 CORE_FRONTIER = ("type-check", "Undefined function: disk_status")
 # The functions the core set's type-check reports undefined (#1841 slice
@@ -771,14 +773,7 @@ UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
 # error with the same file and message as a row, an error the compiler does
 # not reach in a function that has already failed, and whatever the phases
 # after type-check would report.
-_NO_EVENT = (" has no lowering for target 'riscv32-unknown-none-elf': "
-             "interrupt event wait/notify needs a retained event (ARM "
-             "wfe/sev), and WFI is not a substitute")
-CORE_DIAGNOSTICS = frozenset([
-    # The event wait has no riscv lowering yet (docs/EVENT_WAIT_PORTING.md).
-    ("kernel/kernel/workload_profile.tkb", "interrupt_wait" + _NO_EVENT),
-    ("kernel/kernel/process.tkb", "interrupt_notify" + _NO_EVENT),
-])
+CORE_DIAGNOSTICS = frozenset()
 CORE_SUMMARY_RE = re.compile(
     r"^Error: \d+ function\(s\) failed to type-check \(listed above\)$")
 

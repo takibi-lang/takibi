@@ -14,7 +14,7 @@
 //      debug stop is served at once, also when it arrives during the
 //      handler, the quiescent one only at the unmask (#1841 slice 21);
 //      prints PASS;
-//   6. waits with arch_event_wait for arch_event_notify (#85): notified
+//   6. waits with interrupt_wait for interrupt_notify (#85): notified
 //      before the wait and in its sleep, by its own hart and by another,
 //      with a stop on the same SSWI, and after an interrupt; prints PASS;
 //   7. takes one timer interrupt inside el1_preempt_spin's loop (#1841
@@ -713,7 +713,8 @@ fn stops_check() {
     uart_puts(stops_pass_line());
 }
 
-// GitHub issue #85: arch_event_wait on hart 1, notified by hart 0. Every
+// GitHub issue #85: interrupt_wait on hart 1, notified by hart 0; the
+// compiler makes them calls of event_wait.tkb's two functions. Every
 // wait has the hart's own timer as a watchdog, so a lost wake ends in a
 // FAIL line: a wait that took longer than half of it slept through its
 // notify. Each case starts with no event left over.
@@ -735,14 +736,14 @@ let mut event_sie_ok: bool;
 // Call with sstatus.SIE clear, or a trap may set another.
 fn event_drain() {
     riscv_event_trap_return();
-    arch_event_wait();
+    interrupt_wait();
 }
 
 fn event_wait_was_short() -> bool {
     let limit: usize = tick_interval * EVENT_WATCHDOG_TICKS;
     riscv_timer_arm(limit);
     let (start, start_hi) = riscv_time_now_lo_hi();
-    arch_event_wait();
+    interrupt_wait();
     let (end, end_hi) = riscv_time_now_lo_hi();
     riscv_timer_disarm();
     return end - start < limit / 2;
@@ -813,17 +814,17 @@ fn event_await_asleep(phase: usize) {
 }
 
 fn event_check() {
-    if (stop_await(&event_phase, EVENT_READY)) { arch_event_notify(); }
+    if (stop_await(&event_phase, EVENT_READY)) { interrupt_notify(); }
     atomic_word_store(&event_phase, EVENT_SENT);
     event_await_asleep(EVENT_SLEEPS);
-    arch_event_notify();
+    interrupt_notify();
     event_await_asleep(EVENT_SLEEPS_OPEN);
     riscv_ipi_reason_set(1, IPI_REASON_DEBUG_STOP);
-    arch_event_notify();
+    interrupt_notify();
     let done: bool = stop_await(&event_phase, EVENT_DONE);
     // The same hart notifies, then waits.
     event_drain();
-    arch_event_notify();
+    interrupt_notify();
     let own_ok: bool = event_wait_was_short();
     if (done == false || event_before_ok == false || own_ok == false) {
         stops_fail(event_before_fail_line());

@@ -30773,19 +30773,22 @@ fn check() {
            "dma_prepare_tx on target 'riscv32-unknown-none-elf' needs the Zicbom extension (+zicbom in --features)"
            "fn rv_dma(p: *align(DMA_CACHE_LINE) u8) { dma_prepare_tx(p, DMA_CACHE_LINE); }" ()));
 
-  (* GitHub issue #1557: interrupt_wait/interrupt_notify have no RV32
-     lowering; the type checker refuses each one on riscv32 with its own
-     message, and keeps accepting them on aarch64 and thumbv7em, where
-     codegen lowers them. *)
+  (* GitHub issue #1557: a riscv32 program that does not define the
+     function behind interrupt_wait or interrupt_notify (#85) is refused by
+     the type checker, which names it; aarch64 and thumbv7em lower both. *)
   Alcotest.test_case "issue #1557: interrupt event builtins are rejected on riscv32 at type-check time" `Quick
     (fun () ->
        let rv = "riscv32-unknown-none-elf" in
        with_codegen_target rv (fun () ->
          expect_type_error
-           ("interrupt_wait has no lowering for target '" ^ rv ^ "'")
+           ("interrupt_wait has no lowering for target '" ^ rv ^ "' in this \
+             program: it is a call of arch_event_wait there, which the \
+             program does not define; arch_event_wait and arch_event_notify \
+             are in kernel/arch/riscv/kernel/event_wait.tkb")
            "fn rv_wait() { interrupt_wait(); }" ();
          expect_type_error
-           ("interrupt_notify has no lowering for target '" ^ rv ^ "'")
+           ("interrupt_notify has no lowering for target '" ^ rv ^ "' in this \
+             program: it is a call of arch_event_notify there")
            "fn rv_notify() { interrupt_notify(); }" ();
          (* GitHub issue #1867 (decision A'): the DMA cache builtins
             and fixed DMA records are accepted on riscv32 now; their
@@ -30806,6 +30809,66 @@ fn check() {
                Alcotest.failf "%s: expected %S in:\n%s" triple insn ir)
              ["\"wfe\""; "\"sev\""]))
          ["aarch64-none-elf"; "thumbv7em-none-eabi"]);
+
+  (* GitHub issue #85: on riscv32 the two builtins are calls of the program's
+     arch_event_wait and arch_event_notify, wherever they stand, and the
+     functions' effects count. aarch64 ignores functions of those names. *)
+  Alcotest.test_case "issue #85: interrupt event builtins are calls on riscv32" `Quick
+    (fun () ->
+       let functions = "fn arch_event_wait() !{may_block} {}
+         fn arch_event_notify() {}
+         " in
+       let src = functions ^ "enum E { A; B; }
+         fn f(n: usize, e: E) {
+           while (n == 1) { if (n == 2) { interrupt_wait(); } }
+           for i: usize in 0..<3 { interrupt_notify(); }
+           match e { E::A => { interrupt_notify(); } _ => { interrupt_wait(); } }
+         }" in
+       let calls triple =
+         with_codegen_target triple (fun () ->
+           ignore (gen_codegen src);
+           let text = Llvm.string_of_llvalue
+               (snd (Hashtbl.find Llvm_gen.functions "f")) in
+           List.map (count_substring text)
+             ["@arch_event_wait("; "@arch_event_notify("; "wfe"; "sev"]) in
+       Alcotest.(check (list int)) "riscv32" [2; 2; 0; 0]
+         (calls "riscv32-unknown-none-elf");
+       Alcotest.(check (list int)) "aarch64" [0; 0; 2; 2]
+         (calls "aarch64-none-elf");
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         let ir = List.assoc "f" (List.map (fun ((f : Ast.func), r) -> (f.name, r))
+           (let prog = Declared_type_resolver.run (Monomorphize.run
+              (Dma_fixed_record.run (Publish_record.run (parse src)))) in
+            Expr_types.enabled := true;
+            Fun.protect ~finally:(fun () ->
+                Expr_types.enabled := false; Expr_types.reset ())
+              (fun () ->
+                 Ir_lower.lower_program (Type_inf.infer_program prog) prog))) in
+         (match ir with
+          | Error _ -> Alcotest.fail "f does not lower to the common IR"
+          | Ok f ->
+              let text = Ir.func_text f in
+              Alcotest.(check int) "IR calls" 2
+                (count_substring text "call arch_event_wait(");
+              Alcotest.(check int) "no IR event" 0
+                (count_substring text "cpu_event"));
+         expect_type_error "arch_event_wait"
+           (functions ^ "fn irq() !{interrupt} { interrupt_wait(); }") ();
+         expect_type_error "arch_event_wait"
+           "fn arch_event_wait() !{may_block} {}
+            fn arch_event_notify() { arch_event_wait(); }
+            fn irq() !{interrupt} { interrupt_notify(); }" ();
+         expect_type_error "interrupt_wait expects no arguments"
+           (functions ^ "fn g() { interrupt_wait(1); }") ();
+         List.iter (fun (message, src) ->
+           expect_type_error message (src ^ " fn g() { interrupt_wait(); }") ())
+           [ "must declare !{may_block}", "fn arch_event_wait() {}";
+             "must take no parameters",
+             "fn arch_event_wait(n: usize) !{may_block} {}";
+             "must return nothing",
+             "fn arch_event_wait() -> usize !{may_block} { return 1; }";
+             "must not be private",
+             "private fn arch_event_wait() !{may_block} {}" ]));
 
   (* GitHub issue #1578: the declarations and builtins the riscv32 sweep
      found reaching a codegen error (exception_entry/exception_restore as

@@ -86,16 +86,35 @@ let dma_cache_contract () = !dma_cache
    event (wfe/sev) only on ARM.  One function decides it for both the type
    checker (which rejects the builtin on a configured target without one)
    and codegen, so the two stages cannot disagree.  WFI is deliberately not
-   a substitute: it does not retain a notification (#85). *)
+   a substitute: it does not retain a notification (#85).  On riscv32 the
+   pair are two functions of the program instead, and Event_call has turned
+   the calls into theirs before the type checker asks here; a builtin that is
+   left is in a program without the function. *)
+let interrupt_event_function builtin =
+  match !configured, builtin with
+  | Some triple, "interrupt_wait" when starts_with triple "riscv32" ->
+      Some "arch_event_wait"
+  | Some triple, "interrupt_notify" when starts_with triple "riscv32" ->
+      Some "arch_event_notify"
+  | _ -> None
+
 let interrupt_event_asm ~notify triple =
+  let builtin = if notify then "interrupt_notify" else "interrupt_wait" in
   if starts_with triple "aarch64" || starts_with triple "arm"
      || starts_with triple "thumb" then
     Ok (if notify then "sev" else "wfe")
+  else if starts_with triple "riscv32" then
+    Error (Printf.sprintf
+      "%s has no lowering for target '%s' in this program: it is a call of \
+       %s there, which the program does not define; arch_event_wait and \
+       arch_event_notify are in kernel/arch/riscv/kernel/event_wait.tkb"
+      builtin triple
+      (if notify then "arch_event_notify" else "arch_event_wait"))
   else
     Error (Printf.sprintf
       "%s has no lowering for target '%s': interrupt event wait/notify needs \
        a retained event (ARM wfe/sev), and WFI is not a substitute"
-      (if notify then "interrupt_notify" else "interrupt_wait") triple)
+      builtin triple)
 (* GitHub issue #1578: exception_entry / exception_restore emit a
    target-specific save/restore sequence, so only a triple with a frame
    kind has a lowering.  Like [interrupt_event_asm], one function decides

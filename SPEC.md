@@ -4788,9 +4788,13 @@ remain available for legacy allocations but do not carry this guarantee.
 a compiler-only ISR/normal-context memory boundary (side-effecting empty
 inline asm with a memory clobber, no hardware barrier instruction).
 `interrupt_wait()` / `interrupt_notify()` are a race-free event-wait pair
-on ARM/AArch64 (`wfe`/`sev`); the type checker rejects them on any other
-configured target (RISC-V, x86) rather than silently lowering to a racy
-`wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
+on ARM/AArch64 (`wfe`/`sev`). On riscv32, which has no retained event, they
+are calls of two functions the program must define, `arch_event_wait()`
+(declared `!{may_block}`) and `arch_event_notify()`, whose effects count as
+in any call; the kernel's are in `kernel/arch/riscv/kernel/event_wait.tkb`
+(#85). A riscv32 program without the function, and any other configured
+target (riscv64, x86), is a type error rather than a silent lowering to a
+racy `wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
 likewise rejected at type check on a target with no DMA cache-maintenance
 contract, which includes RISC-V; so are a device protocol's generated
 cache steps and a `dma_fixed` record's allocation. The same rule covers

@@ -7042,7 +7042,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            (match Target_info.device_barrier_lowering ~what:fname triple with
             | Ok () -> ()
             | Error message -> raise (TypeError (e.loc, message)))
-       | ("interrupt_wait" | "interrupt_notify"), Some triple ->
+       | ("interrupt_wait" | "interrupt_notify"), Some triple when args = [] ->
            (match Target_info.interrupt_event_asm
                     ~notify:(fname = "interrupt_notify") triple with
             | Ok _ -> ()

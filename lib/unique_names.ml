@@ -52,7 +52,11 @@ let run_func ~taken (fdef : Ast.func) : Ast.func =
     let desc = match e.desc with
       | Ast.Var n -> Ast.Var (look env n)
       | Call (n, args) ->
-          let written = List.hd (String.split_on_char '$' n) in
+          (* On riscv32 Event_call has put its function in the place of an
+             event builtin, whose name is the one written (#85). *)
+          let written = match Hashtbl.find_opt Event_call.sites e.loc with
+            | Some builtin -> builtin
+            | None -> List.hd (String.split_on_char '$' n) in
           let n = match StringMap.find_opt written env with
             | Some n' when StringMap.mem n taken || StringMap.mem written taken
                            || Language_words.is_reserved_function_name n ->
