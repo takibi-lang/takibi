@@ -546,7 +546,7 @@ fn kernel_syscall_exec_argv_copy(destination: borrow [u8; 512..]) !{unsafe} {
     let mut slot: ProcessSlot = kernel_syscall_process_slot();
     let guard = process_run_lock();
     let copied: usize = slice_copy(destination as []u8,
-        scheduled_process_command_line(guard, slot) as []u8);
+        scheduled_process_exec_of_slot(guard, slot).command_line as []u8);
     process_run_unlock(guard);
 }
 fn kernel_syscall_exec_clear() {
@@ -587,7 +587,7 @@ fn syscall_exec_inode_number(token: SyscallExecInode) -> usize {
     return token.inode;
 }
 
-private fn syscall_exec_inode_store(guard: borrow ProcessRunGuard[lock],
+private fn syscall_exec_inode_store(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                     token: SyscallExecInode) {
     scheduled_process_set_exec_inode(guard,
         kernel_syscall_process_slot(), token.inode);
@@ -6068,7 +6068,7 @@ private fn syscall_pipe_probe_command() -> bool {
     let mut slot: ProcessSlot = kernel_syscall_process_slot();
     if (scheduled_process_slot_valid(slot) == false) { return false; }
     let guard = process_run_lock();
-    let command = scheduled_process_command_line(guard, slot);
+    let command = scheduled_process_exec_of_slot(guard, slot).command_line as [u8; 512..];
     let expected = bs"/bin/pipe-probe\0";
     let mut matches: bool = true;
     for index: usize in 0..<16 {
@@ -6273,7 +6273,7 @@ private fn syscall_terminal_ppoll_probe() -> bool {
     let mut slot: ProcessSlot = kernel_syscall_process_slot();
     if (scheduled_process_slot_valid(slot) == false) { return false; }
     let guard = process_run_lock();
-    let command = scheduled_process_command_line(guard, slot);
+    let command = scheduled_process_exec_of_slot(guard, slot).command_line as [u8; 512..];
     let expected = bs"/bin/ppoll-probe\0";
     let mut matches: bool = true;
     for index: usize in 0..<17 {
@@ -6418,7 +6418,7 @@ private fn kernel_syscall_note_init_child_exit(status: ProcessEnd) !{unsafe} {
     let mut image: [u8; INIT_CHILD_EXIT_IMAGE_BYTES];
     let guard = process_run_lock();
     let parent: usize = kernel_process_current_parent_pid(guard);
-    let command = scheduled_process_command_line(guard, slot);
+    let command = scheduled_process_exec_of_slot(guard, slot).command_line as [u8; 512..];
     for index: usize in 0..<INIT_CHILD_EXIT_IMAGE_BYTES {
         image[index] = command[index];
     }

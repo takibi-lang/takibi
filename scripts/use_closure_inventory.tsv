@@ -5,7 +5,7 @@
 # fix a `ref` row by adding the `use` it lacks, then delete the row.
 # ref<TAB>file<TAB>name<TAB>kind<TAB>declared_in | cycle<TAB>files
 cycle	kernel/arch/arm64/kernel/console.tkb,kernel/drivers/serial/pl011.tkb,kernel/printk/log.tkb
-cycle	kernel/kernel/process.tkb,kernel/kernel/process_signal_state.tkb
+cycle	kernel/kernel/process.tkb,kernel/kernel/process_exec_state.tkb,kernel/kernel/process_signal_state.tkb
 cycle	kernel/mm/memory_map.tkb,kernel/mm/page.tkb
 ref	kernel/arch/arm64/kernel/arch_frame.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
@@ -605,39 +605,14 @@ ref	kernel/kernel/uart_irq_affinity.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/uart_irq_affinity.tkb	workload_profile_irq_exit	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/kernel/workload_evidence.tkb	AARCH64_NR_CLOCK_NANOSLEEP	const	kernel/kernel/syscall.tkb
 ref	kernel/kernel/workload_evidence.tkb	AARCH64_NR_NANOSLEEP	const	kernel/kernel/syscall.tkb
-ref	kernel/kernel/workload_evidence.tkb	ProcessCurrent	type	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	ProcessPinResult	type	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	ProcessState	type	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	SECONDARY_CORE_ID	const	kernel/arch/arm64/kernel/secondary.tkb
 ref	kernel/kernel/workload_evidence.tkb	WorkloadPeerNetWakeResult	type	kernel/kernel/syscall.tkb
 ref	kernel/kernel/workload_evidence.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/workload_evidence.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/workload_evidence.tkb	kernel_ddb_console_hold_armed	global	kernel/arch/arm64/kernel/exception_evidence.tkb
 ref	kernel/kernel/workload_evidence.tkb	kernel_ddb_console_test_enabled	global	kernel/arch/arm64/kernel/exception_evidence.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_core0_idle_was_seen	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_current_affinity_mask	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_current_parent_pid	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_current_pending_block_reason	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_current_pid	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_online_mask	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_parent_is_root_locked	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_pid_blocked_in_uart_read	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_pid_log_wait	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_pid_parked_on_signal	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_pin_current_locked	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_tick_wake_watch	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_tick_wake_watched_core_locked	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	kernel_process_tick_wake_watched_first_locked	fn	kernel/kernel/process.tkb
 ref	kernel/kernel/workload_evidence.tkb	kernel_syscall_process_slot	fn	kernel/kernel/syscall.tkb
 ref	kernel/kernel/workload_evidence.tkb	kernel_workload_console_ddb_hold	fn	kernel/kernel/console_contention_evidence.tkb
-ref	kernel/kernel/workload_evidence.tkb	mutex_irq_restore	fn	kernel/lib/pool_lock.tkb
-ref	kernel/kernel/workload_evidence.tkb	mutex_irq_save	fn	kernel/lib/pool_lock.tkb
-ref	kernel/kernel/workload_evidence.tkb	process_run_lock	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	process_run_unlock	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	scheduled_process_command_line	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/workload_evidence.tkb	terminal_is_canonical	fn	kernel/drivers/serial/terminal_state.tkb
-ref	kernel/kernel/workload_evidence.tkb	terminal_rx_pending	fn	kernel/drivers/serial/terminal_state.tkb
-ref	kernel/kernel/workload_evidence.tkb	terminal_rx_queued	fn	kernel/drivers/serial/terminal_state.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/workload_profile.tkb	irq_save	fn	kernel/arch/arm64/boot/cpu.tkb

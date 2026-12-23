@@ -75,6 +75,7 @@ use "kernel/drivers/block/memory.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process_exec_state.tkb";
 
 // The two inittab entries, told apart by the tag they pass rather than by
 // their pid -- a respawned entry gets a new pid and is still the same
@@ -1824,7 +1825,7 @@ fn workload_ordinary_placement_note_syscall(number: usize) {
     let cpu: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
     let guard = process_run_lock();
     let command_line: [u8; 512..] =
-        scheduled_process_command_line(guard, kernel_syscall_process_slot());
+        scheduled_process_exec_of_slot(guard, kernel_syscall_process_slot()).command_line as [u8; 512..];
     let is_busybox_sleep: bool =
         slice_eq(command_line[0..<11], bs"/bin/sleep\0");
     let parent_pid: usize = kernel_process_current_parent_pid(guard);

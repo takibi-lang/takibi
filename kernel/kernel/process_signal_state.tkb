@@ -119,8 +119,9 @@ inline fn scheduled_process_own_current(
     return &scheduled_process_record_current(running).own.part;
 }
 
-// The own part, for whoever creates the process or removes it.
-inline fn scheduled_process_own_owned(
+// The own part, for whoever creates the process. Private: an owner does not
+// say that its process runs nowhere (scheduled_process_running_take).
+private inline fn scheduled_process_own_owned(
         owner: borrow ScheduledProcessOwner[process])
         -> &mut ProcessOwnPart @ process !{unsafe} {
     return &scheduled_process_record_owned(owner).own.part;

@@ -2,7 +2,7 @@
 """Controls for ProcessRecord mint scope and destructive annotation retention."""
 
 from control_patch import replace_once, replace_in_function
-from check_process_record_bare_uses import PARTS_PATH, PATH, part_problems, problems
+from check_process_record_bare_uses import PATH, part_problems, parts_text, problems
 from pass_line import report_pass
 
 
@@ -40,7 +40,7 @@ def main() -> int:
     for name, changed in controls.items():
         assert changed != source, f"control {name} did not change the input"
         assert problems(changed), f"control {name} was accepted"
-    parts = PARTS_PATH.read_text()
+    parts = parts_text()
     assert not part_problems(parts), "the production parts must pass"
     # GitHub issue #2325: a part that another file or a lock-free view reaches.
     part_controls = {
@@ -53,6 +53,14 @@ def main() -> int:
         "any lock's guard": replace_in_function(
             parts, "fn scheduled_process_run_live_locked(",
             "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
+        "public exec part": replace_once(parts, "private part: ProcessExecPart;", "part: ProcessExecPart;"),
+        "public identity part": replace_once(parts, "private part: ProcessIdentityPart;", "part: ProcessIdentityPart;"),
+        "exec part by any lock's guard": replace_in_function(
+            parts, "fn scheduled_process_exec_of_slot(",
+            "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
+        "public owner accessor": replace_once(
+            parts, "private inline fn scheduled_process_identity_owned(",
+            "inline fn scheduled_process_identity_owned("),
         "unreviewed accessor": parts +
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessRunPart @ record { return &record.run.part; }\n",

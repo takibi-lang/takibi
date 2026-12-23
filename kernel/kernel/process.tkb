@@ -27,6 +27,7 @@ use "kernel/kernel/protocol_trace.tkb";
 use "kernel/kernel/el1_preempt_scenario.tkb";
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process_signal_state.tkb";
+use "kernel/kernel/process_exec_state.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
 // A process slot remains the temporary address-space key, but process.tkb
 // owns no table details. scheduled_process_alloc/reap are the lifecycle
@@ -358,20 +359,11 @@ struct ProcessRecord {
     // process only while a pid named a table row.
     pid: usize;
     start_time_ticks: u64;
-    // With no setpgid API, each session has exactly one process group.
-    // Both IDs are inherited by fork and preserved by exec. Zero is the
-    // boot thread's group, and PID 1's until it creates its userspace
-    // session.
-    session_id: usize;
-    // Bounded kernel-owned diagnostic copy. procfs must never retain or
-    // revisit userspace argv pointers while a process can exit or replace
-    // its address space underneath the read.
-    command_line: [u8; 512];
-    command_line_length: usize;
-    // Snapshot of the selected executable name. Zero length means no name
-    // has been published for this process.
-    private executable_path: [u8; 256];
-    private executable_path_length: {0..<257 as usize};
+    // GitHub issue #2135: what the process executes, under the run lock, and
+    // its identity, which only the process itself uses
+    // (kernel/kernel/process_exec_state.tkb).
+    exec: ProcessExecCell;
+    identity: ProcessIdentityCell;
     saved_sp: usize;
     ordinary_saved_sp: usize;
     // Physical SP_EL1 ownership, separate from logical Ready/Running state.
@@ -409,15 +401,6 @@ struct ProcessRecord {
     // The set a blocked rt_sigtimedwait accepts, which belongs to the
     // process whose frame is parked, not to the syscall dispatcher globally.
     sigwait_set: u64;
-    // GitHub issue #1138: read and written only by the process itself (its
-    // sigaltstack, its signal delivery and rt_sigreturn) and copied into a
-    // fork child while that child is still Constructing, so no lock.
-    signal_altstack: SignalAltStack;
-    // GitHub issue #1147: umask(2)'s mask, stored XORed with Linux's
-    // initial 0022 so a zeroed record (process_pool_alloc_held) reads as
-    // that. Read and written only by the process itself and copied into a
-    // fork child while it is Constructing, so no lock; execve keeps it.
-    umask_from_default: usize;
     // GitHub issue #1172: setitimer's ITIMER_REAL. itimer_real_due is the
     // absolute generic-counter time of the next SIGALRM, 0 while disarmed;
     // the interval is kept in ticks for the rearm and in microseconds for
@@ -441,11 +424,6 @@ struct ProcessRecord {
     cpu_system_ticks: usize;
     cpu_children_user_ticks: usize;
     cpu_children_system_ticks: usize;
-    // GitHub issue #1176: the process's ids. Read and written only by the
-    // process itself (the uid/gid syscalls) and copied into a fork child
-    // while it is Constructing, so no lock; execve keeps them (there are
-    // no set-user-ID images here).
-    credentials: ProcessCredentials;
     // GitHub issue #1322: this process's kernel_activity word while it is off
     // a CPU. Saved and restored at the stack handoff, in padding.
     parked_activity: KernelActivity;
@@ -511,7 +489,6 @@ struct ProcessRecord {
     // It lives here because the record now survives the exit -- see
     // kernel_process_child_exit. Meaningful only while state is Exited.
     exit_status: ProcessEnd;
-    exec_image_live: bool;
     // GitHub issue #392: kernel/kernel/syscall.tkb's own per-process
     // state, which had nowhere to live but an array keyed by this
     // record's slot. It is reached through the accessors below; that file
@@ -522,11 +499,6 @@ struct ProcessRecord {
     // survives core migration. (The inetd_mode flag beside it went with
     // inetd mode in #835.)
     init_signal_wait_logged: bool;
-    // GitHub issue #591: the ext2 inode execve named (ext2 inode numbers are
-    // 32-bit); zero means none was resolved. Its own field since #1559 (D13):
-    // packed above command_line_length it needed a 64-bit usize. Placed in
-    // the padding before affinity_mask so the record does not grow.
-    exec_inode: u32;
     // GitHub issue #9: sched_setaffinity's mask, one bit per CPU. 0 means
     // the process never set one, which is every online CPU.
     affinity_mask: usize;
@@ -934,7 +906,7 @@ private fn scheduled_process_mint_pid() -> usize {
 // the session it leads. Under the run lock the new record's own pid is
 // assigned in the same section, so two records can never both pass.
 private fn scheduled_process_pid_in_use_locked(
-        guard: borrow ProcessRunGuard[lock], pid: usize) -> bool !{unsafe} {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], pid: usize) -> bool !{unsafe} {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     let mut used: bool = false;
@@ -948,8 +920,8 @@ private fn scheduled_process_pid_in_use_locked(
                     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
                         ProcessRecordLookup::Absent => { cursor = next; continue; }
                     };
-                    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-                    if (record.pid == pid || record.session_id == pid) {
+                    let mut ids: ProcessIds = process_ids_of_found(found, guard);
+                    if (ids.pid == pid || ids.session_id == pid) {
                         used = true;
                         walking = false;
                     }
@@ -1195,26 +1167,26 @@ private inline fn scheduled_process_locked_view_new(
 }
 
 private inline fn scheduled_process_locked_view_payload(
-        source: borrow ProcessRecordLockedView[lock, &scheduled_process_pool])
+        source: borrow ProcessRecordLockedView[lock, pool])
         -> &mut ProcessRecord @ lock !{unsafe} {
     return region_held_record(source.live);
 }
 
 private inline fn scheduled_process_transfer_locked_loan(
-        source: borrow ProcessRecordLockedView[lock, &scheduled_process_pool],
+        source: borrow ProcessRecordLockedView[lock, pool],
         destination: borrow ProcessRunGuard[lock])
         -> &mut ProcessRecord @ lock !{unsafe, loan_transfer} {
     return scheduled_process_locked_view_payload(source);
 }
 
 private inline fn scheduled_process_locked_view_drop(
-        source: sink ProcessRecordLockedView[lock, &scheduled_process_pool]) {
+        source: sink ProcessRecordLockedView[lock, pool]) {
     region_held_view_drop(source.live);
 }
 
 // The found record's reference, tied to the run guard. The view ends here.
-private inline fn scheduled_process_record_found(
-        found: sink ProcessRecordLockedView[lock, &scheduled_process_pool],
+inline fn scheduled_process_record_found(
+        found: sink ProcessRecordLockedView[lock, pool],
         guard: borrow ProcessRunGuard[lock])
         -> &mut ProcessRecord @ lock !{unsafe} {
     let record = scheduled_process_transfer_locked_loan(found, guard);
@@ -1750,6 +1722,12 @@ struct ProcessDiagnosticSnapshot {
 
 const DDB_PROCESS_RECORDS: usize = 32;
 const DDB_COMMAND_BYTES: usize = 24;
+
+// The debugger's copy of a command line (process_command_stopped).
+struct ProcessCommandStopped {
+    length: usize;
+    bytes: [u8; DDB_COMMAND_BYTES];
+}
 const DDB_PROCESS_PROBE_BUDGET: usize = 64;
 
 struct ProcessDdbRecord {
@@ -1876,10 +1854,10 @@ private fn scheduled_process_ddb_record(
         result.tick_wake_due =
             atomic_u64_cell_load(&kernel_process_tick_wake_due[core]);
     }
-    result.command_length =
-        record.command_line_length & PROCESS_COMMAND_LENGTH_MASK;
+    let mut command: ProcessCommandStopped = process_command_stopped(stopped, &record.exec);
+    result.command_length = command.length;
     for index: usize in 0..<DDB_COMMAND_BYTES {
-        result.command[index] = record.command_line[index];
+        result.command[index] = command.bytes[index];
     }
     return result;
 }
@@ -1945,7 +1923,7 @@ fn kernel_process_current_stopped_crash_detail(
         ProcessRecordStopped::Present(inspected) => {
             let record = scheduled_process_stopped_transfer(inspected, stopped);
             let mut image: usize = 0;
-            if (record.exec_image_live) { image = 1; }
+            if (process_exec_image_live_stopped(stopped, &record.exec)) { image = 1; }
             let status_ptr: usize = record.wait4_status_ptr;
             scheduled_process_stopped_view_drop(inspected);
             return (status_ptr, image);
@@ -2543,68 +2521,68 @@ const PROCESS_EXEC_ARGC_SHIFT: usize = 10;
 const PROCESS_EXEC_ARGC_MASK: usize = 0x3C00;
 const PROCESS_EXEC_PENDING: usize = 0x4000;
 
-fn scheduled_process_exec_pending(guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> bool {
+fn scheduled_process_exec_pending(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) -> bool {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return false; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    return (record.command_line_length & PROCESS_EXEC_PENDING) != 0;
+    let exec: &mut ProcessExecPart = scheduled_process_exec_found(found, guard);
+    return (exec.command_line_length & PROCESS_EXEC_PENDING) != 0;
 }
 
-fn scheduled_process_set_exec_pending(guard: borrow ProcessRunGuard[lock],
+fn scheduled_process_set_exec_pending(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                       slot: ProcessSlot, pending: bool) {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    record.command_line_length = record.command_line_length &
+    let exec: &mut ProcessExecPart = scheduled_process_exec_found(found, guard);
+    exec.command_line_length = exec.command_line_length &
                                  ~PROCESS_EXEC_PENDING;
     if (pending) {
-        record.command_line_length = record.command_line_length |
+        exec.command_line_length = exec.command_line_length |
                                      PROCESS_EXEC_PENDING;
     }
 }
 
-fn scheduled_process_exec_argc(guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> usize {
+fn scheduled_process_exec_argc(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) -> usize {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return 0; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    return (record.command_line_length &
+    let exec: &mut ProcessExecPart = scheduled_process_exec_found(found, guard);
+    return (exec.command_line_length &
             PROCESS_EXEC_ARGC_MASK) >> PROCESS_EXEC_ARGC_SHIFT;
 }
 
 fn scheduled_process_set_exec_argc(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         slot: ProcessSlot, argc: {0..<16 as usize}) {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    record.command_line_length = record.command_line_length &
+    let exec: &mut ProcessExecPart = scheduled_process_exec_found(found, guard);
+    exec.command_line_length = exec.command_line_length &
                                  ~PROCESS_EXEC_ARGC_MASK;
-    record.command_line_length = record.command_line_length |
+    exec.command_line_length = exec.command_line_length |
         ((argc << PROCESS_EXEC_ARGC_SHIFT) & PROCESS_EXEC_ARGC_MASK);
 }
 
-fn scheduled_process_exec_inode(guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> usize {
+fn scheduled_process_exec_inode(guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) -> usize {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return 0; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    return record.exec_inode as usize;
+    let exec: &mut ProcessExecPart = scheduled_process_exec_found(found, guard);
+    return exec.exec_inode as usize;
 }
 
 // Called only by syscall.tkb's syscall_exec_inode_store, from a judged
 // SyscallExecInode token; the compiler caller policy refuses
 // any other caller (#1106).
-fn scheduled_process_set_exec_inode(guard: borrow ProcessRunGuard[lock],
+fn scheduled_process_set_exec_inode(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                     slot: ProcessSlot, inode: usize) {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    record.exec_inode = inode as u32;
+    let exec: &mut ProcessExecPart = scheduled_process_exec_found(found, guard);
+    exec.exec_inode = inode as u32;
 }
 
 // The same reset applied to every live process, for
@@ -2625,6 +2603,7 @@ fn scheduled_process_reset_syscall_state_everywhere() !{unsafe} {
                     ProcessRecordLookup::Found(found) => {
                         scheduled_process_record_reset_syscall_state(
                             scheduled_process_record_found(found, guard));
+                        process_exec_staging_reset(guard, slot);
                     }
                 }
                 cursor = scheduled_process_next_slot(slot);
@@ -2649,9 +2628,6 @@ private fn scheduled_process_record_reset_syscall_state(
     // the thread on the CPU that runs boot (#831), and a whole-world reset
     // of syscall state leaves it.
     if (record.kernel_thread == false) { record.affinity_mask = 0; }
-    record.command_line_length = record.command_line_length &
-        ~(PROCESS_EXEC_PENDING | PROCESS_EXEC_ARGC_MASK);
-    record.exec_inode = 0;
 }
 
 // GitHub issue #392: both directions between a pid and a slot, asked
@@ -2827,8 +2803,7 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
                         parent_pid = scheduled_process_record_live_locked(guard, record.parent).pid;
                     }
                     words = process_image_record_words(record);
-                    scheduled_process_diagnostic_record_fill(record, parent_pid, 0, &snapshot);
-                    true
+                    scheduled_process_diagnostic_fill_locked(guard, slot, parent_pid, &snapshot)
                 }
             };
             present
@@ -2897,46 +2872,10 @@ private fn scheduled_process_diagnostic_fill_stopped(
     };
     let mut parent_pid: usize = 0;
     if (record.has_parent) { parent_pid = scheduled_process_parent_pid_stopped(stopped, record.parent); }
-    scheduled_process_diagnostic_record_fill(record, parent_pid, pages, snapshot);
+    scheduled_process_diagnostic_copy_stopped(stopped, record, parent_pid, pages, snapshot);
     return ProcessImageDiagnosticCount::Ready(pages);
 }
 
-// Fill caller-owned storage: returning another 600-byte snapshot overflowed
-// a debug build's 16 KiB kernel stack. The caller retains its own authority.
-private fn scheduled_process_diagnostic_record_fill(
-        record: borrow &mut ProcessRecord, parent_pid: usize, resident_pages: usize,
-        snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
-        ensures init_fields(snapshot) {
-    snapshot.pid = record.pid;
-    snapshot.session_id = record.session_id;
-    snapshot.ppid = parent_pid;
-    match process_state_kind(&record.state) {
-        ProcessSlotState::Free => { snapshot.state = 0x3F; }
-        ProcessSlotState::Ready => { snapshot.state = 0x52; }
-        ProcessSlotState::Running => { snapshot.state = 0x52; }
-        ProcessSlotState::Blocked => { snapshot.state = 0x53; }
-        ProcessSlotState::Exited => { snapshot.state = 0x5A; }
-        ProcessSlotState::Constructing => { snapshot.state = 0x49; }
-        ProcessSlotState::Reaping => { snapshot.state = 0x5A; }
-    }
-    snapshot.resident_pages = resident_pages;
-    snapshot.start_time_ticks =
-        record.start_time_ticks;
-    snapshot.cpu.user_ticks = record.cpu_user_ticks;
-    snapshot.cpu.system_ticks = record.cpu_system_ticks;
-    snapshot.cpu_children.user_ticks = record.cpu_children_user_ticks;
-    snapshot.cpu_children.system_ticks = record.cpu_children_system_ticks;
-    snapshot.command_line_length =
-        record.command_line_length &
-        PROCESS_COMMAND_LENGTH_MASK;
-    for index: usize in 0..<512 {
-        snapshot.command_line[index] =
-            record.command_line[index];
-    }
- }
-
-// PID-ordered enumeration gives procfs deterministic directory output even
-// though the process pool is address-ordered internally.
 fn scheduled_process_diagnostic_next_pid(after: usize) -> usize !{unsafe} {
     let guard = process_run_lock();
     let mut next: usize = 0;
@@ -3081,107 +3020,20 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
 
 // GitHub issue #693 step 5: the exec staging setters take the run guard
 // their callers hold (#618's one critical section for a procfs reader).
-fn scheduled_process_set_command_line(guard: borrow ProcessRunGuard[lock],
+fn scheduled_process_set_command_line(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                       slot: ProcessSlot, value: borrow []const u8,
                                       requested: usize) !{unsafe} {
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let exec: &mut ProcessExecPart = scheduled_process_exec_found(found, guard);
     let mut length: usize = requested;
     if (length > value.len) { length = value.len; }
     if (length > 512) { length = 512; }
-    let destination: []u8 = record.command_line as []u8;
+    let destination: []u8 = exec.command_line as []u8;
     let copied: usize = slice_copy(destination, value);
-    record.command_line_length = length;
-    record.exec_inode = 0;
-}
-
-// GitHub issue #693 step 5: the command line is the ps/procfs cache, read
-// under the run guard and gone with it. An exec that needs its argv past the
-// guard copies it into a page it owns (kernel_syscall_exec_argv_copy).
-fn scheduled_process_command_line(guard: borrow ProcessRunGuard[lock],
-                                  slot: ProcessSlot) -> [u8; 512..] @ lock {
-    match scheduled_process_record_locked(guard, slot) {
-        ProcessRecordLookup::Absent => {
-            kernel_activity_set(KernelActivity::WitnessRecordStale);
-            kernel_invariant_stop();
-        }
-        ProcessRecordLookup::Found(found) => {
-            return scheduled_process_record_found(found, guard).command_line
-                as [u8; 512..];
-        }
-    }
-}
-
-// The parent as a HANDLE and the child as a slot, which looks asymmetric
-// and is not. GitHub issue #492: the one caller holds a ProcessHandle for
-// the parent, so the generation is there to be spent; the child arrives as
-// a ScheduledProcessOwner from the allocation that just produced it, and an
-// owner is a linear proof of THAT allocation -- strictly stronger than a
-// generation compare, so record_at is the right read for it.
-private fn scheduled_process_copy_command_line(parent: borrow ProcessCurrent[p, ProcessState::Running],
-        child: borrow ScheduledProcessOwner[c]) !{unsafe} {
-    let source: &mut ProcessRecord = scheduled_process_record_current(parent);
-    let destination: &mut ProcessRecord = scheduled_process_record_owned(child);
-    destination.command_line_length = source.command_line_length &
-                                      PROCESS_COMMAND_LENGTH_MASK;
-    destination.exec_inode = 0;
-    for index: usize in 0..<512 {
-        destination.command_line[index] = source.command_line[index];
-    }
-    let path_length = source.executable_path_length;
-    for index: usize in 0..<256 {
-        if (index >= path_length) { break; }
-        destination.executable_path[index] = source.executable_path[index];
-    }
-    destination.executable_path_length = path_length;
-}
-
-// The exec prepare path installs the name only after the replacement image
-// is ready. The current-process borrow identifies the record being updated.
-fn scheduled_process_publish_executable_path(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        source: borrow init [const u8; 256..]) !{unsafe} {
-    let record = scheduled_process_record_current(current);
-    let mut length: {0..<257 as usize} = 0;
-    for index: usize in 0..<256 {
-        let byte: u8 = source[index];
-        if (byte == 0) { break; }
-        record.executable_path[index] = byte;
-        length = index + 1;
-    }
-    record.executable_path_length = length;
-}
-
-fn scheduled_process_copy_executable_path(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        destination: borrow uninit [u8; 256..]) -> usize !{unsafe}
-        ensures init(destination[0..<result]) {
-    let record = scheduled_process_record_current(current);
-    let length = record.executable_path_length;
-    let source = record.executable_path[0..<length];
-    let copied: usize = slice_copy(destination, source);
-    return copied;
-}
-
-// What only the parent uses, copied before the child is published. The signal
-// state goes over in process_signal_actions_copy and process_signal_state_publish.
-private fn scheduled_process_copy_own_state(parent: borrow ProcessCurrent[p, ProcessState::Running],
-        child: borrow ScheduledProcessOwner[c]) !{unsafe} {
-    // Linux: fork and vfork keep the alternate signal stack (only a
-    // CLONE_VM thread drops it, and there are none here).
-    let mut altstack: SignalAltStack =
-        scheduled_process_record_current(parent).signal_altstack;
-    scheduled_process_record_owned(child).signal_altstack = altstack;
-    // Linux: fork keeps the umask.
-    let umask_word: usize =
-        scheduled_process_record_current(parent).umask_from_default;
-    scheduled_process_record_owned(child).umask_from_default = umask_word;
-    // Linux: fork keeps the credentials.
-    let mut credentials: ProcessCredentials =
-        scheduled_process_record_current(parent).credentials;
-    scheduled_process_record_owned(child).credentials = credentials;
+    exec.command_line_length = length;
+    exec.exec_inode = 0;
 }
 
 // Linux: a child inherits its parent's affinity mask across fork, and
@@ -3847,10 +3699,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
     record.pid = 0;
-    record.session_id = 0;
     record.start_time_ticks = 0;
-    record.command_line_length = 0;
-    record.exec_inode = 0;
     record.saved_sp = 0;
     record.ordinary_saved_sp = 0;
     record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
@@ -3860,9 +3709,6 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     record.tick_wake_core = 0;
     record.tick_wake_next = 0;
     record.sigwait_set = 0;
-    let mut no_altstack: SignalAltStack = { 0, 0, SIGNAL_SS_DISABLE };
-    record.signal_altstack = no_altstack;
-    record.umask_from_default = 0;
     record.itimer_real_due = 0;
     record.itimer_real_interval_ticks = 0;
     record.itimer_real_interval_us = 0;
@@ -3870,8 +3716,6 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     record.cpu_system_ticks = 0;
     record.cpu_children_user_ticks = 0;
     record.cpu_children_system_ticks = 0;
-    let mut root: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
-    record.credentials = root;
     record.poll_triggered = false;
     record.poll_walk_woke = false;
     record.parked_activity = KernelActivity::None;
@@ -3887,7 +3731,6 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     record.has_next_sibling = false;
     record.last_reaped_pid = 0;
     record.exit_status = ProcessEnd::Exited(0);
-    record.exec_image_live = false;
     scheduled_process_record_reset_syscall_state(record);
 }
 
@@ -4297,7 +4140,6 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
             scheduled_process_record_owned(creating).stack_owner_cpu =
                 PROCESS_STACK_UNOWNED;
             scheduled_process_record_owned(creating).pid = 0;
-            scheduled_process_record_owned(creating).session_id = 0;
             scheduled_process_record_owned(creating).start_time_ticks = 0;
             scheduled_process_record_reset_syscall_state(
                 scheduled_process_record_owned(creating));
@@ -4445,7 +4287,6 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE;
     scheduled_process_record_owned(creating).stack_owner_cpu =
         PROCESS_STACK_UNOWNED;
-    scheduled_process_record_owned(creating).session_id = 0;
     let tick_divisor: u64 = counter_frequency() / 100;
     if (tick_divisor != 0) {
         scheduled_process_record_owned(creating).start_time_ticks =
@@ -4651,7 +4492,7 @@ fn kernel_process_init_publish(handle: ProcessHandle, entry: usize,
                 PROCESS_STACK_UNOWNED;
             // Its image is an installed exec image, as a child's is after
             // its first exec, so its own exec tears that image down.
-            scheduled_process_record_owned(owner).exec_image_live = true;
+            scheduled_process_exec_live_locked(guard, handle).exec_image_live = true;
             process_state_publish(&scheduled_process_record_owned(owner).state);
             scheduled_process_owner_drop(owner);
         }
@@ -10939,7 +10780,7 @@ fn kernel_process_current_signal_altstack(
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
-            altstack = scheduled_process_record_current(current_authority)
+            altstack = scheduled_process_identity_current(current_authority)
                 .signal_altstack;
         }
     }
@@ -10960,7 +10801,7 @@ fn kernel_process_current_umask(
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
-            return (scheduled_process_record_current(current_authority)
+            return (scheduled_process_identity_current(current_authority)
                 .umask_from_default ^ PROCESS_UMASK_DEFAULT) & 0x1FF;
         }
     }
@@ -10973,7 +10814,7 @@ fn kernel_process_current_set_umask(
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
-            scheduled_process_record_current(current_authority)
+            scheduled_process_identity_current(current_authority)
                 .umask_from_default = (mask & 0x1FF) ^ PROCESS_UMASK_DEFAULT;
         }
     }
@@ -10987,7 +10828,7 @@ fn kernel_process_current_credentials(
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
-            return scheduled_process_record_current(current_authority).credentials;
+            return scheduled_process_identity_current(current_authority).credentials;
         }
     }
     let mut root: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
@@ -11000,7 +10841,7 @@ fn kernel_process_current_set_credentials(
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
-            scheduled_process_record_current(current_authority).credentials =
+            scheduled_process_identity_current(current_authority).credentials =
                 credentials;
         }
     }
@@ -11012,7 +10853,7 @@ fn kernel_process_current_set_signal_altstack(
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(_) => {
-            scheduled_process_record_current(current_authority)
+            scheduled_process_identity_current(current_authority)
                 .signal_altstack = altstack;
         }
     }
@@ -11648,12 +11489,12 @@ fn kernel_process_probe_usr1_pending() -> bool {
 private let mut terminal_foreground_session: AtomicWord;
 
 fn kernel_process_terminal_reader(
-        guard: borrow ProcessRunGuard[process_run]) {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
             atomic_word_store(&terminal_foreground_session,
-                scheduled_process_record_live_locked(guard,
+                scheduled_process_exec_live_locked(guard,
                     current_task).session_id);
         }
     }
@@ -11806,8 +11647,8 @@ fn kernel_process_terminal_signal(
                 let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
                     ProcessRecordLookup::Absent => { cursor = scheduled_process_next_slot(slot); continue; }
                 };
-                let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-                if (record.session_id == foreground && record.pid != 1) {
+                let mut ids: ProcessIds = process_ids_of_found(found, guard);
+                if (ids.session_id == foreground && ids.pid != 1) {
                     match scheduled_process_handle_of_slot(guard, slot) {
                         ProcessHandleOfSlot::Absent => {}
                         ProcessHandleOfSlot::Live(handle) => {
@@ -14124,8 +13965,7 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
             // GitHub issue #693 steps 2/4: the parent is the process running
             // here, and the child is not visible to anyone else until the
             // publish below, so this path owns it.
-            scheduled_process_copy_command_line(current_authority, child_owner);
-            scheduled_process_copy_own_state(current_authority, child_owner);
+            process_identity_inherit(current_authority, child_owner);
             scheduled_process_copy_affinity_mask(current_authority, child_owner);
             let copied_actions =
                 process_signal_actions_copy(current_authority, child_owner);
@@ -14152,14 +13992,13 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
             scheduled_process_publish(publish_guard, child_owner, child_pid);
             process_signal_state_publish(publish_guard, current_authority,
                                          child_owner, copied_actions);
+            process_exec_state_inherit(publish_guard, current_authority, child_owner);
             scheduled_process_owner_drop(child_owner);
             // GitHub issue #437: push at the HEAD of the sibling list.
             // O(1), and with one child it leaves first_child naming that
             // child and no sibling -- the shape every existing view was
             // recorded against, which is why the enumeration change and
             // this one could be verified separately.
-            scheduled_process_record_live_locked(publish_guard, child).session_id =
-                scheduled_process_record_live_locked(publish_guard, parent).session_id;
             scheduled_process_record_live_locked(publish_guard, child).next_sibling =
                 scheduled_process_record_live_locked(publish_guard, parent).first_child;
             scheduled_process_record_live_locked(publish_guard, child).has_next_sibling =
@@ -14569,7 +14408,7 @@ fn kernel_process_session_get(pid: usize) -> ProcessSessionResult {
                     return ProcessSessionResult::Missing;
                 }
                 ProcessRecordLookup::Found(found) => {
-                    scheduled_process_record_found(found, guard).session_id
+                    scheduled_process_exec_found(found, guard).session_id
                 }
             };
             process_run_unlock(guard);
@@ -14587,13 +14426,13 @@ fn kernel_process_session_create() -> ProcessSessionResult {
         }
     };
     let mut current: ProcessHandle = current_task;
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, current);
-    if (record.session_id == record.pid) {
+    let id: usize = scheduled_process_record_live_locked(guard, current).pid;
+    let exec: &mut ProcessExecPart = scheduled_process_exec_live_locked(guard, current);
+    if (exec.session_id == id) {
         process_run_unlock(guard);
         return ProcessSessionResult::Leader;
     }
-    let id: usize = record.pid;
-    record.session_id = id;
+    exec.session_id = id;
     process_run_unlock(guard);
     return ProcessSessionResult::Id(id);
 }
@@ -15944,8 +15783,10 @@ private fn kernel_process_child_exit_status_for_locked(
 fn kernel_process_child_exec_lost(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
-        ProcessCurrentRead::Running(_) => {
-            scheduled_process_record_current(current_authority).exec_image_live = true;
+        ProcessCurrentRead::Running(current_task) => {
+            let guard = process_run_lock();
+            scheduled_process_exec_live_locked(guard, current_task).exec_image_live = true;
+            process_run_unlock(guard);
         }
     }
 }
@@ -15955,15 +15796,15 @@ fn kernel_process_child_exec_mark(current_authority: borrow ProcessCurrent[curre
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
         ProcessCurrentRead::Running(current_task) => {
-            scheduled_process_record_current(current_authority).exec_image_live = true;
             let own: &mut ProcessOwnPart = scheduled_process_own_current(current_authority);
             let guard = process_run_lock();
+            scheduled_process_exec_live_locked(guard, current_task).exec_image_live = true;
             process_signal_actions_exec_reset(own,
                 scheduled_process_run_live_locked(guard, current_task));
             process_run_unlock(guard);
             // sigaltstack(2): a successful execve removes the alternate stack.
             let mut no_altstack: SignalAltStack = { 0, 0, SIGNAL_SS_DISABLE };
-            scheduled_process_record_current(current_authority)
+            scheduled_process_identity_current(current_authority)
                 .signal_altstack = no_altstack;
             let mut current: ProcessHandle = current_task;
             kernel_process_trace_record(
@@ -15996,7 +15837,7 @@ fn kernel_process_exec_image_live_for_pid(pid: usize) -> bool !{unsafe} {
             match scheduled_process_record_locked(guard, slot) {
                 ProcessRecordLookup::Absent => {}
                 ProcessRecordLookup::Found(found) => {
-                    live = scheduled_process_record_found(found, guard).exec_image_live;
+                    live = scheduled_process_exec_found(found, guard).exec_image_live;
                 }
             }
         }
@@ -16013,7 +15854,7 @@ fn kernel_process_exec_clear_for_pid(pid: usize) !{unsafe} {
             match scheduled_process_record_locked(guard, slot) {
                 ProcessRecordLookup::Absent => {}
                 ProcessRecordLookup::Found(found) => {
-                    scheduled_process_record_found(found, guard).exec_image_live = false;
+                    scheduled_process_exec_found(found, guard).exec_image_live = false;
                 }
             }
         }

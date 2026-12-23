@@ -598,10 +598,16 @@ writes the masks in one hold (GitHub issue #2402); a fork copies the table
 first, while nobody can find the child, and only the masks in the hold. So a sender sees the old
 action or the new one: a signal is sent before `rt_sigaction` or after it.
 
+What a process executes (command line, exec inode, session) is in
+`ProcessExecPart` under the run lock, and its identity (executable path,
+umask, ids, alternate signal stack) in `ProcessIdentityPart`, which only the
+process itself reaches, or fork before the child is published
+(`kernel/kernel/process_exec_state.tkb`).
+
 Fork takes effect in one hold of the run lock (GitHub issue #2401). Before
 it, no lookup finds the child. In it, the child gets its pid, state,
-session, mask and actions, unless the parent has a signal it must act on:
-then no child is created and the call starts again, as Linux's
+session, command line, mask and actions, unless the parent has a signal it
+must act on: then no child is created and the call starts again, as Linux's
 ERESTARTNOINTR. A signal the parent blocks or ignores counts as sent before
 the fork, so the child does not have it.
 

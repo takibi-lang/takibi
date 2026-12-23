@@ -22,12 +22,18 @@ from source_scan import code_only, function_header, header_is_private
 
 PATH = pathlib.Path("kernel/kernel/process.tkb")
 PARTS_PATH = pathlib.Path("kernel/kernel/process_signal_state.tkb")
+EXEC_PATH = pathlib.Path("kernel/kernel/process_exec_state.tkb")
 # struct -> its fields that must be private.
 PART_FIELDS = {
     "ProcessRunCell": ("part",), "ProcessOwnCell": ("part",),
     "ProcessRunPart": ("actions",), "ProcessOwnPart": ("table",),
     "ProcessSignalMasks": ("caught", "ignored"),
+    "ProcessExecCell": ("part",), "ProcessIdentityCell": ("part",),
+    "ProcessIdentityPart": ("executable_path", "executable_path_length"),
 }
+# These take an owner, which does not say that its process runs nowhere, so
+# only their own file may call them.
+PRIVATE_ACCESSORS = ("scheduled_process_own_owned", "scheduled_process_identity_owned")
 # The only functions that return a part, and the authority each one takes.
 PART_ACCESSORS = {
     "scheduled_process_run_live_locked":
@@ -36,9 +42,20 @@ PART_ACCESSORS = {
         "running: borrow ProcessCurrent[process, phase]",
     "scheduled_process_own_owned":
         "owner: borrow ScheduledProcessOwner[process]",
+    "scheduled_process_exec_live_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    "scheduled_process_exec_of_slot":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    "scheduled_process_exec_found":
+        "found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool], "
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    "scheduled_process_identity_current":
+        "running: borrow ProcessCurrent[process, phase]",
+    "scheduled_process_identity_owned":
+        "owner: borrow ScheduledProcessOwner[process]",
 }
 PART_RETURN_RE = re.compile(
-    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*Process(?:Run|Own)(?:Part|Cell)\b")
+    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*Process(?:Run|Own|Exec|Identity)(?:Part|Cell)\b")
 BUDGET = 0
 RAW_CALLS = Counter()
 OWNER_MINTS = Counter({name: 1 for name in (
@@ -138,6 +155,11 @@ def problems(text: str) -> list[str]:
     return result
 
 
+def parts_text() -> str:
+    """Every file that could name a part: the state files and process.tkb."""
+    return "\n".join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, PATH))
+
+
 def part_problems(text: str) -> list[str]:
     text = code_only(text)
     result = []
@@ -146,7 +168,7 @@ def part_problems(text: str) -> list[str]:
         for field in fields:
             if match is None or not re.search(
                     r"\bprivate\s+" + field + r"\s*:", match[1]):
-                result.append(f"{name}.{field} must stay private to {PARTS_PATH}")
+                result.append(f"{name}.{field} must stay private to its file")
     found = {match[1]: " ".join(match[2].split())
              for match in PART_RETURN_RE.finditer(text)}
     for name in sorted(set(found) | set(PART_ACCESSORS)):
@@ -154,12 +176,16 @@ def part_problems(text: str) -> list[str]:
             result.append(f"{name} returns a part of ProcessRecord and is not reviewed")
         elif not found.get(name, "").startswith(PART_ACCESSORS[name]):
             result.append(f"{name} must take `{PART_ACCESSORS[name]}`")
+    for name in PRIVATE_ACCESSORS:
+        header = function_header(name, suffix=r"\b").search(text)
+        if header is None or not header_is_private(header):
+            result.append(f"{name} must stay private to its file")
     return result
 
 
 def main() -> int:
     source = PATH.read_text()
-    failures = problems(source) + part_problems(PARTS_PATH.read_text())
+    failures = problems(source) + part_problems(parts_text())
     if failures:
         for failure in failures:
             print("FAIL process-record-bare-uses: " + failure, file=sys.stderr)
