@@ -2262,3 +2262,15 @@ The only production-scope change is the root Makefile's `allcheck` target,
 which sets an environment variable that a host-side check script reads. No
 kernel source, layout, linker flag or code generation changes, so the
 measurement of #2135 slice C is reused.
+
+## #2322 the RPi5 clock request and the automatic fan (measured)
+
+`scripts/space_delta.py` against 0cf23903d. RPi5 production text grows by 6516
+bytes (firmware mailbox driver, `/proc/takibi/clock`, the fan check), QEMU by
+1012 (the two `/proc` lines, which report that there is no clock control and
+no fan). RPi5 data grows by 88 bytes. Its new storage is a 128-byte property
+buffer with a 40-byte owner slot, a 40-byte fan record, and three 8-byte
+words; the mark of the AVS monitor shrinks from 16 to 8 bytes. The RPi5 BSS
+span is 8192 bytes shorter because its start moves with the text.
+`usable_ram_start` is unchanged on both. Nothing is allocated at run time.
+Adopted.
