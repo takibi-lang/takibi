@@ -39,6 +39,10 @@ BULK_LINE = b"echo " + typed_marker(BULK_DONE) + b"\n"
 # FAN_POLLS times FAN_POLL_SECONDS apart. At most one tach edge in the window
 # (60 rpm) is "stopped"; anything above it is "spinning".
 FAN_DONE = b"__RPI5_FAN_RPM__"
+# GitHub issue #2322: the temperature decides at boot and again after `auto`.
+FAN_MODE_DONE = b"__RPI5_FAN_MODE__"
+FAN_MODE_LINE = (b"cat /proc/takibi/fan; echo " + typed_marker(FAN_MODE_DONE) + b"\n")
+FAN_AUTO_LINE = b"echo auto > /proc/takibi/fan; " + FAN_MODE_LINE
 FAN_POLLS = 31
 FAN_POLL_SECONDS = 2
 FAN_STOPPED_RPM = 60
@@ -94,6 +98,20 @@ def fan_reading(text):
     if not before.isdigit():
         raise RuntimeError(f"/proc/takibi/fan_rpm read {before!r}, not a speed")
     return (int(before),)
+
+
+def check_fan_mode(session, directory, note_phase, phase, line):
+    """The node says the temperature decides: "auto on" or "auto off"."""
+    note_phase(phase)
+    print(f"[kernel/rpi5 shell smoke] {phase}", flush=True)
+    marker = b"\n" + FAN_MODE_DONE + b"\n"
+    start = len(session.normalized())
+    session.send(line)
+    await_console(session, directory, phase, COMMAND_SECONDS,
+                  lambda text: marker in text[start:], start)
+    said = session.normalized()[start:].split(marker, 1)[0].rsplit(b"\n", 1)[-1].strip()
+    if said not in (b"auto on", b"auto off"):
+        raise RuntimeError(f"{phase}: /proc/takibi/fan read {said!r}, not automatic")
 
 
 def check_fan(session, directory, note_phase):
@@ -168,7 +186,9 @@ def run(session, directory, url, note_phase=lambda _phase: None, *, elf_sha256=N
         print(f"[kernel/rpi5 shell smoke] {phase}", flush=True)
         snapshot = await_one_listener(session, directory, phase)
         (directory / f"ps-{number}.log").write_bytes(snapshot)
+    check_fan_mode(session, directory, note_phase, "fan-boot-mode", FAN_MODE_LINE)
     check_fan(session, directory, note_phase)
+    check_fan_mode(session, directory, note_phase, "fan-auto", FAN_AUTO_LINE)
     if os.environ.get("KERNEL_RPI5_SHELL_BULK_TCP") == "1":
         note_phase("bulk-tcp")
         measure_bulk(url, directory, ROOT, expected_elf_digest=elf_sha256)
@@ -249,7 +269,7 @@ def main():
                     raise RuntimeError(f"shell launcher exited with wait status {status}")
                 result["status"] = "PASS"
                 print("PASS kernel/rpi5 shell smoke: two HTTP responses and one listener after each; "
-                      "fan tach spinning after on, stopped after off", flush=True)
+                      "fan automatic at boot and after auto, spinning after on, stopped after off", flush=True)
                 return 0
             time.sleep(0.1)
         raise RuntimeError("Ctrl-] did not exit the shell launcher within 15s")

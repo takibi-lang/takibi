@@ -16,13 +16,16 @@ fn platform_thermal_read() -> PlatformThermalResult {
     return PlatformThermalResult::NoSensor;
 }
 
-fn platform_fan_state() -> PlatformFanResult {
+fn platform_fan_status() -> PlatformFanStatus {
+    return PlatformFanStatus::NoFan;
+}
+
+fn platform_fan_command(mode: PlatformFanMode) -> PlatformFanResult {
     return PlatformFanResult::NoFan;
 }
 
-fn platform_fan_set(on: bool) -> PlatformFanResult {
-    return PlatformFanResult::NoFan;
-}
+// Nothing switches here, so an idle core has nothing to print.
+inline fn platform_fan_report_pass() {}
 
 fn platform_fan_rpm() -> PlatformFanRpmResult {
     return PlatformFanRpmResult::NoTach;

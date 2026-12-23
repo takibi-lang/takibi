@@ -1,10 +1,30 @@
-use "kernel/lib/boot_mark.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
-// The RPi5 fan and the BCM2712 temperature sensor, for benchmark runs only
-// (GitHub issue #1666, maintainer decision D55): the fan is either off (the
-// boot state, so ordinary board tests and overnight lands stay quiet) or
-// full on, and the sensor is read when a benchmark starts and ends. No PWM
-// duty and no temperature curve.
+use "kernel/kernel/fan_policy.tkb";
+use "kernel/kernel/online_cores.tkb";
+use "kernel/lib/boot_mark.tkb";
+use "kernel/lib/locked_cell.tkb";
+use "kernel/printk/log.tkb";
+use "kernel/printk/number.tkb";
+// The RPi5 fan and the BCM2712 temperature sensor (GitHub issues #1666,
+// #2322; DECISIONS.md, the amendment of D55). The fan is off at boot and in
+// automatic mode, so board tests stay quiet unless the board gets hot:
+// kernel/kernel/fan_policy.tkb starts it at 60 C and stops it at 50 C.
+// `on` and `off` written to /proc/takibi/fan win over the temperature until
+// `auto` is written. Full on or off only, no PWM duty.
+//
+// THE CHECK. Core 0's timer interrupt calls rpi5_fan_tick, and one tick in
+// RPI5_FAN_CHECK_TICKS (a second) reads the AVS register once and drives the
+// pin only when the state changes. It uses neither the tachometer (half a
+// second) nor the mailbox (11 ms). An interrupt handler may not log, so a
+// change is left in the control record and an idle core prints it.
+//
+// ORDER. The mode, the state and every access to the pin are under
+// rpi5_fan_cell, a masking lock a tick may take. A check holds it from
+// reading the mode to driving the pin, and a writer from storing the mode
+// to driving the pin, so one is wholly before the other: a check that began
+// before a manual `off` has driven the pin before the `off` does, and a
+// later check sees the manual mode and leaves the pin alone. Neither holds
+// it across a wait or a log line.
 //
 // The board DTB's /cooling_fan drives RP1 pwm1 channel 3 with inverted
 // polarity on RP1 GPIO45 (function pwm1, pull-down). Under Linux without
@@ -30,8 +50,15 @@ use "kernel/arch/@/kernel/timer.tkb";
 //   pulses per revolution (2, Linux pwm-fan's default) is assumed, not
 //   read: a fan with another count reads proportionally off, which still
 //   separates spinning (> 0) from stopped (0).
-// - Callers serialize nothing: two concurrent writers each leave the pin
-//   in one of the two states, and the state read back is the hardware's.
+// - A kernel that hangs, or a core 0 that takes no timer interrupt, stops
+//   controlling the fan: it stays as it was. What is left then is the
+//   firmware's throttling at 80 C, which is documented and which we have
+//   not tested.
+// - The tick can spin for as long as a writer or a reader of the node holds
+//   the lock: a few register accesses.
+// - A change is printed when a core next idles, so under full load the line
+//   comes late, and only the last of several changes is printed; the
+//   `change` number shows the gap. A missing reading is printed once a boot.
 
 const RPI5_AVS_MONITOR_BASE: usize = 0x107d542000;
 const RPI5_AVS_TEMP_STATUS_OFFSET: usize = 0x200;
@@ -112,18 +139,16 @@ fn platform_thermal_read() -> PlatformThermalResult {
     return PlatformThermalResult::Millidegrees(RPI5_THERMAL_SLOPE * raw + RPI5_THERMAL_OFFSET);
 }
 
-fn platform_fan_state() -> PlatformFanResult {
+// What the pin does, read back from the hardware.
+private fn rpi5_fan_pin_is_on() -> bool {
     let funcsel: u32 = rp1_gpio_ctrl.gpio45_ctrl & RP1_GPIO_FUNCSEL_MASK;
     let enabled: bool = (rp1_gpio_rio.bank2_oe & RPI5_FAN_GPIO_BIT) != 0;
     let high: bool = (rp1_gpio_rio.bank2_out & RPI5_FAN_GPIO_BIT) != 0;
-    if (funcsel == RP1_GPIO_FUNCSEL_RIO && enabled && high == false) {
-        return PlatformFanResult::On;
-    }
-    return PlatformFanResult::Off;
+    return funcsel == RP1_GPIO_FUNCSEL_RIO && enabled && high == false;
 }
 
 // Full on: GPIO45 a RIO output driven low. Off: the same output driven high.
-fn platform_fan_set(on: bool) -> PlatformFanResult {
+private fn rpi5_fan_pin_drive(on: bool) {
     if (on) {
         rp1_gpio_rio.bank2_out_clr = RPI5_FAN_GPIO_BIT;
         rp1_gpio_rio.bank2_oe_set = RPI5_FAN_GPIO_BIT;
@@ -142,7 +167,120 @@ fn platform_fan_set(on: bool) -> PlatformFanResult {
         rp1_gpio_ctrl.gpio45_ctrl =
             (rp1_gpio_ctrl.gpio45_ctrl & (0xFFFFFFFF ^ RP1_GPIO_FUNCSEL_MASK)) | RP1_GPIO_FUNCSEL_RIO;
     }
-    return platform_fan_state();
+}
+
+// Core 0's ticks between two checks: one second at 64 Hz.
+const RPI5_FAN_CHECK_TICKS: usize = 64;
+
+struct Rpi5FanControl {
+    mode: PlatformFanMode;
+    on: bool;              // the state last commanded; off at boot
+    changes: usize;        // automatic changes since boot
+    millidegrees: i64;     // the reading behind the last change
+    change_unprinted: bool;
+    unread_seen: bool;     // automatic mode has met a missing reading
+    unread_unprinted: bool;
+}
+
+// Zeroed .bss is the boot state: automatic, off, nothing to print.
+private let mut rpi5_fan_cell: LockedCell(Rpi5FanControl);
+// 1 while the record holds something to print, so an idle core that has
+// nothing to do pays one load.
+private let mut rpi5_fan_unprinted: AtomicWord;
+
+// From core 0's timer interrupt, after the shared tick.
+fn rpi5_fan_tick() !{interrupt, unsafe} {
+    #[expect(fixed_core, reason = "one core checks the fan, so a second holds one check; core 0 is online first (Core roles: Fan check)")]
+    if (cpu_id() != 0) { return; }
+    if (secondary_tick_value_for(0) % RPI5_FAN_CHECK_TICKS != 0) { return; }
+    let guard = locked_cell_take(&rpi5_fan_cell);
+    let mut control: Rpi5FanControl = locked_cell_load(guard, &rpi5_fan_cell);
+    match control.mode {
+        PlatformFanMode::Auto => { rpi5_fan_check(&control); }
+        PlatformFanMode::On => {}
+        PlatformFanMode::Off => {}
+    }
+    locked_cell_store(guard, &rpi5_fan_cell, control);
+    locked_cell_give(&rpi5_fan_cell, guard);
+}
+
+// One automatic check, under the lock: one sensor read, and the pin only on
+// a change.
+private fn rpi5_fan_check(control: &mut Rpi5FanControl) {
+    let mut reading: FanReading = fan_reading(platform_thermal_read());
+    let on: bool = fan_policy_on(PlatformFanMode::Auto, control.on, reading);
+    if (reading.valid == false && control.unread_seen == false) {
+        control.unread_seen = true;
+        control.unread_unprinted = true;
+        atomic_word_store(&rpi5_fan_unprinted, 1);
+    }
+    if (on == control.on) { return; }
+    rpi5_fan_pin_drive(on);
+    control.on = on;
+    control.changes = control.changes + 1;
+    if (reading.valid) {
+        control.millidegrees = reading.millidegrees;
+        control.change_unprinted = true;
+        atomic_word_store(&rpi5_fan_unprinted, 1);
+    }
+}
+
+// The mode and the pin, for /proc/takibi/fan.
+fn platform_fan_status() -> PlatformFanStatus {
+    let guard = locked_cell_take(&rpi5_fan_cell);
+    let mut control: Rpi5FanControl = locked_cell_load(guard, &rpi5_fan_cell);
+    let on: bool = rpi5_fan_pin_is_on();
+    locked_cell_give(&rpi5_fan_cell, guard);
+    if (control.mode == PlatformFanMode::Auto) { return PlatformFanStatus::Automatic(on); }
+    return PlatformFanStatus::Manual(on);
+}
+
+// A command written to /proc/takibi/fan; answers the pin's state after it.
+// `auto` drives nothing: the next check, within a second, decides.
+fn platform_fan_command(mode: PlatformFanMode) -> PlatformFanResult {
+    let guard = locked_cell_take(&rpi5_fan_cell);
+    let mut control: Rpi5FanControl = locked_cell_load(guard, &rpi5_fan_cell);
+    control.mode = mode;
+    match mode {
+        PlatformFanMode::On => { control.on = true; rpi5_fan_pin_drive(true); }
+        PlatformFanMode::Off => { control.on = false; rpi5_fan_pin_drive(false); }
+        PlatformFanMode::Auto => {}
+    }
+    locked_cell_store(guard, &rpi5_fan_cell, control);
+    let on: bool = rpi5_fan_pin_is_on();
+    locked_cell_give(&rpi5_fan_cell, guard);
+    if (on) { return PlatformFanResult::On; }
+    return PlatformFanResult::Off;
+}
+
+// From the idle loop: prints what a check left. The runners remove these
+// lines by their prefix (scripts/run_kernel_churn.py, FAN_NOTICE).
+fn platform_fan_report_pass() {
+    if (atomic_word_load(&rpi5_fan_unprinted) == 0) { return; }
+    let guard = locked_cell_take(&rpi5_fan_cell);
+    let mut control: Rpi5FanControl = locked_cell_load(guard, &rpi5_fan_cell);
+    let mut printed: Rpi5FanControl = control;
+    printed.change_unprinted = false;
+    printed.unread_unprinted = false;
+    locked_cell_store(guard, &rpi5_fan_cell, printed);
+    atomic_word_store(&rpi5_fan_unprinted, 0);
+    locked_cell_give(&rpi5_fan_cell, guard);
+    if (control.unread_unprinted) {
+        kernel_boot_log("fan: automatic, no temperature reading, so the fan is on\n");
+    }
+    if (control.change_unprinted) {
+        if (control.on) { kernel_boot_log("fan: automatic, on at "); }
+        else { kernel_boot_log("fan: automatic, off at "); }
+        if (control.millidegrees < 0) {
+            kernel_boot_log("-");
+            uart_put_udec((0 - control.millidegrees) as usize);
+        } else {
+            uart_put_udec(control.millidegrees as usize);
+        }
+        kernel_boot_log(" millidegrees, change ");
+        uart_put_udec(control.changes);
+        kernel_boot_log("\n");
+    }
 }
 
 // Rising edges of FAN_TACH counted for RPI5_FAN_TACH_WINDOW_US, as

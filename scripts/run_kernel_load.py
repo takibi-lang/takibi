@@ -51,6 +51,7 @@ import run_kernel_churn as churn
 from buildcheck_asid_boot_config import section_records, symbol_records
 from lease_wait import timed_out_waiting
 from qemu_vcpu_lease import lease, shell_vcpus
+from typed_marker import typed_marker
 
 
 REPO_ROOT = churn.REPO_ROOT
@@ -110,6 +111,11 @@ def ddb_read_unimpl(session):
 # so a benchmark row shows the fan actually turned, not only that it was
 # switched on.
 FAN_ON_COMMAND = "echo on > /proc/takibi/fan"
+# GitHub issue #2322: `on` wins over the temperature until `auto` is written,
+# so the runner gives the fan back once the end conditions are read.
+FAN_AUTO_COMMAND = ("echo auto > /proc/takibi/fan; cat /proc/takibi/fan; "
+                    "echo " + typed_marker("load-fan-42"))
+FAN_AUTO_END = b"\nload-fan-42\n"
 CONDITION_PROBE = ("cat /proc/takibi/fan /proc/takibi/fan_rpm /proc/takibi/thermal; "
                    "echo load-probe-$((40+2))")
 CONDITION_END = b"\nload-probe-42\n"
@@ -137,10 +143,24 @@ def probe_conditions(session, fan_on):
     return parse_conditions(lines)
 
 
+def return_fan_to_auto(session):
+    """Whether the kernel says the temperature decides again."""
+    if churn.shell_resync(session) is False:
+        return False
+    start = len(session.normalized())
+    session.send(FAN_AUTO_COMMAND.encode("ascii") + b"\n")
+    if session.wait_for(lambda n: FAN_AUTO_END in n[start:] or None, CONDITION_SECONDS,
+                        watch_from=start, await_name="fan back to automatic") is not True:
+        return False
+    text = session.normalized()[start:]
+    lines = text[:text.index(FAN_AUTO_END)].split(b"\n")
+    return lines[-1].strip() in (b"auto on", b"auto off")
+
+
 # GitHub issue #2322: the clock the firmware runs the cores at, and whether it
 # throttled them since the reset (bits 16-19 stay set). A probe of its own,
 # so a kernel from before the node still runs the load.
-CLOCK_PROBE = "cat /proc/takibi/clock; echo load-clock-$((40+2))"
+CLOCK_PROBE = "cat /proc/takibi/clock; echo " + typed_marker("load-clock-42")
 CLOCK_END = b"\nload-clock-42\n"
 CLOCK_LINE = re.compile(r"set_hz=(\d+) measured_hz=(\d+) max_hz=(\d+) "
                         r"millidegrees=(\d+) throttled=(0x[0-9a-f]+)")
@@ -1013,6 +1033,12 @@ def main():
                     if "start_clock" in conditions:
                         conditions["end_clock"] = probe_clock(session)
                     failure = clock_problem(conditions)
+            # Not after a hang or an oops, where no shell answers. The figures
+            # stand either way, so a fan left on is said and fails nothing.
+            if (conditions is not None and (failure is None or failure.startswith("verdict"))
+                    and not return_fan_to_auto(session)):
+                print("[kernel load] the fan was not given back to the temperature; "
+                      "it runs until the next boot", flush=True)
             if workload_start is not None:
                 workload_capture = session.normalized()[workload_start:]
         # The inventory is read after a failed phase too: a missing syscall

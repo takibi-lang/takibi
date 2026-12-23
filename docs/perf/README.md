@@ -32,8 +32,8 @@ line in `make langcheck`.
   phases that ran at the same clock.
 - Kernels from #2322 on ask for 2.4 GHz at boot. The runner prints the clock
   at both ends of each repetition and fails one whose clock moved, was
-  throttled or could not be read. It switches the fan on before the load; the
-  fan does not start by itself.
+  throttled or could not be read. It switches the fan on before the load and
+  gives it back to the temperature afterwards.
 
 - `RESULTS.md` is the page the top-level README links to. Whoever commits a
   weekly record also updates its table, date and causes.

@@ -25,6 +25,11 @@ enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory
 // GitHub issue #1666: the platform's fan and temperature sensor, answered by
 // kernel/platform/rpi5/fan.tkb or kernel/platform/qemu/fan_absent.tkb.
 must_use variant PlatformFanResult { On; Off; NoFan; }
+// GitHub issue #2322: who decides. Auto, the boot state, follows the
+// temperature (kernel/kernel/fan_policy.tkb).
+enum PlatformFanMode: u8 { Auto = 0; On = 1; Off = 2; }
+// Who decides now, and whether the pin has the fan on.
+must_use variant PlatformFanStatus { NoFan; Automatic(bool); Manual(bool); }
 must_use variant PlatformThermalResult { NoSensor; Invalid; Millidegrees(i64); }
 // GitHub issue #1827: the fan's tachometer, counted over a short window.
 must_use variant PlatformFanRpmResult { NoTach; Rpm(u64); }
@@ -422,13 +427,21 @@ private fn procfs_render_security(output: borrow uninit [u8; 1024..]) -> usize
     return offset;
 }
 
-// /proc/takibi/fan: "on", "off" or "none" (no fan on this platform).
+// /proc/takibi/fan: "on" or "off" after that command, "auto on" or "auto
+// off" while the temperature decides, or "none" (no fan on this platform).
+// The state is the pin's, read back, also after a command.
 private fn procfs_render_fan(output: borrow uninit [u8; 1024..]) -> usize
         ensures init(output[0..<result]) {
-    match platform_fan_state() {
-        PlatformFanResult::On => { return procfs_put_text(output, 0, bs"on\n"); }
-        PlatformFanResult::Off => { return procfs_put_text(output, 0, bs"off\n"); }
-        PlatformFanResult::NoFan => { return procfs_put_text(output, 0, bs"none\n"); }
+    match platform_fan_status() {
+        PlatformFanStatus::Automatic(on) => {
+            if (on) { return procfs_put_text(output, 0, bs"auto on\n"); }
+            return procfs_put_text(output, 0, bs"auto off\n");
+        }
+        PlatformFanStatus::Manual(on) => {
+            if (on) { return procfs_put_text(output, 0, bs"on\n"); }
+            return procfs_put_text(output, 0, bs"off\n");
+        }
+        PlatformFanStatus::NoFan => { return procfs_put_text(output, 0, bs"none\n"); }
     }
 }
 
@@ -618,21 +631,29 @@ fn procfs_write(inode: usize, bytes: []const u8) -> usize
     }
 }
 
-// GitHub issue #1666: the fan's only commands are "on" and "off", with an
-// optional newline, so a write cannot reach any other register.
+// GitHub issues #1666, #2322: the fan's only commands are "auto", "on" and
+// "off", with an optional newline, so a write cannot reach any other register.
 private fn procfs_write_fan(bytes: []const u8) -> usize {
-    let mut on: bool = false;
+    let mut mode: PlatformFanMode = PlatformFanMode::Auto;
     match bytes {
-        bs"on" => { on = true; }
-        bs"on\n" => { on = true; }
-        bs"off" => {}
-        bs"off\n" => {}
+        bs"auto" => {}
+        bs"auto\n" => {}
+        bs"on" => { mode = PlatformFanMode::On; }
+        bs"on\n" => { mode = PlatformFanMode::On; }
+        bs"off" => { mode = PlatformFanMode::Off; }
+        bs"off\n" => { mode = PlatformFanMode::Off; }
         _ => { return LINUX_EINVAL; }
     }
-    match platform_fan_set(on) {
+    match platform_fan_command(mode) {
         PlatformFanResult::NoFan => { return LINUX_ENODEV; }
-        PlatformFanResult::On => { if (on) { return 0; } return LINUX_EIO; }
-        PlatformFanResult::Off => { if (on) { return LINUX_EIO; } return 0; }
+        PlatformFanResult::On => {
+            if (mode == PlatformFanMode::Off) { return LINUX_EIO; }
+            return 0;
+        }
+        PlatformFanResult::Off => {
+            if (mode == PlatformFanMode::On) { return LINUX_EIO; }
+            return 0;
+        }
     }
 }
 

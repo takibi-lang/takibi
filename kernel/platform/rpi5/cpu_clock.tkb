@@ -24,9 +24,9 @@ use "kernel/printk/number.tkb";
 //
 // Current limitations:
 // - One fixed clock. Nothing lowers it when the cores idle or get hot; the
-//   firmware's own limits (80 and 85 C) are the only protection, and the
-//   fan is not driven from the temperature (fan.tkb). Without the fan, four
-//   spinning cores passed 71 C in 200 seconds and the fan stayed off.
+//   fan starts at 60 C (fan.tkb), and past that the firmware's own limits
+//   (80 and 85 C, documented, not tested by us) are the only protection.
+//   Without the fan, four spinning cores passed 71 C in 200 seconds.
 // - A read of /proc/takibi/clock holds its core for 11 ms, or for the
 //   mailbox's one-second timeout once; IRQs stay open. Any process may read.
 // - The status query fills the property buffer's 32 words exactly.

@@ -1,0 +1,52 @@
+use "kernel/fs/procfs.tkb";
+// Whether the fan runs (GitHub issues #1666, #2322; DECISIONS.md, the
+// amendment of D55): full on or off, never a speed between.
+//
+// In automatic mode the fan starts at FAN_ON_MILLIDEGREES and stops at
+// FAN_OFF_MILLIDEGREES. Between the two it stays as it is, so a temperature
+// near one threshold does not switch it back and forth. Without a reading it
+// runs: the failure goes towards cooling. A manual mode ignores the
+// temperature.
+//
+// Pure: no state and no device, so QEMU, which has no fan, runs the table of
+// cases in kernel/kernel/fan_policy_evidence.tkb.
+//
+// Current limitations:
+// - The thresholds are the maintainer's choice for this board, below the
+//   80 C at which the firmware documents that it throttles.
+
+const FAN_ON_MILLIDEGREES: i64 = 60000;
+const FAN_OFF_MILLIDEGREES: i64 = 50000;
+
+struct FanReading {
+    valid: bool;
+    millidegrees: i64;  // 0 and without meaning when not valid
+}
+
+// An absent sensor and an invalid answer are the same to the decision.
+inline fn fan_reading(result: PlatformThermalResult) -> FanReading {
+    let mut reading: FanReading = { false, 0 };
+    match result {
+        PlatformThermalResult::NoSensor => {}
+        PlatformThermalResult::Invalid => {}
+        PlatformThermalResult::Millidegrees(value) => {
+            reading.valid = true;
+            reading.millidegrees = value;
+        }
+    }
+    return reading;
+}
+
+fn fan_policy_on(mode: PlatformFanMode, was_on: bool, reading: FanReading) -> bool {
+    static_assert(FAN_OFF_MILLIDEGREES < FAN_ON_MILLIDEGREES,
+                  "the band between the thresholds is the hysteresis");
+    match mode {
+        PlatformFanMode::On => { return true; }
+        PlatformFanMode::Off => { return false; }
+        PlatformFanMode::Auto => {}
+    }
+    if (reading.valid == false) { return true; }
+    if (reading.millidegrees >= FAN_ON_MILLIDEGREES) { return true; }
+    if (reading.millidegrees <= FAN_OFF_MILLIDEGREES) { return false; }
+    return was_on;
+}

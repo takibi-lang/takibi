@@ -945,8 +945,9 @@ Separate runs on the same kernel, not part of the record:
   more, hackbench 37% less time. The runner now records the clock at both ends
   and fails a load whose clock moved, was throttled or could not be read.
 - With the fan never switched on, four spinning cores at 2.4 GHz took the
-  board from 49 to 72 C in 200 s, still rising; the fan did not start by
-  itself. The load runner switches it on.
+  board from 49 to 72 C in 200 s, still rising. The kernel therefore starts
+  the fan at 60 C and stops it at 50 C. The load runner still switches it on
+  for the whole load, so its records keep one condition.
 - Pipe, messages per second: 13093 with 4 workers and 4096 bytes, 13082 with
   2100 bytes, 32122 with 512 bytes, 18240 with 1 worker and 4096 bytes. The
   copy has no visible cost. CPU per message is 302 us with 4 workers and

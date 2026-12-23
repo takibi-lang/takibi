@@ -1,3 +1,4 @@
+use "kernel/platform/rpi5/fan.tkb";
 // GitHub issue #774: every ordinary IRQ this platform handles is a claim
 // that must be acknowledged at its source before the GIC EOI.
 //
@@ -119,6 +120,7 @@ fn irq_uart_clear(claim: sink IrqClaim[IrqSource::Uart])
 fn irq_timer_clear(claim: sink IrqClaim[IrqSource::Timer])
         -> IrqAcked !{interrupt, unsafe} {
     timer_irq_handler();
+    rpi5_fan_tick();
     return view IrqAcked;
 }
 

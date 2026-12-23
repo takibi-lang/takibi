@@ -158,6 +158,7 @@ REVIEWED_SITES = {
     "kernel/printk/log.tkb::kernel_log_core_here": (1, "#638 stage 9: kernel_log_core_here selects the emergency polling bit including the terminal fallback; the reserve's CPU tag travels in its token; the console owner word is taken only on masked terminal or stopped-world paths; the peer probe runs in a secondary's idle loop (see the review comment in the file)"),
     "kernel/printk/log.tkb::kernel_log_peer_probe_step": (1, "#638 stage 9: kernel_log_core_here selects the emergency polling bit including the terminal fallback; the reserve's CPU tag travels in its token; the console owner word is taken only on masked terminal or stopped-world paths; the peer probe runs in a secondary's idle loop (see the review comment in the file)"),
     "kernel/printk/log.tkb::kernel_log_reserve": (1, "#638 stage 9: kernel_log_core_here selects the emergency polling bit including the terminal fallback; the reserve's CPU tag travels in its token; the console owner word is taken only on masked terminal or stopped-world paths; the peer probe runs in a secondary's idle loop (see the review comment in the file)"),
+    "kernel/platform/rpi5/fan.tkb::rpi5_fan_tick": (1, "#2322: called only from the RPi5 timer interrupt, where no switch happens; the sample is compared with 0 and never indexes, and the fan's record is under its own lock"),
 }
 
 FN = re.compile(r"\bfn\s+(\w+)")

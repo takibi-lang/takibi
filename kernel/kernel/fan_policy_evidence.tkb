@@ -1,0 +1,45 @@
+use "kernel/kernel/fan_policy.tkb";
+use "kernel/fs/procfs.tkb";
+// The fan decision's table of cases (GitHub issue #2322), run by the boot
+// self-test on every platform: the decision needs no fan.
+//
+// Current limitations:
+// - The decision only. That the pin follows it is a board observation.
+
+private fn fan_policy_case(mode: PlatformFanMode, was_on: bool, valid: bool,
+                           value: i64, expected: bool) -> bool {
+    let mut reading: FanReading = { valid, value };
+    return fan_policy_on(mode, was_on, reading) == expected;
+}
+
+fn fan_policy_probe() -> bool {
+    let mut ok: bool = true;
+    // Automatic, at and beside each threshold, from both states.
+    ok = fan_policy_case(PlatformFanMode::Auto, false, true, 59999, false) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, false, true, 60000, true) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, true, true, 60000, true) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, true, true, 50001, true) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, true, true, 50000, false) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, false, true, 50000, false) && ok;
+    // The band keeps the state it finds.
+    ok = fan_policy_case(PlatformFanMode::Auto, false, true, 55000, false) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, true, true, 55000, true) && ok;
+    // Far outside, a reading below zero included.
+    ok = fan_policy_case(PlatformFanMode::Auto, true, true, 0 - 20000, false) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, false, true, 110000, true) && ok;
+    // An absent sensor and an invalid answer are both "no reading".
+    let mut absent: FanReading = fan_reading(PlatformThermalResult::NoSensor);
+    let mut invalid: FanReading = fan_reading(PlatformThermalResult::Invalid);
+    let mut read: FanReading = fan_reading(PlatformThermalResult::Millidegrees(61000));
+    ok = absent.valid == false && invalid.valid == false && ok;
+    ok = read.valid && read.millidegrees == 61000 && ok;
+    // No reading: on in automatic mode, and no effect on a manual one.
+    ok = fan_policy_case(PlatformFanMode::Auto, false, false, 0, true) && ok;
+    ok = fan_policy_case(PlatformFanMode::Auto, true, false, 0, true) && ok;
+    ok = fan_policy_case(PlatformFanMode::On, false, false, 0, true) && ok;
+    ok = fan_policy_case(PlatformFanMode::Off, true, false, 0, false) && ok;
+    // A manual mode wins over both ends of the scale.
+    ok = fan_policy_case(PlatformFanMode::On, false, true, 20000, true) && ok;
+    ok = fan_policy_case(PlatformFanMode::Off, true, true, 110000, false) && ok;
+    return ok;
+}

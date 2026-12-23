@@ -35,7 +35,8 @@ class Response:
 
 class Session:
     def __init__(self, ready=True, workers=1, echoed_only=False, silent=False, root=b".", bulk_echoed_only=False,
-                 fan_on=(b"0", b"2400"), fan_off=(b"1800", b"60")):
+                 fan_on=(b"0", b"2400"), fan_off=(b"1800", b"60"),
+                 boot_mode=b"auto off", auto_mode=b"auto on"):
         self.text = ((driver.LISTENER + b"\n" + driver.SHELL + b"\n # ")
                      if ready else driver.SHELL + b"\n # ")
         # Successive ps answers (httpd lines per snapshot); the last one repeats.
@@ -47,6 +48,8 @@ class Session:
         self.bulk_echoed_only = bulk_echoed_only
         # Successive /proc/takibi/fan_rpm answers; the last one repeats.
         self.fan = {b"on": list(fan_on), b"off": list(fan_off)}
+        # What /proc/takibi/fan says at boot, and after `auto`.
+        self.modes = {driver.FAN_MODE_LINE: boot_mode, driver.FAN_AUTO_LINE: auto_mode}
         self.sent = []
 
     def normalized(self):
@@ -62,6 +65,9 @@ class Session:
                 answer = answers.pop(0) if len(answers) > 1 else answers[0]
                 self.text += b"\n" + answer + b"\n__RPI5_FAN_RPM__\n # "
                 return
+        if command in self.modes:
+            self.text += b"\n" + self.modes[command] + b"\n__RPI5_FAN_MODE__\n # "
+            return
         if command == driver.BULK_LINE:
             if not self.bulk_echoed_only:
                 self.text += b"\n__BULK_TCP_DONE__\n # "
@@ -104,11 +110,12 @@ def case(*, response=None, expected=None, bulk=False, bulk_error=False, **option
                 assert calls == [("http://board/", 15)] * 2
                 fan_polls = len([c for c in session.sent if b"/proc/takibi/fan_rpm" in c])
                 ps_polls = len([c for c in session.sent if c == driver.PS_LINE])
-                assert len(session.sent) == (1 if bulk else 0) + ps_polls + fan_polls
+                assert len(session.sent) == (1 if bulk else 0) + ps_polls + fan_polls + 2
                 assert sleep.call_count == (fan_polls - 2) + (ps_polls - 2)
                 assert (directory / "fan-rpm.log").exists()
                 assert phases == ["shell-and-listener", "http-1", "processes-after-http-1",
-                                  "http-2", "processes-after-http-2", "fan-on", "fan-off"] + (
+                                  "http-2", "processes-after-http-2", "fan-boot-mode",
+                                  "fan-on", "fan-off", "fan-auto"] + (
                                       ["bulk-tcp", "prompt-after-bulk-tcp"] if bulk else [])
                 assert all((directory / f"http-{number}.body").exists() for number in (1, 2))
                 assert all((directory / f"ps-{number}.log").exists() for number in (1, 2))
@@ -151,13 +158,16 @@ def main():
     case(fan_on=(b"60",), expected="fan on: rpm did not hold")
     case(fan_off=(b"2400",), expected="fan off: rpm did not hold")
     case(fan_on=(b"none",), expected="not a speed")
+    case(boot_mode=b"auto on")
+    case(boot_mode=b"off", expected="fan-boot-mode: /proc/takibi/fan read b'off'")
+    case(auto_mode=b"off", expected="fan-auto: /proc/takibi/fan read b'off'")
     case(bulk=True)
     case(bulk=True, bulk_echoed_only=True, expected="prompt-after-bulk-tcp")
     case(bulk=True, bulk_error=True, expected="bulk failed")
     report_pass("rpi5 shell smoke controls",
                 "two HTTP responses and fresh process snapshots pass; missing readiness, "
-                "echoes, silence, workers, invalid HTTP responses, a fan that ignores on or off "
-                "and an absent tach fail", cases=CASES.ran)
+                "echoes, silence, workers, invalid HTTP responses, a fan that ignores on or off, "
+                "an absent tach and a fan the temperature does not decide fail", cases=CASES.ran)
     return 0
 
 

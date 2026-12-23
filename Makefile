@@ -557,6 +557,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/ext2_inode_cache.tkb \
 	kernel/kernel/fd_table.tkb \
 	kernel/kernel/fd_refcount_contention_evidence.tkb \
+	kernel/kernel/fan_policy_evidence.tkb \
 	kernel/kernel/fd_table_evidence.tkb \
 	kernel/kernel/process_evidence.tkb \
 	kernel/kernel/tcp_evidence.tkb \
@@ -686,6 +687,7 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/platform/rpi5/rp1_dtb.tkb \
 	kernel/platform/rpi5/rp1_gem_dtb.tkb \
 	kernel/platform/rpi5/system_timer_dtb.tkb \
+	kernel/kernel/fan_policy.tkb \
 	kernel/lib/boot_mark.tkb \
 	kernel/platform/rpi5/fan.tkb \
 	kernel/platform/rpi5/cpu_clock.tkb \

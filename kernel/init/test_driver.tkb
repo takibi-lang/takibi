@@ -43,6 +43,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/init/exec.tkb";
 use "kernel/kernel/irq_count_fixture.tkb";
 use "kernel/kernel/reverted_control.tkb";
+use "kernel/kernel/fan_policy_evidence.tkb";
 use "kernel/kernel/fd_table_evidence.tkb";
 use "kernel/kernel/process_evidence.tkb";
 use "kernel/kernel/tcp_evidence.tkb";
@@ -838,6 +839,11 @@ fn kernel_test_common_probes() !{unsafe} {
         kernel_boot_log("page generations: the last one is issued once, then alloc and run refuse before any mutation ok\n");
     } else {
         kernel_boot_log("page generations: failed\n");
+    }
+    if (fan_policy_probe()) {
+        kernel_boot_log("fan policy: both thresholds, the band between, a missing reading and the manual modes ok\n");
+    } else {
+        kernel_boot_log("fan policy: failed\n");
     }
     if (unified_fd_table_growth_probe()) {
         kernel_boot_log("process fd table: 40 descriptors past the old ceiling of 16, refusal follows this process's own RLIMIT_NOFILE ok\n");

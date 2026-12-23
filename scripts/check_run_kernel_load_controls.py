@@ -161,6 +161,22 @@ def check_fan_probe_fixtures():
                      f"not {expected!r} (#1851)")
 
 
+def check_fan_return():
+    """GitHub issue #2322: only the kernel's own word that the temperature
+    decides again counts; the typed command and a manual state do not."""
+    command = run_kernel_load.FAN_AUTO_COMMAND.encode("ascii") + b"\n"
+    for answer, expected in ((b"auto on", True), (b"auto off", True), (b"on", False),
+                             (b"off", False), (b"none", False), (None, False)):
+        session = FixtureUartSession("run_kernel_load_fan_probe_on.txt", command)
+        session.fixture = b"/ # " + command + (
+            b"" if answer is None else answer + run_kernel_load.FAN_AUTO_END + b" # ")
+        with patch.object(run_kernel_load.churn, "shell_resync", return_value=True):
+            got = run_kernel_load.return_fan_to_auto(session)
+        if got is not expected:
+            sys.exit(f"FAIL run-kernel-load-controls: fan answer {answer!r} read as "
+                     f"{got!r} (#2322)")
+
+
 def check_silent_probe_walks_ddb():
     """GitHub issue #1948: an unanswered fan/thermal probe (the #1943 silence)
     walks DDB's views once; an answered probe never does."""
@@ -462,6 +478,18 @@ def main():
         if not run_kernel_load.churn.has_prompt(session.normalized()[start:]):
             sys.exit(f"FAIL run-kernel-load-controls: the prompt after byte {cut} of "
                      "an arriving one was missed (#2322)")
+    # The same for the kernel's own line about the fan.
+    notice = run_kernel_load.churn.FAN_PREFIX + b"on at 60350 millidegrees, change 1\r\n"
+    for cut in range(len(notice) + 1):
+        session = run_kernel_load.churn.Session(0, 0)
+        session.transcript += b"\r\n # " + notice[:cut]
+        start = len(session.normalized())
+        session.transcript += notice[cut:] + b"\r\n # "
+        seen = session.normalized()
+        if not run_kernel_load.churn.has_prompt(seen[start:]) or b"fan" in seen:
+            sys.exit(f"FAIL run-kernel-load-controls: the prompt after byte {cut} of "
+                     "an arriving fan line was missed (#2322)")
+    check_fan_return()
     clock_line = ("set_hz=2400000000 measured_hz=2400023808 max_hz=2400000000 "
                   "millidegrees=47172 throttled=0x50000")
     clock = run_kernel_load.parse_clock("cat ...\n" + clock_line + "\n")

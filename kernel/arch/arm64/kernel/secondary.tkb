@@ -178,6 +178,9 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
             // GitHub issue #1626: inode reclaim deferred by a retirement
             // that ran with no task; nothing queued costs one pool lock.
             kernel_ext2_reclaim_idle_pass();
+            // GitHub issue #2322: a fan change the timer interrupt left to
+            // be printed; nothing left costs a load, and nothing on QEMU.
+            platform_fan_report_pass();
             kernel_activity_set(KernelActivity::IdleLoop);
             if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_WFI); }
             wfi();
