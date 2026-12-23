@@ -23,12 +23,18 @@ budget and cache, figures) are stubs that pass. The cases:
   rebase helper (#1909);
 - a queued branch whose rebase conflicts is dropped as blocked and the
   rest still land;
+- a pull request branch (#2449) queued behind another branch, on a main that
+  moved since, keeps its author's commits: the approved head is an ancestor
+  of what is pushed, the follow-up commit and its D id come along; one that
+  no longer merges is blocked; a plain land that would rewrite the author's
+  commits is refused before make runs;
 - a branch whose red build modifies tracked files it commits (#1885) is
   named and dropped as dirty, the others stay queued, and main ends on
   origin/main with a clean tree; a build that dirties a file no entry
   touches drops nothing.
 
-A mutant land.sh without the guard must fail the refusal case, and a
+A mutant land.sh without the guard must fail the refusal case, one without
+the pull request check must fail the rewritten case, and a
 land_queue.py that does not restore the tree must fail the dirty case.
 """
 import os
@@ -54,7 +60,7 @@ os.environ.pop('GIT_DIR', None)
 os.environ.pop('GIT_WORK_TREE', None)
 
 REAL = ('land.sh', 'land_queue.py', 'checkpoint_rebase.py', 'defect_rebase.py', 'land_route.sh',
-        'land_light_paths', 'land_lock_paths', 'vcpu_lease.sh', 'resource_lease.sh',
+        'land_light_paths', 'pull_merge.py', 'land_lock_paths', 'vcpu_lease.sh', 'resource_lease.sh',
         'summarize_lane_timing.py')
 STUB_OK = ('find_stale_issue_workarounds.py', 'check_trust_ledger.py', 'lane_delta.py',
            'check_lane_budget.py', 'land_figures.py', 'perf_records.py', 'lane_cache.py')
@@ -405,6 +411,78 @@ def case_dirty_build(tmp, source, queue_source=None):
     assert '\tdirty\tb\t' in log, log
 
 
+def pull_branch(f, number, files):
+    """A pull request on origin/main in two commits, and its land branch."""
+    f.branch(f'pr-{number}', files)
+    f.git('checkout', '--quiet', f'pr-{number}')
+    (f.work / f'second-{number}.txt').write_text('second\n')
+    f.git('add', '-A')
+    # A trailer in an author's own commit is not the receiver's record.
+    f.git('commit', '--quiet', '-m', 'second\n\nPull-request: #1 ' + '0' * 40)
+    head = f.git('rev-parse', 'HEAD').stdout.strip()
+    sh(f.work, sys.executable, 'scripts/pull_merge.py', 'start', str(number), head, env=f.env)
+    return head
+
+
+def move_main(f, files):
+    f.branch('mover', files)
+    f.git('push', '--quiet', 'origin', 'mover:main')
+    f.git('fetch', '--quiet', 'origin')
+    f.git('checkout', '--quiet', 'main')
+    f.git('merge', '--quiet', '--ff-only', 'origin/main')
+
+
+def case_pull_request_keeps_hashes(tmp, source):
+    f = Fixture(tmp, source)
+    f.branch('a', {'docs/defects.tsv': HEADER + 'D0001\t2026-12-01\t-\nD0002\t2026-12-02\ta\n',
+                   'docs/DEFECTS.md': 'D0001\nD0002\n'})
+    head = pull_branch(f, 7, {'pr.txt': 'pr\n'})
+    (f.work / 'docs/defects.tsv').write_text(HEADER + 'D0001\t2026-12-01\t-\nD0002\t2026-12-02\tpr\n')
+    (f.work / 'docs/DEFECTS.md').write_text('D0001\nD0002\n')
+    f.git('commit', '--quiet', '-am', 'ledger row of the pull request')
+    f.git('checkout', '--quiet', 'main')
+    move_main(f, {'moved.txt': 'moved\n'})
+    f.queue('add', 'a')
+    f.queue('add', 'land-pr-7')
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    f.git('fetch', '--quiet', 'origin')
+    assert f.git('merge-base', '--is-ancestor', head, 'origin/main', check=False).returncode == 0, output
+    assert 'holds pull request #7' in output, output
+    assert len(f.allchecks()) == 1, f.allchecks()
+    rows = f.remote_tree('docs/defects.tsv')
+    assert 'D0002\t2026-12-02\ta' in rows and 'D0003\t2026-12-02\tpr' in rows, rows
+    assert f.remote_tree('pr.txt') == 'pr\n' and f.remote_tree('moved.txt') == 'moved\n'
+
+
+def case_pull_request_conflict(tmp, source):
+    f = Fixture(tmp, source)
+    pull_branch(f, 8, {'shared.txt': 'pr\n'})
+    f.git('checkout', '--quiet', 'main')
+    move_main(f, {'shared.txt': 'moved\n'})
+    f.branch('c', {'c.txt': 'c\n'})
+    f.queue('add', 'land-pr-8')
+    f.queue('add', 'c')
+    result = f.land('--queue')
+    output = result.stdout + result.stderr
+    assert result.returncode == 1 and 'BLOCKED land-pr-8' in output, output
+    assert f.remote_tree('c.txt') == 'c\n' and f.remote_tree('shared.txt') == 'moved\n', output
+
+
+def case_pull_request_rewritten(tmp, source):
+    f = Fixture(tmp, source)
+    pull_branch(f, 9, {'pr.txt': 'pr\n'})
+    f.git('checkout', '--quiet', 'main')
+    move_main(f, {'moved.txt': 'moved\n'})
+    f.git('checkout', '--quiet', '-B', 'main', 'land-pr-9')
+    result = f.land()
+    output = result.stdout + result.stderr
+    assert result.returncode == 2 and 'commits were rewritten' in output, output
+    assert f.trace.read_text() == '', 'make ran before the refusal'
+    assert f.remote_tree('pr.txt') is None, 'pushed a rewritten pull request'
+
+
 def case_dirty_unowned(tmp, source):
     f = Fixture(tmp, source)
     f.branch('a', {'a.txt': 'a\n', 'PLANTED_DIRTY': 'shared.txt\n'})
@@ -419,7 +497,8 @@ def case_dirty_unowned(tmp, source):
     assert f.git('status', '--porcelain', '--untracked-files=no').stdout == ''
 
 
-CASES = (case_dirty_build, case_dirty_unowned, case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_lease_starved, case_refusal, case_single_queued,
+CASES = (case_pull_request_keeps_hashes, case_pull_request_conflict, case_pull_request_rewritten,
+         case_dirty_build, case_dirty_unowned, case_stacked_entry_cites_earlier_entry, case_blocked_middle_old_base, case_green_stack, case_planted_culprit, case_lease_starved, case_refusal, case_single_queued,
          case_defect_ids, case_blocked, case_based_entry_not_rebased)
 
 
@@ -441,6 +520,14 @@ def main():
         refused += 1
     if not refused:
         raise AssertionError('a land.sh without the queue guard was accepted')
+    unchecked = replace_once(source, 'if ! python3 scripts/pull_merge.py check origin/main "$tested"; then',
+                             'if false; then')
+    try:
+        run(case_pull_request_rewritten, unchecked)
+    except AssertionError:
+        refused += 1
+    if refused != 2:
+        raise AssertionError('a land.sh without the pull request check was accepted')
     queue_source = (REPO / 'scripts/land_queue.py').read_text()
     queue_mutant = replace_once(queue_source, '    dirty = modified_tracked()\n    if dirty:',
                                 '    dirty = []\n    if dirty:')
@@ -448,13 +535,14 @@ def main():
         run(lambda tmp, src: case_dirty_build(tmp, src, queue_mutant), source)
     except (AssertionError, SystemExit):
         refused += 1
-    if refused != 2:
+    if refused != 3:
         raise AssertionError('a land_queue.py that does not restore a dirty build was accepted')
     report_pass('land-queue-controls',
                 f'{len(CASES)} queue lands against a local bare remote (one allcheck per green '
                 'stack, a planted middle culprit isolated with its green prefix landed, refusal '
                 'and logged override, a lease-starved red aborted as infra, D id renumbering, a blocked rebase, a build that dirties '
-                'tracked files named and restored, a based entry landed unrewritten) and 2 mutants refused', cases=len(CASES), mutants=refused)
+                'tracked files named and restored, a based entry landed unrewritten, a pull request landed with its hashes, one blocked and '
+                'one refused when rewritten) and 3 mutants refused', cases=len(CASES), mutants=refused)
 
 
 if __name__ == '__main__':

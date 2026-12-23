@@ -427,6 +427,9 @@ def main():
     parser.add_argument('--chain', nargs='+', metavar='COMMIT',
                         help='rebase these independent heads in order, each onto the one '
                         'before, detached; print each rebased head (the land queue, #1852)')
+    parser.add_argument('--pull-merge', metavar='COMMIT',
+                        help='with one --chain head: rebase only what follows this pull request '
+                        'merge; --onto is the same merge made again (scripts/pull_merge.py, #2449)')
     parser.add_argument('--continue', dest='resume', action='store_true',
                         help='resume a run that stopped with exit 4 after the conflict was '
                         'resolved by hand and staged (#1900)')
@@ -434,12 +437,14 @@ def main():
     os.chdir(out("rev-parse", "--show-toplevel"))
     if not args.resume:
         warn_stale_copy(args.onto)
+    if args.pull_merge and len(args.chain or ()) != 1:
+        parser.error('--pull-merge takes exactly one --chain head')
     if args.resume:
         if args.chain:
             parser.error('--continue takes no --chain')
         return resume(args.stack or [])
     if args.chain:
-        return chain(args.onto, args.chain)
+        return chain(args.onto, args.chain, args.pull_merge)
     if not args.stack:
         return finish(rebase_one(args.onto, None), [])
     return stack(args.stack, args.onto, None)
@@ -540,14 +545,14 @@ def stack(branches, onto, cut):
     return 0
 
 
-def chain(onto, heads):
+def chain(onto, heads, pull=None):
     """GitHub issue #1852: each head is its own branch off some older main,
     so each is rebased from its merge base (no cut) onto the previous rebased
     head. Prints `chain<TAB>N<TAB>rebased` per head; stops at the first head
     that does not finish, rebase aborted, with its index in the message."""
     for index, head in enumerate(heads):
         git('checkout', '--quiet', '--detach', head)
-        status = rebase_one(onto, None)
+        status = rebase_one(onto, pull, pull=bool(pull))
         if status != 0:
             if rebasing():
                 git('rebase', '--abort', check=False)
@@ -561,19 +566,22 @@ def chain(onto, heads):
     return 0
 
 
-def rebase_one(onto_ref, cut, branch=None, rest=()):
+def rebase_one(onto_ref, cut, branch=None, rest=(), pull=False):
     """Rebase the checked-out branch onto ONTO_REF (from CUT when given)."""
     orig = out('rev-parse', 'HEAD')
     upstream = out('rev-parse', onto_ref)
     state = {'branch': branch, 'orig': orig, 'upstream': upstream, 'cut': cut,
              'old_base': cut or out('merge-base', orig, upstream), 'rest': list(rest),
-             'rebased': False, 'stamped': 0}
+             'rebased': False, 'stamped': 0, 'pull': pull}
     return post_rebase(state)
 
 
 def post_rebase(state, resume=False):
     """Finish STATE's rebase and its post-rebase steps; record STATE on exit 4."""
     orig, old_base, upstream = state['orig'], state['old_base'], state['upstream']
+    # The space review covers the pull request's sources too, so it is judged
+    # from before the merge, not from the merge the rebase starts at (#2449).
+    before = '^1' if state.get('pull') else ''
     author = {'GIT_AUTHOR_NAME': out('log', '-1', '--format=%an', orig),
               'GIT_AUTHOR_EMAIL': out('log', '-1', '--format=%ae', orig)}
     env = dict(os.environ)
@@ -608,9 +616,9 @@ def post_rebase(state, resume=False):
     if not defect_rebase.relog(orig, old_base, upstream, env):
         return stop()
     head = out('rev-parse', 'HEAD')
-    if not resolved or review_valid(head, upstream):
+    if not resolved or review_valid(head, upstream + before):
         return 0
-    if not review_valid(orig, old_base):
+    if not review_valid(orig, old_base + before):
         print(f'checkpoint_rebase: the branch\'s own {REVIEW} was not current before the '
               'rebase; review it (docs/SPACE_REVIEW.md)', file=sys.stderr)
         return 2
@@ -628,7 +636,7 @@ def post_rebase(state, resume=False):
     git('commit', '--quiet', '-m', f'Space checkpoint: re-recorded after rebase onto {upstream[:8]}',
         '-m', 'Written by scripts/checkpoint_rebase.py (#832): the branch review, rebound to the rebased sources.',
         env=env)
-    if not review_valid('HEAD', upstream):
+    if not review_valid('HEAD', upstream + before):
         print('checkpoint_rebase: re-recorded checkpoint does not validate', file=sys.stderr)
         return 2
     print(f'checkpoint_rebase: re-recorded {REVIEW} for {out("rev-parse", "--short", "HEAD")}')

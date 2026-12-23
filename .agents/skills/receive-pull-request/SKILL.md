@@ -1,6 +1,6 @@
 ---
 name: receive-pull-request
-description: Take a pull request from GitHub to a landed commit -- pin the approved head, review it before running it, do the recurrence prevention for the defects it reports, queue it, land it, and close it. Use when the maintainer names a pull request to queue, land, publish or review for landing, for example "land PR #123". Do not use to write a pull request; that is the contribute skill.
+description: Take a pull request from GitHub to a landed commit -- pin the approved head, review it before running it, do the recurrence prevention for the defects it reports, queue it, land it, and confirm that GitHub shows it as merged. Use when the maintainer names a pull request to queue, land, publish or review for landing, for example "land PR #123". Do not use to write a pull request; that is the contribute skill.
 ---
 
 # Receive a pull request
@@ -56,8 +56,16 @@ Send back what the author can fix as one comment, in plain words.
 
 ## 3. Do the follow-up of its defects
 
-Work in a worktree on `pr-N` and add commits after the author's; never rewrite
-or squash theirs, so the credit stays.
+In a worktree of its own, make the land branch from the pinned head:
+
+```bash
+python3 scripts/pull_merge.py start N <full approved head>   # creates land-pr-N
+```
+
+It is `origin/main` plus one merge commit that names the pull request and its
+head. The author's commits keep their hashes, which is what lets GitHub show
+the pull request as merged. Never rebase, rewrite or squash them. A conflict is
+resolved in that merge commit; everything else you add is a commit after it.
 
 1. Read "Defects met on the way" and compare it with the diff and the commit
    messages. A retry, a workaround, an extra condition or a second fix that no
@@ -75,22 +83,33 @@ trailers.
 ## 4. Queue and land
 
 ```bash
-python3 scripts/land_queue.py add pr-N --note "PR #N"
+python3 scripts/land_queue.py add land-pr-N --note "PR #N"
 ```
 
 Then follow the `land` skill, together with the other ready branches. In a
 coordinated session the audit gate of `coordinate` applies as for any branch.
-If the land blames `pr-N` and the failure is real, report it and comment on the
+The queue makes the merge again when `main` has moved, and the land refuses to
+push if the approved head is not in it. If the queue drops `land-pr-N` because
+the merge conflicts, make the branch again from the new `origin/main`.
+If the land blames `land-pr-N` and the failure is real, report it and comment on the
 pull request with the failing lane.
 
-## 5. Close it
+## 5. Confirm that it is merged
 
-When the land is green, find the landed commits on `origin/main` by their
-subjects; the rebase may have changed the hashes. If GitHub does not show the
-pull request as merged, comment with the landed commit and the issues filed
-from its report, thank the author, and close it. A token may lack the
-permission to comment on or close a pull request; then give the maintainer the
-text and the link.
+GitHub marks the pull request as merged by itself once `main` holds its head.
+After a green land, check it:
+
+```bash
+gh pr view N --json state,mergedAt      # MERGED; it can take a minute
+```
+
+Then comment with the landed merge commit and the issues filed from its
+report, and thank the author. If it is still open, compare its head with the
+approved one: a commit pushed after the approval is not in `main` and is a
+question to the author. If the head is the approved one, say so to the
+maintainer before closing anything; the author should not see "Closed" for work
+that was taken. A token may lack the permission to comment; then give the
+maintainer the text and the link.
 
 Report to the maintainer: the landed commit, the number of defects reported,
 the issues and ledger rows that came from them, and any defect you found that

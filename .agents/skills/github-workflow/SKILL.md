@@ -10,7 +10,8 @@ description: Apply the Takibi Git and GitHub workflow when creating or updating 
 Agents stage and commit completed work locally. Publish only through the
 `land` skill: a fast-forward push of `main` for the exact commit a clean
 `make allcheck` passed after rebasing onto `origin/main` (maintainer,
-2026-09-30). Never force-push, merge a remote branch, or publish anything
+2026-09-30). A pull request is taken in through the same land, as a merge
+commit that keeps its author's hashes (`receive-pull-request`). Never force-push, merge a remote branch, or publish anything
 else. A skill does not expand tool permissions or user authorization.
 
 Integrating is not publishing: `git fetch` and `git rebase` onto the upstream

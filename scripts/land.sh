@@ -135,6 +135,14 @@ if [ "$tested" = "$(git rev-parse origin/main)" ]; then
     exit 0
 fi
 
+# GitHub issue #2449: GitHub shows a pull request as merged only when its
+# approved head is an ancestor of main. HEAD cannot move between here and the
+# push (checked below), so this verdict is about the pushed commit.
+if ! python3 scripts/pull_merge.py check origin/main "$tested"; then
+    echo "land: a pull request's commits were rewritten; nothing was pushed" >&2
+    exit 2
+fi
+
 # Review space at a completed unit, before taking hardware time. A source
 # fingerprint prevents an earlier assessment from silently covering new code.
 if ! python3 scripts/space_checkpoint.py --base origin/main --head "$tested"; then

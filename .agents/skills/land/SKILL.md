@@ -44,6 +44,11 @@ top that pushes when green, so the green prefix lands; it prints `CULPRIT
 <branch>` for the first red prefix and drops it from the queue, and the
 branches after it stay queued, untested. A branch whose rebase onto the
 stack stops is printed as `BLOCKED` and dropped, and the rest go on.
+A pull request branch (`land-pr-N`, made by `scripts/pull_merge.py`) is not
+rebased: its merge is made again on the new base and only the commits after
+it are rebased, so the author's hashes stay and GitHub shows it as merged.
+`land.sh` refuses, before allcheck, a commit whose pull request merge lost its
+approved head (#2449).
 Every probe is a complete land, so every pushed commit passed a clean
 allcheck on exactly that commit. An intermittent red can blame the wrong
 branch: read the failing lane against `docs/KNOWN_INTERMITTENTS.md` before

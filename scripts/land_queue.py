@@ -9,7 +9,9 @@ paid it once per branch. Ready branches are queued instead, and
      head (scripts/checkpoint_rebase.py --chain, which re-records the space
      checkpoint, the trust ledger and the defect ledger per branch);
      a head whose rebase stops is dropped from this run and from the queue
-     ("blocked"), and the rest go on;
+     ("blocked"), and the rest go on; a branch that holds a pull request
+     merge has the merge made again on that head and only the commits after
+     it rebased, so the author's hashes stay (scripts/pull_merge.py, #2449);
   2. main is set to the stack's top and scripts/land.sh runs its gates and
      clean allcheck on it, and pushes exactly that commit when green;
   3. on red (land.sh exit 1) the stack is bisected over its prefixes: each
@@ -62,6 +64,9 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+import pull_merge
 
 SINGLE_REASON_ENV = 'TAKIBI_LAND_SINGLE_REASON'
 # The rebase helpers a queue run takes from its own tree (checkpoint_rebase.py
@@ -332,8 +337,21 @@ def build_and_land(q, entries, base, helpers):
             stack.append(entry)
             tops.append(onto)
             continue
+        target, options = onto, []
+        try:
+            merge = pull_merge.single(onto, entry['head'])
+            if merge:
+                target = pull_merge.redo(merge, onto)
+                options = ['--pull-merge', merge]
+        except pull_merge.PullMergeError as error:
+            git('checkout', '--quiet', '--force', '--detach', onto, check=False)
+            blocked.append(entry)
+            drop_entry(entry, 'blocked', str(error))
+            print(f"land_queue: BLOCKED {entry['branch']}: {error}; dropped from the queue",
+                  file=sys.stderr)
+            continue
         result = subprocess.run([sys.executable, os.path.join(helpers, 'checkpoint_rebase.py'),
-                                 '--onto', onto, '--chain', entry['head']],
+                                 '--onto', target, '--chain', entry['head'], *options],
                                 text=True, capture_output=True)
         sys.stdout.write(result.stdout)
         sys.stderr.write(result.stderr)
