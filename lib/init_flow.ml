@@ -1077,6 +1077,9 @@ let check
      [lose_padding]: the leaves return to [u], a kept fact stops speaking of
      them (GitHub issue #2286), and an enclosing loop hears of them (#2285). *)
   let note_lost = ref (fun (_ : leaf) -> ()) in
+  (* Fields are lost only by the scratch arguments of publish_copy. The scan
+     of a loop for assigned names sets this before the loop is walked. *)
+  let fields_lost = ref false in
   let lose_padding st pads =
     if pads = [] then st else begin
       List.iter (fun leaf -> !note_lost leaf) pads;
@@ -1811,7 +1814,10 @@ let check
     | Ast.AddrOf x | Ast.Bnot x | Ast.Deref x | Ast.Cast (_, x)
     | Ast.FieldGet (x, _) | Ast.Unsafe x | Ast.VariantCtor (_, _, x) -> assigned_e acc x
     | Ast.SliceOf (a, b, c) -> assigned_e (assigned_e (assigned_e acc a) b) c
-    | Ast.Call (_, xs) | Ast.StructLit xs | Ast.TupleLit xs -> List.fold_left assigned_e acc xs
+    | Ast.Call (f, xs) ->
+        if f = "publish_copy" then fields_lost := true;
+        List.fold_left assigned_e acc xs
+    | Ast.StructLit xs | Ast.TupleLit xs -> List.fold_left assigned_e acc xs
     | _ -> acc
   and assigned_s acc (s : Ast.stmt) =
     let acc = match s.desc, Local_bindings.ids_for_stmt bindings s with
@@ -2145,7 +2151,7 @@ let check
   let forget_all_padding st = forget_roots st (padded_roots ()) in
   (* A struct stored through [lhs], which is no place of its own. *)
   let stored_through st (lhs : Ast.expr) =
-    if global_storage lhs then st else
+    if padded_roots () = [] || global_storage lhs then st else
     match place lhs, expr_ty lhs with
     | _, Some t when not (padded t) -> st
     | Some ({ inside = true; _ } as p), _
@@ -3393,6 +3399,7 @@ let check
              let st = expr st c in
              merge [stmts (assume st c true) yes; stmts (assume st c false) no])
     | Ast.While (c, body) ->
+        ignore (assigned_e [] c);
         let head = loop_head st body (fun h ->
           let h = expr h c in (assume h c true, h)) in
         (* GitHub issue #1888: a `break` leaves with the condition true, so
@@ -3598,6 +3605,14 @@ let check
        the head and after the loop. One iteration can pass it on to another
        place, so this runs until nothing is added. Where every iteration
        runs to its end, only the state there matters. *)
+    let own_root root = List.exists (fun id -> root = "L" ^ string_of_int id) inside in
+    let can_lose () =
+      let head = !owner_head in
+      Hashtbl.fold (fun root r found -> found || (not (own_root root)
+        && List.exists (fun (path, _) ->
+          (!fields_lost || is_pad path)
+          && (not (Leaves.mem (root, path) head.u) || List.mem_assoc (root, path) head.iv))
+          r.leaves)) roots false in
     let rec settle () =
       let lost = ref [] in
       let outer = !note_lost in
@@ -3610,16 +3625,16 @@ let check
       let head = !owner_head in
       let fresh = List.filter (fun ((root, _) as leaf) ->
         at_end leaf
-        && not (List.exists (fun id -> root = "L" ^ string_of_int id) inside)
+        && not (own_root root)
         && (not (Leaves.mem leaf head.u) || List.mem_assoc leaf head.iv))
         (List.sort_uniq compare !lost) in
       if fresh <> [] then begin
         owner_head := { head with
           u = List.fold_left (fun u leaf -> Leaves.add leaf u) head.u fresh;
           iv = List.filter (fun (leaf, _) -> not (List.mem leaf fresh)) head.iv };
-        settle ()
+        if can_lose () then settle ()
       end in
-    if Hashtbl.length roots > 0 then settle ();
+    if can_lose () then settle ();
     (* Linked candidates are the entry certificates, intersected with every
        backedge. Mutable binding keys denote their current values here; the
        scalar assignments above replace, rather than accumulate, certificates.
