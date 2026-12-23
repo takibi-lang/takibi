@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2425 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2427 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 282 |
+| class `worker-slip` (a slip in a worker's own procedure) | 283 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 594 |
+| tooling | 595 |
 | docs | 101 |
 | hardware | 12 |
 | other | 34 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 767 |
 | qemu | 51 |
-| hardware | 51 |
+| hardware | 52 |
 | review | 1388 |
 | design | 11 |
 
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 789 |
-| test | 532 |
+| test | 533 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 100 | 129 | 6 | 10 | 120 | 220 | 25 | 4 | 9 | 0 | 0 | 623 |
+| 2026-12 | 100 | 129 | 6 | 10 | 120 | 221 | 25 | 4 | 9 | 0 | 0 | 624 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 154 | 6 | 15 | 433 | 1 | 623 |
+| 2026-12 | 8 | 4 | 2 | 154 | 6 | 16 | 433 | 1 | 624 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 65 | 9 | 12 | 239 | 153 | 145 | 623 |
+| 2026-12 | 65 | 9 | 12 | 239 | 154 | 145 | 624 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -473,3 +473,5 @@ every total and trend below leaves them out.
 | D3106 | 2026-12-22 | compiler | an interrupt function could be called with IRQs unmasked when its own argument released the guard | type system | #2200 |
 | D3107 | 2026-12-22 | compiler | a place emptied by an argument stayed known empty after the callee, which has the guard, could fill it, so a put could lose an owner | type system | #2256 |
 | D3108 | 2026-12-22 | tooling | the reference interpreter did not report a stale handle that was loaded for a waiting argument | test | #2254 |
+| D3130 | 2026-12-22 | tooling | the CoreMark board check (takibi-hardware designs/mcu_i9 coremark-check) anchored its UART patterns at the start of a line and compared whole lines, so a NUL byte received before the board's first line hid that line and a complete run was reported as failed (takibi-hardware B-0075) | test | - |
+| D3131 | 2026-12-22 | worker-slip | bench/coremark/build.sh (takibi-hardware) resolved its relative output path after cd into its own directory, so the image went to a nested build directory (takibi-hardware B-0076) | test | - |
