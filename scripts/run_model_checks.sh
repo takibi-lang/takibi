@@ -176,6 +176,19 @@ check_model SswiReason Safety 8 \
     lookfirst:CInitLookFirst:NoneLost:violated \
     ringfirst:CInitRingFirst:NoneLost:violated
 
+# GitHub issue #85: interrupt_wait/interrupt_notify on riscv32, with a store
+# buffer per hart. Each control lacks one part of the sequence. The noclear
+# and nopublish violations are 20 steps deep, TLC's to find; Apalache's short
+# run of those shows only that they run.
+check_model EventWait Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    nofence:CInitNoFence:NoLostWake:violated:10 \
+    notrap:CInitNoTrap:NoLostWake:violated:9 \
+    latemask:CInitLateMask:NoLostWake:violated:11 \
+    noclear:CInitNoClear:NoLostWake:ok:4 \
+    nopublish:CInitNoPublish:NoLostWake:ok:4 \
+    setsie:CInitSetSie:SieKept:violated:10
+
 # GitHub issue #829: per-CPU tick-wake lists. Liveness is TLC's; the
 # core0only variant loses PeerSleeperWakes, which Apalache does not check,
 # so its shallow run shows only that it runs.

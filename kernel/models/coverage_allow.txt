@@ -89,3 +89,6 @@ Ext2PollReader spinpreemptible PublishBlocked: the spin variants never publish B
 
 # The handler clears SSIP before it reads the word, except in the control.
 SswiReason fixed HandlerLateClear: only variant lateclear clears SSIP after the read
+
+# The branch on an event read before the mask exists only in the control.
+EventWait fixed Branch: only variant latemask reads event before it masks

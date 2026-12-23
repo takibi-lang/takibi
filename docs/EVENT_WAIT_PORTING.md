@@ -70,17 +70,32 @@ interrupt (bounded by the tick, but the lost wake #85 forbids).
 Required lowering, a software event register per hart:
 
 ```
-interrupt_notify():  for each hart h: event[h] = 1      (seq_cst store)
+interrupt_notify():  fence rw,rw                        (the caller's predicate first)
+                     for each hart h: event[h] = 1
                      fence rw,rw
-                     IPI every hart whose sleeping[h] == 1
+                     SSWI to every hart whose sleeping[h] == 1
 trap return path:    event[self] = 1                    (mirrors ERET)
-interrupt_wait():    csrc sstatus, SIE
+interrupt_wait():    read and clear sstatus.SIE
                      sleeping[self] = 1 ; fence rw,rw
                      if event[self] == 0: wfi
                      sleeping[self] = 0
-                     event[self] = 0
-                     csrs sstatus, SIE                  (pending trap taken here)
+                     event[self] = 0 ; fence rw,rw
+                     put sstatus.SIE back               (pending trap taken here)
 ```
+
+`kernel/models/EventWait.tla` checks this sequence with a store buffer per
+hart, and one control without each part. Three points differ from the first
+version of this note (2026-12-23):
+
+- The fence after the clear of `event`. Without it the caller's next look at
+  its predicate can pass the clear: a notify in between sets `event` and
+  finds `sleeping` 0, and the late clear then erases it.
+- The fence at the start of the notify, for the same reason on the other
+  side: a waiter must not consume the event and still miss the predicate.
+- SIE is put back as it was found, not set: a caller may wait with
+  interrupts masked (the park loops).
+
+The IPI is the ACLINT SSWI (D58).
 
 Lost-wakeup argument: (a) a local ISR before the mask sets `event[self]`
 on its return, so the check skips `wfi`; (b) a local interrupt after the
@@ -88,7 +103,9 @@ mask stays pending in `sip` and `wfi` resumes at once; (c) a remote notify
 is Dekker-ordered against the waiter: the waiter stores `sleeping` then
 loads `event`, the notifier stores `event` then loads `sleeping`, both
 with full fences, so either the waiter sees the event or the notifier
-sees the sleeper and its IPI stays latched in `sip.SSIP`. Spurious
+sees the sleeper and its IPI stays latched in `sip.SSIP`; (d) a notify
+that sets `event` before the waiter clears it stored its predicate earlier
+still, and the waiter looks at the predicate after the clear. Spurious
 returns (C2) remain allowed; a no-op `wfi` degrades to polling.
 
 C4 on RISC-V: no tick sends an IPI. Each hart's own Sstc timer interrupt
