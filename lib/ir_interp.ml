@@ -58,7 +58,11 @@ and allocation = {
 }
 
 (* A pointer acts for one borrow, or for the owner of the object. *)
-and origin = { home : allocation; via : loan option }
+and origin = {
+  home : allocation;
+  via : loan option;
+  number : bool;                        (* it was kept as a number *)
+}
 
 (* A borrow that the program made. It ends at the first access to its bytes
    that does not go through it, which is legal as long as nothing uses it
@@ -71,6 +75,7 @@ and loan = {
   last : int;                           (* one more than the last *)
   of_ : string;                         (* the object *)
   made : string;
+  cast : bool;                          (* a raw pointer made from a place *)
   mutable reserved : bool;              (* until its Activate (E4) *)
   mutable held : int;                   (* the running calls it was lent to *)
   mutable over : string option;         (* what ended it *)
@@ -123,6 +128,7 @@ type code = {
   locals : (int, Ir.local) Hashtbl.t;
   values : int;                         (* one more than the largest id *)
   types : (int, type_expr) Hashtbl.t;   (* of the results *)
+  claimed : Ir_raw.Ints.t;
 }
 
 type frame = {
@@ -455,6 +461,17 @@ let rec ended loan = match loan.over with
       | Some _ as found -> found
       | None -> List.find_map ended loan.needs
 
+(* The borrow that an access to [first, last) through this pointer acts for. An
+   address that was kept as a number does not hold on to the borrow of a cast:
+   when that has ended or is too narrow, it acts for what the cast was made
+   from. Making a pointer of a computed number is what needs `unsafe`. *)
+let acts_for origin first last =
+  let rec from = function
+    | Some { cast = true; over; first = a; last = b; parent; _ }
+      when over <> None || first < a || last > b -> from parent
+    | via -> via in
+  if origin.number then from origin.via else origin.via
+
 let kind_of loan = if loan.exclusive then "an exclusive" else "a shared"
 
 (* An access to [first, last) through [via] ends every borrow it conflicts
@@ -515,15 +532,17 @@ let resolve m what (address, origin) size =
 let reach m what purpose (address, origin) size =
   let a, off = resolve m what (address, origin) size in
   Option.iter (fun o ->
-    touch m what purpose a o.via (a.base + off) (a.base + off + size)) origin;
+    let first = a.base + off in
+    touch m what purpose a (acts_for o first (first + size)) first (first + size)) origin;
   (a, off)
 
 (* A new borrow of [size] bytes. *)
-let lend m ?(needs = []) ~exclusive ~reserved (address, origin) size =
+let lend m ?(needs = []) ?(cast = false) ~exclusive ~reserved (address, origin) size =
   match origin with
-  | Some { home = a; via } when size > 0 ->
+  | Some ({ home = a; _ } as o) when size > 0 ->
       let first = Int64.to_int address in
       let last = first + size in
+      let via = acts_for o first last in
       if exclusive then
         List.iter (fun l ->
           if l.reserved && l.first < last && first < l.last
@@ -533,15 +552,15 @@ let lend m ?(needs = []) ~exclusive ~reserved (address, origin) size =
                        waits for its call" a.name l.made) a.loans;
       touch m "a borrow" (if exclusive && not reserved then Writing else Reading)
         a via first last;
-      let same l = not l.exclusive && l.parent == via && l.needs = [] && needs = [] && l.first = first
+      let same l = not l.exclusive && l.parent == via && l.needs = [] && needs = [] && l.cast = cast && l.first = first
                    && l.last = last in
       let loan = match if exclusive then None else List.find_opt same a.loans with
         | Some l -> l
         | None ->
-            let l = { parent = via; needs; of_ = a.name; exclusive; first; last; made = here m; reserved;
+            let l = { parent = via; needs; of_ = a.name; exclusive; first; last; made = here m; cast; reserved;
                       held = 0; over = None } in
             a.loans <- l :: a.loans; l in
-      Some { home = a; via = Some loan }
+      Some { home = a; via = Some loan; number = false }
   | _ -> origin
 
 (* The storage of a value of type [t] that is initialized. *)
@@ -581,7 +600,7 @@ let constant_bytes m s =
       Bytes.blit_string s 0 a.content.data 0 n;
       Hashtbl.replace m.strings s a; a
 
-let owned a = Some { home = a; via = None }
+let owned a = Some { home = a; via = None; number = false }
 
 let address_of a = Word (Int64.of_int a.base, owned a)
 
@@ -1013,7 +1032,7 @@ let compile m key =
           top := max !top (i.id + 1);
           Option.iter (Hashtbl.replace types i.id) i.ty) b.instrs) func.blocks;
       List.iter (fun (l : Ir.local) -> Hashtbl.replace locals l.local_id l) func.locals;
-      let code = { func; blocks; locals; types; values = !top } in
+      let code = { func; blocks; locals; types; values = !top; claimed = Ir_raw.claimed func } in
       Hashtbl.replace m.compiled key code; code
 
 let start_local m frame (l : Ir.local) =
@@ -1052,10 +1071,10 @@ let count m =
   m.steps <- m.steps - 1;
   if m.steps < 0 then refuse "a program this long: the limit of instructions is reached"
 
-let borrowed m ?needs (kind : Ir.borrow_kind) phase where size = match kind with
+let borrowed m ?needs ?cast (kind : Ir.borrow_kind) phase where size = match kind with
   | Raw -> snd where
-  | Shared -> lend m ?needs ~exclusive:false ~reserved:false where size
-  | Exclusive -> lend m ?needs ~exclusive:true ~reserved:(phase = Ir.Reserved) where size
+  | Shared -> lend m ?needs ?cast ~exclusive:false ~reserved:false where size
+  | Exclusive -> lend m ?needs ?cast ~exclusive:true ~reserved:(phase = Ir.Reserved) where size
 
 (* ---- Owners and views --------------------------------------------------- *)
 
@@ -1247,6 +1266,18 @@ let result_of m effects (sources : Expr_types.sources) arguments t v =
        | None -> v)
   | _ -> v
 
+(* What a raw pointer made from a place borrows. *)
+let raw_kind m frame (i : Ir.instr) place spot : Ir.borrow_kind =
+  let fields name = Option.map (fun (fields, _, _) -> List.map snd fields)
+      (Hashtbl.find_opt m.structs name) in
+  match Ir_raw.lends ~fields ~type_of:(operand_type frame) place with
+  | Raw -> Raw
+  | _ when Ir_raw.Ints.mem i.id frame.code.claimed -> Raw
+  | Exclusive -> (match spot.origin with
+      | Some { via = Some { exclusive = false; _ }; _ } -> Shared
+      | _ -> Exclusive)
+  | kind -> kind
+
 (* B4: a loaded reference or slice is lent on. *)
 let reborrow m kind phase v t =
   let size = match Ir_lower.pointee t with
@@ -1308,11 +1339,11 @@ let rec instruction m frame (i : Ir.instr) : value =
         | Some len, _ -> (len, spot.spot_ty)
         | None, TypeArray (elem, n) -> (n, elem)
         | None, _ -> (1, spot.spot_ty) in
-      (* A raw pointer promises nothing and acts for the borrow it is made
-         from. A reference is to live storage. *)
+      (* A reference is to live storage; a raw pointer need not be. *)
       let size = if view_at spot <> None then 1 else count * size_of m elem in
       if kind <> Raw && size > 0 then ignore (resolve m "a borrow" (where spot) size);
-      let origin = borrowed m ~needs:spot.under kind phase (where spot) size in
+      let lent = if kind = Raw then raw_kind m frame i place spot else kind in
+      let origin = borrowed m ~needs:spot.under ~cast:(kind = Raw) lent phase (where spot) size in
       (match form m (result ()) with
        | Slice -> Fat (spot.address, origin, count)
        | Pointer | Scalar _ | Struct_form _ | Variant_form _ | Array_form _
@@ -1345,7 +1376,10 @@ let rec instruction m frame (i : Ir.instr) : value =
   | Bitnot o ->
       Word (fit m (result ()) (Int64.lognot (fst (word "an operand" (value o)))), None)
   | Convert { operand = o; range; from = _; explicit = _ } ->
-      convert m (value o) ~target:(result ()) ~range
+      (match convert m (value o) ~target:(result ()) ~range with
+       | Word (n, Some origin) when Ir_lower.pointee (result ()) = None ->
+           Word (n, Some { origin with number = true })
+       | v -> v)
   | Aggregate (kind, os) -> aggregate m (result ()) kind (List.map value os)
   | Mint ((Struct_mint s | Cpu_mint s), os) ->
       aggregate m (result ()) (Struct_value s) (List.map value os)
@@ -1436,7 +1470,7 @@ let rec instruction m frame (i : Ir.instr) : value =
   | Io_span _ -> refuse "a buffer lent to a system call"
   | Activate id ->
       (match operand m frame (Ir.Value id) with
-       | Word (_, Some { home; via = Some loan }) | Fat (_, Some { home; via = Some loan }, _)
+       | Word (_, Some { home; via = Some loan; _ }) | Fat (_, Some { home; via = Some loan; _ }, _)
          when loan.reserved ->
            loan.reserved <- false;
            touch m "a borrow" Writing home (Some loan) loan.first loan.last

@@ -1101,6 +1101,8 @@ let analyse p (f : func) ~ended ~report =
                 ~range:false ~holders:[] targets, true)
     | _ -> (Refs.empty, false) in
 
+  let claimed = Ir_raw.claimed f in
+
   let step state live_after (next_call : int -> loan -> bool) (i : instr) =
     let live_now = Ints.union (uses_of i.op) live_after in
     let access ?(by_callee = false) ?(live = live_after) kind places =
@@ -1125,7 +1127,22 @@ let analyse p (f : func) ~ended ~report =
                 (match r.target.base with
                  | Of_local id -> weak id rs state
                  | _ -> weak escaped rs state)) places state in
-    let borrow kind phase holders places ~range = match (kind : borrow_kind) with
+    let raw_kind (place : Ir.place) places =
+      let shared r = match r.loan with
+        | Some id -> not (Hashtbl.find loans id).exclusive
+        | None -> (match r.target with
+            | { base = Of_param id; steps = Deref _ :: _; _ } ->
+                (match Ir_lower.shape (Hashtbl.find locals id).local_ty with
+                 | TypeRef _ | TypeSlice (_, _, SliceReadonly) -> true | _ -> false)
+            | _ -> false) in
+      match Ir_raw.lends ~fields:(Hashtbl.find_opt p.structs) ~type_of place with
+      | Raw -> Raw
+      | _ when Ints.mem i.id claimed -> Raw
+      | Exclusive when Refs.exists shared places -> Shared
+      | kind -> kind in
+    let borrow kind phase holders places place ~range =
+      let kind = if kind = Raw then raw_kind place places else kind in
+      match (kind : borrow_kind) with
       | Raw -> access Read places; set places; state
       | Shared | Exclusive ->
           let exclusive = kind = Exclusive in
@@ -1243,13 +1260,13 @@ let analyse p (f : func) ~ended ~report =
     | Borrow (kind, phase, place) ->
         let places, holders = resolve place in
         use_holders holders;
-        borrow kind phase holders places ~range:false
+        borrow kind phase holders places place ~range:false
     | Subslice { kind; phase; base; lo; hi; _ } ->
         let places, holders = resolve base in
         use_holders holders;
         let places = Refs.map (fun r ->
           { r with target = extend r.target (Range (symbol lo, symbol hi)) }) places in
-        borrow kind phase holders places ~range:true
+        borrow kind phase holders places base ~range:true
     | Activate id ->
         let own = Refs.map (fun r -> { r with loan = Some id })
             (match Hashtbl.find_opt loans id with

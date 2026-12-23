@@ -400,7 +400,8 @@ and "goal" is the rule.
 | `a[i..<j]`, header overlay `bytes as &T` | as the borrow it is made from | as that borrow | no |
 | `for x in s` | shared on `s` for the loop | nothing | no |
 | **Raw pointers** | | | |
-| `&x as *T`, `&T` or `&mut T` as `*T`, `p + n`, `p == q` | none | nothing | no |
+| `&x as *T`, an array as a pointer | as `&mut x`; as `&x` when `x` is a cell or is reached through a shared borrow | nothing | no |
+| `&T` or `&mut T` as `*T`, `p + n`, `p == q` | none | nothing | no |
 | computed integer to pointer | none | nothing | now yes, goal yes |
 | literal address to `*T` | none | nothing | now no, goal no |
 | any address to `*io T`; `*T` to a type with a stricter claim | none | nothing | now yes, goal yes |

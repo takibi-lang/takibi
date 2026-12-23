@@ -124,7 +124,8 @@ fn test_wire_endian() !{unsafe} {
     // wire bytes as a hand-written literal would: 0x0abc big-endian is
     // bytes [0x0a, 0xbc]. Read back via the RAW byte array (not the u16be
     // field again) so a broken eval_const swap is directly visible here.
-    hdr.magic = TEST_MAGIC;
+    let written: *WireHdr = unsafe { wire_bytes as *WireHdr };
+    written.magic = TEST_MAGIC;
     uart_puts("const-assign-bytes: ");
     uart_print_hex(wire_bytes[0] as i32);
     uart_puts(" ");

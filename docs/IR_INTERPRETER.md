@@ -66,7 +66,10 @@ it was made from, also through a cast to `usize`, arithmetic and a cast back.
 ### Borrows
 
 A pointer also remembers the borrow it was made from, and a borrow the one it
-was derived from. A raw pointer acts for the borrow it comes from. A borrow
+was derived from. A raw pointer made from a place is a borrow of that place,
+exclusive or shared as `lib/ir_raw.ml` says (#2414); one made from another raw
+pointer acts for the same borrow as that one. An address that was kept as a
+number acts for the borrow of a cast only while that lasts. A borrow
 lends all its bytes and ends at the first access to any of them that conflicts
 with it and does not go through it. That alone is legal: by B3 a borrow lasts
 until its last use. A later use of the ended borrow, or of anything derived
@@ -134,8 +137,8 @@ These run without a report, so a clean run says nothing about them:
 - a struct that holds a writable slice and is copied: both copies act for one
   borrow
 - a pointer that lost its origin: an access through it ends no borrow
-- a raw pointer made from what an authority protects: it does not end with
-  the authority
+- a raw pointer to plain data with its own lock or atomic word beside it: it is
+  an alias without a borrow, and does not end with an authority
 - a view inside a struct, a tuple or a variant. Only a view in a local, or a
   parameter, has storage that can be borrowed and moved out of
 - S1; what a pin permits (S2); that a new pool slot is uninitialized (S3): it

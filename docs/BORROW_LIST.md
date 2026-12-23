@@ -47,6 +47,12 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 - A call is seen through a summary of its callee: the globals and the insides
   of authorities it uses, and the places its result refers to. The signature
   decides which argument a result is tied to.
+- A raw pointer made from a place, `&x` as a `*T` or an array used as a
+  pointer, is a borrow of that place (#2414): shared when the place is a cell
+  or was reached through a shared borrow, exclusive otherwise. `&buf[0]` lends
+  one element, so a pointer for more of the array is made from the range,
+  `buf[0..<n] as *u8`. `lib/ir_raw.ml` decides it for the list and the
+  interpreter.
 - `*T @ owner` is a loan of what the owner gives, although it is a raw pointer.
   It may alias anything, so it conflicts with no access. It conflicts only with
   the end of its owner or of its record.
@@ -76,8 +82,14 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 
 - An indirect or external callee has no summary. What it does with a global is
   not seen.
-- A raw pointer that no authority gives is an alias without a loan. A write through one is seen only
-  while its origin is known.
+- Some raw pointers are aliases without a loan: one that is a parameter, one
+  made from a place behind another raw pointer, and one to plain data that has
+  its own lock or atomic word beside it, as a pool. For the last, the rule is
+  an open question of #2135.
+- An address kept as a number is followed no further. Making a pointer from a
+  computed number needs `unsafe`.
+- The list compares the places that pointers name, not how far they reach:
+  `p[3]` with `p` made from `&buf[0]` has no row. The interpreter reports it.
 - A reference stored outside of the function's locals counts as live to the
   end of the function. When a callee stores it, it is listed if it must not be
   stored there, but it does not count as live.

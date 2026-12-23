@@ -42622,6 +42622,9 @@ let ir_interp_tests =
           let text = Ir_interp.report_text r in
           if r.kind <> kind || not (contains_substring r.reason reason) then
             Alcotest.failf "expected '%s', got %s" reason text) in
+  let raw body =
+    "fn main() !{unsafe} { let mut buf: [u8; 8]; for i: usize in 0..<8 { buf[i] = 0; }
+       unsafe { " ^ body ^ " } linux_exit(buf[0] as i32); }" in
   let violates name = stops Ir_interp.Violation name in
   (* The checker rejects these programs (#1714, #2256): [first] shows that. With
      the rule turned off it accepts them, and the interpreter must object. The
@@ -42639,7 +42642,8 @@ let ir_interp_tests =
       unsafe { n = *kept; } linux_exit(n as i32); }" in
   let uninit write = "struct S { a: u32; b: u32; }
     fn main() !{unsafe} { let mut s: S; s.a = 1; " ^ write ^ "
-      let p: *u32 = &s.a; let mut n: u32 = 0; unsafe { n = *(p + 1); }
+      let p: *u32 = &s.a; let b: usize = (p as usize) + 4;
+      let mut n: u32 = 0; unsafe { n = *(b as *u32); }
       linux_exit(n as i32); }" in
   let fact bump = "let mut i: usize = 0; let mut buf: [u8; 8];
     fn bump() { " ^ bump ^ " }
@@ -42793,8 +42797,8 @@ let ir_interp_tests =
       (fact "i = 100;");
     exits ~broken_checker:true "control: the fact still holds" 0 (fact "i = 7;");
     checker_misses unproven "a fact that a store through an earlier pointer made false (#1714)"
-      "'{0..<8 as usize}'" (earlier "*p = 100;");
-    exits ~broken_checker:true "control: the store keeps the fact" 0 (earlier "*p = 7;");
+      "which had ended: a read" (earlier "*p = 100;");
+    exits ~broken_checker:true "control: a store by name keeps the fact" 0 (earlier "v = 7;");
     checker_misses unproven "a divisor copied before its source changed (#1714)"
       "a division by zero"
       "fn quot(d: u32) -> u32 { let k = d; d = 5; if (d != 0) { return 7 / k; } return 0; }
@@ -42830,6 +42834,24 @@ let ir_interp_tests =
       (vector "let r: &mut V = &v; let q: &mut V = r; r.len = 1; q.len = 2;");
     exits "control: the second name is not used later" 1
       (vector "let r: &mut V = &v; let q: &mut V = r; q.len = 2; r.len = 1;");
+    (* A raw pointer made from a place (#2414) *)
+    violates "a raw pointer to an element, used after a write by name" "which had ended: a write"
+      (raw "let p: *u8 = &buf[0]; *p = 1; buf[0] = 2; *p = 3;");
+    violates "an array used as a pointer, after a write by name" "which had ended: a write"
+      (raw "let p: *u8 = buf; p[3] = 1; buf[3] = 2; p[3] = 3;");
+    violates "a raw pointer to an element reaches past it" "outside what was borrowed"
+      (raw "let p: *u8 = &buf[0]; p[3] = 1;");
+    exits "control: a raw pointer that is not used again" 2
+      (raw "let p: *u8 = &buf[0]; *p = 1; buf[0] = 2;");
+    exits "control: a raw pointer made from a raw pointer" 5
+      ("struct P { a: u8; b: u8; }
+       fn main() !{unsafe} { let mut v: P = { 0, 0 };
+         unsafe { let p: *P = &v; let q: *u8 = &p.a; *q = 1; p.a = 4; *q = p.a + 1; }
+         linux_exit(v.a as i32); }");
+    exits "control: an address that was kept as a number" 3
+      (raw "let n: usize = (buf as *u8) as usize; buf[0] = 2; *(n as *u8) = 3;");
+    exits "control: a number made from a pointer that is still used" 7
+      (raw "let p: *u8 = buf; let n: usize = p as usize; *(n as *u8) = 6; *p = *p + 1;");
     violates "E4: an argument that writes what is reserved" "waits for its call"
       "struct V { len: usize; } let mut g: V;
        fn push(a: &mut V, n: usize) { a.len = n; }
@@ -43130,6 +43152,26 @@ let ir_borrow_tests =
           (cell ("fn f(c: &Cells) { " ^ body ^ " }")) ())
         ["let p: *usize = &c.plain; *p = 1;";
          "let m: &mut AtomicWord = &c.gate;"; "let m: *Mixed = &c.mixed;"]);
+    case "a raw pointer to an element is a borrow (#2414)" ["B1 place used by name, certain"]
+      "let mut b: [u8; 8];
+       fn f() !{unsafe} { let p: *u8 = &b[0]; b[0] = 2; unsafe { *p = 3; } }";
+    case "an array used as a pointer is a borrow (#2414)" ["B1 place used by name, certain"]
+      "let mut b: [u8; 8];
+       fn f() !{unsafe} { let p: *u8 = b; b[3] = 2; unsafe { *p = 3; } }";
+    case "control: a raw pointer that is not used again" []
+      "let mut b: [u8; 8];
+       fn f() !{unsafe} { let p: *u8 = &b[0]; unsafe { *p = 3; } b[0] = 2; }";
+    case "control: a raw pointer made from a raw pointer" []
+      "struct P { a: u8; b: u8; }
+       fn f(p: *P) !{unsafe} { unsafe { let q: *u8 = &p.a; p.a = 1; *q = 3; } }";
+    case "control: an address kept as a number" []
+      "let mut b: [u8; 8];
+       fn f() -> usize { let n: usize = (b as *u8) as usize; b[0] = 2; return n; }";
+    case "control: a pointer to data beside its own word" []
+      "struct no_copy AtomicWord { private value: usize; }
+       struct no_copy C { word: AtomicWord; n: usize; }
+       let mut c: C;
+       fn f() !{unsafe} { let p: *C = &c; c.n = 2; unsafe { p.n = 3; } }";
     body "B2: a write to a frozen place" ["B2 place used by name, certain"]
       "let r: &V = &v; v.len = 4; let n: usize = r.other; u.len = n;";
     body "B2 control: a write after the last read" []
