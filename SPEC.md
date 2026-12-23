@@ -1852,7 +1852,7 @@ A lockword is a private AtomicWord member of a no_copy plain struct. Its
 distinct literals specify the free and held states. The form
 `lockword(0, owner)` instead makes every word other than free a held one,
 so the word can name its holder and carry flags beside it (the TaskMutex
-owner word). A linear owner can
+owner word). The free value of this form must be 0. A linear owner can
 declare one private pin field with owns_lock. The named generated pin
 projector must resolve to the field's RegionPin specialization. The
 projected member must have a declared lockword. The declaration relies on
@@ -2364,6 +2364,8 @@ fn owner_release(o: sink Owner[b, k]) -> RegionPin(Conn)[b, k] {
 - A holder's single stored lock or IRQ guard retains that guard's contract.
   Call checks and the held-guard report follow the holder while it lives,
   including through a borrow, and stop treating it as held after release.
+  Once `field_take` has moved the guard out, the holder no longer counts,
+  even while its other owners keep it alive.
 - Through a `borrow` of the struct the field can only be borrowed; moving
   it out is an error.
 - Moving the field out consumes the whole struct: it moves once, and the
@@ -2981,7 +2983,10 @@ function that declares `interrupt`, `exception` or `nmi`, or be made while
 a guard returned by an `irq_masking_guard` function is live in the caller
 (a borrowed guard parameter counts). Any other call is a type error. A test
 that drives a tick path from task context holds such a guard
-(`irq_mask_take` / `irq_mask_give` in `kernel/lib/pool_lock.tkb`).
+(`irq_mask_take` / `irq_mask_give` in `kernel/lib/pool_lock.tkb`). A
+declaration covers the function from its start until a path may have
+unmasked IRQs; a later call needs a new mask or a live guard. A guard that a
+variant may hold is no proof before it is matched.
 
 **`locks` is the exception, and deliberately so** (GitHub issue #449). It
 propagates like the others -- "does this call path take a lock" is the
@@ -3113,7 +3118,8 @@ The snapshot precedes argument ownership transfer: a guard passed to a release
 function is still listed at that call, and disappears at subsequent calls.
 Borrowed guard parameters and shadowed outer owners are included; `binding_id`
 distinguishes same-named bindings within the caller and is compilation-local.
-The report lists annotated bindings, not guards stored inside aggregates or
+The report lists annotated bindings, with a guard that a variant or tuple may
+hold as not definite, but not guards stored in other aggregates or
 locks acquired without an annotated token. It does not propagate a caller's
 held guard into an unannotated callee's body. `held` means live on every incoming
 ownership path; `maybe-held` means some incoming path or repeated analysis
@@ -3161,7 +3167,8 @@ row may carry it. Reaching it is a compile error in three places:
 - after a bare mask on the same path: `msr_daifset_irq` or a `masks_irq`
   function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does) whose
   `restores_saved_irq` restore has not yet run. Saves nest; an inner restore
-  leaves IRQs masked. Branches join as "may be masked", a loop body's end
+  leaves IRQs masked. Branches join as "may be masked", and so do the ways
+  past the right operand of `&&` and `||`; a loop body's end
   and every `continue` count at the top of its next iteration, where a
   `while` condition is evaluated again, every `break` counts after the
   loop, and a path that ends in a `noreturn`

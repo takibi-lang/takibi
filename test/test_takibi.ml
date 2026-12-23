@@ -34046,6 +34046,143 @@ fn permit_give(p: sink *Permit) {}" in
       "linear struct S[n: usize] { a: usize @ n; a: u8; }";
     bad "a repeated enum case" "duplicate case 'E::A'" "enum E: u8 { A = 0; A = 1; }" ]
 
+(* GitHub issues #1776, #2317, #2226, #2041, #2265, #2246: which guard is held
+   and what a function may reach. Each refused program has an accepted twin. *)
+let held_guard_tests =
+  let on_arm64 run () =
+    Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+    Fun.protect ~finally:Target_info.reset run in
+  let on name run = Alcotest.test_case name `Quick (on_arm64 run) in
+  let bad name message src = on (name ^ " is refused") (expect_type_error message src) in
+  let ok name src = on (name ^ " is accepted") (expect_ok src) in
+  let locks = {|linear struct High[id: usize] { private flags: usize; }
+fn high_take(id: usize) -> High[id] !{acquires_lock_40_high, lock_guard_40_high} { let mut g: High[id] = { 0 }; return g; }
+fn high_put(g: sink High[id]) {}
+fn middle() !{acquires_lock_35_middle} {}
+fn upper() !{acquires_lock_45_upper} {}
+must_use variant Try[id: usize] { Missing; Live(High[id]); }
+fn try_take(id: usize) -> Try[id] !{acquires_lock_40_high, lock_guard_40_high} { return Try::Live(high_take(id)); }
+fn pair() -> (High[2], usize) !{acquires_lock_40_high, lock_guard_40_high} { return (high_take(2), 1); }
+|} in
+  let irqs = {|linear struct Irq[id: usize] { private flags: usize; }
+fn irq(id: usize) -> Irq[id] !{irq_masking_guard} { msr_daifset_irq(); let mut g: Irq[id] = { 0 }; return g; }
+fn rst(x: usize) !{restores_saved_irq} { msr_daifclr_irq(); }
+fn irq_put(g: sink Irq[id]) { rst(g.flags); }
+must_use variant TryIrq[id: usize] { Missing; Live(Irq[id]); }
+fn try_irq(id: usize) -> TryIrq[id] !{irq_masking_guard} { return TryIrq::Live(irq(id)); }
+fn needs() !{requires_irq_unmasked} {}
+fn tick() !{interrupt} {}
+|} in
+  let holder = {|let mut masked: usize;
+linear struct Tok[n: usize] { private id: usize @ n; }
+linear struct Ig[k: usize] { private f: usize; }
+linear struct Held[d: usize] { private g: Ig[d]; private tok: Tok[d]; }
+fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
+fn drop(t: sink Tok[n]) { let i = t.id; }
+fn mask() -> Ig[1] !{irq_masking_guard} { masked = 1; let mut g: Ig[1] = { 0 }; return g; }
+fn unmask(g: sink Ig[k]) !{restores_saved_irq} { masked = 0; let x = g.f; }
+fn tick() !{interrupt} { }
+fn wait() !{requires_irq_unmasked} { }
+fn f(c: bool) { let g = mask(); let t = tok(); let mut h: Held[1] = { g, t }; |} in
+  let handlers = {|let mut hits: usize = 0;
+fn handler() !{interrupt} { hits = hits + 1; }
+fn opens() { msr_daifclr_irq(); }
+|} in
+  let masks = {|fn needs_unmasked() !{requires_irq_unmasked} {}
+fn unmask() -> bool { msr_daifclr_irq(); return true; }
+fn restore(f: usize) -> bool !{restores_saved_irq} { msr_daifclr_irq(); return true; }
+fn die() -> bool !{noreturn} { while (true) {} return true; }
+|} in
+  let roots = {|let mut n: usize = 0;
+fn needm() !{requires_mmu} { n = 1; }
+fn needd() !{requires_devices} { n = 2; }
+fn neither() { n = 3; }
+|} in
+  let lockword free = Printf.sprintf {|struct no_copy AtomicWord { private value: usize; }
+struct no_copy Mutex { private word: AtomicWord lockword(%s, owner); }
+struct Record { mutex: Mutex; }
+linear struct Owner[p: addr, k: usize] { private pin: RegionPin(Record)[p,k] owns_lock(region_pin_record, mutex); }
+fn lock_cell(m: *Mutex @ address, me: usize) !{locks, unsafe, acquires(m)} { while (atomic_word_compare_exchange(&m.word, %s, me | 1) == false) {} }
+fn unlock_cell(m: *Mutex @ address) !{locks, unsafe, releases(m)} { atomic_word_store(&m.word, %s); }
+|} free free free in
+  [
+    bad "a guard in a variant local (#1776)" "lock order violation"
+      (locks ^ {|fn f() { let r = try_take(2); middle(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
+    bad "a guard in an annotated variant local" "lock order violation"
+      (locks ^ {|fn f() { let r: Try[2] = try_take(2); middle(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
+    bad "a guard in a variant parameter" "lock order violation"
+      (locks ^ {|fn f(r: sink Try[id]) { middle(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
+    ok "a higher rank under a guard in a variant"
+      (locks ^ {|fn f() { let r = try_take(2); upper(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
+    bad "a guard in a tuple local" "lock order violation"
+      (locks ^ {|fn f() { let t = pair(); middle(); let (g, n) = t; high_put(g); }|});
+    bad "an indirect call under a guard in a variant" "lock order violation"
+      (locks ^ {|fn f(h: fn() -> void) { let r = try_take(2); h(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
+    ok "a call in the arm without the guard"
+      (locks ^ {|fn f() { let r = try_take(2); match r { Try::Missing => { middle(); } Try::Live(g) => { high_put(g); middle(); } } middle(); }|});
+    bad "a plain guard" "lock order violation"
+      (locks ^ {|fn f() { let g = high_take(2); middle(); high_put(g); }|});
+    bad "a call that needs IRQs open under a mask in a variant" "requires IRQs unmasked"
+      (irqs ^ {|fn f() { let r = try_irq(1); needs(); match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
+    bad "an unmask under a mask in a variant" "cannot restore IRQs"
+      (irqs ^ {|fn f() { let r = try_irq(1); msr_daifclr_irq(); match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
+    bad "a mask that a variant may hold as proof" "holds no irq_masking_guard guard"
+      (irqs ^ {|fn f() { let r = try_irq(1); tick(); match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
+    ok "the mask in its arm as proof"
+      (irqs ^ {|fn f() { let r = try_irq(1); match r { TryIrq::Missing => {} TryIrq::Live(g) => { tick(); irq_put(g); } } }|});
+    ok "a plain mask as proof"
+      (irqs ^ {|fn f() { let g = irq(1); tick(); irq_put(g); }|});
+    bad "an interrupt call after the guard left its holder (#2317)" "holds no irq_masking_guard guard"
+      (holder ^ {|unmask(field_take(h.g)); tick(); drop(field_take(h.tok)); }|});
+    ok "a wait after the guard left its holder"
+      (holder ^ {|unmask(field_take(h.g)); wait(); drop(field_take(h.tok)); }|});
+    ok "an interrupt call under a stored guard"
+      (holder ^ {|tick(); unmask(field_take(h.g)); drop(field_take(h.tok)); }|});
+    bad "a wait under a stored guard" "requires IRQs unmasked"
+      (holder ^ {|wait(); unmask(field_take(h.g)); drop(field_take(h.tok)); }|});
+    ok "an interrupt call under the guard taken out"
+      (holder ^ {|let k = field_take(h.g); tick(); unmask(k); drop(field_take(h.tok)); }|});
+    ok "an interrupt call under a guard put back"
+      (holder ^ {|let k = field_take(h.g); unmask(k); field_put(h.g, mask()); tick(); unmask(field_take(h.g)); drop(field_take(h.tok)); }|});
+    bad "an interrupt call after an unmask in an exception function (#2226)" "may have unmasked them"
+      (handlers ^ {|fn entry() !{exception} { msr_daifclr_irq(); handler(); }|});
+    bad "the same in an interrupt function" "may have unmasked them"
+      (handlers ^ {|fn tick() !{interrupt} { msr_daifclr_irq(); handler(); }|});
+    bad "an unmask in a callee" "may have unmasked them"
+      (handlers ^ {|fn entry() !{exception} { opens(); handler(); }|});
+    bad "an unmask on one path" "may have unmasked them"
+      (handlers ^ {|fn entry(c: bool) !{exception} { if (c) { msr_daifclr_irq(); } handler(); }|});
+    ok "an interrupt call before the unmask"
+      (handlers ^ {|fn entry() !{exception} { handler(); msr_daifclr_irq(); }|});
+    ok "an interrupt call after a new mask"
+      (handlers ^ {|fn entry() !{exception} { msr_daifclr_irq(); msr_daifset_irq(); handler(); }|});
+    bad "an unmask in the iteration before" "may have unmasked them"
+      (handlers ^ {|fn entry(c: bool) !{exception} { while (c) { handler(); msr_daifclr_irq(); } }|});
+    ok "an interrupt call under a guard after the unmask"
+      (irqs ^ {|fn entry() !{exception} { msr_daifclr_irq(); let g = irq(1); tick(); irq_put(g); }|});
+    bad "an unmask to the right of && (#2041)" "have masked them"
+      (masks ^ {|fn f(c: bool) { msr_daifset_irq(); if (c && unmask()) { } needs_unmasked(); }|});
+    bad "an unmask to the right of ||" "have masked them"
+      (masks ^ {|fn f(c: bool) { msr_daifset_irq(); if (c || unmask()) { needs_unmasked(); } }|});
+    bad "a restore to the right of &&" "have masked them"
+      (masks ^ {|fn f(c: bool) { let f = mrs_daif(); msr_daifset_irq(); let ok: bool = c && restore(f); needs_unmasked(); }|});
+    bad "a noreturn call to the right of &&" "have masked them"
+      (masks ^ {|fn f(c: bool) { msr_daifset_irq(); if (c && die()) { } needs_unmasked(); }|});
+    ok "an unmask to the left of &&"
+      (masks ^ {|fn f(c: bool) { msr_daifset_irq(); if (unmask() && c) { } needs_unmasked(); }|});
+    bad "mmu_off beside devices_unmapped (#2265)" "requires the MMU"
+      (roots ^ {|fn r() !{mmu_off, devices_unmapped} { needm(); }|});
+    bad "devices_unmapped beside exception" "before the device map"
+      (roots ^ {|fn r() !{exception, devices_unmapped} { needd(); }|});
+    bad "devices_unmapped beside interrupt" "before the device map"
+      (roots ^ {|fn r() !{interrupt, devices_unmapped} { needd(); }|});
+    bad "devices_unmapped beside nmi" "before the device map"
+      (roots ^ {|fn r() !{nmi, devices_unmapped} { needd(); }|});
+    ok "two root words that nothing breaks"
+      (roots ^ {|fn r() !{mmu_off, devices_unmapped} { neither(); }|});
+    Alcotest.test_case "an owner lockword whose free value is 3 (#2246) is refused" `Quick (expect_region_error "needs the free value 0" (lockword "3"));
+    Alcotest.test_case "an owner lockword whose free value is 0 is accepted" `Quick (fun () -> ignore (infer_regions (lockword "0"))) ]
+
 (* GitHub issue #2084: a value made in a loop body is new in every iteration. *)
 let loop_identity_tests =
   let types = {|generic variant Maybe(T: type) { Nothing; Just(T); }
@@ -44268,7 +44405,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
           Alcotest.(check (list string)) name expected (notes key src) in
         let handler = "fn handler() !{interrupt} { } " in
         check "an exception function that unmasks" "f" (handler ^
-          "fn f() !{exception} { handler(); msr_daifclr_irq(); handler(); }")
+          "fn f() !{exception} { handler(); msr_daifclr_irq(); }")
           ["masked by exception"; "masked by exception, unmasks"];
         check "the first guard given back first" "f" (handler ^
           "fn f() { let a = take(); let b = take(); give(a); handler(); give(b); }")
@@ -45176,6 +45313,7 @@ let named_groups_unisolated = [
   "proved-value", proved_value_tests;
   "open-end", open_end_tests;
   "made-value", made_value_tests;
+  "held-guard", held_guard_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;

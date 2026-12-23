@@ -15618,6 +15618,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* A supported linear holder carries its single stored owner's guard
      contract. Moving the original owner into the holder must not hide a
      live lock or IRQ mask from the call checks or held-guard report. *)
+  let holder_guard_fields = Hashtbl.create 8 in
   let inherit_stored_guard_types guards =
     List.fold_left (fun guards -> function
       | Ast.OwnedStructDef (name, Ast.KindLinear, _, fields, _, _, _, _, loc) ->
@@ -15627,6 +15628,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               | Ast.TypeIndexed (owner, _) ->
                   (match StringMap.find_opt owner guards with
                    | Some annotation ->
+                       Hashtbl.replace holder_guard_fields (name, field) ();
                        add_lock_guard_types loc (Ast.TypeIndexed (name, []))
                          annotation guards
                    | None -> guards)
@@ -15635,6 +15637,29 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   in
   let lock_guard_types = inherit_stored_guard_types lock_guard_types in
   let irq_guard_types = inherit_stored_guard_types irq_guard_types in
+  (* GitHub issue #2317: a holder with several stored owners outlives its
+     guard, once field_take moved that one out. *)
+  let guard_fields_of holder = Hashtbl.fold (fun (name, field) () fields ->
+    if name = holder then field :: fields else fields) holder_guard_fields [] in
+  (* GitHub issue #1776: the guards of [table] that a value of the type is,
+     or may hold in a variant or a tuple; [true] marks one it surely is. *)
+  let guards_of_type in_table ty =
+    let rec visit direct seen found ty = match strip_borrow ty with
+      | Ast.TypeIndexed (name, _) | Ast.TypeView (name, _) | Ast.TypeNamed name ->
+          (match Hashtbl.find_opt variant_defs name with
+           | Some cases when not (StringSet.mem name seen) ->
+               let seen = StringSet.add name seen in
+               List.fold_left (fun found (_, payload) ->
+                 Option.fold ~none:found ~some:(visit false seen found) payload)
+                 found cases
+           | Some _ -> found
+           | None -> if in_table name then (name, direct) :: found else found)
+      | Ast.TypeVariant (name, _, targs) ->
+          List.fold_left (visit false seen) found (Ast.TypeNamed name :: targs)
+      | Ast.TypeTuple parts -> List.fold_left (visit direct seen) found parts
+      | Ast.TypeExists (_, _, body) -> visit direct seen found body
+      | _ -> found in
+    List.rev (visit true StringSet.empty [] ty) in
   if !Expr_types.enabled then
     StringMap.iter (fun name _ -> Hashtbl.replace Expr_types.irq_guards name ())
       irq_guard_types;
@@ -15993,6 +16018,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     grow (StringSet.singleton Per_cpu_registry.preempt_token_name)
   in
   let carries_span_token t = type_mentions_any span_token_carriers t in
+  (* GitHub issue #2226: the calls of an interrupt function that rest on the
+     caller's own declaration; the mask flow below judges them. *)
+  let unguarded_interrupt_calls = ref [] in
   let check_affine_func fdef =
     let finfo = StringMap.find (overload_key fdef.Ast.name fdef.params) functions in
     let binding_resolution = finfo.bindings in
@@ -17316,14 +17344,16 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   raise (TypeError (arg.loc,
                     "authority-derived returns require directly tracked authority bindings"))
             | None -> ()) return_authority_indices;
-          let rec guard_annotation ty = match strip_borrow ty with
-            | Ast.TypeIndexed (guard_name, _) | Ast.TypeView (guard_name, _)
-            | Ast.TypeNamed guard_name ->
-                Option.map (fun annotation -> guard_name, annotation)
-                  (StringMap.find_opt guard_name lock_guard_types)
-            | Ast.TypeExists (_, _, body) -> guard_annotation body
-            | _ -> None
-          in
+          let guard_annotations ty =
+            List.map (fun (guard_name, direct) ->
+              guard_name, StringMap.find guard_name lock_guard_types, direct)
+              (guards_of_type (fun name -> StringMap.mem name lock_guard_types) ty) in
+          (* Whether every guard field of this holder was moved out. *)
+          let guard_moved_out out id visible_name guard_name =
+            match guard_fields_of guard_name with
+            | [] -> false
+            | fields -> List.for_all (fun field ->
+                out (PField (id, visible_name, field)) moved) fields in
           (* Source-name visibility is not ownership: a shadowed outer
              guard stays live until its exact binding is consumed. *)
           let guard_bindings = List.filter_map (function
@@ -17339,17 +17369,18 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             | _, Some ty -> Some (held.op_name, -1, ty)
             | _, None -> None) !pending_operands in
           let live_guards bindings =
-            List.filter_map (fun (visible_name, id) ->
+            List.concat_map (fun (visible_name, id) ->
               let path = PVar (id, visible_name) in
-              match guard_annotation (binding_type id visible_name) with
-              | Some (guard_name, held)
-                when not (ResourceFlow.is_consumed_on_all_paths path moved) ->
-                  Some (visible_name, id, guard_name, held,
-                        not (ResourceFlow.may_be_consumed path moved))
-              | _ -> None) bindings
-            @ List.filter_map (fun (name, id, ty) ->
-                Option.map (fun (guard_name, held) ->
-                  name, id, guard_name, held, true) (guard_annotation ty))
+              if ResourceFlow.is_consumed_on_all_paths path moved then [] else
+              List.filter_map (fun (guard_name, held, direct) ->
+                if guard_moved_out ResourceFlow.is_consumed_on_all_paths
+                     id visible_name guard_name then None
+                else Some (visible_name, id, guard_name, held,
+                           direct && not (ResourceFlow.may_be_consumed path moved)))
+                (guard_annotations (binding_type id visible_name))) bindings
+            @ List.concat_map (fun (name, id, ty) ->
+                List.map (fun (guard_name, held, direct) ->
+                  name, id, guard_name, held, direct) (guard_annotations ty))
                 held_operands in
           if !held_guard_audit_enabled then
             record_held_guard_site {
@@ -17421,29 +17452,27 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                     target directly"
                    what visible_name held.Effect_rules.label))
              | [] -> ());
-          let rec irq_guard ?(locks = false) ty = match strip_borrow ty with
-            | Ast.TypeIndexed (guard_name, _) | Ast.TypeView (guard_name, _)
-            | Ast.TypeNamed guard_name ->
-                if StringMap.mem guard_name irq_guard_types
-                   || (locks && StringMap.mem guard_name lock_guard_types)
-                then Some guard_name else None
-            | Ast.TypeExists (_, _, body) -> irq_guard ~locks body
-            | _ -> None in
+          let irq_guards ?(locks = false) ty =
+            guards_of_type (fun name -> StringMap.mem name irq_guard_types
+              || (locks && StringMap.mem name lock_guard_types)) ty in
           let passed = List.fold_left (fun paths (a : Ast.expr) -> match a.desc with
             | Ast.Var v -> PathSet.add (pvar_expr a v) paths
             | _ -> paths) PathSet.empty args in
           (* The guards that stay live across this call: bindings it is not
              given, and earlier operands of an operation around it. *)
           let irq_guards_across ?locks () =
-            List.filter_map (fun (visible_name, id) ->
+            List.concat_map (fun (visible_name, id) ->
               let path = PVar (id, visible_name) in
               if PathSet.mem path passed
-                 || ResourceFlow.is_consumed_on_all_paths path moved then None
-              else Option.map (fun guard_name -> visible_name, guard_name)
-                (irq_guard ?locks (binding_type id visible_name))) guard_bindings
-            @ List.filter_map (fun (name, _, ty) ->
-                Option.map (fun guard_name -> name, guard_name)
-                  (irq_guard ?locks ty)) held_operands in
+                 || ResourceFlow.is_consumed_on_all_paths path moved then []
+              else List.filter_map (fun (guard_name, _) ->
+                if guard_moved_out ResourceFlow.is_consumed_on_all_paths
+                     id visible_name guard_name then None
+                else Some (visible_name, guard_name))
+                (irq_guards ?locks (binding_type id visible_name))) guard_bindings
+            @ List.concat_map (fun (name, _, ty) ->
+                List.map (fun (guard_name, _) -> name, guard_name)
+                  (irq_guards ?locks ty)) held_operands in
           (* GitHub issue #528; see irq_restorers. A guard passed to this
              call is being handed over -- released, usually -- rather than
              held across it. *)
@@ -17686,25 +17715,33 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           (* GitHub issue #638 stage 4; see interrupt_fns. The callee runs
              after its arguments, so the guard must still be held then, by
              this function or by the callee (#2200). *)
-          if StringSet.mem target interrupt_fns
-             && not (has_annotation fdef.Ast.effects "interrupt"
-                     || has_annotation fdef.Ast.effects "exception"
-                     || has_annotation fdef.Ast.effects "nmi")
-             && not (List.exists (fun (visible_name, id) ->
-                  let path = PVar (id, visible_name) in
-                  irq_guard (binding_type id visible_name) <> None
-                  && not (ResourceFlow.is_consumed_on_all_paths path before_arguments)
-                  && (PathSet.mem path passed
-                      || not (ResourceFlow.is_consumed_on_all_paths path moved)))
-                  guard_bindings)
-             && not (List.exists (fun (_, _, ty) -> irq_guard ty <> None)
-                       held_operands) then
-            raise (TypeError (e.loc, Printf.sprintf
-              "'%s' is an interrupt function, which runs with IRQs masked, \
-               but function '%s' declares neither interrupt nor exception \
-               and holds no irq_masking_guard guard here; call it only \
-               from a masked context (#638)"
-              name fdef.Ast.name));
+          if StringSet.mem target interrupt_fns then begin
+            let masked_context = has_annotation fdef.Ast.effects "interrupt"
+              || has_annotation fdef.Ast.effects "exception"
+              || has_annotation fdef.Ast.effects "nmi" in
+            let surely_guards ty = List.filter snd (irq_guards ty) in
+            let held = List.exists (fun (visible_name, id) ->
+                let path = PVar (id, visible_name) in
+                List.exists (fun (guard_name, _) ->
+                  not (guard_moved_out ResourceFlow.may_be_consumed
+                         id visible_name guard_name))
+                  (surely_guards (binding_type id visible_name))
+                && not (ResourceFlow.is_consumed_on_all_paths path before_arguments)
+                && (PathSet.mem path passed
+                    || not (ResourceFlow.is_consumed_on_all_paths path moved)))
+                guard_bindings
+              || List.exists (fun (_, _, ty) -> surely_guards ty <> []) held_operands in
+            if masked_context then begin
+              if not held then
+                unguarded_interrupt_calls := (loc_key e.loc) :: !unguarded_interrupt_calls
+            end else if not held then
+              raise (TypeError (e.loc, Printf.sprintf
+                "'%s' is an interrupt function, which runs with IRQs masked, \
+                 but function '%s' declares neither interrupt nor exception \
+                 and holds no irq_masking_guard guard here; call it only \
+                 from a masked context (#638)"
+                name fdef.Ast.name))
+          end;
           let moved = invalidate_handles ~pending:!pending_operands e.loc name
             invalidation_target moved in
           StringMap.iter (fun kind targets ->
@@ -19432,7 +19469,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           | None, None -> judge target in
         Hashtbl.add mask_call_cache (e.loc, name) (target, demand);
         (target, demand) in
-  let mask_walk body entry on_masked_call =
+  let mask_walk ?(mask_join = mask_join) ?(mask_transfer = mask_transfer)
+      ?(on_call = fun _ _ _ -> ()) body entry on_masked_call =
     let returned = ref mask_dead in
     let jumps = ref (mask_dead, mask_dead) in
     let masker = ref Instr_spec.irq_mask in
@@ -19441,6 +19479,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           let state = List.fold_left expr state args in
           let target, demand = mask_call_info e name in
           mask_deps := StringSet.add target !mask_deps;
+          on_call state e name;
           if current_of state = 2 && demand <> Mask_free then
             on_masked_call e name demand !masker;
           let after = mask_transfer target state in
@@ -19448,6 +19487,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           after
       | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.AddrOf x
       | Ast.Cast (_, x) | Ast.FieldGet (x, _) | Ast.Unsafe x -> expr state x
+      (* GitHub issue #2041: the right operand may not run. *)
+      | Ast.BinOp ((Ast.And | Ast.Or), a, b) ->
+          let after = expr state a in
+          mask_join after (expr after b)
       | Ast.BinOp (_, a, b) | Ast.Assign (a, b) | Ast.Index (a, b) ->
           expr (expr state a) b
       | Ast.StructLit xs | Ast.TupleLit xs -> List.fold_left expr state xs
@@ -19541,6 +19584,35 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     end
   in
   settle 0;
+  (* GitHub issue #2226: here 2 stands for surely masked, so branches join by
+     minimum. The function starts masked, as hardware enters it. A callee
+     that may unmask without giving back a saved state leaves IRQs open. *)
+  if !unguarded_interrupt_calls <> [] then begin
+    let mask_join ((c1, _, _) as a) ((c2, _, _) as b) =
+      if c1 = 0 then b else if c2 = 0 then a else min a b in
+    let mask_transfer target ((current, _, _) as state) =
+      if current = 0 then state
+      else if StringSet.mem target mask_noreturn then mask_dead
+      else if target = Instr_spec.irq_mask
+              || StringSet.mem target mask_primitives then (2, 0, 1)
+      else if target = Instr_spec.irq_unmask
+              || StringSet.mem target irq_restorers then (1, 0, 1)
+      else state in
+    let sites = StringSet.of_list !unguarded_interrupt_calls in
+    List.iter (function
+      | Ast.FuncDef f when List.exists (has_annotation f.effects)
+                             ["interrupt"; "exception"; "nmi"] ->
+          ignore (mask_walk ~mask_join ~mask_transfer f.body (2, 0, 1)
+            ~on_call:(fun state e name ->
+              if current_of state = 1 && StringSet.mem (loc_key e.Ast.loc) sites then
+                raise (TypeError (e.loc, Printf.sprintf
+                  "'%s' is an interrupt function, which runs with IRQs masked, \
+                   but '%s' may have unmasked them earlier on this path; mask \
+                   them again or hold an irq_masking_guard guard (#638)"
+                  name f.name)))
+            (fun _ _ _ _ -> ()))
+      | _ -> ()) prog
+  end;
   if not (StringSet.is_empty requires_unmasked) then
     List.iter (function
       | Ast.FuncDef f ->
@@ -19608,6 +19680,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           (display_effect_key key) description (String.concat " -> " path)))
       end
     ) rule.excludes_reachable in
+    (* GitHub issue #2265: each declared word is checked by itself. *)
     if List.mem "nmi" effects then begin
       (* GitHub issue #920: the pseudo-NMI handler interrupts any section
          its own core masked, so a lock it took could be held below it. *)
@@ -19620,7 +19693,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           "nmi function '%s' reaches a call with unknown effects via %s"
           (display_effect_key key) (String.concat " -> " path)))
       end
-    end else if List.mem "interrupt" effects then begin
+    end;
+    if List.mem "interrupt" effects then begin
       check_forbidden "interrupt";
       if (Option.get (Effect_rules.find "interrupt")).rejects_unknown_indirect
          && StringSet.mem key may_reach_unknown then begin
@@ -19630,7 +19704,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           "interrupt function '%s' reaches a call with unknown effects via %s"
           (display_effect_key key) (String.concat " -> " path)))
       end
-    end else if List.mem "exception" effects then begin
+    end;
+    if List.mem "exception" effects then begin
       check_forbidden "exception";
       if (Option.get (Effect_rules.find "exception")).rejects_unknown_indirect
          && StringSet.mem key may_reach_unknown then begin
@@ -19647,7 +19722,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                "exception function '%s' may re-enter an exception root via %s"
                (display_effect_key key) (String.concat " -> " path)))
          | None -> ())
-    end else if List.mem "devices_unmapped" effects then begin
+    end;
+    if List.mem "devices_unmapped" effects then begin
       let rule = Option.get (Effect_rules.find "devices_unmapped") in
       List.iter (fun eff -> if StringSet.mem key (closed_effect eff) then begin
         let path = Option.value
@@ -19664,7 +19740,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           "function '%s' runs before the device map is built but reaches a call with unknown effects via %s"
           (display_effect_key key) (String.concat " -> " path)))
       end
-    end else if List.mem "mmu_off" effects then begin
+    end;
+    if List.mem "mmu_off" effects then begin
       let mmu_off_rule = Option.get (Effect_rules.find "mmu_off") in
       List.iter (fun eff -> if StringSet.mem key (closed_effect eff) then begin
         let path = Option.value
@@ -19681,7 +19758,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           "MMU-off function '%s' reaches a call with unknown effects via %s"
           (display_effect_key key) (String.concat " -> " path)))
       end
-    end else if effects_opt = Some [] then begin
+    end;
+    if effects_opt = Some [] then begin
       List.iter (fun eff ->
         if StringSet.mem key (closed_effect eff) then begin
           let path = Option.value (find_effect_path eff StringSet.empty key)
