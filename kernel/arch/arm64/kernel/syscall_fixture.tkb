@@ -22,6 +22,9 @@
  *   32 orphan: a child forks one that exits 118 and exits 21 itself; its own
  *     parent collects it by pid 200 ms later (GitHub issue #2181). On the
  *     shared race kernel window 2181 holds the 118 exit until that reap.
+ *     Also a process that wakes a ppoll sleeper and exits on the same CPU
+ *     with nobody to wait for it (GitHub issue #1768): the kernel must not
+ *     hand its CPU over to the sleeper before the exit's reap is done.
  *   64 exec-at: execveat(2) starts a relative path at its directory
  *     descriptor and answers Linux's errno for a bad descriptor or flag
  *     (GitHub issue #2007). The root holds a decoy of the same name.
@@ -56,6 +59,14 @@ const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const WAIT4_SYSCALL: usize = 260;
 const NANOSLEEP_SYSCALL: usize = 101;
+const PIPE2_SYSCALL: usize = 59;
+const PPOLL_SYSCALL: usize = 73;
+const SETAFFINITY_SYSCALL: usize = 122;
+const RT_SIGACTION_SYSCALL: usize = 134;
+const SIGCHLD: usize = 17;
+const SIG_IGN: usize = 1;
+const EXIT_WAKE_CPU: usize = 1;
+const EXIT_WAKE_ROUNDS: usize = 4;
 const DUP3_SYSCALL: usize = 24;
 const MKDIRAT_SYSCALL: usize = 34;
 const UNLINKAT_SYSCALL: usize = 35;
@@ -295,6 +306,105 @@ private fn syscall_fixture_orphan() -> bool !{unsafe} {
     return syscall_fixture_reap(parent, 21);
 }
 
+private fn syscall_fixture_say_to(fd: usize, line: borrow []const u8) !{unsafe} {
+    // Raw ABI input only: this syscall reads the readonly bytes.
+    svc5(WRITE_SYSCALL, fd, (unsafe { line as *u8 }) as usize, line.len, 0, 0);
+}
+
+private fn syscall_fixture_nap(milliseconds: usize) !{unsafe} {
+    let mut delay: [u8; 24];
+    syscall_fixture_words(delay as []u8, 0, milliseconds * 1000000, 0);
+    svc5(NANOSLEEP_SYSCALL, delay as *u8 as usize, 0, 0, 0, 0);
+}
+
+// ppoll for a byte on the pipe `fd`, two seconds at most.
+private fn syscall_fixture_poll(fd: usize) -> bool !{unsafe} {
+    let mut entry: [u8; 24];
+    syscall_fixture_words(entry as []u8, fd | (1 << 32), 0, 0);
+    let mut timeout: [u8; 24];
+    syscall_fixture_words(timeout as []u8, 2, 0, 0);
+    return svc5(PPOLL_SYSCALL, entry as *u8 as usize, 1,
+                timeout as *u8 as usize, 0, 0) == 1;
+}
+
+// The child that wakes the sleeper on `fd` and exits at once, on the one CPU
+// both may use, so the sleeper is Ready and not yet run when it exits.
+private fn syscall_fixture_exit_waker(fd: usize) !{unsafe} {
+    if (svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0) == 0) {
+        syscall_fixture_nap(20);
+        syscall_fixture_say_to(fd, bs"w");
+        svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
+    }
+}
+
+// One round, in a child of its own. Shape 0: the sleeper is the parent of the
+// process that exits, and ignores SIGCHLD. 1: a sibling, under such a parent.
+// 2: both are orphans, so the exit's reap is owed to nobody's disposition.
+private fn syscall_fixture_exit_wake(shape: usize) -> bool !{unsafe} {
+    let mut wake: [u8; 24];
+    let mut answer: [u8; 24];
+    syscall_fixture_words(wake as []u8, 0, 0, 0);
+    syscall_fixture_words(answer as []u8, 0, 0, 0);
+    if (svc5(PIPE2_SYSCALL, wake as *u8 as usize, 0, 0, 0, 0) != 0 ||
+        svc5(PIPE2_SYSCALL, answer as *u8 as usize, 0, 0, 0, 0) != 0) {
+        syscall_fixture_say(bs"syscall-fixture: pipe2 failed\n");
+        return false;
+    }
+    let wake_read: usize = wake[0] as usize;
+    let wake_write: usize = wake[4] as usize;
+    let answer_read: usize = answer[0] as usize;
+    let answer_write: usize = answer[4] as usize;
+    let middle: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (middle == 0) {
+        let mut mask: [u8; 24];
+        syscall_fixture_words(mask as []u8, 1 << EXIT_WAKE_CPU, 0, 0);
+        svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0);
+        if (shape != 2) {
+            let mut action: [usize; 4];
+            action[0] = SIG_IGN;
+            action[1] = 0;
+            action[2] = 0;
+            action[3] = 0;
+            svc5(RT_SIGACTION_SYSCALL, SIGCHLD, action as *usize as usize, 0, 8, 0);
+        }
+        let mut sleeper: usize = 0;
+        if (shape != 0) {
+            sleeper = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+        }
+        if (sleeper == 0) {
+            if (shape == 0) { syscall_fixture_exit_waker(wake_write); }
+            if (syscall_fixture_poll(wake_read)) {
+                syscall_fixture_say_to(answer_write, bs"a");
+            }
+            svc5(EXIT_SYSCALL, 31, 0, 0, 0, 0);
+        }
+        syscall_fixture_exit_waker(wake_write);
+        if (shape == 1) { syscall_fixture_nap(60); }
+        svc5(EXIT_SYSCALL, 31, 0, 0, 0, 0);
+    }
+    let mut ok: bool = middle < LINUX_ERRNO_FLOOR;
+    if (ok) { ok = syscall_fixture_reap(middle, 31); }
+    if (ok) { ok = syscall_fixture_poll(answer_read); }
+    svc5(CLOSE_SYSCALL, wake_read, 0, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, wake_write, 0, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, answer_read, 0, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, answer_write, 0, 0, 0, 0);
+    if (ok == false) {
+        syscall_fixture_say(bs"syscall-fixture: a sleeper woken by an exiting process did not answer\n");
+    }
+    return ok;
+}
+
+private fn syscall_fixture_exit_wakes() -> bool !{unsafe} {
+    let mut ok: bool = true;
+    for round: usize in 0..<EXIT_WAKE_ROUNDS {
+        for shape: usize in 0..<3 {
+            if (syscall_fixture_exit_wake(shape) == false) { ok = false; }
+        }
+    }
+    return ok;
+}
+
 // Paths below are readonly and NUL-terminated.
 private fn syscall_fixture_open(path: borrow []const u8, flags: usize,
         mode: usize) -> usize !{unsafe} {
@@ -463,7 +573,8 @@ fn syscall_fixture() !{unsafe} {
     if (syscall_fixture_einval() == false) { failed = failed | 4; }
     if (syscall_fixture_enomem() == false) { failed = failed | 8; }
     if (syscall_fixture_fanout() == false) { failed = failed | 16; }
-    if (syscall_fixture_orphan() == false) { failed = failed | 32; }
+    if (syscall_fixture_orphan() == false ||
+        syscall_fixture_exit_wakes() == false) { failed = failed | 32; }
     if (syscall_fixture_exec_at() == false) { failed = failed | 64; }
     svc5(EXIT_SYSCALL, failed, 0, 0, 0, 0);
 }

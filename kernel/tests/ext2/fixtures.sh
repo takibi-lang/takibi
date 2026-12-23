@@ -187,7 +187,8 @@ report ext2-truncate-repeat $?
 # program sees, from /lib/syscall-fixture (kernel/arch/arm64/kernel/
 # syscall_fixture.tkb). It exits with one bit per failed check: 1 descriptors
 # grow to RLIMIT_NOFILE then EMFILE, 2 EFAULT, 4 EINVAL, 8 ENOMEM, 16 fan-out
-# and wait4 by pid, 32 a parent reaped while its child exits (#2181),
+# and wait4 by pid, 32 a parent reaped while its child exits (#2181)
+# and exits that wake a sleeper on their own CPU (#1768),
 # 64 execveat's directory descriptor and flags (#2007). Any other status (it
 # did not run, or died) fails all seven.
 /lib/syscall-fixture
