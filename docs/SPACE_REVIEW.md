@@ -2427,3 +2427,10 @@ text from each of the two QEMU kernel objects and 12 from each of the three
 RPi5 ones; data and bss are unchanged. With the same source, the compiler
 rules change no object of the 31 kernel commands. The pool workload is not
 repeated. Adopted.
+
+## #2324: a shared-borrowed owner keeps its parts (measured)
+
+A checker rule; code generation is not touched. The compiler with it compiles
+the 31 kernel commands of a build to the same objects as the compiler of the
+stack below it. No kernel source changes. The pool workload is not repeated.
+Adopted.
