@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2488 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2489 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 393 |
-| kernel | 681 |
+| kernel | 682 |
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 770 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1434 |
+| review | 1435 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
-| test | 543 |
+| test | 544 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 140 | 132 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 680 |
+| 2026-12 | 140 | 133 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 681 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 479 | 1 | 680 |
+| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 480 | 1 | 681 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 105 | 9 | 12 | 245 | 164 | 145 | 680 |
+| 2026-12 | 105 | 9 | 12 | 245 | 165 | 145 | 681 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -536,3 +536,4 @@ every total and trend below leaves them out.
 | D3272 | 2026-12-23 | compiler | the sum of two u8 kept its ninth bit until it was stored, so a proved index went past 255 and wider uses had a wrong value | type system | #1752 |
 | D3273 | 2026-12-23 | compiler | an operator over literals under a cast to 64 bits was computed at i32, so a divisor proved nonzero was 0 | type system | #1716 |
 | D3274 | 2026-12-23 | compiler | a call through a parameter or local named like a function ran the function and ignored the value | type system | #2400 |
+| D3275 | 2026-12-23 | kernel | ppoll's look at a connected socket (tcp_connection_ready_hint) read seven plain fields of TcpConnection through a pin while the lock holder on another core could write them, a data race by docs/MEMORY_MODEL.md | test | #2267 |
