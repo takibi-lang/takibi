@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "98354264ff929cc60b6aa0a6ff85b4fcadd3390a01211204a16187b28ac1812f",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cfba2085: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Cells through shared references, and raw pointers followed by the borrow list (#2135 rows, slices 6 and 7, #2414)",
+  "source_sha256": "a5498a3e261a1051d62e5b2d20660c10fa9d80c6262e38b717476504b2cd44da",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 28d2f571: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1718: a type behind an address or a function value fits only as it is stored. Accounting boundary: the objects of the 31 kernel compile commands, compared with the compiler of issue #2211. Previous review: the entry before this one.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No storage, layout or allocation changes. The kernel images' own code is unchanged; data and BSS are unchanged. The EL0 test program shrinks by 216 bytes of text. The RPi5 image grows by 273 bytes: it embeds the compressed ext2 file system, in which that program is the only file that differs and compresses less well. Compared on main e61e2810c; the rebase onto b4d58a1cf changed no code of this stack.",
+  "assessment": "Every kernel object is identical to the base. No storage, allocator or pool changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
