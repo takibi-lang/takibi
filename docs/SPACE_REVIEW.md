@@ -2274,3 +2274,20 @@ words; the mark of the AVS monitor shrinks from 16 to 8 bytes. The RPi5 BSS
 span is 8192 bytes shorter because its start moves with the text.
 `usable_ram_start` is unchanged on both. Nothing is allocated at run time.
 Adopted.
+
+## Compiler stack #2234, #2145, #2353, #2340, #1175, #1716, #2400 (measured)
+
+Compiler checks, corrected operand widths, one small kernel function that
+holds the `unsafe` for the page metadata records (#2243), and a longer
+signal stack probe in the fixture user program (#2393).
+`scripts/space_delta.py` against origin/main 2498b3c41: text +48 bytes on
+qemu (955760 -> 955808; production 711112 -> 711160) and +528 on rpi5
+(4392064 -> 4392592; production 4146788 -> 4147316), of which 498 are
+`usb_provision_container`, the packed USB fixture image. Data, every
+data and BSS symbol size and `usable_ram_start` are unchanged; the BSS span
+of the rpi5 test image is 4096 bytes shorter because its start moves with
+the text. No storage,
+allocator, pool or stack size changes, so the pool workload is not
+repeated. The raw ext2 image stays at 6 MiB. The probe took one block and
+`/pad` shrinks from 148 to 132 blocks, because the image had been at the
+floor of 128 free blocks. Adopted.

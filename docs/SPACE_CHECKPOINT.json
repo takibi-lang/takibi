@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "5e33c037a486e18aa600ee66af37e92c491f2a2a106022ed9b0526241b50b473",
-  "workload": "Issue #2322: the RPi5 kernel asks the firmware for 2.4 GHz at boot, /proc/takibi/clock reports it on both kernels, and the RPi5 fan follows the temperature. Accounting boundary: scripts/space_delta.py against 0cf23903d, both linked arm64 kernels and production images. Previous review: issue #2135 slice 5.",
+  "source_sha256": "34fd62b25202696366a1e602a40eaae30d33e27890118ddef632b89acc93c292",
+  "workload": "Compiler issues #2234, #2145, #2353, #2340, #1175, #1716 and #2400 as one stack, with one new kernel function (memory_map_metadata_records) and a signal stack probe in the fixture user program. Linked kernels compared with scripts/space_delta.py against origin/main 2498b3c41. Previous review: issue #2322.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Production text grows by 6516 bytes on RPi5 and 1012 on QEMU, RPi5 data by 88. New RPi5 storage: a 128-byte firmware property buffer, its 40-byte owner slot, a 40-byte fan record and three 8-byte words. usable_ram_start is unchanged on both; nothing is allocated at run time. Adopted: the cost is paid once and the kernel text is under 0.2 percent larger.",
+  "assessment": "Production text +48 bytes on QEMU and +528 on RPi5, of which 498 are the packed USB fixture image. Data, production BSS and usable_ram_start are unchanged; no storage, allocator or pool changes. The raw fixture image keeps its size; /pad gives 16 blocks back.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
