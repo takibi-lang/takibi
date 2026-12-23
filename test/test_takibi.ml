@@ -43695,7 +43695,16 @@ let ir_interp_tests =
   let flag value = "fn main() !{unsafe} { let mut b: bool = false;
       let p: *u8 = unsafe { &b as usize as *u8 }; unsafe { *p = " ^ value ^ "; }
       if (b) { linux_exit(1); } linux_exit(0); }" in
-  [ (* Bounds *)
+  [
+    (* GitHub issue #2274: the counter of `for x in slice` is a usize, not
+       a value of the element's type. *)
+    exits "for over a slice of refined elements" 23
+      "let z: [{0..<2 as u64}; 3] = { 1, 0, 1 };
+       let y: [{5..<9 as u8}; 3] = { 7, 8, 5 };
+       fn count(a: borrow []const {0..<2 as u64}) -> i32 { let mut n: i32 = 0; for x in a { n = n + 1; } return n; }
+       fn sum(a: borrow []const {5..<9 as u8}) -> i32 { let mut n: i32 = 0; for x in a { n = n + (x as i32); } return n; }
+       fn main() { linux_exit(count(z[0..<3]) + sum(y[0..<3])); }";
+    (* Bounds *)
     violates "a read past the end of an array through a raw pointer" "out of bounds"
       (pointer "n = p[4];");
     violates "a write before the start" "out of bounds" (pointer "*(p - 1) = 5;");

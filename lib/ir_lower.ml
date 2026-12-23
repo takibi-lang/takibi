@@ -1230,6 +1230,9 @@ and lower_stmt st (s : stmt) =
       scoped st s.loc (fun () ->
         let place = counter_slot st s.loc counter ("for " ^ name) base lo_v in
         counted_loop st s.loc place base ~binder:(binder, name, binder_ty)
+          ~counter:(match past_max, shape binder_ty with
+            | None, TypeRefined _ | Some _, _ -> binder_ty
+            | None, _ -> base)
           ~limit:(match past_max with
             | Some max -> `Last (Int64.of_int max) | None -> `Below hi_v)
           ~element:(fun i -> i) body)
@@ -1245,6 +1248,7 @@ and lower_stmt st (s : stmt) =
         let place = counter_slot st s.loc counter ("for " ^ name) TypeUsize
             (int_const 0L TypeUsize) in
         counted_loop st s.loc place TypeUsize ~binder:(binder, name, binder_ty)
+          ~counter:TypeUsize
           ~limit:(`Below length)
           ~element:(fun i ->
             (* The loop's own test is the proof. *)
@@ -1280,7 +1284,11 @@ and counter_slot st loc id name ty init =
   place
 
 (* `for`: a counter slot, a test, the binder set from [element], the step. *)
-and counted_loop st loc place ty ~binder:(id, name, binder_ty) ~limit ~element body =
+(* [counter] is the type of the counter in the body. The binder has it in
+   `for i in lo..<hi`; in `for x in slice` it has the element's type
+   (GitHub issue #2274). *)
+and counted_loop st loc place ty ~binder:(id, name, binder_ty) ~counter ~limit
+    ~element body =
   let head = new_block st and body_b = new_block st in
   let step = new_block st and after = new_block st in
   let compare operator left right =
@@ -1298,10 +1306,7 @@ and counted_loop st loc place ty ~binder:(id, name, binder_ty) ~limit ~element b
   st.loops <- { break_to = after; continue_to = step;
                 depth = List.length st.frames } :: outer;
   scoped st loc (fun () ->
-    let i = read (match limit, shape binder_ty with
-      | `Below _, TypeRefined _ | `Last _, _ -> binder_ty
-      | _ -> ty) in
-    bind st loc id name binder_ty (Some (element i));
+    bind st loc id name binder_ty (Some (element (read counter)));
     stmts st body);
   st.loops <- outer;
   goto_and_start st loc step;
