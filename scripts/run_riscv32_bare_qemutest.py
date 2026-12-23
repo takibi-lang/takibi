@@ -308,7 +308,7 @@ def lockstep_line(stderr):
 
 
 # How boot_soc's refusals begin. A control names the one it is about: a hung
-# or slow simulator must not count as the refusal of a wrong line (D3250).
+# or slow simulator must not count as the refusal of a wrong line (D3276).
 WRONG_LINES = "last UART lines"
 OUT_OF_CYCLES = "simulator exit"
 
