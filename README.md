@@ -54,36 +54,40 @@ The kernel's pages, process records and descriptors are owned the way
 
 ## See it run in QEMU
 
-The commands below assume Ubuntu 24.04 on x86-64, which the project's CI also
-uses. Debian's archive does not carry the LLVM 20 packages. Besides apt and
-opam, the build downloads pinned, checksum-verified files: the model tools
-below and the Alpine packages for the root filesystem.
+The commands below start from a clean Ubuntu 24.04 container on an x86-64
+machine with Docker. Everything stays inside the container except the web
+page, which the container publishes to your browser.
 
-To try it in a container on a Linux host, start one that shares the host's
-network, or a browser on the host cannot open the page the kernel serves:
-`docker run -it --network=host ubuntu:24.04`. Without that option, publish
-the port with `-p 127.0.0.1:18080:18080` and set
-`KERNEL_QEMU_SHELL_HTTP_ADDRESS=0.0.0.0` for `make kernelsh-qemu`.
+```bash
+docker run -it --name takibi -p 127.0.0.1:18080:18080 \
+    -e KERNEL_QEMU_SHELL_HTTP_ADDRESS=0.0.0.0 ubuntu:24.04
+```
+
+In the container:
 
 ```bash
 # System packages: LLVM 20, QEMU, filesystem tools, Python, Java
-sudo apt install opam cmake llvm-20 llvm-20-dev lld-20 libzstd-dev \
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y git \
+    opam cmake llvm-20 llvm-20-dev lld-20 libzstd-dev zlib1g-dev \
     qemu-system-arm qemu-user ipxe-qemu gdb-multiarch curl \
     mtools cpio e2fsprogs e2tools python3-serial openjdk-21-jre-headless
 
-# OCaml 5.4 and the project's dependencies
-opam init
-opam switch create takibi 5.4.0
+git clone https://github.com/takibi-lang/takibi.git
+cd takibi
+
+# OCaml 5.4 and the project's dependencies. opam's own sandbox does not work
+# inside a container.
+opam init -y --bare --disable-sandboxing
+opam switch create -y takibi 5.4.0
 eval $(opam env --switch=takibi)
-opam install --deps-only --with-test .
-# takibi.opam pins llvm.20-static; the compiler refuses to start when the
-# linked LLVM major differs from its LLVM 20 stub headers (#1596).
+opam install -y --deps-only --with-test .
 
 # The TLA+ model checkers and z3, which the build and the tests use
 bash scripts/fetch_model_tools.sh
 ```
 
-Then:
+Then build and boot:
 
 ```bash
 make kernelsh-qemu
@@ -93,13 +97,17 @@ This builds the compiler, the kernel and the root filesystem image, starts
 QEMU, and after the `interactive shell: uart blocked` marker shows the
 BusyBox ash prompt. The boot runs the kernel's own tests first, so the prompt
 takes about half a minute to appear; then try `ls /`, `ps` or `uname -a`.
-init starts HTTPd by itself. While QEMU runs, open the URL the console prints
-after `open in a host browser:` to get a page from the ext2 root through
-Takibi's syscall, socket, virtio-net and TCP/IP paths. It is
-<http://127.0.0.1:18080/> unless `TAKIBI_SESSION` is set, as in the
-maintainer's container, where each clone gets its own port. Set
-`KERNEL_QEMU_SHELL_HTTP_PORT` to choose another. Press Ctrl-] to leave the
-serial console.
+init starts HTTPd by itself. While QEMU runs, open <http://127.0.0.1:18080/>
+in a browser on your machine to get a page from the ext2 root through
+Takibi's syscall, socket, virtio-net and TCP/IP paths. Press Ctrl-] to leave
+the serial console. `docker start -ai takibi` brings the container back; run
+the `eval` line again in `takibi/` first.
+
+The same commands work on Ubuntu 24.04 itself, with `sudo` before `apt-get`
+and without `--disable-sandboxing`. Debian's archive does not carry the
+LLVM 20 packages. The build also downloads pinned, checksum-verified Alpine
+packages for the root filesystem. If port 18080 is taken, set
+`KERNEL_QEMU_SHELL_HTTP_PORT`; the console prints the URL it uses.
 
 For a non-interactive verification of the same kernel:
 
