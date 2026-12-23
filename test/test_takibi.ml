@@ -44304,6 +44304,12 @@ let ir_ownership_tests =
     fn reap_one() -> usize { destroy(); return 1; }
     fn peek(h: Handle) -> usize { return h.slot; }
     " in
+  let cell = "linear view Held[lock: addr];
+    struct Cell { private mutex: i32; private value: Place(exists n: usize. Tok[n]); }
+    private let mut cell: Cell;
+    fn lock(m: *i32 @ l) -> Held[l] { return view Held[l]; }
+    fn unlock(g: sink Held[l]) { }
+    " in
   let stale v = Printf.sprintf "handle used after its object may be gone: %s, all paths" v in
   let stale_on_some v = Printf.sprintf "handle used after its object may be gone: %s, some paths" v in
   let lost_in_loop v = [Printf.sprintf "lost: overwritten: %s, some paths" v;
@@ -44377,6 +44383,18 @@ let ir_ownership_tests =
        fn take() -> Guard[&lock] { let mut g: Guard[&lock] = { 0 }; return g; }
        fn give(g: sink Guard[&lock]) { }
        fn f() { let g = take(); give(g); guarded_ref(g, state.count) = 1; }";
+    (* What a put gives back was proved empty; what a take gives back is not. *)
+    accepted "control: a put into a place known to be empty" []
+      (cell ^ "fn f() { let g = lock(&cell.mutex);
+         match place_take(g, &cell.mutex, cell.value) {
+           Place::Empty => {} Place::Full(old) => { done(old); } }
+         let Place::Empty = place_put(g, &cell.mutex, cell.value, tok());
+         unlock(g); }");
+    accepted "a wildcard hides what a take gives back"
+      ["lost: scope ends: match, some paths"]
+      (cell ^ "fn f() { let g = lock(&cell.mutex);
+         match place_take(g, &cell.mutex, cell.value) { Place::Empty => {} _ => {} }
+         unlock(g); }");
     (* A parameter that is lent while the same call takes it is a matter of
        borrows (B6 in docs/BORROW_LIST.md). *)
     refused "lent and given away in one call" "already consumed" []
