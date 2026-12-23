@@ -424,7 +424,8 @@ and "goal" is the rule.
 | `place_take`, `place_put`, `field_take`, `field_put` | exclusive on the place (its guard) | facts about the place; `take` leaves it empty | no |
 | `place_is_full`, `place_borrow` | the guard of the place | nothing | no |
 | **Regions and pools** | | | |
-| `region_of`, `region_table_of` | first claim of the backing, checked at run time | nothing | no |
+| `region_of`, `region_table_of` | first claim of the backing, checked at run time in one atomic step | nothing | no |
+| `region_of_unlocked` | the same, and the caller shows that nothing else claims at the same time | nothing | yes |
 | `region_split`, `region_merge`, `region_count`, `region_release`, `places_*`, `slots_*` | the region | facts about it when it is consumed | no |
 | `region_at` | borrow of the region; `&mut` needs it exclusively | F1 | no |
 | `region_into_bytes`, `region_bytes_typed` | the region | the target is uninitialized unless zeroed | `region_bytes_typed` to a type with a claim: now yes, goal yes; otherwise no |

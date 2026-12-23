@@ -17,20 +17,31 @@ let mark name loc = Hashtbl.replace marked name loc
 let is_marked name = Hashtbl.mem marked name
 let any () = Hashtbl.length marked > 0
 
-let claim_calls = [ "region_of"; "region_table_of"; "region_table_lock" ]
+let claim_calls = [ "region_of"; "region_of_unlocked"; "region_table_of"; "region_table_lock" ]
 
 let err loc msg = raise (Types.TypeError (loc, msg))
+
+(* GitHub issue #2419: whether the function being walked declares
+   `!{unsafe}`. Only there may the claim without an atomic step stand. *)
+let in_unsafe_function = ref false
 
 let use_error loc name =
   err loc (Printf.sprintf
     "'%s' is a region backing global: its storage is reached only through \
      the region its claim returns, so the name has no use besides \
-     region_of(%s), region_table_of(%s) or region_table_lock(%s)"
-    name name name name)
+     region_of(%s), region_of_unlocked(%s), region_table_of(%s) or \
+     region_table_lock(%s)"
+    name name name name name)
 
 let rec expr (e : Ast.expr) =
   let open Ast in
   match e.desc with
+  | Call ("region_of_unlocked", _) when not !in_unsafe_function ->
+      err e.loc
+        "region_of_unlocked claims with a plain load and store, so two cores \
+         could both get the region; use region_of, or declare the function \
+         !{unsafe} where nothing else can claim at the same time (GitHub \
+         issue #2419)"
   | Call (f, [ { desc = Var name; loc } ]) when List.mem f claim_calls ->
       if not (is_marked name) then
         err loc (Printf.sprintf
@@ -93,7 +104,10 @@ let check (prog : Ast.toplevel list) =
            from this name-based check. *)
         List.iter (fun (p, _) ->
           if is_marked p then use_error f.Ast.def_loc p) f.Ast.params;
-        stmts f.Ast.body
+        in_unsafe_function :=
+          List.mem "unsafe" (Option.value f.Ast.effects ~default:[]);
+        Fun.protect ~finally:(fun () -> in_unsafe_function := false)
+          (fun () -> stmts f.Ast.body)
     | Ast.LetDef (_, _, Some e, _, _, _, _) | Ast.ConstDef (_, _, e, _) -> expr e
     | Ast.ExternSymbolDef (name, loc) when is_marked name ->
         use_error loc name

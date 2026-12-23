@@ -4587,6 +4587,10 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
           "%s lets arbitrary bytes stand for a value whose type claims more \
            than its bytes (%s); write `unsafe { %s(...) }` to mark it \
            (GitHub issue #2243)" fname why fname))) (claim_of elem).bytes
+  | None, _ when String.starts_with ~prefix:"__region_claim_unlocked__" fname ->
+      (* Region_backing refuses it outside a `!{unsafe}` function; an
+         `unsafe` block around it is allowed and is not an unnecessary one. *)
+      if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
   | None, slot :: _ when fname = "region_slot_zero" ->
       let elem = match strip_singleton slot with
         | TIndexedStruct (name, _) -> after "RegionSlot__" name

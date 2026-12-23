@@ -1386,10 +1386,11 @@ private fn page_run_release_indices(pool: borrow &mut BootPagePool, metas: borro
 
 fn page_allocator_init() !{unsafe} {
     // The allocator is initialized before PSCI starts a peer and while the
-    // MMU-off caller cannot use AArch64 exclusives: an unlocked guard.
+    // MMU-off caller cannot use AArch64 exclusives: an unlocked guard, and
+    // region claims without the atomic step.
     let unlocked = locked_cell_take_unlocked(&boot_page_pool_cell);
     let pool = memory_map_pool_record_unlocked(unlocked);
-    let RegionOf(PageMeta)::Taken(boot) = region_of(page_bootstrap_meta) else {
+    let RegionOf(PageMeta)::Taken(boot) = region_of_unlocked(page_bootstrap_meta) else {
         RegionOf(PageMeta)::Gone => {
             locked_cell_give_unlocked(&boot_page_pool_cell, unlocked);
             return;
@@ -1419,7 +1420,7 @@ fn page_allocator_init() !{unsafe} {
 // The bootstrap pages' permissions, every one in its place (#746).
 private fn page_allocator_init_frames(g: borrow LockedCellUnlocked[&boot_page_pool_cell])
         !{unsafe} {
-    let RegionOf(u8)::Taken(tags) = region_of(page_bootstrap_frame_tags) else {
+    let RegionOf(u8)::Taken(tags) = region_of_unlocked(page_bootstrap_frame_tags) else {
         RegionOf(u8)::Gone => { kernel_invariant_stop(); return; }
     };
     match memory_map_frames(usable_ram_start, BOOTSTRAP_PAGE_COUNT) {

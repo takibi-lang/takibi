@@ -444,7 +444,7 @@ Until then the operation is reported as unsupported.
 | an element of an `owned_by` global | an access `Under Slot_token` | 3 |
 | **Regions and pools** (section 5) | | |
 | `region_*`, `places_*`, `slots_*`, `io_handle_attach` | `Pool` with the row of `Region_spec` | 4 |
-| `region_of`, `region_table_of`, `region_table_lock` | `Pool` with the row `claim` or `lock`; the array, its size and its claimed flag are arguments | 4 |
+| `region_of`, `region_of_unlocked`, `region_table_of`, `region_table_lock` | `Pool` with the row `claim` or `lock`; the array, its size and its claimed flag are arguments | 4 |
 | `place_take(a[i])`, `place_put(a[i], v)`, `place_borrow(a[i])` | `Pool` with the row `take_place` or `put_place` | 4 |
 | **Memory helpers** (`slice_copy`, `slice_eq`, `zero_fill`, `assume_init`) | `Copy_range`, `Slice_equal`, `Zero_range`, `Assume_init`. Their borrows are arguments, so a target is reserved and then activated (E4) | 2 |
 | **Cells**: `atomic_word_*`, `atomic_*` | `Atomic` with the row of `Atomic_spec` | 1 |

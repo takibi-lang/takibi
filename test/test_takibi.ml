@@ -3819,6 +3819,16 @@ let expect_backing_error fragment files () =
       if not (contains_substring msg fragment)
       then Alcotest.failf "TypeError %S does not contain %S" msg fragment
 
+let claim_2419 effects claim = Printf.sprintf {|
+private region let mut bytes: [u8; 64];
+fn probe() %s {
+    let RegionOf(u8)::Taken(memory) = %s(bytes) else {
+        RegionOf(u8)::Gone => { return; }
+    };
+    region_release(memory);
+}
+|} effects claim
+
 let backing_probe use = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
 fn probe() {
@@ -7269,6 +7279,34 @@ fn probe() {
     (expect_region_error "reserved for the built-in region" (region_use
       "region_release(region_merge(first, rest));
        let again = __region_claim(0, 1, &arena[0].key as *bool, &arena[0]);"));
+
+  (* GitHub issue #2419: the claim is one atomic step. An MMU-off function
+     may not reach an atomic, so its refusal names the instruction. *)
+  Alcotest.test_case "built-in region: region_of claims with an atomic" `Quick
+    (expect_region_error "__region_claim__u8 -> atomic_compare_exchange_acquire"
+      (claim_2419 "!{mmu_off}" "region_of"));
+
+  Alcotest.test_case "built-in region: region_table_of claims with an atomic"
+    `Quick
+    (expect_region_error
+      "__region_table_claim__Node -> atomic_compare_exchange_acquire"
+      "struct Node { key: usize; }
+       private region let mut nodes: [Node; 4];
+       fn claim() !{mmu_off} {
+         match region_table_of(nodes) {
+           RegionTableOf(Node)::Taken(t) => { region_table_keep(t); }
+           RegionTableOf(Node)::Gone => {}
+         }
+       }");
+
+  Alcotest.test_case "built-in region: the unlocked claim runs before the MMU"
+    `Quick
+    (fun () -> ignore (infer_regions
+      (claim_2419 "!{unsafe, mmu_off}" "region_of_unlocked")));
+
+  Alcotest.test_case "built-in region: the unlocked claim needs unsafe" `Quick
+    (expect_region_error "region_of_unlocked claims with a plain load and store"
+      (claim_2419 "" "region_of_unlocked"));
 
   Alcotest.test_case "region table: give, take by handle, free" `Quick
     (fun () -> ignore (infer_regions (table_use

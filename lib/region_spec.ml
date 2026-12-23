@@ -54,6 +54,7 @@ let unproven row = { row with unproven = true }
 
 let all =
   [ per_type (row Claim "__region_claim");
+    per_type (unproven (row Claim "__region_claim_unlocked"));
     per_type (row Claim "__region_table_claim");
     unproven (row Assume "region_bytes_assume");
     row Attach "io_handle_attach";

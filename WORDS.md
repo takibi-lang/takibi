@@ -251,6 +251,7 @@ No user source may call or define these.
 | Function | Owner |
 | --- | --- |
 | `region_of` | `lib/region_builtin.ml` |
+| `region_of_unlocked` | `lib/region_builtin.ml` |
 | `region_table_of` | `lib/region_builtin.ml` |
 | `region_table_lock` | `lib/region_builtin.ml` |
 | `region_bytes_assume` | `lib/region_builtin.ml` |

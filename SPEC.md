@@ -5189,7 +5189,7 @@ match region_split(rest, wanted) {                   // run-time split point
 - `region let mut g: [T; N];` (optionally `private`, optionally
   `align(N)`, never initialized) declares g as a **region backing global**
   (GitHub issue #720). Only such a global may be passed to `region_of`,
-  `region_table_of` or `region_table_lock`, and its name has no other use
+  `region_of_unlocked`, `region_table_of` or `region_table_lock`, and its name has no other use
   in the whole program, in any file: no read, write, index, slice, `&`,
   cast or global initializer mentions it, and no local or parameter takes
   its name. The claimed region is then the only way to the storage, so it
@@ -5197,7 +5197,14 @@ match region_split(rest, wanted) {                   // run-time split point
   Requires `--regions`.
 - `region_of(g)` is the one axiom: a backing global `g: [T; N]` becomes
   `region(T)[b, N]`, once; a second claim (another call, or the same one run
-  again) gets `Gone`.
+  again) gets `Gone`. The claim is one compare-exchange, so of two cores that
+  claim together exactly one gets the region (GitHub issue #2419);
+  `region_table_of` claims the same way. Like every atomic, it has the effect
+  `requires_mmu`.
+- `region_of_unlocked(g)` is the same claim with a plain load and store, for
+  code that runs before the MMU is on. The author vouches that no other core
+  or interrupt handler claims `g` at the same time, so the call is refused in
+  a function that does not declare `!{unsafe}`.
 - `region_split_static(r, k)` requires `k <= n` and `region_at(r, i)`
   requires `i < n`, shown at the call (see `where` below).
   `region_split(r, k)` is the run-time checked split.
@@ -5555,7 +5562,8 @@ Physical CPU holding, IRQ masking and the mint's metadata interpretation
 remain trusted. The ordinary `no_copy` rule still forbids copying an entire
 noncopyable payload through this pointer.
 
-Source `region_of`, `region_table_of`, and `region_table_lock` calls lower
+Source `region_of`, `region_of_unlocked`, `region_table_of`, and
+`region_table_lock` calls lower
 once after generic expansion. User-written calls to the reserved generated
 claim/lock names remain errors, including in programs with generic functions.
 

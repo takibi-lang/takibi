@@ -309,7 +309,7 @@ let region_locks : string list ref = ref []
    expansion makes the final pass mistake its own claim call for user input. *)
 let lowering_region_calls = ref false
 
-let region_of_lowering ?(table = false) (e : expr) (array_name : string) : expr_desc =
+let region_of_lowering ?(table = false) ?(unlocked = false) (e : expr) (array_name : string) : expr_desc =
   match List.assoc_opt array_name !region_arrays with
   | None ->
       raise (Types.TypeError (e.loc, Printf.sprintf
@@ -329,7 +329,8 @@ let region_of_lowering ?(table = false) (e : expr) (array_name : string) : expr_
               at (Var ("__region_meta__" ^ array_name))))));
             first ])
       else
-      Call ("__region_claim__" ^ elem,
+      Call ((if unlocked then "__region_claim_unlocked__"
+             else "__region_claim__") ^ elem,
         [ at (Cast (TypeUsize, first));
           at (IntLit (Int64.of_int count));
           at (AddrOf (at (Var ("__region_claimed__" ^ array_name))));
@@ -371,6 +372,9 @@ let rec walk_expr ~subst ~vsubst ~resolve_inst (e : expr) : expr =
     | Call ("region_of", [ { desc = Var array_name; _ } ])
       when !lowering_region_calls ->
         region_of_lowering e array_name
+    | Call ("region_of_unlocked", [ { desc = Var array_name; _ } ])
+      when !lowering_region_calls ->
+        region_of_lowering ~unlocked:true e array_name
     | Call ("region_table_of", [ { desc = Var array_name; _ } ])
       when !lowering_region_calls ->
         region_of_lowering ~table:true e array_name

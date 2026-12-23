@@ -175,11 +175,15 @@ refuses a target whose all-zero pattern breaks a claim (`zero_invalid_reason`,
 `byte_view_cast`). The compiler is trusted to compute the view's length from
 the target layout (lib/llvm_gen.ml, checked against the proven minimum).
 Region backing globals (`region let mut g: [T; N];`, SPEC.md built-in
-region) are the only arrays `region_of`, `region_table_of` and
+region) are the only arrays `region_of`, `region_of_unlocked`,
+`region_table_of` and
 `region_table_lock` accept, and the compiler rejects every other use of such
 a name in the program, so a claimed region is the only way to that storage.
 What stays trusted: `region_bytes_assume`, which mints a region over any
-address it is given (confined to the mint files above); the built-in region
+address it is given (confined to the mint files above); the two
+`region_of_unlocked` claims of `kernel/mm/page.tkb`, which
+have no atomic step because they run before the MMU is on, on the one core
+that is up (#2419); the built-in region
 definitions the compiler generates -- among them the permanent table's
 generation rule (#709): a slot freed in its last generation is retired, never
 handed out again, so a generation is never issued twice; `region_free` and

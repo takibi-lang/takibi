@@ -254,7 +254,7 @@ let write_uses (out : out_channel) (prog : toplevel list) =
          | Some (n, v) when S.mem n globals && not (S.mem n locals) ->
              row fn v n "address"; lvalue_parts fn locals inner
          | _ -> sub inner)
-    | Call ("region_of", [ ({ desc = Var _; _ } as a) ]) ->
+    | Call (("region_of" | "region_of_unlocked"), [ ({ desc = Var _; _ } as a) ]) ->
         expr fn locals "region" a
     | Call (callee, args) ->
         (* `g(x)` calls through a global function pointer: a read of `g`. A

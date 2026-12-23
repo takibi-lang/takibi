@@ -52,10 +52,24 @@ must_use variant @O@[b: addr, n: usize] {
     Taken(@R@[b, 0, n]);
 }
 
-fn __region_claim__@T@(address: usize, count: usize @ n, claimed: *bool,
+// The claim is one compare-exchange, so of two cores claiming together one
+// gets the region (GitHub issue #2419).
+fn __region_claim__@T@(address: usize, count: usize @ n, claimed: *usize,
                   witness: *@T@ @ b) -> @O@[b, n] !{unsafe} {
-    if (*claimed) { return @O@::Gone; }
-    *claimed = true;
+    if (unsafe { atomic_compare_exchange_acquire(claimed as usize, 0, 1) } == false) {
+        return @O@::Gone;
+    }
+    let mut r: @R@[b, 0, n] = { address, count };
+    return @O@::Taken(r);
+}
+
+// The same claim with a plain load and store, for code that runs before the
+// MMU is on, where an AArch64 exclusive faults. The caller shows that no
+// other core or handler claims the array at the same time.
+fn __region_claim_unlocked__@T@(address: usize, count: usize @ n, claimed: *usize,
+                  witness: *@T@ @ b) -> @O@[b, n] !{unsafe} {
+    if (*claimed != 0) { return @O@::Gone; }
+    *claimed = 1;
     let mut r: @R@[b, 0, n] = { address, count };
     return @O@::Taken(r);
 }
@@ -416,10 +430,11 @@ private fn region_slot_of(t: borrow @TBL@[b, n], s: borrow @SL@[b, k])
     return (s.address - t.address) / sizeof(@T@);
 }
 
-fn __region_table_claim__@T@(address: usize, count: usize @ n, claimed: *bool,
+fn __region_table_claim__@T@(address: usize, count: usize @ n, claimed: *usize,
                         meta: usize, witness: *@T@ @ b) -> @TO@[b, n] !{unsafe} {
-    if (*claimed) { return @TO@::Gone; }
-    *claimed = true;
+    if (unsafe { atomic_compare_exchange_acquire(claimed as usize, 0, 1) } == false) {
+        return @TO@::Gone;
+    }
     let mut t: @TBL@[b, n] = { address, count, meta, 0 };
     return @TO@::Taken(t);
 }
@@ -1619,7 +1634,8 @@ let mentions_builtins (prog : Ast.toplevel list) =
       [ "region__"; "places__"; "slots__"; "RegionOf__"; "RegionTable__";
         "RegionPool__"; "RegionTyped__" ]
     || List.exists (fun name -> quoted name s)
-         [ "region_of"; "region_table_of"; "region_table_lock" ])
+         [ "region_of"; "region_of_unlocked"; "region_table_of";
+           "region_table_lock" ])
 
 (* The io structs a program names in IoHandle(T): one io_source each. *)
 let io_types (prog : Ast.toplevel list) =
@@ -1818,11 +1834,14 @@ let plan prog : string list =
               if not waiting.(idx) && quoted f s then waiting.(idx) <- true) keys
         | Ast_strings.Plain -> ()) item) (Ast_strings.items prog);
     Array.map List.rev found in
-  let calls = calls_of_all [ "region_of"; "region_table_of"; "region_table_lock" ] in
+  let calls = calls_of_all [ "region_of"; "region_table_of"; "region_table_lock";
+                             "region_of_unlocked" ] in
   let calls_of = function
     | "region_of" -> calls.(0) | "region_table_of" -> calls.(1)
-    | "region_table_lock" -> calls.(2) | f -> invalid_arg ("calls_of: " ^ f) in
-  let once = calls_of "region_of" @ calls_of "region_table_of" in
+    | "region_table_lock" -> calls.(2) | "region_of_unlocked" -> calls.(3)
+    | f -> invalid_arg ("calls_of: " ^ f) in
+  let once = calls_of "region_of" @ calls_of "region_of_unlocked"
+             @ calls_of "region_table_of" in
   let locks = List.sort_uniq compare (calls_of "region_table_lock") in
   let claims = List.sort_uniq compare (once @ locks) in
   let lowered = prog in
@@ -1855,9 +1874,9 @@ let plan prog : string list =
   let tables = calls_of "region_table_of" @ locks in
   let flags = String.concat "" (List.map (fun (name, (_, n)) ->
     if List.mem name tables then
-      Printf.sprintf "let mut %s: bool = false;\nlet mut %s: [usize; %d];\n"
+      Printf.sprintf "let mut %s: usize = 0;\nlet mut %s: [usize; %d];\n"
         (flag_name name) (meta_name name) (2 * n)
-    else Printf.sprintf "let mut %s: bool = false;\n" (flag_name name))
+    else Printf.sprintf "let mut %s: usize = 0;\n" (flag_name name))
     claimed) in
   let lock_defs = String.concat "" (List.filter_map (fun name ->
     Option.map (lock_source name) (List.assoc_opt name !Monomorphize.region_arrays))

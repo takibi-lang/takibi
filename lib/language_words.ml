@@ -183,6 +183,7 @@ let compiler_owned_types = [
 
 let compiler_owned_functions = [
   "region_of", "region_builtin.ml";
+  "region_of_unlocked", "region_builtin.ml";
   "region_table_of", "region_builtin.ml";
   "region_table_lock", "region_builtin.ml";
   "region_bytes_assume", "region_builtin.ml";
