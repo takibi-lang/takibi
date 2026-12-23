@@ -1380,8 +1380,8 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
   unknown runtime expressions receive distinct identities. Slice 1 does not
   equate computed expressions by arithmetic reasoning.
 - An immutable integer binding keeps one static for its lifetime (GitHub
-  issue #755): a `let` without `mut`, and a parameter the body never assigns,
-  rebinds with `let`, or takes the address of. Every use of such a binding
+  issue #755): a `let` without `mut`, and a parameter the body never assigns
+  or takes the address of. Every use of such a binding
   passed to a `usize @ k` parameter names the same `k`, so a
   `place_take(arr[i])` and a later `place_put(arr[i], v)` name the same
   element with a plain `i: usize`. A mutable local, and a parameter the body
@@ -3808,8 +3808,9 @@ See "where constraints" for the supported relations and invalidation rules.
 **Length narrowing**: `if (s.len >= K) { ... }` upgrades the binding's
 proven minimum to `K` for the branch, the same way integer narrowing
 upgrades a value's range (see "Refined Integer Types"/narrowing below),
-and is subject to the identical kill rule (an assignment or rebinding of
-the slice inside the branch invalidates the narrowing, and a slice whose
+and is subject to the identical kill rule (an assignment to the slice
+inside the branch invalidates the narrowing, a second binding of its name
+is another variable without the narrowed length, and a slice whose
 address the function takes anywhere, or a mutable global one, is not
 narrowed at all). `K`
 may be a literal, a compile-time `const`, or a target-independent
@@ -6207,7 +6208,7 @@ moved across functions.
   interval wholly above or below zero, a nonzero representable constant,
   positive `sizeof(T)`/`alignof(T)`, and facts
   established for an immutable local, or for a parameter the function never
-  writes, rebinds or takes the address of, by conditions such as
+  writes or takes the address of, by conditions such as
   `if (d != 0)` or an early-return zero guard provide the nonzero proof. Comparisons and
   early-return guards against bounded distinguished values also retain
   exclusions such as `d != -1`; for example, `d > 0` proves both obligations.
@@ -6228,11 +6229,13 @@ moved across functions.
   so the source can retain its natural form, e.g.
   `if (offset < IMAGE_LEN - BLOCK_SIZE + 1)`, without replacing the
   derived limit by a magic-number literal. Narrowing is invalidated
-  ("killed") for the rest of the branch if the branch (a) assigns to the narrowed variable,
-  or (b) rebinds the name (a `let`
-  redeclaration or a `for`/`for-in` counter of the same name) -- the
-  kill check is flow-insensitive within the branch (a write anywhere
-  kills the whole branch body, not just after the write).
+  ("killed") for the rest of the branch if the branch assigns to the
+  narrowed variable -- the kill check is flow-insensitive within the
+  branch (a write anywhere kills the whole branch body, not just after
+  the write). A second binding of the same name in the branch (a `let`, a
+  `for`/`for-in` counter, a `match` payload) is another variable: it has
+  no part of the narrowed range, and the narrowed variable keeps its
+  range, because nothing writes it.
 - **No condition narrows a value that something else can write** (GitHub
   issue #1714). Two kinds of name get no fact from an `if`, an early-return
   guard, a `while` or the left operand of `&&`/`||`: a local or parameter
@@ -6327,7 +6330,7 @@ moved across functions.
   value later.
 - **`while (cond) { ... }` narrows from its own condition the same way
   `if` does (GitHub issues #313, #770), up to the first top-level body
-  statement that may write, alias, or rebind the narrowed name.**
+  statement that may write or alias the narrowed variable.**
   `while (i < 4) { total = total + buf[i]; i = i + 1; }` proves `buf[i]`:
   the write comes after the use, and the back edge re-tests the
   condition. The fact is dropped for the WHOLE top-level statement that
@@ -6747,7 +6750,7 @@ division/remainder zero checks, signed-division overflow checks, checked
 refined casts, exhaustive-enum casts), listing every unproven site with its
 source location. A bounds-check site also says, when it can, why no
 range fact reached it: the top-level `while` body statement that dropped
-the condition's fact on the index or slice (by writing, rebinding or
+the condition's fact on the index or slice (by writing it or
 taking its address), or that the runtime order family is carried only
 from an `if`/`while` condition joined by `&&` or an early-return guard.
 This is part of the same error, not a separate diagnostic. Without the

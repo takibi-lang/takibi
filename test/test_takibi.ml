@@ -43849,6 +43849,48 @@ fn f(i: usize @ k) {
     let h: G[k] = view G[k];
     end(i, h);
 }|});
+  Alcotest.test_case
+    "a second binding in a block leaves the outer one's facts (0 sites)" `Quick
+    (expect_trap_sites 0
+    {|let mut buf: [usize; 8];
+let mut out: usize = 0;
+fn index(n: usize) -> usize {
+    if (n < 8) { { let n: usize = 100; out = n; } return buf[n]; }
+    return 0;
+}
+fn loop_index(n: usize) -> usize {
+    let mut i: usize = n; let mut t: usize = 0;
+    while (i < 8) { { let i: usize = 100; t = t + i; } t = t + buf[i]; i = i + 1; }
+    return t;
+}
+fn length(s: []u8) -> u8 {
+    if (s.len >= 4) { { let s: usize = 1; out = s; } return s[3]; }
+    return 0;
+}
+fn divisor(d: usize) -> usize {
+    if (d != 0) { { let d: usize = 0; out = d; } return 10 / d; }
+    return 0;
+}|});
+  Alcotest.test_case
+    "a second binding in a block has none of the outer one's facts (2 sites)" `Quick
+    (expect_trap_sites 2
+    {|let mut buf: [usize; 8];
+let mut out: usize = 0;
+fn index(n: usize) -> usize {
+    if (n < 8) { let n: usize = out; return buf[n]; }
+    return 0;
+}
+fn divisor(d: usize) -> usize {
+    if (d != 0) { let d: usize = out; return 10 / d; }
+    return 0;
+}|});
+  Alcotest.test_case "a second binding in a block leaves the parameter's static" `Quick
+    (expect_ok
+    {|linear view G[n: usize];
+let mut out: usize = 0;
+fn mk(i: usize @ n) -> G[n] { return view G[n]; }
+fn end(i: usize @ n, g: sink G[n]) {}
+fn f(i: usize) { let g = mk(i); { let i: usize = 3; out = i; } end(i, g); }|});
   other "#1749: a call to a private function after a block with its name"
     "'secret' is a private function declared in 'lib.tkb'"
     "fn f() { { let secret: usize = 1; if (secret == 2) { return; } } secret(); }";
