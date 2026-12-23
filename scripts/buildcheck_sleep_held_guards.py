@@ -6,7 +6,8 @@ or a full scratch pool, at any depth of a syscall, so the lock guards live
 in its callers stay held while it is off the CPU. The compiler already
 refuses a sleep under a SpinLock, a masking Mutex, preempt_off or an
 interrupt root. This check adds the reviewed list of what remains: every
-guard type that the compiler's held-guard facts (heldguards.tsv) show live
+guard type that the compiler's held-guard facts (heldguards.tsv) show held
+or maybe-held (on some paths, or inside a variant not matched yet, #1776)
 at a call that reaches kernel_process_sleep_in_place must be listed in
 ALLOWED with the reason a sleeper may hold it. A new guard type held across
 a sleep is a review, not a silent change, and an entry no kernel needs any
@@ -63,7 +64,7 @@ def sleepers(rows):
 def problems(held_rows, reach, allowed):
     found = {}
     for row in held_rows:
-        if row.get("state") != "held" or not row.get("guard_type"):
+        if row.get("state") not in ("held", "maybe-held") or not row.get("guard_type"):
             continue
         if row["callee"] in reach:
             found.setdefault(row["guard_type"], (row["caller"], row["callee"]))
@@ -82,9 +83,13 @@ def controls():
             {"state": "held", "guard_type": "TcpConnectionOwner", "caller": "g",
              "callee": "lock_take"},
             {"state": "held", "guard_type": "OtherGuard", "caller": "h",
-             "callee": "no_sleep"}]
+             "callee": "no_sleep"},
+            {"state": "maybe-held", "guard_type": "VariantGuard",
+             "caller": "k", "callee": "lock_take"},
+            {"state": "none", "guard_type": "", "caller": "m",
+             "callee": "lock_take"}]
     bad, _ = problems(rows, reach, ALLOWED)
-    if set(bad) != {"PlantedGuard"}:
+    if set(bad) != {"PlantedGuard", "VariantGuard"}:
         print("ERROR sleep-held-guards: control judged wrongly:", sorted(bad))
         sys.exit(1)
 
@@ -116,7 +121,7 @@ def main():
         sys.exit(1)
     report_pass("sleep-held-guards",
                 f"{len(seen)} guard type(s) held across an in-place sleep, "
-                "each reviewed; a planted one is refused",
+                "each reviewed; a planted one is refused, held or in a variant",
                 guard_types=len(seen), tables=len(sys.argv) - 1)
 
 
