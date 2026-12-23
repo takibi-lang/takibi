@@ -87,11 +87,13 @@ This builds the compiler, the kernel and the root filesystem image, starts
 QEMU, and after the `interactive shell: uart blocked` marker shows the
 BusyBox ash prompt. The boot runs the kernel's own tests first, so the prompt
 takes about half a minute to appear; then try `ls /`, `ps` or `uname -a`.
-init starts HTTPd by itself, so opening
-<http://127.0.0.1:18080/> in a browser serves a page from the ext2 root
-through Takibi's syscall, socket, virtio-net and TCP/IP paths. Set
-`KERNEL_QEMU_SHELL_HTTP_PORT` to choose another host port. Press Ctrl-] to
-leave the serial console.
+init starts HTTPd by itself. While QEMU runs, open the URL the console prints
+after `open in a host browser:` to get a page from the ext2 root through
+Takibi's syscall, socket, virtio-net and TCP/IP paths. It is
+<http://127.0.0.1:18080/> unless `TAKIBI_SESSION` is set, as in the
+maintainer's container, where each clone gets its own port. Set
+`KERNEL_QEMU_SHELL_HTTP_PORT` to choose another. Press Ctrl-] to leave the
+serial console.
 
 For a non-interactive verification of the same kernel:
 
