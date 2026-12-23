@@ -118,6 +118,8 @@ let extend place step =
     match split place.steps, step with
     | (front, Some (Range (Number lo, _))), At (Number i) ->
         { place with steps = front @ [At (Number (Int64.add lo i))] }
+    (* The index lies in the range: a known end is kept, and the index lost. *)
+    | (_, Some (Range (Number 0L, Number _))), At _ -> { place with exact = false }
     | (front, Some (Range (Number 0L, _))), At i -> { place with steps = front @ [At i] }
     | (front, Some (Range (Number lo, _))), Range (Number a, Number b) ->
         { place with steps = front @ [Range (Number (Int64.add lo a), Number (Int64.add lo b))] }

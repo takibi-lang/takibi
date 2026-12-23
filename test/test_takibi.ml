@@ -41978,6 +41978,13 @@ let ir_borrow_tests =
     body "B5, 3: constant ranges that overlap" ["B6 call conflict, certain"]
       "w(buf[0..<8], buf[4..<12]);";
     body "B5, 3 control: constant ranges that do not" [] "w(buf[0..<8], buf[8..<12]);";
+    body "B5, 3 control: an index into the first of two constant ranges" []
+      "let a = buf[0..<8]; let b = buf[8..<16];
+       for i: usize in 0..<8 { a[i] = 1; } b[0] = 2;";
+    body "B5, 3: an index into the first of two ranges that overlap"
+      ["B1 subslice overlap, certain"; "B1 subslice overlap, unproven"]
+      "let a = buf[0..<8]; let b = buf[4..<16];
+       for i: usize in 0..<8 { a[i] = 1; } b[0] = 2;";
     body "B5, 4 control: a split at a shared boundary" []
       "if (k < 64) { w(buf[0..<k], buf[k..<64]); }";
     body "B5, 4: a split at two boundaries" ["B6 call conflict, unproven"]

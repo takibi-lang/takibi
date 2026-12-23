@@ -45,7 +45,8 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   decides which argument a result is tied to.
 - Places are compared by the four forms of B5 only. An index or a bound is
   known when it is a constant, when its type has one value, or when it is a
-  local that is stored once or a field of one.
+  local that is stored once or a field of one. An index into a constant range
+  is taken to be anywhere in that range.
 
 ## What a missing row does not mean
 
