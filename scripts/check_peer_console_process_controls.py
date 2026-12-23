@@ -163,7 +163,7 @@ def problems(tree: dict[str, str]) -> list[str]:
     # the ring commit, whole, under one console-lock hold.
     retain = log.split("private fn kernel_log_retain_line(", 1)[1].split("\nfn ", 1)[0]
     if "kernel_log_commit(token);" not in retain or \
-            "if (wire) { kernel_log_emit_line(cpu); }" not in retain or \
+            "if (kernel_log_core_state[cpu].wire) { kernel_log_emit_line(cpu); }" not in retain or \
             retain.index("kernel_log_commit(token);") > retain.index("kernel_log_emit_line(cpu)"):
         result.append("a kernel line does not reach the UART after its ring commit")
     emit = log.split("private fn kernel_log_emit_line(", 1)[1].split("private fn kernel_log_emit_byte_locked(", 1)[0]
@@ -277,7 +277,7 @@ def main() -> int:
     })
     mutations.update({
         "line before commit": ("kernel/printk/log.tkb",
-                               "    if (wire) { kernel_log_emit_line(cpu); }\n",
+                               "    if (kernel_log_core_state[cpu].wire) { kernel_log_emit_line(cpu); }\n",
                                ""),
         "kernel line reservation": ("kernel/printk/log.tkb",
                                     "KERNEL_LOG_TX_QUEUE_BYTES - count >= required",

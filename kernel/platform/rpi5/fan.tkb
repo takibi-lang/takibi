@@ -16,7 +16,7 @@ use "kernel/printk/number.tkb";
 // RPI5_FAN_CHECK_TICKS (a second) reads the AVS register once and drives the
 // pin only when the state changes. It uses neither the tachometer (half a
 // second) nor the mailbox (11 ms). An interrupt handler may not log, so a
-// change is left in the control record and an idle core prints it.
+// change is left in the control record and an idle core logs it.
 //
 // ORDER. The mode, the state and every access to the pin are under
 // rpi5_fan_cell, a masking lock a tick may take. A check holds it from
@@ -56,9 +56,10 @@ use "kernel/printk/number.tkb";
 //   not tested.
 // - The tick can spin for as long as a writer or a reader of the node holds
 //   the lock: a few register accesses.
-// - A change is printed when a core next idles, so under full load the line
-//   comes late, and only the last of several changes is printed; the
-//   `change` number shows the gap. A missing reading is printed once a boot.
+// - A change is logged when a core next idles, so under full load the line
+//   comes late, and only the last of several changes is logged; the
+//   `change` number shows the gap. A missing reading is logged once a boot.
+//   Both go to the retained log only (dmesg), not to the console.
 
 const RPI5_AVS_MONITOR_BASE: usize = 0x107d542000;
 const RPI5_AVS_TEMP_STATUS_OFFSET: usize = 0x200;
@@ -253,8 +254,8 @@ fn platform_fan_command(mode: PlatformFanMode) -> PlatformFanResult {
     return PlatformFanResult::Off;
 }
 
-// From the idle loop: prints what a check left. The runners remove these
-// lines by their prefix (scripts/run_kernel_churn.py, FAN_NOTICE).
+// From the idle loop: logs what a check left. An idle core does it at any
+// time, so the lines go to the retained log only.
 fn platform_fan_report_pass() {
     if (atomic_word_load(&rpi5_fan_unprinted) == 0) { return; }
     let guard = locked_cell_take(&rpi5_fan_cell);
@@ -266,20 +267,20 @@ fn platform_fan_report_pass() {
     atomic_word_store(&rpi5_fan_unprinted, 0);
     locked_cell_give(&rpi5_fan_cell, guard);
     if (control.unread_unprinted) {
-        kernel_boot_log("fan: automatic, no temperature reading, so the fan is on\n");
+        kernel_boot_log_only(bs"fan: automatic, no temperature reading, so the fan is on\n");
     }
     if (control.change_unprinted) {
-        if (control.on) { kernel_boot_log("fan: automatic, on at "); }
-        else { kernel_boot_log("fan: automatic, off at "); }
+        if (control.on) { kernel_boot_log_only(bs"fan: automatic, on at "); }
+        else { kernel_boot_log_only(bs"fan: automatic, off at "); }
         if (control.millidegrees < 0) {
-            kernel_boot_log("-");
+            kernel_boot_log_only(bs"-");
             uart_put_udec((0 - control.millidegrees) as usize);
         } else {
             uart_put_udec(control.millidegrees as usize);
         }
-        kernel_boot_log(" millidegrees, change ");
+        kernel_boot_log_only(bs" millidegrees, change ");
         uart_put_udec(control.changes);
-        kernel_boot_log("\n");
+        kernel_boot_log_only(bs"\n");
     }
 }
 

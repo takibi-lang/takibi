@@ -478,17 +478,6 @@ def main():
         if not run_kernel_load.churn.has_prompt(session.normalized()[start:]):
             sys.exit(f"FAIL run-kernel-load-controls: the prompt after byte {cut} of "
                      "an arriving one was missed (#2322)")
-    # The same for the kernel's own line about the fan.
-    notice = run_kernel_load.churn.FAN_PREFIX + b"on at 60350 millidegrees, change 1\r\n"
-    for cut in range(len(notice) + 1):
-        session = run_kernel_load.churn.Session(0, 0)
-        session.transcript += b"\r\n # " + notice[:cut]
-        start = len(session.normalized())
-        session.transcript += notice[cut:] + b"\r\n # "
-        seen = session.normalized()
-        if not run_kernel_load.churn.has_prompt(seen[start:]) or b"fan" in seen:
-            sys.exit(f"FAIL run-kernel-load-controls: the prompt after byte {cut} of "
-                     "an arriving fan line was missed (#2322)")
     check_fan_return()
     clock_line = ("set_hz=2400000000 measured_hz=2400023808 max_hz=2400000000 "
                   "millidegrees=47172 throttled=0x50000")

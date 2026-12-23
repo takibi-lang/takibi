@@ -443,12 +443,16 @@ private fn kernel_log_reserve(span: usize) -> KernelLogReserve !{unsafe} {
 //   tasks' fragments are never mixed. An interrupt on a task's stack has that
 //   task's owner, so its bytes still join an open line.
 // - cut: the piece being retained is a cut one.
+// - wire: the line also goes to the UART. The line's first byte decides, so
+//   the digits uart_put_udec adds to a kernel_boot_log_only line stay off
+//   the console with it.
 struct per_cpu KernelLogCoreState {
     owner: usize;
     cut: bool;
     capturing: bool;
     active: bool;
     continued: bool;
+    wire: bool;
     length: usize;
     tick: u64;
     line: [u8; KERNEL_LOG_LINE_BYTES];
@@ -558,10 +562,11 @@ private fn kernel_log_discard(token: sink LogReservation[0]) !{unsafe} {
     kernel_log_note_given_up(token.seq, token.span);
 }
 
-// The staged line becomes one record, and then, when `wire`, goes to the UART
+// The staged line becomes one record, and then, if it is one for the console
+// (KernelLogCoreState.wire), goes to the UART
 // (kernel_log_emit_line). A refusal is already counted, and the UART still
 // gets the text: losing a record never loses console output.
-private fn kernel_log_retain_line(cpu: CpuHere, wire: bool) !{unsafe} {
+private fn kernel_log_retain_line(cpu: CpuHere) !{unsafe} {
     let length: usize = kernel_log_core_state[cpu].length;
     if (length == 0) { return; }
     let span: usize = (length + KERNEL_LOG_SLOT_BYTES - 1) / KERNEL_LOG_SLOT_BYTES;
@@ -572,7 +577,7 @@ private fn kernel_log_retain_line(cpu: CpuHere, wire: bool) !{unsafe} {
         }
         KernelLogReserve::Refused => { }
     }
-    if (wire) { kernel_log_emit_line(cpu); }
+    if (kernel_log_core_state[cpu].wire) { kernel_log_emit_line(cpu); }
     kernel_log_core_state[cpu].length = 0;
 }
 
@@ -590,6 +595,7 @@ fn kernel_log_init(phase: borrow BootPhase[boot]) {
         kernel_log_core_state[cpu].capturing = false;
         kernel_log_core_state[cpu].active = false;
         kernel_log_core_state[cpu].continued = false;
+        kernel_log_core_state[cpu].wire = false;
         kernel_log_core_state[cpu].length = 0;
     }
     atomic_u64_cell_store(&kernel_log_boot_tick, counter_read());
@@ -646,10 +652,11 @@ private fn kernel_log_end_fragment_here(cpu: CpuHere) {
 // capturing, so "\nlabel: " still retains "label: ..." (GitHub issue #9).
 // A line that fills the stage is retained as it stands and continues in the
 // next record, marked as a continuation, so nothing is truncated.
+// `wire` counts for a line's first byte only.
 private fn kernel_log_stage_byte(cpu: CpuHere, owner: usize, value: u8,
                                  wire: bool) -> bool !{unsafe} {
     if (kernel_log_core_state[cpu].active && kernel_log_core_state[cpu].owner != owner) {
-        kernel_log_cut_line(cpu, wire);
+        kernel_log_cut_line(cpu);
     }
     if (kernel_log_core_state[cpu].active == false) {
         if (value == 10) { return true; }
@@ -657,10 +664,11 @@ private fn kernel_log_stage_byte(cpu: CpuHere, owner: usize, value: u8,
         kernel_log_core_state[cpu].length = 0;
         kernel_log_core_state[cpu].continued = false;
         kernel_log_core_state[cpu].owner = owner;
+        kernel_log_core_state[cpu].wire = wire;
         kernel_log_core_state[cpu].active = true;
     }
     if (kernel_log_core_state[cpu].length >= KERNEL_LOG_LINE_BYTES) {
-        kernel_log_retain_line(cpu, wire);
+        kernel_log_retain_line(cpu);
         kernel_log_core_state[cpu].continued = true;
     }
     let length: usize = kernel_log_core_state[cpu].length;
@@ -670,7 +678,7 @@ private fn kernel_log_stage_byte(cpu: CpuHere, owner: usize, value: u8,
         kernel_log_core_state[cpu].length = length + 1;
     }
     if (value == 10) {
-        kernel_log_retain_line(cpu, wire);
+        kernel_log_retain_line(cpu);
         kernel_log_core_state[cpu].active = false;
         kernel_log_core_state[cpu].capturing = false;
     }
@@ -680,7 +688,7 @@ private fn kernel_log_stage_byte(cpu: CpuHere, owner: usize, value: u8,
 // The staged piece goes out as a record of its own, ending in a newline, so
 // nothing the next writer stages joins it (#1159, as Linux's pr_cont). Its
 // writer, if it comes back, starts a new record.
-private fn kernel_log_cut_line(cpu: CpuHere, wire: bool) !{unsafe} {
+private fn kernel_log_cut_line(cpu: CpuHere) !{unsafe} {
     let length: usize = kernel_log_core_state[cpu].length;
     if (length < KERNEL_LOG_LINE_BYTES) {
         let safe_length: {0..<KERNEL_LOG_LINE_BYTES as usize} = length;
@@ -688,7 +696,7 @@ private fn kernel_log_cut_line(cpu: CpuHere, wire: bool) !{unsafe} {
         kernel_log_core_state[cpu].length = length + 1;
     }
     kernel_log_core_state[cpu].cut = true;
-    kernel_log_retain_line(cpu, wire);
+    kernel_log_retain_line(cpu);
     kernel_log_core_state[cpu].cut = false;
     kernel_log_core_state[cpu].active = false;
 }
@@ -2465,9 +2473,9 @@ fn kernel_log_raw_text_byte(seq: usize, index: usize) -> u8 !{unsafe} {
     return ((word >> ((offset % KERNEL_LOG_WORD_BYTES) * 8)) & 0xFF) as u8;
 }
 
-// One byte of a probe line: staged and retained like any other, but never
-// written to the UART, so the destructive probe emits no console lines.
-private fn kernel_log_probe_byte(value: u8) -> bool !{unsafe} {
+// One byte of a line that is retained and never written to the UART: the
+// boot probes' lines and kernel_boot_log_only's.
+private fn kernel_log_only_byte(value: u8) -> bool !{unsafe} {
     let mut direct: bool = true;
     preempt_off (cpu) { direct = kernel_log_capture_here(cpu, value, false); }
     return direct;
@@ -2476,9 +2484,9 @@ private fn kernel_log_probe_byte(value: u8) -> bool !{unsafe} {
 // One retained record "<byte><byte>\n", written the way any CPU writes one.
 private fn kernel_log_probe_record(byte: u8) {
     kernel_log_begin_fragment();
-    let first: bool = kernel_log_probe_byte(byte);
-    let second: bool = kernel_log_probe_byte(byte);
-    let newline: bool = kernel_log_probe_byte(10);
+    let first: bool = kernel_log_only_byte(byte);
+    let second: bool = kernel_log_only_byte(byte);
+    let newline: bool = kernel_log_only_byte(10);
 }
 
 // The negative control's writer: core 0 retains records until `record`'s
@@ -2623,10 +2631,10 @@ private fn kernel_log_probe_line(byte: u8, count: usize) {
     kernel_log_begin_fragment();
     for index: usize in 0..<1024 {
         if (index < count) {
-            let kept: bool = kernel_log_probe_byte(byte);
+            let kept: bool = kernel_log_only_byte(byte);
         }
     }
-    let newline: bool = kernel_log_probe_byte(10);
+    let newline: bool = kernel_log_only_byte(10);
 }
 
 // GitHub issue #1159: a second writer's byte on a CPU with another's line open.
@@ -2638,7 +2646,9 @@ private fn kernel_log_second_writer_probe() -> bool !{unsafe} {
         kernel_log_begin_fragment_here(cpu);
         let start: usize = kernel_log_head_low();
         let first_p: bool = kernel_log_stage_byte(cpu, 1, 112, false);
-        let first_q: bool = kernel_log_stage_byte(cpu, 1, 113, false);
+        // A digit comes with `wire` set; the line still stays off the UART.
+        let first_q: bool = kernel_log_stage_byte(cpu, 1, 113, true);
+        if (kernel_log_core_state[cpu].wire) { return false; }
         if (kernel_log_head_low() != start) { return false; }
         let second_r: bool = kernel_log_stage_byte(cpu, 2, 114, false);
         let second_end: bool = kernel_log_stage_byte(cpu, 2, 10, false);
@@ -2655,6 +2665,22 @@ private fn kernel_log_second_writer_probe() -> bool !{unsafe} {
             kernel_log_raw_text_byte(start + 1, 0) == 114 &&
             kernel_log_raw_text_byte(start + 1, 1) == 10;
     }
+}
+
+// GitHub issue #2322: a kernel_boot_log_only line with a number between its
+// fragments is one whole record, and not a byte of it reaches the UART.
+private fn kernel_log_only_probe() -> bool !{unsafe} {
+    let start: usize = kernel_log_head_low();
+    let sent: usize = atomic_word_load(&kernel_log_tx_bytes);
+    kernel_boot_log_only(bs"n");
+    uart_put_udec(7);
+    kernel_boot_log_only(bs"\n");
+    return atomic_word_load(&kernel_log_tx_bytes) == sent &&
+        kernel_log_head_low() == start + 1 &&
+        (kernel_log_probe_meta(start) & KERNEL_LOG_META_LENGTH_MASK) == 3 &&
+        kernel_log_raw_text_byte(start, 0) == 110 &&
+        kernel_log_raw_text_byte(start, 1) == 55 &&
+        kernel_log_raw_text_byte(start, 2) == 10;
 }
 
 // Destructive API coverage at the existing pre-IRQ, pre-secondary boot point.
@@ -2934,7 +2960,8 @@ private fn kernel_log_terminal_flow_probe(phase: borrow BootPhase[boot]) -> bool
 // slot Refused and counted rather than waited for; the overwrite count; #612's
 // torn-read control; a line longer than a slot spanning several, and one
 // longer than the stage split into a continuation record; and a fatal report
-// bypassing a partial line, which stays staged and invisible.
+// bypassing a partial line, which stays staged and invisible; and a line for
+// the retained log only.
 fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     let flow_ok: bool = kernel_log_terminal_flow_probe(phase);
     static_assert(KERNEL_LOG_TEXT_WORDS ==
@@ -2972,6 +2999,7 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     if (kernel_log_torn_read_probe(phase) == false) { return false; }
     if (kernel_log_stray_continuation_probe(phase) == false) { return false; }
     if (kernel_log_second_writer_probe() == false) { return false; }
+    if (kernel_log_only_probe() == false) { return false; }
     let wide: usize = kernel_log_head_low();
     kernel_log_probe_line(121, KERNEL_LOG_SLOT_BYTES);
     let long: usize = kernel_log_head_low();
@@ -2991,7 +3019,7 @@ fn kernel_log_bounds_probe(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     // immediately after the destructive boot probe.
     kernel_log_begin_fragment();
     for byte_index: usize in 0..<3 {
-        let staged_byte: bool = kernel_log_probe_byte(119);
+        let staged_byte: bool = kernel_log_only_byte(119);
     }
     let mut staged: usize = 0;
     preempt_off (cpu) { staged = kernel_log_core_state[cpu].length; }
@@ -3033,7 +3061,7 @@ private fn kernel_log_storm_digits(value: usize, width: usize) !{unsafe} {
         let divisor: usize = place_values[position];
         if (position >= 6 - width && divisor != 0) {
             let digit: usize = (value / divisor) % 10;
-            let staged: bool = kernel_log_probe_byte((digit + 48) as u8);
+            let staged: bool = kernel_log_only_byte((digit + 48) as u8);
         }
     }
 }
@@ -3061,15 +3089,15 @@ private fn kernel_log_storm_write_here(cpu: CpuHere, round: usize, index: usize)
     }
     kernel_log_core_state[cpu].capturing = true;
     let prefix = bs"storm c";
-    for byte: usize in 0..<7 { let staged: bool = kernel_log_probe_byte(prefix[byte]); }
+    for byte: usize in 0..<7 { let staged: bool = kernel_log_only_byte(prefix[byte]); }
     kernel_log_storm_digits(core, 1);
-    let round_label: bool = kernel_log_probe_byte(32);
-    let round_mark: bool = kernel_log_probe_byte(114);
+    let round_label: bool = kernel_log_only_byte(32);
+    let round_mark: bool = kernel_log_only_byte(114);
     kernel_log_storm_digits(round % 1000000, 6);
-    let index_label: bool = kernel_log_probe_byte(32);
-    let index_mark: bool = kernel_log_probe_byte(110);
+    let index_label: bool = kernel_log_only_byte(32);
+    let index_mark: bool = kernel_log_only_byte(110);
     kernel_log_storm_digits(index, 2);
-    let newline: bool = kernel_log_probe_byte(10);
+    let newline: bool = kernel_log_only_byte(10);
     return true;
 }
 
@@ -3195,6 +3223,21 @@ fn uart_puts(s: *u8) {
 fn kernel_boot_log(message: *u8) {
     kernel_log_begin_fragment();
     uart_puts(message);
+    kernel_log_end_fragment();
+}
+
+// As kernel_boot_log, but the line goes to the retained log only (dmesg,
+// DDB's `log`), never to the live console (GitHub issue #2322). For a report
+// that comes at an arbitrary time and that nobody has to read at once: on the
+// console it would land inside a program's output or a typed line. Never for
+// a failure, which must be seen even if nobody can ask for the log any more.
+// Every fragment of a line uses this function; uart_put_udec and uart_put_hex
+// between them follow it. A CPU in emergency output prints nothing here.
+fn kernel_boot_log_only(message: []const u8) {
+    kernel_log_begin_fragment();
+    for index: usize in 0..<message.len {
+        let staged: bool = kernel_log_only_byte(message[index]);
+    }
     kernel_log_end_fragment();
 }
 

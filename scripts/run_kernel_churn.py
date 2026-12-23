@@ -62,11 +62,6 @@ VERDICT = re.compile(rb"\n" + re.escape(VERDICT_PREFIX) +
 # blocked` in two in five samples of five. Remove them before matching.
 # One whose newline has not arrived yet goes too, as in normalized().
 HOST_NOTICE = re.compile(rb"\[kernel/[a-z0-9]+\][^\n]*(?:\n|\Z)")
-# GitHub issue #2322: the RPi5 kernel's line for a fan the temperature
-# switched (kernel/platform/rpi5/fan.tkb). An idle core prints it at any time,
-# so it can land after a prompt or inside a program's line.
-FAN_PREFIX = b"fan: automatic, "
-FAN_NOTICE = re.compile(re.escape(FAN_PREFIX) + rb"[^\n]*(?:\n|\Z)")
 FAILURE_MARKERS = (b"oops: ", b"sched: STARVED", b"ddb> ")
 BOOT_TIMEOUT_SECONDS = {"qemu": 90, "rpi5": 120}
 # scripts/run_kernel_shell_qemu.sh prints this once the build is done and
@@ -127,17 +122,14 @@ class Session:
 
     def normalized(self):
         text = bytes(self.transcript).replace(b"\r", b"").replace(CURSOR_QUERY, b"")
-        # The start of a query or a fan line still arriving goes too. Left in,
-        # the text is longer now than once the rest has come, and an offset
-        # taken now lands inside the next prompt (GitHub issue #2322).
-        for whole in (CURSOR_QUERY, FAN_PREFIX):
-            for size in range(len(whole) - 1, 0, -1):
-                if text.endswith(whole[:size]):
-                    text = text[:-size]
-                    break
-        return HOST_NOTICE.sub(b"", FAN_NOTICE.sub(b"", text))
-
-
+        # The start of a query still arriving goes too. Left in, the text is
+        # longer now than once the rest has come, and an offset taken now
+        # lands inside the next prompt (GitHub issue #2322).
+        for size in range(len(CURSOR_QUERY) - 1, 0, -1):
+            if text.endswith(CURSOR_QUERY[:size]):
+                text = text[:-size]
+                break
+        return HOST_NOTICE.sub(b"", text)
 
     def send(self, data):
         os.write(self.terminal, data)
