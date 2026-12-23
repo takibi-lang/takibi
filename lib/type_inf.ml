@@ -4877,6 +4877,24 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
   | Ast.Call (name, _) -> check name
   | _ -> ()
 
+(* GitHub issue #2400: the same for a function of the program. A call of its
+   name is resolved to the function, also to an instance of a generic one
+   ("name$..."), before any binding is looked at. *)
+let check_function_not_shadowed tyenv fenv (e : Ast.expr) =
+  match e.desc with
+  | Ast.Call (name, _) ->
+      let written = List.hd (String.split_on_char '$' name) in
+      (match StringMap.find_opt written tyenv with
+       | Some (ty, _) when (StringMap.mem name fenv
+                            || Hashtbl.mem Generic_scope.functions name)
+                        && (match strip_singleton ty with TFun _ -> true | _ -> false) ->
+           raise (TypeError (e.loc, Printf.sprintf
+             "'%s' is a function, and a function value of that name is in \
+              scope here; the call would run the function, so give the \
+              function value another name" written))
+       | _ -> ())
+  | _ -> ()
+
 (* GitHub issue #1716: an operator, min or max over literals has no type of
    its own under a cast. It is computed at the target, as the range rules
    (value_facts_of_expr) already read it; a name keeps its own open type.
@@ -4912,6 +4930,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
 and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   check_owned_index_at tyenv e;
   check_builtin_not_shadowed tyenv e;
+  check_function_not_shadowed tyenv fenv e;
   match e.desc with
   | (Index (b, _) | FieldGet (b, _))
     when guarded_ref_rooted b

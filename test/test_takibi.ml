@@ -33943,6 +33943,77 @@ let builtin_name_tests =
         fn field(o: O) -> usize { return min(o.min, 3); }\n\
         fn closed() -> usize { { let min = op; } return min(3, 4); }"))) ]
 
+(* GitHub issue #2400: a call of a function's name beside a function value of
+   that name ran the function. *)
+let function_name_tests =
+  let t = Alcotest.test_case in
+  let ty = "fn(u32) -> u32" and p = Printf.sprintf in
+  let common = "fn h(x: u32) -> u32 { return x + 100; }\n\
+                fn pass(k: fn(u32) -> u32) -> u32 { return k(3); }\n\
+                generic variant M(T: type) { N; S(T); }\n" in
+  let refused src =
+    match infer (common ^ src) with
+    | _ -> Alcotest.failf "accepted: %s" src
+    | exception (Types.TypeError (_, msg) | Types.MultiTypeError ((_, msg) :: _)) ->
+        if not (contains_substring msg
+                  "'g' is a function, and a function value of that name is in scope")
+        then Alcotest.failf "unexpected %s for %s" msg src in
+  let functions = [
+    "plain", "fn g(x: u32) -> u32 { return x + 1; }\n", "g(1)";
+    "private", "private fn g(x: u32) -> u32 { return x + 1; }\n", "g(1)";
+    "extern", "extern fn g(x: u32) -> u32;\n", "g(1)";
+    "overloaded", "fn g(x: u32) -> u32 { return 1; }\n\
+                   fn g(x: u64) -> u32 { return 2; }\n", "g(q)";
+    "no overload fits", "fn g(x: u8) -> u32 { return 1; }\n\
+                         fn g(x: u64) -> u32 { return 2; }\n", "g(q)";
+    "generic", "fn g(T: type, x: T) -> u32 { return 5; }\n", "g(q)";
+    "generic, another argument count",
+      "fn g(T: type, x: T, y: T) -> u32 { return 5; }\n", "g(q)" ] in
+  let bindings call = [
+    p "fn f(g: %s, q: u32) -> u32 { return %s; }" ty call;
+    p "fn f(q: u32) -> u32 { let g = h; return %s; }" call;
+    p "fn f(q: u32) -> u32 { let (g, b) = (h, q); return %s + b; }" call;
+    p "fn f(q: u32) -> u32 { let mut o = M::N; o = M::S(h);\n\
+       match o { M::S(g) => { return %s; } M::N => { return 0; } } }" call;
+    p "fn f(t: []%s, q: u32) -> u32 { let mut r: u32 = 0;\n\
+       for g in t { r = r + %s; } return r; }" ty call;
+    p "fn w(U: type, u: U, g: %s, q: u32) -> u32 { return %s; }\n\
+       fn f(k: %s, q: u32) -> u32 { return w(q, k, q); }" ty call ty ] in
+  List.map (fun (kind, decl, call) ->
+    t (p "a %s function, each kind of binding (#2400)" kind) `Quick (fun () ->
+      List.iter (fun src -> refused (decl ^ src); refused (src ^ "\n" ^ decl))
+        (bindings call))) functions
+  @ [
+    t "a global beside a generic function (#2400)" `Quick (fun () ->
+      refused (p "fn g(T: type, x: T) -> u32 { return 5; }\nlet mut g: %s;\n\
+                  fn f(q: u32) -> u32 { return g(q); }" ty));
+    t "a private function of another file (#2400)" `Quick (fun () ->
+      match infer_files
+        [ "one.tkb", "private fn g(x: u32) -> u32 { return x + 1; }\n\
+                      fn keep() -> u32 { return g(2); }";
+          "two.tkb", common ^ p "fn f(g: %s) -> u32 { return g(1); }" ty ] with
+      | _ -> Alcotest.fail "accepted"
+      | exception (Types.TypeError (_, msg) | Types.MultiTypeError ((_, msg) :: _)) ->
+          if not (contains_substring msg "a function value of that name is in scope")
+          then Alcotest.fail msg);
+    t "the effects are the callee's (#2400)" `Quick (fun () ->
+      List.iter (fun (body, wanted) ->
+        match infer ("fn g() !{may_block} {}\nfn free() !{} {}\n" ^ body) with
+        | _ -> Alcotest.failf "accepted: %s" body
+        | exception (Types.TypeError (_, msg) | Types.MultiTypeError ((_, msg) :: _)) ->
+            if not (contains_substring msg wanted) then
+              Alcotest.failf "unexpected %s for %s" msg body)
+        [ "fn f() !{interrupt} { let g: u32 = 3; g(); }", "f -> g";
+          "fn f() !{interrupt} { { let g = free; let k = g; k(); } g(); }", "f -> g";
+          "fn f(g: fn !{}()) !{interrupt} { g(); }", "function value of that name" ]);
+    t "accepted beside a function (#2400)" `Quick (fun () ->
+      ignore (infer (common ^ "fn g(x: u32) -> u32 { return x + 1; }\n\
+        struct O { g: fn(u32) -> u32; }\n\
+        fn number() -> u32 { let g: u32 = 3; return g(1) + g; }\n\
+        fn passed(g: fn(u32) -> u32) -> u32 { return pass(g); }\n\
+        fn field(o: O) -> u32 { let k = o.g; return k(2) + g(1); }\n\
+        fn closed() -> u32 { { let g = h; let r = pass(g); } return g(1); }"))) ]
+
 (* `builtin::name(...)` is the builtin whatever `name` is in scope (#2340):
    the checker accepts it and the code is the builtin's, with no call of
    the value. *)
@@ -42298,6 +42369,12 @@ let ir_interp_tests =
     exits "a cast operand of literals is computed at the target (#1716)" 2
       "let mut n: u64 = 8589934592;
        fn main() { linux_exit((n / ((65536 * 65536) as u64)) as i32); }";
+    exits "a call beside a number, after a block, and through a value (#2400)" 114
+      "fn g(x: u32) -> u32 { return x + 1; }
+       fn h(x: u32) -> u32 { return x + 100; }
+       fn p(k: fn(u32) -> u32) -> u32 { return k(1) + g(1); }
+       fn main() { let mut r: u32 = p(h); { let g = h; r = r + 1; }
+         r = r + g(1); let g: u32 = 5; linux_exit((g(2) + g + r) as i32); }";
     exits "control: the last element" 4 (pointer "n = p[3];");
     violates "a pointer that leaves the element it borrows" "outside what was borrowed"
       "struct V { a: u32; b: u32; } let mut two: [V; 2];
@@ -43389,6 +43466,7 @@ let named_groups_unisolated = [
   "open-numbers", open_number_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
+  "function-names", function_name_tests;
   "builtin-prefix", builtin_prefix_tests;
   "min-max-operands", min_max_operand_tests;
   "result-range", result_range_tests;

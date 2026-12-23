@@ -968,6 +968,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
   let prog = Generic_variant.with_builtins prog in
   let prog = Generic_variant.desugar_place_borrows prog in
   Hashtbl.reset generic_variant_names;
+  Hashtbl.reset Generic_scope.functions;
   List.iter (function
     | GenericVariantDef (name, _, _, _, _, _) ->
         Hashtbl.replace generic_variant_names name ()
@@ -1001,6 +1002,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
         f.params f.ret_type
     in
     check_value_generic_shadowing f value_generic_params;
+    Hashtbl.replace Generic_scope.functions f.name ();
     Hashtbl.replace fn_templates f.name
       { fn_type_params = type_params;
         fn_value_generic_params = value_generic_params;

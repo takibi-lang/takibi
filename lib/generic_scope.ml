@@ -77,3 +77,8 @@ let rec mentions_type_param (t : Ast.type_expr) : bool =
   | Ast.TypeFn (ps, r, _) ->
       List.exists mentions_type_param ps || mentions_type_param r
   | _ -> false
+
+(* The generic functions of the program that Monomorphize ran on last; its
+   output has only their instances. Type_inf refuses a call that a function
+   value of such a name would otherwise take (GitHub issue #2400). *)
+let functions : (string, unit) Hashtbl.t = Hashtbl.create 8

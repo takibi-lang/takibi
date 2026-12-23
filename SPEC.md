@@ -5926,6 +5926,13 @@ moved across functions.
   (assembly-implemented) function, emitting an LLVM `declare`. `extern
   fn` is **not** overloadable -- its unmangled symbol name is an external
   ABI contract.
+- A call of a function's name calls the function, whatever else has the
+  name. It is a compile error while a function value of that name is in
+  scope: a parameter, a local, a loop variable, a match payload or a global
+  (GitHub issue #2400). Rename the binding. This holds for a generic, an
+  overloaded, an `extern` and another file's `private` function too. A
+  function value of that name may still be passed on, and a variable that is
+  not a function may have the name.
 - `extern symbol name;` declares a symbol defined elsewhere (hand-written
   assembly or the linker script) with no Takibi type at all -- there is
   nothing to read or write through it, only an address. Referencing the
