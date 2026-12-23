@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "a3b1d41403c585c917da392a7f343ce2207f939b27fb292d4cc3709dd0cc8902",
-  "workload": "Issues #1749, #1750, #2082, #2083, #2108, #2157, #2161, #2293, #2330, #2331 and #2335: each binding of a name has a name of its own in the compiler. Accounting boundary: scripts/space_delta.py against main at 198a0c58b, both linked arm64 kernels and production images. Previous review: issues #2013 and #2014.",
+  "source_sha256": "14b4c872f00b97f803b9e0d0a59fe504fd1ce697ab4313cbd113e818d437091e",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e61e2810: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). scripts/space_delta.py against origin/main 4103ae9e1: a log line that is retained and not sent to the console, used by the RPi5 fan's report (#2322)",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both production images are byte-identical to the base. No storage, allocator or pool changes.",
+  "assessment": "Text grows by 424 bytes on QEMU and 456 on RPi5, production and test images alike. Data, BSS and usable_ram_start are unchanged; the new flag takes padding of KernelLogCoreState.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
