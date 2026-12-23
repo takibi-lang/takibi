@@ -33683,6 +33683,51 @@ let stored_type_tests =
     accepted "a function with an identity of its own"
       "fn any(i: usize @ k) -> usize { return i; } fn go(g: fn(usize) -> usize) -> usize { return g(3); } fn f() -> usize { return go(any); }" ]
 
+(* GitHub issue #2299: instances of a generic variant that differ only in what
+   is proved about the payload share one layout definition. Which one was seen
+   first follows from hash keys made of file names, so each program runs under
+   several names. *)
+let shared_instance_tests =
+  let maybe = "generic variant Maybe(T: type) { Nothing; Just(T); }\n" in
+  let names = [ "a.tkb"; "b.tkb"; "c.tkb"; "d.tkb"; "e.tkb"; "f.tkb"; "g.tkb"; "h.tkb" ] in
+  let sites name expected src = Alcotest.test_case name `Quick (fun () ->
+    List.iter (fun file -> expect_trap_sites_files expected [ file, maybe ^ src ] ()) names) in
+  (* [plain] and [proved] are two payload types with one layout. *)
+  let both plain proved user value = Printf.sprintf
+    {|fn mk_plain(x: %s) -> Maybe(%s) { return Maybe::Just(x); }
+fn mk_proved(x: %s) -> Maybe(%s) { return Maybe::Just(x); }
+fn m1(x: %s) { match mk_plain(x) { Maybe::Just(v) => {} Maybe::Nothing => {} } }
+fn m2(x: %s) { match mk_proved(x) { Maybe::Just(v) => {} Maybe::Nothing => {} } }
+%s|} plain plain proved proved plain proved (user value) in
+  let cut binder ty = Printf.sprintf
+    {|fn cut(m: Maybe(%s), t: [u8; 8..]) -> usize { match m {
+  Maybe::Just(%s) => { let s: []u8 = t[0..<v]; return s.len; } Maybe::Nothing => { return 0; } } }|}
+    ty binder in
+  let enum ty = Printf.sprintf
+    {|enum E: u8 { A = 0; B = 1; C = 2; }
+fn pick(m: Maybe(%s)) -> usize { match m {
+  Maybe::Just(v) => { match v as E { E::A => { return 1; } E::B => { return 2; } E::C => { return 3; } } }
+  Maybe::Nothing => { return 0; } } }|} ty in
+  let head ty = Printf.sprintf
+    {|fn head(m: Maybe(%s)) -> usize { match m {
+  Maybe::Just(v) => { let s: []u8 = v[0..<16]; return s.len; } Maybe::Nothing => { return 0; } } }|} ty in
+  let slices ty = Printf.sprintf
+    {|let mut g: [u8; 32];
+fn m1() { let mut s: []u8 = g[0..<8]; let m: Maybe([]u8) = Maybe::Just(s); match m { Maybe::Just(v) => {} Maybe::Nothing => {} } }
+fn m2() { let mut s: [u8; 16..] = g[0..<16]; let m: Maybe([u8; 16..]) = Maybe::Just(s); match m { Maybe::Just(v) => {} Maybe::Nothing => {} } }
+%s|} (head ty) in
+  let range = "{0..<9 as usize}" and small = "{0..<3 as u8}" and long = "[u8; 16..]" in
+  [ sites "a plain payload keeps its subslice check" 1 (both "usize" range (cut "v") "usize");
+    sites "a proved payload needs none" 0 (both "usize" range (cut "v") range);
+    sites "a proved payload in a mutable binder needs none" 0 (both "usize" range (cut "mut v") range);
+    sites "a plain payload keeps its enum check" 1 (both "u8" small enum "u8");
+    sites "a proved payload needs no enum check" 0 (both "u8" small enum small);
+    sites "a slice payload keeps its length check" 1 (slices "[]u8");
+    sites "a slice payload with a minimum needs none" 0 (slices long);
+    Alcotest.test_case "a mutable binder of a generic payload compiles" `Quick (fun () ->
+      ignore (gen_codegen (maybe ^ "fn f(m: Maybe(usize)) -> usize { match m { \
+        Maybe::Just(mut v) => { v = v + 1; return v; } Maybe::Nothing => { return 0; } } }"))) ]
+
 (* GitHub issues #2145, #2144, #2146: a number whose type is still open is
    judged by the type that the rest of the program gives it. *)
 let open_number_tests =
@@ -44758,6 +44803,7 @@ let named_groups_unisolated = [
   "byte-claims", byte_claim_tests;
   "open-numbers", open_number_tests;
   "stored-type", stored_type_tests;
+  "shared-instance", shared_instance_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "function-names", function_name_tests;

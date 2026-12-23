@@ -199,6 +199,26 @@ let rec runtime_payload_type = function
   | TypeExists (_, _, body) -> runtime_payload_type body
   | ty -> resolve_special_type ty
 
+(* The declared cases of each generic variant, for the type of a match
+   binder. *)
+let generic_variant_cases :
+    (string, string list * (string * Ast.type_expr option) list) Hashtbl.t =
+  Hashtbl.create 8
+
+(* GitHub issue #2299: a binder has the payload type of the instance that the
+   checker matched here. The shared layout definition knows no range. *)
+let match_payload_type match_loc cname schema =
+  match Type_inf.generic_variant_site_instance match_loc with
+  | None -> runtime_payload_type schema
+  | Some (generic, targs) ->
+      match Hashtbl.find_opt generic_variant_cases generic with
+      | Some (params, cases) when List.length params = List.length targs ->
+          (match List.assoc_opt cname cases with
+           | Some (Some payload) -> runtime_payload_type
+               (Generic_variant.substitute (List.combine params targs) payload)
+           | _ -> runtime_payload_type schema)
+      | _ -> runtime_payload_type schema
+
 let variant_case vtype cname =
   match Hashtbl.find_opt variant_cases_tbl vtype with
   | None -> raise (Error (Printf.sprintf "Unknown variant: %s" vtype))
@@ -3101,6 +3121,12 @@ let rec collect_mutable_pattern_binders resolution stmts =
           | ArmVariant (vtype, cname, binding, body) ->
               let here = match binding with
                 | Some (PayloadBind (name, true)) ->
+                    (* An arm of a generic variant is written with its bare
+                       name; the layout has the name of the instance. *)
+                    let vtype = match Type_inf.generic_variant_site_instance s.loc with
+                      | Some (generic, targs) when generic = vtype ->
+                          Generic_variant.instance_name generic targs
+                      | _ -> vtype in
                     let layout = variant_case vtype cname in
                     let schema = match layout.variant_payload with
                       | Some schema -> schema
@@ -3108,7 +3134,7 @@ let rec collect_mutable_pattern_binders resolution stmts =
                           "BUG: nullary variant %s::%s has a mutable binder"
                           vtype cname))
                     in
-                    let payload_ty = runtime_payload_type schema in
+                    let payload_ty = match_payload_type s.loc cname schema in
                     if is_erased_view_type payload_ty then []
                     else
                       let id = match Local_bindings.id_for_arm resolution s.loc index with
@@ -7730,7 +7756,7 @@ let gen_func ?prog_types fdef =
                           "BUG: nullary variant %s::%s has a match binder"
                           vtype cname))
                     in
-                    let payload_ty = runtime_payload_type schema in
+                    let payload_ty = match_payload_type s.loc cname schema in
                     let (payload_ty, payload_v) = match through_reference,
                         layout.variant_payload_field with
                       | Some (vty, ptr), Some field ->
@@ -9234,6 +9260,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   unnecessary_unsafe_sites := [];  (* fresh per compilation (and per unit test), mirrors trap_sites *)
   Hashtbl.reset erased_view_names;
   Hashtbl.reset variant_defs;
+  Hashtbl.reset generic_variant_cases;
   Hashtbl.reset variant_lltypes;
   Hashtbl.reset variant_cases_tbl;
   Hashtbl.reset noreturn_functions;
@@ -9264,6 +9291,8 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   List.iter (function
     | ViewDef (name, _, _, _, _) -> Hashtbl.replace erased_view_names name ()
     | VariantDef (name, _, cases, _, _) -> Hashtbl.replace variant_defs name cases
+    | GenericVariantDef (name, params, _, cases, _, _) ->
+        Hashtbl.replace generic_variant_cases name (params, cases)
     | ExternFuncDef (name, _, _, Some effects, _)
       when List.mem "noreturn" effects ->
         Hashtbl.replace noreturn_functions name ()

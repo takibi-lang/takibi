@@ -124,6 +124,31 @@ let rec runtime_shape (t : type_expr) : type_expr =
   | TypeFn (ps, r, _) -> TypeFn (List.map go ps, go r, None)
   | t -> t
 
+(* GitHub issue #2299: instances that share a definition may differ in what
+   the checker proved about a payload. The definition claims none of it: a
+   range, a divisor, a static identity and a minimum length are left out. A
+   match reads them from the type the checker gave the matched value. *)
+let rec without_proofs (t : type_expr) : type_expr =
+  let go = without_proofs in
+  match t with
+  | TypeSingleton (base, _) | TypeRefined (_, _, base, _) | TypeMultiple (_, base) ->
+      go base
+  | TypeSlice (t, _, a) -> TypeSlice (go t, 0, a)
+  | TypePtr t -> TypePtr (go t)
+  | TypeAlignedPtr (n, t) -> TypeAlignedPtr (n, go t)
+  | TypeIo t -> TypeIo (go t)
+  | TypeRef t -> TypeRef (go t)
+  | TypeRefMut t -> TypeRefMut (go t)
+  | TypeArray (t, n) -> TypeArray (go t, n)
+  | TypeTuple ts -> TypeTuple (List.map go ts)
+  | TypeExists (n, sort, body) -> TypeExists (n, sort, go body)
+  | TypeVariant (s, args, targs) -> TypeVariant (s, args, List.map go targs)
+  | TypeBorrow t -> TypeBorrow (go t)
+  | TypeBorrowMut t -> TypeBorrowMut (go t)
+  | TypeSink t -> TypeSink (go t)
+  | TypeFn (ps, r, e) -> TypeFn (List.map go ps, go r, e)
+  | t -> t
+
 (* One ordinary VariantDef per distinct instance, for code generation.
    Instances nested in another's arguments are included. *)
 let instance_defs (prog : toplevel list)
@@ -155,7 +180,7 @@ let instance_defs (prog : toplevel list)
             raise (Types.TypeError (loc, Printf.sprintf
               "variant '%s' expects %d type argument(s), got %d"
               name (List.length tparams) (List.length targs)));
-          let bindings = List.combine tparams targs in
+          let bindings = List.combine tparams (List.map without_proofs targs) in
           let cases = List.map (fun (c, payload) ->
             (c, Option.map (substitute bindings) payload)) cases in
           defs := VariantDef (iname, [], cases, must_use, loc) :: !defs
