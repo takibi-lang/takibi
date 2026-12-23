@@ -88,6 +88,11 @@ So a new rule needs no deferred copy, but a new binding form must call one of
 the two functions before any rule sees its type. State that one check leaves
 for the next must be cleared in `reset_compilation_state`.
 
+Code generation does not guess the type of an operand made of literals.
+Inference records the type that `~`, a comparison, `/`, `%`, `>>`, `min` and
+`max` compute at in `operand_bases`, and `operand_base` in `llvm_gen.ml` reads
+it (#2350).
+
 What a type claims beyond its bytes is decided in one place,
 `byte_claim.ml`: whether every byte pattern is a value, whether zero bytes
 are, and whether the storage holds a permission or a publish record. A new

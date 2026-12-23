@@ -41154,6 +41154,34 @@ let pointer_width_fold_tests =
       `Quick (fun () ->
         let ir = fn_ir triple "f" "fn f(v: u64) -> u64 { return min(0 - 4, v); }" in
         expect ir ~has:["i64 -4"] ~lacks:["4294967292"; "zext"]);
+    (* GitHub issue #2350: an operand made of literals with `~`, min or max
+       is computed at the type of the other operand, on either side. *)
+    Alcotest.test_case
+      (Printf.sprintf "issue #2350: ~, min and max of literals take the operand type (%s)" triple)
+      `Quick (fun () ->
+        List.iter (fun (ty, w) ->
+          let f ret body = fn_ir triple "f"
+              (Printf.sprintf "fn f(v: %s) -> %s { return %s; }" ty ret body) in
+          let row ret body has lacks = expect (f ret body) ~has ~lacks:(lacks @ ["sext"; "zext"]) in
+          let i = Printf.sprintf in
+          row ty "min(min(7, 9), v)" [i "icmp ult %s 7, %%v1" w] ["slt"; "sgt"];
+          row ty "min(max(3, 7), v)" [i "icmp ult %s 7, %%v1" w] ["slt"; "sgt"];
+          row ty "max(~0, v)" [i "icmp ugt %s -1, %%v1" w] ["slt"; "sgt"; "4294967295"];
+          row "bool" "min(8, 9) > v" [i "icmp ugt %s 8, %%v1" w] ["slt"; "sgt"];
+          row "bool" "v < ~0" [i "icmp ult %s %%v1, -1" w] ["slt"; "4294967295"];
+          row "bool" "~0 == v" [i "icmp eq %s -1, %%v1" w] ["4294967295"];
+          row ty "v & ~(1 << 3)" [i "and %s %%v1, -9" w] ["4294967287"];
+          row ty "(~0 >> 1) & v" ["and " ^ w] ["ashr"; i "and %s -1" w])
+          [ "usize", (if triple = "aarch64-none-elf" then "i64" else "i32");
+            "u64", "i64"; "u32", "i32" ]);
+    Alcotest.test_case
+      (Printf.sprintf "issue #2350: ~ of a u8 or u16 stays in its width (%s)" triple)
+      `Quick (fun () ->
+        List.iter (fun (ty, mask) ->
+          expect (fn_ir triple "f"
+            (Printf.sprintf "fn f(v: %s) -> bool { return ~v > 32; }" ty))
+            ~has:[Printf.sprintf "and i32 %%bnottmp, %d" mask] ~lacks:["slt"; "sgt"])
+          [ "u8", 255; "u16", 65535 ]);
   ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
   rows @ wide_rows
 

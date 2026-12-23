@@ -65,8 +65,25 @@ let check_layout_decision ~query decisions (e : Ast.expr) ~actual ~describe ~rej
         reject (Printf.sprintf "missing frontend %s decision at %s"
           query (Types.loc_key e.loc))) !current_program_types
 
-let check_sizeof_decision e =
-  check_layout_decision ~query:"sizeof" (fun types -> types.Types.sizeof_decisions) e
+(* The integer type that inference settled for the operands of [e]
+   (Types.operand_bases); None for another type, or for a caller without
+   inferred types. *)
+let operand_base (e : Ast.expr) =
+  Option.bind !current_program_types (fun types ->
+    match Local_bindings.Expr_table.find_opt types.Types.operand_bases e with
+    | None -> None
+    | Some ty ->
+        match Type_inf.canon_ty ty with
+        | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64
+        | TIsize | TUsize as t -> Some (Types.to_ast t)
+        | _ -> None)
+
+(* The base as a hint for literals; a narrow operand is computed at i32. *)
+let wide_operand_base e = match operand_base e with
+  | Some (TypeI32 | TypeI64 | TypeU32 | TypeU64 | TypeIsize | TypeUsize) as t -> t
+  | _ -> None
+
+let check_sizeof_decision e =  check_layout_decision ~query:"sizeof" (fun types -> types.Types.sizeof_decisions) e
 
 let check_offsetof_decision e =
   check_layout_decision ~query:"offsetof" (fun types -> types.Types.offsetof_decisions) e
@@ -3800,7 +3817,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | Some ((TypeI32 | TypeI64
                 | TypeU32 | TypeU64
                 | TypeIsize | TypeUsize) as t) -> Some t
-        | _ -> None
+        | _ -> wide_operand_base e
       in
       let (ty1, v1, ty2, v2) = gen_operand_pair ?hint:operand_hint locals e1 e2 in
       (* IntLit always emits i32 in codegen, but the type inferencer may have unified it
@@ -4108,8 +4125,22 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
 
        (* refined-range rules end *)
   | Bnot e1 ->
-      let (ty1, v1) = gen_expr locals e1 in
-      (ty1, build_not v1 "bnottmp" builder)
+      (* GitHub issue #2350: `~` is computed at the type that inference
+         settled, and its result has no range. A u8 or u16 is held in 32
+         bits; the complement sets the bits above it, so they are cleared
+         again. *)
+      let hint = match expected_ty with
+        | Some (TypeI32 | TypeI64 | TypeU32 | TypeU64 | TypeIsize | TypeUsize) ->
+            expected_ty
+        | _ -> wide_operand_base e in
+      let (ty1, v1) = gen_expr ?expected_ty:hint locals e1 in
+      let ty = Option.value (operand_base e) ~default:(canon_ty ty1) in
+      let v = build_not v1 "bnottmp" builder in
+      (ty, match ty with
+        | TypeU8 | TypeU16 when type_of v = i32_type context ->
+            let mask = if ty = TypeU8 then 0xFF else 0xFFFF in
+            build_and v (const_int (i32_type context) mask) "bnotmask" builder
+        | _ -> v)
 
   | EnumVariant (ename, vname) ->
       (match Hashtbl.find_opt enum_underlying ename with
@@ -6003,7 +6034,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          range computed here for the RESULT must match exactly (including
          the asymmetric one-operand-known cases, see that case's comment),
          or codegen could accept an access type_inf never proved. *)
-      let (at, av, bt, bv) = gen_operand_pair locals a_e b_e in
+      let (at, av, bt, bv) =
+        gen_operand_pair ?hint:(wide_operand_base e) locals a_e b_e in
       (* Width-sync mirroring BinOp's (sync rule): type_inf.ml's min/max
          now unifies its two arguments against EACH OTHER (not hardcoded
          TI32), so a genuinely u32/u64/usize-typed call is legal -- but
@@ -6027,19 +6059,13 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         else
           (at, av, bt, bv)
       in
+      (* The plain base: min_max_range reads its constructor. *)
+      let base = Option.value (operand_base e) ~default:(canon_ty at) in
       let range_of (ae : Ast.expr) (aty : Ast.type_expr) =
-        match Type_inf.bound_at_base (Types.of_ast (canon_ty at)) ae with
+        match Type_inf.bound_at_base (Types.of_ast base) ae with
         | Some k -> Some (k, k + 1)
         | None -> refinement_range aty
       in
-      (* canon_ty here (not raw `at`): `at` can itself still be a
-         TypeRefined wrapping the true base (e.g. one operand was already
-         narrowed before reaching this call), and min_max_range pattern
-         -matches concrete base constructors directly -- feeding it an
-         un-canon'd TypeRefined would miss the TypeU8/TypeI8/etc. cases
-         and fall back to the wide generic sentinel, producing a bound
-         that then fails ret_ty's OWN subtyping check below. *)
-      let base = canon_ty at in
       let ra = range_of a_e at and rb = range_of b_e bt in
       (* Sync rule: the same range type_inf.ml derives (#961), and the
          same obligation (#984), solved once.
@@ -6058,7 +6084,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               base (Some lo) (Some hi)
         | None -> base in
       (* refined-range rules end *)
-      let cmp = if is_unsigned at then
+      let cmp = if is_unsigned base then
                   (if fname = "min" then build_icmp Icmp.Ult av bv "mm_cmp" builder
                    else build_icmp Icmp.Ugt av bv "mm_cmp" builder)
                 else

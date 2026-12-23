@@ -77,6 +77,8 @@ let sizeof_decisions : int option Local_bindings.Expr_table.t ref =
   ref (Local_bindings.Expr_table.create 16)
 let offsetof_decisions : int option Local_bindings.Expr_table.t ref =
   ref (Local_bindings.Expr_table.create 16)
+let operand_bases : ty Local_bindings.Expr_table.t ref =
+  ref (Local_bindings.Expr_table.create 16)
 
 (* Diagnostic-only inventory for the overflow survey.  The source-position
    key deduplicates an expression if generic expansion or inference visits it
@@ -4963,6 +4965,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   | BinOp (op, e1, e2) ->
       let t1 = infer_expr senv eenv tyenv fenv e1 in
       (match op with
+       | Lt | Gt | Le | Ge | Eq | Ne | Div | Mod | Shr ->
+           Local_bindings.Expr_table.replace !operand_bases e t1
+       | _ -> ());
+      (match op with
        | Shl | Shr ->
            pending_pointer_width_checks :=
              Width_shift (e.loc, t1, e2) :: !pending_pointer_width_checks
@@ -5368,6 +5374,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            raise (TypeError (e.loc, Printf.sprintf
              "operator ~ is not defined on %s values (GitHub issue #942)" kind))
        | None -> ());
+      Local_bindings.Expr_table.replace !operand_bases e t1;
       canon_ty t1
   | Deref e1 ->
       let t1 = infer_expr senv eenv tyenv fenv e1 in
@@ -7832,6 +7839,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               range's negative lower bound doesn't fit an unsigned
               destination -- see sentinel_lo below). *)
            let base = repr base_raw in
+           Local_bindings.Expr_table.replace !operand_bases e base;
            (* GitHub issues #2344, #2346: the result is one of the operands,
               chosen by order. Only host integers have the order that code
               generation computes, and only they can be used again after
@@ -11069,6 +11077,7 @@ let validate_per_cpu (prog : Ast.toplevel list) =
 let reset_compilation_state () =
   sizeof_decisions := Local_bindings.Expr_table.create 16;
   offsetof_decisions := Local_bindings.Expr_table.create 16;
+  operand_bases := Local_bindings.Expr_table.create 16;
   Hashtbl.clear projected_lock_constructors;
   Hashtbl.clear dma_prefix_constructors;
   dma_prefix_owner_candidates := StringSet.empty;
@@ -19433,6 +19442,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     projected_init_requirements;
     sizeof_decisions = !sizeof_decisions;
     offsetof_decisions = !offsetof_decisions;
+    operand_bases = !operand_bases;
   }
 
 (* Test control: check every program twice, although nothing settled late. *)
