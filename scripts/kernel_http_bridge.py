@@ -73,19 +73,21 @@ class Bridge:
 
 
 def main() -> int:
-    if len(sys.argv) != 4:
-        print("usage: kernel_http_bridge.py QEMU_UDP PEER_UDP HOST_TCP",
+    if len(sys.argv) not in (4, 5):
+        print("usage: kernel_http_bridge.py QEMU_UDP PEER_UDP HOST_TCP [ADDRESS]",
               file=sys.stderr)
         return 2
-    qemu_port, peer_port, host_port = map(int, sys.argv[1:])
+    qemu_port, peer_port, host_port = map(int, sys.argv[1:4])
+    # Loopback unless asked: the page is for this machine only.
+    address = sys.argv[4] if len(sys.argv) == 5 else peer.QEMU_HOST
     ethernet = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     ethernet.bind((peer.QEMU_HOST, peer_port))
     ethernet.settimeout(peer.RETRY_TIMEOUT_SECS)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind((peer.QEMU_HOST, host_port))
+    listener.bind((address, host_port))
     listener.listen(8)
-    print(f"HTTP bridge listening on 127.0.0.1:{host_port}", flush=True)
+    print(f"HTTP bridge listening on {address}:{host_port}", flush=True)
 
     bridge = Bridge(ethernet)
     while True:

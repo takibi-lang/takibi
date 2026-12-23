@@ -59,6 +59,12 @@ uses. Debian's archive does not carry the LLVM 20 packages. Besides apt and
 opam, the build downloads pinned, checksum-verified files: the model tools
 below and the Alpine packages for the root filesystem.
 
+To try it in a container on a Linux host, start one that shares the host's
+network, or a browser on the host cannot open the page the kernel serves:
+`docker run -it --network=host ubuntu:24.04`. Without that option, publish
+the port with `-p 127.0.0.1:18080:18080` and set
+`KERNEL_QEMU_SHELL_HTTP_ADDRESS=0.0.0.0` for `make kernelsh-qemu`.
+
 ```bash
 # System packages: LLVM 20, QEMU, filesystem tools, Python, Java
 sudo apt install opam cmake llvm-20 llvm-20-dev lld-20 libzstd-dev \

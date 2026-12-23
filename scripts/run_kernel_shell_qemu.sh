@@ -79,6 +79,9 @@ rm -f "$QMP_SOCKET"
 
 QEMU_SERIAL_PORT="${KERNEL_QEMU_SHELL_SERIAL_PORT:-17773}"
 HTTP_PORT="${KERNEL_QEMU_SHELL_HTTP_PORT:-18080}"
+# 0.0.0.0 lets a container publish the page (docker run -p); a container's
+# loopback is not reachable from its host.
+HTTP_ADDRESS="${KERNEL_QEMU_SHELL_HTTP_ADDRESS:-127.0.0.1}"
 NETDEV_QEMU_PORT="${KERNEL_QEMU_SHELL_NETDEV_QEMU_PORT:-18081}"
 NETDEV_PEER_PORT="${KERNEL_QEMU_SHELL_NETDEV_PEER_PORT:-18082}"
 SKIP_NETWORK="${KERNEL_QEMU_SHELL_SKIP_NETWORK:-0}"
@@ -105,8 +108,8 @@ else
     export KERNEL_SHELL_HTTP_URL="http://127.0.0.1:$HTTP_PORT/"
 fi
 # Keep the user-network subnet aligned with the kernel's fixed test address.
-# hostfwd terminates only on loopback, so the demo is local to the developer
-# machine rather than exposed on the LAN.
+# The bridge listens only on loopback unless KERNEL_QEMU_SHELL_HTTP_ADDRESS
+# says otherwise, so the demo is not exposed on the LAN.
 . "$REPO_ROOT/scripts/vcpu_lease.sh"
 QEMU_SMP="${KERNEL_QEMU_SHELL_SMP:-$TAKIBI_QEMU_SMP}"
 resource_lease_vcpu_acquire "$QEMU_SMP"
@@ -144,7 +147,7 @@ fi
 HTTP_BRIDGE_PID=""
 if [ "$SKIP_NETWORK" != 1 ]; then
     python3 -u "$REPO_ROOT/scripts/kernel_http_bridge.py" \
-        "$NETDEV_QEMU_PORT" "$NETDEV_PEER_PORT" "$HTTP_PORT" \
+        "$NETDEV_QEMU_PORT" "$NETDEV_PEER_PORT" "$HTTP_PORT" "$HTTP_ADDRESS" \
         >"$HTTP_BRIDGE_LOG" 2>&1 &
     HTTP_BRIDGE_PID=$!
 fi
