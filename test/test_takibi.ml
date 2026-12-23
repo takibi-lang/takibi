@@ -42351,6 +42351,57 @@ let pointer_width_fold_tests =
               "(1 << 33) | 1", "8589934593";
               "(1 << 33) ^ 3", "8589934595"; "(3 << 32) & (1 << 33)", "8589934592";
               "max(1 << 34, 7)", "17179869184"; "min(1 << 34, 7)", "7" ]) ["u64"; "i64"]));
+    (* GitHub issue #2036: a built-in takes the width of the operation from
+       its operand, so a narrower refined operand is widened first. *)
+    Alcotest.test_case
+      (Printf.sprintf "issue #2036: a refined narrow operand is widened to usize (%s)" triple)
+      `Quick (fun () ->
+        let word = if triple = "aarch64-none-elf" then "i64" else "i32" in
+        List.iter (fun base ->
+          let row ret body has =
+            expect (fn_ir triple "f" (Printf.sprintf
+              "struct no_copy AtomicWord { private value: usize; }
+               variant CheckedUsize { Value(usize); Overflow; }
+               let mut c: AtomicWord;
+               fn f(b: {0..<8 as %s}) -> %s { return %s; }" base ret body))
+              ~has ~lacks:[] in
+          (* riscv32 needs +a here, and its usize is no wider. *)
+          if word = "i64" then begin
+            row "usize" "atomic_word_swap(&c, b)" ["atomicrmw xchg ptr @c, i64"];
+            row "usize" "atomic_word_fetch_add(&c, b)" ["atomicrmw add ptr @c, i64"];
+            row "bool" "atomic_word_compare_exchange(&c, b, b)" ["cmpxchg ptr @c, i64"]
+          end;
+          row "CheckedUsize" "checked_add_usize(b, b)" ["uadd.with.overflow." ^ word];
+          row "CheckedUsize" "checked_mul_usize(b, 3)" ["umul.with.overflow." ^ word];
+          if word = "i64" then expect (fn_ir triple "f" (Printf.sprintf
+            "struct no_copy AtomicWord { private value: usize; }
+             let mut c: AtomicWord;
+             fn f(b: {0..<8 as %s}) { atomic_word_store(&c, b); }" base))
+            ~has:[word ^ " %"] ~lacks:[]) ["u8"; "u16"; "u32"; "i32"]);
+    Alcotest.test_case
+      (Printf.sprintf "issues #2046, #2238: the order of addresses, enums and bools (%s)" triple)
+      `Quick (fun () ->
+        List.iter (fun (op, unsigned, signed) ->
+          let row ty has lacks = expect (fn_ir triple "f" (Printf.sprintf
+            "struct S { a: u32; } enum U: u8 { A = 1; B = 200; }
+             enum I: i8 { A = 1; B = 100; }
+             fn f(a: %s, b: %s) -> bool { return a %s b; }" ty ty op))
+            ~has:["icmp " ^ has] ~lacks:["icmp " ^ lacks] in
+          List.iter (fun ty -> row ty unsigned signed)
+            ["*u8"; "*S"; "*align(8) u8"; "U"; "bool"; "u32"];
+          List.iter (fun ty -> row ty signed unsigned) ["I"; "i32"])
+          ["<", "ult", "slt"; ">", "ugt", "sgt"; "<=", "ule", "sle"; ">=", "uge", "sge"]);
+    (* GitHub issue #2129: the check compares numbers, not bit patterns. *)
+    Alcotest.test_case
+      (Printf.sprintf "issue #2129: the range check of a cast keeps its bounds (%s)" triple)
+      `Quick (fun () ->
+        let row src target has lacks = expect (fn_ir triple "f" (Printf.sprintf
+          "fn f(x: %s) -> %s { return x as %s; }" src target target)) ~has ~lacks in
+        row "i32" "{0..<4294967296 as u64}" ["icmp sge i64 %rc_wide, 4294967296"] ["trap()\n  ret"];
+        row "u32" "{0 - 4..<4 as i64}" ["icmp uge i32"; ", 4"] ["-4"; "icmp sge"];
+        row "u64" "{0 - 4..<4 as i64}" ["icmp uge i64"; ", 4"] ["-4"; "icmp sge"];
+        row "u32" "{2147483648..<3500000000 as u32}" ["icmp ult i32"; "icmp uge i32"] ["icmp slt"];
+        row "i32" "{0 - 4..<4 as i32}" ["icmp slt i32"; ", -4"; "icmp sge i32"] ["rc_wide"]);
     (* GitHub issue #2351: a number at a wire type is swapped whole, on
        either side and in every form, and the result keeps the wire type. *)
     Alcotest.test_case

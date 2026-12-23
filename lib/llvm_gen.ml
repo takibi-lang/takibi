@@ -1998,6 +1998,17 @@ let rec is_unsigned = function
   | TypeSingleton (base, _) -> is_unsigned base
   | _ -> false
 
+(* `< > <= >=` compare addresses as unsigned numbers: the upper half of the
+   address space is above the lower one (GitHub issue #2046). An enum has
+   the order of its base, and `false < true` holds. *)
+let unsigned_order = function
+  | TypePtr _ | TypeAlignedPtr _ | TypeBool -> true
+  | TypeNamed name ->
+      (match Hashtbl.find_opt enum_underlying name with
+       | Some base -> is_unsigned base
+       | None -> false)
+  | ty -> is_unsigned ty
+
 let rec erase_singleton_type = function
   | TypeSingleton (base, _) -> erase_singleton_type base
   | t -> t
@@ -3420,18 +3431,31 @@ let wire_check_value v = build_zext v (i64_type context) "wire_zext" builder
    the cast is the explicit, runtime-checked bridge from unproven integers
    into a refined type, and under the trap-site rejection it becomes a compile error
    unless the source range is provable.
-   Signed compare is correct here: every unproven source arrives either
-   i32-widened (widen_load invariant) or as a genuine i64 (i64/u64/usize);
-   a u64 bit pattern >= 2^63 compares negative and correctly traps. *)
+   The comparison is the one of the source's values (GitHub issue #2129): a
+   signed source is compared as signed; an unsigned one is never below a
+   negative bound and never reaches one as its upper end. Where a bound does
+   not fit the source's width, both are compared in 64 bits. *)
 let emit_refined_cast_check loc src_ty v lo hi =
   let what = Printf.sprintf
     "checked cast remains: %s as {%d..<%d} needs a runtime range check"
     (ty_str src_ty) lo hi in
   let v = if type_of v = i1_type context
           then build_zext v (i32_type context) "zext" builder else v in
+  let unsigned = is_unsigned src_ty in
+  let lo, hi = if unsigned then max lo 0, max hi 0 else lo, hi in
+  let width = integer_bitwidth (type_of v) in
+  let fits k =
+    width >= 64
+    || (if unsigned then k < 1 lsl width
+        else k >= - (1 lsl (width - 1)) && k < 1 lsl (width - 1)) in
+  let v = if fits lo && fits hi then v
+    else (if unsigned then build_zext else build_sext)
+           v (i64_type context) "rc_wide" builder in
   let cty = type_of v in
-  let lt  = build_icmp Icmp.Slt v (const_int cty lo) "rc_lt" builder in
-  let ge  = build_icmp Icmp.Sge v (const_int cty hi) "rc_ge" builder in
+  let below, not_below =
+    if unsigned then Icmp.Ult, Icmp.Uge else Icmp.Slt, Icmp.Sge in
+  let lt  = build_icmp below v (const_int cty lo) "rc_lt" builder in
+  let ge  = build_icmp not_below v (const_int cty hi) "rc_ge" builder in
   let bad = build_or lt ge "rc_bad" builder in
   emit_recorded_trap_when loc what bad ~bad_name:"rc_trap" ~ok_name:"rc_ok"
 
@@ -4122,22 +4146,22 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            in
            (ret_ty, result)
        | Lt ->
-           let cmp = if is_unsigned ty1
+           let cmp = if unsigned_order ty1
                      then build_icmp Icmp.Ult v1 v2 "lttmp" builder
                      else build_icmp Icmp.Slt v1 v2 "lttmp" builder
            in (TypeBool, cmp)
        | Gt ->
-           let cmp = if is_unsigned ty1
+           let cmp = if unsigned_order ty1
                      then build_icmp Icmp.Ugt v1 v2 "gttmp" builder
                      else build_icmp Icmp.Sgt v1 v2 "gttmp" builder
            in (TypeBool, cmp)
        | Le ->
-           let cmp = if is_unsigned ty1
+           let cmp = if unsigned_order ty1
                      then build_icmp Icmp.Ule v1 v2 "letmp" builder
                      else build_icmp Icmp.Sle v1 v2 "letmp" builder
            in (TypeBool, cmp)
        | Ge ->
-           let cmp = if is_unsigned ty1
+           let cmp = if unsigned_order ty1
                      then build_icmp Icmp.Uge v1 v2 "getmp" builder
                      else build_icmp Icmp.Sge v1 v2 "getmp" builder
            in (TypeBool, cmp)
@@ -5101,7 +5125,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       in
       let ity = usize_lltype () in
       let values = Array.of_list (List.map (fun arg_e ->
-        snd (gen_expr ~expected_ty:TypeUsize locals arg_e)) args) in
+        gen_expr_as locals TypeUsize arg_e) args) in
       let result_ty =
         if Instr_spec.returns_value spec.shape then ity
         else void_type context in
@@ -5186,7 +5210,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            (TypeUsize, v)
        | Atomic_spec.Store, Atomic_spec.Release, [addr_e; val_e] ->
            let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
-           let (_, v) = gen_expr ~expected_ty:TypeUsize locals val_e in
+           let v = gen_expr_as locals TypeUsize val_e in
            let fty = function_type (void_type context) [| ity; ity |] in
            (* Same reasoning as the load, mirrored: on x86-64 an ordinary
               store is already a release. *)
@@ -5202,7 +5226,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
            let p = build_inttoptr a (pointer_type context) "atomic.addr"
              builder in
-           let (_, v) = gen_expr ~expected_ty:TypeUsize locals val_e in
+           let v = gen_expr_as locals TypeUsize val_e in
            let op = match spec.operation with
              | Atomic_spec.Exchange -> AtomicRMWBinOp.Xchg
              | Atomic_spec.Fetch_add -> AtomicRMWBinOp.Add
@@ -5223,8 +5247,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
            let p = build_inttoptr a (pointer_type context) "atomic.addr"
              builder in
-           let (_, expected) = gen_expr ~expected_ty:TypeUsize locals expected_e in
-           let (_, desired) = gen_expr ~expected_ty:TypeUsize locals desired_e in
+           let expected = gen_expr_as locals TypeUsize expected_e in
+           let desired = gen_expr_as locals TypeUsize desired_e in
            (* Failure stays relaxed: a failed compare publishes nothing.
               Acq_rel's failure ordering may not be stronger than acquire,
               and the caller re-reads with an acquire load anyway. *)
@@ -5252,8 +5276,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
            let p = build_inttoptr a (pointer_type context) "atomic.addr"
              builder in
-           let (_, expected) = gen_expr ~expected_ty:TypeUsize locals expected_e in
-           let (_, desired) = gen_expr ~expected_ty:TypeUsize locals desired_e in
+           let expected = gen_expr_as locals TypeUsize expected_e in
+           let desired = gen_expr_as locals TypeUsize desired_e in
            let success_ord = match ordering with
              | Atomic_spec.Acq_rel -> AtomicOrdering.AcqiureRelease
              | _ -> AtomicOrdering.Acquire in
@@ -5334,7 +5358,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       ignore (gen_expr locals span);
       (TypeVoid, const_null (i1_type context))
   | Call (("io_readv" | "io_writev") as name, fd :: spans) ->
-      let (_, fd) = gen_expr ~expected_ty:TypeUsize locals fd in
+      let fd = gen_expr_as locals TypeUsize fd in
       let values = List.map (gen_expr locals) spans in
       let ity = usize_lltype () in
       let aty = array_type ity (2 * List.length spans) in
@@ -5661,7 +5685,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
        (* The commit, and the only other store to the publication field. *)
        | "publish_commit", [token_e; seq_e] ->
            let (_, _, seq_addr) = record_and_seq token_e in
-           let (_, v) = gen_expr ~expected_ty:TypeUsize locals seq_e in
+           let v = gen_expr_as locals TypeUsize seq_e in
            store_release seq_addr v;
            (TypeVoid, const_null (i1_type context))
        (* Nothing to emit: publish_begin already left the field at 0, which
@@ -5861,14 +5885,14 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
        const_of_int64 (i32_type context) value true)
 
   | Call ("wrapping_mul_u32", [left_e; right_e]) ->
-      let (_, left) = gen_expr ~expected_ty:TypeU32 locals left_e in
-      let (_, right) = gen_expr ~expected_ty:TypeU32 locals right_e in
+      let left = gen_expr_as locals TypeU32 left_e in
+      let right = gen_expr_as locals TypeU32 right_e in
       (TypeU32, build_mul left right "wrapping.mul" builder)
 
   | Call (("checked_add_usize" | "checked_mul_usize") as name,
           [left_e; right_e]) ->
-      let (_, left) = gen_expr ~expected_ty:TypeUsize locals left_e in
-      let (_, right) = gen_expr ~expected_ty:TypeUsize locals right_e in
+      let left = gen_expr_as locals TypeUsize left_e in
+      let right = gen_expr_as locals TypeUsize right_e in
       let ity = usize_lltype () in
       let pair_ty = struct_type context [| ity; i1_type context |] in
       let suffix = string_of_int (integer_bitwidth ity) in
@@ -5906,7 +5930,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
   | Call (("dma_prepare_tx" | "dma_prepare_rx" | "dma_finish_rx") as name,
           [ptr_e; len_e]) ->
       let (_, ptr) = gen_expr locals ptr_e in
-      let (_, len) = gen_expr ~expected_ty:TypeUsize locals len_e in
+      let len = gen_expr_as locals TypeUsize len_e in
       let triple = target_triple !the_module in
       if starts_with triple "arm" || starts_with triple "thumb" then begin
         (match name with
@@ -6466,6 +6490,14 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
 (* Both operands of an operator, min or max, at the type that inference
    settled for them (operand_base): an operand made of literals has no type
    of its own to generate (GitHub issues #1568, #2350, #1175). *)
+(* The value of an operand that a built-in uses at [ty]. The expected type is
+   a hint for literals only: `{0..<8 as u8}` may stand where usize is asked
+   for and arrives in 32 bits, and an atomic operation takes its width from
+   its operand (GitHub issue #2036). *)
+and gen_expr_as locals ty (e : Ast.expr) =
+  let (src, v) = gen_expr ~expected_ty:ty locals e in
+  coerce ~src v ty
+
 (* An operand at a wire type, held in 32 bits. *)
 and gen_wire_operand locals wire (e : Ast.expr) =
   let host = if wire = Ast.TypeU16Be then Types.TU16 else Types.TU32 in
