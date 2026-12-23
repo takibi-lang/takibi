@@ -1,12 +1,12 @@
 {
   "date": "2026-12-23",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "0ac1d032375e68fd9e56b6c00dfc677414ca89446482d69127b6da3e7d4e0df0",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 47bada03: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #2389: the root Makefile's allcheck target sets TAKIBI_PROOF_BUDGET for a host-side check. Accounting boundary: no production input changes. Previous review: issue #2135 slice C.",
+  "decision": "measured",
+  "source_sha256": "c185fe8f33683a3f241f766e15aad2736eabebc18c2c83f327ddababa56775b8",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e979babc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/reuse). Issue #2135 slice 5: exec passes the interpreter's window alone; the page allocator, the page loader, the inode cache, getdents64 and four process functions finish with a view before the next use of its source. Accounting boundary: scripts/space_delta.py against issue-2135-s3, both linked arm64 kernels and production images. Previous review: issue #2135 slice 3.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No kernel source, layout, linker flag or code generation changes; no storage or allocation is added.",
+  "assessment": "Code only: production text shrinks by 16 bytes on QEMU and 64 on RPi5; test images by 0 and 64. No function grows by more than 4 bytes, counting the two inlined copies of getdents64 together. Data, BSS and usable_ram_start are unchanged; no storage or allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
