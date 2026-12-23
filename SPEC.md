@@ -2307,6 +2307,11 @@ fn or_zero(m: Maybe(usize)) -> usize {
 - Constructors and match arms use the bare name (`Maybe::Just(x)`,
   `Maybe::Nothing =>`); the type arguments come from the payload, the
   expected type, or the scrutinee.
+- `exists` in a type argument hides its own binder and nothing else. Another
+  static of the body belongs to the signature, so it is the caller's own
+  identity at each call. A value whose identity is hidden cannot be used
+  under a name: `Maybe(exists l: addr. Guard[l])` is not a
+  `Maybe(Guard[m])`, while the other direction only forgets an identity.
 - An instance is linear (or affine) if any type argument is, as well as
   when the declaration's own payloads make it so; `must_use` comes from the
   declaration.

@@ -703,7 +703,7 @@ and unify_inner t1 t2 =
       List.iter2 unify_static args1 args2;
       (* GitHub issue #732: a generic variant is invariant in its type
          arguments -- no refinement or minimum-length widening through it. *)
-      List.iter2 (fun a b -> unify a b; unify b a) targs1 targs2
+      List.iter2 unify_invariant targs1 targs2
   | TExists (_, sort1, binder1, body1),
     TExists (_, sort2, binder2, body2) ->
       if sort1 <> sort2 then begin
@@ -737,7 +737,7 @@ and unify_inner t1 t2 =
      structural fit check, not a use site, so nothing needs the stronger
      "can never be unified with anything else" guarantee a genuine open
      (see open_exists_ty) provides. *)
-  | TExists _, t2 -> unify (pack_exists_ty t1) t2
+  | TExists _, t2 -> unify (open_exists_ty t1) t2
   | t1, TExists _ -> unify t1 (pack_exists_ty t2)
   | t1, t2 ->
       raise (Unify_error (Printf.sprintf "cannot unify %s with %s"
@@ -753,6 +753,18 @@ and unify_stored ~writable actual expected =
   unify actual expected;
   same_representation actual expected;
   if writable then unify expected actual
+
+(* GitHub issue #2304: an existential argument hides an identity. Where the
+   other side names one, the hidden one is opened as an unknown: a solvable
+   witness would take whatever identity is asked for. The other direction
+   only forgets an identity. *)
+and unify_invariant actual expected =
+  match repr actual, repr expected with
+  | TExists _, (TExists _ | TVar _) | TVar _, TExists _ ->
+      unify actual expected; unify expected actual
+  | TExists _, _ -> unify_invariant (open_exists_ty actual) expected
+  | _, TExists _ -> unify_invariant actual (pack_exists_ty expected)
+  | _ -> unify actual expected; unify expected actual
 
 and unify_slice_elements access actual expected =
   let writable = access = Ast.SliceWritable in
@@ -1041,10 +1053,17 @@ let rec of_ast_in_scope scope = function
           (s, converted) :: !generic_variant_instances_seen;
       TVariant (s, List.map (static_of_ast scope) args, converted)
   | Ast.TypeExists (name, sort, body) ->
-      let inner_scope = Hashtbl.copy scope in
       let binder = rigid_static name in
-      bind_static inner_scope name binder;
-      TExists (name, sort, binder, of_ast_in_scope inner_scope body)
+      (* Only the binder is local. Another static that the body is the first
+         to name belongs to the whole signature: with a copy of the scope a
+         later parameter with that name got an identity of its own (#2305). *)
+      let outer = Hashtbl.find_opt scope name in
+      bind_static scope name binder;
+      let body = Fun.protect (fun () -> of_ast_in_scope scope body)
+        ~finally:(fun () -> match outer with
+          | Some term -> bind_static scope name term
+          | None -> Hashtbl.remove scope name) in
+      TExists (name, sort, binder, body)
   | Ast.TypeIndexed (s, args) ->
       TIndexedStruct (s, List.map (static_of_ast scope) args)
   | Ast.TypeSingleton (base, n) ->
@@ -1136,7 +1155,13 @@ let instantiate_static_params ty =
     | TVariant (name, args, targs) ->
         TVariant (name, List.map inst_static args, List.map inst targs)
     | TSingleton (base, n) -> TSingleton (inst base, inst_static n)
-    | TExists _ as t -> t
+    | TExists (name, sort, binder, body) ->
+        (* GitHub issue #2305: only the binder is hidden. The other statics
+           of the body are the signature's own, fresh at each call. *)
+        (match static_repr binder with
+         | SParam (id, _) as own -> Hashtbl.replace subst id own
+         | _ -> ());
+        TExists (name, sort, binder, inst body)
     | t -> t
   in
   inst ty

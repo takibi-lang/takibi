@@ -33728,6 +33728,74 @@ fn m2() { let mut s: [u8; 16..] = g[0..<16]; let m: Maybe([u8; 16..]) = Maybe::J
       ignore (gen_codegen (maybe ^ "fn f(m: Maybe(usize)) -> usize { match m { \
         Maybe::Just(mut v) => { v = v + 1; return v; } Maybe::Nothing => { return 0; } } }"))) ]
 
+(* GitHub issues #2304, #2305: `exists` inside a type argument hides its own
+   binder: nobody may name what it hides, and it hides nothing else. *)
+let hidden_identity_tests =
+  let base = {|generic variant Maybe(T: type) { Nothing; Just(T); }
+linear view G[l: addr];
+linear view H[l: addr, k: addr];
+struct Slot { m: i32; }
+let mut a: Slot;
+let mut b: Slot;
+struct Ref[n: usize, k: usize] { m: usize @ n; id: usize @ k; }
+struct At[l: addr, k: usize] { m: *i32 @ l; id: usize @ k; }
+fn lock(m: *i32 @ l) -> G[l] { return view G[l]; }
+fn unlock(g: sink G[l], m: *i32 @ l) {}
+fn some() -> Maybe(exists l: addr. G[l]) { return Maybe::Just(lock(&a.m)); }
+fn pair() -> Maybe(exists l: addr. exists k: addr. H[l, k]) { return Maybe::Nothing; }
+fn eq(x: usize @ n, y: usize @ n) {}
+fn mk(m: usize @ n) -> Maybe(exists k: usize. Ref[n, k]) {
+  let mut r: Ref[n, 3] = { m, 3 }; return Maybe::Just(r); }
+fn find(m: *i32 @ l) -> Maybe(exists k: usize. At[l, k]) {
+  let mut r: At[l, 3] = { m, 3 }; return Maybe::Just(r); }
+|} in
+  let mismatch = "static value mismatch" in
+  let bad name src = Alcotest.test_case (name ^ " is refused") `Quick
+    (expect_type_error mismatch (base ^ src)) in
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick
+    (expect_ok (base ^ src)) in
+  let drop = "match g { Maybe::Just(x) => { unlock(x, m); } Maybe::Nothing => {} }" in
+  let two rest = Printf.sprintf
+    {|fn f() { let Maybe::Just(x) = mk(1) else { Maybe::Nothing => { return; } };
+  let Maybe::Just(y) = mk(2) else { Maybe::Nothing => { return; } }; %s }|} rest in
+  let found rest = Printf.sprintf
+    {|fn f() { let Maybe::Just(x) = find(&a.m) else { Maybe::Nothing => { return; } };
+  let Maybe::Just(y) = find(&b.m) else { Maybe::Nothing => { return; } }; %s }|} rest in
+  let call signature args = Printf.sprintf
+    {|fn chk(%s) {}
+fn f() { let mut r: Ref[7, 3] = { 7, 3 }; let mut q: Ref[7, 4] = { 7, 4 };
+  let mut o: Ref[9, 3] = { 9, 3 }; chk(%s); }|} signature args in
+  let hidden name = name ^ ": Maybe(exists k: usize. Ref[n, k])" in
+  [ bad "a hidden guard bound under a name (#2304)"
+      ("fn f(m: *i32 @ l) { let g: Maybe(G[l]) = some(); " ^ drop ^ " }");
+    bad "a hidden guard returned under a name"
+      "fn f(m: *i32 @ l) -> Maybe(G[l]) { return some(); }";
+    bad "a hidden guard passed under a name"
+      ("fn rel(g: Maybe(G[l]), m: *i32 @ l) { " ^ drop ^ " }\nfn f() { rel(some(), &b.m); }");
+    bad "two hidden identities returned as one"
+      "fn f(m: *i32 @ l) -> Maybe(H[l, l]) { return pair(); }";
+    ok "a hidden guard that stays hidden"
+      "fn f() -> Maybe(exists j: addr. G[j]) { return some(); }";
+    ok "a named guard that becomes hidden"
+      "fn f(m: *i32 @ l) -> Maybe(exists j: addr. G[j]) { let g: Maybe(G[l]) = Maybe::Just(lock(m)); return g; }";
+    ok "a named guard under its name"
+      ("fn f(m: *i32 @ l) { let g: Maybe(G[l]) = Maybe::Just(lock(m)); " ^ drop ^ " }");
+    bad "the wrong lock through two results (#2305)" (found "let g = lock(x.m); unlock(g, y.m);");
+    ok "the right lock through a result" (found "let g = lock(x.m); unlock(g, x.m);");
+    ok "a result that keeps the argument's identity" (found "let g = lock(&a.m); unlock(g, x.m);");
+    bad "two calls with two values" (two "eq(x.m, y.m);");
+    ok "one call compared with its argument" (two "eq(x.m, 1);");
+    ok "a result under its written type"
+      "fn f() { let x: Maybe(exists k: usize. Ref[1, k]) = mk(1); }";
+    ok "a parameter with a hidden part" (call (hidden "x" ^ ", m: usize @ n") "Maybe::Just(r), 7");
+    bad "a parameter with a hidden part and another value"
+      (call (hidden "x" ^ ", m: usize @ n") "Maybe::Just(r), 8");
+    bad "the same with the value first" (call ("m: usize @ n, " ^ hidden "x") "8, Maybe::Just(r)");
+    ok "two parameters with hidden parts and one identity"
+      (call (hidden "x" ^ ", " ^ hidden "y") "Maybe::Just(r), Maybe::Just(q)");
+    bad "two parameters with hidden parts and two identities"
+      (call (hidden "x" ^ ", " ^ hidden "y") "Maybe::Just(r), Maybe::Just(o)") ]
+
 (* GitHub issues #2145, #2144, #2146: a number whose type is still open is
    judged by the type that the rest of the program gives it. *)
 let open_number_tests =
@@ -44804,6 +44872,7 @@ let named_groups_unisolated = [
   "open-numbers", open_number_tests;
   "stored-type", stored_type_tests;
   "shared-instance", shared_instance_tests;
+  "hidden-identity", hidden_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "function-names", function_name_tests;
