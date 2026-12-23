@@ -54,6 +54,12 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 - A callee keeps a parameter when it stores it in a global, behind a pointer,
   or in a callee that keeps it. An extern keeps a `&T` or `&mut T` parameter
   that is not `borrow`.
+- A row can be too strict in one known case. A global that is given the address
+  of a local and another address before the function returns is listed as F5,
+  although nothing refers to the local any more. With `let mut kept: *u32;` and
+  `let mut other: u32;` global:
+  `let mut x: u32 = 7; kept = &x; kept = &other;`. The store is judged where it
+  is made, and a later store to the same global does not end it.
 - Places are compared by the four forms of B5 only. An index or a bound is
   known when it is a constant, when its type has one value, or when it is a
   local that is stored once or a field of one. An index into a constant range
