@@ -2291,3 +2291,14 @@ allocator, pool or stack size changes, so the pool workload is not
 repeated. The raw ext2 image stays at 6 MiB. The probe took one block and
 `/pad` shrinks from 148 to 132 blocks, because the image had been at the
 floor of 128 free blocks. Adopted.
+
+## #1753, #2316, #2399 how a cast extends a value (measured)
+
+The compiler extends an integer by the type it comes from. The QEMU boot
+log prints "none" where no network device exists.
+`scripts/space_delta.py` against origin/main 4103ae9e1: qemu text +48 bytes
+(956824 -> 956872; production 711568 -> 711616), rpi5 text unchanged
+(4393656; production 4147724). The new branch of the boot log line is the
+only longer function. Data, BSS, every symbol size in them and
+`usable_ram_start` are unchanged. No storage, allocator, pool or stack size
+changes, so the pool workload is not repeated. Adopted.
