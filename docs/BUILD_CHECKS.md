@@ -121,6 +121,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_tick_width_controls.py` | Planted refusals and legal reads for check_tick_width.py |
 | `check_direct_mmio_literals.py` | MMIO pointers derive from validated resource bases |
 | `check_direct_mmio_literals_controls.py` | Positive and negative controls for check_direct_mmio_literals.py |
+| `check_python_names.py` | every name that a `scripts/*.py` file reads as a global is defined in it or is a builtin, so an edit cannot leave a NameError in a mode that no lane runs (D3226); planted controls run in the same process |
 | `check_documented_counts.py` | a count transcribed into documentation still matches the tree it counts |
 | `check_documented_counts_controls.py` | Controls for the documented-count check |
 | `check_land_figures_controls.py` | Controls for `land_figures.py`, which keeps one line of figures per green land under the git directory (`record`, from land.sh; never stops a land) and prints only a 20% median move over 10 lands (`compare`): planted figures are read, missing ones are blanks (also with a land's `TAKIBI_LANE_CACHE_DIR` set: `reused_lanes` is passed in, never read from the environment, #1555), the reused lanes of a run are read and kept, and only a move is printed. |
