@@ -39,24 +39,29 @@ must_use variant KernelIcmpResult[net: addr] {
 }
 
 #[test_only]
-fn icmp_build_echo_reply(ethernet: borrow [u8; 42..],
+fn icmp_build_echo_reply(ethernet: borrow [u8; 1514..],
                          ihl: {20..<21 as u16},
-                         icmp: borrow [u8; 8..]) {
+                         icmp_length: {8..<1481 as u16}) {
     slice_copy(ethernet[0..<6], ethernet[6..<12]);
     slice_copy(ethernet[6..<12], OUR_MAC as []u8);
 
     let ipv4 = ethernet[14..<34];
-    let ip_hdr: &mut Ipv4Hdr = ipv4 as &mut Ipv4Hdr;
     slice_copy(ipv4[IPV4_DST..<20], ipv4[IPV4_SRC..<IPV4_DST]);
     slice_copy(ipv4[IPV4_SRC..<IPV4_DST], OUR_IP as []u8);
+    let ip_hdr: &mut Ipv4Hdr = ipv4 as &mut Ipv4Hdr;
     ip_hdr.ttl = 64;
     ip_hdr.checksum = 0;
-    ip_hdr.checksum = (inet_checksum(ipv4[0..<ihl as usize]) as u16) as u16be;
+    let ip_sum: i32 = inet_checksum(ipv4[0..<ihl as usize]);
+    let ip_out: &mut Ipv4Hdr = ipv4 as &mut Ipv4Hdr;
+    ip_out.checksum = (ip_sum as u16) as u16be;
 
+    let icmp = ethernet[34..<34 + (icmp_length as usize)];
     let icmp_hdr: &mut IcmpHdr = icmp as &mut IcmpHdr;
     icmp_hdr.ty = 0;
     icmp_hdr.checksum = 0;
-    icmp_hdr.checksum = (inet_checksum(icmp) as u16) as u16be;
+    let icmp_sum: i32 = inet_checksum(icmp);
+    let icmp_out: &mut IcmpHdr = icmp as &mut IcmpHdr;
+    icmp_out.checksum = (icmp_sum as u16) as u16be;
 }
 
 // Facts proven once by icmp_parse_ipv4 and threaded through by type
@@ -142,8 +147,7 @@ fn icmp_try_build_reply(frame: borrow [u8; 1514..], len: i32) -> i32 {
             IcmpEchoParseResult::Reject => { return 0; }
             IcmpEchoParseResult::Parsed(l) => { l }
         };
-    let icmp = frame[34..<34 + (icmp_length as usize)];
-    icmp_build_echo_reply(frame, header.ihl, icmp);
+    icmp_build_echo_reply(frame, header.ihl, icmp_length);
     return 14 + (header.total_length as i32);
 }
 

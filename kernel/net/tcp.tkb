@@ -3138,7 +3138,9 @@ fn fix_tcp_checksum(ip: borrow [u8; 20..], tcp_seg: borrow [u8; 20..]) {
     pseudo[9] = PROTO_TCP;
     write_u16be(pseudo[10..<12], tcp_seg.len as i32);
     let sum: i32 = checksum_add(pseudo as []u8, 0);
-    tcp_hdr.checksum = (checksum_fold(checksum_add(tcp_seg, sum)) as u16) as u16be;
+    let folded: i32 = checksum_fold(checksum_add(tcp_seg, sum));
+    let tcp_out: &mut TcpHdr = tcp_seg as &mut TcpHdr;
+    tcp_out.checksum = (folded as u16) as u16be;
 }
 
 // Rewrites a SYN request into a SYN-ACK reply in place. Only called from
@@ -3152,16 +3154,18 @@ fn build_syn_ack(conn: borrow &mut TcpConnection,
 
     let ip  = eth[14..<34];
     let tcp = eth[34..<54];
-    let ip_hdr:  &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-    let tcp_hdr: &mut TcpHdr  = tcp as &mut TcpHdr;
 
     slice_copy(ip[IP_DST..<20],     ip[IP_SRC..<IP_DST]);
     slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+    let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
     ip_hdr.ttl = 64;
     ip_hdr.total_len = (ihl + 20) as u16be;
     ip_hdr.checksum = 0;
-    ip_hdr.checksum = (inet_checksum(ip[0..<ihl as usize]) as u16) as u16be;
+    let ip_sum: i32 = inet_checksum(ip[0..<ihl as usize]);
+    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_out.checksum = (ip_sum as u16) as u16be;
 
+    let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
     let client_port: u16 = tcp_hdr.src_port as u16;
     tcp_hdr.src_port = conn.local_port as u16be;
     tcp_hdr.dst_port = client_port as u16be;
@@ -3187,15 +3191,17 @@ fn build_receive_ack(conn: borrow &mut TcpConnection,
 
     let ip = eth[14..<34];
     let tcp = eth[34..<54];
-    let ip_hdr:  &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-    let tcp_hdr: &mut TcpHdr  = tcp as &mut TcpHdr;
     slice_copy(ip[IP_DST..<20], ip[IP_SRC..<IP_DST]);
     slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+    let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
     ip_hdr.ttl = 64;
     ip_hdr.total_len = (ihl + 20) as u16be;
     ip_hdr.checksum = 0;
-    ip_hdr.checksum = (inet_checksum(ip[0..<ihl as usize]) as u16) as u16be;
+    let ip_sum: i32 = inet_checksum(ip[0..<ihl as usize]);
+    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_out.checksum = (ip_sum as u16) as u16be;
 
+    let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
     let client_port: u16 = tcp_hdr.src_port as u16;
     tcp_hdr.src_port = conn.local_port as u16be;
     tcp_hdr.dst_port = client_port as u16be;
@@ -3273,11 +3279,12 @@ fn tcp_parse_segment(frame: borrow [u8; 1514..], len: i32) -> TcpSegmentParseRes
                         let tcp_seg = frame[34..<34 + tcp_len_idx];
 
                         if (checksum_fold(checksum_add(tcp_seg, sum)) == 0) {
-                            let dst_port: u16 = tcp_hdr.dst_port as u16;
-                            let src_port: u16 = tcp_hdr.src_port as u16;
-                            let flags:    u8  = tcp_hdr.flags;
-                            let seq:      u32 = tcp_hdr.seq as u32;
-                            let ack:      u32 = tcp_hdr.ack as u32;
+                            let summed: &mut TcpHdr = tcp_seg as &mut TcpHdr;
+                            let dst_port: u16 = summed.dst_port as u16;
+                            let src_port: u16 = summed.src_port as u16;
+                            let flags:    u8  = summed.flags;
+                            let seq:      u32 = summed.seq as u32;
+                            let ack:      u32 = summed.ack as u32;
                             let mut header: TcpSegmentHeader =
                                 {ihl, tcp_len, tcp_hdr_len, src_port, dst_port, flags, seq, ack};
                             return TcpSegmentParseResult::Parsed(header);
@@ -3491,11 +3498,13 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                         tcp_connection_slot(owner),
                                         frame, header) {
                                     TcpReceiveRouteResult::NoReceiver => {
+                                        let source_ip =
+                                            frame[14 + IP_SRC..<14 + IP_DST];
                                         if (header.dst_port == port &&
                                             (header.flags & TCP_FLAG_SYN) != 0 &&
                                             (header.flags & TCP_FLAG_ACK) == 0 &&
                                             (header.src_port != conn.remote_port ||
-                                             slice_eq(ip[IP_SRC..<IP_DST],
+                                             slice_eq(source_ip,
                                                  remote_ip_bytes[0..<4]) == false)) {
                                             atomic_word_store(
                                                 &tcp_listen_overflow_port,
@@ -4145,6 +4154,9 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
         let eth_hdr: &mut EthHdr = frame_bytes as &mut EthHdr;
         eth_hdr.ethertype = ETHERTYPE_IPV4;
         let ip = frame_bytes[14..<34];
+        slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+        slice_copy(ip[IP_DST..<20],
+                   remote_ip_bytes[0..<4]);
         let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
         ip_hdr.version_ihl = 0x45;
         ip_hdr.dscp_ecn = 0;
@@ -4154,10 +4166,9 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
         ip_hdr.ttl = 64;
         ip_hdr.protocol = PROTO_TCP;
         ip_hdr.checksum = 0;
-        slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
-        slice_copy(ip[IP_DST..<20],
-                   remote_ip_bytes[0..<4]);
-        ip_hdr.checksum = (inet_checksum(ip) as u16) as u16be;
+        let ip_sum: i32 = inet_checksum(ip);
+        let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+        ip_out.checksum = (ip_sum as u16) as u16be;
         let tcp = frame_bytes[34..<54];
         let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
         tcp_hdr.src_port = conn.local_port as u16be;
@@ -4281,6 +4292,9 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
     let eth_hdr: &mut EthHdr = frame as &mut EthHdr;
     eth_hdr.ethertype = ETHERTYPE_IPV4;
     let ip = frame[14..<34];
+    slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+    slice_copy(ip[IP_DST..<20],
+               remote_ip_bytes[0..<4]);
     let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
     ip_hdr.version_ihl = 0x45;
     ip_hdr.dscp_ecn = 0;
@@ -4290,10 +4304,9 @@ fn kernel_tcp_close_stream(owner: borrow TcpConnectionOwner[connection_pool, con
     ip_hdr.ttl = 64;
     ip_hdr.protocol = PROTO_TCP;
     ip_hdr.checksum = 0;
-    slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
-    slice_copy(ip[IP_DST..<20],
-               remote_ip_bytes[0..<4]);
-    ip_hdr.checksum = (inet_checksum(ip) as u16) as u16be;
+    let ip_sum: i32 = inet_checksum(ip);
+    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_out.checksum = (ip_sum as u16) as u16be;
     let tcp = frame[34..<54];
     let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
     tcp_hdr.src_port = conn.local_port as u16be;
@@ -4368,6 +4381,8 @@ fn kernel_tcp_send_reset(owner: borrow TcpConnectionOwner[connection_pool, conne
     let eth_hdr: &mut EthHdr = frame as &mut EthHdr;
     eth_hdr.ethertype = ETHERTYPE_IPV4;
     let ip = frame[14..<34];
+    slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+    slice_copy(ip[IP_DST..<20], remote_ip_bytes[0..<4]);
     let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
     ip_hdr.version_ihl = 0x45;
     ip_hdr.dscp_ecn = 0;
@@ -4377,9 +4392,9 @@ fn kernel_tcp_send_reset(owner: borrow TcpConnectionOwner[connection_pool, conne
     ip_hdr.ttl = 64;
     ip_hdr.protocol = PROTO_TCP;
     ip_hdr.checksum = 0;
-    slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
-    slice_copy(ip[IP_DST..<20], remote_ip_bytes[0..<4]);
-    ip_hdr.checksum = (inet_checksum(ip) as u16) as u16be;
+    let ip_sum: i32 = inet_checksum(ip);
+    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_out.checksum = (ip_sum as u16) as u16be;
     let tcp = frame[34..<54];
     let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
     tcp_hdr.src_port = conn.local_port as u16be;

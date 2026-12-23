@@ -62,7 +62,8 @@ fn arp_prepare_reply(frame: borrow [u8; 42..]) -> bool {
             slice_copy(arp[ARP_TPA..<28], arp[ARP_SPA..<ARP_THA]);
             slice_copy(arp[ARP_SHA..<ARP_SPA], OUR_MAC as []u8);
             slice_copy(arp[ARP_SPA..<ARP_THA], OUR_IP as []u8);
-            hdr.oper = 2;
+            let reply: &mut ArpHdr = arp as &mut ArpHdr;
+            reply.oper = 2;
             return true;
         }
     }

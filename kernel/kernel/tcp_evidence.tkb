@@ -179,7 +179,7 @@ fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsaf
 // with a proven minimum).
 fn build_data_reply(conn: borrow &mut TcpConnection,
         eth: borrow [u8; 1514..], ihl: {20..<21 as u16},
-        tcp_seg: borrow [u8; 20..], response_len: u16,
+        tcp_length: {20..<1481 as usize}, response_len: u16,
         received_len: u16) -> bool {
     // Snapshot into an immutable local after an explicit bound check: a
     // PLAIN u16 PARAMETER carries no range at all (unlike a refined local,
@@ -187,9 +187,8 @@ fn build_data_reply(conn: borrow &mut TcpConnection,
     // except by exact match -- see http_server.tkb's
     // `ihl: {20..<21 as u16}`
     // comment for why). This mirrors http_server's HTTP_MAX_PAYLOAD
-    // pattern: the check both PROVES tcp_seg's minimum (>= 20, needed by
-    // fix_tcp_checksum) and fails safe if data_len is ever larger than
-    // this responder's single-segment design supports. data_len is u16,
+    // pattern: the check fails safe if data_len is ever larger than this
+    // responder's single-segment design supports. data_len is u16,
     // so a hi-only condition is enough to narrow (GitHub issue #99).
     if (response_len <= TCP_MAX_PAYLOAD) {
         let n: u16 = response_len;
@@ -198,16 +197,19 @@ fn build_data_reply(conn: borrow &mut TcpConnection,
         slice_copy(eth[6..<12], frame_mac.bytes as []u8);
 
         let ip = eth[14..<34];
-        let ip_hdr:  &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-        let tcp_hdr: &mut TcpHdr  = tcp_seg as &mut TcpHdr;
 
         slice_copy(ip[IP_DST..<20],     ip[IP_SRC..<IP_DST]);
         slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+        let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
         ip_hdr.ttl = 64;
         ip_hdr.total_len = (ihl + 20 + n) as u16be;
         ip_hdr.checksum = 0;
-        ip_hdr.checksum = (inet_checksum(ip[0..<ihl as usize]) as u16) as u16be;
+        let ip_sum: i32 = inet_checksum(ip[0..<ihl as usize]);
+        let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+        ip_out.checksum = (ip_sum as u16) as u16be;
 
+        let tcp_seg = eth[34..<34 + tcp_length];
+        let tcp_hdr: &mut TcpHdr = tcp_seg as &mut TcpHdr;
         let client_port: u16 = tcp_hdr.src_port as u16;
         tcp_hdr.src_port = conn.local_port as u16be;
         tcp_hdr.dst_port = client_port as u16be;
@@ -238,16 +240,18 @@ fn build_fin_ack(conn: borrow &mut TcpConnection,
 
     let ip  = eth[14..<34];
     let tcp = eth[34..<54];
-    let ip_hdr:  &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
-    let tcp_hdr: &mut TcpHdr  = tcp as &mut TcpHdr;
 
     slice_copy(ip[IP_DST..<20],     ip[IP_SRC..<IP_DST]);
     slice_copy(ip[IP_SRC..<IP_DST], OUR_IP as []u8);
+    let ip_hdr: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
     ip_hdr.ttl = 64;
     ip_hdr.total_len = (ihl + 20) as u16be;
     ip_hdr.checksum = 0;
-    ip_hdr.checksum = (inet_checksum(ip[0..<ihl as usize]) as u16) as u16be;
+    let ip_sum: i32 = inet_checksum(ip[0..<ihl as usize]);
+    let ip_out: &mut Ipv4Hdr = ip as &mut Ipv4Hdr;
+    ip_out.checksum = (ip_sum as u16) as u16be;
 
+    let tcp_hdr: &mut TcpHdr = tcp as &mut TcpHdr;
     let client_port: u16 = tcp_hdr.src_port as u16;
     tcp_hdr.src_port = conn.local_port as u16be;
     tcp_hdr.dst_port = client_port as u16be;
@@ -358,8 +362,7 @@ fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
                                                         (header.flags & TCP_FLAG_ACK) != 0 &&
                                                         header.seq == conn.rcv_nxt) {
                                                         let tcp_len_idx: usize = header.tcp_len as usize;
-                                                        let tcp_seg = frame[34..<34 + tcp_len_idx];
-                                                        if (build_data_reply(conn, frame, header.ihl, tcp_seg,
+                                                        if (build_data_reply(conn, frame, header.ihl, tcp_len_idx,
                                                                 data_len, data_len)) {
                                                             plan = TcpRxPlan::Send(14 + (header.ihl as i32) + 20 + (data_len as i32));
                                                             // rcv_nxt/snd_nxt are u32
