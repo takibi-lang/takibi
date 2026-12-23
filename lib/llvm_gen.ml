@@ -4045,7 +4045,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                    | Some _, Some _ -> Some (e.loc, Range_obligation.Div, Range_obligation.Const e1, Some (Range_obligation.Const e2))
                    | _ -> None in
                  refined_or_base ?ob (canon_ty ty1) (Some k) (Type_inf.checked_add k 1)
-             | None -> ty1
+             | None -> canon_ty ty1  (* #2022: x / 2 has not the range of x *)
            in
            (ret_ty, result)
        | Lt ->

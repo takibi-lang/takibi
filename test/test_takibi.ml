@@ -33936,6 +33936,17 @@ let builtin_name_tests =
         fn field(o: O) -> usize { return min(o.min, 3); }\n\
         fn closed() -> usize { { let min = op; } return min(3, 4); }"))) ]
 
+let result_range_tests =
+  let f op = Printf.sprintf "enum F: u8 { A = 2; B = 3; }\n\
+    fn f(x: {2..<4 as u8}, y: {1..<8 as u8}) -> F { return (%s) as F; }" op in
+  List.map (fun op ->
+    Alcotest.test_case (Printf.sprintf "%s does not keep the range of x (#2022)" op)
+      `Quick (expect_trap_sites 1 (f op)))
+    [ "x / 2"; "x / y"; "~x"; "x >> 1"; "x >> y"; "x % 2"; "x ^ 3" ]
+  @ [ Alcotest.test_case "a subslice bound ~x is checked (#2022)" `Quick
+        (expect_trap_sites 1
+          "fn f(s: [u8; 8..], x: {0..<8 as usize}) -> usize { let t: []u8 = s[0..<~x]; return t.len; }") ]
+
 let min_max_operand_tests =
   let t = Alcotest.test_case in
   let refused fragment src =
@@ -43278,6 +43289,7 @@ let named_groups_unisolated = [
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "min-max-operands", min_max_operand_tests;
+  "result-range", result_range_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
 ]
