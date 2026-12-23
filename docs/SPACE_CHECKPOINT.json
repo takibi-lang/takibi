@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "34fd62b25202696366a1e602a40eaae30d33e27890118ddef632b89acc93c292",
-  "workload": "Compiler issues #2234, #2145, #2353, #2340, #1175, #1716 and #2400 as one stack, with one new kernel function (memory_map_metadata_records) and a signal stack probe in the fixture user program. Linked kernels compared with scripts/space_delta.py against origin/main 2498b3c41. Previous review: issue #2322.",
+  "source_sha256": "a67734f21b70ff15897e84499d51c692bdb209b35d231e747b671722767afb3b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 28a362a6: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). ppoll's look at a connected socket reads one published word (#2267)",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Production text +48 bytes on QEMU and +528 on RPi5, of which 498 are the packed USB fixture image. Data, production BSS and usable_ram_start are unchanged; no storage, allocator or pool changes. The raw fixture image keeps its size; /pad gives 16 blocks back.",
+  "assessment": "TcpConnection keeps 192 bytes: the word takes the space of data_segment_counter, now a u32 in a hole of the record. Production text grows by 428 bytes on QEMU and on RPi5 (the publish at each owner release and its decode in ppoll). Data and BSS are unchanged.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
