@@ -6027,10 +6027,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                   is a legal conversion"
                  (to_string src_ty) (to_string tgt)));
              match repr src_ty with
-             (* no-range-obligation: a wire-endian cast keeps the logical
-                value's range (#186); the byte swap is not an arithmetic
-                operation on it, so there is nothing for z3 to check. *)
              | TRefinedInt (lo, hi, _) when not (is_refined_int tgt) ->
+                 (* no-range-obligation: a wire-endian cast keeps the logical
+                    value's range (#186); the byte swap is not an arithmetic
+                    operation on it, so there is nothing for z3 to check. *)
                  refined_or_base tgt (Some lo) (Some hi)
              (* A refined target is a claim: proved above, or checked by the
                 generated code (#2021). *)
