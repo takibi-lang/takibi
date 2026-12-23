@@ -2,6 +2,7 @@
 // division, around every power of two and over a fixed pseudorandom run.
 use "kernel/lib/u64_div.tkb";
 use "kernel/printk/number.tkb";
+use "linux_user/common_linux/uart.tkb";
 
 let mut wrong: usize;
 

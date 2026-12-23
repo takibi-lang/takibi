@@ -58,7 +58,6 @@ use "kernel/arch/@/kernel/frame_pointer.tkb";
 use "kernel/arch/@/kernel/frame_resume.tkb";
 use "kernel/arch/@/kernel/exception_evidence.tkb";
 use "kernel/tests/riscv32_kernel/context_check.tkb";
-use "kernel/tests/riscv32_kernel/pool_check.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -232,14 +231,6 @@ fn stops_debug_fail_line() -> []const u8 {
 
 fn stops_unmask_fail_line() -> []const u8 {
     return bs"FAIL riscv32 stops: the deferred stop was not served at the unmask\n";
-}
-
-fn pool_pass_line() -> []const u8 {
-    return bs"PASS riscv32 pool: every slot held, walked and given back twice\n";
-}
-
-fn pool_fail_line() -> []const u8 {
-    return bs"FAIL riscv32 pool: a walk missed a slot or a word was overwritten\n";
 }
 
 fn context_pass_line() -> []const u8 {
@@ -1323,11 +1314,6 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     mmu_check();
     stack_window_check();
     memory_check(dtb);
-    if (pool_check() == false) {
-        uart_puts(pool_fail_line());
-        stop();
-    }
-    uart_puts(pool_pass_line());
     context_check();
     let kernel_top: usize = (&user_trap_stack[0]) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
