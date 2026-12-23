@@ -1,0 +1,31 @@
+# A pull request answers "Defects met on the way" (GitHub issue #2404).
+#
+# Form only: scripts/pr_defect_report.py says what it accepts. `edited` is in
+# the list so that correcting the description runs this again without a push;
+# ci.yml, which runs the tests, does not need that.
+#
+# The description is untrusted text. It is read from the event file and never
+# placed in a shell command. `pull_request`, not `pull_request_target`: a fork's
+# run gets a read-only token and no secrets. The script comes from the pull
+# request itself, so a change to it is visible in the diff under review.
+name: pull-request
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  defect-report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Defects met on the way
+        run: python3 scripts/pr_defect_report.py --event "$GITHUB_EVENT_PATH"
