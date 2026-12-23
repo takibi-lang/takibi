@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2508 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2509 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 522 |
-| tooling | 606 |
+| tooling | 607 |
 | docs | 102 |
 | hardware | 13 |
 | other | 34 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 21 |
 | runtime-check | 11 |
-| test | 770 |
+| test | 771 |
 | qemu | 52 |
 | hardware | 57 |
 | review | 1454 |
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 386 |
 | compiler lint | 20 |
 | model check | 69 |
-| build check | 795 |
+| build check | 796 |
 | test | 548 |
 | none | 629 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 157 | 134 | 6 | 10 | 121 | 232 | 26 | 5 | 9 | 0 | 0 | 700 |
+| 2026-12 | 157 | 134 | 6 | 10 | 121 | 233 | 26 | 5 | 9 | 0 | 0 | 701 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 499 | 1 | 700 |
+| 2026-12 | 8 | 5 | 2 | 158 | 7 | 21 | 499 | 1 | 701 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 120 | 9 | 12 | 245 | 169 | 145 | 700 |
+| 2026-12 | 120 | 9 | 12 | 246 | 169 | 145 | 701 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -556,3 +556,4 @@ every total and trend below leaves them out.
 | D3292 | 2026-12-23 | compiler | a second binding of a name in a block ended the loan of the outer reference, which was then used after its owner was released | type system | #2331 |
 | D3293 | 2026-12-23 | compiler | the head of a match could use a reference whose owner was released when the match gave its value to a binding of the same name | type system | #2335 |
 | D3294 | 2026-12-23 | kernel | the report of a fan the temperature switched went to the live console at any time, so after the repair of D3242 it could still split the echo of a typed command or the raw echo bytes that kernelcheck-rpi5 compares | test | #2322 |
+| D3295 | 2026-12-23 | tooling | scripts/ext2_host.py replay, the command that a failed campaign names, ended in a NameError: an edit meant for the loop of nearfull also reached the loop of replay | build check | #1998,#1086 |
