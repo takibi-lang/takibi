@@ -21918,7 +21918,7 @@ let codegen_tests = [
     (fun () ->
       expect_type_error_at 3 1 "is already defined as a function"
         "fn a1423() {}\n\nlet a1423: u32 = 1;" ();
-      expect_type_error_at 3 1 "requires explicit parameter types"
+      expect_type_error_at 3 1 "parameter 'y' of function 'f1423' has no type"
         "fn f1423(x: u32) {}\n\nfn f1423(y) {}" ();
       expect_type_error_at 2 1 "must have an initializer"
         "fn g1423() {}\nlet G1423: u32;" ());
@@ -33710,6 +33710,148 @@ fn end(d: sink *RxBufDevice) {}|});
       accepted "literal in unsafe"
         "fn f() !{unsafe} { let p: *io u32 = unsafe { 0x10000000 }; }") ]
 
+(* GitHub issues #2353 to #2358, #2345, #2347, #2348: a rule reads a type
+   once. Each program settles a type after the place that must be refused,
+   and must get the message of the same program with the type written. *)
+let settled_late_tests =
+  let t = Alcotest.test_case in
+  let errors src =
+    match infer src with
+    | _ -> []
+    | exception Types.TypeError (_, msg) -> [msg]
+    | exception Types.MultiTypeError errors -> List.map snd errors in
+  let refused fragment src =
+    match errors src with
+    | [] -> Alcotest.failf "accepted: %s" src
+    | messages ->
+        if not (List.exists (fun msg -> contains_substring msg fragment) messages)
+        then Alcotest.failf "unexpected %s for %s" (String.concat "; " messages) src in
+  let accepted src =
+    match errors src with
+    | [] -> ()
+    | messages -> Alcotest.failf "refused (%s): %s" (String.concat "; " messages) src in
+  let maybe = "generic variant Maybe(T: type) { Nothing; Just(T); }\n" in
+  (* [v] is bound in the arm; its type comes from [make] after the arm. *)
+  let loop ?(annotation = "") decls arm make =
+    Printf.sprintf "%s%sfn f() {\n  let mut o%s = Maybe::Nothing;\n\
+      for i: i32 in 0..<2 {\n    match o { %s Maybe::Nothing => {} }\n\
+          o = Maybe::Just(%s);\n  }\n}" maybe decls annotation arm make in
+  let both fragment decls ty arm make =
+    refused fragment (loop ~annotation:(": Maybe(" ^ ty ^ ")") decls arm make);
+    refused fragment (loop decls arm make) in
+  let bind body = "Maybe::Just(v) => { " ^ body ^ " }" in
+  let index = "let mut st: [u8; 8];\nfn put(k: {0..<8 as usize}) { st[k] = 7; }\n\
+               fn last() -> {0..<8 as usize} { return 7; }\n" in
+  [ t "arithmetic on a range (#2353)" `Quick (fun () ->
+      List.iter (fun value ->
+        refused "" (loop index (bind ("put(" ^ value ^ ");")) "last()");
+        refused "" (index ^ "fn f() { let mut a = 0; for i: i32 in 0..<2 { \
+                             put(" ^ (String.map (function 'v' -> 'a' | c -> c) value)
+                    ^ "); a = last(); } }"))
+        [ "v + 7"; "v - 1"; "v * 2"; "v << 1"; "v | 8"; "v ^ 8"; "~v" ];
+      accepted (index ^ "fn f() { let mut a = 0; for i: i32 in 0..<2 { \
+                         put((a + 7) & 7); a = last(); } }");
+      accepted (loop index (bind "put(v);") "last()");
+      accepted (loop ~annotation:": Maybe({0..<8 as usize})" index
+        (bind "put((v + 7) & 7);") "last()"));
+    t "alignment after pointer arithmetic (#2353)" `Quick (fun () ->
+      refused "" (loop "let mut m: [u8; 16] align(8);\n\
+        fn base() -> *align(8) u8 !{unsafe} { return unsafe { &m as *align(8) u8 }; }\n\
+        fn low(p: *align(8) u8) {}\n" (bind "low(v + 1);") "base()"));
+    t "zero_fill (#2355)" `Quick (fun () ->
+      let slice elem = Printf.sprintf
+        "enum Kind: u8 { A = 1; B = 2; }\nstruct no_copy P { seq: u32; }\n\
+         extern fn all() -> []%s;\n" elem in
+      List.iter (fun (elem, fragment) ->
+        both fragment (slice elem) ("[]" ^ elem) (bind "zero_fill(v);") "all()")
+        [ "{1..<9 as u32}", "makes a claim zero breaks";
+          "Kind", "has no 0 case"; "P", "contains no_copy storage" ];
+      accepted (loop (slice "u32") (bind "zero_fill(v);") "all()"));
+    t "a dropped linear payload (#2356)" `Quick (fun () ->
+      let decls = "linear struct Tok[n: usize] { v: usize @ n; }\n\
+        fn mint() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }\n\
+        fn done(t: sink Tok[1]) {}\n" in
+      let program annotation arm = Printf.sprintf "%s%sfn f() {\n\
+          let mut o%s = Maybe::Nothing;\n  for i: i32 in 0..<3 {\n\
+            match o { %s Maybe::Nothing => {} }\n    o = Maybe::Just(mint());\n  }\n\
+          match o { Maybe::Just(t) => { done(t); } Maybe::Nothing => {} }\n}"
+        maybe decls annotation arm in
+      List.iter (fun annotation ->
+        refused "cannot be ignored" (program annotation "Maybe::Just(_) => {}");
+        accepted (program annotation "Maybe::Just(t) => { done(t); }"))
+        [""; ": Maybe(Tok[1])"]);
+    t "whole copies of protected storage (#2357)" `Quick (fun () ->
+      let decls = "struct no_copy Lock { state: usize; }\n\
+        struct Box { lock: Lock; n: usize; }\n\
+        struct publish Rec { seq: usize; a: usize; }\n\
+        struct Plain { a: usize; }\nlet mut plain: Plain;\n\
+        extern fn all() -> []Lock;\nextern fn some() -> []const Lock;\n\
+        let mut l: Lock; let mut b: Box; let mut r: Rec;\n" in
+      let copy ?source annotation body value = Printf.sprintf "%s%sfn f() {\n\
+          let mut src%s = Maybe::Nothing; let mut dst%s = Maybe::Nothing;\n\
+          for i: i32 in 0..<2 {\n\
+            match src { Maybe::Just(p) => { match dst {\n\
+              Maybe::Just(q) => { %s } Maybe::Nothing => {} } }\n\
+              Maybe::Nothing => {} }\n\
+            src = Maybe::Just(%s); dst = Maybe::Just(%s);\n  }\n}"
+        maybe decls annotation annotation body
+        (Option.value source ~default:value) value in
+      let both fragment ty body value =
+        refused fragment (copy (": Maybe(" ^ ty ^ ")") body value);
+        refused fragment (copy "" body value) in
+      List.iter (fun (value, ty, fragment) ->
+        both fragment ty "*q = *p;" value;
+        (* `let x` also needs `mut`, or an address: any of the messages. *)
+        both "" ty "let x = *p; *q = x;" value)
+        [ "&l", "*Lock", "no_copy 'Lock'"; "&b", "*Box", "no_copy"; "&r", "*Rec", "publish record" ];
+      refused "contains no_copy storage"
+        (copy ~source:"some()" "" "slice_copy(q, p);" "all()");
+      accepted (copy "" "*q = *p;" "&plain"));
+    t "wire-order integers (#2358)" `Quick (fun () ->
+      List.iter (fun ty ->
+        let decls = Printf.sprintf "extern fn port() -> %s;\nlet mut r: u32;\n" ty in
+        List.iter (fun body ->
+          both "wire" decls ty (bind body) "port()")
+          [ "if (v < 256) { r = 1; }"; "if (v >= 256) { r = 1; }";
+            "let x = v + 1;"; "let x = v * 200;" ];
+        accepted (loop decls (bind "if (v == 3) { r = 1; }") "port()"))
+        [ "u16be"; "u32be" ];
+      both "cannot cast u16be to u32" "extern fn port() -> u16be;\n" "u16be"
+        (bind "let x = v as u32;") "port()";
+      accepted (loop "extern fn port() -> u16be;\nlet mut r: u32;\n"
+        (bind "if ((v as u16) < 256) { r = 1; }") "port()");
+      refused "#2358" "fn wire(x: u16be) {}\nfn f() { wire(255 + 1); }";
+      refused "#2358"
+        "fn wire(x: u16be) {}\nfn f() { let a = 255; let k = a + 1; wire(k); }";
+      accepted "fn wire(x: u16be) {}\nfn f() { let a = 255; wire(a); }");
+    t "a rigid name of the function is not carried over" `Quick (fun () ->
+      accepted (maybe ^ "affine struct Slot[p: usize] { v: usize; }\n\
+        fn free(s: sink Slot[p]) {}\n\
+        fn f(s: sink Slot[p]) { let mut o = Maybe::Nothing;\n\
+          o = Maybe::Just(s);\n\
+          match o { Maybe::Just(x) => { free(x); } Maybe::Nothing => {} } }"));
+    t "globals (#2354)" `Quick (fun () ->
+      refused "has no type and no initializer" "private let mut g;\nfn f() -> u32 { return g; }";
+      refused "write the type" (index ^ "let g = 3;\nfn f() { put(g); }");
+      accepted "let g = 3;\nfn f() -> u32 { return g; }");
+    t "a parameter without a type (#2347, #2348)" `Quick (fun () ->
+      refused "has no type" "fn wrap(p) {}";
+      refused "has no type" "linear opaque struct Tok;\nfn end(t: sink *Tok) {}\n\
+        fn done(t) { end(t); }");
+    t "publish_begin zeroes the payload (#2345)" `Quick (fun () ->
+      let program ty init = Printf.sprintf "enum E: u8 { A = 1; B = 2; }\n\
+        struct publish R { seq: usize; a: %s; }\nlet mut g: R = {0, %s};\n\
+        fn f() { let w = publish_begin(&g); publish_abandon(w); }" ty init in
+      List.iter (fun (ty, init) -> refused "field 'R.a' does not admit zero" (program ty init))
+        [ "{4..<8 as usize}", "5"; "[E; 2]", "{E::A, E::B}"; "E", "E::A" ];
+      accepted (program "{0..<4 as usize}" "3"));
+    t "a second check changes no answer" `Quick (fun () ->
+      Type_inf.always_check_twice := true;
+      Fun.protect ~finally:(fun () -> Type_inf.always_check_twice := false)
+        (fun () ->
+          accepted (index ^ "fn f() { let a = 3; put(a); }");
+          refused "cannot unify" "fn f() -> u8 { let a: u16 = 3; return a; }")) ]
+
 (* GitHub issue #988: --require-execution-model. Each case writes its files
    and policy to a fresh directory, parses them as distinct source files
    (as bin/main.ml does) and runs Execution_model_policy.check. The
@@ -42983,6 +43125,7 @@ let named_groups_unisolated = [
   "protocol-state-access", sealed_access_tests;
   "byte-claims", byte_claim_tests;
   "open-numbers", open_number_tests;
+  "settled-late", settled_late_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
 ]

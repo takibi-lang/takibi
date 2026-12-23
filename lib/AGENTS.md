@@ -79,6 +79,15 @@ struct literal field, assignment); #1024 found `SrcLoc` accepting `5` this way.
 operator, a tuple or a payload stands between it and the use (#2145). An
 operator that can return an open type must be in `record_open_number`.
 
+A rule may read a type once, where it meets the expression, although a later
+statement can still settle it. `infer_program` notes each binding that is open
+when it is bound (`settle_binding`, `note_open_binding`). If one settles to
+anything but a native integer, it checks the program again with the settled
+types at the bindings, and refuses what is open even then (#2353 to #2358).
+So a new rule needs no deferred copy, but a new binding form must call one of
+the two functions before any rule sees its type. State that one check leaves
+for the next must be cleared in `reset_compilation_state`.
+
 What a type claims beyond its bytes is decided in one place,
 `byte_claim.ml`: whether every byte pattern is a value, whether zero bytes
 are, and whether the storage holds a permission or a publish record. A new

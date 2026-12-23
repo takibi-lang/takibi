@@ -219,7 +219,16 @@ parameter value, or top-level declaration name.
   so annotate the binding and test the range. A number written as a side of
   a comparison (`k < 8`) is not asked for the range. The rule covers a literal
   inside a tuple or a variant payload. A pointer takes a literal only where
-  the literal is written, never through a name or an operator.
+  the literal is written, never through a name or an operator. At a
+  wire-order type (`u16be`, `u32be`) the result of an arithmetic operator is
+  refused (GitHub issue #2358).
+- A local binding whose type is settled by a later statement (`let mut o =
+  Maybe::Nothing;` and then `o = Maybe::Just(x);`) is checked as if the
+  settled type were written at the binding, also in the uses before that
+  statement (GitHub issues #2353, #2355 to #2358). If the compiler cannot do
+  so, it asks for the type.
+- Every parameter of a function has its type written; it is not inferred
+  from the body (GitHub issues #2347, #2348).
 - Pointer-width constants (GitHub issue #1558): when the configured
   target's `usize` is 32 bits (riscv32, thumbv7em, and the
   `--internal-check-pointer-bits 32` check), a type error names the value
@@ -282,7 +291,10 @@ parameter value, or top-level declaration name.
   global (reassignment and `&NAME` are compile errors, and it must have
   an initializer); `let mut NAME: T = e;` is a mutable global variable.
   `let mut x: T;` (no initializer) is allowed at global scope, relying on
-  BSS zero-clearing. An immutable global array's elements are readonly:
+  BSS zero-clearing. A global without an initializer needs its type written,
+  and a global with an initializer may omit it only if its type is known
+  from the initializer or is a native integer type (GitHub issue #2354).
+  An immutable global array's elements are readonly:
   indexing may read them, and slice casts, aliases and subviews retain
   readonly access even when spelled `as []T`. They cannot be stored through,
   passed as writable slices, or decay to writable raw pointers. A shared
@@ -5489,6 +5501,9 @@ reader may still accept the record, and what follows scribbles on it. The
 payload is scrubbed at all because a field the writer does not set would
 otherwise keep the PREVIOUS record's value and be published as this one's
 -- `linux_user/publish` measured exactly that before the scrub existed.
+So the type of every payload field must admit zero; `publish_begin` on a
+record with a `{4..<8 as usize}` field, or an exhaustive enum without a 0
+case, is refused (GitHub issue #2345).
 The token proves the payload is written only between the clear and the
 commit. **A commit also requires every scalar, `bool` and enum payload
 field to have been assigned through the token on every path reaching it**

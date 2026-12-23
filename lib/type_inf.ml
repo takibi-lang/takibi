@@ -1353,6 +1353,95 @@ let unify_at loc t1 t2 =
   try unify t1 t2
   with Unify_error msg -> raise (TypeError (loc, msg))
 
+(* GitHub issues #2353 to #2358: many rules look at a type once, where they
+   meet the expression. A binding whose type is still open there gives them
+   nothing to refuse, and a later statement settles it. Such a binding is
+   noted here. If one settles, the whole program is checked a second time,
+   and the binding gets its settled type at once, as if it were written.
+   Every rule then sees the final type, and no rule needs a copy that waits.
+   A binding that still settles late in the second check is refused. *)
+type open_binding = {
+  open_loc : Lexing.position;
+  open_name : string;
+  open_id : (string * Local_bindings.id) option;  (* None: a global or an arm *)
+  open_type : ty;
+  open_vars : tv ref list;
+}
+let open_bindings : open_binding list ref = ref []
+let settled_bindings : (string * Local_bindings.id, ty) Hashtbl.t =
+  Hashtbl.create 8
+
+let rec unbound_type_vars ty = match repr ty with
+  | TVar ({ contents = Unbound _ } as var) -> [var]
+  | TVar { contents = Link _ } -> assert false
+  | TBool | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64 | TU16Be
+  | TU32Be | TIsize | TUsize | TVoid | TSrcLoc | TStruct _ | TView _
+  | TIndexedStruct _ -> []
+  | TPtr t | TIo t | TArray (t, _) | TExists (_, _, _, t) | TSingleton (t, _)
+  | TRefinedInt (_, _, t) | TMultiple (_, t) | TSlice (t, _, _)
+  | TAlignedPtr (_, t) | TRef t | TRefMut t -> unbound_type_vars t
+  | TVariant (_, _, ts) | TTuple ts -> List.concat_map unbound_type_vars ts
+  | TFun (ps, ret, _, _) -> List.concat_map unbound_type_vars (ret :: ps)
+
+(* A type of one check for use in the next one. The rigid static names of a
+   function are made anew each time, so a term that holds one is left open;
+   what the type is, its range and its kind stay. *)
+let type_for_next_check ty =
+  let rec has_name term = match static_repr term with
+    | SParam _ | SVar _ -> true
+    | SConst _ | SGlobal _ | SEnum _ -> false
+    | SAdd (a, b) | SSub (a, b) | SMul (a, b) -> has_name a || has_name b in
+  let static term = if has_name term then fresh_static () else term in
+  let rec go ty = match repr ty with
+    | TPtr t -> TPtr (go t) | TIo t -> TIo (go t)
+    | TArray (t, n) -> TArray (go t, n)
+    | TSingleton (t, term) -> TSingleton (go t, static term)
+    | TRefinedInt (lo, hi, t) -> TRefinedInt (lo, hi, go t)
+    | TMultiple (n, t) -> TMultiple (n, go t)
+    | TSlice (t, n, a) -> TSlice (go t, n, a)
+    | TAlignedPtr (n, t) -> TAlignedPtr (n, go t)
+    | TRef t -> TRef (go t) | TRefMut t -> TRefMut (go t)
+    | TVariant (name, args, ts) ->
+        TVariant (name, List.map static args, List.map go ts)
+    | TView (name, args) -> TView (name, List.map static args)
+    | TIndexedStruct (name, args) -> TIndexedStruct (name, List.map static args)
+    | TTuple ts -> TTuple (List.map go ts)
+    | TFun (ps, ret, effects, e) -> TFun (List.map go ps, go ret, effects, e)
+    | (TExists _ | TVar _ | TBool | TI8 | TI16 | TI32 | TI64 | TU8 | TU16
+      | TU32 | TU64 | TU16Be | TU32Be | TIsize | TUsize | TVoid | TSrcLoc
+      | TStruct _) as t -> t in
+  go ty
+
+let note_open_binding loc name id ty =
+  match unbound_type_vars ty with
+  | [] -> ()
+  | vars ->
+      open_bindings := { open_loc = loc; open_name = name; open_id = id;
+                         open_type = ty; open_vars = vars } :: !open_bindings
+
+(* Called where a binding gets its type, before any rule looks at it. *)
+let settle_binding (stmt : Ast.stmt) slot name ty =
+  match !active_local_bindings with
+  | None -> ()
+  | Some resolution ->
+      Option.iter (fun binding ->
+        let id = (!active_runtime_bounds_key, binding) in
+        (match Hashtbl.find_opt settled_bindings id with
+         | Some settled when unbound_type_vars ty <> [] ->
+             unify_at stmt.loc ty settled
+         | _ -> ());
+        note_open_binding stmt.loc name (Some id) ty)
+        (List.nth_opt (Local_bindings.ids_for_stmt resolution stmt) slot)
+
+(* The open bindings that a later use settled. A native integer type is what
+   the rules assume for an open number, so it changes no answer. *)
+let bindings_settled_late () =
+  let native var = match repr (TVar var) with
+    | TVar _ | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64
+    | TIsize | TUsize -> true
+    | _ -> false in
+  List.filter (fun b -> not (List.for_all native b.open_vars)) !open_bindings
+
 (* Record a dereference of [t] at [loc] if [t] is a raw pointer type; any
    other type is not one and is ignored. See raw_deref_site. *)
 let record_raw_deref (loc : Lexing.position) form t =
@@ -3735,8 +3824,16 @@ let open_number_error (e : Ast.expr) ty =
          (GitHub issue #2144)" what (to_string target)) in
   let rec go target =
     match repr target with
+    | TU16Be | TU32Be as t ->
+        (match e.desc with
+         | Ast.BinOp ((Ast.Band | Ast.Bor | Ast.Bxor), _, _) | Ast.IntLit _
+         | Ast.Bnot _ -> None
+         | _ -> Some (Printf.sprintf
+             "arithmetic on numbers gives %s here, which holds its bytes in \
+              wire order; compute as u16 or u32 and convert the result with \
+              `as` (GitHub issue #2358)" (to_string t)))
     | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64
-    | TU16Be | TU32Be | TIsize | TUsize | TVar _ -> None
+    | TIsize | TUsize | TVar _ -> None
     | TIo inner -> go inner
     | TRefinedInt (lo, hi, base) as t ->
         value t base (fun k -> lo <= k && k < hi) "in that range"
@@ -6954,6 +7051,17 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            let record_ty = infer_record_arg record `RefMut in
            let name = record_of_ty record_ty record "one argument" in
            Hashtbl.replace publish_begin_record e.loc name;
+           (* GitHub issue #2345: the begin zeroes the payload. *)
+           (match StringMap.find_opt name senv with
+            | Some (fields, _, _) ->
+                List.iter (fun (field, ty) ->
+                  Option.iter (fun why -> raise (TypeError (record.loc, Printf.sprintf
+                    "publish_begin stores zero into every payload field, and \
+                     field '%s.%s' does not admit zero (%s); give the field a \
+                     type that has a zero value (GitHub issue #2345)"
+                    name field why)))
+                    (Byte_claim.zero_store (byte_claim senv eenv ty))) fields
+            | None -> ());
            let token = TStruct (Publish_registry.token_name name) in
            (match strip_singleton (repr record_ty) with
             | TRef _ | TRefMut _ -> TRefMut token
@@ -9248,6 +9356,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
             if Types.contains_multiple ty then
               raise (TypeError (s.loc,
                 "a multiple(N) value needs an initializer to establish its proof"));
+            settle_binding s 0 name ty;
             None
         | Some { desc = StructLit exprs; loc } ->
             (* Struct literal: look up struct name from the type annotation and check each field *)
@@ -9282,6 +9391,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
                is known to exercise a Let initializer that would have hit
                either gap. *)
             let et = check_expr senv eenv tyenv fenv e (strip_io ty) in
+            settle_binding s 0 name ty;
             (* Same restriction as the struct-literal case just above, but
                for any OTHER struct-typed initializer (a function call
                returning a struct by value, a field/array read, etc.): an
@@ -9404,6 +9514,8 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
         raise (TypeError (s.loc, Printf.sprintf
           "tuple has %d components but the pattern binds %d names"
           (List.length comp_tys) (List.length names)));
+      List.iteri (fun slot (name, ty) -> settle_binding s slot name ty)
+        (List.combine names comp_tys);
       (* Same restriction as Let's immutable-struct rule above: an
          immutable binding has no alloca, so a by-value struct component
          would have no address for later field access. *)
@@ -10106,6 +10218,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
                           "variant payload binding '%s' shadows an existing value; choose a fresh arm-local name"
                           name));
                       let payload_ty = open_payload schema in
+                      note_open_binding s.loc name None payload_ty;
                       let payload_ty = match through_reference with
                         | None -> payload_ty
                         | Some _ ->
@@ -10287,6 +10400,7 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
       let arms = rewrite_letmatch_arm_bodies name arms in
       let (tyenv'', raw_locals'') = infer_stmt senv eenv tyenv' fenv ret_ty
         raw_locals' in_loop { desc = Match (disc, arms); loc = s.loc } in
+      settle_binding s 0 name ty;
       (* Checked after the arms (rather than immediately, as the mandatory-
          annotation form used to) so a freshly-seeded, still-unresolved
          TVar has had a chance to resolve first -- a no-op change for the
@@ -10921,6 +11035,7 @@ let reset_compilation_state () =
   Local_bindings.Expr_table.reset compared_numbers;
   Local_bindings.Expr_table.reset direct_pointer_literals;
   negated_width_literals := [];
+  open_bindings := [];
   exclusive_end_literals := [];
   type_checker_unsafe_use_marker := 0;  (* GitHub issue #328, fresh per compilation / per unit test *)
   type_checker_lint_active := false;
@@ -11018,7 +11133,7 @@ let reset_compilation_state () =
     "guard_narrow_hints", Hashtbl.length guard_narrow_hints;
   ]
 
-let infer_program (prog : Ast.toplevel list) : program_types =
+let infer_program_once (prog : Ast.toplevel list) : program_types =
   Cas_load_rule.check prog;
   reset_compilation_state ();
   (* GitHub issue #1574: enums' declared underlying types, for the layout
@@ -12457,7 +12572,13 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         let scope = Hashtbl.create 8 in
         validation_static_scope := Some scope;
         allow_implicit_static := true;
-        List.iter (fun (_, ty) -> Option.iter (validate_param_type f.def_loc) ty) f.params;
+        (* GitHub issues #2347, #2348: inferred from the body alone, the type
+           was compared with no argument and told no caller who owns one. *)
+        List.iter (fun (pname, ty) -> match ty with
+          | Some ty -> validate_param_type f.def_loc ty
+          | None -> raise (TypeError (f.def_loc, Printf.sprintf
+              "parameter '%s' of function '%s' has no type; write its type \
+               (GitHub issue #2347)" pname f.name))) f.params;
         (* Authority-derived region annotation on a slice or pointer return
            type (`-> [T; N..] @ name` / `-> *T @ name`, issues #106/#128):
            accepted ONLY here, as the whole return type of a function
@@ -12588,6 +12709,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         validate_nonparam_type gloc ty;
         validate_expr_types init
     | Ast.LetDef (gname, ty, init, _, is_mutable, is_private, gloc) ->
+        if ty = None && init = None then
+          raise (TypeError (gloc, Printf.sprintf
+            "global '%s' has no type and no initializer; write its type \
+             (GitHub issue #2354)" gname));
         validation_static_scope := None;
         allow_implicit_static := false;
         (match ty with
@@ -13303,15 +13428,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         StringMap.add name (1 + Option.value (StringMap.find_opt name m) ~default:0) m
     | _ -> m
   ) StringMap.empty prog in
-  let overload_key ?(loc = Lexing.dummy_pos) name params =
+  let overload_key name params =
     if Option.value (StringMap.find_opt name fn_counts) ~default:0 <= 1 then name
-    else begin
-      if List.exists (fun (_, t) -> t = None) params then
-        raise (TypeError (loc, Printf.sprintf
-          "overloaded function '%s' requires explicit parameter types" name));
-      "_TK_" ^ name ^ "__" ^ String.concat "_" (List.map (fun (_, t) ->
-        type_code (Option.get t)) params)
-    end
+    else "_TK_" ^ name ^ "__" ^ String.concat "_" (List.map (fun (_, t) ->
+      type_code (Option.get t)) params)
   in
   let definition_files : (string, string) Hashtbl.t = Hashtbl.create 32 in
   let register_definition loc key name =
@@ -13357,7 +13477,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
              guarded_by place, inside that field's type" fdef.name));
         let pts = List.map (fun (_, t) -> of_ast_opt_in_decl_scope scope t) fdef.params in
         let rt  = ret_of_ast_opt_in_decl_scope scope fdef.ret_type in
-        let key = overload_key ~loc:fdef.def_loc fdef.name fdef.params in
+        let key = overload_key fdef.name fdef.params in
         register_definition fdef.def_loc key fdef.name;
         (match Option.bind fdef.ret_type region_return_annotation with
          | Some (_, holder, _) ->
@@ -13387,7 +13507,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         let scope = create_static_scope () in
         let pts = List.map (fun (_, t) -> of_ast_opt_in_decl_scope scope t) params in
         let rt  = ret_of_ast_opt_in_decl_scope scope ret_ty in
-        let key = overload_key ~loc:eloc name params in
+        let key = overload_key name params in
         register_definition Lexing.dummy_pos key name;
         let old = Option.value (StringMap.find_opt name m) ~default:[] in
         let old = List.filter (fun (k, _) -> k <> key) old in
@@ -13656,6 +13776,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
              else StringMap.add name (bind_ty, is_mutable) genv)
     | _ -> genv
   ) genv prog in
+  List.iter (function
+    | Ast.LetDef (name, None, _, _, _, _, loc) ->
+        note_open_binding loc name None (fst (StringMap.find name genv))
+    | _ -> ()) prog;
   immutable_global_array_bindings := StringMap.filter (fun name (_, is_mut) ->
     StringSet.mem name !global_address_names && not is_mut) genv;
   (* Preserve source-level parameter modes for call-site checks. Ordinary
@@ -13775,7 +13899,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                            [], None, None, loc)
         when let source = Ast.source_file_of_loc loc in
              source = declaration || String.ends_with ~suffix:("/" ^ declaration) source ->
-          StringSet.add (overload_key ~loc name []) result
+          StringSet.add (overload_key name []) result
       | _ -> result) StringSet.empty prog in
   let init_write_footprint = Init_writes.infer
     ~checked_extern:(fun key -> StringSet.mem key checked_pan_externs)
@@ -19243,3 +19367,25 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     sizeof_decisions = !sizeof_decisions;
     offsetof_decisions = !offsetof_decisions;
   }
+
+(* Test control: check every program twice, although nothing settled late. *)
+let always_check_twice = ref false
+
+let infer_program (prog : Ast.toplevel list) : program_types =
+  let refuse b = raise (TypeError (b.open_loc, Printf.sprintf
+    "the type of '%s' is settled as '%s' only by a later use, so the uses \
+     before it are not checked against it; write the type where '%s' is \
+     declared" b.open_name (to_string b.open_type) b.open_name)) in
+  Hashtbl.reset settled_bindings;
+  let first = infer_program_once prog in
+  match bindings_settled_late () with
+  | [] when not !always_check_twice -> first
+  | late ->
+      List.iter (fun b -> Option.iter (fun id ->
+        Hashtbl.replace settled_bindings id (type_for_next_check b.open_type))
+        b.open_id) late;
+      Fun.protect ~finally:(fun () -> Hashtbl.reset settled_bindings) (fun () ->
+        let second = infer_program_once prog in
+        match List.rev (bindings_settled_late ()) with
+        | [] -> second
+        | b :: _ -> refuse b)
