@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2456 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2488 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,8 +79,8 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 362 |
-| kernel | 680 |
+| compiler | 393 |
+| kernel | 681 |
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
@@ -98,21 +98,21 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 21 |
 | runtime-check | 11 |
-| test | 769 |
+| test | 770 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1403 |
+| review | 1434 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 341 |
+| type system | 371 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
-| test | 541 |
+| test | 543 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 109 | 131 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 648 |
+| 2026-12 | 140 | 132 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 680 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 156 | 7 | 21 | 448 | 1 | 648 |
+| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 479 | 1 | 680 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 75 | 9 | 12 | 245 | 162 | 145 | 648 |
+| 2026-12 | 105 | 9 | 12 | 245 | 164 | 145 | 680 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -504,3 +504,35 @@ every total and trend below leaves them out.
 | D3238 | 2026-12-23 | kernel | /proc/takibi/thermal, and on the branch /proc/takibi/clock, stopped the kernel when the boot check had refused the device, although both promise to read as absent | type system | #2322,#1666 |
 | D3240 | 2026-12-23 | tooling | the contribute skill gave gh pr create as the only way to open a pull request, which a fine-grained token without write permission for pull requests refuses although the push worked | test | #2404 |
 | D3242 | 2026-12-23 | tooling | the RPi5 kernel's report of a fan the temperature switched, printed by an idle core at any time, landed in the shell transcript that kernelcheck-rpi5 compares line by line, and turned a land red | test | #2322 |
+| D3243 | 2026-12-23 | compiler | s as &mut T accepted a slice of any element type, so a header write put 200 into a {0..<4} and an index proved by that type read out of bounds | type system | #2234 |
+| D3244 | 2026-12-23 | compiler | region_bytes_typed read any bytes as elements with refined, bool or enum fields | type system | #2243 |
+| D3245 | 2026-12-23 | compiler | region_slot_zero stored zeros into a slot whose type excludes 0 | type system | #2243 |
+| D3246 | 2026-12-23 | compiler | slice_copy, zero_fill and a writable byte view stored the publication field of a publish record, so a reader accepted torn records | type system | #2237 |
+| D3247 | 2026-12-23 | compiler | an integer cast to a function pointer, a variant or an array was accepted without unsafe, and as an argument it passed a stack address | type system | #2038 |
+| D3248 | 2026-12-23 | compiler | raw bytes were cast to a struct with a slice, a function pointer, a SrcLoc or a multiple(N) field without unsafe, and such a struct gave a writable byte view | type system | #2234,#2276 |
+| D3249 | 2026-12-23 | compiler | a global slice with a minimum length, an enum without a 0 case, or a tuple payload that excludes 0, could start zeroed; zero_fill had the first hole too | type system | #1719,#2272 |
+| D3250 | 2026-12-23 | compiler | a publish record inside a variant or an indexed struct was assigned as a whole, so a reader accepted a record nobody published | type system | #2279 |
+| D3251 | 2026-12-23 | compiler | through a name or an operator a literal became a lock guard, a DMA owner, a &mut T, an *io T, a function pointer or a bool | type system | #2145 |
+| D3252 | 2026-12-23 | compiler | through a name, an assignment or an operator an out-of-range literal became a value of a refined type and proved an index | type system | #2144 |
+| D3253 | 2026-12-23 | compiler | an out-of-range literal inside a tuple or a generic payload became a refined value | type system | #2146 |
+| D3254 | 2026-12-23 | compiler | arithmetic on a value kept its refined type when that type was settled later, so an index or a divisor out of range was proved | type system | #2353 |
+| D3255 | 2026-12-23 | compiler | a global with no type and no initializer started as zeros and got its type from a use, so it became a lock guard, a linear handle or a refined integer without 0 | type system | #2354 |
+| D3256 | 2026-12-23 | compiler | zero_fill cleared elements whose type excludes 0, or no_copy records, when the element type was settled later | type system | #2355 |
+| D3257 | 2026-12-23 | compiler | an arm Just(_) dropped a linear payload whose type was settled later | type system | #2356 |
+| D3258 | 2026-12-23 | compiler | a whole copy through pointers copied a lock or a publish record when the pointer type was settled later | type system | #2357 |
+| D3259 | 2026-12-23 | compiler | order, arithmetic and casts on a u16be were computed on swapped bytes when the type was settled later | type system | #2358 |
+| D3260 | 2026-12-23 | compiler | publish_begin stored zero into payload fields whose type excludes 0 | type system | #2345 |
+| D3261 | 2026-12-23 | compiler | an argument for a parameter without a type was compared with nothing, so an integer passed as a pointer | type system | #2347 |
+| D3262 | 2026-12-23 | compiler | a call did not consume a linear argument for a parameter without a type | type system | #2348 |
+| D3263 | 2026-12-23 | compiler | a cast to `T @ n` was not checked: any value got the range of T and the identity n | type system | #2352 |
+| D3264 | 2026-12-23 | compiler | a call through a function value named like a builtin ran the builtin, with the builtin's range and without effect and escape checks | type system | #2340,#2122 |
+| D3265 | 2026-12-23 | compiler | min and max compared u16be and u32be by their swapped bytes and proved a range from the numbers | type system | #2344 |
+| D3266 | 2026-12-23 | compiler | min and max returned a second owner of a linear or affine handle | type system | #2346 |
+| D3267 | 2026-12-23 | compiler | an operand of literals with ~, min or max was computed as signed i32 beside an unsigned or 64-bit value | type system | #2350,#1175 |
+| D3268 | 2026-12-23 | compiler | code generation kept the range of x for ~x and x / y, so a subslice or enum check was left out | type system | #2022 |
+| D3269 | 2026-12-23 | kernel | a signal frame above 4 GiB was written at the address cut to 32 bits, where Linux ends the process with SIGSEGV | test | #2393 |
+| D3270 | 2026-12-23 | compiler | an expression of literals at a refined 64-bit type was computed at i32, while the checker proved its exact value, so an index or a divisor went wrong without a check | type system | #2314,#1175 |
+| D3271 | 2026-12-23 | compiler | the common IR lowered `max = max(max, x)` as an indirect call of the variable, so the interpreter refused a correct program or the lowering stopped with an internal error | test | #2340 |
+| D3272 | 2026-12-23 | compiler | the sum of two u8 kept its ninth bit until it was stored, so a proved index went past 255 and wider uses had a wrong value | type system | #1752 |
+| D3273 | 2026-12-23 | compiler | an operator over literals under a cast to 64 bits was computed at i32, so a divisor proved nonzero was 0 | type system | #1716 |
+| D3274 | 2026-12-23 | compiler | a call through a parameter or local named like a function ran the function and ignored the value | type system | #2400 |
