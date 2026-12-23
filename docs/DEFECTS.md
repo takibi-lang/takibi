@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2496 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2507 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 399 |
+| compiler | 410 |
 | kernel | 682 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 770 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1442 |
+| review | 1453 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 375 |
+| type system | 386 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 146 | 133 | 6 | 10 | 121 | 232 | 26 | 5 | 9 | 0 | 0 | 688 |
+| 2026-12 | 157 | 133 | 6 | 10 | 121 | 232 | 26 | 5 | 9 | 0 | 0 | 699 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 487 | 1 | 688 |
+| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 498 | 1 | 699 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 109 | 9 | 12 | 245 | 168 | 145 | 688 |
+| 2026-12 | 120 | 9 | 12 | 245 | 168 | 145 | 699 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -544,3 +544,14 @@ every total and trend below leaves them out.
 | D3280 | 2026-12-23 | compiler | a copy of a local that had taken over a call result slot was read after the local was written, so the copy changed too | test | #2013 |
 | D3281 | 2026-12-23 | compiler | the by-value copy of an immutable aggregate was made once before a loop, so a callee that writes its parameter changed it for the next call | test | #2014 |
 | D3282 | 2026-12-23 | test | two controls of riscv32-kernel-soc-slides-controls (a moved picture, a wrong expected sum) were refused only by the 900 s simulator timeout, so a kernel that hung would have passed them too | test | #1628 |
+| D3283 | 2026-12-23 | compiler | a private function could be called from another file after a local of its name was declared anywhere in the function | type system | #1749 |
+| D3284 | 2026-12-23 | compiler | a private global could be written from another file after a local of its name in an earlier block | type system | #1750 |
+| D3285 | 2026-12-23 | compiler | a name in its own initializer or in the arms of its match read the new empty slot, not the outer value | type system | #2082 |
+| D3286 | 2026-12-23 | compiler | a tuple name, counter or payload took the static index of an earlier binding of the name, so an owner was accepted for another index | type system | #2083 |
+| D3287 | 2026-12-23 | compiler | a call could block while preemption was off if an argument had the name of the token | type system | #2108 |
+| D3288 | 2026-12-23 | compiler | a local or parameter counted as aligned because another variable of its name was, also for a DMA buffer | type system | #2157 |
+| D3289 | 2026-12-23 | compiler | a place_borrow arm that gave the index's name to another value put the content back into that other element | type system | #2161 |
+| D3290 | 2026-12-23 | compiler | a tuple name hid an index but kept the identity of the place, so another record's lock was released | type system | #2293 |
+| D3291 | 2026-12-23 | compiler | the head of a match got the type of the binding the match gives its value to, so an integer passed as a bounded index or as &mut | type system | #2330 |
+| D3292 | 2026-12-23 | compiler | a second binding of a name in a block ended the loan of the outer reference, which was then used after its owner was released | type system | #2331 |
+| D3293 | 2026-12-23 | compiler | the head of a match could use a reference whose owner was released when the match gave its value to a binding of the same name | type system | #2335 |
