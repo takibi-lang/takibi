@@ -24,6 +24,7 @@
 // them. The process itself may read the table without the lock, because
 // nobody else writes it.
 use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/lib/occupancy.tkb";
 
