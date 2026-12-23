@@ -504,7 +504,7 @@ Counts are from text searches at 27230cc5 and are approximate.
 | User memory, 7 raw accesses in `user_memory.tkb` | legal inside `unsafe`. User bytes can change at any time, so they are copied once and give no facts |
 | Pools and slot reuse, about 26 allocation sites | legal. 19 `region_slot_zero` calls cover the production records; the others fill the slot or are tests. #2139 checks each |
 | DMA buffers and rings | legal; section 7 describes them. #2047 reports two virtio stores in the wrong order for D2 |
-| Atomics, about 1,900 calls | legal. About 60 parameters must change from `&mut` cell to `&` cell (#2135's count) |
+| Atomics, about 1,900 calls | legal. An operation on a cell takes `&` |
 | Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
 | `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
 | Packet headers, 14 functions | legal: the header view is made again after the slice below it was used, mostly for a checksum |
@@ -552,7 +552,7 @@ still let some programs through; they are in the issue tracker, not here.
 | Rule | Today | Enforced by |
 | --- | --- | --- |
 | B1, B2 exclusive and frozen borrows | not enforced: `two(&p, &p)` and a write while lent compile. Enforced only for two slices of one `guarded_by` field and two `borrow mut` of one owner in a call | #2135 |
-| B2 cells through `&T` | not enforced: `&p.word` through `&P` is refused as a raw `*AtomicWord` and accepted as `&AtomicWord` | #2135 |
+| B2 cells through `&T` | enforced: `&p.word` through `&P` is accepted for a cell and for a struct of cells only, and refused for any other field. A type that keeps a plain value beside its cell (`LockedCell`, `SetOnce`, `BootOnce`, `InitOnce`) still takes `&mut` where it writes the value | #2135 |
 | B3, B4 length of a borrow, reborrow | not enforced for locals. Use after the owner is consumed is rejected | #2135, #2136 |
 | B5, B6 conflicts in a call | not enforced for ordinary places | #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |

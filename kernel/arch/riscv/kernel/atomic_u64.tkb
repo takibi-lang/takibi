@@ -59,7 +59,7 @@ must_use variant CasU64 {
 }
 
 // hi, lo, hi until the two hi agree and the value is not below `previous`.
-private fn atomic_u64_read(cell: &mut AtomicU64, previous: u64) -> u64 {
+private fn atomic_u64_read(cell: &AtomicU64, previous: u64) -> u64 {
     while (true) {
         let h1: usize = atomic_word_load(&(*cell).hi);
         let l: usize = atomic_word_load(&(*cell).lo);
@@ -73,16 +73,16 @@ private fn atomic_u64_read(cell: &mut AtomicU64, previous: u64) -> u64 {
     }
 }
 
-fn atomic_u64_load(cell: &mut AtomicU64) -> u64 {
+fn atomic_u64_load(cell: &AtomicU64) -> u64 {
     return atomic_u64_read(cell, 0);
 }
 
-fn atomic_u64_load_since(cell: &mut AtomicU64, previous: u64) -> u64 {
+fn atomic_u64_load_since(cell: &AtomicU64, previous: u64) -> u64 {
     return atomic_u64_read(cell, previous);
 }
 
 // expected -> expected + by, if the low word is still expected's.
-fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
+fn atomic_u64_advance_acq_rel(cell: &AtomicU64, expected: u64,
                               by: u64) -> CasU64 {
     let next: u64 = expected + by;
     match atomic_word_compare_swap_acq_rel(&(*cell).lo, expected as usize,
@@ -101,7 +101,7 @@ fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
 
 // The start value, before any other hart or reader can touch the counter
 // (#1841 slice 6b); not a general store.
-fn atomic_u64_init(cell: &mut AtomicU64, value: u64) {
+fn atomic_u64_init(cell: &AtomicU64, value: u64) {
     atomic_word_store(&(*cell).hi, (value >> 32) as usize);
     atomic_word_store(&(*cell).lo, (value & 0xFFFFFFFF) as usize);
 }
@@ -112,7 +112,7 @@ struct no_copy AtomicU64Cell {
     private hi: AtomicWord;
 }
 
-fn atomic_u64_cell_load(cell: &mut AtomicU64Cell) -> u64 {
+fn atomic_u64_cell_load(cell: &AtomicU64Cell) -> u64 {
     while (true) {
         let before: usize = atomic_word_load(&(*cell).sequence);
         if ((before & 1) == 0) {
@@ -126,7 +126,7 @@ fn atomic_u64_cell_load(cell: &mut AtomicU64Cell) -> u64 {
     return 0;
 }
 
-fn atomic_u64_cell_store(cell: &mut AtomicU64Cell, value: u64) {
+fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64) {
     let status: usize = csrr_sstatus();
     csrw_sstatus(status & ~RISCV_SSTATUS_SIE);
     let mut held: usize = 0;

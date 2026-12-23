@@ -59,8 +59,8 @@ private let mut workload_profile_active: StopCell(bool);
 
 #[test_only]
 private fn workload_profile_core_reset(cpu: {0..<KERNEL_MAX_CORES as usize}) {
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
-    let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].irq_resume_mode;
+    let mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
+    let irq_resume_mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].irq_resume_mode;
     atomic_enum_store(mode_cell, WorkloadCpuMode::Idle);
     atomic_enum_store(irq_resume_mode_cell, WorkloadCpuMode::Idle);
     atomic_u64_cell_store(&workload_profile_cores[cpu].last_tick, 0);
@@ -88,7 +88,7 @@ private fn workload_profile_charge(cpu: {0..<KERNEL_MAX_CORES as usize},
         return;
     }
     let spent: usize = (now - atomic_u64_cell_load(&workload_profile_cores[cpu].last_tick)) as usize;
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
+    let mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[cpu].mode;
     match atomic_enum_load(mode_cell) {
         WorkloadCpuMode::Idle => {
             atomic_word_store(&workload_profile_cores[cpu].idle_ticks,
@@ -126,7 +126,7 @@ private fn workload_profile_transition_masked(next: WorkloadCpuMode) {
     }
     let bounded_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
     workload_profile_charge(bounded_cpu, counter_read());
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].mode;
+    let mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].mode;
     atomic_enum_store(mode_cell, next);
     mutex_irq_restore(before_irq_masked);
 }
@@ -160,8 +160,8 @@ fn workload_profile_irq_enter() {
     let bounded_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
     profile_timeline_irq_enter(
         workload_profile_selected_pid(bounded_cpu));
-    let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].irq_resume_mode;
-    let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].mode;
+    let irq_resume_mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].irq_resume_mode;
+    let mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].mode;
     atomic_enum_store(irq_resume_mode_cell,
         atomic_enum_load(mode_cell));
     workload_profile_transition_masked(WorkloadCpuMode::Irq);
@@ -174,7 +174,7 @@ fn workload_profile_irq_exit() {
     let bounded_cpu: {0..<KERNEL_MAX_CORES as usize} = cpu;
     profile_timeline_irq_exit(
         workload_profile_selected_pid(bounded_cpu));
-    let irq_resume_mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].irq_resume_mode;
+    let irq_resume_mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[bounded_cpu].irq_resume_mode;
     workload_profile_transition_masked(
         atomic_enum_load(irq_resume_mode_cell));
 }
@@ -371,7 +371,7 @@ fn workload_profile_interval_open(
     // entire nonzero profile to nobody.
     let current_cpu: usize = cpu_id();
     if (current_cpu < online && current_cpu < KERNEL_MAX_CORES) {
-        let mode_cell: &mut Atomic(WorkloadCpuMode) = &workload_profile_cores[current_cpu].mode;
+        let mode_cell: &Atomic(WorkloadCpuMode) = &workload_profile_cores[current_cpu].mode;
         atomic_enum_store(mode_cell, WorkloadCpuMode::El1);
         atomic_u64_cell_store(&workload_profile_cores[current_cpu].last_tick, now);
         atomic_word_store(&workload_profile_cores[current_cpu].selected_pid, pid);

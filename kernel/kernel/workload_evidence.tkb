@@ -711,7 +711,7 @@ private fn workload_profile_finish(
 // cannot say whether the cause was the pick or the work.
 fn workload_busy_note_selected_locked(
         guard: borrow ProcessRunGuard[lock], pid: usize) {
-    let restart_state_cell: &mut Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
+    let restart_state_cell: &Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
     // Free until the pair exists: every boot before this workload starts,
     // and every switch after the verdict, leaves here without reading the
     // counter. The scheduler calls this on every context switch.
@@ -795,7 +795,7 @@ private fn workload_busy_record_progress_locked(
         guard: borrow ProcessRunGuard[lock],
         tag: usize, checksum: usize,
         input_steps: usize) -> WorkloadBusyProgressResult !{unsafe} {
-    let restart_state_cell: &mut Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
+    let restart_state_cell: &Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
     if (atomic_enum_load(restart_state_cell) ==
             WorkloadRestartReportState::Reported) {
         let pid: usize = kernel_process_current_pid();
@@ -2198,7 +2198,7 @@ fn workload_busy_record_progress(
 // while A was away (it kept running rather than waiting on its sibling).
 private fn workload_busy_restart_step(
         guard: borrow ProcessRunGuard[process_run], tag: usize) -> usize !{unsafe} {
-    let restart_state_cell: &mut Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
+    let restart_state_cell: &Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
     if (atomic_word_load(&workload_busy_pair.restart_requested) == 0) {
         if (tag != WORKLOAD_BUSY_TAG_A) { return 0; }
         atomic_word_store(&workload_busy_pair.restart_requested, 1);
@@ -2227,7 +2227,7 @@ private fn workload_busy_restart_step(
 }
 
 private fn workload_busy_report_restart(guard: borrow ProcessRunGuard[lock]) {
-    let restart_state_cell: &mut Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
+    let restart_state_cell: &Atomic(WorkloadRestartReportState) = &workload_busy_pair.restart_report_state;
     if (atomic_word_load(&workload_busy_pair.a_restarts) == 1 &&
         atomic_word_load(&workload_busy_pair.b_restarts) == 0 &&
         atomic_word_load(&workload_busy_pair.b_pid) == atomic_word_load(&workload_busy_pair.restart_b_pid_before) &&

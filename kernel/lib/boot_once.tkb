@@ -94,16 +94,16 @@ fn boot_once_set(T: type, cell: &mut BootOnce(T), phase: borrow BootPhase[boot],
 
 // A read during the phase by code that holds it, for symmetry with the
 // issue's API: the same load as boot_once_get.
-fn boot_once_read(T: type, cell: &mut BootOnce(T), phase: borrow BootPhase[boot])
+fn boot_once_read(T: type, cell: &BootOnce(T), phase: borrow BootPhase[boot])
         -> T {
     return boot_once_get(cell);
 }
 
-fn boot_once_is_written(T: type, cell: &mut BootOnce(T)) -> bool {
+fn boot_once_is_written(T: type, cell: &BootOnce(T)) -> bool {
     return atomic_word_load(&(*cell).written) != 0;
 }
 
-fn boot_once_get(T: type, cell: &mut BootOnce(T)) -> T {
+fn boot_once_get(T: type, cell: &BootOnce(T)) -> T {
     if (atomic_word_load(&(*cell).written) == 0) {
         boot_once_unwritten_stop();
     }

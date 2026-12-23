@@ -4918,13 +4918,19 @@ in its comment. The ordering argument between accesses is still the
 user's; what the type removes is the raw address. The spinlock word inside
 `Mutex` and `TaskMutex` is such a cell.
 
+A cell may be used through a shared reference: `&p.word` is accepted as the
+operand, or as a raw pointer to the cell, when `p` is a `&T`. The same holds for
+a `no_copy` struct that has only cells in it, such as `Atomic(E)` or a lock. It
+does not hold for the other fields of `T`, for `&mut`, or for a struct that has
+a plain field beside the cell.
+
 **Enum-valued cells (GitHub issue #1159).** `Atomic(E)`
 (kernel/lib/atomic_enum.tkb: `generic struct Atomic(T: type) { private
 code: AtomicWord; }`) is an `AtomicWord` holding an enum's code:
 
 ```
-atomic_enum_store(cell: &mut Atomic(E), value: E)   // release store of value as usize
-atomic_enum_load(cell: &mut Atomic(E)) -> E         // acquire load, read back as E
+atomic_enum_store(cell: &Atomic(E), value: E)   // release store of value as usize
+atomic_enum_load(cell: &Atomic(E)) -> E         // acquire load, read back as E
 ```
 
 - `E` must be an enum whose underlying type is `u8`; `Atomic(usize)` or an

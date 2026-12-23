@@ -16,10 +16,10 @@ generic struct Atomic(T: type) {
     private code: AtomicWord;
 }
 
-fn atomic_enum_store(T: type, cell: &mut Atomic(T), value: T) {
+fn atomic_enum_store(T: type, cell: &Atomic(T), value: T) {
     atomic_word_store(&(*cell).code, value as usize);
 }
 
-fn atomic_enum_load(T: type, cell: &mut Atomic(T)) -> T {
+fn atomic_enum_load(T: type, cell: &Atomic(T)) -> T {
     return (atomic_word_load(&(*cell).code) as u8) as T;
 }

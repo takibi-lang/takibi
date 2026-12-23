@@ -497,7 +497,7 @@ fn stop_cell_set(T: type, cell: &mut StopCell(T),
     (*cell).value = value;
 }
 
-fn stop_cell_get(T: type, cell: &mut StopCell(T)) -> T {
+fn stop_cell_get(T: type, cell: &StopCell(T)) -> T {
     return (*cell).value;
 }
 

@@ -42,25 +42,25 @@ must_use variant CasU64 {
     Observed(u64);
 }
 
-inline fn atomic_u64_load(cell: &mut AtomicU64) -> u64 {
+inline fn atomic_u64_load(cell: &AtomicU64) -> u64 {
     return atomic_word_load(&(*cell).word) as u64;
 }
 
 // GitHub issue #1841 slice 6b (maintainer decision, option C): the counter
 // has no general store. Its one value written outright is the start value,
 // before any other CPU or reader can touch the counter.
-inline fn atomic_u64_init(cell: &mut AtomicU64, value: u64) {
+inline fn atomic_u64_init(cell: &AtomicU64, value: u64) {
     atomic_word_store(&(*cell).word, value as usize);
 }
 
 // A view no older than `previous`, a view this caller took before. One
 // load here: a 64-bit load never goes backwards.
-inline fn atomic_u64_load_since(cell: &mut AtomicU64, previous: u64) -> u64 {
+inline fn atomic_u64_load_since(cell: &AtomicU64, previous: u64) -> u64 {
     return atomic_word_load(&(*cell).word) as u64;
 }
 
 // expected -> expected + by, if the counter is still `expected`.
-inline fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
+inline fn atomic_u64_advance_acq_rel(cell: &AtomicU64, expected: u64,
                                      by: u64) -> CasU64 {
     match atomic_word_compare_swap_acq_rel(&(*cell).word, expected as usize,
                                            (expected + by) as usize) {
@@ -77,10 +77,10 @@ inline fn atomic_u64_advance_acq_rel(cell: &mut AtomicU64, expected: u64,
 // atomic_u64.tkb, kernel/models/AtomicU64Cell.tla).
 struct no_copy AtomicU64Cell { private word: AtomicWord; }
 
-inline fn atomic_u64_cell_load(cell: &mut AtomicU64Cell) -> u64 {
+inline fn atomic_u64_cell_load(cell: &AtomicU64Cell) -> u64 {
     return atomic_word_load(&(*cell).word) as u64;
 }
 
-inline fn atomic_u64_cell_store(cell: &mut AtomicU64Cell, value: u64) {
+inline fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64) {
     atomic_word_store(&(*cell).word, value as usize);
 }

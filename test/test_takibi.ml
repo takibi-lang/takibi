@@ -4725,10 +4725,10 @@ let stopped_read_base = "
 let atomic_enum_base = "
   struct no_copy AtomicWord { private value: usize; }
   generic struct Atomic(T: type) { private code: AtomicWord; }
-  fn atomic_enum_store(T: type, cell: &mut Atomic(T), value: T) {
+  fn atomic_enum_store(T: type, cell: &Atomic(T), value: T) {
     atomic_word_store(&(*cell).code, value as usize);
   }
-  fn atomic_enum_load(T: type, cell: &mut Atomic(T)) -> T {
+  fn atomic_enum_load(T: type, cell: &Atomic(T)) -> T {
     return (atomic_word_load(&(*cell).code) as u8) as T;
   }
   enum Site1159: u8 { None; Syscall; Idle; }
@@ -4757,7 +4757,7 @@ must_use variant SetOnceBegin[cell: addr] {
     Claimed(SetOnceClaim[cell]);
 }
 
-fn set_once_claim(T: type, cell: &mut SetOnce(T) @ id) -> SetOnceBegin[id] {
+fn set_once_claim(T: type, cell: &SetOnce(T) @ id) -> SetOnceBegin[id] {
     if (atomic_word_compare_exchange(&(*cell).state, SET_ONCE_EMPTY, SET_ONCE_CLAIMED)) {
         let mut claim: SetOnceClaim[id] = { 1 };
         return SetOnceBegin::Claimed(claim);
@@ -4772,11 +4772,11 @@ fn set_once_publish(T: type, cell: &mut SetOnce(T) @ id,
     atomic_word_store(&(*cell).state, SET_ONCE_SET);
 }
 
-fn set_once_is_set(T: type, cell: &mut SetOnce(T)) -> bool {
+fn set_once_is_set(T: type, cell: &SetOnce(T)) -> bool {
     return atomic_word_load(&(*cell).state) == SET_ONCE_SET;
 }
 
-fn set_once_get(T: type, cell: &mut SetOnce(T)) -> T {
+fn set_once_get(T: type, cell: &SetOnce(T)) -> T {
     if (atomic_word_load(&(*cell).state) != SET_ONCE_SET) {
         set_once_unset_stop();
     }
@@ -4798,7 +4798,7 @@ let stop_cell_base = "
                    stopped: borrow MachineStopped[&kernel_world_stop], value: T) {
       (*cell).value = value;
   }
-  fn stop_cell_get(T: type, cell: &mut StopCell(T)) -> T {
+  fn stop_cell_get(T: type, cell: &StopCell(T)) -> T {
       return (*cell).value;
   }
 "
@@ -43073,6 +43073,15 @@ let ir_borrow_tests =
     private inline fn payload(l: borrow Live[g]) -> *Rec @ g { return &rec; }
     private fn move_loan(l: borrow Live[g], r: borrow Running[g]) -> *Rec @ g !{loan_transfer} {
       return " ^ body ^ "; }" in
+  let cell text = "struct no_copy AtomicWord { private value: usize; }
+    struct no_copy Lock { word: AtomicWord; }
+    struct no_copy Mixed { word: AtomicWord; value: usize; }
+    struct Cells { gate: AtomicWord; lock: Lock; many: [AtomicWord; 2]; mixed: Mixed;
+                   plain: usize; }
+    let mut cells: Cells;
+    fn bump(c: &AtomicWord) -> usize { return atomic_word_fetch_add(c, 1); }
+    fn peek(l: *Lock) -> usize { return atomic_word_load(&l.word); }
+    " ^ text in
   let guard_row = ["B3 guard outlives its authority, certain, authority"] in
   let scope text = authority_guard_fixture ^ text in
   let affine_scope text = "affine" ^ String.sub (scope text) 6
@@ -43110,6 +43119,17 @@ let ir_borrow_tests =
       "let r: &mut V = &v; let n: usize = v.len; r.len = n;";
     body "B1 control: the place is read after the last use" []
       "let r: &mut V = &v; r.len = 4; let n: usize = v.len; u.len = n;";
+    case "B2 control: an atomic operation through a shared reference" []
+      (cell "fn f(c: &Cells) -> usize { return bump(&c.gate) + atomic_word_load(&c.lock.word)
+           + atomic_word_load(&c.many[1]) + peek(&c.lock); }
+         fn both_(a: &Cells, b: &Cells) -> usize { return f(a) + f(b); }
+         fn two() -> usize { return both_(&cells, &cells); }");
+    Alcotest.test_case "B2: only a cell may be written through a shared reference" `Quick
+      (fun () -> List.iter (fun body ->
+        expect_type_error "cannot write through a shared reference"
+          (cell ("fn f(c: &Cells) { " ^ body ^ " }")) ())
+        ["let p: *usize = &c.plain; *p = 1;";
+         "let m: &mut AtomicWord = &c.gate;"; "let m: *Mixed = &c.mixed;"]);
     body "B2: a write to a frozen place" ["B2 place used by name, certain"]
       "let r: &V = &v; v.len = 4; let n: usize = r.other; u.len = n;";
     body "B2 control: a write after the last read" []

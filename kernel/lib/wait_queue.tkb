@@ -118,7 +118,7 @@ fn wait_queue_remove(head: &mut WaitQueueHead @ h, registration: sink WaitQueueR
 // each Wake returns, until Done. Every entry is returned, including one
 // whose waiter a previous walk already woke: that waiter may have rechecked,
 // found nothing, and slept again on the same entry (do_poll's loop).
-fn wait_queue_wake_from(head: &mut WaitQueueHead, from: usize) -> WaitQueueWakeStep {
+fn wait_queue_wake_from(head: &WaitQueueHead, from: usize) -> WaitQueueWakeStep {
     for slot: usize in 0..<WAIT_QUEUE_ENTRIES {
         if (slot >= from && (*head).entries[slot].used) {
             return WaitQueueWakeStep::Wake(((*head).entries[slot].waiter, slot + 1));
@@ -128,7 +128,7 @@ fn wait_queue_wake_from(head: &mut WaitQueueHead, from: usize) -> WaitQueueWakeS
 }
 
 // Entries in use (linux_user/wait_queue).
-fn wait_queue_count(head: &mut WaitQueueHead) -> usize {
+fn wait_queue_count(head: &WaitQueueHead) -> usize {
     let mut count: usize = 0;
     for slot: usize in 0..<WAIT_QUEUE_ENTRIES {
         if ((*head).entries[slot].used) { count = count + 1; }

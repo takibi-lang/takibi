@@ -35,7 +35,7 @@ must_use variant SetOnceBegin[cell: addr] {
     Claimed(SetOnceClaim[cell]);
 }
 
-fn set_once_claim(T: type, cell: &mut SetOnce(T) @ id) -> SetOnceBegin[id] {
+fn set_once_claim(T: type, cell: &SetOnce(T) @ id) -> SetOnceBegin[id] {
     if (atomic_word_compare_exchange(&(*cell).state, SET_ONCE_EMPTY, SET_ONCE_CLAIMED)) {
         let mut claim: SetOnceClaim[id] = { 1 };
         return SetOnceBegin::Claimed(claim);
@@ -50,11 +50,11 @@ fn set_once_publish(T: type, cell: &mut SetOnce(T) @ id,
     atomic_word_store(&(*cell).state, SET_ONCE_SET);
 }
 
-fn set_once_is_set(T: type, cell: &mut SetOnce(T)) -> bool {
+fn set_once_is_set(T: type, cell: &SetOnce(T)) -> bool {
     return atomic_word_load(&(*cell).state) == SET_ONCE_SET;
 }
 
-fn set_once_get(T: type, cell: &mut SetOnce(T)) -> T {
+fn set_once_get(T: type, cell: &SetOnce(T)) -> T {
     if (atomic_word_load(&(*cell).state) != SET_ONCE_SET) {
         set_once_unset_stop();
     }
@@ -73,7 +73,7 @@ struct PinSharingHandles {
 must_use variant PinSharingHandleRead { Unpublished; Ready(RegionHandle(PinSharingCell)); }
 
 #[test_only]
-fn set_once_pin_sharing_handle(cell: &mut SetOnce(PinSharingHandles),
+fn set_once_pin_sharing_handle(cell: &SetOnce(PinSharingHandles),
                               index: {0..<PIN_SHARING_HANDLES as usize}) -> PinSharingHandleRead {
     if (set_once_is_set(cell) == false) { return PinSharingHandleRead::Unpublished; }
     return PinSharingHandleRead::Ready((*cell).value.items[index]);

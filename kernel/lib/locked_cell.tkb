@@ -117,7 +117,7 @@ private linear struct LockedCellGuard[cell: addr] {
 // global: .bss is zeroed and a zeroed word is SPIN_LOCK_FREE, and
 // explicitly resetting a live lock can release it while another core
 // holds it. See kernel/lib/mutex.tkb for the zero-initialization contract.
-fn locked_cell_take(T: type, cell: &mut LockedCell(T) @ id)
+fn locked_cell_take(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellGuard[id]
         !{acquires_lock_40_locked_cell, lock_guard_40_locked_cell} {
     let mut g: LockedCellGuard[id] = { mutex_acquire(&(*cell).lock) };
@@ -125,7 +125,7 @@ fn locked_cell_take(T: type, cell: &mut LockedCell(T) @ id)
 }
 
 // Linear, so forgetting this is a compile error on every path.
-fn locked_cell_give(T: type, cell: &mut LockedCell(T) @ id,
+fn locked_cell_give(T: type, cell: &LockedCell(T) @ id,
                     g: sink LockedCellGuard[id]) {
     mutex_release(&(*cell).lock, g.flags);
 }
@@ -143,19 +143,19 @@ fn locked_cell_value(T: type, g: borrow LockedCellGuard[id],
 // locked_cell_record; `unsafe`, because the exclusion is the boot order or
 // the stopped world, not the lock. Give it back with
 // locked_cell_give_unlocked, never locked_cell_give.
-fn locked_cell_take_unlocked(T: type, cell: &mut LockedCell(T) @ id)
+fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellGuard[id] !{unsafe} {
     let mut g: LockedCellGuard[id] = { 0 };
     return g;
 }
 
-fn locked_cell_give_unlocked(T: type, cell: &mut LockedCell(T) @ id,
+fn locked_cell_give_unlocked(T: type, cell: &LockedCell(T) @ id,
                              g: sink LockedCellGuard[id]) !{unsafe} {}
 
 // Value operations do not export an alias. Both the guard and its cell are
 // borrowed for the operation, and their static cell identities must agree.
 fn locked_cell_load(T: type, g: borrow LockedCellGuard[id],
-                    cell: borrow &mut LockedCell(T) @ id) -> T {
+                    cell: borrow &LockedCell(T) @ id) -> T {
     return (*cell).value;
 }
 
@@ -167,7 +167,7 @@ fn locked_cell_store(T: type, g: borrow LockedCellGuard[id],
 // Observability, and public for the same reason spin_lock_is_held is: a
 // lock that never actually took would pass a take/give smoke test and
 // fail this. linux_user/locked_cell is the caller.
-fn locked_cell_is_held(T: type, cell: &mut LockedCell(T) @ id)
+fn locked_cell_is_held(T: type, cell: &LockedCell(T) @ id)
         -> bool !{unsafe} {
     return mutex_is_held(&(*cell).lock);
 }
@@ -197,14 +197,14 @@ private linear struct GuardedFieldGuard[lock: addr] {
 // masking lock's 40, makes taking it while a masking guard is live a lock
 // order error too -- the lockdep rule that an interrupt-safe lock never
 // nests an interrupt-unsafe one (kernel/CONCURRENCY.md, "Lock classes").
-fn guarded_field_take(m: &mut TaskMutex @ id) -> GuardedFieldGuard[id]
+fn guarded_field_take(m: &TaskMutex @ id) -> GuardedFieldGuard[id]
         !{no_handler_lock, acquires_lock_38_guarded_field, lock_guard_38_guarded_field} {
     task_mutex_acquire_short(m);
     let mut g: GuardedFieldGuard[id] = { 1 };
     return g;
 }
 
-fn guarded_field_give(g: sink GuardedFieldGuard[id], m: &mut TaskMutex @ id) {
+fn guarded_field_give(g: sink GuardedFieldGuard[id], m: &TaskMutex @ id) {
     let held: usize = g.held;
     task_mutex_release(m);
 }
@@ -234,7 +234,7 @@ fn locked_cell_value_reporter(T: type, cell: &mut LockedCell(T) @ id)
 // Unlocked value copies retain the boot accessor's explicit unsafe contract.
 // The PID contention fixture also uses them for its deliberate unlocked
 // negative control; ordinary PID minting uses guarded load/store instead.
-fn locked_cell_load_boot(T: type, cell: borrow &mut LockedCell(T) @ id)
+fn locked_cell_load_boot(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
     return (*cell).value;
 }
@@ -247,7 +247,7 @@ fn locked_cell_store_boot(T: type, cell: borrow &mut LockedCell(T) @ id,
 // A reporter copies values without locking. This is not a consistent snapshot
 // if a mutator is running; it carries the same explicit unsafe contract as
 // locked_cell_value_reporter and exports no alias.
-fn locked_cell_load_reporter(T: type, cell: borrow &mut LockedCell(T) @ id)
+fn locked_cell_load_reporter(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
     return (*cell).value;
 }

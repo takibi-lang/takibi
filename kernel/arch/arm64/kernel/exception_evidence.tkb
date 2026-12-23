@@ -3474,14 +3474,14 @@ private fn crash_snapshot_copy_published(cpu: CpuHere,
 // A reader owns the cell selected by its CpuHere even if its source is a
 // different, running CPU. A nested reader must not wait for the interrupted
 // reader, and only the successful claim is released.
-private fn crash_snapshot_read_claim(active: &mut AtomicWord @ slot)
+private fn crash_snapshot_read_claim(active: &AtomicWord @ slot)
         -> CrashSnapshotClaim[slot] {
     if (atomic_word_swap(active, 1) != 0) { return CrashSnapshotClaim::Busy; }
     let mut reader: CrashSnapshotReader[slot] = { 1 };
     return CrashSnapshotClaim::Acquired(reader);
 }
 
-private fn crash_snapshot_read_release(active: &mut AtomicWord @ slot,
+private fn crash_snapshot_read_release(active: &AtomicWord @ slot,
         reader: sink CrashSnapshotReader[slot]) {
     atomic_word_store(active, 0);
 }

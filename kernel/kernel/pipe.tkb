@@ -262,7 +262,7 @@ private inline fn pipe_lock(mutex: *TaskMutex @ id)
 
 // The parking take (maintainer D31): read, write and the ppoll
 // wait with a frame, reached through syscall_pipe_parked.
-private inline fn pipe_lock_parked(mutex: &mut TaskMutex @ id,
+private inline fn pipe_lock_parked(mutex: &TaskMutex @ id,
         frame: borrow FrameRef[process, ExceptionLevel::El0], original: ProcessWaitIdentity)
         !{locks, may_block, requires_irq_unmasked, unsafe, acquires_lock_30_connection,
           acquires(mutex)} {

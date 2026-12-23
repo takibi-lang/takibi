@@ -3353,6 +3353,19 @@ let reject_no_copy_whole_store senv loc ty =
       "struct no_copy '%s' cannot be assigned as a whole; use its field API"
       name))
 
+(* A cell type (docs/MEMORY_MODEL.md, section 1): AtomicWord, or a no_copy
+   struct with nothing but cells in it, as Atomic(T) and the lock types are.
+   A LockedCell is not one: it also holds the plain value. *)
+let rec is_cell_ty (senv : senv) ty = match struct_instance (repr ty) with
+  | Some (name, _) when name = Atomic_spec.cell_type -> true
+  | Some (name, args) when No_copy_registry.is_no_copy name ->
+      (match StringMap.find_opt name senv with
+       | Some ((_ :: _ as fields), _, _) ->
+           List.for_all (fun (_, field) ->
+             is_cell_ty senv (field_type_for_instance name args field)) fields
+       | _ -> false)
+  | _ -> false
+
 let reject_no_copy_value senv loc ty =
   reject_guarded_aggregate senv loc ty;
   match no_copy_in_value_ty senv ty with
@@ -8574,6 +8587,34 @@ and place_reads_through_shared_ref senv eenv tyenv fenv (e : Ast.expr) : bool =
        | _ -> place_reads_through_shared_ref senv eenv tyenv fenv base)
   | _ -> false
 
+(* B2: any holder of a &T may use atomic operations on a cell inside it. The
+   operations take a raw pointer to the cell, and no other safe code can write
+   a cell, so its address may be taken through a shared reference. A cell under
+   a readonly slice or an immutable global keeps the check. *)
+and is_shared_cell_place senv eenv tyenv fenv (e : Ast.expr) : bool =
+  let rec through_shared (e : Ast.expr) = match e.desc with
+    | FieldGet (base, _) ->
+        (match repr (infer_expr senv eenv tyenv fenv base) with
+         | TRef _ -> true
+         | _ -> through_shared base)
+    | Deref pointer ->
+        (match strip_singleton (infer_expr senv eenv tyenv fenv pointer) with
+         | TRef _ -> true
+         | _ -> false)
+    | Index (base, _) ->
+        (match repr (place_undecayed_type senv eenv tyenv fenv base) with
+         | TSlice _ -> false
+         | _ -> through_shared base)
+    | _ -> false
+  in
+  let place_ty () = match e.desc with
+    | FieldGet _ -> Some (place_undecayed_type senv eenv tyenv fenv e)
+    | Index _ -> Some (infer_expr senv eenv tyenv fenv e)
+    | _ -> None
+  in
+  through_shared e
+  && Option.fold ~none:false ~some:(is_cell_ty senv) (place_ty ())
+
 and check_no_write_through_shared_ref senv eenv tyenv fenv (e : Ast.expr) : unit =
   match e.desc with
   | Var _ ->
@@ -8626,6 +8667,7 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
      stay read-only even when the expected result is a raw pointer. *)
   (match wrap with
    | `Ref -> ()
+   | `Ptr when is_shared_cell_place senv eenv tyenv fenv inner -> ()
    | `Ptr | `RefMut -> check_no_write_through_shared_ref senv eenv tyenv fenv inner);
   (match inner.desc with
    | Var name ->
