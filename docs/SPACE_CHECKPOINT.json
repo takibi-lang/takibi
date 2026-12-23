@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "3f12b8fd861a49acc5b9b2d1da94344fd45e9dac6f3e7bd61c2e89c3f8337184",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto bceec83f: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2256 (with #2257, #2254, #2248): the checks of the compiler follow the order in which operands run. Only compiler sources change; no .tkb, C, assembly or linker source of the kernel does. Accounting boundary: both linked arm64 kernels and production images, scripts/space_delta.py against 4b5c089d9. Previous review: issue #1714.",
+  "decision": "reuse",
+  "source_sha256": "749927351e67d1d61196cd4bd22a80c73d374fd1448385afa45e3574759da44b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 41ffeb10: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2230: the Makefile recipe of the production boot passes QEMU port numbers to the host-side runner. No kernel, compiler or linker source changes. Previous review: issue #1714.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both production images are byte-identical to the base. Text, data, BSS and usable_ram_start of both test-root kernels are unchanged and no data or read-only symbol changed size. No kernel site needed an edit.",
+  "assessment": "Reused: a recipe that only starts a guest cannot change an image, its layout or a pool. The #1714 measurement describes the same images.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
