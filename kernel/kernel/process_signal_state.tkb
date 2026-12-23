@@ -18,7 +18,7 @@
 // Invariant, for every signal: caught has its bit exactly when the table's
 // handler is above 1, ignored exactly when it is 1. A zeroed record holds it.
 // The functions that write the table write the masks too, in a hold of the
-// run lock. A sender (GitHub issue #2402) holds that lock and reads only the
+// run lock (for a fork, see the writers below). A sender (GitHub issue #2402) holds that lock and reads only the
 // masks, so it sees the old action or the new one, never a part of each: the
 // signal is sent before the change or after it, as Linux's siglock orders
 // them. The process itself may read the table without the lock, because
@@ -153,13 +153,19 @@ inline fn process_signals_ignored(run: borrow &ProcessRunPart) -> u64 {
     return run.actions.ignored;
 }
 
-// The four functions below are the only writers of the table and of the
-// masks. Each is one hold of the run lock, which a sender takes too, so a
-// sender sees both masks as they were before the call or after it, never one
-// of each. It never reads the table; only the process does, and it is in this
-// call, not yet running or already gone. Either order of a send and an
-// rt_sigaction is one Linux allows: do_sigaction and the sender take the
-// same siglock.
+// The functions below are the only writers of the table and of the masks.
+// Except for a fork, each is one hold of the run lock, which a sender takes
+// too, so a sender sees both masks as they were before the call or after it,
+// never one of each. It never reads the table; only the process does, and it
+// is in this call or already gone. Either order of a send and an rt_sigaction
+// is one Linux allows: do_sigaction and the sender take the same siglock.
+//
+// A fork writes the child's table before the hold and its masks in the hold
+// that publishes it, so the 992 bytes are not copied under a global lock. No
+// lock is needed for the copy: only the parent writes the parent's table, and
+// it is in this fork; the child's belongs to its creator, and no sender finds
+// the child before that hold. The parent's masks are those of the table that
+// was copied, because its actions cannot change until the fork returns.
 fn process_signal_action_store(own: borrow &mut ProcessOwnPart,
                                run: borrow &mut ProcessRunPart,
                                index: {0..<PROCESS_SIGNAL_ACTIONS as usize},
@@ -175,26 +181,33 @@ fn process_signal_action_store(own: borrow &mut ProcessOwnPart,
     }
 }
 
+// The child's table is the parent's: what process_signal_state_publish wants
+// before it gives the child the parent's masks. Dropped when no child is made.
+private affine view ProcessSignalActionsCopied[parent: usize, child: usize];
+
 // Linux: a forked child inherits its parent's actions and mask.
-fn process_signal_state_inherit(own: borrow &mut ProcessOwnPart,
-                                run: borrow &mut ProcessRunPart,
-                                parent_own: borrow &ProcessOwnPart,
-                                parent_mask: u64) {
-    let mut caught: u64 = 0;
-    let mut ignored: u64 = 0;
+fn process_signal_actions_copy(parent: borrow ProcessCurrent[from, phase],
+                               creating: borrow ScheduledProcessOwner[to])
+        -> ProcessSignalActionsCopied[from, to] !{unsafe} {
+    let source: &ProcessOwnPart = scheduled_process_own_current(parent);
+    let copy: &mut ProcessOwnPart = scheduled_process_own_owned(creating);
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        let bit: u64 = (1 as u64) << (index as u64);
-        let mut action: SignalAction = parent_own.table[index];
-        own.table[index] = action;
-        if (action.handler == 1) {
-            ignored = ignored | bit;
-        } else if (action.handler > 1) {
-            caught = caught | bit;
-        }
+        let mut action: SignalAction = source.table[index];
+        copy.table[index] = action;
     }
-    run.actions.caught = caught;
-    run.actions.ignored = ignored;
-    run.signal_mask = parent_mask;
+    return view ProcessSignalActionsCopied[from, to];
+}
+
+fn process_signal_state_publish(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        parent: borrow ProcessCurrent[from, phase],
+        creating: borrow ScheduledProcessOwner[to],
+        copied: sink ProcessSignalActionsCopied[from, to]) !{unsafe} {
+    let source: &ProcessRunPart = &scheduled_process_record_current(parent).run.part;
+    let run: &mut ProcessRunPart = &scheduled_process_record_owned(creating).run.part;
+    run.actions.caught = source.actions.caught;
+    run.actions.ignored = source.actions.ignored;
+    run.signal_mask = source.signal_mask;
 }
 
 // Linux's flush_signal_handlers, for execve: every caught signal goes back to

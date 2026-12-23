@@ -594,7 +594,8 @@ stopped.
 The action table is the process's own, in `ProcessOwnPart`; a sender on
 another CPU never reads it. What a sender needs is in two masks under the
 run lock, caught and ignored, and every function that writes the table
-writes the masks in one hold (GitHub issue #2402). So a sender sees the old
+writes the masks in one hold (GitHub issue #2402); a fork copies the table
+first, while nobody can find the child, and only the masks in the hold. So a sender sees the old
 action or the new one: a signal is sent before `rt_sigaction` or after it.
 
 Fork takes effect in one hold of the run lock (GitHub issue #2401). Before

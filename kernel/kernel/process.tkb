@@ -3166,7 +3166,7 @@ fn scheduled_process_copy_executable_path(
 }
 
 // What only the parent uses, copied before the child is published. The signal
-// state goes over in the publish hold (process_signal_state_inherit).
+// state goes over in process_signal_actions_copy and process_signal_state_publish.
 private fn scheduled_process_copy_own_state(parent: borrow ProcessCurrent[p, ProcessState::Running],
         child: borrow ScheduledProcessOwner[c]) !{unsafe} {
     // Linux: fork and vfork keep the alternate signal stack (only a
@@ -9963,6 +9963,10 @@ private fn kernel_process_block_would_miss(
     // rerun meets it at the Block return (syscall_block_interrupt) and
     // answers EINTR or restarts, instead of sleeping beside it.
     // kernel/models/Wait4Block.tla checks this re-check (SIGRECHECK).
+    // The run part is looked up once; PollTable and Signal use the words below.
+    let mut pending: u64 = 0;
+    let mut masked: u64 = 0;
+    let mut ended: bool = false;
     if (reason != ProcessWaitReason::None &&
         reason != ProcessWaitReason::Ext2Mutation &&
         reason != ProcessWaitReason::Ext2ReaderDrain &&
@@ -9971,9 +9975,16 @@ private fn kernel_process_block_would_miss(
         reason != ProcessWaitReason::Ext2KeyedRead &&
         reason != ProcessWaitReason::Ext2GuardedMutation &&
         reason != ProcessWaitReason::Ext2GuardedReaderAdmission &&
-        reason != ProcessWaitReason::TaskMutex &&
-        process_signal_interrupt_of(scheduled_process_run_live_locked(guard, from)) != 0) {
-        return true;
+        reason != ProcessWaitReason::TaskMutex) {
+        let run: &ProcessRunPart = scheduled_process_run_live_locked(guard, from);
+        pending = run.pending_signals[0];
+        masked = run.signal_mask;
+        if (pending != 0) {
+            if (process_signal_interrupt_of(run) != 0) { return true; }
+            if (reason == ProcessWaitReason::PollTable) {
+                ended = process_poll_signal_of(run);
+            }
+        }
     }
     match reason {
         // Not a wait: nothing blocks with it.
@@ -10063,17 +10074,16 @@ private fn kernel_process_block_would_miss(
         // NoSleepWithSignal). A caught signal is already answered above;
         // this adds one whose default action ends the process.
         ProcessWaitReason::PollTable => {
-            return scheduled_process_record_live_locked(guard, from).poll_triggered ||
-                process_poll_signal_of(scheduled_process_run_live_locked(guard, from));
+            return ended ||
+                scheduled_process_record_live_locked(guard, from).poll_triggered;
         }
         // A signal is raised under this lock (#570); one raised inside the
         // window is pending here.
         ProcessWaitReason::Signal => {
             let wait_set: u64 = scheduled_process_record_live_locked(guard, from).sigwait_set;
-            let waiting: &ProcessRunPart = scheduled_process_run_live_locked(guard, from);
             let terminating: u64 = (1 << 1) | (1 << 2) | (1 << 14);
-            let wanted: u64 = wait_set | (terminating & ~waiting.signal_mask);
-            return (waiting.pending_signals[0] & wanted) != 0;
+            let wanted: u64 = wait_set | (terminating & ~masked);
+            return (pending & wanted) != 0;
         }
     }
 }
@@ -14117,6 +14127,8 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
             scheduled_process_copy_command_line(current_authority, child_owner);
             scheduled_process_copy_own_state(current_authority, child_owner);
             scheduled_process_copy_affinity_mask(current_authority, child_owner);
+            let copied_actions =
+                process_signal_actions_copy(current_authority, child_owner);
             let ProcessPublishHold::Held(hold) =
                     scheduled_process_publish_begin() else {
                 ProcessPublishHold::NoPid => {
@@ -14131,19 +14143,15 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
             // as Linux's copy_process answers ERESTARTNOINTR. One the parent
             // blocks or ignores counts as sent before the fork. A signal
             // sent after this hold finds the child with its session.
-            let parent_run: &ProcessRunPart =
-                scheduled_process_run_live_locked(publish_guard, parent);
-            if (process_poll_signal_of(parent_run)) {
+            if (process_poll_signal_of(
+                    scheduled_process_run_live_locked(publish_guard, parent))) {
                 process_run_unlock(publish_guard);
                 scheduled_process_alloc_abandon(child_owner);
                 return ProcessCloneResult::Restart(current_authority);
             }
-            let parent_mask: u64 = parent_run.signal_mask;
             scheduled_process_publish(publish_guard, child_owner, child_pid);
-            process_signal_state_inherit(
-                scheduled_process_own_owned(child_owner),
-                scheduled_process_run_live_locked(publish_guard, child),
-                scheduled_process_own_current(current_authority), parent_mask);
+            process_signal_state_publish(publish_guard, current_authority,
+                                         child_owner, copied_actions);
             scheduled_process_owner_drop(child_owner);
             // GitHub issue #437: push at the HEAD of the sibling list.
             // O(1), and with one child it leaves first_child naming that
