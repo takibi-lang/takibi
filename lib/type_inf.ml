@@ -11049,6 +11049,16 @@ let reset_compilation_state () =
   negated_width_literals := [];
   open_bindings := [];
   exclusive_end_literals := [];
+  (* Set per function, but read by the globals' initializers too. *)
+  value_static_identities := StringMap.empty;
+  place_static_identities := StringMap.empty;
+  unwritten_params := StringSet.empty;
+  global_align_bytes_baseline := StringMap.empty;
+  var_align_bytes := StringMap.empty;
+  active_local_bindings := None;
+  Hashtbl.reset active_binding_types;
+  active_overflow_audit_sites := [];
+  inferred_effect_locs := StringMap.empty;
   type_checker_unsafe_use_marker := 0;  (* GitHub issue #328, fresh per compilation / per unit test *)
   type_checker_lint_active := false;
   Hashtbl.reset type_checker_consumed_unsafe_at;
@@ -19389,6 +19399,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
      before it are not checked against it; write the type where '%s' is \
      declared" b.open_name (to_string b.open_type) b.open_name)) in
   Hashtbl.reset settled_bindings;
+  let restore_claims = Range_obligation.snapshot () in
   let first = infer_program_once prog in
   match bindings_settled_late () with
   | [] when not !always_check_twice -> first
@@ -19396,6 +19407,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       List.iter (fun b -> Option.iter (fun id ->
         Hashtbl.replace settled_bindings id (type_for_next_check b.open_type))
         b.open_id) late;
+      restore_claims ();
       Fun.protect ~finally:(fun () -> Hashtbl.reset settled_bindings) (fun () ->
         let second = infer_program_once prog in
         match List.rev (bindings_settled_late ()) with

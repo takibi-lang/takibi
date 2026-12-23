@@ -381,3 +381,25 @@ let deferred_aligns : (Lexing.position, string * int option) Hashtbl.t =
    type_layout's mirror: Skew1580Variant's tag, Skew1580Loc's SrcLoc field
    and Skew1580Slice's slice length are lowered 64-bit. *)
 let fault_more_layouts = ref false
+
+(* What is recorded so far; the result puts it back. Type inference drops
+   the claims of its first check with this when it checks a program again
+   with the types that a later use settled (GitHub issue #2353). *)
+let snapshot () =
+  let claims = Hashtbl.fold (fun key (text, sites) saved ->
+    (key, text, Hashtbl.copy sites) :: saved) table [] in
+  let rows = !omissions in
+  let offsets = Hashtbl.copy deferred_offsets in
+  let sizes = Hashtbl.copy deferred_sizes in
+  let aligns = Hashtbl.copy deferred_aligns in
+  let put_back table saved =
+    Hashtbl.reset table;
+    Hashtbl.replace_seq table (Hashtbl.to_seq saved) in
+  fun () ->
+    Hashtbl.reset table;
+    List.iter (fun (key, text, sites) ->
+      Hashtbl.replace table key (text, sites)) claims;
+    omissions := rows;
+    put_back deferred_offsets offsets;
+    put_back deferred_sizes sizes;
+    put_back deferred_aligns aligns

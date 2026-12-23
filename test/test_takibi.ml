@@ -33858,6 +33858,28 @@ let settled_late_tests =
       refused "drop `@ 3`" "let g: usize = 5 as usize @ 3;";
       accepted "fn f(x: usize @ k) { let i = 2 as {0..<4 as usize}; \
                 let j = x as u32; }");
+    t "the first check leaves no claim behind (#2353)" `Quick (fun () ->
+      let claim n = Range_obligation.record_size_omission Lexing.dummy_pos
+          ~rule:"test" ~claim:n in
+      let record lo = Range_obligation.record Lexing.dummy_pos
+          { rule = Range_obligation.Add; a = Any; b = Some Any; bits = 32;
+            signed = false; type_name = "u32"; lo; hi = 9 } in
+      let clear () =
+        Hashtbl.reset Range_obligation.table;
+        Range_obligation.omissions := Range_obligation.OmissionSet.empty in
+      clear ();
+      Range_obligation.enabled := true;
+      Fun.protect ~finally:(fun () ->
+          Range_obligation.enabled := false; clear ())
+        (fun () ->
+          let held () = (Hashtbl.length Range_obligation.table,
+            Range_obligation.OmissionSet.cardinal !Range_obligation.omissions) in
+          claim "a"; record 1;
+          let restore = Range_obligation.snapshot () in
+          claim "b"; record 2;
+          Alcotest.(check (pair int int)) "both" (2, 2) (held ());
+          restore ();
+          Alcotest.(check (pair int int)) "the first" (1, 1) (held ())));
     t "a second check changes no answer" `Quick (fun () ->
       Type_inf.always_check_twice := true;
       Fun.protect ~finally:(fun () -> Type_inf.always_check_twice := false)
