@@ -88,6 +88,62 @@ fn test_struct_align() {
     uart_puts("done\r\n");
 }
 
+// GitHub issue #2282: zero_fill clears the bytes between and after the fields
+// too. Every place below holds 0x5a in each byte before it is cleared.
+struct Gap { a: u8; b: u32; }
+struct Tail { a: u64; b: u8; }
+struct Wide { a: u8; b: u32; c: [u8; 56]; }
+
+noinline fn dirty(v: borrow []u8) {
+    for i in 0..<v.len { v[i] = 0x5a; }
+}
+
+noinline fn print_zero(label: *u8, v: borrow []u8) {
+    let mut sum: usize = 0;
+    for i in 0..<v.len { sum = sum + (v[i] as usize); }
+    uart_puts(label);
+    if (sum == 0) { uart_puts("zero\r\n"); } else { uart_puts("NOT zero\r\n"); }
+}
+
+noinline fn clear_gap(p: borrow uninit &mut Gap) { zero_fill(p); }
+
+fn test_zero_fill_padding() {
+    let mut gap: Gap;
+    zero_fill(&gap as []u8);
+    dirty(&gap as []u8);
+    zero_fill(&gap);
+    print_zero("zero_fill gap:   ", &gap as []u8);
+
+    zero_fill(&gap as []u8);
+    dirty(&gap as []u8);
+    clear_gap(&gap);
+    print_zero("zero_fill out:   ", &gap as []u8);
+
+    let mut tail: Tail;
+    zero_fill(&tail as []u8);
+    dirty(&tail as []u8);
+    zero_fill(&tail);
+    print_zero("zero_fill tail:  ", &tail as []u8);
+
+    let mut wide: Wide;
+    zero_fill(&wide as []u8);
+    dirty(&wide as []u8);
+    zero_fill(&wide);
+    print_zero("zero_fill wide:  ", &wide as []u8);
+
+    let mut many: [Gap; 4];
+    zero_fill(&many as []u8);
+    dirty(&many as []u8);
+    zero_fill(many as []Gap);
+    print_zero("zero_fill slice: ", &many as []u8);
+
+    zero_fill(&many as []u8);
+    dirty(&many as []u8);
+    zero_fill(&many);
+    print_zero("zero_fill array: ", &many as []u8);
+}
+
 fn app_main() {
     test_struct_align();
+    test_zero_fill_padding();
 }

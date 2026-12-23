@@ -6,3 +6,9 @@ odds[0]:         aligned
 odds[1]:         aligned
 odds[2]:         aligned
 done
+zero_fill gap:   zero
+zero_fill out:   zero
+zero_fill tail:  zero
+zero_fill wide:  zero
+zero_fill slice: zero
+zero_fill array: zero

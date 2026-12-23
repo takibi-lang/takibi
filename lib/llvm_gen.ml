@@ -5999,12 +5999,51 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          zero over every byte of the destination, padding included. A
          slice is cleared element by element in a phi loop, as slice_copy
          is, so a dynamic length never becomes a memset libcall on bare
-         metal; a pointee is one store of its LLVM zero value, whose
-         explicit padding members are zero too. *)
+         metal; a pointee is one store of its LLVM zero value.
+         GitHub issue #2282: such a store writes the fields only. A type
+         with bytes between or after its fields is cleared by integer
+         stores of its alignment's width over its whole size instead. *)
       let (dt, dv) = gen_expr locals d_e in
       let rec strip = function
         | TypeSingleton (t, _) | TypeRefined (_, _, t, _) -> strip t
         | t -> t in
+      let rec has_gaps dl t = match classify_type t with
+        | TypeKind.Struct ->
+            let members = Array.to_list (struct_element_types t) in
+            let used = List.fold_left (fun sum m ->
+              Int64.add sum (Llvm_target.DataLayout.abi_size m dl)) 0L members in
+            used < Llvm_target.DataLayout.abi_size t dl || List.exists (has_gaps dl) members
+        | TypeKind.Array -> has_gaps dl (element_type t)
+        | _ -> false in
+      (* The unit and the number of units that cover one value of [t]. *)
+      let units t = match !target_data with
+        | Some dl when has_gaps dl t ->
+            let width = min 8 (Llvm_target.DataLayout.abi_align t dl) in
+            Some (integer_type context (8 * width),
+                  Int64.div (Llvm_target.DataLayout.abi_size t dl) (Int64.of_int width))
+        | _ -> None in
+      let clear_loop el dptr n ~unaligned =
+        let usz = usize_lltype () in
+        let cur_f   = block_parent (insertion_block builder) in
+        let pre_bb  = insertion_block builder in
+        let cond_bb = append_block context "zf_cond" cur_f in
+        let body_bb = append_block context "zf_body" cur_f in
+        let exit_bb = append_block context "zf_exit" cur_f in
+        ignore (build_br cond_bb builder);
+        position_at_end cond_bb builder;
+        let i_phi = build_phi [ (const_int usz 0, pre_bb) ] "zf_i" builder in
+        let cmp = build_icmp Icmp.Ult i_phi n "zf_cmp" builder in
+        ignore (build_cond_br cmp body_bb exit_bb builder);
+        position_at_end body_bb builder;
+        let dp = build_gep el dptr [| i_phi |] "zf_dp" builder in
+        let zero_store = build_store (const_null el) dp builder in
+        (* Slicing makes no new alignment promise. The backend can
+           split the store in the existing MMU-off strict-align closure. *)
+        if unaligned then set_alignment 1 zero_store;
+        let i_next = build_add i_phi (const_int usz 1) "zf_next" builder in
+        add_incoming (i_next, insertion_block builder) i_phi;
+        ignore (build_br cond_bb builder);
+        position_at_end exit_bb builder in
       (match strip dt with
        | TypeSlice (elem_ty, min_len, access) ->
            let usz = usize_lltype () in
@@ -6040,29 +6079,21 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              | _ -> None in
            let el, n = match words with
              | Some count -> i64_type context, const_int usz count
-             | None -> ltype_of_ast elem_ty, slice_len dv in
-           let cur_f   = block_parent (insertion_block builder) in
-           let pre_bb  = insertion_block builder in
-           let cond_bb = append_block context "zf_cond" cur_f in
-           let body_bb = append_block context "zf_body" cur_f in
-           let exit_bb = append_block context "zf_exit" cur_f in
-           ignore (build_br cond_bb builder);
-           position_at_end cond_bb builder;
-           let i_phi = build_phi [ (const_int usz 0, pre_bb) ] "zf_i" builder in
-           let cmp = build_icmp Icmp.Ult i_phi n "zf_cmp" builder in
-           ignore (build_cond_br cmp body_bb exit_bb builder);
-           position_at_end body_bb builder;
-           let dp = build_gep el dptr [| i_phi |] "zf_dp" builder in
-           let zero_store = build_store (const_null el) dp builder in
-           (* Slicing makes no new alignment promise. The backend can
-              split the store in the existing MMU-off strict-align closure. *)
-           if Option.is_some words then set_alignment 1 zero_store;
-           let i_next = build_add i_phi (const_int usz 1) "zf_next" builder in
-           add_incoming (i_next, insertion_block builder) i_phi;
-           ignore (build_br cond_bb builder);
-           position_at_end exit_bb builder
+             | None ->
+                 let el = ltype_of_ast elem_ty in
+                 (match units el with
+                  | None -> el, slice_len dv
+                  | Some (word, count) ->
+                      word, build_mul (slice_len dv) (const_of_int64 usz count false)
+                        "zf_words" builder) in
+           clear_loop el dptr n ~unaligned:(Option.is_some words)
        | TypePtr t | TypeRefMut t ->
-           ignore (build_store (const_null (ltype_of_ast t)) dv builder)
+           let whole = ltype_of_ast t in
+           (match units whole with
+            | None -> ignore (build_store (const_null whole) dv builder)
+            | Some (word, count) ->
+                clear_loop word dv (const_of_int64 (usize_lltype ()) count false)
+                  ~unaligned:false)
        | _ -> raise (Error "BUG: zero_fill on a non-slice, non-pointer \
                             (type_inf should reject)"));
       (TypeVoid, const_null (i1_type context))
