@@ -43651,6 +43651,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
                   [ ".address : usize"; "store volatile (*%"; ").status := 1 u32";
                     "load copy volatile (*%" ]));
     Alcotest.test_case "device protocol operations say what they do" `Quick (fun () ->
+      Compilation_state.reset ();
       Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
       Protocol_decl.device_semantics_files := [ "dev.tkb" ];
       Fun.protect ~finally:(fun () -> Protocol_decl.device_semantics_files := [])
@@ -43687,7 +43688,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         let lexbuf = Lexing.from_string
             (In_channel.with_open_bin path In_channel.input_all) in
         Lexing.set_filename lexbuf file;
-        Hashtbl.reset Device_protocol_registry.operations;
+        Compilation_state.reset ();
         Protocol_decl.device_semantics_files := [ file ];
         let prog = Fun.protect
             ~finally:(fun () -> Protocol_decl.device_semantics_files := [])
