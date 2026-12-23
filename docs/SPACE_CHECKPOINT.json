@@ -1,12 +1,12 @@
 {
   "date": "2026-12-23",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "a650d666ea42f71921cd6b1b0ef88f04298b009acc9dca6b2b02ee754a3856c3",
-  "workload": "Issue #2324, a checker rule on the stack of #2304 to #1776. Accounting boundary: the objects of the 31 kernel compile commands with the compiler before and after. Previous review: the entry before this one.",
+  "decision": "reuse",
+  "source_sha256": "59536126ea623137ce4240a312717a620c96f150bedb61f2c0c03b00810fe395",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 66bbd560: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e5b1dbe0: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/reuse). Issue #1841 slice 25: the riscv32 user entry, and architecture-neutral names for the leaves it shares with arm64. Previous review: issue #1841 slice 24.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No kernel byte changes.",
+  "assessment": "The arm64 pool measurement is reused. The four arm64 kernel objects were compared: every function keeps its bytes, four differ in symbol names and two constants are new. No data and no allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
