@@ -32,6 +32,10 @@ import sys
 import time
 from pathlib import Path
 
+from peer_frame_checksums import CheckedSocket, Ledger
+
+LEDGER = Ledger()
+
 QEMU_HOST = "127.0.0.1"
 MODE_FLAGS = {"--fast"}
 RAW_ARGS = sys.argv[1:]
@@ -1131,7 +1135,7 @@ def send_until_reply(sock: socket.socket, frame: bytes, check) -> bool:
 
 def main() -> int:
     phase_note("peer", "begin")
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock = CheckedSocket(socket.socket(socket.AF_INET, socket.SOCK_DGRAM), LEDGER)
     sock.bind((QEMU_HOST, LOCAL_PORT))
     sock.settimeout(RETRY_TIMEOUT_SECS)
 
@@ -1270,4 +1274,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(LEDGER.finish(main()))

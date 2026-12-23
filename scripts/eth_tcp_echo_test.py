@@ -33,6 +33,12 @@ import sys
 import time
 from pathlib import Path
 
+# This peer runs under sudo: leave no root-owned bytecode in the tree.
+sys.dont_write_bytecode = True
+from peer_frame_checksums import Ledger  # noqa: E402
+
+LEDGER = Ledger()
+
 IFACE = os.environ.get("ETH_TEST_IFACE", "enp4s0")
 
 SUBNET = [int(part) for part in os.environ.get("ETH_TEST_SUBNET", "192.168.10").split(".")]
@@ -151,6 +157,7 @@ def recv_reply(sock: socket.socket, sent_frame: bytes, timeout: float):
             continue
         if reply[12:14] != bytes([0x08, 0x00]):
             continue
+        LEDGER.check(reply)
         return reply
     return None
 
@@ -977,4 +984,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(LEDGER.finish(main()))

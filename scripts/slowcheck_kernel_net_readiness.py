@@ -62,6 +62,7 @@ def load(budgets):
     probe = (
         "import runpy, sys, json, time;"
         "sys.argv = ['kernel_net_test.py'];"
+        f"sys.path.insert(0, {str(PEER.parent)!r});"
         f"m = runpy.run_path({str(PEER)!r}, run_name='not_main');"
         "print(json.dumps({'budget': m['MARKER_BUDGET_SECONDS'],"
         " 'outer': m['OUTER_BUDGET_SECONDS'],"
@@ -101,6 +102,7 @@ def timed_wait(exists_after, idle_first=0.0):
         probe = (
             "import runpy, sys, time;"
             "sys.argv = ['kernel_net_test.py'];"
+            f"sys.path.insert(0, {str(PEER.parent)!r});"
             f"m = runpy.run_path({str(PEER)!r}, run_name='not_main');"
             "from pathlib import Path;"
             f"time.sleep({idle_first!r});"
