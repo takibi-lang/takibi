@@ -1,0 +1,81 @@
+// GitHub issue #1841 slice 23: what kernel/kernel/syscall.tkb asks about the
+// way into the kernel and the saved registers of a syscall, so that it names
+// no AArch64 syndrome, instruction or register number. A riscv tree supplies
+// the same names over scause, ecall and a0-a7.
+//
+// The functions do what the call sites did before the move; none of them reads
+// user memory.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - The word user_entry.S passes as `esr` is taken as it is: nothing here
+//   checks that it came from this exception.
+// - frame_syscall_result_set stores x0 directly. el0_context_set_x0 is the
+//   assembly helper for a frame about to be resumed.
+use "kernel/arch/arm64/kernel/frame_ref.tkb";
+
+private const SYNDROME_CLASS_SHIFT: usize = 26;
+private const SYNDROME_CLASS_MASK: usize = 0x3F;
+
+// The cause of an exception, and its value for a syscall (EC of an SVC from
+// AArch64 state).
+const SYNDROME_CLASS_SYSCALL: usize = 0x15;
+inline fn syndrome_class(esr: usize) -> usize {
+    return (esr >> SYNDROME_CLASS_SHIFT) & SYNDROME_CLASS_MASK;
+}
+
+// GitHub issue #1373: the signal a lower-EL synchronous exception that is
+// not a syscall, and that the kernel did not resolve, ends the process with
+// -- Linux arm64's choice (arch/arm64/mm/fault.c fault_info, traps.c).
+// Instruction and data aborts are SIGSEGV, except an alignment fault and a
+// synchronous external abort, which are SIGBUS; a misaligned PC or SP is
+// SIGBUS; a breakpoint instruction is SIGTRAP; everything else, the
+// undefined instruction (EC 0) first, is SIGILL.
+private const USER_FAULT_SIGILL: usize = 4;
+private const USER_FAULT_SIGTRAP: usize = 5;
+private const USER_FAULT_SIGBUS: usize = 7;
+private const USER_FAULT_SIGSEGV: usize = 11;
+
+fn user_fault_signal(esr: usize) -> usize {
+    let exception_class: usize = syndrome_class(esr);
+    if (exception_class == 0x20 || exception_class == 0x24) {
+        let status: usize = esr & 0x3F;
+        if (status == 0x21 || status == 0x10) { return USER_FAULT_SIGBUS; }
+        return USER_FAULT_SIGSEGV;
+    }
+    if (exception_class == 0x22 || exception_class == 0x26) { return USER_FAULT_SIGBUS; }
+    if (exception_class == 0x3C) { return USER_FAULT_SIGTRAP; }
+    return USER_FAULT_SIGILL;
+}
+
+// The syscall instruction: (word & MASK) == INSTRUCTION. AArch64's is
+// SVC #imm16, 0xD4000001 with the immediate in bits 20..5.
+const SYSCALL_INSTRUCTION_MASK: u32 = 0xFFE0001F;
+const SYSCALL_INSTRUCTION: u32 = 0xD4000001;
+
+// The saved syscall registers: the number in x8, the arguments from x0 on.
+inline fn frame_syscall_number(frame: borrow FrameRef[process, level]) -> usize {
+    return frame_general(frame, 8);
+}
+
+inline fn frame_syscall_argument(frame: borrow FrameRef[process, level],
+                                 index: {0..<6 as usize}) -> usize {
+    return frame_general(frame, index);
+}
+
+// The result register, x0.
+inline fn frame_syscall_result_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                   value: usize) {
+    frame_general_set(frame, 0, value);
+}
+
+// The musl loader's PT_INTERP string, NUL included.
+const EXEC_MUSL_INTERPRETER_LENGTH: usize = 26;
+inline fn exec_musl_interpreter() -> [const u8; EXEC_MUSL_INTERPRETER_LENGTH..] {
+    return bs"/lib/ld-musl-aarch64.so.1\0" as [const u8; EXEC_MUSL_INTERPRETER_LENGTH..];
+}
+
+// uname(2)'s machine field.
+inline fn uname_machine() -> []const u8 {
+    return bs"aarch64";
+}

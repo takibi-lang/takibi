@@ -8,6 +8,7 @@ use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_memory.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/syscall_number.tkb";
+use "kernel/arch/@/kernel/syscall_entry.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/arch_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
@@ -934,8 +935,8 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
 const SYSCALL_EXEC_INTERPRETER_MAX: usize = 64;
 
 // The one interpreter this kernel maps: the musl loader. Its PT_INTERP
-// string, NUL included, is what a musl-linked Alpine binary carries.
-const EXEC_MUSL_INTERPRETER_LENGTH: usize = 26;
+// string, NUL included, is what a musl-linked Alpine binary carries
+// (exec_musl_interpreter, kernel/arch/@/kernel/syscall_entry.tkb).
 
 // GitHub issues #1723 and #1724: execve's syscall-time verdict and the exec
 // prepare (kernel_exec_resolve_musl_pair) judge the interpreter by this one
@@ -953,7 +954,7 @@ fn exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
         EXEC_MUSL_INTERPRETER_LENGTH > image.len - offset) {
         return false;
     }
-    let expected: [const u8; 26..] = bs"/lib/ld-musl-aarch64.so.1\0" as [const u8; 26..];
+    let expected: [const u8; EXEC_MUSL_INTERPRETER_LENGTH..] = exec_musl_interpreter();
     let actual: []u8 = image[offset..<image.len];
     for index: usize in 0..<EXEC_MUSL_INTERPRETER_LENGTH {
         if (index < actual.len) {
@@ -8893,25 +8894,25 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
             // x0; otherwise the call answers EINTR, with nanosleep's
             // remaining time written first.
             let number: usize =
-                syscall_number_canonical(frame_general(here, 8));
+                syscall_number_canonical(frame_syscall_number(here));
             if ((interruption.flags & LINUX_SA_RESTART) != 0 &&
                 syscall_never_restarts(number) == false) {
                 el0_context_retry_syscall(here);
-                value = frame_general(here, 0);
+                value = frame_syscall_argument(here, 0);
             } else {
                 value = LINUX_EINTR;
                 let mut remaining: usize = 0;
                 if (number == AARCH64_NR_NANOSLEEP) {
-                    remaining = frame_general(here, 1);
+                    remaining = frame_syscall_argument(here, 1);
                 } else if (number == AARCH64_NR_CLOCK_NANOSLEEP &&
-                           frame_general(here, 1) == 0) {
-                    remaining = frame_general(here, 3);
+                           frame_syscall_argument(here, 1) == 0) {
+                    remaining = frame_syscall_argument(here, 3);
                 } else if (number == AARCH64_NR_PPOLL &&
                            interruption.deadline != 0) {
                     // GitHub issue #1957: an interrupted timed ppoll
                     // writes the time left back before EINTR
                     // (fs/select.c poll_select_finish, PT_TIMESPEC).
-                    remaining = frame_general(here, 2);
+                    remaining = frame_syscall_argument(here, 2);
                 }
                 // An unwritable ppoll timeout keeps EINTR (Linux's
                 // `sticky:` path); nanosleep's rem answers EFAULT.
@@ -8925,7 +8926,7 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
         }
         SignalEntry::ReturnToUser => {
             at_return = true;
-            value = frame_general(here, 0);
+            value = frame_syscall_argument(here, 0);
             // GitHub issue #949: a pending, unmasked signal whose default
             // action terminates is taken first, at an SVC or not.
             match kernel_process_current_termination_signal_take() {
@@ -9062,7 +9063,7 @@ fn kernel_signal_return_deliver(frame: borrow FrameRef[process, ExceptionLevel::
         SignalDelivery::Resume(value) => {
             // At a return to user, value is the frame's own x0 unless a
             // handler was entered, so the store changes x0 only for one.
-            frame_general_set(frame, 0, value);
+            frame_syscall_result_set(frame, value);
             process_current_end(current_authority);
         }
         SignalDelivery::Terminate(end) => {
@@ -9104,7 +9105,7 @@ fn kernel_signal_return_deliver_selected(frame: borrow FrameRef[process, Excepti
             match signal_deliver(current, frame, SignalEntry::ReturnToUser) {
                 SignalDelivery::Resume(value) => {
                     kernel_process_close_slot_end(reserved);
-                    frame_general_set(frame, 0, value);
+                    frame_syscall_result_set(frame, value);
                     process_current_end(current);
                     return;
                 }
@@ -9327,10 +9328,6 @@ private fn signal_return_exit_action(frame: borrow FrameRef[process, ExceptionLe
     kernel_invariant_stop_with_frame(frame);
 }
 
-// AArch64 SVC #imm16: 0xD4000001 with the immediate in bits 20..5.
-const AARCH64_SVC_MASK: u32 = 0xFFE0001F;
-const AARCH64_SVC: u32 = 0xD4000001;
-
 // True when the instruction `frame` resumes at is an SVC. An unreadable PC
 // is not one: the process faults there before it can make a syscall.
 private fn signal_resumes_at_svc(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
@@ -9339,7 +9336,7 @@ private fn signal_resumes_at_svc(current_authority: borrow ProcessCurrent[curren
         UserReadRangeResult::Fault => { return false; }
         UserReadRangeResult::Ok(range) => {
             let (read_ok, instruction) = user_read_u32(range, 0);
-            return read_ok && (instruction & AARCH64_SVC_MASK) == AARCH64_SVC;
+            return read_ok && (instruction & SYSCALL_INSTRUCTION_MASK) == SYSCALL_INSTRUCTION;
         }
     }
 }
@@ -9505,10 +9502,10 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
     kernel_activity_note_syscall(raw_number);
     workload_ordinary_placement_note_syscall(number);
     let mut ext2_reader: SyscallExt2Reader = { false };
-    let exception_class: usize = (esr >> 26) & 0x3F;
+    let is_syscall: bool = syndrome_class(esr) == SYNDROME_CLASS_SYSCALL;
     let frame: MaybeFrame = match frame_sp {
         0 => {
-            if (exception_class == 0x15) {
+            if (is_syscall) {
                 // An excluded core reschedules, whichever core it is: the core-0
                 // special case outlived the peers' Migrate action (#1682).
                 kernel_process_reschedule_if_excluded_here();
@@ -9518,8 +9515,8 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
         _ => {
             let generation: usize = kernel_process_entry_generation();
             let original = frame_ref_from_el0_entry(frame_sp, generation);
-            let admitted: MaybeFrame = match exception_class {
-                0x15 => {
+            let admitted: MaybeFrame = match is_syscall as usize {
+                1 => {
                     let checked: MaybeFrame = match kernel_process_syscall_migration_prepare(generation) {
                         SyscallMigrationAdmission::Admitted => { MaybeFrame::Frame(original) }
                         SyscallMigrationAdmission::Requested(pending) => {
@@ -9576,29 +9573,6 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
     return (action_code, action_value);
 }
 
-// GitHub issue #1373: the signal a lower-EL synchronous exception that is
-// not a syscall, and that the kernel did not resolve, ends the process with
-// -- Linux arm64's choice (arch/arm64/mm/fault.c fault_info, traps.c).
-// Instruction and data aborts are SIGSEGV, except an alignment fault and a
-// synchronous external abort, which are SIGBUS; a misaligned PC or SP is
-// SIGBUS; a breakpoint instruction is SIGTRAP; everything else, the
-// undefined instruction (EC 0) first, is SIGILL.
-const LINUX_SIGILL: usize = 4;
-const LINUX_SIGTRAP: usize = 5;
-const LINUX_SIGBUS: usize = 7;
-
-fn el0_fault_signal(esr: usize) -> usize {
-    let exception_class: usize = (esr >> 26) & 0x3F;
-    if (exception_class == 0x20 || exception_class == 0x24) {
-        let status: usize = esr & 0x3F;
-        if (status == 0x21 || status == 0x10) { return LINUX_SIGBUS; }
-        return LINUX_SIGSEGV;
-    }
-    if (exception_class == 0x22 || exception_class == 0x26) { return LINUX_SIGBUS; }
-    if (exception_class == 0x3C) { return LINUX_SIGTRAP; }
-    return LINUX_SIGILL;
-}
-
 // GitHub issue #1373: user_entry.S's answer to a lower-EL synchronous
 // exception that is neither a syscall nor a data abort the kernel resolved
 // (stack growth, COW, an mmap region's first touch). The faulting process
@@ -9614,7 +9588,7 @@ fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize, frame_sp: usize)
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return (0, 0); }
     };
-    let signal: usize = el0_fault_signal(esr);
+    let signal: usize = user_fault_signal(esr);
     kernel_boot_log_el0_fault(kernel_process_current_pid(), signal, esr, fault_address);
     if (kernel_process_is_child(current_authority) == false) {
         // PID 1: Linux panics ("Attempted to kill init!"), so this kernel
@@ -10836,7 +10810,7 @@ private fn syscall_uname_with(slot: borrow SyscallSlot[0],
             uname_write_field(uname_bytes[3 * UTSNAME_FIELD_SIZE..<4 * UTSNAME_FIELD_SIZE],
                               bs"#1");
             uname_write_field(uname_bytes[4 * UTSNAME_FIELD_SIZE..<5 * UTSNAME_FIELD_SIZE],
-                              bs"aarch64");
+                              uname_machine());
             uname_write_field(uname_bytes[5 * UTSNAME_FIELD_SIZE..<6 * UTSNAME_FIELD_SIZE],
                               bs"(none)");
             match copy_to_user(current_authority, range, uname_bytes) {
@@ -11684,8 +11658,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
     };
-    let exception_class: usize = (esr >> 26) & 0x3F;
-    if (exception_class != 0x15) { return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority); }
+    if (syndrome_class(esr) != SYNDROME_CLASS_SYSCALL) { return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority); }
     // GitHub issue #1953: a listener whose last reference went with
     // connections queued (an exit's reap, exec's close-on-exec, dup3 over
     // it) is reset and freed by the next syscall; one load when none is.
