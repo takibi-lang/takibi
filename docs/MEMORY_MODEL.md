@@ -508,7 +508,7 @@ Counts are from text searches at 27230cc5 and are approximate.
 | Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
 | `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
 | Packet headers, 14 functions | legal: the header view is made again after the slice below it was used, mostly for a checksum |
-| `syscall_scratch`, 3 functions | **not legal as written**: `syscall_exec_script_prefix`, `syscall_exec_argv_append_line` and `syscall_exec_elf_interpreter` use one buffer of the call's own slot again while an earlier slice of it is live. Seven more did |
+| `syscall_scratch`, 10 functions | legal: each splits one buffer of the call's own slot into parts that do not overlap, or reads what it needs before the next slice |
 | A run-lock guard passed beside a writable view it protects, 9 calls | **not legal as written** (B9). Their callees do not use the guard. It stays until a parameter can say which lock its view came from (section 10) |
 | Raw pointer parameters, 188 | legal; each access through one needs `unsafe` |
 

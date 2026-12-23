@@ -683,12 +683,10 @@ private fn syscall_exec_target(mount: borrow &Ext2Mount, name: []u8) -> SyscallE
 must_use variant SyscallArgvAppendResult { Full; Appended(usize); }
 
 // Append one NUL-terminated entry to the pending execve argv buffer and
-// return the offset the next entry starts at.
-private fn syscall_exec_argv_append(slot: borrow SyscallSlot[0], offset: usize, source: borrow []u8)
-        -> SyscallArgvAppendResult
-        requires init(syscall_scratch[slot.index].file_buffer) {
-    let argv_view_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let argv_view: []u8 = argv_view_buffer[0..<512];
+// return the offset the next entry starts at. The buffer, the stored path and
+// the staged line are parts of one file_buffer; the caller splits it.
+private fn syscall_exec_argv_append(argv_view: borrow [u8; 512..], offset: usize, source: borrow []u8)
+        -> SyscallArgvAppendResult {
     if (offset > argv_view.len) { return SyscallArgvAppendResult::Full; }
     let tail = argv_view[offset..<argv_view.len];
     let length: usize = source.len;
@@ -712,14 +710,10 @@ private fn syscall_exec_argv_append(slot: borrow SyscallSlot[0], offset: usize, 
 // directive parser produced needs no relational proof between its two ends:
 // every index is bounded by the array, and the range is a filter over that
 // walk instead of a slice construction.
-private fn syscall_exec_argv_append_line(slot: borrow SyscallSlot[0], offset: usize, from: usize,
-                                         to: usize)
-        -> SyscallArgvAppendResult
-        requires init(syscall_scratch[slot.index].file_buffer) {
-    let argv_view_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let argv_view: []u8 = argv_view_buffer[0..<512];
-    let line_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let line: []u8 = line_buffer[768..<1024];
+private fn syscall_exec_argv_append_line(argv_view: borrow [u8; 512..],
+                                         line: borrow [u8; SYSCALL_SCRIPT_LINE_MAX..],
+                                         offset: usize, from: usize, to: usize)
+        -> SyscallArgvAppendResult {
     let mut cursor: usize = offset;
     for position: usize in 0..<SYSCALL_SCRIPT_LINE_MAX {
         if (position >= from && position < to) {
@@ -750,8 +744,10 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
                                       previous_length: usize)
         -> SyscallExecFormatResult
         requires init(syscall_scratch[slot.index].file_buffer) {
-    let line_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let line: []u8 = line_buffer[768..<1024];
+    let buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
+    let argv: [u8; 512..] = buffer[0..<512];
+    let stored_path: []u8 = buffer[512..<768];
+    let line: [u8; SYSCALL_SCRIPT_LINE_MAX..] = buffer[768..<1024];
     let mut end: usize = 0;
     let mut line_terminated: bool = false;
     // The whole window is scanned, not only the bytes the file supplied: it
@@ -841,8 +837,6 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
     // remainder before writing its prefix, so deeper levels precede earlier
     // directive arguments and script names without recursive stack growth.
     let mut previous: [u8; 512];
-    let argv_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let argv: []u8 = argv_buffer[0..<512];
     let mut tail_start: usize = 0;
     let mut first_ended: bool = previous_argc == 0;
     if (previous_length > 512) { return SyscallExecFormatResult::TooBig; }
@@ -856,7 +850,7 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
     }
     let mut offset: usize = 0;
     let mut argc: usize = 0;
-    match syscall_exec_argv_append_line(slot, offset, interpreter_from,
+    match syscall_exec_argv_append_line(argv, line, offset, interpreter_from,
                                         interpreter_to) {
         SyscallArgvAppendResult::Full => {
             return SyscallExecFormatResult::TooBig;
@@ -867,7 +861,7 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
     let argument_from: usize = argument_start;
     let argument_to: usize = argument_end;
     if (argument_from < argument_to) {
-        match syscall_exec_argv_append_line(slot, offset, argument_from,
+        match syscall_exec_argv_append_line(argv, line, offset, argument_from,
                                             argument_to) {
             SyscallArgvAppendResult::Full => {
                 return SyscallExecFormatResult::TooBig;
@@ -876,13 +870,11 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
         }
         argc = argc + 1;
     }
-    let stored_path_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let stored_path: []u8 = stored_path_buffer[512..<768];
     if (path_length > stored_path.len) {
         return SyscallExecFormatResult::Invalid;
     }
     let script_path = stored_path[0..<path_length];
-    match syscall_exec_argv_append(slot, offset, script_path) {
+    match syscall_exec_argv_append(argv, offset, script_path) {
         SyscallArgvAppendResult::Full => {
             return SyscallExecFormatResult::TooBig;
         }
@@ -950,7 +942,7 @@ const EXEC_MUSL_INTERPRETER_LENGTH: usize = 26;
 // rule, so a segment execve accepts is one the prepare maps. The name ends
 // at its first NUL, as Linux reads it, so the segment may be longer than
 // the string (Linux also requires the segment's last byte to be NUL, which
-// syscall_exec_elf_interpreter checks before calling this).
+// syscall_exec_elf_interpreter checks before it uses the answer).
 fn exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
     if (plan.interpreter_length < EXEC_MUSL_INTERPRETER_LENGTH) {
         return false;
@@ -1049,6 +1041,9 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
     // ext2_lookup_path takes. Copied out of the window by walking the
     // window's own fixed size, so every index is bounded by the array.
     let offset: usize = plan.interpreter_offset;
+    // The plan keeps a view of the window, so its last use comes before the
+    // window is read below. The answer counts only after the loader lookup.
+    let musl: bool = exec_interpreter_is_musl(plan);
     if (named < 3 || named - 2 > SYSCALL_EXEC_INTERPRETER_MAX ||
         offset >= length || named > length - offset ||
         window[offset] != 0x2F) {
@@ -1100,7 +1095,7 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
         }
         Ext2LookupResult::Found(found) => { found }
     };
-    if (exec_interpreter_is_musl(plan) == false) {
+    if (musl == false) {
         return SyscallExecFormatResult::InterpreterUnsupported;
     }
     // The program's window is not needed past this point; the loader's
