@@ -4,12 +4,14 @@
 program with the protection its declared type shows (GitHub issue #1012
 slice 1). The kernel recipes write it beside each `main.o` as
 `<object>.globals.tsv`, and `scripts/buildcheck_global_protection.py` runs
-once in `kernelbuild` on the QEMU and RPi5 tables together. The
+once in `kernelbuild` on the QEMU and RPi5 tables and, since 2026-12-23
+(#2418), the riscv32 harness kernels' tables together. The
 classification is the compiler's (`lib/global_protection.ml`): it reads the
 `per_cpu`, `dma_fixed`, `guarded_by` and region registries and the
 generated protocol and region-pool names, not `.tkb` text.
 
-Both normal fact tables must report exactly the three runtime address uses
+Both arm64 fact tables, and a riscv32 table whose program has the lock, must
+report exactly the three runtime address uses
 of `scheduled_process_run_lock` in `kernel/kernel/process.tkb`.
 `process_run_lock` acquires it, and `process_run_unlock` and
 `process_run_unlock_observed` release it. Other runtime uses, including
@@ -142,7 +144,7 @@ boot") is `none` until its type says so.
 
 ## Unread globals
 
-`scripts/buildcheck_unread_globals.py` reads the uses table of both kernels and
+`scripts/buildcheck_unread_globals.py` reads the uses table of the same kernels and
 refuses a global whose every use is `write` or `atomic_store`. It reads no source
 line, and any other kind counts as a read: it can miss a case, never refuse a real
 reader.

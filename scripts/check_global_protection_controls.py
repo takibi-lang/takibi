@@ -189,6 +189,17 @@ def main():
     missing_declaration = lock_errors([row("kernel/a.tkb", "other")], lock_rows)
     expect("missing run-lock declaration is refused",
            len(missing_declaration) == 1 and "must have one declaration" in missing_declaration[0])
+    # GitHub issue #2418: only a riscv32 table may lack the lock, and only
+    # without a use of it.
+    riscv = row("kernel/arch/riscv/a.tkb", "other")
+    expect("a riscv32 table without the run lock passes", lock_errors([riscv], []) == [])
+    expect("an arm64 table without the run lock is refused",
+           lock_errors([row("kernel/a.tkb", "other")], []) != [])
+    expect("a riscv32 use without the declaration is refused",
+           lock_errors([riscv], lock_rows) != [])
+    expect("an unlisted riscv32 global is refused beside an arm64 table", any(
+        "kernel/arch/riscv/a.tkb" in e for e in g.check(g.globals_of(
+            [("arm64", base), ("riscv32", table(riscv))]), {("kernel/a.tkb", "x"): "ddb"})))
     for kind in ("address", "read", "write"):
         foreign = ("kernel/other.tkb", "17", lock, kind, "other")
         lock_test(f"run-lock foreign {kind} refused", lock_rows + [foreign],

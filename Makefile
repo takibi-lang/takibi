@@ -2752,13 +2752,28 @@ $(SLEEP_HELD_GUARDS_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/
 	python3 scripts/buildcheck_sleep_held_guards.py $(KERNEL_QEMU_MAIN_O).facts $(KERNEL_RPI5_MAIN_O).facts
 	@touch $@
 
-## Every production `let mut` global's protection, from both kernels'
+## The riscv32 harness kernels' facts for the check below (GitHub issue
+## #2418): the takibi step alone, about a second each, whenever any kernel
+## source changes. The directories are this rule's own, so the riscv32 lanes
+## running beside it cannot swap a table under the check.
+RISCV32_FACTS_DIR       = $(KERNEL_DIR)/build/riscv32_facts
+RISCV32_FACTS_PLATFORMS = soc soc-fb soc-slides
+RISCV32_GLOBAL_TABLES   = $(patsubst %,$(RISCV32_FACTS_DIR)/%/boot.o.facts/globals.tsv,qemu $(RISCV32_FACTS_PLATFORMS))
+RISCV32_FACTS_STAMP     = $(RISCV32_FACTS_DIR)/facts.ok
+$(RISCV32_FACTS_STAMP): $(TAKIBI) scripts/run_riscv32_kernel_qemutest.py $(shell find kernel -path kernel/build -prune -o -name '*.tkb' -print)
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only $(TAKIBI) $(RISCV32_FACTS_DIR)/qemu
+	@for p in $(RISCV32_FACTS_PLATFORMS); do \
+	  $(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform $$p $(TAKIBI) $(RISCV32_FACTS_DIR)/$$p || exit $$?; \
+	done
+	@touch $@
+
+## Every production `let mut` global's protection, from the kernels'
 ## globals.tsv facts (GitHub issue #1012 slice 1, docs/GLOBAL_PROTECTION.md):
 ## an unprotected global outside scripts/global_protection_allowlist.tsv, or
 ## a stale row there, fails the build.
-GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv
+GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
 GLOBAL_PROTECTION_STAMP  = $(KERNEL_DIR)/build/global_protection.ok
-$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/global_protection_allowlist.tsv scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
+$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(RISCV32_FACTS_STAMP) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/global_protection_allowlist.tsv scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
 	python3 scripts/buildcheck_global_protection.py $(GLOBAL_PROTECTION_TABLES)
 	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES)
 	@touch $@

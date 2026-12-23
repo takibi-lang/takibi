@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The global protection ratchet (GitHub issue #1012 slice 1).
 
-Reads the compiler's `--facts globals.tsv` tables of both kernels
+Reads the compiler's `--facts globals.tsv` tables of both arm64 kernels and
+the riscv32 harness kernels (#2418)
 (docs/GLOBAL_PROTECTION.md) and refuses:
 
 - a production `let mut` global whose type shows no protection (protection
@@ -22,7 +23,7 @@ kernel/tests and kernel/models. The row count of the allow-list is the
 ledger category `unprotected_globals` (scripts/check_trust_ledger.py), so a
 rise needs an issue there and a fall names its rule.
 
-  buildcheck_global_protection.py QEMU.facts/globals.tsv RPI5.facts/globals.tsv
+  buildcheck_global_protection.py TABLE...   (GLOBAL_PROTECTION_TABLES, Makefile)
   buildcheck_global_protection.py --summary TABLE...   counts per class
 
 GitHub issue #1201: a migration deletes its rows with the script rather than
@@ -135,6 +136,12 @@ def process_run_lock_errors(globals_rows, use_rows, origin):
     # process_run_lock/process_run_unlock(_observed).
     path = "kernel/kernel/process_run_guard.tkb"
     declarations = [row for row in globals_rows if row["name"] == name]
+    # GitHub issue #2418: a riscv32 harness kernel without a scheduler has no
+    # such lock. Where it is declared or used, its uses are checked.
+    if (not declarations and not any(use[2] == name for use in use_rows)
+            and any(row["file"].startswith("kernel/arch/riscv/")
+                    for row in globals_rows)):
+        return []
     if len(declarations) != 1 or declarations[0]["file"] != path:
         return [f"{origin}: {name} must have one declaration in {path}"]
     expected = collections.Counter(
@@ -369,7 +376,7 @@ def boot_root_initializer_admitted(row, origin, text):
 
 
 def globals_of(tables, debugger_set=None):
-    """(file, name) -> row, the union over both kernels. A scalar row named
+    """(file, name) -> row, the union over the kernels. A scalar row named
     in scripts/debugger_set_globals.tsv is classified `debugger_set`."""
     if debugger_set is None:
         debugger_set = debugger_set_names()

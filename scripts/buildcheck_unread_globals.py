@@ -4,7 +4,7 @@ is one nothing writes.
 
 GitHub issue #1263: #1259 deleted two counters nothing read and a survey found
 ten more, each paying for a store and a line of comment promising a reader
-that did not exist. Reads the `--facts globals.tsv` uses table of both kernels
+that did not exist. Reads the `--facts globals.tsv` uses tables of the kernels
 (docs/GLOBAL_PROTECTION.md) and refuses a global, across the union, whose every
 use is `write` or `atomic_store`. The table classifies each use, so nothing here
 reads a source line (#1275): an unclassified use counts as a read, and the check
@@ -31,7 +31,11 @@ field hides one: a miss, never a false refusal. A `hardware` field (an `io struc
 register or a packed wire or descriptor layout) has its reader outside the
 program and is skipped.
 
-Usage: buildcheck_unread_globals.py QEMU.facts/globals.tsv RPI5.facts/globals.tsv
+Globals and fields are matched by name over the union of the tables, so a
+reader in one kernel hides an unread global of the same name in another.
+
+Usage: buildcheck_unread_globals.py TABLE TABLE...   (GLOBAL_PROTECTION_TABLES,
+Makefile: QEMU, RPi5 and, since #2418, the riscv32 harness kernels)
 """
 
 from __future__ import annotations
@@ -148,7 +152,7 @@ def find_unread_fields(fields: dict) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    if len(argv) < 3:
         print(__doc__, file=sys.stderr)
         return 2
     globs: dict = {}
@@ -164,7 +168,7 @@ def main(argv: list[str]) -> int:
     if unread:
         return 1
     report_pass("unread-globals",
-                f"{len(globs)} globals of both kernels each have a reader "
+                f"{len(globs)} globals of the kernels each have a reader "
                 "and, where the table can tell, a writer; "
                 f"{len(fields)} struct fields each written one has a reader",
                 globals=len(globs))
