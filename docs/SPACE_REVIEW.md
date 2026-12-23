@@ -2378,3 +2378,11 @@ The compiler with this branch and the two next to it (#2017, #2285, #2283)
 compiles the 31 kernel commands of a build to the same objects as the
 compiler of issue #1749. No kernel source changes. The pool workload is not
 repeated. Adopted.
+
+## #2283, #2342: a callee's write counts for what it covers (measured)
+
+A rule of the compiler's initialization check; no code generation changes.
+The compiler with this branch and the two next to it (#2017, #2285, #2283)
+compiles the 31 kernel commands of a build to the same objects as the
+compiler of issue #1749. No kernel source changes. The pool workload is not
+repeated. Adopted.
