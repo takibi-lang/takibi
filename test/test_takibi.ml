@@ -43815,7 +43815,9 @@ fn f() -> usize { let g: usize = 3; return g(1) + g; }|});
   Alcotest.test_case "one name for function values of two blocks" `Quick (expect_ok
     {|fn h(a: usize) -> usize { return a + 1; }
 fn f() -> usize { { let k = h; if (k(1) == 9) { return 0; } } let k = h; return k(1); }|});
-  bad "#2157: a local is no DMA buffer by a global's alignment" "where *align(64) u8 is required"
+  Alcotest.test_case "#2157: a local is no DMA buffer by a global's alignment" `Quick (fun () ->
+    with_codegen_target "aarch64-none-elf"
+      (expect_type_error "where *align(64) u8 is required"
     {|let mut rx: [u8; DMA_CACHE_LINE] align(DMA_CACHE_LINE);
 fn receive() -> u8 {
     let mut rx: [u8; DMA_CACHE_LINE];
@@ -43823,7 +43825,7 @@ fn receive() -> u8 {
     dma_prepare_rx(rx, DMA_CACHE_LINE);
     dma_finish_rx(rx, DMA_CACHE_LINE);
     return rx[0];
-}|};
+}|}));
   Alcotest.test_case "&name is the global beside a local of that name" `Quick (expect_ok
     {|linear view G[l: addr];
 let mut word: usize = 0;
