@@ -1278,8 +1278,10 @@ assigns one head version, and keeps as its invariant the intervals that
 hold on entry (head version = entry version) and that every iteration
 re-establishes (end-of-body version = head version). The candidates are
 the intervals one iteration ends with and `[s, x)` for `s` 0 or an entry
-interval's start; the set shrinks to a fixpoint. A body with a `break`,
-`continue` or `return` keeps none. Both checks of a kept interval are z3
+interval's start; the set shrinks to a fixpoint. An interval that names a
+binding made in the body, or the loop's own counter, is no candidate: the
+name has another value in the next iteration (GitHub issue #2017). A body
+that leaves an iteration by `break` or `continue` keeps none. Both checks of a kept interval are z3
 obligations. After the loop the locals are at their head versions (with a
 `while` condition false unless a `break` leaves that loop, GitHub issue
 #1888), so
@@ -1315,7 +1317,10 @@ returned value) stands for the machine value of its expression (#983):
 a literal or constant leaf is a `usize` value at most 2^60 (so
 `0xFFFFFFFFFFFFFFFF` is not read as -1), `a - b` is a term only when the
 path facts show `b <= a`, and `a + b` or `k * a` only when they show the
-result at most 2^60 or at most some other term's atom. Anything else is no
+result at most 2^60 or at most some other term's atom. A `u8`, `u16` or
+`u32` operation must also fit its own width, taken from the operands as
+written: `a + (200 - a) + 61` over `u8` wraps although `a` cancels (GitHub
+issue #2018). Anything else is no
 term, so its interval or equality is not recorded. A contract's own bounds
 are mathematical over its atoms; their literal leaves read the same way.
 

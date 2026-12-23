@@ -35355,6 +35355,125 @@ fn peek(s: borrow Slot954[0]) -> u8 requires init(ss[s.index].buf) {
     t "issue #1784: the usize sum stays a term"
       (fun () -> with_codegen_target "aarch64-none-elf"
          (expect_ok (add1784 "usize" (full "usize"))));
+    (* GitHub issue #2018: the atoms cancel and only a constant is left; the
+       sum still wraps at the width of the operands as written. *)
+    t "issue #2018: a u8 sum whose atoms cancel wraps"
+      (expect_trap_sites 1
+         "fn peek(s: [u8; 0..], a: u8) -> u8 {
+            if (a <= 200) {
+              let t: u8 = a + (200 - a) + 61;
+              if (t < 17) {
+                let w: usize = t;
+                if (s.len >= 4) { return s[261 - w]; } } }
+            return 0; }");
+    t "issue #2018: a u8 product whose atoms cancel wraps"
+      (expect_trap_sites 1
+         "fn peek(s: [u8; 0..], a: u8) -> u8 {
+            if (a <= 200) {
+              let t: u8 = 87 * (a + 3 - a);
+              if (t < 17) {
+                let w: usize = t;
+                if (s.len >= 4) { return s[261 - w]; } } }
+            return 0; }");
+    t "issue #2018: a u32 sum whose atoms cancel wraps"
+      (expect_type_error "element 9 of it"
+         (put1784 "u32" ^ "fn f(a: u32) -> u8 {
+            let mut buf: [u8; 16];
+            let s: u32 = (a - a) + 4294967200 + 101;
+            if (s <= 16) { put(buf as []u8, s); return buf[9]; }
+            return 0; }"));
+    t "issue #2018: a cancelled sum that fits its width is still a term"
+      (expect_ok (put1784 "u8" ^ "fn f(a: u8) -> u8 {
+            let mut buf: [u8; 16];
+            let s: u8 = (a - a) + 10;
+            if (s <= 16) { put(buf as []u8, s); return buf[9]; }
+            return 0; }"));
+    (* GitHub issue #2017: a kept interval may not name a binding that has
+       another value in the next iteration. *)
+    t "issue #2017: a while invariant names no binding of the body"
+      (expect_type_error "'b' is uninitialized"
+         "extern fn next_start(off: usize) -> {0..<64 as usize};
+          fn collect(x: usize) -> u8 {
+            let mut b: [u8; 64];
+            let mut end: usize = 0;
+            while (end < 60) {
+              let start: usize = next_start(end);
+              if (start < end) { return b[start]; }
+              end = end + 4;
+              for i: usize in start..<end { if (i >= 64) { return 0; } b[i] = 1; } }
+            return 0; }");
+    t "issue #2017: a while invariant names no match payload of the body"
+      (expect_type_error "'b' is uninitialized"
+         "variant O { N; S({0..<64 as usize}); }
+          extern fn next_start(off: usize) -> O;
+          fn collect(x: usize) -> u8 {
+            let mut b: [u8; 64];
+            let mut end: usize = 0;
+            while (end < 60) {
+              match next_start(end) {
+                O::N => { return 0; }
+                O::S(start) => {
+                  if (start < end) { return b[start]; }
+                  end = end + 4;
+                  for i: usize in start..<end { if (i >= 64) { return 0; } b[i] = 1; } } } }
+            return 0; }");
+    t "issue #2017: a for invariant names no binding of the body"
+      (expect_type_error "'b' is uninitialized"
+         "extern fn next_start(off: usize) -> {0..<64 as usize};
+          fn collect(x: usize) -> u8 {
+            let mut b: [u8; 64];
+            let mut end: usize = 0;
+            for k: usize in 0..<15 {
+              let start: usize = next_start(end);
+              if (start < end) { return b[start]; }
+              end = end + 4;
+              for i: usize in start..<end { if (i >= 64) { return 0; } b[i] = 1; } }
+            return 0; }");
+    t "issue #2017: a for invariant does not name its own counter"
+      (expect_type_error "'b' is uninitialized"
+         "extern fn next_end(off: usize) -> {0..<64 as usize};
+          fn collect(x: usize) -> u8 {
+            let mut b: [u8; 64];
+            let mut end: usize = 0;
+            for i: usize in 0..<60 {
+              if (i < end) { return b[i]; }
+              end = next_end(i);
+              for k: usize in i..<end { b[k] = 1; } }
+            return 0; }");
+    (* GitHub issue #2280: a loop bound and an arm's condition speak of the
+       version in their own state. *)
+    t "issue #2280: the upper bound of a filling loop is its value at entry"
+      (expect_type_error "element 2 of it"
+         "fn put(v: borrow []u8) {}
+          fn f(m: {0..<17 as usize}) {
+            let mut b: [u8; 17];
+            let mut n: {0..<17 as usize} = 2;
+            for i in 0..<n { b[i] = 3; n = m; }
+            put(b[0..<n]); }");
+    t "issue #2280: the lower bound of a filling loop is its value at entry"
+      (expect_type_error "'b' is viewed as memory here"
+         "fn put(v: borrow []u8) {}
+          fn f(m: {0..<65 as usize}) {
+            let mut b: [u8; 65];
+            let mut lo: {0..<65 as usize} = 60;
+            for i in lo..<65 { b[i] = 1; lo = m; }
+            put(b[lo..<65]); }");
+    t "issue #2280: a bound the body leaves alone keeps its range"
+      (expect_ok
+         "fn put(v: borrow []u8) {}
+          fn f(m: {0..<17 as usize}) {
+            let mut b: [u8; 17];
+            let mut n: {0..<17 as usize} = 2;
+            n = m;
+            for i in 0..<n { b[i] = 3; }
+            put(b[0..<n]); }");
+    t "issue #2280: a write in one arm does not reach the other's condition"
+      (expect_trap_sites 0
+         "fn f(s: borrow []u8, m: usize) -> i32 {
+            let mut i: usize = m;
+            let mut r: i32 = 0;
+            if (i < s.len) { r = s[i] as i32; } else { i = 0; }
+            return r + (i as i32); }");
   ]
 
 (* GitHub issue #975: branch conditions, loop bounds and min bindings as

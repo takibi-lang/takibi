@@ -571,17 +571,16 @@ let check
          | None -> None) in
   let unsigned_id id = match id_type id with Some t -> unsigned_ty t | None -> false in
   (* GitHub issue #978: a mutable unsigned local whose address is never
-     taken is a versioned atom. [cur_vers] is the version map of the state
-     being walked; every walk entry point sets it from its state. *)
+     taken is a versioned atom. Its version is read from the state a term
+     is made in, never from the walk's position (GitHub issue #2280). *)
   let versionable x id =
     not (immutable_var x id) && Hashtbl.mem let_mut_ids id && unsigned_id id
     && not (Hashtbl.mem addr_taken id) in
-  let cur_vers = ref Types.IntMap.empty in
   let next_ver = ref 0 in
   let fresh_ver () = incr next_ver; !next_ver in
   let ver_name id k = Printf.sprintf "v%d@%d" id k in
   let ver_of vers id = match Types.IntMap.find_opt id vers with Some k -> k | None -> 0 in
-  let ver_atom id = Init_pred.atom (ver_name id (ver_of !cur_vers id)) in
+  let ver_atom st id = Init_pred.atom (ver_name id (ver_of st.vers id)) in
   let rec record_fields ty = match strip ty with
     | Ast.TypeExists (_, _, body) -> record_fields body
     | Ast.TypeNamed n | Ast.TypeIndexed (n, _) -> struct_fields n
@@ -749,10 +748,19 @@ let check
     | Ast.TypeU64 -> Some 64 | Ast.TypeUsize -> Some (Target_info.pointer_bit_width ())
     | _ -> None in
   let digits s = s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s in
+  let id_of s = if digits s then Some (int_of_string s) else None in
+  let base_id s = match String.index_opt s '@' with
+    | Some i -> id_of (String.sub s 0 i) | None -> id_of s in
+  (* The binding an atom speaks of: a value, one version of it, the length
+     of a slice binding, or a numeric field. *)
+  let atom_id a =
+    let after k = String.sub a k (String.length a - k) in
+    if String.starts_with ~prefix:"field:v" a then
+      Option.bind (String.index_opt a '.') (fun i -> base_id (String.sub a 7 (i - 7)))
+    else if String.starts_with ~prefix:"len" a then id_of (after 3)
+    else if String.starts_with ~prefix:"v" a then base_id (after 1)
+    else None in
   let atom_bits a =
-    let id_of s = if digits s then Some (int_of_string s) else None in
-    let base_id s = match String.index_opt s '@' with
-      | Some i -> id_of (String.sub s 0 i) | None -> id_of s in
     let after k = String.sub a k (String.length a - k) in
     if String.starts_with ~prefix:"dma_len:" a then Some (Target_info.pointer_bit_width ())
     else if String.starts_with ~prefix:"len" a && digits (after 3) then
@@ -775,12 +783,25 @@ let check
      narrowing, so the result is at least as wide as its narrowest typed
      operand atom; an atom of unknown width counts as 8 bits, and a term of
      constants only is computed at usize. Taking the minimum can only
-     shrink the bound, so the rule stays sound. *)
-  let op_bits (x : Init_pred.lin) (y : Init_pred.lin) =
+     shrink the bound, so the rule stays sound.
+     GitHub issue #2018: atoms can cancel, so the operands as written count
+     too: [a + (200 - a)] is a u8 although its term is a constant. *)
+  let rec written_bits (e : Ast.expr) = match e.desc with
+    | Ast.Var _ ->
+        Option.bind (Option.bind (Local_bindings.id_for_expr bindings e) id_type) ty_bits
+    | Ast.Cast (t, _) -> ty_bits t
+    | Ast.SizeOf _ | Ast.FieldGet (_, "len") -> Some (Target_info.pointer_bit_width ())
+    | Ast.BinOp ((Ast.Add | Ast.Sub | Ast.Mul), a, b) ->
+        (match written_bits a, written_bits b with
+         | Some x, Some y -> Some (min x y)
+         | (Some _ as w), None | None, w -> w)
+    | _ -> None in
+  let op_bits (e : Ast.expr) (x : Init_pred.lin) (y : Init_pred.lin) =
     let pbits = Target_info.pointer_bit_width () in
     List.fold_left (fun w a ->
         min w (Option.value ~default:8 (atom_bits a)))
-      pbits (Init_pred.atoms x @ Init_pred.atoms y) in
+      (Option.value ~default:pbits (written_bits e))
+      (Init_pred.atoms x @ Init_pred.atoms y) in
   let fits_above ?bits (st : state) (t : Init_pred.lin) =
     let f = Init_pred.normalize_facts st.eqs st.facts in
     let t = Init_pred.normalize st.eqs t in
@@ -807,7 +828,7 @@ let check
     | Ast.Var x ->
         (match Local_bindings.id_for_expr bindings e with
          | Some id when immutable_var x id -> Some (v_atom id)
-         | Some id when versionable x id -> Some (ver_atom id)
+         | Some id when versionable x id -> Some (ver_atom f id)
          | Some _ -> None
          | None -> (match leaf_const (Const_env.find x) ?src:(const_src e x) with
            | Some _ as term -> term
@@ -818,7 +839,7 @@ let check
          | Some x, Some y ->
              checked (fun () ->
                let t = Init_pred.add x y in
-               let bits = op_bits x y in
+               let bits = op_bits e x y in
                if fits_above ~bits f t then (nowrap_ob ~bits f e.loc Init_pred.Below t; Some t)
                else None)
          | _ -> None)
@@ -833,7 +854,7 @@ let check
     | Ast.BinOp (Ast.Mul, a, b) ->
         let prod k y = checked (fun () ->
           let t = Init_pred.scale k y in
-          let bits = op_bits y y in
+          let bits = op_bits e y y in
           if fits_above ~bits f t then (nowrap_ob ~bits f e.loc Init_pred.Below t; Some t)
           else None) in
         (match lin f a, lin f b with
@@ -910,7 +931,7 @@ let check
     | Ast.Var x ->
         (match Local_bindings.id_for_expr bindings e with
          | Some id when immutable_var x id && unsigned_id id -> Some (v_atom id)
-         | Some id when versionable x id -> Some (ver_atom id)
+         | Some id when versionable x id -> Some (ver_atom st id)
          | Some _ -> None
          | None -> nonneg_const (lin st e))
     | Ast.FieldGet (b, "len") when view_of st b <> None -> lin st e
@@ -1790,7 +1811,7 @@ let check
   let bump st ids =
     let vers = List.fold_left (fun m id -> Types.IntMap.add id (fresh_ver ()) m)
         st.vers ids in
-    cur_vers := vers; { st with vers } in
+    { st with vers } in
   (* Assign versioned local [id] the value of [rhs]: a call's result is
      named by the new version, so the callee's ensures over `result` is
      about it; a fact side (a constant, another atom) is recorded as an
@@ -1798,12 +1819,10 @@ let check
   let assign_versioned (expr : state -> Ast.expr -> state)
       (call : state -> Ast.expr -> result:Init_pred.lin option -> state * guarded list)
       st id (rhs : Ast.expr) =
-    cur_vers := st.vers;
     let k = fresh_ver () in
     let name = ver_name id k in
     let finish st eq =
       let vers = Types.IntMap.add id k st.vers in
-      cur_vers := vers;
       let st = add_declared_bounds { st with vers } id (Init_pred.atom name) in
       match eq with
       | Some t ->
@@ -1816,7 +1835,6 @@ let check
         finish st None
     | _ ->
         let st = expr st rhs in
-        cur_vers := st.vers;
         finish st (side st rhs) in
   (* ---- expressions ------------------------------------------------------ *)
   (* GitHub issues #798, #1007: an index into an immutable slice binding,
@@ -1898,7 +1916,6 @@ let check
     | _ -> None in
   let array_index st b j =
     if fdef.Ast.where_clauses <> [] && not !in_trial then begin
-      cur_vers := st.vers;
       let decisions = Option.get array_decisions in
       match Option.map strip (place_ty b) with
       | Some (Ast.TypeArray (_, n)) ->
@@ -1973,7 +1990,6 @@ let check
             (Local_bindings.id_for_expr bindings lhs);
           invalidate_place st lhs
       | _ -> st in
-    cur_vers := st.vers;
     (match e.desc with
      | Ast.Index (b, j) | Ast.Assign ({ desc = Ast.Index (b, j); _ }, _) ->
          slice_index st b j; array_index st b j
@@ -2839,18 +2855,21 @@ let check
     | Ast.Let _ | Ast.LetTuple _ | Ast.Expr _ | Ast.Yield _
     | Ast.StaticAssert _ -> false) ss
   in
+  (* Every binding a statement list makes, match payloads included. *)
+  let rec body_ids ss = List.concat_map (fun (s : Ast.stmt) ->
+    Local_bindings.ids_for_stmt bindings s @
+    (match s.desc with
+     | Ast.Block b | Ast.UnsafeBlock b | Ast.While (_, b)
+     | Ast.For (_, _, _, _, b) | Ast.ForEach (_, _, b) -> body_ids b
+     | Ast.If (_, a, b) -> body_ids a @ body_ids b
+     | Ast.Match (_, arms) | Ast.LetMatch (_, _, _, _, arms) ->
+         List.concat (List.mapi (fun i arm ->
+           Option.to_list (Local_bindings.id_for_arm bindings s.loc i)
+           @ body_ids (arm_body arm)) arms)
+     | _ -> [])) ss in
   let filled_by_loop f (s : Ast.stmt) lo hi body =
     let counter = match Local_bindings.ids_for_stmt bindings s with
       | [_; binder] -> Some binder | _ -> None in
-    let rec body_ids ss = List.concat_map (fun (s : Ast.stmt) ->
-      Local_bindings.ids_for_stmt bindings s @
-      (match s.desc with
-       | Ast.Block b | Ast.UnsafeBlock b | Ast.While (_, b)
-       | Ast.For (_, _, _, _, b) | Ast.ForEach (_, _, b) -> body_ids b
-       | Ast.If (_, a, b) -> body_ids a @ body_ids b
-       | Ast.Match (_, arms) | Ast.LetMatch (_, _, _, _, arms) ->
-           List.concat_map (fun arm -> body_ids (arm_body arm)) arms
-       | _ -> [])) ss in
     let declared_inside = body_ids body in
     let rec plain_chain (e : Ast.expr) = match e.desc with
       | Ast.Var _ -> (match Local_bindings.id_for_expr bindings e with
@@ -2965,7 +2984,6 @@ let check
     r
   and stmt_inner st (s : Ast.stmt) =
     cur_loc := s.loc;
-    cur_vers := st.vers;
     match s.desc with
     | Ast.Let (true, name, _, Some e, _)
       when (match Local_bindings.ids_for_stmt bindings s with
@@ -3217,7 +3235,7 @@ let check
                | Some h -> add_fact st (Init_pred.sub (Init_pred.sub h i) (Init_pred.const 1))
                | None -> st)
           | _ -> st in
-        let head = loop_head st body (fun h ->
+        let head = loop_head ~own:(Local_bindings.ids_for_stmt bindings s) st body (fun h ->
           (* the head state plus the counter's range facts, which are
              about the immutable counter and bounds fixed before the loop *)
           let entered = { h with facts = { h.facts with Init_pred.ge =
@@ -3236,7 +3254,7 @@ let check
            (filled_by_loop st s lo hi body), false)
     | Ast.ForEach (_, seq, body) ->
         let st = expr st seq in
-        (loop_head st body (fun h -> (h, h)), false)
+        (loop_head ~own:(Local_bindings.ids_for_stmt bindings s) st body (fun h -> (h, h)), false)
     | Ast.Match (d, arms) | Ast.LetMatch (_, _, _, d, arms) ->
         let (st, gs) = match d.desc with
           | Ast.Call _ -> call st d ~result:None
@@ -3308,7 +3326,7 @@ let check
      starts from and the head state itself (a `while` evaluates its
      condition first). The body is checked once, for real, from the
      fixpoint. *)
-  and loop_head st body enter =
+  and loop_head ?(own = []) st body enter =
     let link_head = ref st.extras.links in
     let owner_head = ref st in
     let ids = List.sort_uniq compare (List.fold_left assigned_s [] body) in
@@ -3357,6 +3375,13 @@ let check
       List.exists (fun (id, k) ->
         let a = ver_name id k in
         Init_pred.SMap.mem a lo.Init_pred.m || Init_pred.SMap.mem a hi.Init_pred.m) hv in
+    (* GitHub issue #2017: a binding of the body, and the counter of this
+       loop, has another value in the next iteration under the same atom. *)
+    let inside = own @ body_ids body in
+    let outlives_iteration (_, (lo, hi)) =
+      List.for_all (fun a -> match atom_id a with
+        | Some id -> not (List.mem id inside) | None -> true)
+        (Init_pred.atoms lo @ Init_pred.atoms hi) in
     let quiet f =
       let saved_errors = !errors and saved_obl = !Range_obligation.enabled
       and saved_trace = !trace_func in
@@ -3412,14 +3437,14 @@ let check
         quiet (fun () ->
           (* candidates: what one iteration from the bare head ends with *)
           let first = match run (head_of []) with
-            | Some fin -> List.filter mentions_head fin.iv
+            | Some fin -> List.filter (fun c -> mentions_head c && outlives_iteration c) fin.iv
             | None -> [] in
           let starts l = Init_pred.const 0 :: List.map fst (ivs_of st l) in
           let shaped = List.concat_map (fun l ->
             List.concat_map (fun lo ->
               List.map (fun (id, k) -> (l, (lo, Init_pred.atom (ver_name id k)))) hv)
               (starts l)) (Leaves.elements st.u) in
-          let first = List.sort_uniq compare (first @ shaped) in
+          let first = List.sort_uniq compare (first @ List.filter outlives_iteration shaped) in
           let first = List.filter (holds st entry_eqs) first in
           let rec fix cands n =
             if cands = [] || n = 0 then [] else
@@ -3440,7 +3465,6 @@ let check
         record st entry_eqs c "on entry";
         record fin [] c "preserved") cands
     end;
-    cur_vers := at_head.vers;
     at_head
   in
   (* Requires: assumed at entry. *)
