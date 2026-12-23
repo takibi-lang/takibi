@@ -757,11 +757,13 @@ and unify_inner t1 t2 =
      value inside another expected existential shape without ever
      reading it back out again -- e.g. VariantCtor packing a tuple of
      LetMatch-bound existential locals into a variant case whose payload
-     schema existentially quantifies each tuple slot itself. Packing
-     (fresh SVar, not rigid) is the right default here: this is a
-     structural fit check, not a use site, so nothing needs the stronger
-     "can never be unified with anything else" guarantee a genuine open
-     (see open_exists_ty) provides. *)
+     schema existentially quantifies each tuple slot itself.
+     The two sides differ. t2 is what is expected: any witness will do, so
+     its binder becomes a fresh unknown that the value solves. t1 is what
+     the value is: its witness is fixed but hidden, so it is opened as a
+     name equal to nothing else. As an unknown it took whatever identity
+     was asked for, and Maybe(exists l. G[l]) passed as Maybe(G[m])
+     (GitHub issue #2304). *)
   | TExists _, t2 -> unify (open_exists_ty t1) t2
   | t1, TExists _ -> unify t1 (pack_exists_ty t2)
   | t1, t2 ->

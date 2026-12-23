@@ -33911,6 +33911,15 @@ let proved_value_tests =
   let view formal more actual argument = Printf.sprintf
     "linear view V[n: usize];\nfn finish(v: sink V[%s]%s) {}\nfn f(v: sink V[%s], k: usize @ n) { finish(v%s); }"
     formal more actual argument in
+  let leaves = "struct S { f: u32; }\nlet mut arr: [u32; 4];\nfn get() -> u32 { return arr[0]; }" in
+  let narrowed e = Printf.sprintf
+    "%s\nfn f(s: *S, p: *u32) -> {0..<200 as usize} { return ((%s as u8) as usize) as {0..<200 as usize}; }" leaves e in
+  let divided e = Printf.sprintf
+    "%s\nfn f(s: *S, p: *u32, n: usize) -> usize { return n / ((%s as u8) as usize); }" leaves e in
+  List.concat_map (fun (what, e) ->
+    [ refused (what ^ " narrowed by a cast in the middle") cast (narrowed e);
+      refused (what ^ " times 256 narrowed to a divisor") zero (divided ("(" ^ e ^ " * 256)")) ])
+    [ "a field", "s.f"; "a call", "get()"; "a dereference", "*p"; "an element", "arr[1]" ] @
   [ refused "an index through i8 (#2309)" bounds (index "200" "(k as i8) as usize");
     refused "an index through i8 and isize" bounds (index "200" "((k as i8) as isize) as usize");
     refused "a literal through i8" bounds (index "0" "(200 as i8) as usize");

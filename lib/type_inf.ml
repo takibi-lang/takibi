@@ -2183,7 +2183,9 @@ let fold_within_facts_base (base : Value_facts.base) expr =
   Const_env.folded_value_within lo hi expr
 
 (* The type an operand has by itself. A literal has none: it takes the type
-   of the place it stands in. *)
+   of the place it stands in. A field, a call, a dereference or an element
+   gives None too. The caller then judges it at the type of the cast, where
+   value_facts_of_expr knows nothing of it but the limits of that type. *)
 let rec own_type_of_expr (expr : Ast.expr) =
   match expr.desc with
   | Cast (target, _) -> Some (of_ast target)

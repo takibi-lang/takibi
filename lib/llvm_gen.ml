@@ -3395,14 +3395,6 @@ let emit_bounds_check ~idx_loc loc idx_ty idx_v n =
   let cmp   = build_icmp Icmp.Uge idx_v n_llv "oob_cmp" builder in
   emit_recorded_trap_when loc what cmp ~bad_name:"oob" ~ok_name:"idx_ok"
 
-(* Checked refined cast: `expr as {lo..<hi}` where the source type cannot
-   prove the target range. Mirrors `int as ExhaustiveEnum` (switch + trap):
-   the cast is the explicit, runtime-checked bridge from unproven integers
-   into a refined type, and under the trap-site rejection it becomes a compile error
-   unless the source range is provable.
-   Signed compare is correct here: every unproven source arrives either
-   i32-widened (widen_load invariant) or as a genuine i64 (i64/u64/usize);
-   a u64 bit pattern >= 2^63 compares negative and correctly traps. *)
 let byte_swap width v =
   let ty = if width = 16 then i16_type context else i32_type context in
   let ft = function_type ty [| ty |] in
@@ -3412,6 +3404,14 @@ let byte_swap width v =
 (* An unsigned host-order number wide enough for a signed comparison. *)
 let wire_check_value v = build_zext v (i64_type context) "wire_zext" builder
 
+(* Checked refined cast: `expr as {lo..<hi}` where the source type cannot
+   prove the target range. Mirrors `int as ExhaustiveEnum` (switch + trap):
+   the cast is the explicit, runtime-checked bridge from unproven integers
+   into a refined type, and under the trap-site rejection it becomes a compile error
+   unless the source range is provable.
+   Signed compare is correct here: every unproven source arrives either
+   i32-widened (widen_load invariant) or as a genuine i64 (i64/u64/usize);
+   a u64 bit pattern >= 2^63 compares negative and correctly traps. *)
 let emit_refined_cast_check loc src_ty v lo hi =
   let what = Printf.sprintf
     "checked cast remains: %s as {%d..<%d} needs a runtime range check"
