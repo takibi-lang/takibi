@@ -1,12 +1,12 @@
 {
   "date": "2026-12-23",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "f28caeba6d6b8ba1a0149264b5e6e2f91c4d5797feaa7841f3af19da7e415b2d",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto faea21ed: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f4bf6949: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 2e4b2bd1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1841 slice 21: the riscv32 SSWI reason word, the kept DTB address and the soc_i9 platform functions. Accounting boundary: both linked arm64 kernels and production images, by hash of the flat image against 62cfa0dd2 (slice 20). Previous review: issue #1841 slice 20.",
+  "decision": "reuse",
+  "source_sha256": "0ac1d032375e68fd9e56b6c00dfc677414ca89446482d69127b6da3e7d4e0df0",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 47bada03: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #2389: the root Makefile's allcheck target sets TAKIBI_PROOF_BUDGET for a host-side check. Accounting boundary: no production input changes. Previous review: issue #2135 slice C.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "arm64: the four images are equal to their base; no file they link changes. riscv32: 20 bytes of .bss (four reason words and the DTB address), linked by the QEMU and SoC harnesses.",
+  "assessment": "No kernel source, layout, linker flag or code generation changes; no storage or allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
