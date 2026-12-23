@@ -31270,6 +31270,13 @@ fn check() {
            expect_type_error
              "constant expression folds to 4294967296, which does not fit the \
               32-bit usize" folded ();
+           (* #1716: the same operand under a cast *)
+           expect_type_error
+             "constant expression folds to 4294967296, which does not fit the \
+              32-bit usize" "fn f() -> usize { return (65536 * 65536) as usize; }" ();
+           expect_type_error
+             "shift count 40 is out of range for the 32-bit usize"
+             "fn f() -> usize { return (1 << 40) as usize; }" ();
            expect_type_error
              "integer literal 0x80000000 does not fit the 32-bit isize" signed ();
            expect_type_error

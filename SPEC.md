@@ -247,6 +247,9 @@ parameter value, or top-level declaration name.
   same ranges; a constant `+`/`-`/`*` expression of type `usize` whose
   value is outside `-2^31..<2^32` (`isize`: `-2^31..<2^31`); and a
   constant shift count of a `usize`/`isize` operand outside `0..31`.
+  An operand of literals under a cast to `usize`/`isize` is such an
+  expression, so `(65536 * 65536) as usize` and `(1 << 40) as usize` are
+  refused there (GitHub issue #1716).
   On 64-bit targets these rules accept every program (a `usize` shift by
   64 or more stays a code generation error).
 - Fixed-width literals (GitHub issue #1565): on every target, a literal
