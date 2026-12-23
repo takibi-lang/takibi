@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "604991b5c11e40774393e609eec8948dfd94cf22d97dc65de7f1e9f7ff82cd3a",
-  "workload": "Issue #2236 (with #2259, #2264, #2195, #1745): a function whose contract its type cannot state is not a value. Only compiler sources change; no .tkb, C, assembly or linker source of the kernel does. Accounting boundary: both linked arm64 kernels and production images, scripts/space_delta.py against df747021c. Previous review: issue #2230.",
+  "source_sha256": "247fd5590418364a6bc044725a64b37b1cc8448f507890aba6c405fa620fb8c5",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e6e48701: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto df747021: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/reuse). Issue #1841 slice 20: the riscv32 address window for process kernel stacks and the owner field for its slot in kernel/mm/page.tkb, empty on arm64. scripts/space_delta.py against bceec83f1. Accounting boundary: both linked arm64 kernels and production images. The digest also covers a later change to the riscv32 test harness (kernel/tests/riscv32_kernel/boot.tkb), which no arm64 kernel image links. Previous review: bceec83f1, issue #1841 slice 19.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Reused: a recipe that only starts a guest cannot change an image, its layout or a pool. The #1714 measurement describes the same images.",
+  "assessment": "arm64: .eh_frame padding +4 bytes on QEMU and -4 on RPi5, test and production; only address operands differ in the code; data, BSS, symbol sizes and usable_ram_start unchanged. riscv32: 2.5 KiB of .bss and one permanent 4 KiB leaf table per 128 stack slots, linked by the QEMU harness alone so far.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
