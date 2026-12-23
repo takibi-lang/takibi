@@ -1,12 +1,12 @@
 {
   "date": "2026-12-23",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "291213a2f316525a4655652672bbfd33ec622e5b74191945a8ce7395e0cd1b67",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f6ff0ed0: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issues #2013 and #2014: a by-value aggregate is copied where its source can change. Accounting boundary: scripts/space_delta.py against c95d81321 (issue #1753), both linked arm64 kernels and production images. Previous review: issue #1753.",
+  "decision": "reuse",
+  "source_sha256": "3397875ae3146a021fe324724463ed5edec1e2edc22b9868d5e91d42827f0c83",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto aeb56137: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4103ae9e: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 2498b3c4: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1628 stage a: a slide-file reader, a slide view and a harness root for the riscv32 SoC, and new functions in the riscv32 framebuffer driver. No arm64 image links any of them. Previous review: issue #2135 slice 5.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both production images are byte-identical to the base. No storage, allocator or pool changes.",
+  "assessment": "The arm64 measurement is reused: no linked arm64 source, kernel flag or layout changes. The riscv32 slide harness image holds the slide file as read-only data and draws from it in place.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
