@@ -150,6 +150,8 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 stacks: 129 slots, two mapped, guard empty, "
             + b"all given back\n"
             + b"PASS riscv32 memory: the DTB names 8 MiB at 0x80000000\n"
+            + b"PASS riscv32 pool: every slot held, walked and given back "
+            + b"twice\n"
             + b"PASS riscv32 contexts: idle, swap, close slot, hooked frame\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
@@ -316,16 +318,29 @@ MEMORY_PASS = STACKS_PASS + (b"PASS riscv32 memory: the DTB names 8 MiB at "
 MEMORY_FAIL = STACKS_PASS + b"FAIL riscv32 memory: the DTB's RAM was not read\n"
 # entry.S plant: the DTB address is not kept.
 START_DTB = "    sw    s1, 0(t0)\n"
+# GitHub issue #2420: a RegionPool run on 32 bits
+# (kernel/tests/riscv32_kernel/pool_check.tkb). The plant is what the defect
+# did to its walk: it finds no first slot.
+POOL_CHECK = os.path.join(HARNESS, "pool_check.tkb")
+POOL_USE = 'use "kernel/tests/riscv32_kernel/pool_check.tkb";\n'
+POOL_WALK = ("    let mut seen: usize = 0;\n    let mut slot: usize = "
+             "region_pool_first_unproven(&pool_check_store.pool);\n")
+POOL_NO_WALK = ("    let mut seen: usize = 0;\n"
+                "    let mut slot: usize = 0;\n")
+POOL_PASS = MEMORY_PASS + (b"PASS riscv32 pool: every slot held, walked and "
+                           b"given back twice\n")
+POOL_FAIL = MEMORY_PASS + (b"FAIL riscv32 pool: a walk missed a slot or a "
+                           b"word was overwritten\n")
 # GitHub issue #1841 slice 25: kernel/arch/riscv/kernel/user_entry.S run by
 # kernel/tests/riscv32_kernel/context_check.tkb. Plants in the assembly: one
 # register kept in another's word, a resume that keeps the resumer's sp and a
 # departure that opens interrupts; and a frame restore without its hook, whose
 # order test/test_takibi.ml pins.
-CONTEXT_PASS = MEMORY_PASS + (b"PASS riscv32 contexts: idle, swap, close "
+CONTEXT_PASS = POOL_PASS + (b"PASS riscv32 contexts: idle, swap, close "
                               b"slot, hooked frame\n")
-CONTEXT_FAIL = MEMORY_PASS + (b"FAIL riscv32 contexts: a kernel context did "
+CONTEXT_FAIL = POOL_PASS + (b"FAIL riscv32 contexts: a kernel context did "
                               b"not come back whole\n")
-CONTEXT_FRAME_FAIL = MEMORY_PASS + (b"FAIL riscv32 contexts: the hooked frame "
+CONTEXT_FRAME_FAIL = POOL_PASS + (b"FAIL riscv32 contexts: the hooked frame "
                                     b"did not resume as written\n")
 CONTEXT_PLANTS = [
     ("context-register", "a context that loses s11",
@@ -989,6 +1004,12 @@ def main(argv):
                             CONTEXT_CHECK, CONTEXT_USE, main_text,
                             CONTEXT_HOOK, ""),
          CONTEXT_FRAME_FAIL, MACHINE, SMP))
+    context_cases.append(
+        ("a pool walk that finds no slot",
+         build_planted_arch(takibi, lane, out, "pool-no-walk",
+                            POOL_CHECK, POOL_USE, main_text,
+                            POOL_WALK, POOL_NO_WALK),
+         POOL_FAIL, MACHINE, SMP))
     # "extern fn rv_probe_illegal();" is boot.tkb's own declaration.
     decl = "extern fn rv_probe_illegal();\n"
     if main_text.count(decl) != 1:

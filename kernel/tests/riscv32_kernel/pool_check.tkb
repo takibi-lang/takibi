@@ -1,0 +1,91 @@
+// GitHub issue #2420: a RegionPool run on a 32-bit target. The pool is
+// reached both by its struct's fields and by word number
+// (lib/region_builtin.ml), so the two must agree on the size of a word; a
+// type check of a pool does not see it when they do not.
+//
+// Current limitations (2026-12-23):
+// - One hart and one chunk: no lock contention, and no walk across chunks.
+
+struct PoolCheckCell {
+    value: usize;
+    next: usize;
+    last: usize;
+}
+
+const POOL_CHECK_BYTES: usize = 512;
+const POOL_CHECK_MARK: usize = 0x5ca1ab1e;
+
+struct PoolCheckStore {
+    pool: RegionPool(PoolCheckCell);
+    // Directly behind the pool's own words.
+    after: [usize; 4];
+}
+
+let mut pool_check_store: PoolCheckStore;
+let mut pool_check_chunk: [usize; 128] align(16);
+
+fn pool_check_after_kept() -> bool {
+    for i: usize in 0..<4 {
+        if (pool_check_store.after[i] != POOL_CHECK_MARK) { return false; }
+    }
+    return true;
+}
+
+// Every slot the lock-free walk yields, up to one more than can exist.
+fn pool_check_walk(limit: usize) -> usize !{unsafe} {
+    let mut seen: usize = 0;
+    let mut slot: usize = region_pool_first_unproven(&pool_check_store.pool);
+    while (slot != 0 && seen <= limit) {
+        let guard = region_pool_lock(&pool_check_store.pool);
+        let mut held: RegionHeld(PoolCheckCell) = region_held_at(guard, slot);
+        region_pool_unlock(guard);
+        if (region_held_address(held) == slot) { seen = seen + 1; }
+        slot = region_pool_next_unproven(&pool_check_store.pool, slot);
+    }
+    return seen;
+}
+
+// Hold every slot, find each by the walk, give each back, twice.
+fn pool_check() -> bool !{unsafe} {
+    for i: usize in 0..<4 { pool_check_store.after[i] = POOL_CHECK_MARK; }
+    let RegionBytes::Assumed(chunk) =
+        region_bytes_assume(pool_check_chunk as *usize as usize, POOL_CHECK_BYTES) else {};
+    let first_guard = region_pool_lock(&pool_check_store.pool);
+    let grown: bool = match region_pool_grow(first_guard, chunk) {
+        RegionGrow(PoolCheckCell)::Grown => { true }
+        RegionGrow(PoolCheckCell)::TooSmall(back) => { region_release(back); false }
+    };
+    region_pool_unlock(first_guard);
+    if (grown == false) { return false; }
+    for round: usize in 0..<2 {
+        let mut made: usize = 0;
+        let mut full: bool = false;
+        while (full == false && made < 64) {
+            let guard = region_pool_lock(&pool_check_store.pool);
+            match region_alloc(guard) {
+                RegionPoolAlloc(PoolCheckCell)::Allocated(slot) => {
+                    region_slot_zero(slot);
+                    let mut held: RegionHeld(PoolCheckCell) = region_hold(guard, slot);
+                    made = made + 1;
+                }
+                RegionPoolAlloc(PoolCheckCell)::Full => { full = true; }
+                RegionPoolAlloc(PoolCheckCell)::Exhausted => { full = true; }
+            }
+            region_pool_unlock(guard);
+        }
+        if (made < 2 || pool_check_walk(made) != made) { return false; }
+        let mut slot: usize = region_pool_first_unproven(&pool_check_store.pool);
+        while (slot != 0) {
+            let guard = region_pool_lock(&pool_check_store.pool);
+            let mut held: RegionHeld(PoolCheckCell) = region_held_at(guard, slot);
+            match region_take_held(guard, held) {
+                RegionTake(PoolCheckCell)::Stale => {}
+                RegionTake(PoolCheckCell)::Taken(taken) => { region_free(guard, taken); }
+            }
+            region_pool_unlock(guard);
+            slot = region_pool_next_unproven(&pool_check_store.pool, slot);
+        }
+        if (pool_check_walk(made) != 0) { return false; }
+    }
+    return pool_check_after_kept();
+}
