@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2430 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2439 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 353 |
+| compiler | 362 |
 | kernel | 678 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 767 |
 | qemu | 52 |
 | hardware | 52 |
-| review | 1390 |
+| review | 1399 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 331 |
+| type system | 340 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 792 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 100 | 129 | 6 | 10 | 120 | 224 | 25 | 4 | 9 | 0 | 0 | 627 |
+| 2026-12 | 109 | 129 | 6 | 10 | 120 | 224 | 25 | 4 | 9 | 0 | 0 | 636 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 154 | 7 | 16 | 435 | 1 | 627 |
+| 2026-12 | 8 | 4 | 2 | 154 | 7 | 16 | 444 | 1 | 636 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 65 | 9 | 12 | 242 | 154 | 145 | 627 |
+| 2026-12 | 74 | 9 | 12 | 242 | 154 | 145 | 636 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -478,3 +478,12 @@ every total and trend below leaves them out.
 | D3132 | 2026-12-22 | tooling | kernelcheck-dma-qemu's production boot started the interactive shell runner on its default ports, and so did the shell smoke test at the end of kernelcheck-qemu-main; one make -j runs both, so when the boots overlapped the later one failed with `tcp port ... is already in use` | build check | #2230,#1800 |
 | D3133 | 2026-12-22 | tooling | the profile lane's four ports, 18760 to 18763, lay inside the window that repeat_kernel_lane.sh gives to the samples of a repeated lane, so a repeated sample and the profile lane could take one port | build check | #2230,#497 |
 | D3134 | 2026-12-22 | tooling | make kernelcheck-qemu-debug-repeat always exited 2 before its first boot: it passed --port-base 18683, and repeat_kernel_lane.sh refuses a base below the session's repeat window; the documented example of the runner had the same mistake with 18724 | build check | #2230 |
+| D3135 | 2026-12-23 | compiler | a function with a where clause could be used as a value, so an unproved index read out of bounds in code without unsafe | type system | #2236 |
+| D3136 | 2026-12-23 | compiler | a function with requires init could be used as a value, so it read a scratch field that the call never wrote | type system | #2259 |
+| D3137 | 2026-12-23 | compiler | after a bare IRQ mask a call through an unknown function value could reach the world-stop back-off | type system | #2264 |
+| D3138 | 2026-12-23 | compiler | a function that returns with IRQs masked, or is marked masks_irq, could be used as a value, and the caller then counted as unmasked | type system | #2264 |
+| D3139 | 2026-12-23 | compiler | an interrupt function or the start of a debug stop could be called from any context through a value | type system | #2195 |
+| D3140 | 2026-12-23 | compiler | a consumer of a linear or affine handle or variant could be used as a value and consumed the same value any number of times | type system | #1745 |
+| D3141 | 2026-12-23 | compiler | a linear, affine or must-use result was dropped without a message when the function was called through a value | type system | #2236 |
+| D3142 | 2026-12-23 | compiler | the equality that one static name on two parameters states, or a constant static argument, was lost when the function was passed as an argument | type system | #2236 |
+| D3143 | 2026-12-23 | compiler | --external-entry and a vector table slot accepted functions with where or requires clauses, whose premises nobody establishes | type system | #2236,#2259 |
