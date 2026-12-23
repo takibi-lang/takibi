@@ -17,6 +17,41 @@ real kernel problems -- processes, virtual memory, filesystems, drivers,
 interrupts, DMA, networking, and system-call boundaries -- and move the
 failures found there into the type system.
 
+## What it looks like
+
+```c
+let days: [u8; 12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+
+fn days_in(month: usize) -> u8 {
+    if (month < 12) { return days[month]; }   // proved in range: no bounds check
+    return 0;
+}
+
+linear struct Ticket[id: usize] { private number: usize @ id; }
+
+fn take(n: usize @ id) -> Ticket[id] {
+    let mut t: Ticket[id] = { n };
+    return t;
+}
+fn give_back(t: sink Ticket[id]) { }
+
+fn visit() {
+    let t = take(7);
+    give_back(t);
+}
+```
+
+Three small mistakes in this file, and what the compiler says to each:
+
+| Change | Compile error |
+| --- | --- |
+| `month <= 12` | `array bounds check remains: index type {0..<13} cannot prove range {0..<12}` |
+| leave out `give_back(t);` | `linear value 't' is never consumed` |
+| call `give_back(t);` twice | `linear value 't' was already consumed` |
+
+The kernel's pages, process records and descriptors are owned the way
+`Ticket` is here.
+
 ## See it run in QEMU
 
 The commands below assume Ubuntu 24.04 on x86-64, which the project's CI also
@@ -121,6 +156,14 @@ of adding it beside the code.
 - **Measured, not assumed.** The claim is how many defect classes are
   excluded, and at what annotation cost, with the remaining trust listed in
   [`TRUSTED_BASE.md`](TRUSTED_BASE.md) at its real strength.
+
+## Written with AI agents
+
+Most of Takibi's code is written by AI coding agents, mainly Claude Code and
+OpenAI Codex, and the commit log names the author of each change. The
+maintainer sets the direction and decides the language's design. No code is
+trusted for who wrote it: a change to the compiler or the kernel reaches main
+only after the checks described below pass.
 
 ## Why build a Linux-compatible kernel?
 
@@ -235,6 +278,9 @@ The syscall subset and its deliberately partial semantics are in
 the kernel, threads, job control, a general VFS, broad Linux compatibility,
 and production hardening. In the language, the compiler does not yet check
 that a place lent as `&mut` has no other access at the same time.
+
+Performance is still being measured, week by week; the results are tracked in
+[`docs/perf/RESULTS.md`](docs/perf/RESULTS.md).
 
 ## Repository map
 

@@ -23,6 +23,9 @@ line in `make langcheck`.
   a record therefore lands after `make langcheck` alone. The record names
   the commit it measured, so the record commit needs no measurement.
 
+- `RESULTS.md` is the page the top-level README links to. Whoever commits a
+  weekly record also updates its table, date and causes.
+
 ## What runs
 
 The #742 stage-1 load (`scripts/run_kernel_load.py`) runs: BusyBox
