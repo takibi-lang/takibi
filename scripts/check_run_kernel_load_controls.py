@@ -244,7 +244,7 @@ def main():
     args_line = "load: args seconds=1 jobs=2 loops=3 phases=fork\n"
     board_text = ("\nload: linux-kernel 6.18.60-v8-16k+\n" + args_line +
                   "load: begin fork\nload: end fork status=0\n")
-    extent = 6 * 1024 * 1024
+    extent = 8 * 1024 * 1024
     raw_digest = hashlib.sha256(bytes(extent)).hexdigest()
     disk_digest = "a" * 64
     receipt = (f"usb-root: disk prefix sha256={disk_digest} "

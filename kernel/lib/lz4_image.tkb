@@ -3,7 +3,7 @@ use "kernel/lib/lz4.tkb";
 // A block image stored as zero-block-elided, LZ4-compressed chunks
 // (GitHub issue #1218). scripts/lz4_image.py writes the container and
 // documents its layout; this file expands it one chunk at a time into a
-// caller's chunk-sized region, so expanding a 6 MiB image needs 64 KiB.
+// caller's chunk-sized region, so expanding an 8 MiB image needs 64 KiB.
 //
 //   "TKZ1"  u32 block_size  u32 chunk_blocks  u32 chunk_count
 //   per chunk:  u64 present  u32 coded_len  coded_len bytes

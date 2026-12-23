@@ -72,8 +72,8 @@ cxx=$cache/$toolchain/bin/aarch64-linux-g++
 # -z max-page-size=0x4000: the RPi5 Linux reference kernel uses 16 KiB
 # pages, and the toolchain's 4 KiB default left hackbench's RW segment
 # incongruent with its file offset there; it died with SIGSEGV on the
-# 2026-12-12 board run (#1158, D68). 16 KiB, not 64 KiB: the 6 MiB
-# fixture has no room for 64 KiB padding.
+# 2026-12-12 board run (#1158, D68). 16 KiB, not 64 KiB, whose
+# padding would take more of the fixture image.
 page="-Wl,-z,max-page-size=0x4000"
 stress_flags="CXX=${cxx##*/} CFLAGS=-fPIE -DBUILD_STATIC LDFLAGS=-static-pie -Wl,--gc-sections $page"
 hackbench_flags="-static-pie -fPIE -O2 -Wno-incompatible-pointer-types -D_GNU_SOURCE -DVERSION=2.9 $page"

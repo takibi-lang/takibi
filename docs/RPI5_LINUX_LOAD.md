@@ -35,9 +35,9 @@ is 30,277,632 bytes, including space beyond the on-disk bytes. The vendor
 base DTB describes a static memory bank and cannot stand in for a live DTB.
 
 The USB medium needs no preparation of its own. The Takibi shell kernel
-writes the first 6 MiB on every boot. `usb-root run` and `usb-root restore`
+writes the first 8 MiB on every boot. `usb-root run` and `usb-root restore`
 write the same pristine fixture from the RAM archive. Nothing beyond the
-6 MiB prefix is written, so the prefix is the whole recovery.
+8 MiB prefix is written, so the prefix is the whole recovery.
 
 `make usb-root-qemu-check` (#1657) runs that archive's `usb-root` without a
 board. It uses QEMU usb-storage on xHCI. The pinned RPi5 `Image` has no
@@ -49,7 +49,7 @@ release against `/linux-release`. The check runs a wrong-serial restore,
 which must write nothing, and inspects a corrupted prefix. It then runs
 restore, inspects again, corrupts the prefix from the guest, and runs one
 short `xargs` phase. The prefix must end at the pristine digest, and the
-bytes beyond 6 MiB must not change. The archive's own `/init` PID 1 branch,
+bytes beyond 8 MiB must not change. The archive's own `/init` PID 1 branch,
 SWD entry and the real USB stick stay for the board.
 
 ## Cold observation
@@ -183,7 +183,7 @@ usb-root run BLOCK VID:PID SERIAL SECTORS SECONDS JOBS LOOPS PHASE...
 ```
 
 The helper checks the same identity. Then it writes the pristine fixture to
-the 6 MiB prefix and drops caches. It reads the prefix back and prints
+the 8 MiB prefix and drops caches. It reads the prefix back and prints
 `usb-root: written pristine fixture sha256=...`. That digest must equal the
 pristine digest of the following preflight line, or the reporter refuses
 the transcript. The helper then repeats the read-only check before allowing a

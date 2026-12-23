@@ -17,8 +17,8 @@ root=$work/root
 mkdir -p "$root"/{bin,dev,proc,sys,usb}
 
 extent=$(stat -c %s "$fixture")
-if [ "$extent" -ne $((6 * 1024 * 1024)) ]; then
-    echo "expected the 6 MiB raw Takibi ext2 fixture" >&2
+if [ "$extent" -ne $((8 * 1024 * 1024)) ]; then
+    echo "expected the 8 MiB raw Takibi ext2 fixture" >&2
     exit 1
 fi
 # `usb-root run` refuses any other kernel release.

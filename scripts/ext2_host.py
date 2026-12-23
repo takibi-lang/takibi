@@ -45,6 +45,8 @@ Modes:
                     fail the campaign or, failing that, the fault run
   nearfull          a small write into a large file on a nearly full disk
                     succeeds (#1086)
+  fullgroup         every block of a full 8192-block group is claimed, refused
+                    at zero and given back (#1998)
   holes             writes past end of file leave holes, as on Linux (#1087)
   self-test         the parsers and the oracle, without the program
 
@@ -70,6 +72,7 @@ import random
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -81,7 +84,7 @@ from pass_line import report_pass  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXE = os.path.join(REPO, "linux_user/ext2_host/ext2_host.exe")
-IMAGE_LEN = 6291456          # KERNEL_EXT2_IMAGE_LEN, memory.tkb
+IMAGE_LEN = 8388608          # KERNEL_EXT2_IMAGE_LEN, memory.tkb
 FS_BLOCKS = 512              # small, so a campaign reaches ENOSPC
 FS_INODES = 64
 FAKE_TIME = ext2_eq.FAKE_TIME
@@ -462,7 +465,7 @@ def run_eq(ops_path):
     with tempfile.TemporaryDirectory(prefix="ext2_host_eq.") as work:
         pristine = os.path.join(work, "pristine.img")
         # the fixture's size: the rows were written against its free space
-        make_image(pristine, blocks=6144, inodes=1024)
+        make_image(pristine, blocks=8192, inodes=1024)
         run_mount_driver_controls(pristine)
         if ext2_eq.adopted(rows):
             plant_fixture(pristine, work)
@@ -872,11 +875,7 @@ def run_nearfull():
         # leaves 8 blocks free: less than the file, more than a write needs
         size = 200 * 1024
         spare = free[0] - 8 - 201
-        lines = []
-        while spare > 0:
-            blocks = min(spare, 12) if spare <= 13 else min(spare - 1, 256)
-            spare -= blocks + (1 if blocks > 12 else 0)
-            lines.append(f"pwrite {ROOT}/fill{len(lines)} 0 {blocks * 1024} 9")
+        lines = filler_lines(spare)
         fillers = len(lines)
         lines += [f"pwrite {ROOT}/big 0 {size} 1",
                  f"pwrite {ROOT}/big 5000 10 2",
@@ -891,6 +890,59 @@ def run_nearfull():
             raise HostError("nearfull (#1086): " + "; ".join(problems))
     report_pass("ext2-host nearfull", f"a {size}-byte file with 8 blocks free takes "
                 "an overwrite, a straddling write and an append (#1086)", cases=len(lines) - fillers)
+
+
+def filler_lines(spare):
+    """pwrites of new files that claim exactly SPARE blocks."""
+    lines = []
+    while spare > 0:
+        # An append through an indirect block claims a second block for its
+        # copy, so the last blocks go to files with direct blocks only.
+        blocks = min(spare, 12) if spare <= 24 else min(spare - 13, 256)
+        spare -= blocks + (1 if blocks > 12 else 0)
+        lines.append(f"pwrite {ROOT}/fill{len(lines)} 0 {blocks * 1024} 9")
+    return lines
+
+
+def run_fullgroup():
+    """GitHub issue #1998: the fixture image is one full block group (8192
+    blocks), so its bitmap's last bit is block 8191, in the last byte of the
+    bitmap block. Every block can be claimed, the next claim is ENOSPC, and
+    every block comes back; Linux and e2fsck agree at both ends."""
+    with tempfile.TemporaryDirectory(prefix="ext2_host_fullgroup.") as work:
+        pristine = os.path.join(work, "pristine.img")
+        make_image(pristine, blocks=8192, inodes=1024)
+        probe = os.path.join(work, "probe.img")
+        shutil.copyfile(pristine, probe)
+        _, free, _, out = run_program(probe, [])
+        if free is None:
+            raise HostError("no mount line: " + out[-300:])
+        # the superblock's blocks count, blocks per group and block size
+        with open(pristine, "rb") as image:
+            image.seek(1024)
+            words = struct.unpack("<9I", image.read(36))
+        problems = []
+        if (words[1], words[8], words[6]) != (8192, 8192, 0):
+            problems.append(f"the image is not one full group: {words}")
+        fill = filler_lines(free[0])
+        full, results = compare_run(pristine, fill, work)
+        problems += full
+        if any(r["errno"] != "0" for r in results) or results[-1]["free"][0] != 0:
+            problems.append(f"filling {free[0]} blocks ended with {results[-1]}")
+        lines = fill + [f"pwrite {ROOT}/more 0 1 1"] + \
+            [f"unlink {ROOT}/fill{index}" for index in range(len(fill))]
+        emptied, results = compare_run(pristine, lines, work)
+        problems += emptied
+        if results[len(fill)]["errno"] != "ENOSPC":
+            problems.append(f"a write with no block free answered {results[len(fill)]}")
+        if results[-1]["free"][0] != free[0]:
+            problems.append(f"{results[-1]['free'][0]} blocks free after the unlinks, "
+                            f"{free[0]} before the fill")
+        if problems:
+            raise HostError("fullgroup (#1998): " + "; ".join(problems))
+    report_pass("ext2-host fullgroup", f"all {free[0]} free blocks of a full 8192-block "
+                "group are claimed, refused at zero and given back (#1998)",
+                cases=len(lines))
 
 
 def run_holes():
@@ -989,6 +1041,7 @@ def main(argv):
     p.add_argument("--first", type=int, default=0)
     sub.add_parser("self-test")
     sub.add_parser("nearfull")
+    sub.add_parser("fullgroup")
     sub.add_parser("holes")
     args = parser.parse_args(argv[1:])
     try:
@@ -996,6 +1049,8 @@ def main(argv):
             self_test()
         elif args.mode == "nearfull":
             run_nearfull()
+        elif args.mode == "fullgroup":
+            run_fullgroup()
         elif args.mode == "holes":
             run_holes()
         elif args.mode == "eq":

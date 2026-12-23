@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compress the RPi5 provisioning image for embedding (GitHub issue #1218).
 
-The RPi5 lane loads the kernel over SWD at about 187 KiB/s, and the 6 MiB
+The RPi5 lane loads the kernel over SWD at about 187 KiB/s, and the raw
 ext2 image the board writes to its USB stick was most of those bytes. The
 kernel embeds this file instead and expands it one 64 KiB chunk at a time
 (kernel/lib/lz4_image.tkb), so the load carries the compressed bytes only.

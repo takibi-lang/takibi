@@ -597,7 +597,7 @@ private fn ext2_mount_finish(slot: borrow Ext2Slot[0], device: KernelBlockDevice
 
 #[test_only]
 fn ext2_fixture_geometry_is_expected(mount: borrow &Ext2Mount) -> bool {
-    return mount.inode_count == 1024 && mount.filesystem_blocks == 6144 &&
+    return mount.inode_count == 1024 && mount.filesystem_blocks == 8192 &&
            mount.inodes_per_group == 1024 && mount.inode_size == 128;
 }
 

@@ -652,10 +652,10 @@ def rpi5_fixture_image(elf):
     if relative < 0 or length < 16 or relative + length > size or start + length > len(data):
         raise ValueError(f"{symbol_name} lies outside its file-backed section")
     container = data[start:start + length]
-    extent = 6 * 1024 * 1024
+    extent = 8 * 1024 * 1024
     if int.from_bytes(container[12:16], "little") != extent // (
             lz4_image.BLOCK_SIZE * lz4_image.CHUNK_BLOCKS):
-        raise ValueError("expected the 6 MiB embedded ext2 fixture")
+        raise ValueError("expected the 8 MiB embedded ext2 fixture")
     return lz4_image.unpack(container)
 
 

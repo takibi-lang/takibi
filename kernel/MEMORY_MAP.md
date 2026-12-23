@@ -228,8 +228,8 @@ What the span costs is not one number. The RPi5 lane loads the ELF with
 OpenOCD's `load_image ... elf`, which writes each LOAD segment's file
 contents, so SWD time follows the file bytes -- mostly the embedded root
 filesystem, which since GitHub issue #1218 is the compressed container
-(`kernel/build/user/ext2.tkz`, about 3.3 MB in `.rodata` for the 6 MiB
-image) rather than the raw image in `.data`. It does not follow the span. `.bss`
+(`kernel/build/user/ext2.tkz`, about 3.4 MB in `.rodata` for the 8 MiB
+image; the 2 MiB that #1998 added are zero blocks of `/pad` and cost 8.4 KiB) rather than the raw image in `.data`. It does not follow the span. `.bss`
 and `.stack` are NOBITS, and growth in either costs no transfer time; all
 of this raise is growth of that kind. A growth that adds file bytes is the
 kind that costs SWD time.

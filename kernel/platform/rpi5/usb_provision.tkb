@@ -14,7 +14,7 @@ use "kernel/lib/lz4_image.tkb";
 // GitHub issue #1218: the image is embedded compressed
 // (kernel/build/user/ext2.tkz, scripts/lz4_image.py: zero blocks elided,
 // the rest LZ4 in 64-block chunks), because the board loads the kernel over
-// SWD at about 187 KiB/s and the raw 6 MiB image was most of that load. Each
+// SWD at about 187 KiB/s and the raw image, then 6 MiB, was most of that load. Each
 // chunk is expanded into usb_provision_expanded, the size of one USB batch,
 // so the image never exists whole in memory. The container's own length is
 // whatever the build produced; the chunk count is checked against the
@@ -214,7 +214,7 @@ private fn usb_provision_rootfs_locked(guard: borrow BlockDeviceGuard[&block_dev
 }
 
 // Read the stick back in the same 64 KiB ranges and compare it with the
-// image byte for byte, without issuing 5120 single-sector reads. The image
+// image byte for byte, without issuing 16384 single-sector reads. The image
 // side is a second expansion of the container, so this checks the USB path,
 // not the codec; the build checks the container against ext2.img
 // (scripts/lz4_image.py pack) and linux_user/lz4 checks the decoder.

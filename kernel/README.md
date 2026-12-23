@@ -596,7 +596,7 @@ If CPU0 cannot read its resident PSCI instruction, an EL1 peer can issue the
 reset after matching the built Takibi image's reset code. Power-cycle if
 no known peer can reset the board, if the stub does not return, or after
 changing the SD-card payload.
-The shell kernel overwrites the first 6 MiB of the attached USB Mass Storage
+The shell kernel overwrites the first 8 MiB of the attached USB Mass Storage
 device with its interactive root filesystem, just as `kernelcheck-rpi5`
 provisions the ordinary integration image. Attach only the dedicated
 sacrificial test drive.
@@ -691,10 +691,10 @@ the PIE link rules and rejects a compile rule that bypasses this gate.
 
 ### Destructive-test warning
 
-`make kernelcheck-rpi5` overwrites the first 6 MiB of the USB Mass Storage
+`make kernelcheck-rpi5` overwrites the first 8 MiB of the USB Mass Storage
 device attached to the RPi5 with its generated ext2 fixture. Attach only the
 project's dedicated sacrificial test drive. The kernel block adapter exposes
-only the first 6144 1-KiB blocks, which bounds this test independently of the
+only the first 8192 1-KiB blocks, which bounds this test independently of the
 physical device's capacity.
 
 ### Equipment

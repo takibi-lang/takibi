@@ -62,7 +62,7 @@ sys=/sys/class/block/$block
 [ -b "$node" ] && [ -d "$sys" ] && [ ! -e "$sys/partition" ] ||
     fail "missing whole block device $node"
 [ "$(busybox cat "$sys/size")" = "$sectors" ] || fail "capacity mismatch"
-[ "$sectors" -ge 12288 ] || fail "disk is smaller than the fixture"
+[ "$sectors" -ge 16384 ] || fail "disk is smaller than the fixture"
 device_path=$(busybox readlink -f "$sys")
 usb=$device_path
 while [ "$usb" != /sys ] && [ "$usb" != / ]; do
@@ -110,7 +110,7 @@ cleanup() {
     if "$proc_mounted"; then busybox umount /usb/proc || unmounted=false; fi
     if "$root_mounted"; then busybox umount /usb || unmounted=false; fi
     if "$unmounted" && [ "$action" = run ] && "$root_writable"; then
-        # Recover: the run wrote only inside the 6 MiB ext2 filesystem, so
+        # Recover: the run wrote only inside the 8 MiB ext2 filesystem, so
         # writing the pristine fixture back restores what Takibi provisions.
         write_pristine restored || status=1
     fi
@@ -128,7 +128,7 @@ device=/proc/self/fd/3
 expected=$(busybox cat /fixture.sha256)
 
 # Maintainer decision D51 (#1158): no full-device backup. The RAM init
-# carries the pristine fixture, so the identified disk's 6 MiB prefix is
+# carries the pristine fixture, so the identified disk's 8 MiB prefix is
 # written from it before a run and again after it, as Takibi's shell kernel
 # provisions the same prefix on every boot. Nothing beyond it is written.
 write_pristine() {
@@ -136,10 +136,10 @@ write_pristine() {
     busybox zcat /fixture.img.gz >"$pristine" || return 1
     [ "$(busybox sha256sum "$pristine" | busybox cut -d ' ' -f 1)" = "$expected" ] ||
         { echo "usb-root: embedded fixture differs from its hash" >&2; return 1; }
-    busybox dd if="$pristine" of="$device" bs=1048576 count=6 conv=notrunc,fsync || return 1
+    busybox dd if="$pristine" of="$device" bs=1048576 count=8 conv=notrunc,fsync || return 1
     busybox sync
     echo 3 >/proc/sys/vm/drop_caches
-    busybox dd if="$device" of="$pristine" bs=1048576 count=6 || return 1
+    busybox dd if="$device" of="$pristine" bs=1048576 count=8 || return 1
     written=$(busybox sha256sum "$pristine" | busybox cut -d ' ' -f 1)
     busybox rm -f "$pristine"
     [ "$written" = "$expected" ] ||
@@ -152,8 +152,8 @@ fi
 [ "$action" != restore ] || exit 0
 # Hash only a complete read; shell pipelines would hide dd failures.
 prefix=/usb-root.lock/fixture-prefix
-busybox dd if="$device" of="$prefix" bs=1048576 count=6
-[ "$(busybox stat -c %s "$prefix")" -eq 6291456 ] || fail "short fixture read"
+busybox dd if="$device" of="$prefix" bs=1048576 count=8
+[ "$(busybox stat -c %s "$prefix")" -eq 8388608 ] || fail "short fixture read"
 actual=$(busybox sha256sum "$prefix")
 geometry=$(
     busybox od -An -tx1 -j 1028 -N 4 "$prefix"

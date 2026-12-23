@@ -15,7 +15,7 @@
 # usb-root script itself and the pristine fixture are the archive's bytes.
 #
 # The disk starts with the fixture corrupted at 3 MiB and a known pattern
-# beyond 6 MiB. Controls, in order:
+# beyond 8 MiB. Controls, in order:
 #   restore naming the wrong USB serial fails and writes nothing,
 #   inspect reports the corrupted prefix digest,
 #   restore writes and reads back the pristine digest,
@@ -121,10 +121,10 @@ disk=$work/disk.img
 cp "$fixture" "$disk"
 head -c 4096 /dev/zero | tr '\0' '\245' |
     dd of="$disk" bs=4096 seek=768 conv=notrunc status=none
-corrupt=$(head -c 6291456 "$disk" | sha256sum | cut -d ' ' -f 1)
+corrupt=$(head -c 8388608 "$disk" | sha256sum | cut -d ' ' -f 1)
 [ "$corrupt" != "$pristine" ] || fail "corruption did not change the prefix"
-head -c $((sectors * 512 - 6291456)) /dev/zero | tr '\0' '\132' >>"$disk"
-tail_digest=$(tail -c +6291457 "$disk" | sha256sum | cut -d ' ' -f 1)
+head -c $((sectors * 512 - 8388608)) /dev/zero | tr '\0' '\132' >>"$disk"
+tail_digest=$(tail -c +8388609 "$disk" | sha256sum | cut -d ' ' -f 1)
 
 log=$work/serial.log
 timeout 600 "$script_dir/qemu.sh" -machine virt -cpu cortex-a76 -smp 4 -m 1024 \
@@ -178,14 +178,14 @@ if isinstance(result, str):
     sys.exit(result)
 PY
 
-final=$(head -c 6291456 "$disk" | sha256sum | cut -d ' ' -f 1)
+final=$(head -c 8388608 "$disk" | sha256sum | cut -d ' ' -f 1)
 [ "$final" = "$pristine" ] || fail "disk prefix after run is $final, not pristine $pristine"
-[ "$(tail -c +6291457 "$disk" | sha256sum | cut -d ' ' -f 1)" = "$tail_digest" ] ||
-    fail "usb-root wrote beyond the 6 MiB prefix"
+[ "$(tail -c +8388609 "$disk" | sha256sum | cut -d ' ' -f 1)" = "$tail_digest" ] ||
+    fail "usb-root wrote beyond the 8 MiB prefix"
 # The restored prefix is byte-equal to the fixture; judge it anyway, as every
 # lane with a writable disk does (#1033).
-head -c 6291456 "$disk" >"$work/prefix.img"
+head -c 8388608 "$disk" >"$work/prefix.img"
 python3 "$script_dir/ext2_postcheck.py" --label usb-root-qemu \
     --image "$work/prefix.img" --out "$work/postcheck" --uart-log "$log.txt" ||
     fail "ext2 postcheck of the restored prefix"
-echo "PASS usb-root-qemu: corrupted prefix $corrupt restored to pristine $pristine; tail beyond 6 MiB unchanged"
+echo "PASS usb-root-qemu: corrupted prefix $corrupt restored to pristine $pristine; tail beyond 8 MiB unchanged"

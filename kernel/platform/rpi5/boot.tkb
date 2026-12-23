@@ -196,7 +196,7 @@ fn kernel_platform_root_device() -> KernelBlockDeviceResult {
                 }
                 UsbProvisionResult::Copied => { }
             }
-            kernel_boot_log("usb ext2: provisioned blocks=6144\n");
+            kernel_boot_log("usb ext2: provisioned blocks=8192\n");
             let provision_ticks: u64 = counter_read() - provision_start;
             let provision_frequency: u64 = counter_frequency();
             if (provision_frequency > 0) {

@@ -1192,6 +1192,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py replay 0 20 >/dev/null
 	@python3 scripts/ext2_host.py faults
 	@python3 scripts/ext2_host.py nearfull
+	@python3 scripts/ext2_host.py fullgroup
 	@python3 scripts/ext2_host.py holes
 	@python3 scripts/ext2_host.py hostile
 	@python3 scripts/ext2_host.py control
@@ -1598,8 +1599,8 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	$(record_inputs)
 	python3 scripts/buildcheck_httpd_elf_shapes.py $(KERNEL_HTTPD_ELF_SHAPES_O) $(KERNEL_BUSYBOX_EXTRAS) $(KERNEL_MUSL_LOADER)
 	rm -f $@.$(MAKE_PID).tmp
-	truncate -s 6291456 $@.$(MAKE_PID).tmp
-	E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -t ext2 -b 1024 -I 128 -N 1024 -O none -F -U 00000000-0000-0000-0000-000000000177 -E hash_seed=00000000-0000-0000-0000-000000000890 $@.$(MAKE_PID).tmp 6144
+	truncate -s 8388608 $@.$(MAKE_PID).tmp
+	E2FSPROGS_FAKE_TIME=1700000000 mke2fs -q -t ext2 -b 1024 -I 128 -N 1024 -O none -F -U 00000000-0000-0000-0000-000000000177 -E hash_seed=00000000-0000-0000-0000-000000000890 $@.$(MAKE_PID).tmp 8192
 	debugfs -w -R 'mkdir /etc' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'mkdir /bin' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'mkdir /lib' $@.$(MAKE_PID).tmp >/dev/null 2>&1
@@ -1720,13 +1721,13 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_LOAD_PROGRAMS)/hackbench $@.$(MAKE_PID).tmp:/bin/hackbench
 	debugfs -w -R 'set_inode_field /bin/stress-ng mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	debugfs -w -R 'set_inode_field /bin/hackbench mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
-	# The 6 MiB extent is the content rounded up to a MiB (#742). /pad holds
-	# the rounding, so the boot fixture that fills the free blocks before its
-	# ENOSPC checks does the same work as on the 2816-block image; shrink it
-	# when a program is added. #1413 shrank it from 276 to 148 blocks after
-	# #1024 left the image one block above check_ext2_image_free_blocks' floor,
-	# and #2393 to 132 when its probe took the block at the floor.
-	head -c 135168 /dev/zero >$@.$(MAKE_PID).pad.tmp
+	# The 8 MiB extent is one full block group, the most this ext2 code mounts
+	# (#1998). /pad holds what the content does not need, because the boot
+	# fixture fills every free block before its ENOSPC checks: it refuses more
+	# than 540, and each one costs boot time. /pad is the room for new
+	# programs: shrink it by the blocks that one takes. Its 2171 data blocks
+	# need 10 pointer blocks.
+	head -c 2223104 /dev/zero >$@.$(MAKE_PID).pad.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).pad.tmp $@.$(MAKE_PID).tmp:/pad
 	rm -f $@.$(MAKE_PID).pad.tmp
 	# Execute-only file for the maintained access/faccessat R_OK and W_OK checks.
@@ -1838,7 +1839,7 @@ $(KERNEL_SHELL_EXT2_IMAGE): $(KERNEL_EXT2_IMAGE) \
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $(KERNEL_HANG_CORE_ELF) $@.$(MAKE_PID).tmp:/lib/hang-core
 	debugfs -w -R 'set_inode_field /lib/hang-core mode 0100755' $@.$(MAKE_PID).tmp >/dev/null 2>&1
 	# GitHub issue #1158 (D68): load.sh runs stress-ng as the non-root
-	# `load` user, and mke2fs's default 5% root reserve (307 blocks) exceeds
+	# `load` user, and mke2fs's default 5% root reserve (409 blocks) exceeds
 	# the image's free blocks, so Linux refused every unprivileged write
 	# (exec ENOSPC). Takibi has no uid model and ignored the reserve.
 	tune2fs -r 0 $@.$(MAKE_PID).tmp >/dev/null
