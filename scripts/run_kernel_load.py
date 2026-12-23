@@ -137,6 +137,79 @@ def probe_conditions(session, fan_on):
     return parse_conditions(lines)
 
 
+# GitHub issue #2322: the clock the firmware runs the cores at, and whether it
+# throttled them since the reset (bits 16-19 stay set). A probe of its own,
+# so a kernel from before the node still runs the load.
+CLOCK_PROBE = "cat /proc/takibi/clock; echo load-clock-$((40+2))"
+CLOCK_END = b"\nload-clock-42\n"
+CLOCK_LINE = re.compile(r"set_hz=(\d+) measured_hz=(\d+) max_hz=(\d+) "
+                        r"millidegrees=(\d+) throttled=(0x[0-9a-f]+)")
+
+
+def probe_clock(session):
+    """What parse_clock reads through the shell, or None."""
+    if churn.shell_resync(session) is False:
+        return None
+    start = len(session.normalized())
+    session.send(CLOCK_PROBE.encode("ascii") + b"\n")
+    if session.wait_for(lambda n: CLOCK_END in n[start:] or None, CONDITION_SECONDS,
+                        watch_from=start, await_name="clock probe") is not True:
+        churn.ddb_walk_hang(session)
+        return None
+    text = session.normalized()[start:]
+    return parse_clock(text[:text.index(CLOCK_END)].decode("ascii", "replace"))
+
+
+def parse_clock(text):
+    """The clock line just before the probe's end marker.
+
+    {"measured_hz", "throttled"}, {"failed": reason} from a node whose
+    firmware request failed, or None: no such node, or "none"."""
+    lines = [line.strip() for line in text.split("\n") if line.strip()]
+    if lines and lines[-1].startswith("failed: "):
+        return {"failed": lines[-1].removeprefix("failed: ")}
+    match = CLOCK_LINE.fullmatch(lines[-1]) if lines else None
+    if match is None:
+        return None
+    return {"measured_hz": int(match.group(2)), "throttled": int(match.group(5), 16)}
+
+
+def clock_text(conditions):
+    """The clock part of conditions_text; empty for a kernel without the node."""
+    if "start_clock" not in conditions and "end_clock" not in conditions:
+        return ""
+    def one(clock):
+        if clock is None:
+            return "unknown"
+        if "failed" in clock:
+            return f"unreadable ({clock['failed']})"
+        return f"{clock['measured_hz'] / 1e9:.2f} GHz throttled={clock['throttled']:#x}"
+    return (f", clock start {one(conditions.get('start_clock'))}, "
+            f"end {one(conditions.get('end_clock'))}")
+
+
+def clock_problem(conditions):
+    """Why the load's figures belong to no one clock, or None.
+
+    Without a request the firmware lowers the cores from 2.4 to 1.5 GHz a
+    minute after a reset, inside a load (#2322)."""
+    start, end = conditions.get("start_clock"), conditions.get("end_clock")
+    if start is None:
+        return None
+    if end is None:
+        return "the clock was not readable after the load (#2322)"
+    for when, clock in (("before", start), ("after", end)):
+        if "failed" in clock:
+            return f"the clock was not readable {when} the load: {clock['failed']} (#2322)"
+    if abs(end["measured_hz"] - start["measured_hz"]) > start["measured_hz"] // 100:
+        return (f"the CPU clock changed during the load: {start['measured_hz']} Hz, "
+                f"then {end['measured_hz']} Hz (#2322)")
+    if end["throttled"]:
+        return (f"the firmware reports throttling or undervoltage since the reset: "
+                f"{end['throttled']:#x} (#2322)")
+    return None
+
+
 def parse_conditions(lines):
     """The fan, fan_rpm and thermal lines just before the probe's end marker.
 
@@ -172,7 +245,7 @@ def conditions_text(conditions):
                 f"{speed(conditions.get('end_rpm'))} at end)")
     return (f"{fan}, temperature start "
             f"{degrees(conditions.get('start_millidegrees'))}, end "
-            f"{degrees(conditions.get('end_millidegrees'))}")
+            f"{degrees(conditions.get('end_millidegrees'))}" + clock_text(conditions))
 
 
 def run_load(session, seconds, jobs, loops, phases, stall_seconds):
@@ -925,6 +998,9 @@ def main():
                 else:
                     conditions = {"fan": probed[0], "start_rpm": probed[1],
                                   "start_millidegrees": probed[2]}
+                    clock = probe_clock(session)
+                    if clock is not None:
+                        conditions["start_clock"] = clock
         if failure is None:
             failure, record = run_load(session, args.seconds, args.jobs,
                                        args.loops, args.phases, stall_seconds)
@@ -934,6 +1010,9 @@ def main():
                     conditions["fan_end"] = probed[0]
                     conditions["end_rpm"] = probed[1]
                     conditions["end_millidegrees"] = probed[2]
+                    if "start_clock" in conditions:
+                        conditions["end_clock"] = probe_clock(session)
+                    failure = clock_problem(conditions)
             if workload_start is not None:
                 workload_capture = session.normalized()[workload_start:]
         # The inventory is read after a failed phase too: a missing syscall

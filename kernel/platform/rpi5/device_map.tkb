@@ -7,6 +7,7 @@
 use "kernel/drivers/serial/pl011.tkb";
 use "kernel/drivers/net/rp1_gem.tkb";
 use "kernel/platform/rpi5/fan.tkb";
+use "kernel/platform/rpi5/firmware_property_dma.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 
 // RP1's UART0 behind the outbound window pcie2_rp1_endpoint_setup programs.
@@ -122,6 +123,17 @@ fn rpi5_avs_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach !{u
     let RegionBytes::Assumed(window) =
         region_bytes_assume(base, sizeof(Rpi5AvsMonitorRegs)) else {};
     match io_handle_attach(&rpi5_avs_monitor, window) {
+        IoAttach::TooSmall => { return Rpi5Attach::Refused; }
+        IoAttach::Attached => { return Rpi5Attach::Attached; }
+    }
+}
+
+// The firmware mailbox (GitHub issue #2322), at the DTB reg base its reader
+// has already compared with the board's address.
+fn rpi5_mailbox_attach(phase: borrow BootPhase[boot], base: usize) -> Rpi5Attach !{unsafe} {
+    let RegionBytes::Assumed(window) =
+        region_bytes_assume(base, sizeof(Rpi5MailboxRegs)) else {};
+    match io_handle_attach(&rpi5_mailbox, window) {
         IoAttach::TooSmall => { return Rpi5Attach::Refused; }
         IoAttach::Attached => { return Rpi5Attach::Attached; }
     }

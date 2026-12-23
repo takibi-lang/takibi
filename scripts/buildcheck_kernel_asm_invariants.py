@@ -1475,6 +1475,42 @@ CLOSE_SLOT_ARGUMENTS = {
 CLOSE_SLOT_FINALIZER = "syscall_finish_inode_retirement"
 
 
+def firmware_request_clean_problems(body):
+    clean = next((i for i, text in enumerate(body) if text.startswith("dc cvac,")), None)
+    invalidate = next((i for i, text in enumerate(body) if text.startswith("dc ivac,")), None)
+    if invalidate is None:
+        return ["rpi5_firmware_property has no `dc ivac` in this image: the "
+                "firmware request check (#2322) cannot see the exchange"]
+    if clean is None or clean > invalidate:
+        return ["rpi5_firmware_property invalidates its buffer before any "
+                "`dc cvac`: the invalidate may discard the request the CPU "
+                "just wrote (#2322); keep firmware_request_clean before "
+                "dma_begin_rx"]
+    return []
+
+
+def check_firmware_request_cleaned(insns, elf_path):
+    """GitHub issue #2322: the RPi5 firmware's property buffer is a request
+    and an answer, and dma_begin_rx only invalidates. No boot shows a missing
+    clean reliably, so the linked order is checked, in address order."""
+    clean, invalidate = "dc cvac, x13", "dc ivac, x13"
+    failures = []
+    if firmware_request_clean_problems([clean, "dsb ish", invalidate, "dsb sy", invalidate]):
+        failures.append("firmware request control: a cleaned request refused")
+    for planted in ([invalidate, "dsb sy", invalidate], [invalidate, clean], []):
+        if not firmware_request_clean_problems(planted):
+            failures.append("firmware request control: an uncleaned request accepted")
+    if "rpi5" not in elf_path:
+        return failures
+    helper = list(linked_function_body(insns, "firmware_request_clean").values())
+    body = []
+    for text in linked_function_body(insns, "rpi5_firmware_property").values():
+        # The debug kernels do not inline the helper: read it at its call.
+        called = re.fullmatch(r"bl 0x[0-9a-f]+ <firmware_request_clean>", text)
+        body += helper if called else [text]
+    return failures + firmware_request_clean_problems(body)
+
+
 def linked_function_body(insns, name):
     return {pc: " ".join(text.split("//", 1)[0].split())
             for pc, text, fn in insns if fn == name}
@@ -2864,6 +2900,7 @@ def main():
         + check_esr_read_masked(insns)
         + check_tlb_invalidate_all_is_broadcast(insns)
         + check_timer_tick_sends_no_sev(insns)
+        + check_firmware_request_cleaned(insns, elf_path)
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
         + check_crash_snapshot_output(insns)
@@ -2896,7 +2933,7 @@ def main():
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
-          "while MMU activation stays local, no timer tick sending SEV (#1675), mapped stack retirement "
+          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
           "the exact crash snapshot output extent, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "

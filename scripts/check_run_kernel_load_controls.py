@@ -462,6 +462,29 @@ def main():
         if not run_kernel_load.churn.has_prompt(session.normalized()[start:]):
             sys.exit(f"FAIL run-kernel-load-controls: the prompt after byte {cut} of "
                      "an arriving one was missed (#2322)")
+    clock_line = ("set_hz=2400000000 measured_hz=2400023808 max_hz=2400000000 "
+                  "millidegrees=47172 throttled=0x50000")
+    clock = run_kernel_load.parse_clock("cat ...\n" + clock_line + "\n")
+    if (clock != {"measured_hz": 2400023808, "throttled": 0x50000} or
+            run_kernel_load.parse_clock("none") is not None or
+            run_kernel_load.parse_clock("failed: timeout") != {"failed": "timeout"} or
+            run_kernel_load.parse_clock("") is not None):
+        sys.exit("FAIL run-kernel-load-controls: clock line misread (#2322)")
+    fast, slow = ({"measured_hz": hz, "throttled": 0} for hz in (2400023808, 1500012800))
+    lost = {"failed": "unavailable"}
+    for start, end, bad in ((fast, dict(fast, measured_hz=2400037120), False),
+                            (fast, slow, True), (fast, None, True), (fast, clock, True),
+                            (lost, lost, True), (fast, lost, True)):
+        told = run_kernel_load.clock_problem(dict(measured, start_clock=start, end_clock=end))
+        if bool(told) != bad:
+            sys.exit(f"FAIL run-kernel-load-controls: clock {start} then {end} read as "
+                     f"{told!r} (#2322)")
+    if run_kernel_load.clock_problem(measured) is not None:
+        sys.exit("FAIL run-kernel-load-controls: a kernel without the clock node failed (#2322)")
+    clocked = dict(measured, start_clock=clock, end_clock=None)
+    if not run_kernel_load.conditions_text(clocked).endswith(
+            ", end 60.0 C, clock start 2.40 GHz throttled=0x50000, end unknown"):
+        sys.exit("FAIL run-kernel-load-controls: the clock went unsaid (#2322)")
     if "conditions" in text:
         sys.exit("FAIL run-kernel-load-controls: a QEMU table claims run conditions")
     report_pass("run-kernel-load-controls", "skips, Linux transcripts and series tables read as meant",

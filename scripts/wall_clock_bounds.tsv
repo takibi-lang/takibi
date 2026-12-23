@@ -22,6 +22,7 @@ kernel/net/icmp.tkb	kernel_icmp_reply_once	1	protocol	waits for the host peer's 
 kernel/kernel/tcp_evidence.tkb	kernel_tcp_echo_check	1	protocol	waits for the host peer's connection (30 s)
 kernel/net/tcp.tkb	kernel_tcp_receive_once	1	protocol	receive timeout (30 s)
 kernel/lib/peer_tick_window.tkb	wall_emergency_budget	1	backstop	10 s emergency bound for a peer that cannot take ticks; ordinary arrival uses the peer tick budget
+kernel/platform/rpi5/firmware_property_dma.tkb	rpi5_firmware_property	1	backstop	the RPi5 firmware must take and answer a mailbox message within 1 s (#2322); a status query takes 11 ms on the board, and after a timeout the buffer stays with the device and later requests are refused
 kernel/tests/rpi5/gem_tx/fixture.tkb	gem_fixture_reply	1	protocol	physical-only fixture waits for the host Ethernet peer (10 s); not run under QEMU
 kernel/tests/rpi5/gem_tx/irq_fixture.tkb	gem_probe_peer	1	protocol	physical-only IRQ fixture waits for a real host RX handshake (10 s); not run under QEMU
 kernel/drivers/net/virtio_net_tx_wait.tkb	virtio_net_tx_wait	1	backstop	elapsed completion backstop follows current virtio-blk policy; expiry disables queues without reusing TX or in-place RX bytes; native tests use a deterministic clock

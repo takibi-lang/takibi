@@ -44,11 +44,13 @@ HTTPD_PROCESS = b"/bin/httpd -f -p 8080 -h"
 # reads security_floor's list through read: QEMU's DTB has a seed, so "none".
 # GitHub issue #1666: QEMU has no fan and no temperature sensor, so both
 # /proc/takibi/fan and /proc/takibi/thermal render "none"; (#1827) nor a
-# tachometer, so /proc/takibi/fan_rpm does too.
+# tachometer, so /proc/takibi/fan_rpm does too; (#2322) nor a firmware that
+# sets the clock, so /proc/takibi/clock does too.
 COMMAND_LINE = (b"x=; ls -1 --color=never /proc/takibi; cat /proc/takibi/security "
-                b"/proc/takibi/fan /proc/takibi/thermal /proc/takibi/fan_rpm; echo " +
+                b"/proc/takibi/fan /proc/takibi/thermal /proc/takibi/fan_rpm "
+                b"/proc/takibi/clock; echo " +
                 typed_marker(COMMAND_RESULT) + b"\n")
-COMMAND_OUTPUT = (b"\nfan\nfan_rpm\nprofile\nsecurity\nthermal\nnone\nnone\nnone\nnone\n" + COMMAND_RESULT +
+COMMAND_OUTPUT = (b"\nclock\nfan\nfan_rpm\nprofile\nsecurity\nthermal\n" + b"none\n" * 5 + COMMAND_RESULT +
                   b"\n")
 # The kernel writes its workload evidence to the same UART whenever it is due,
 # so a line of it can land inside a command's output on a slow host (#856).

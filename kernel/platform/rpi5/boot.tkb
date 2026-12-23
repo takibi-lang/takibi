@@ -6,6 +6,7 @@
 use "kernel/platform/rpi5/usb_xhci.tkb";
 use "kernel/platform/rpi5/xhci_irq_affinity.tkb";
 use "kernel/platform/rpi5/memory.tkb";
+use "kernel/platform/rpi5/cpu_clock.tkb";
 use "kernel/platform/rpi5/system_timer_dtb.tkb";
 use "kernel/platform/rpi5/rp1_dtb.tkb";
 use "kernel/platform/rpi5/pcie_dtb.tkb";
@@ -260,6 +261,8 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
         Rpi5AvsDtbResult::Missing => {}
         Rpi5AvsDtbResult::Verified(base) => {}
     }
+
+    rpi5_arm_clock_boot(phase);
 
     match rpi5_psci_apply_boot_dtb(phase) {
         Rpi5PsciDtbResult::Invalid => {

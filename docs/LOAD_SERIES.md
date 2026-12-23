@@ -910,8 +910,43 @@ spread; the xargs ranges overlap. Linux is one sample, and its xargs time
 
 Separate runs on the same kernel, not part of the record:
 
-- CPU clock: 1.50 GHz on all four cores, from cycle-counter samples against
-  the 54 MHz counter. The clock Linux ran at was not recorded.
+- CPU clock (corrected, #2322): it changed during each run. The firmware
+  starts the cores at 2.4 GHz and lowers them to 1.5 GHz 52 to 62 s after the
+  boot stub is confirmed. Set against runs with the clock held, xargs and fork
+  ran at 2.4 GHz, exec near the change, pipe and hackbench at 1.5 GHz. The
+  1.50 GHz first written here came from cycle-counter samples taken after the
+  change. The clock Linux ran at was not recorded.
+- The same kernel with the clock held from outside, two runs each:
+
+  | Program | 2.4 GHz | 1.5 GHz |
+  | --- | ---: | ---: |
+  | xargs, s | 13.75, 14.28 | 15.76, 15.12 |
+  | fork, ops/s | 170.6, 170.5 | 118.3, 118.2 |
+  | exec, ops/s | 20.36, 19.12 | 17.94, 18.48 |
+  | pipe, ops/s | 18892, 18688 | 12705, 13279 |
+  | hackbench, s | 16.39, 15.81 | 25.80, 24.94 |
+
+- The slower fork is real and does not come from the clock: 293fe65bf runs
+  fork 14% slower than its parent at 2.4 GHz (170.4, 170.3 against 198.9,
+  198.5 ops/s) and at 1.5 GHz (117.7, 117.7 against 136.2, 136.1).
+- Since #2322 the kernel asks the firmware for 2.4 GHz at boot and the clock
+  stays there. Median [range] of five runs each, main f4bf6949e without and
+  with the change, taken in turn on one board with the fan on:
+
+  | Program | without | with |
+  | --- | ---: | ---: |
+  | xargs, s | 14.30 [13.91-14.60] | 14.00 [13.51-14.48] |
+  | fork, ops/s | 170.73 [170.55-170.78] | 172.40 [172.38-172.51] |
+  | exec, ops/s | 19.20 [18.37-20.19] | 19.97 [19.09-20.21] |
+  | pipe, ops/s | 12942 [12715-13071] | 19976 [19602-20289] |
+  | hackbench, s | 24.96 [24.94-25.36] | 15.68 [15.47-15.77] |
+
+  Only the programs that used to run after the change of clock gain: pipe 54%
+  more, hackbench 37% less time. The runner now records the clock at both ends
+  and fails a load whose clock moved, was throttled or could not be read.
+- With the fan never switched on, four spinning cores at 2.4 GHz took the
+  board from 49 to 72 C in 200 s, still rising; the fan did not start by
+  itself. The load runner switches it on.
 - Pipe, messages per second: 13093 with 4 workers and 4096 bytes, 13082 with
   2100 bytes, 32122 with 512 bytes, 18240 with 1 worker and 4096 bytes. The
   copy has no visible cost. CPU per message is 302 us with 4 workers and

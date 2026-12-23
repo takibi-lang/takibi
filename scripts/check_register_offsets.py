@@ -105,6 +105,9 @@ SOURCES = {
                    "context of hart H is 2 * H + 1)"),
     "bcm2711-avs": ("linux", "drivers/thermal/broadcom/bcm2711_thermal.c at "
                     + LINUX + " (AVS_RO_TEMP_STATUS 0x200)"),
+    "bcm2835-mailbox": ("linux", "drivers/mailbox/bcm2835-mailbox.c at "
+                        + LINUX + " (MAIL0_RD, MAIL0_STA, MAIL1_WRT, "
+                        "MAIL1_STA)"),
 }
 
 # struct -> {field: (offset, element count or None for a scalar, source)}
@@ -224,6 +227,10 @@ TABLES = {
         "bank2_out_clr": 0xB000, "bank2_oe_clr": 0xB004,
     }.items()},
     "Rpi5AvsMonitorRegs": {"temp_status": (0x200, None, "bcm2711-avs")},
+    "Rpi5MailboxRegs": {"read": (0x00, None, "bcm2835-mailbox"),
+                        "status0": (0x18, None, "bcm2835-mailbox"),
+                        "write": (0x20, None, "bcm2835-mailbox"),
+                        "status1": (0x38, None, "bcm2835-mailbox")},
     "Rp1GpioPadsRegs": {"gpio29": (0x4008, None, "rp1-gpio"),
                         "gpio32": (0x4014, None, "rp1-gpio"),
                         "gpio45": (0x8030, None, "rp1-gpio")},

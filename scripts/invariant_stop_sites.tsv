@@ -106,6 +106,8 @@ kernel/platform/rpi5/device_map.tkb	rpi5_pcie_windows_attach	ladder	3	-	#1049	th
 kernel/platform/rpi5/device_map.tkb	rpi5_xhci_attach_bootstrap	ladder	4	-	#1049	the xHCI capability, operational, runtime and doorbell windows are too small: each size is sizeof of its register block, so TooSmall cannot fire
 kernel/platform/rpi5/device_map.tkb	rpi5_xhci_refuse	unmodelled	1	-	#1031	the controller reported a register block outside the device window: a hardware answer
 kernel/platform/rpi5/device_map.tkb	rpi5_irq_windows_attach_bootstrap	ladder	4	-	#1049	the GIC, MIP0 and MSI-X windows are refused: constant sizes against sizeof
+kernel/platform/rpi5/firmware_property_dma.tkb	firmware_property_fail_cpu	ladder	1	-	#2322	stale CPU-side authority, as virtio_blk_receive_fail_cpu
+kernel/platform/rpi5/firmware_property_dma.tkb	firmware_property_fail_device	ladder	1	-	#2322	stale device-side authority, as virtio_blk_receive_fail_device
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_csw_take	ladder	1	-	#720	owner Place empty on take, as virtio_blk_receive_take
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_csw_fail_cpu	ladder	1	-	#720	stale CPU-side authority, as virtio_blk_receive_fail_cpu
 kernel/platform/rpi5/usb_xhci_dma.tkb	msc_csw_fail_device	ladder	1	-	#720	stale device-side authority, as virtio_blk_receive_fail_device

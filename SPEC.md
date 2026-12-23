@@ -4588,7 +4588,10 @@ derived pointer through an explicitly nonretaining borrowed parameter while
 the CPU token remains live.
 
 `dma_begin_rx(cpu, Name)` consumes the CPU token, prepares the entire fixed
-array for device writes, and returns `*NameDevice`. `dma_finish_owned_rx(dev,
+array for device writes, and returns `*NameDevice`. On a cache-maintained
+target the preparation invalidates and does not write back, so a CPU write
+made just before it may be lost: a device that must read that write needs
+`dma_prepare_tx` on the array first. `dma_finish_owned_rx(dev,
 Name)` consumes the device token, finishes the same RX range, and returns
 `*NameCpu`. The latter is accepted only in the file that declares `Name`;
 anywhere else it is a type error, `unsafe { ... }` included. That file is

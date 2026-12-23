@@ -1,0 +1,181 @@
+// GitHub issue #2322: the mint file of the RPi5 firmware's property buffer.
+// The firmware reads the request from this allocation and writes its answer
+// over it, so the record uses the receive direction, whose two transitions
+// only invalidate (dc ivac). The request is therefore written back first, by
+// firmware_request_clean (dc cvac) on the filled buffer: without it the
+// invalidate in dma_begin_rx may discard the request. A dma_fixed record has
+// one direction, so dma_begin_tx cannot do this. dma_begin_rx ends in a
+// dsb sy, before the address is posted; dma_finish_owned_rx invalidates
+// again after the answer.
+//
+// Ownership returns to the CPU on one observation: mailbox 0 delivered the
+// word this file posted, the buffer's address with channel 8. The firmware
+// posts it when it has finished with the buffer (Raspberry Pi firmware wiki,
+// "Mailbox property interface"; Linux drivers/firmware/raspberrypi.c waits
+// for the same word). Without it the device token stays in the owner slot,
+// so the buffer is never reused in this boot. Keep anything else out of
+// this file.
+//
+// Registers: the board DTB's brcm,bcm2835-mbox node; offsets and status
+// bits as in Linux drivers/mailbox/bcm2835-mailbox.c.
+//
+// Current limitations:
+// - Polled, one request at a time, with IRQs as the caller has them. The
+//   caller keeps its core until the answer or the timeout. A caller that
+//   finds a request in flight is answered Busy and does not wait.
+// - The caller composes the property message; this file checks the
+//   transport and the overall response code, not the tags.
+// - A message that is not this file's answer is dropped: nothing else in
+//   the kernel uses the mailbox.
+
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/lib/task_mutex.tkb";
+use "kernel/kernel/spin_lock_class.tkb";
+use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/dma_fixed.tkb";
+module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_fixed.tkb
+
+io struct Rpi5MailboxRegs {
+    read: u32 at 0x00;     // mailbox 0: firmware to CPU
+    status0: u32 at 0x18;
+    write: u32 at 0x20;    // mailbox 1: CPU to firmware
+    status1: u32 at 0x38;
+}
+
+let mut rpi5_mailbox: IoHandle(Rpi5MailboxRegs);
+
+const RPI5_MAILBOX_FULL: u32 = 0x80000000;
+const RPI5_MAILBOX_EMPTY: u32 = 0x40000000;
+const RPI5_MAILBOX_CHANNEL_PROPERTY: u32 = 8;
+const RPI5_PROPERTY_SUCCESS: u32 = 0x80000000;
+// Linux waits three seconds. On the board the clock, temperature and
+// throttled query of cpu_clock.tkb takes 11 ms (2026-12-23).
+const RPI5_MAILBOX_TIMEOUT_SECONDS: u64 = 1;
+
+const RPI5_PROPERTY_WORDS: usize = 32;
+
+struct dma_fixed FirmwareProperty { private words: [u32; 32]; }
+private let mut firmware_property: FirmwareProperty align(64);
+
+private linear struct FirmwarePropertyGuard[lock: addr] {
+    private held: SpinLockGuard[lock];
+}
+
+private fn firmware_property_lock(lock: *SpinLock @ address)
+        -> FirmwarePropertyGuard[address]
+        !{no_handler_lock, acquires_lock_30_firmware_property,
+          lock_guard_30_firmware_property} {
+    let held = spinlock_acquire(lock);
+    let mut guard: FirmwarePropertyGuard[address] = { held };
+    return guard;
+}
+
+private fn firmware_property_unlock(guard: sink FirmwarePropertyGuard[address],
+                                    lock: *SpinLock @ address) {
+    spinlock_release(guard.held, lock);
+}
+
+private fn firmware_property_take() -> Place(FirmwarePropertyAuthority) {
+    let guard = firmware_property_lock(&dma_owner_FirmwareProperty.mutex);
+    let previous: Place(FirmwarePropertyAuthority) = place_take(
+        guard, &dma_owner_FirmwareProperty.mutex, dma_owner_FirmwareProperty.value);
+    firmware_property_unlock(guard, &dma_owner_FirmwareProperty.mutex);
+    return previous;
+}
+
+private fn firmware_property_fail_cpu(stale: sink *FirmwarePropertyCpu) {
+    kernel_invariant_stop();
+}
+
+private fn firmware_property_fail_device(stale: sink *FirmwarePropertyDevice) {
+    kernel_invariant_stop();
+}
+
+private fn firmware_property_put(value: sink FirmwarePropertyAuthority) {
+    let guard = firmware_property_lock(&dma_owner_FirmwareProperty.mutex);
+    let previous: Place(FirmwarePropertyAuthority) = place_put(
+        guard, &dma_owner_FirmwareProperty.mutex, dma_owner_FirmwareProperty.value, value);
+    firmware_property_unlock(guard, &dma_owner_FirmwareProperty.mutex);
+    let Place::Full(held) = previous else {
+        Place::Empty => { return; }
+    };
+    match held {
+        FirmwarePropertyAuthority::Cpu(stale) => { firmware_property_fail_cpu(stale); }
+        FirmwarePropertyAuthority::Device(stale) => { firmware_property_fail_device(stale); }
+    }
+}
+
+must_use variant Rpi5PropertyResult {
+    Answered;     // the message now holds the firmware's answer
+    Refused;      // the firmware answered, without its success code
+    TimedOut;     // no answer; the buffer stays with the firmware
+    Unavailable;  // an earlier request timed out, or the buffer is out of reach
+    Busy;         // another request is in flight
+}
+
+// Posts one property message and waits for its answer, which replaces the
+// message. `message` is the whole buffer in the interface's layout: size in
+// bytes, request code, tags, a zero end tag.
+fn rpi5_firmware_property(message: [u32; 32..]) -> Rpi5PropertyResult !{unsafe} {
+    static_assert(sizeof(FirmwareProperty) == RPI5_PROPERTY_WORDS * 4,
+                  "the property buffer is the message's 32 words");
+    let Place::Full(authority) = firmware_property_take() else {
+        Place::Empty => { return Rpi5PropertyResult::Busy; }
+    };
+    match authority {
+        FirmwarePropertyAuthority::Device(retained) => {
+            firmware_property_put(FirmwarePropertyAuthority::Device(retained));
+            return Rpi5PropertyResult::Unavailable;
+        }
+        FirmwarePropertyAuthority::Cpu(cpu) => {
+            {
+                let words = dma_cpu_slice(cpu, FirmwareProperty);
+                for i: usize in 0..<RPI5_PROPERTY_WORDS { words[i] = message[i]; }
+                // Write the request back to memory; see the file header.
+                firmware_request_clean(words);
+            }
+            let device = dma_begin_rx(cpu, FirmwareProperty);
+            let mut span = dma_device_span(device, FirmwareProperty, 0, 128);
+            let mut posted: u32 = RPI5_MAILBOX_CHANNEL_PROPERTY;
+            match firmware_span_address(span) {
+                FirmwareSpanAddress::OutOfReach => {
+                    // Nothing is posted. The address never changes, so the
+                    // buffer is of no use in this boot.
+                    firmware_property_put(FirmwarePropertyAuthority::Device(device));
+                    return Rpi5PropertyResult::Unavailable;
+                }
+                FirmwareSpanAddress::Reachable(address) => { posted = posted | address; }
+            }
+            let start: u64 = counter_read();
+            let window: u64 = counter_frequency() * RPI5_MAILBOX_TIMEOUT_SECONDS;
+            let mut sent: bool = false;
+            let mut answered: bool = false;
+            #[expect(wall_clock_hold, reason = "device timeout: the firmware must take and answer the message within RPI5_MAILBOX_TIMEOUT_SECONDS")]
+            while (answered == false && counter_read() - start < window) {
+                if (sent == false) {
+                    if ((rpi5_mailbox.status1 & RPI5_MAILBOX_FULL) == 0) {
+                        rpi5_mailbox.write = posted;
+                        sent = true;
+                    }
+                } else if ((rpi5_mailbox.status0 & RPI5_MAILBOX_EMPTY) == 0) {
+                    answered = rpi5_mailbox.read == posted;
+                }
+            }
+            if (answered == false) {
+                firmware_property_put(FirmwarePropertyAuthority::Device(device));
+                return Rpi5PropertyResult::TimedOut;
+            }
+            let restored = dma_finish_owned_rx(device, FirmwareProperty);
+            {
+                let words = dma_cpu_slice(restored, FirmwareProperty);
+                for i: usize in 0..<RPI5_PROPERTY_WORDS { message[i] = words[i]; }
+            }
+            firmware_property_put(FirmwarePropertyAuthority::Cpu(restored));
+            if (message[1] != RPI5_PROPERTY_SUCCESS) {
+                return Rpi5PropertyResult::Refused;
+            }
+            return Rpi5PropertyResult::Answered;
+        }
+    }
+}

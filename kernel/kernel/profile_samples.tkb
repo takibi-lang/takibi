@@ -61,12 +61,13 @@ module prof;  // #1008: the profiling module, listed by kernel/kernel/profile.tk
 // 115200 baud, paid once per boot at the end of the measured interval.
 const PROFILE_SAMPLE_MAX: usize = 256;
 
-// The sample period, in CPU cycles. On the RPi5's 2.4 GHz Cortex-A76 this
-// is roughly 120 Hz, so a full buffer covers about two seconds of the busy
-// pair -- long enough to outlast the interval rather than describe its
-// first moment. Under QEMU the same number is about 50 Hz against its
-// 1 GHz virtual cycle counter, which is fewer samples for the same wall
-// time and is fine: QEMU is here to prove the path, not the profile.
+// The sample period, in CPU cycles. At the RPi5's 2.4 GHz
+// (kernel/platform/rpi5/cpu_clock.tkb) this is 120 Hz, so a full buffer
+// covers about two seconds of the busy pair -- long enough to outlast the
+// interval rather than describe its first moment. Under QEMU the same
+// number is about 50 Hz against its 1 GHz virtual cycle counter, which is
+// fewer samples for the same wall time and is fine: QEMU is here to prove
+// the path, not the profile.
 const PROFILE_SAMPLE_PERIOD_CYCLES: usize = 20000000;
 
 // Which exception level the sampled PC belongs to. This is what tells the

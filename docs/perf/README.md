@@ -30,6 +30,10 @@ line in `make langcheck`.
   of `df747021c`, xargs and fork ran at 2.4 GHz, pipe and hackbench at
   1.5 GHz, and exec began near the drop. Two records compare safely only for
   phases that ran at the same clock.
+- Kernels from #2322 on ask for 2.4 GHz at boot. The runner prints the clock
+  at both ends of each repetition and fails one whose clock moved, was
+  throttled or could not be read. It switches the fan on before the load; the
+  fan does not start by itself.
 
 - `RESULTS.md` is the page the top-level README links to. Whoever commits a
   weekly record also updates its table, date and causes.

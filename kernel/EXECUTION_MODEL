@@ -81,7 +81,9 @@ exempt kernel/arch/arm64/kernel/gicv2.tkb  the GIC's IoHandles, attached on CPU0
 exempt kernel/drivers/serial/pl011.tkb  the console's IoHandle, attached on CPU0 during boot before secondaries start
 exempt kernel/mm/memory_map.tkb  the page allocator's LockedCell; every access holds its guard
 exempt kernel/platform/rpi5/system_timer_dtb.tkb  the system timer's IoHandle, attached and read once by CPU0's boot DTB check
+exempt kernel/platform/rpi5/cpu_clock.tkb  one BootOnce, set by CPU0's boot DTB check before secondaries start, then only read (#2322)
 exempt kernel/platform/rpi5/fan.tkb  the AVS monitor IoHandle and its BootOnce, attached by CPU0's boot DTB check before secondaries start, then only read (#1666)
+exempt kernel/platform/rpi5/firmware_property_dma.tkb  the mailbox IoHandle, attached by CPU0 before secondaries start, and the property buffer behind its owner slot's SpinLock: one holder at a time uses both, on any number of cores (#2322)
 exempt kernel/platform/qemu/device_map.tkb  boot-time device discovery, written on CPU0 before secondaries start
 exempt kernel/platform/qemu/timer_irq.tkb  GIC device state is initialized before interrupts and used by its routed cores
 exempt kernel/platform/rpi5/uart.tkb  the console's boot-time setup, written on CPU0 before the UART vector is enabled; the interrupt it serves runs on any core one at a time (kernel/uart_irq_affinity.tkb, GitHub issue #830)

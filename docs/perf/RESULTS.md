@@ -7,37 +7,34 @@ so far went into correctness, and no optimization pass has been done.
 ## 2026-12-23, Raspberry Pi 5
 
 The same unmodified static programs run on the same board under both kernels,
-on four cores. Takibi is commit `df747021c`, median of five runs, each from a
-fresh boot. Linux is 6.18 of Raspberry Pi OS, one run, measured 2026-12-20.
-Every program finished with status 0.
+on four cores. Takibi is commit `f4bf6949e` with the clock change of
+[#2322](https://github.com/takibi-lang/takibi/issues/2322), median of five
+runs, each from a fresh boot. Linux is 6.18 of Raspberry Pi OS, one run,
+measured 2026-12-20. Every program finished with status 0.
 
-| Program | What it does | Takibi | Takibi's clock | Linux | Linux is faster by |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `stress-ng --fork 4` | create processes | 171 /s | 2.4 GHz | 8,868 /s | 52x |
-| `stress-ng --exec 4` | start programs | 19.2 /s | about 1.5 GHz | 2,423 /s | 126x |
-| `stress-ng --pipe 4` | send 4 KiB messages through a pipe | 13,036 /s | 1.5 GHz | 2,894,777 /s | 222x |
-| `hackbench -P -p -g 4` | many processes exchanging messages | 24.9 s | 1.5 GHz | 0.081 s | 307x |
-| BusyBox `xargs -P 4` | a small parallel shell job | 14.9 s | 2.4 GHz | 0.16 s | about 90x |
+| Program | What it does | Takibi | Linux | Linux is faster by |
+| --- | --- | ---: | ---: | ---: |
+| `stress-ng --fork 4` | create processes | 172 /s | 8,868 /s | 51x |
+| `stress-ng --exec 4` | start programs | 20.0 /s | 2,423 /s | 121x |
+| `stress-ng --pipe 4` | send 4 KiB messages through a pipe | 19,976 /s | 2,894,777 /s | 145x |
+| `hackbench -P -p -g 4` | many processes exchanging messages | 15.7 s | 0.081 s | 194x |
+| BusyBox `xargs -P 4` | a small parallel shell job | 14.0 s | 0.16 s | about 90x |
 
-The clock changed during each run. The board's firmware starts the cores at
-2.4 GHz and lowers them to 1.5 GHz about a minute after a reset, unless the
-kernel asks for a clock. Takibi did not ask, so the first programs ran at the
-higher clock and the later ones at the lower. The clock Linux ran at was not
-recorded.
+The cores ran at 2.4 GHz, read from the firmware before and after each run,
+with no throttling. The fan was switched on for the runs. The clock Linux ran
+at was not recorded.
 
-The same kernel with the clock held, two runs each:
+Before this change the firmware lowered the cores to 1.5 GHz about a minute
+after a reset, so the later programs ran slower. The same commit without the
+change, also five runs in turn with the others: fork 171 /s, exec 19.2 /s,
+pipe 12,942 /s, hackbench 25.0 s, xargs 14.3 s.
 
-| Program | at 2.4 GHz | at 1.5 GHz |
-| --- | ---: | ---: |
-| fork | 170.6, 170.5 /s | 118.3, 118.2 /s |
-| exec | 20.4, 19.1 /s | 17.9, 18.5 /s |
-| pipe | 18,892, 18,688 /s | 12,705, 13,279 /s |
-| hackbench | 16.4, 15.8 s | 25.8, 24.9 s |
-| xargs | 13.8, 14.3 s | 15.8, 15.1 s |
+These are separate runs, not a weekly record. The newest weekly record is that
+of `df747021c`, made before the change; the next one replaces this table.
 
 ## Where the time goes
 
-Found by profiling the same kernel:
+Found by profiling `df747021c`:
 
 - fork finds and pins the address-space record again for every page-table
   entry; 81% of the samples are there
@@ -49,9 +46,7 @@ Found by profiling the same kernel:
 - exec reads the whole program from the USB drive every time, since there is
   no page cache ([#1406](https://github.com/takibi-lang/takibi/issues/1406));
 - an idle core notices new work only at its next timer tick
-  ([#2321](https://github.com/takibi-lang/takibi/issues/2321));
-- after the first minute the cores run at 1.5 GHz, below the board's 2.4 GHz
-  ([#2322](https://github.com/takibi-lang/takibi/issues/2322)).
+  ([#2321](https://github.com/takibi-lang/takibi/issues/2321)).
 
 Part of the pipe gap is not explained yet.
 

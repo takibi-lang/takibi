@@ -1,3 +1,4 @@
+use "kernel/fs/procfs.tkb";
 // QEMU virt has no fan, no tachometer and no temperature sensor (GitHub
 // issues #1666, #1827).
 // kernel/fs/procfs.tkb names these for /proc/takibi/fan and
@@ -5,6 +6,11 @@
 //
 // Current limitations:
 // - None beyond absence: nothing is read or written.
+
+// (GitHub issue #2322) and no firmware that sets the CPU clock.
+fn platform_clock_read() -> PlatformClockResult !{unsafe} {
+    return PlatformClockResult::NoClock;
+}
 
 fn platform_thermal_read() -> PlatformThermalResult {
     return PlatformThermalResult::NoSensor;

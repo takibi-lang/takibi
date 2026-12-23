@@ -20,7 +20,7 @@ private fn procfs_clock_ticks(ticks: usize) -> usize {
 // one writable node. /proc/takibi/security lists every security property
 // this boot took degraded through security_floor (GitHub issue #1245).
 
-enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; TakibiFanRpm; }
+enum ProcfsNodeKind: u8 { Root; ProcessDirectory; Stat; Cmdline; TakibiDirectory; TakibiProfile; TakibiSecurity; TakibiFan; TakibiThermal; TakibiFanRpm; TakibiClock; }
 
 // GitHub issue #1666: the platform's fan and temperature sensor, answered by
 // kernel/platform/rpi5/fan.tkb or kernel/platform/qemu/fan_absent.tkb.
@@ -28,6 +28,20 @@ must_use variant PlatformFanResult { On; Off; NoFan; }
 must_use variant PlatformThermalResult { NoSensor; Invalid; Millidegrees(i64); }
 // GitHub issue #1827: the fan's tachometer, counted over a short window.
 must_use variant PlatformFanRpmResult { NoTach; Rpm(u64); }
+
+// GitHub issue #2322: the CPU clock as the platform's firmware reports it,
+// answered by kernel/platform/rpi5/cpu_clock.tkb or fan_absent.tkb.
+struct PlatformClock {
+    requested_hz: usize;  // the rate the firmware was last asked for
+    measured_hz: usize;
+    max_hz: usize;
+    min_hz: usize;
+    millidegrees: usize;
+    // Bits 0-3: undervoltage, frequency capped, throttled, soft limit, now;
+    // bits 16-19: the same, at any time since reset.
+    throttled: usize;
+}
+must_use variant PlatformClockResult { NoClock; Failed([]const u8); Read(PlatformClock); }
 
 struct ProcfsNode {
     kind: ProcfsNodeKind;
@@ -45,6 +59,7 @@ const PROCFS_TAKIBI_SECURITY_INODE: usize = 0xF0000003;
 const PROCFS_TAKIBI_FAN_INODE: usize = 0xF0000004;
 const PROCFS_TAKIBI_THERMAL_INODE: usize = 0xF0000005;
 const PROCFS_TAKIBI_FAN_RPM_INODE: usize = 0xF0000006;
+const PROCFS_TAKIBI_CLOCK_INODE: usize = 0xF0000007;
 // The /proc root's getdents offset after "takibi" and before any pid; a
 // pid offset carries this bit too, so 0 still means "nothing yet". Bit 31
 // exists at both usize widths and sits above PID_MAX (32768) (GitHub issue
@@ -137,6 +152,12 @@ fn procfs_lookup(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
             };
             return ProcfsLookupResult::Found(rpm);
         }
+        bs"takibi/clock" => {
+            let mut clock: ProcfsNode = {
+                ProcfsNodeKind::TakibiClock, 0, PROCFS_TAKIBI_CLOCK_INODE
+            };
+            return ProcfsLookupResult::Found(clock);
+        }
         _ => {}
     }
     let mut leaf: []const u8 = bs"";
@@ -192,6 +213,7 @@ fn procfs_inode_is_ours(inode: usize) -> bool {
            inode == PROCFS_TAKIBI_FAN_INODE ||
            inode == PROCFS_TAKIBI_THERMAL_INODE ||
            inode == PROCFS_TAKIBI_FAN_RPM_INODE ||
+           inode == PROCFS_TAKIBI_CLOCK_INODE ||
            inode >= PROCFS_PID_INODE_BASE;
 }
 
@@ -210,6 +232,7 @@ fn procfs_inode_kind(inode: usize) -> ProcfsNodeKind {
     if (inode == PROCFS_TAKIBI_FAN_INODE) { return ProcfsNodeKind::TakibiFan; }
     if (inode == PROCFS_TAKIBI_THERMAL_INODE) { return ProcfsNodeKind::TakibiThermal; }
     if (inode == PROCFS_TAKIBI_FAN_RPM_INODE) { return ProcfsNodeKind::TakibiFanRpm; }
+    if (inode == PROCFS_TAKIBI_CLOCK_INODE) { return ProcfsNodeKind::TakibiClock; }
     let suffix: usize = (inode - PROCFS_PID_INODE_BASE) % 4;
     if (suffix == 0) { return ProcfsNodeKind::ProcessDirectory; }
     if (suffix == 1) { return ProcfsNodeKind::Stat; }
@@ -444,6 +467,35 @@ private fn procfs_render_thermal(output: borrow uninit [u8; 1024..]) -> usize
     }
 }
 
+// /proc/takibi/clock (GitHub issue #2322): one line of name=value pairs, or
+// "none" (no firmware clock here), or "failed: " and the reason.
+private fn procfs_render_clock(output: borrow uninit [u8; 1024..]) -> usize !{unsafe}
+        ensures init(output[0..<result]) {
+    match platform_clock_read() {
+        PlatformClockResult::NoClock => { return procfs_put_text(output, 0, bs"none\n"); }
+        PlatformClockResult::Failed(reason) => {
+            let mut offset: usize = procfs_put_text(output, 0, bs"failed: ");
+            offset = procfs_put_text(output, offset, reason);
+            offset = procfs_put_byte(output, offset, 0x0A);
+            return offset;
+        }
+        PlatformClockResult::Read(clock) => {
+            let mut offset: usize = procfs_put_text(output, 0, bs"set_hz=");
+            offset = procfs_put_usize(output, offset, clock.requested_hz);
+            offset = procfs_put_text(output, offset, bs" measured_hz=");
+            offset = procfs_put_usize(output, offset, clock.measured_hz);
+            offset = procfs_put_text(output, offset, bs" max_hz=");
+            offset = procfs_put_usize(output, offset, clock.max_hz);
+            offset = procfs_put_text(output, offset, bs" millidegrees=");
+            offset = procfs_put_usize(output, offset, clock.millidegrees);
+            offset = procfs_put_text(output, offset, bs" throttled=");
+            offset = procfs_put_hex(output, offset, clock.throttled);
+            offset = procfs_put_byte(output, offset, 0x0A);
+            return offset;
+        }
+    }
+}
+
 // Renders a procfs file's text into output and answers its length. The
 // bytes before that length are initialized (GitHub issue #977); the rest
 // are left as they were.
@@ -464,6 +516,9 @@ fn procfs_render_file(inode: usize, output: borrow uninit [u8; 1024..])
     }
     if (inode == PROCFS_TAKIBI_FAN_RPM_INODE) {
         return procfs_render_fan_rpm(output);
+    }
+    if (inode == PROCFS_TAKIBI_CLOCK_INODE) {
+        return procfs_render_clock(output);
     }
     let pid: usize = procfs_inode_pid(inode);
     let snapshot: ProcessDiagnosticSnapshot =

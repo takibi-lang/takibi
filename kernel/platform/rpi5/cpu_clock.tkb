@@ -1,0 +1,214 @@
+use "kernel/platform/rpi5/firmware_property_dma.tkb";
+use "kernel/platform/rpi5/device_map.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+use "kernel/boot/fdt.tkb";
+use "kernel/fs/procfs.tkb";
+use "kernel/lib/boot_mark.tkb";
+use "kernel/lib/boot_once.tkb";
+use "kernel/printk/log.tkb";
+use "kernel/printk/number.tkb";
+// The RPi5's ARM clock (GitHub issue #2322).
+//
+// The firmware starts the kernel in its boot turbo, 2.4 GHz, and drops to
+// arm_freq_min, 1.5 GHz, about a minute after reset (config.txt's
+// initial_turbo: 60 seconds "or until cpufreq sets a frequency"). A kernel
+// that never asks runs its first minute at one clock and the rest at
+// another. This file asks once, at boot, for the firmware's own maximum
+// with the documented "Set clock rate" tag, the request Linux's
+// clk-raspberrypi makes. The firmware stays in charge of the voltage and
+// of thermal and undervoltage throttling.
+//
+// Observed on the board (2026-12-23), not documented: the request gives the
+// same ARM, core and V3D clocks and the same core voltage as the boot
+// turbo, and holds past the end of the boot window.
+//
+// Current limitations:
+// - One fixed clock. Nothing lowers it when the cores idle or get hot; the
+//   firmware's own limits (80 and 85 C) are the only protection, and the
+//   fan is not driven from the temperature (fan.tkb). Without the fan, four
+//   spinning cores passed 71 C in 200 seconds and the fan stayed off.
+// - A read of /proc/takibi/clock holds its core for 11 ms, or for the
+//   mailbox's one-second timeout once; IRQs stay open. Any process may read.
+// - The status query fills the property buffer's 32 words exactly.
+// - Only the one read-back rate is checked. A firmware that lowers the
+//   clock later shows in /proc/takibi/clock, not in a log line.
+
+const RPI5_MAILBOX_BASE: usize = 0x107c013880;
+const RPI5_MAILBOX_WINDOW_BYTES: usize = 0x40;
+
+// The clock the board is specified for. A firmware maximum above it means
+// config.txt overclocks, and the kernel does not follow it there.
+const RPI5_ARM_SPECIFIED_HZ: u32 = 2400000000;
+
+// Mailbox property tags and ids (Raspberry Pi firmware wiki, "Mailbox
+// property interface"; "Get throttled" is only in Linux's
+// raspberrypi-firmware.h).
+const RPI5_TAG_GET_CLOCK_RATE: u32 = 0x00030002;
+const RPI5_TAG_GET_MAX_CLOCK_RATE: u32 = 0x00030004;
+const RPI5_TAG_GET_TEMPERATURE: u32 = 0x00030006;
+const RPI5_TAG_GET_MIN_CLOCK_RATE: u32 = 0x00030007;
+const RPI5_TAG_GET_THROTTLED: u32 = 0x00030046;
+const RPI5_TAG_GET_CLOCK_MEASURED: u32 = 0x00030047;
+const RPI5_TAG_SET_CLOCK_RATE: u32 = 0x00038002;
+const RPI5_CLOCK_ID_ARM: u32 = 3;
+const RPI5_PROPERTY_TAG_ANSWERED: u32 = 0x80000000;
+
+// Set once the DTB check attached the mailbox; never if it refused.
+let mut rpi5_mailbox_attached: BootMark;
+
+must_use variant Rpi5MailboxDtbResult {
+    Invalid;
+    Missing;
+    Verified;
+}
+
+private fn rpi5_mailbox_verify_boot_dtb(phase: borrow BootPhase[boot])
+        -> Rpi5MailboxDtbResult !{unsafe} {
+    let dtb: usize = boot_dtb_address_read();
+    match fdt_find_compatible_reg(dtb, bs"brcm,bcm2835-mbox") {
+        FdtDeviceRegionResult::Invalid => { return Rpi5MailboxDtbResult::Invalid; }
+        FdtDeviceRegionResult::NotFound => { return Rpi5MailboxDtbResult::Missing; }
+        FdtDeviceRegionResult::Found(region) => {
+            if (region.base != RPI5_MAILBOX_BASE ||
+                region.size < RPI5_MAILBOX_WINDOW_BYTES) {
+                return Rpi5MailboxDtbResult::Invalid;
+            }
+            match rpi5_mailbox_attach(phase, region.base) {
+                Rpi5Attach::Refused => { return Rpi5MailboxDtbResult::Invalid; }
+                Rpi5Attach::Attached => {}
+            }
+            boot_mark_set(&rpi5_mailbox_attached, phase);
+            return Rpi5MailboxDtbResult::Verified;
+        }
+    }
+}
+
+// One "Get" tag at word `at`: tag, value bytes, request code 0, first value.
+private fn rpi5_property_query(message: [u32; 32..], at: {0..<28 as usize},
+                               tag: u32, bytes: u32, id: u32) {
+    message[at] = tag;
+    message[at + 1] = bytes;
+    message[at + 2] = 0;
+    message[at + 3] = id;
+}
+
+// The clock, temperature and throttled state in one message. Failed names
+// the reason; nothing changed.
+fn platform_clock_read() -> PlatformClockResult !{unsafe} {
+    if (boot_mark_is_set(&rpi5_mailbox_attached) == false) {
+        return PlatformClockResult::Failed(bs"no mailbox");
+    }
+    let mut message: [u32; 32];
+    for i: usize in 0..<32 { message[i] = 0; }
+    message[0] = 128;
+    rpi5_property_query(message as [u32; 32..], 2, RPI5_TAG_GET_CLOCK_RATE, 8,
+                        RPI5_CLOCK_ID_ARM);
+    rpi5_property_query(message as [u32; 32..], 7, RPI5_TAG_GET_CLOCK_MEASURED, 8,
+                        RPI5_CLOCK_ID_ARM);
+    rpi5_property_query(message as [u32; 32..], 12, RPI5_TAG_GET_MAX_CLOCK_RATE, 8,
+                        RPI5_CLOCK_ID_ARM);
+    rpi5_property_query(message as [u32; 32..], 17, RPI5_TAG_GET_MIN_CLOCK_RATE, 8,
+                        RPI5_CLOCK_ID_ARM);
+    rpi5_property_query(message as [u32; 32..], 22, RPI5_TAG_GET_TEMPERATURE, 8, 0);
+    rpi5_property_query(message as [u32; 32..], 27, RPI5_TAG_GET_THROTTLED, 4, 0);
+    match rpi5_firmware_property(message as [u32; 32..]) {
+        Rpi5PropertyResult::Answered => {}
+        Rpi5PropertyResult::Refused => { return PlatformClockResult::Failed(bs"refused"); }
+        Rpi5PropertyResult::TimedOut => { return PlatformClockResult::Failed(bs"timeout"); }
+        Rpi5PropertyResult::Unavailable => { return PlatformClockResult::Failed(bs"unavailable"); }
+        Rpi5PropertyResult::Busy => { return PlatformClockResult::Failed(bs"busy"); }
+    }
+    // A tag the firmware did not process keeps its response bit clear.
+    if ((message[4] & message[9] & message[14] & message[19] & message[24] &
+         message[29] & RPI5_PROPERTY_TAG_ANSWERED) == 0) {
+        return PlatformClockResult::Failed(bs"tag not answered");
+    }
+    let mut clock: PlatformClock = {
+        message[6] as usize, message[11] as usize, message[16] as usize,
+        message[21] as usize, message[26] as usize, message[30] as usize
+    };
+    return PlatformClockResult::Read(clock);
+}
+
+// Asks for `hz`; the third word 0 lets the firmware raise what goes with an
+// ARM clock change, as Linux's request does. Answers whether the firmware
+// says it set exactly that rate.
+private fn rpi5_arm_clock_request(hz: u32) -> bool !{unsafe} {
+    let mut message: [u32; 32];
+    for i: usize in 0..<32 { message[i] = 0; }
+    message[0] = 128;
+    message[2] = RPI5_TAG_SET_CLOCK_RATE;
+    message[3] = 12;
+    message[5] = RPI5_CLOCK_ID_ARM;
+    message[6] = hz;
+    match rpi5_firmware_property(message as [u32; 32..]) {
+        Rpi5PropertyResult::Answered => {
+            return (message[4] & RPI5_PROPERTY_TAG_ANSWERED) != 0 && message[6] == hz;
+        }
+        Rpi5PropertyResult::Refused => { return false; }
+        Rpi5PropertyResult::TimedOut => { return false; }
+        Rpi5PropertyResult::Unavailable => { return false; }
+        Rpi5PropertyResult::Busy => { return false; }
+    }
+}
+
+private fn rpi5_arm_clock_failed(reason: []const u8) {
+    kernel_boot_log("cpu clock: left to the firmware, request failed: ");
+    for byte in reason { uart_putc(byte); }
+    kernel_boot_log("\n");
+}
+
+// One request. A failure is one line, and never stops the boot.
+fn rpi5_arm_clock_boot(phase: borrow BootPhase[boot]) !{unsafe} {
+    match rpi5_mailbox_verify_boot_dtb(phase) {
+        Rpi5MailboxDtbResult::Verified => {}
+        Rpi5MailboxDtbResult::Invalid => {
+            rpi5_arm_clock_failed(bs"invalid boot DTB mailbox");
+            return;
+        }
+        Rpi5MailboxDtbResult::Missing => {
+            rpi5_arm_clock_failed(bs"no mailbox in boot DTB");
+            return;
+        }
+    }
+    match platform_clock_read() {
+        PlatformClockResult::NoClock => { rpi5_arm_clock_failed(bs"no clock"); }
+        PlatformClockResult::Failed(reason) => { rpi5_arm_clock_failed(reason); }
+        PlatformClockResult::Read(before) => { rpi5_arm_clock_raise(before); }
+    }
+}
+
+private fn rpi5_arm_clock_raise(before: PlatformClock) !{unsafe} {
+    let mut target: u32 = RPI5_ARM_SPECIFIED_HZ;
+    if (before.max_hz < target as usize) { target = before.max_hz as u32; }
+    if (target == 0 || (target as usize) < before.min_hz) {
+        rpi5_arm_clock_failed(bs"implausible clock range");
+        return;
+    }
+    if (rpi5_arm_clock_request(target) == false) {
+        rpi5_arm_clock_failed(bs"rate not accepted");
+        return;
+    }
+    match platform_clock_read() {
+        PlatformClockResult::NoClock => { rpi5_arm_clock_failed(bs"no clock"); }
+        PlatformClockResult::Failed(reason) => { rpi5_arm_clock_failed(reason); }
+        PlatformClockResult::Read(after) => {
+            // Two lines: the first is the same on every boot
+            // (kernel/tests/rpi5/views/boot), the second is a reading.
+            kernel_boot_log("cpu clock: source=firmware set_hz=");
+            uart_put_udec(after.requested_hz);
+            kernel_boot_log(" max_hz=");
+            uart_put_udec(after.max_hz);
+            kernel_boot_log("\n");
+            kernel_boot_log("cpu clock now: measured_hz=");
+            uart_put_udec(after.measured_hz);
+            kernel_boot_log(" was_hz=");
+            uart_put_udec(before.measured_hz);
+            kernel_boot_log(" millidegrees=");
+            uart_put_udec(after.millidegrees);
+            kernel_boot_log(" throttled=");
+            uart_put_hex(after.throttled);
+            kernel_boot_log("\n");
+        }
+    }
+}

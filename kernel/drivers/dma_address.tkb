@@ -13,6 +13,9 @@
 //   - RP1's devices (GEM, xHCI) behind the RPi5 PCIe root complex:
 //     rp1_dma_pci_offset, validated from the boot DTB's dma-ranges
 //     (pcie_address_map_dtb.tkb) (rp1_span_bus_address);
+//   - the RPi5 firmware behind the SoC mailbox: offset 0 (the DTB firmware
+//     node's dma-ranges is empty); an address the mailbox word cannot carry
+//     is refused (firmware_span_address);
 //   - a CPU-side cache or DDB read of the span: no offset
 //     (dma_span_cpu_address).
 // Trusted, not checked: that each driver names the function of its own bus,
@@ -30,6 +33,26 @@ fn virtio_span_address(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
 // A device span's RP1 bus address, for a GEM or xHCI descriptor or register.
 fn rp1_span_bus_address(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
     return unsafe { dma_span_address(span) } + boot_once_get(&rp1_dma_pci_offset);
+}
+
+must_use variant FirmwareSpanAddress { OutOfReach; Reachable(u32); }
+
+// A device span's address for the RPi5 firmware's mailbox (GitHub issue
+// #2322). The mailbox word is 32 bits, the low four of them the channel.
+fn firmware_span_address(span: borrow DmaDeviceSpan) -> FirmwareSpanAddress !{unsafe} {
+    let address: u64 = unsafe { dma_span_address(span) } as u64;
+    if ((address >> 32) != 0 || (address & 15) != 0) {
+        return FirmwareSpanAddress::OutOfReach;
+    }
+    return FirmwareSpanAddress::Reachable(address as u32);
+}
+
+// Writes the CPU's request back to memory, for a buffer the firmware reads
+// and then answers into. Such a record is received into, and dma_begin_rx
+// only invalidates. A clean loses no data, whatever range it is given.
+// buildcheck_kernel_asm_invariants.py checks the order in the caller.
+fn firmware_request_clean(request: borrow [u32; 32..]) {
+    dma_prepare_tx(request as *u32, 32 * sizeof(u32));
 }
 
 // A device span's CPU physical address, for a CPU-side cache operation on it.

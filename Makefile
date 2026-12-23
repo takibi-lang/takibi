@@ -688,6 +688,8 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/platform/rpi5/system_timer_dtb.tkb \
 	kernel/lib/boot_mark.tkb \
 	kernel/platform/rpi5/fan.tkb \
+	kernel/platform/rpi5/cpu_clock.tkb \
+	kernel/platform/rpi5/firmware_property_dma.tkb \
 	kernel/platform/rpi5/timer_irq.tkb \
 	kernel/platform/rpi5/device_map.tkb \
 	kernel/platform/rpi5/uart.tkb \

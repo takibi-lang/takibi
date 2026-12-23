@@ -12,5 +12,6 @@
 //   them; the finish builtins stay confined to each record's own file.
 module dma {
     "block/virtio_blk_dma.tkb",
-    "../platform/rpi5/usb_xhci_dma.tkb"
+    "../platform/rpi5/usb_xhci_dma.tkb",
+    "../platform/rpi5/firmware_property_dma.tkb"
 }
