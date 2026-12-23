@@ -2235,3 +2235,15 @@ The only production-scope change is the root Makefile's
 `_kernelcheck-production-qemu` recipe, which passes QEMU port numbers to the
 host-side runner. No kernel source, layout, linker flag or code generation
 changes, so the #1714 measurement is reused.
+
+## #1841 slice 20 the riscv32 process stack window (measured)
+
+Issue #1841 decision D2: a process stack owns an address slot. The slot is
+empty on arm64 and a number on riscv32. `scripts/space_delta.py bceec83f1`
+(slice 19): `.eh_frame` padding +4 bytes on both qemu images and -4 on both
+rpi5 images; data, BSS and `usable_ram_start` unchanged; no data, BSS or
+read-only symbol changed size. In the disassembly of all four images only
+address operands differ. riscv32, linked by the QEMU harness alone so far:
+2 KiB of slot bits and 512 bytes of table addresses in .bss, and one 4 KiB
+leaf table per 128 slots for as long as the machine runs (3 for 8 MiB of RAM,
+19 for 64 MiB). Adopted.
