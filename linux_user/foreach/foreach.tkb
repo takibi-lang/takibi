@@ -60,7 +60,7 @@ fn test_foreach() {
         a[i] = ('A' + i) as u8;
     }
     let sa = a as []u8;
-    let sb = b as []u8;
+    let sb: [u8; 8..] = b as [u8; 8..];
 
     uart_puts("copied=");
     uart_print(slice_copy(sb, sa));
@@ -68,7 +68,7 @@ fn test_foreach() {
     uart_puts(" eq=");
     uart_print(slice_eq(sa, sb));
 
-    b[7] = 'X';
+    sb[7] = 'X';
     uart_puts(" eq2=");
     uart_print(slice_eq(sa, sb));
 

@@ -173,8 +173,10 @@ before it already ends what depends on the authority.
 ## Comparison with the compiled programs
 
 `make ir-interp-check` runs every `linux_user` program both ways and compares
-output and exit status. 103 of 123 end the same way. Nine break a borrow rule, which nothing enforces until
-#2135. The others are refused. `scripts/ir_interp_check.py` lists each with
+output and exit status. 110 of 123 end the same way. Two break a borrow rule on purpose, which nothing
+enforces until #2135: `elf64_validate` rewrites a header while a plan still
+borrows it, and `index_base_order` replaces a base while it is being indexed.
+The others are refused. `scripts/ir_interp_check.py` lists each with
 its reason and also checks that what they printed before that
 is right; `byte_slice` runs a loop too long for an
 interpreter, and `ext2_host` is not tried because it needs system calls.

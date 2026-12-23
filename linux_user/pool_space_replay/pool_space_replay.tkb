@@ -56,8 +56,9 @@ private fn replay_process_allocate() -> ReplayProcessAllocation {
 
 private fn replay_process_free(words: IntrusiveOwnerParts) {
     let guard = intrusive_pool_lock(&replay_process);
-    let removed: bool = intrusive_remove_succeeded(intrusive_pool_remove(&replay_process,
-        guard, intrusive_owner_new(&replay_process, words.address, words.generation)));
+    let owner = intrusive_owner_new(&replay_process, words.address, words.generation);
+    let removed: bool = intrusive_remove_succeeded(
+        intrusive_pool_remove(&replay_process, guard, owner));
     intrusive_pool_unlock(&replay_process, guard);
     if (removed == false) { uart_puts("replay FAILED: remove\n"); }
 }

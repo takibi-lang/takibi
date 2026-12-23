@@ -137,8 +137,9 @@ fn loan_reference_field_index() -> usize {
         let record = loan_owned(owner);
         record.words[0] = 19; record.words[1] = 23;
         let words = record.words as [usize; 2..];
+        let sum: usize = words[0] + words[1];
         let raw = record as *LoanRecord;
-        raw.value = words[0] + words[1];
+        raw.value = sum;
         value = raw.value;
     }
     loan_owner_end(owner);

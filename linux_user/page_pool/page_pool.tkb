@@ -27,22 +27,21 @@ fn app_main() {
                     page_free(first);
                 }
                 PageAllocResult::Allocated(second) => {
-                    let first_bytes = page_bytes(first);
-                    let second_bytes = page_bytes(second);
-                    first_bytes[0] = 17;
-                    first_bytes[4095] = 18;
-                    second_bytes[0] = 34;
+                    // Both pages are written before either is read back.
+                    { let bytes = page_bytes(first); bytes[0] = 17; bytes[4095] = 18; }
+                    { let bytes = page_bytes(second); bytes[0] = 34; }
 
                     uart_puts("allocated: ");
                     uart_print(page_index(first));
                     uart_puts(" ");
                     uart_print(page_index(second));
                     uart_puts("\nvalues: ");
-                    uart_print(first_bytes[0]);
+                    { let bytes = page_bytes(first);
+                      uart_print(bytes[0]);
+                      uart_puts(" ");
+                      uart_print(bytes[4095]); }
                     uart_puts(" ");
-                    uart_print(first_bytes[4095]);
-                    uart_puts(" ");
-                    uart_print(second_bytes[0]);
+                    { let bytes = page_bytes(second); uart_print(bytes[0]); }
                     uart_puts("\ngenerations: ");
                     uart_print(page_generation(first));
                     uart_puts(" ");

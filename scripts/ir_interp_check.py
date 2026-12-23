@@ -37,14 +37,7 @@ REFUSED = {
 # of the report. One that no longer does must leave this list.
 VIOLATIONS = {
     "elf64_validate": "exclusive borrow of 'image'",
-    "foreach": "exclusive borrow of 'b'",
     "index_base_order": "exclusive borrow of 'second'",
-    "intrusive_pool": "a second exclusive borrow of 'pool_r'",
-    "page_pool": "exclusive borrow of 'page_pool'",
-    "pool_space_replay": "a second exclusive borrow of 'replay_process'",
-    "record_loans": "exclusive borrow of 'loan_records'",
-    "runtime_bounds": "a second exclusive borrow of 'bounds_values'",
-    "user_abi": "exclusive borrow of 'buffer'",
 }
 # Its compile has a rule of its own, and every run needs linux_syscall.
 NOT_RUN = {"ext2_host"}
@@ -52,8 +45,8 @@ LONG = {"fdt": 10_000_000_000}
 LIMIT = 200_000_000
 SHORT = 1_000_000  # for a program listed above as too long
 # Left out of --quick.
-EXPENSIVE = {"block_cache", "intrusive_pool", "lz4", "pool_container", "riscv_fdt",
-             "tcp_pool_shape", "uart_rx_ring"}
+EXPENSIVE = {"block_cache", "intrusive_pool", "lz4", "pool_container", "pool_space_replay",
+             "riscv_fdt", "tcp_pool_shape", "uart_rx_ring"}
 QUICK_LIMIT = 1_000_000  # below half a second of CPU time
 TOO_LONG = """{name} runs more than {limit} instructions in the interpreter, the limit
   of `make linuxcheck` for one program. Make its loops shorter if that tests as

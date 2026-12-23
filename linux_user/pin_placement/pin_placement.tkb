@@ -70,7 +70,8 @@ must_use variant PinResult {
 
 fn pin_take(owner: borrow Owner[p], cpu: usize) -> PinResult !{unsafe} {
     let guard = run_lock_take();
-    let previous = place_put(guard, record_of(owner).pin, pin_new(owner));
+    let fresh = pin_new(owner);
+    let previous = place_put(guard, record_of(owner).pin, fresh);
     match previous {
         Place::Empty => {
             record_of(owner).cpu = cpu;

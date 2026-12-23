@@ -552,7 +552,6 @@ fn initial_user_payload() !{unsafe} {
     // private, writable stack mapping.
     let mut user_payload_rx_buf: [u8; 16];
     payload_readv_probe(src_loc(), user_payload_rx_buf as []u8);
-    let rx_base: *u8 = user_payload_rx_buf[0..<8] as *u8;
     // Empty neighbors preserve the vectored syscall and packet shape.
     let response_empty_left = io_write_span(connection_b_response[0..<0]);
     let response_body = io_write_span(connection_b_response);
@@ -566,7 +565,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), response_written != 8);
     // The ordinary scalar read must leave the caller's suffix intact.
     for index: usize in 8..<16 { user_payload_rx_buf[index] = 0xA5; }
-    fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != 8);
+    fail_if(src_loc(), svc5(63, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != 8);
     for index: usize in 8..<16 {
         fail_if(src_loc(), user_payload_rx_buf[index] != 0xA5);
     }
@@ -616,13 +615,13 @@ fn initial_user_payload() !{unsafe} {
     // GitHub issue #1116: a read or readv on the listening fd 4 is Linux's
     // ENOTCONN (it was EBADF), and a zero-length read on the connected fd 5
     // returns 0 without waiting (it was EBADF).
-    fail_if(src_loc(), svc5(63, 4, (rx_base as usize), 8, 0, 0) != ENOTCONN_RC);
-    fail_if(src_loc(), svc5(63, 4, (rx_base as usize), 0, 0, 0) != ENOTCONN_RC);
+    fail_if(src_loc(), svc5(63, 4, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != ENOTCONN_RC);
+    fail_if(src_loc(), svc5(63, 4, (user_payload_rx_buf[0..<8] as *u8) as usize, 0, 0, 0) != ENOTCONN_RC);
     let listener_read = io_read_span(user_payload_rx_buf[0..<8]);
     let listener_answer: usize = unsafe { io_readv(4, listener_read) };
     io_span_end(listener_read);
     fail_if(src_loc(), listener_answer != ENOTCONN_RC);
-    fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(63, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 0, 0, 0) != 0);
     let socket_write_success: []const u8 =
         bs"userspace socket partial write: 1460+1, empty ok\nuserspace socket write on a listener: EPIPE, SIGPIPE, MSG_NOSIGNAL ok\nuserspace socket read on a listener: ENOTCONN, empty read ok\nuserspace socket vectored io: split, empty, short ok\n";
     fail_if(src_loc(), svc5(64, 1, ((unsafe { socket_write_success as *u8 })) as usize,
@@ -642,7 +641,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1);
     payload_write_u64(signal_base, 0, 0);
     user_payload_rx_buf[0] = 0;
-    fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5(63, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x72);
     let blocked_read_success: []const u8 =
         bs"userspace socket read: a blocked read retransmits its own dropped segment ok\n";
@@ -698,7 +697,7 @@ fn initial_user_payload() !{unsafe} {
     let unread_byte: []const u8 = bs"p";
     fail_if(src_loc(), svc5(64, 5, (unsafe { unread_byte as *u8 }) as usize, 1, 0, 0) != 1);
     user_payload_rx_buf[0] = 0;
-    fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5(63, 6, (user_payload_rx_buf[0..<8] as *u8) as usize, 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x71);
     let unread_success: []const u8 =
         bs"userspace socket retransmit: a connection nobody reads resends its dropped segment ok\n";
@@ -718,11 +717,11 @@ fn initial_user_payload() !{unsafe} {
     // The trigger bytes go out of the stack buffer, so they need no
     // unsafe slice-to-pointer conversion.
     user_payload_rx_buf[0] = 0x7a;
-    fail_if(src_loc(), svc5(64, 5, (rx_base as usize), 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5(64, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 1, 0, 0) != 1);
     user_payload_rx_buf[0] = 0x79;
-    fail_if(src_loc(), svc5(64, 6, (rx_base as usize), 1, 0, 0) != 1);
-    fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
-    fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(64, 6, (user_payload_rx_buf[0..<8] as *u8) as usize, 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5(63, 6, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(63, 6, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != 0);
     // GitHub issue #1938: B after the peer's FIN is CLOSE_WAIT: tcp_poll
     // reports RCV_SHUTDOWN as POLLIN and the open send side as POLLOUT
     // (0x5); it reported POLLIN alone.
@@ -741,15 +740,15 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x1d);
     payload_write_u64(signal_base, 0, 0);
-    fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != ECONNRESET_RC);
-    fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(63, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != ECONNRESET_RC);
+    fail_if(src_loc(), svc5(63, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != 0);
     payload_write_u64(signal_base, 0, 5 | (0x5 << 32));
     fail_if(src_loc(), svc5(73, ptr_of(signal_base, 0), 1, 0, 0, 0) != 1);
     fail_if(src_loc(), (payload_read_u64(signal_base, 0) >> 48) != 0x15);
     payload_write_u64(signal_base, 0, 0);
     payload_write_u64(signal_base, 0, 1 << 12);
     fail_if(src_loc(), svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) != 0);
-    fail_if(src_loc(), svc5(64, 5, (rx_base as usize), 1, 0, 0) != EPIPE_RC);
+    fail_if(src_loc(), svc5(64, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 1, 0, 0) != EPIPE_RC);
     fail_if(src_loc(), svc5(137, ptr_of(signal_base, 0), 0, 0, 8, 0) != 13);
     payload_write_u64(signal_base, 0, 0);
     fail_if(src_loc(), svc5(135, 2, ptr_of(signal_base, 0), 0, 8, 0) != 0);
@@ -767,11 +766,11 @@ fn initial_user_payload() !{unsafe} {
     // here, so no SIGPIPE). A, reset by the peer, is Linux's TCP_CLOSE:
     // ENOTCONN.
     fail_if(src_loc(), svc5(210, 6, 0, 0, 0, 0) != 0);
-    fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(63, 6, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != 0);
     fail_if(src_loc(), svc5(210, 6, 1, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(210, 6, 2, 0, 0, 0) != 0);
-    fail_if(src_loc(), svc5(63, 6, (rx_base as usize), 8, 0, 0) != 0);
-    fail_if(src_loc(), svc5(206, 6, (rx_base as usize), 1, 0x4000, 0) != EPIPE_RC);
+    fail_if(src_loc(), svc5(63, 6, (user_payload_rx_buf[0..<8] as *u8) as usize, 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(206, 6, (user_payload_rx_buf[0..<8] as *u8) as usize, 1, 0x4000, 0) != EPIPE_RC);
     // GitHub issue #1923: poll on the released fd. Linux's tcp_poll with
     // sk_shutdown == SHUTDOWN_MASK (peer FIN plus SHUT_WR) reports
     // POLLHUP, RCV_SHUTDOWN POLLIN and SEND_SHUTDOWN POLLOUT: one ready
@@ -793,7 +792,7 @@ fn initial_user_payload() !{unsafe} {
     // Reuse fd 5, read one byte, then close with the second byte still queued.
     fail_if(src_loc(), svc5(242, 4, 0, 0, 0x80000, 0) != 5);
     accept4_cloexec_flag_probe();
-    fail_if(src_loc(), svc5(63, 5, (rx_base as usize), 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5(63, 5, (user_payload_rx_buf[0..<8] as *u8) as usize, 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x75);
     // GitHub issue #1901: the close is exec's. A forked child holds the
     // last reference when it execs, and the peer's wait for the FIN
@@ -1813,12 +1812,12 @@ const SHARED_PROBE_LENGTH: usize = 8192;
 // ru_utime plus ru_stime, in microseconds.
 fn rusage_total(output: borrow uninit [u8; 144..], who: usize) -> usize
         !{unsafe} ensures init(output[0..<144]) {
-    let usage_base: *u8 = unsafe { output as *u8 };
-    if (svc5(GETRUSAGE_SYSCALL, who, (usage_base as usize), 0, 0, 0) != 0) {
+    if (svc5(GETRUSAGE_SYSCALL, who, (unsafe { output as *u8 }) as usize, 0, 0, 0) != 0) {
         fail_halt_at(src_loc());
     }
     // Audited getrusage success includes the full 144-byte zero fill.
     unsafe { assume_init(output[0..<144]); }
+    let usage_base: *u8 = output[0..<144] as *u8;
     return (payload_read_u64(usage_base, 0) + payload_read_u64(usage_base, 16)) * 1000000 +
         payload_read_u64(usage_base, 8) + payload_read_u64(usage_base, 24);
 }
@@ -1921,11 +1920,11 @@ fn shared_mapping_probe(check_wait4_zero_fill: bool) !{unsafe} {
 
     // The invalid selector must leave the valid output buffer untouched.
     for index: usize in 8..<152 { usage[index] = 0xA5; }
-    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 5, (usage_base as usize), 0, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 5, (usage[8..<152] as *u8) as usize, 0, 0, 0) != EINVAL_RC);
     for index: usize in 8..<152 { fail_if(src_loc(), usage[index] != 0xA5); }
 
-    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0, (usage_base as usize), 0, 0, 0) != 0);
-    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0xFFFFFFFFFFFFFFFF, (usage_base as usize), 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0, (usage[8..<152] as *u8) as usize, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0xFFFFFFFFFFFFFFFF, (usage[8..<152] as *u8) as usize, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(GETRUSAGE_SYSCALL, 0, 1, 0, 0, 0) != EFAULT_RC);
     // GitHub issue #1309: CPU used shows in RUSAGE_SELF, and a child's in
     // RUSAGE_CHILDREN once it has been waited for. Each burns until the kernel
@@ -2101,12 +2100,11 @@ fn realtime_clock_probe_alone() !{unsafe} {
 fn realtime_probe_read_ns(clock: usize) -> usize !{unsafe} {
     let mut bytes: [u8; 32];
     for index: usize in 0..<32 { bytes[index] = 0xAD; }
-    let ts = bytes[8..<24];
-    payload_clock(src_loc(), clock, ts);
+    payload_clock(src_loc(), clock, bytes[8..<24]);
     for index: usize in 0..<8 {
         fail_if(src_loc(), bytes[index] != 0xAD || bytes[24 + index] != 0xAD);
     }
-    let ts_base: *u8 = ts as *u8;
+    let ts_base: *u8 = bytes[8..<24] as *u8;
     let seconds: usize = payload_read_u64(ts_base, 0);
     let nanos: usize = payload_read_u64(ts_base, 8);
     fail_if(src_loc(), nanos >= 1000000000 || seconds >= 10000000000);
@@ -2199,7 +2197,6 @@ fn itimer_probe() !{unsafe} {
     for index: usize in 0..<48 { old[index] = 0xA5; }
     // Nothing armed.
     let (idle_interval, idle_left) = itimer_probe_get(old[8..<40]);
-    let old_base: *u8 = old[8..<40] as *u8;
     fail_if(src_loc(), idle_interval != 0 || idle_left != 0);
     for index: usize in 0..<8 {
         fail_if(src_loc(), old[index] != 0xA5 || old[index + 40] != 0xA5);
@@ -2210,16 +2207,17 @@ fn itimer_probe() !{unsafe} {
     let value_base: *u8 = value as *u8;
     for index: usize in 8..<40 { old[index] = 0xFF; }
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
-                            old_base as usize, 0, 0) != 0);
-    fail_if(src_loc(), itimer_probe_us(old_base, 0) != 0 || itimer_probe_us(old_base, 16) != 0);
+                            (old[8..<40] as *u8) as usize, 0, 0) != 0);
+    fail_if(src_loc(), itimer_probe_us(old[8..<40] as *u8, 0) != 0 ||
+                       itimer_probe_us(old[8..<40] as *u8, 16) != 0);
     let (armed_interval, armed_left) = itimer_probe_get(old[8..<40]);
     fail_if(src_loc(), armed_interval != 0 || armed_left == 0 || armed_left > 500000);
     // A null new value disarms and returns the time that was left.
     for index: usize in 8..<40 { old[index] = 0xFF; }
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, 0,
-                            old_base as usize, 0, 0) != 0);
-    let left: usize = itimer_probe_us(old_base, 16);
-    fail_if(src_loc(), itimer_probe_us(old_base, 0) != 0 || left == 0 || left > 500000);
+                            (old[8..<40] as *u8) as usize, 0, 0) != 0);
+    let left: usize = itimer_probe_us(old[8..<40] as *u8, 16);
+    fail_if(src_loc(), itimer_probe_us(old[8..<40] as *u8, 0) != 0 || left == 0 || left > 500000);
     for index: usize in 0..<8 {
         fail_if(src_loc(), old[index] != 0xA5 || old[index + 40] != 0xA5);
     }
@@ -2227,7 +2225,7 @@ fn itimer_probe() !{unsafe} {
     fail_if(src_loc(), off_interval != 0 || off_left != 0);
     // An unknown `which` and a tv_usec of a whole second are EINVAL.
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, 3, ptr_of(value_base, 0), 0, 0, 0) != EINVAL_RC);
-    fail_if(src_loc(), svc5(GETITIMER_SYSCALL, 3, old_base as usize, 0, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(GETITIMER_SYSCALL, 3, (old[8..<40] as *u8) as usize, 0, 0, 0) != EINVAL_RC);
     itimer_probe_store(value as []u8, 0, 0);
     payload_write_u64(value_base, 24, 1000000);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0), 0, 0, 0) != EINVAL_RC);
@@ -2248,8 +2246,8 @@ fn itimer_probe() !{unsafe} {
     for round: usize in 0..<3 { fail_if(src_loc(), itimer_probe_wait(2) != SIGALRM); }
     itimer_probe_store(value as []u8, 0, 0);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
-                            old_base as usize, 0, 0) != 0);
-    fail_if(src_loc(), itimer_probe_us(old_base, 0) != 10000);
+                            (old[8..<40] as *u8) as usize, 0, 0) != 0);
+    fail_if(src_loc(), itimer_probe_us(old[8..<40] as *u8, 0) != 10000);
     // An expiry before the disarm may still be pending; take it.
     let drained: usize = itimer_probe_wait(0);
     fail_if(src_loc(), drained != SIGALRM && drained != EAGAIN_RC);
@@ -2283,8 +2281,8 @@ fn itimer_probe() !{unsafe} {
     // The parent's own timer survived the fork; disarm it.
     itimer_probe_store(value as []u8, 0, 0);
     fail_if(src_loc(), svc5(ITIMER_SET_SYSCALL, ITIMER_WHICH_REAL, ptr_of(value_base, 0),
-                            old_base as usize, 0, 0) != 0);
-    fail_if(src_loc(), itimer_probe_us(old_base, 16) == 0);
+                            (old[8..<40] as *u8) as usize, 0, 0) != 0);
+    fail_if(src_loc(), itimer_probe_us(old[8..<40] as *u8, 16) == 0);
     let message: []const u8 =
         bs"userspace itimer: ITIMER_REAL one-shot and interval SIGALRM, getitimer and old value, bad which and usec EINVAL, fork child unarmed, default SIGALRM ends a sleeper ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,

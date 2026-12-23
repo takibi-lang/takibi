@@ -946,8 +946,9 @@ fn app_main() {
                     let g: usize = intrusive_view_generation(slot_view);
                     intrusive_view_drop(slot_view);
                     let g15 = intrusive_pool_lock(&pool_r);
+                    let owner = intrusive_owner_new(&pool_r, address, g);
                     let removed8: bool =
-                        intrusive_remove_succeeded(intrusive_pool_remove(&pool_r, g15, intrusive_owner_new(&pool_r, address, g)));
+                        intrusive_remove_succeeded(intrusive_pool_remove(&pool_r, g15, owner));
                     if (removed8 == false) { uart_puts("remove refused\n"); }
                     intrusive_pool_unlock(&pool_r, g15);
                     freed = true;
@@ -1134,8 +1135,9 @@ fn app_main() {
             let occupant: usize = intrusive_view_generation(slot_view);
             intrusive_view_drop(slot_view);
             let g23 = intrusive_pool_lock(&pool_c);
+            let owner = intrusive_owner_new(&pool_c, address, occupant);
             let removed10: bool =
-                intrusive_remove_succeeded(intrusive_pool_remove(&pool_c, g23, intrusive_owner_new(&pool_c, address, occupant)));
+                intrusive_remove_succeeded(intrusive_pool_remove(&pool_c, g23, owner));
             if (removed10 == false) { uart_puts("remove refused\n"); }
             intrusive_pool_unlock(&pool_c, g23);
         }
@@ -1148,8 +1150,9 @@ fn app_main() {
             let occupant: usize = intrusive_view_generation(slot_view);
             intrusive_view_drop(slot_view);
             let g24 = intrusive_pool_lock(&pool_c);
+            let owner = intrusive_owner_new(&pool_c, address, occupant);
             let removed11: bool =
-                intrusive_remove_succeeded(intrusive_pool_remove(&pool_c, g24, intrusive_owner_new(&pool_c, address, occupant)));
+                intrusive_remove_succeeded(intrusive_pool_remove(&pool_c, g24, owner));
             if (removed11 == false) { uart_puts("remove refused\n"); }
             intrusive_pool_unlock(&pool_c, g24);
         }

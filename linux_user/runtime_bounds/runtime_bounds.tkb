@@ -2,6 +2,9 @@
 // correlated slices and an existing stored slot authority across calls.
 private region let mut bounds_metadata: [BoundsPageMeta; 8];
 private let mut bounds_values: [usize; 8];
+// Only its length is used: a prefix of bounds_values would overlap the slice that
+// bounds_correlated writes.
+private let mut bounds_prefix: [usize; 4];
 private region let mut bounds_slots: [BoundsPageMeta; 2];
 private let mut bounds_split_point: usize = 3;
 
@@ -82,10 +85,10 @@ fn app_main() {
     }
     uart_puts("slices: ");
     uart_print(bounds_correlated(bounds_values as []usize,
-                                 bounds_values[0..<4], 3));
+                                 bounds_prefix as []usize, 3));
     uart_puts(" endpoint: ");
     uart_print(bounds_correlated(bounds_values as []usize,
-                                 bounds_values[0..<4], 4));
+                                 bounds_prefix as []usize, 4));
     uart_puts("\n");
     let extent_size: usize = bounds_test_metadata();
     bounds_test_stored(extent_size);
