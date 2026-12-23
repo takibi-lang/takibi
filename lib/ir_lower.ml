@@ -879,6 +879,8 @@ and call st _want (e : expr) name args =
           (Hashtbl.find_opt Expr_types.result_sources
              (if info.external_ then name else key)) in
       finish_call ~modes:info.params make arguments sources info.noreturn
+  | None when Language_words.is_reserved_function_name name ->
+      builtin st e result_ty name args
   | None ->
       let callee : expr = { desc = Var name; loc = e.loc } in
       let load_function place ty =

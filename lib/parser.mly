@@ -1461,6 +1461,7 @@ expr:
           raise (Types.TypeError ($symbolstartpos,
             Printf.sprintf "unknown compiler builtin '%s' in namespace '%s'"
               name namespace));
+        Hashtbl.replace Ast.builtin_prefixed_calls $symbolstartpos ();
         { desc = Call (name, values); loc = $symbolstartpos }
       end else
         match values with

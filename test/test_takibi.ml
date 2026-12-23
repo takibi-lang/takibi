@@ -33936,6 +33936,42 @@ let builtin_name_tests =
         fn field(o: O) -> usize { return min(o.min, 3); }\n\
         fn closed() -> usize { { let min = op; } return min(3, 4); }"))) ]
 
+(* `builtin::name(...)` is the builtin whatever `name` is in scope (#2340):
+   the checker accepts it and the code is the builtin's, with no call of
+   the value. *)
+let builtin_prefix_tests =
+  let t = Alcotest.test_case in
+  let ops = "struct AtomicWord { value: usize; }\n\
+             fn op(a: usize, b: usize) -> usize { return a + b; }\n\
+             fn slow(p: *AtomicWord) -> usize { return 5; }\nlet mut w: AtomicWord;\n" in
+  let inline ?(prelude = ops) src wanted =
+    ignore (gen_codegen (prelude ^ src));
+    let m = !Llvm_gen.the_module in
+    let f = match Llvm.lookup_function "f" m with
+      | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
+    if not (contains_substring f wanted) then Alcotest.failf "no %s in %s" wanted f;
+    List.iter (fun call ->
+      if contains_substring f call then Alcotest.failf "a call of a value in %s" f)
+      [ "call i64 %"; "call i32 %"; "call i64 @"; "call i32 @" ] in
+  let min_ty = "fn(usize, usize) -> usize" and load_ty = "fn(*AtomicWord) -> usize" in
+  let in_every_scope name ty value body wanted =
+    let p = Printf.sprintf in
+    inline (p "fn f(%s: %s, x: usize) -> usize { return %s; }" name ty body) wanted;
+    inline (p "fn f(x: usize) -> usize { let %s = %s; return %s; }" name value body) wanted;
+    inline (p "let mut %s: %s;\nfn f(x: usize) -> usize { return %s; }" name ty body) wanted in
+  [ t "min" `Quick (fun () ->
+      in_every_scope "min" min_ty "op" "builtin::min(x, 7)" "icmp ult");
+    t "an atomic builtin" `Quick (fun () ->
+      in_every_scope "atomic_word_load" load_ty "slow"
+        "builtin::atomic_word_load(&w)" "asm sideeffect");
+    t "the effects are the builtin's (#2122's tick)" `Quick (fun () ->
+      inline "fn f(atomic_word_load: fn !{may_block, locks}(*AtomicWord) -> usize) -> usize\
+                !{interrupt} { return builtin::atomic_word_load(&w); }" "asm sideeffect");
+    t "in an instance of a generic function" `Quick (fun () ->
+      ignore (gen_codegen (ops ^ "let mut min: fn(usize, usize) -> usize;\n\
+        fn least(T: type, a: T, b: T) -> T { return builtin::min(a, b); }\n\
+        fn f(x: usize) -> usize { return least(x, 7); }"))) ]
+
 let result_range_tests =
   let f op = Printf.sprintf "enum F: u8 { A = 2; B = 3; }\n\
     fn f(x: {2..<4 as u8}, y: {1..<8 as u8}) -> F { return (%s) as F; }" op in
@@ -42197,6 +42233,10 @@ let ir_interp_tests =
     violates "a read past the end of an array through a raw pointer" "out of bounds"
       (pointer "n = p[4];");
     violates "a write before the start" "out of bounds" (pointer "*(p - 1) = 5;");
+    exits "builtin::min beside a local, and max beside a number of that name (#2340)" 10
+      "fn op(a: u32, b: u32) -> u32 { return a + b; }
+       fn main() { let min = op; let mut max: u32 = 2; max = max(max, 7);
+         linux_exit((builtin::min(3, 7) + max) as i32); }";
     exits "control: the last element" 4 (pointer "n = p[3];");
     violates "a pointer that leaves the element it borrows" "outside what was borrowed"
       "struct V { a: u32; b: u32; } let mut two: [V; 2];
@@ -43288,6 +43328,7 @@ let named_groups_unisolated = [
   "open-numbers", open_number_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
+  "builtin-prefix", builtin_prefix_tests;
   "min-max-operands", min_max_operand_tests;
   "result-range", result_range_tests;
   "text-search", text_search_tests;

@@ -37,7 +37,9 @@ let resolve_func (fdef : Ast.func) : resolution =
     match e.desc with
     | Ast.Var name -> record_ref env e name
     | Ast.Call (name, args) ->
-        record_ref env e name;
+        (* Such a call is the builtin's, whatever has the name (#2340). *)
+        if not (Language_words.is_reserved_function_name name) then
+          record_ref env e name;
         List.iter (expr env) args
     | Ast.VariantCtor (_, _, payload) | Ast.Bnot payload | Ast.Deref payload
     | Ast.AddrOf payload | Ast.Cast (_, payload) | Ast.FieldGet (payload, _)

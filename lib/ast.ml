@@ -422,9 +422,20 @@ let precedence_error_sites : (Lexing.position * string) list ref = ref []
 let unparenthesized_cast_operands : (Lexing.position, unit) Hashtbl.t =
   Hashtbl.create 32
 
+(* Positions of calls written `builtin::name(...)`, which mean the builtin
+   whatever `name` is in scope (GitHub issue #2340). Keyed by position for
+   the same reason. *)
+let builtin_prefixed_calls : (Lexing.position, unit) Hashtbl.t =
+  Hashtbl.create 32
+(* An instance of a generic function has positions of its own; the source's
+   position is the one that was recorded. *)
+let is_builtin_prefixed (e : expr) =
+  Hashtbl.mem builtin_prefixed_calls (source_loc e.loc)
+
 let reset_precedence_errors () =
   PhysicalExpr.reset parenthesized_exprs;
   Hashtbl.reset unparenthesized_cast_operands;
+  Hashtbl.reset builtin_prefixed_calls;
   precedence_error_sites := []
 
 let mark_parenthesized e =

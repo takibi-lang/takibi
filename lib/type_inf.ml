@@ -4861,13 +4861,17 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
           raise (TypeError (e.loc, Printf.sprintf
             "'%s' is a compiler builtin, and a function value of that name \
              is in scope here; the call would run the builtin, so give the \
-             function value another name" name))
+             function value another name, or write builtin::%s for the \
+             builtin" name name))
       | _ -> () in
   match e.desc with
-  | Ast.Call (name, _) ->
-      check name;
-      if Hashtbl.mem Generic_variant.place_borrow_sites e.loc then
-        check "place_borrow"
+  | Ast.Call _ when Ast.is_builtin_prefixed e
+                    || String.starts_with ~prefix:"<" e.loc.pos_fname ->
+      ()  (* written with the prefix, or the compiler's own source *)
+  | Ast.Call _ when Hashtbl.mem Generic_variant.place_borrow_sites e.loc ->
+      check "place_borrow"  (* rewritten to a place_take; judge what was written *)
+  | Ast.Call _ when Generic_variant.is_proven_empty_put e -> ()  (* inserted *)
+  | Ast.Call (name, _) -> check name
   | _ -> ()
 
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
