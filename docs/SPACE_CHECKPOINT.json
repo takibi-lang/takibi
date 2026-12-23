@@ -2,8 +2,8 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "a5498a3e261a1051d62e5b2d20660c10fa9d80c6262e38b717476504b2cd44da",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 28d2f571: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1718: a type behind an address or a function value fits only as it is stored. Accounting boundary: the objects of the 31 kernel compile commands, compared with the compiler of issue #2211. Previous review: the entry before this one.",
+  "source_sha256": "b096f188581ea1ac8a94ec04dec0a2133da5fcadd6fcf9271bdaaff620124d1d",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 707f8d08: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #2299: the shared definition of a generic variant instance carries no ranges or identities. Accounting boundary: the objects of the 31 kernel compile commands, compared with the compiler of issue #1718. Previous review: the entry before this one.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
