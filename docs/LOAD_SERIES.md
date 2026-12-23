@@ -827,3 +827,105 @@ Waiting: sysbench (threads, memory) (#742 stages 2-3: CLONE_VM/CLONE_THREAD, fut
 | ops/s usr+sys | - | - |
 | reported s | 25.573 [24.799-25.640] | 0.081 |
 
+## 2026-12-23 rpi5 weekly record beside stored Linux
+
+Takibi commit df747021cc9895054ba3a561bddba0367c0e2b5a; record docs/perf/rpi5.jsonl of 2026-12-23T02:20:18Z, status ok, median of 5 repetitions (min-max in brackets).
+Takibi ELF: kernel/build/rpi5/kernel-production-shell.elf sha256:a28bdf29fae9cd63fa6b7f55ae7b05c3307248f4784ef9c80e57a6a9fba2ecce.
+Linux: stored reference rpi5-linux-2026-12-20 (2026-12-20T10:06:49Z), 6.18.60-v8-16k+, bootloader 000d3ca289ae790a2e46225eb11b319c67642b1a; Image fw 016253866bbd; one sample.
+Environment matches: True (usb_storage usb-stick-1, network not used by the load (no network peer)); benchmark files match: True.
+Arguments: seconds=10 jobs=64 loops=200.
+Waiting: sysbench (threads, memory) (#742 stages 2-3: CLONE_VM/CLONE_THREAD, futex, TLS); LTP subset (#742 stages 2-3: the thread-stage syscalls).
+
+### BusyBox xargs -P 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 14.90 [13.04-15.30] | 0.16 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | - | - |
+
+### stress-ng --fork 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 10.43 [10.41-11.07] | 10.08 |
+| bogo-ops | 1705 [1705-1707] | 88679 |
+| ops/s real | 170.61 [170.29-170.86] | 8867.82 |
+| ops/s usr+sys | 627.49 [583.53-708.57] | 2298.55 |
+| reported s | - | - |
+
+### stress-ng --exec 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 10.74 [10.71-10.79] | 10.01 |
+| bogo-ops | 197 [186-202] | 24237 |
+| ops/s real | 19.23 [18.35-19.87] | 2423.45 |
+| ops/s usr+sys | 10.21 [8.52-12.65] | 646.90 |
+| reported s | - | - |
+
+### stress-ng --pipe 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 10.34 [10.33-10.34] | 10.00 |
+| bogo-ops | 130201 [127247-132425] | 28947532 |
+| ops/s real | 13035.90 [12732.22-13245.72] | 2894777.35 |
+| ops/s usr+sys | 3310.63 [3258.83-3363.17] | 723747.14 |
+| reported s | - | - |
+
+### hackbench -P -p -g 4
+
+| | Takibi | Linux |
+| --- | ---: | ---: |
+| clean runs | 5 | 1 |
+| wall s (host clock) | 25.50 [24.58-26.00] | 0.05 |
+| bogo-ops | - | - |
+| ops/s real | - | - |
+| ops/s usr+sys | - | - |
+| reported s | 24.895 [23.995-25.342] | 0.081 |
+
+### Against 2026-12-20, and what the time goes to
+
+The setup is the one of 2026-12-20, confirmed by the maintainer; the stick's
+name in the record was corrected on that confirmation, not measured again.
+
+| Program | 2026-12-20 | 2026-12-23 | Linux / Takibi |
+| --- | ---: | ---: | ---: |
+| xargs, s | 14.07 [13.69-14.81] | 14.90 [13.04-15.30] | about 90x |
+| fork, ops/s | 200.00 [199.87-200.15] | 170.61 [170.29-170.86] | 52x |
+| exec, ops/s | 19.83 [19.14-19.99] | 19.23 [18.35-19.87] | 126x |
+| pipe, ops/s | 12946.96 [12353.54-13077.71] | 13035.90 [12732.22-13245.72] | 222x |
+| hackbench, s | 25.57 [24.80-25.64] | 24.89 [24.00-25.34] | 307x |
+
+Fork became 15% slower; pipe, exec and hackbench stayed inside the earlier
+spread; the xargs ranges overlap. Linux is one sample, and its xargs time
+(0.16 s) comes from UART line times, good to some tens of milliseconds.
+
+Separate runs on the same kernel, not part of the record:
+
+- CPU clock: 1.50 GHz on all four cores, from cycle-counter samples against
+  the 54 MHz counter. The clock Linux ran at was not recorded.
+- Pipe, messages per second: 13093 with 4 workers and 4096 bytes, 13082 with
+  2100 bytes, 32122 with 512 bytes, 18240 with 1 worker and 4096 bytes. The
+  copy has no visible cost. CPU per message is 302 us with 4 workers and
+  68 us with 1, so about three quarters of it is the workers slowing each
+  other down. A pipe holds one 4096-byte message; eight messages of 512 bytes
+  per fill move 2.5 times as many.
+- Fork: the cores were busy all the time. 81% of the samples are in pinning
+  and unpinning address-space records, done again for each page-table entry.
+- Exec: the cores were busy about 45% of the time. 66% of the busy samples
+  are execve reading the program through ext2 and the block layer; 36% are
+  waiting for the one block device.
+- Wake on an idle machine: 256 one-page messages between two pinned cores
+  take 4.01 and 3.98 s, 64 per second, one timer tick each; on one core they
+  take 0.04 s. An idle core sees a wake only at its next interrupt.
+- CPU time per process is counted at the 64 Hz tick. For fork it reported 2.7
+  of 40 CPU seconds where the profile shows about 40: do not use the
+  usr+sys rate of fork.
