@@ -15,7 +15,9 @@ Guest forms collected (lexical, comments stripped):
 - `.tkb`: the first argument of every `svcN(...)` call, a decimal or hex
   literal or a `const NAME: usize = N;` of the same file, plus every
   `const *_SYSCALL: usize = N;` whether or not it is used. A first argument
-  that is neither is refused, so a new form cannot slip past.
+  that is neither is refused, so a new form cannot slip past. A wrapper named
+  `svcN_NAME(number: usize, ...)` may forward its own `number`; its calls are
+  read in the same way as those of `svcN`.
 - `.S` and `.c` under kernel/: `mov x8, #N` immediately before `svc #0`, and
   in a C file that contains `svc #0`, `call(N, ...)` of its raw-ABI wrapper.
 Kernel side: `number == N` and `number == NAME` inside the dispatch function,
@@ -51,7 +53,10 @@ EXPECTED_ENOSYS: dict = {}
 
 NUM = r"(0x[0-9A-Fa-f_]+|[0-9][0-9_]*)"
 CONST_RE = re.compile(r"\bconst\s+([A-Z_][A-Z_0-9]*)\s*:\s*u(?:size|64)\s*=\s*" + NUM + r"\s*;")
-SVC_RE = re.compile(r"\bsvc[0-9]+\(\s*([^,()]+?)\s*,")
+SVC_RE = re.compile(r"\bsvc[0-9]+(?:_\w+)?\(\s*([^,()]+?)\s*,")
+# A wrapper's header up to and with the call that forwards its number.
+FORWARD_RE = re.compile(r"\bfn\s+svc[0-9]+_\w+\(\s*number\s*:\s*usize\s*,"
+                        r"(?:(?!\n\}).)*?\bsvc[0-9]+\(\s*number\s*,", re.S)
 ASM_RE = re.compile(r"mov\s+x8\s*,\s*#?" + NUM + r"\s*(?:\\n\s*)?(?:\n\s*)?svc\s+#0")
 C_CALL_RE = re.compile(r"\bcall\(\s*" + NUM + r"\s*,")
 DISPATCH_HEADER_RE = function_header(DISPATCH_FN + r"\b")
@@ -120,7 +125,9 @@ def file_guest_numbers(path: str, raw: str):
         for name, value in table.items():
             if name.endswith("_SYSCALL"):
                 issued.append((value, f"{path}:{name}"))
-        for m in SVC_RE.finditer(text):
+        # Same length and lines, so that a reported line stays right.
+        calls = FORWARD_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+        for m in SVC_RE.finditer(calls):
             arg = m.group(1)
             if re.fullmatch(NUM, arg):
                 issued.append((to_int(arg), f"{path}:svc({arg})"))

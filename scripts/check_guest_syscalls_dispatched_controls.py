@@ -35,6 +35,16 @@ def main() -> int:
                            'fn control() { svc5(CONTROL_NR, 0, 0, 0, 0, 0); }\n'},
         'svc number the check cannot read': {
             PROBE: probe + '\nfn control(n: usize) { svc5(n, 0, 0, 0, 0, 0); }\n'},
+        'wrapper called with an undispatched number': {
+            PROBE: probe + '\nfn svc5_control(number: usize, a: usize) -> usize {\n'
+                           '    return svc5(number, a, 0, 0, 0, 0);\n}\n'
+                           'fn control() { svc5_control(127, 0); }\n'},
+        'wrapper that issues a second number the check cannot read': {
+            PROBE: probe + '\nfn svc5_control(number: usize, a: usize) {\n'
+                           '    svc5(number, a, 0, 0, 0, 0);\n    svc5(a, 0, 0, 0, 0, 0);\n}\n'},
+        'forwarding function without the svc name': {
+            PROBE: probe + '\nfn control(number: usize, a: usize) {\n'
+                           '    svc5(number, a, 0, 0, 0, 0);\n}\n'},
         'asm mov x8 for an undispatched number': {
             ASM: sources[ASM] + '\n    mov x8, #127\n    svc #0\n'},
         'C raw-ABI call for an undispatched number': {
@@ -60,6 +70,10 @@ def main() -> int:
     assert problems(sources, {124: 'stale: dispatched'}), 'stale dispatched'
     former = {PROBE: probe + '\nfn control() { svc5(452, 0, 0, 0, 0, 0); }\n'}
     assert problems({**sources, **former}, {452: 'control'}), 'former private listed'
+    wrapper = {PROBE: probe + '\nfn svc5_control(number: usize, a: usize) -> usize {\n'
+                              '    return svc5(number, a, 0, 0, 0, 0);\n}\n'
+                              'fn control() { svc5_control(124, 0); }\n'}
+    assert not problems({**sources, **wrapper}), 'wrapper called with a dispatched number'
     # Prose is not code.
     assert not problems({**sources, PROBE: probe +
                          '\n// const X_SYSCALL: usize = 127; svc5(127, 0)\n'}), 'comment'
