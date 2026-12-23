@@ -1,0 +1,23 @@
+// platform_memory_detect() for the takibi-hardware SoC, and for QEMU `virt`
+// standing in for it (GitHub issue #1841 slice 21). The boot ROM passes the
+// DTB in a1 and entry.S keeps its address. A usable DTB is part of the boot
+// contract (D58), as on arm64.
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+
+fn platform_memory_detect() -> PlatformMemoryResult !{unsafe} {
+    match fdt_detect_memory(boot_dtb_address_read()) {
+        FdtMemoryResult::Invalid => {
+            return PlatformMemoryResult::InvalidDtb;
+        }
+        FdtMemoryResult::NotFound => {
+            return PlatformMemoryResult::MissingMemory;
+        }
+        FdtMemoryResult::Found(memory) => {
+            if (fdt_memory_map_verify(memory) == false) {
+                return PlatformMemoryResult::InvalidDtb;
+            }
+            return PlatformMemoryResult::Detected(memory);
+        }
+    }
+}

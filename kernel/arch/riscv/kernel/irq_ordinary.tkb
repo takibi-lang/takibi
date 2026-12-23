@@ -1,0 +1,22 @@
+// This hart's ordinary interrupt enables, sie.SEIE and sie.STIE: the IRQ
+// mask kernel/arch/riscv/boot/cpu.tkb builds on (GitHub issue #1841 slice
+// 2). A file of its own so that the riscv32 harness, which does not link
+// cpu.tkb's preemption counter, runs the same unmask (slice 21). Kernel
+// code calls cpu.tkb's functions, which carry the masking effects.
+use "kernel/arch/@/kernel/csr_bits.tkb";
+use "kernel/arch/@/kernel/ipi_reason.tkb";
+
+inline fn irq_ordinary_masked() -> bool {
+    return (csrr_sie() & RISCV_SIE_ORDINARY) == 0;
+}
+
+inline fn irq_ordinary_mask() {
+    csrw_sie(csrr_sie() & (RISCV_WORD_ONES ^ RISCV_SIE_ORDINARY));
+}
+
+// The enables first, then the look at the reasons a handler deferred while
+// they were clear (ipi_reason.tkb, ORDER). tp is the hart (cpu_id).
+inline fn irq_ordinary_unmask() {
+    csrw_sie(csrr_sie() | RISCV_SIE_ORDINARY);
+    riscv_ipi_recheck(read_tp() & 3);
+}

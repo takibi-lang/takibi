@@ -20,21 +20,12 @@
 //   write of it restores what it found before it returns, so the
 //   read-modify-writes below do not lose an update.
 //
-// Current limitations (2026-12-17):
-// - Option b1 is not built yet: an ordinary SSWI reason (reschedule, remote
-//   fence) would also be taken while masked, and the SSWI handler must run
-//   only the stop then. No riscv kernel root takes SSWIs through this file
-//   yet (the #1671 harness uses kernel/arch/riscv/kernel/timer.tkb and
-//   ipi.tkb directly); the SSWI dispatch that adds the reason word comes
-//   with the riscv trap root (#1841 plan slice 8).
+// - The SSWI's reason word is kernel/arch/riscv/kernel/ipi_reason.tkb; a
+//   quiescent stop that arrives while masked waits there for the unmask.
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/kernel/csr_bits.tkb";
-
-const RISCV_SIE_SEIE: usize = 0x200;
-// The enables the mask clears: everything but the SSWI.
-const RISCV_SIE_ORDINARY: usize = 0x220;
-const RISCV_WORD_ONES: usize = 0xFFFFFFFF;
+use "kernel/arch/@/kernel/irq_ordinary.tkb";
 
 // This hart's index, from tp (#1675: entry.S sets it to the ROM's hart id
 // and parks any hart past the fourth, D58; the generated trap entry reloads
@@ -53,18 +44,6 @@ struct per_cpu IrqNestShadow {
 }
 
 private let mut irq_nest: [IrqNestShadow; KERNEL_MAX_CORES];
-
-private inline fn irq_ordinary_masked() -> bool {
-    return (csrr_sie() & RISCV_SIE_ORDINARY) == 0;
-}
-
-private inline fn irq_ordinary_mask() {
-    csrw_sie(csrr_sie() & (RISCV_WORD_ONES ^ RISCV_SIE_ORDINARY));
-}
-
-private inline fn irq_ordinary_unmask() {
-    csrw_sie(csrr_sie() | RISCV_SIE_ORDINARY);
-}
 
 fn enable_irq() {
     irq_ordinary_unmask();

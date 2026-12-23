@@ -121,6 +121,8 @@ BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
+            + b"PASS riscv32 stops: debug while masked, quiescent at the "
+            + b"unmask\n"
             + b"PASS riscv32 spin: registers survived a tick inside the loop\n"
             + b"PASS riscv32 dma: zicbom clean\n"
             + b"PASS riscv32 plic: claim uart complete\n"
@@ -128,6 +130,7 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"ASID 0 flushes\n"
             + b"PASS riscv32 stacks: 129 slots, two mapped, guard empty, "
             + b"all given back\n"
+            + b"PASS riscv32 memory: the DTB names 8 MiB at 0x80000000\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
@@ -158,14 +161,37 @@ TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
+# GitHub issue #1841 slice 21: stop requests to a hart whose ordinary IRQs are
+# masked (kernel/arch/riscv/kernel/ipi_reason.tkb).
+STOPS_PASS = TIMERS_PASS + (b"PASS riscv32 stops: debug while masked, "
+                            b"quiescent at the unmask\n")
+STOPS_MASKED = TIMERS_PASS + (b"FAIL riscv32 stops: a quiescent stop was "
+                              b"served while masked\n")
+STOPS_DEBUG = TIMERS_PASS + (b"FAIL riscv32 stops: a debug stop was not "
+                             b"served while masked\n")
+STOPS_UNMASK = TIMERS_PASS + (b"FAIL riscv32 stops: the deferred stop was not "
+                              b"served at the unmask\n")
+# Plants: boot.tkb opens the enables without irq_ordinary_unmask's look at
+# the deferred reasons (trap.tkb uses irq_ordinary.tkb, so not a copy of it);
+# trap.tkb takes a quiescent stop as if nothing were masked; trap.tkb clears
+# SSIP after it has served what it read, which erases the ring of the request
+# that arrived during the handler.
+STOPS_UNMASK_CALL = "    irq_ordinary_unmask();\n"
+STOPS_UNMASK_BARE = "    csrw_sie(csrr_sie() | RISCV_SIE_ORDINARY);\n"
+TRAP = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel", "trap.tkb")
+TRAP_USE = 'use "kernel/arch/@/kernel/trap.tkb";\n'
+TRAP_MASKED = "irq_ordinary_masked());"
+TRAP_ACK = "            riscv_ipi_acknowledge();\n"
+TRAP_SERVE = ("                if (reasons != 0) { "
+              "riscv_trap_stop_requested(reasons); }\n")
 # GitHub issue #1841 slice 19: one tick inside el1_preempt_spin's loop.
-SPIN_PASS = TIMERS_PASS + (b"PASS riscv32 spin: registers survived a tick "
+SPIN_PASS = STOPS_PASS + (b"PASS riscv32 spin: registers survived a tick "
                            b"inside the loop\n")
-SPIN_NO_TICK = TIMERS_PASS + (b"FAIL riscv32 spin: no single tick during the "
+SPIN_NO_TICK = STOPS_PASS + (b"FAIL riscv32 spin: no single tick during the "
                               b"spin\n")
-SPIN_OUTSIDE = TIMERS_PASS + (b"FAIL riscv32 spin: the tick's sepc is not "
+SPIN_OUTSIDE = STOPS_PASS + (b"FAIL riscv32 spin: the tick's sepc is not "
                               b"inside the loop\n")
-SPIN_REGISTER = TIMERS_PASS + (b"FAIL riscv32 spin: a register did not "
+SPIN_REGISTER = STOPS_PASS + (b"FAIL riscv32 spin: a register did not "
                                b"survive the tick\n")
 # boot.tkb plant: the timer is never armed for the spin. el1_preempt_spin.S
 # plants: the loop changes t4, as a trap path that lost it would; the begin
@@ -234,9 +260,15 @@ STACKS_GUARD = "    return stack_slot_guard_ok(slot)\n"
 STACKS_GUARD_STORE = ("    rv_probe_store(stack_slot_va(slot) + 0xFFC);\n"
                       + STACKS_GUARD)
 STACKS_GUARD_VA = 0xC0000FFC
-LOAD_FAULT = STACKS_PASS + b"FAIL riscv32 user: load page fault\n"
-STVAL_FAULT = STACKS_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
-INSN_FAULT = STACKS_PASS + b"FAIL riscv32 user: instruction page fault\n"
+# GitHub issue #1841 slice 21: platform_memory_detect over the ROM's DTB.
+MEMORY_PASS = STACKS_PASS + (b"PASS riscv32 memory: the DTB names 8 MiB at "
+                             b"0x80000000\n")
+MEMORY_FAIL = STACKS_PASS + b"FAIL riscv32 memory: the DTB's RAM was not read\n"
+# entry.S plant: the DTB address is not kept.
+START_DTB = "    sw    s1, 0(t0)\n"
+LOAD_FAULT = MEMORY_PASS + b"FAIL riscv32 user: load page fault\n"
+STVAL_FAULT = MEMORY_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
+INSN_FAULT = MEMORY_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
 RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
@@ -314,6 +346,10 @@ HANG_START = """    .section .text.boot, "ax"
     .globl _start
 _start:
     j _start
+    /* Never reached: the images link the program that calls it. */
+    .globl boot_dtb_address_read
+boot_dtb_address_read:
+    ret
 """
 # A kernel whose first instruction is an ecall from S-mode: not delegated,
 # so the ROM's M-mode stop must report mcause 9.
@@ -323,6 +359,10 @@ _start:
     bnez a0, 1f
     ecall
 1:  j 1b
+    /* Never reached: the images link the program that calls it. */
+    .globl boot_dtb_address_read
+boot_dtb_address_read:
+    ret
 """
 # probes.S breaking twice: the trap counts must catch it.
 PROBE_EBREAK = "    ebreak\n"
@@ -841,7 +881,43 @@ def main(argv):
                                       FRAME_RESUME_USE, main_text,
                                       FRAME_RESUME_SSTATUS,
                                       FRAME_RESUME_SSTATUS_WRONG)
-    for name, k, expected, machine, smp in [
+    with open(TRAP) as f:
+        trap_text = f.read()
+    if trap_text.count(TRAP_ACK) != 1 or trap_text.count(TRAP_SERVE) != 1:
+        raise SystemExit("FAIL %s-controls: %r or %r not once in %s"
+                         % (lane, TRAP_ACK, TRAP_SERVE, TRAP))
+    late = trap_text[trap_text.index(TRAP_ACK):
+                     trap_text.index(TRAP_SERVE) + len(TRAP_SERVE)]
+    stops_plants = [
+        ("stops-mask-ignored", TRAP, TRAP_USE, TRAP_MASKED, "false);",
+         "a quiescent stop taken while masked", STOPS_MASKED),
+        ("stops-late-clear", TRAP, TRAP_USE, late,
+         late[len(TRAP_ACK):] + TRAP_ACK,
+         "SSIP cleared after the handler has served", STOPS_DEBUG)]
+    stops_cases = [
+        (what, build_planted_arch(takibi, lane, out, name, source, use,
+                                  main_text, needle, plant),
+         expected, MACHINE, SMP)
+        for name, source, use, needle, plant, what, expected in stops_plants]
+    if main_text.count(STOPS_UNMASK_CALL) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, STOPS_UNMASK_CALL, MAIN))
+    stops_cases.append(
+        ("an unmask that does not look at deferred reasons",
+         build_kernel(takibi, os.path.join(out, "stops-no-recheck"),
+                      main_text=main_text.replace(STOPS_UNMASK_CALL,
+                                                  STOPS_UNMASK_BARE)),
+         STOPS_UNMASK, MACHINE, SMP))
+    with open(os.path.join(ARCH_BOOT, "entry.S")) as f:
+        entry_text = f.read()
+    if entry_text.count(START_DTB) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in entry.S"
+                         % (lane, START_DTB))
+    no_dtb = build_kernel(takibi, os.path.join(out, "no-dtb"),
+                          entry_text.replace(START_DTB, ""))
+    for name, k, expected, machine, smp in stops_cases + [
+            ("an entry that does not keep the DTB address", no_dtb,
+             MEMORY_FAIL, MACHINE, SMP),
             ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
              MACHINE, SMP),
             ("harts 1-3 that never arm their own timer", no_ticks,
@@ -950,6 +1026,9 @@ def main(argv):
                 "harts that never arm their own timer, "
                 "a spin with no tick, with a tick outside its bounds or "
                 "with a changed register, "
+                "an unmask that ignores deferred stops, a quiescent stop "
+                "taken while masked, SSIP cleared after serving, an entry "
+                "that loses the DTB address, "
                 "aclint=off and -smp 2 print their FAIL lines; a wrong "
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
@@ -958,7 +1037,7 @@ def main(argv):
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
-                cases=len(cases) + 23)
+                cases=len(cases) + 27)
     return 0
 
 

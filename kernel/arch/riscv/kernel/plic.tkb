@@ -13,7 +13,7 @@
 // representable, and every enable, claim and complete names one.
 //
 // Current limitations (2026-12-20):
-// - At most RISCV_MAX_HARTS harts (kernel/arch/riscv/kernel/trap.tkb),
+// - At most RISCV_MAX_HARTS harts (kernel/arch/riscv/kernel/csr_bits.tkb),
 //   contexts 0..RISCV_PLIC_CONTEXTS-1 and sources 1..RISCV_PLIC_SOURCES-1;
 //   a hart or source past them does not compile, and a DTB context past
 //   them is refused (Beyond).

@@ -167,6 +167,15 @@ check_model AtomicU64Cell Safety 7 \
     nocas:CInitNoCas:ViewOk:violated \
     norecheck:CInitNoRecheck:ViewOk:violated:6
 
+# GitHub issue #1841 slice 21: why a riscv32 hart is sent an SSWI, and the
+# quiescent stop its handler defers to the unmask. Each control breaks one
+# of the three orders and leaves a reason nobody looks at again.
+check_model SswiReason Safety 8 \
+    fixed:CInitFixed:pass:ok \
+    lateclear:CInitLateClear:NoneLost:violated \
+    lookfirst:CInitLookFirst:NoneLost:violated \
+    ringfirst:CInitRingFirst:NoneLost:violated
+
 # GitHub issue #829: per-CPU tick-wake lists. Liveness is TLC's; the
 # core0only variant loses PeerSleeperWakes, which Apalache does not check,
 # so its shallow run shows only that it runs.

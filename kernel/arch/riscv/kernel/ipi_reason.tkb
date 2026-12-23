@@ -1,0 +1,83 @@
+// Why a hart was sent an ACLINT SSWI (GitHub issue #1841 slice 21, option
+// b1 of slice 2): one word of reason bits per hart beside the one
+// interrupt. A plain riscv_ipi_send sets no bit and only wakes.
+//
+// Two stop kinds, as on arm64 (#920). The debug stop is served whatever the
+// ordinary mask says. The quiescent stop is not served on a hart whose
+// ordinary IRQs are masked, since it may hold a lock. The SSWI is not
+// masked, so its handler leaves the bit set, and the unmask
+// (irq_ordinary_unmask in kernel/arch/riscv/kernel/irq_ordinary.tkb) raises the
+// hart's own SSIP again when it finds one.
+//
+// ORDER. No request is lost (kernel/models/SswiReason.tla):
+//   sender:  set the bit; fence; write SETSSIP
+//   handler: clear SSIP; fence; read the word
+//   unmask:  set the ordinary enables; read the word; if not 0, set SSIP
+// - A bit the handler's read misses was set after that read, so its
+//   SETSSIP lands after the clear: SSIP is pending and the handler runs
+//   again. With the clear after the read, that SETSSIP could be erased.
+// - A bit the handler defers was seen on this hart while it was masked,
+//   before the enables were set, so the unmask's read sees it too. A
+//   request whose interrupt comes after the enables is served by its own
+//   handler. With the read before the enables, a handler between the two
+//   would defer a bit nobody looks at again.
+// Each fence is `fence iorw, iorw`: it orders the word (memory) against
+// SETSSIP and sip (device and CSR accesses).
+//
+// Current limitations (2026-12-23):
+// - Only the harness's stop hook serves a reason; the kernel's own stop
+//   from the riscv trap path is #1844's.
+use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/@/kernel/csr_bits.tkb";
+
+const IPI_REASON_STOP: usize = 1;
+const IPI_REASON_DEBUG_STOP: usize = 2;
+
+private let mut ipi_reasons: [AtomicWord; RISCV_MAX_HARTS];
+
+// The sender's first step; kernel/arch/riscv/kernel/ipi.tkb does the rest.
+fn riscv_ipi_reason_set(hart: {0..<RISCV_MAX_HARTS as usize}, reason: usize) {
+    let mut seen: usize = atomic_word_load(&ipi_reasons[hart]);
+    while (true) {
+        match atomic_word_compare_swap_acq_rel(&ipi_reasons[hart], seen,
+                                               seen | reason) {
+            CasResult::Swapped => { return; }
+            CasResult::Observed(now) => { seen = now; }
+        }
+    }
+}
+
+// The handler's first step. The fence is the one that keeps the read of the
+// word in riscv_ipi_reasons_take after this clear: a CSR write is device
+// output and that read memory input, so it needs the O and R of
+// `fence iorw, iorw`. Without it the hart may read the word first, and a
+// request that lands in between loses its SSIP to the clear. The model
+// takes this order as given; it does not check the fence.
+fn riscv_ipi_acknowledge() {
+    csrw_sip(csrr_sip() & (RISCV_WORD_ONES ^ RISCV_SIP_SSIP));
+    fence();
+}
+
+// The handler's second step, on its own hart: takes and returns the
+// reasons to serve now. `masked` is whether the interrupted code had
+// ordinary IRQs masked; a quiescent stop then stays in the word.
+fn riscv_ipi_reasons_take(hart: {0..<RISCV_MAX_HARTS as usize}, masked: bool) -> usize {
+    let mut seen: usize = atomic_word_load(&ipi_reasons[hart]);
+    while (true) {
+        let mut take: usize = seen;
+        if (masked) { take = seen & (RISCV_WORD_ONES ^ IPI_REASON_STOP); }
+        if (take == 0) { return 0; }
+        match atomic_word_compare_swap_acq_rel(&ipi_reasons[hart], seen,
+                                               seen & (RISCV_WORD_ONES ^ take)) {
+            CasResult::Swapped => { return take; }
+            CasResult::Observed(now) => { seen = now; }
+        }
+    }
+}
+
+// The unmask's second step, on its own hart, after the enables are set.
+inline fn riscv_ipi_recheck(hart: {0..<RISCV_MAX_HARTS as usize}) {
+    if (atomic_word_load(&ipi_reasons[hart]) != 0) {
+        csrw_sip(csrr_sip() | RISCV_SIP_SSIP);
+    }
+}

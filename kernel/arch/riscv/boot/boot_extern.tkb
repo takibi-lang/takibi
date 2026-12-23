@@ -1,0 +1,2 @@
+// kernel/arch/riscv/boot/entry.S: the DTB address the boot ROM passed in a1.
+extern fn boot_dtb_address_read() -> usize;

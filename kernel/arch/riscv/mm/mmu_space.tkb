@@ -153,7 +153,10 @@ fn mmu_process_stack_map(run: borrow StackBacking[run_id]) -> ProcessStackMapRes
 }
 
 // The entries go and are flushed first; only then are the pages and the
-// slot free for another stack.
+// slot free for another stack. Only for a mapped stack: it clears all seven
+// entries, so after ProcessStackMapResult::Unavailable, where one of them is
+// another stack's, the caller frees the backing with
+// page_stack_backing_free instead (both callers in process.tkb do).
 fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
     stack_slot_unmap(run.slot);
     page_stack_backing_free(run);

@@ -2247,3 +2247,11 @@ address operands differ. riscv32, linked by the QEMU harness alone so far:
 2 KiB of slot bits and 512 bytes of table addresses in .bss, and one 4 KiB
 leaf table per 128 slots for as long as the machine runs (3 for 8 MiB of RAM,
 19 for 64 MiB). Adopted.
+
+## #1841 slice 21 riscv32 SSWI reasons and boot memory (measured)
+
+No file that an arm64 image links changes: the kernel sources touched are
+under `kernel/arch/riscv`, `kernel/platform/soc_i9` and the riscv32 harness.
+The four arm64 images are compared by hash with their base. riscv32: one
+reason word per hart (16 bytes) and the DTB address (4 bytes) in .bss, linked
+by the QEMU and SoC harnesses. Adopted.

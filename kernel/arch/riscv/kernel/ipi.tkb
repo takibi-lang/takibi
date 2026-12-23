@@ -5,11 +5,14 @@
 // itself (kernel/arch/riscv/kernel/trap.tkb, or entry.S's release wait).
 //
 // Current limitations (2026-12-12):
-// - At most RISCV_MAX_HARTS harts (kernel/arch/riscv/kernel/trap.tkb), the -smp 4 QEMU harness and the RPi5's
+// - At most RISCV_MAX_HARTS harts (kernel/arch/riscv/kernel/csr_bits.tkb), the -smp 4 QEMU harness and the RPi5's
 //   core count; a hart index is a refinement in that range, so a send to a
 //   hart past it does not compile.
 // - The window is the one the DTB names ("riscv,aclint-sswi"); the caller
 //   finds it and attaches it once, before any other hart is released.
+
+use "kernel/arch/@/kernel/csr_bits.tkb";
+use "kernel/arch/@/kernel/ipi_reason.tkb";
 
 // The registers the harness uses: one per hart, RISCV_MAX_HARTS of them.
 const RISCV_SSWI_BYTES: usize = 16;
@@ -48,4 +51,11 @@ fn riscv_ipi_send(hart: {0..<RISCV_MAX_HARTS as usize}) {
     } else {
         riscv_sswi.setssip3 = RISCV_SSWI_SET;
     }
+}
+
+// Ask `hart` for `reason`: the bit first, then riscv_ipi_send's fence and
+// register write (ipi_reason.tkb, ORDER).
+fn riscv_ipi_request(hart: {0..<RISCV_MAX_HARTS as usize}, reason: usize) {
+    riscv_ipi_reason_set(hart, reason);
+    riscv_ipi_send(hart);
 }

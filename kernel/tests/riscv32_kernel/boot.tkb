@@ -10,16 +10,22 @@
 //      prints PASS (#1671 slice d);
 //   4. lets every hart take TICKS_PER_HART interrupts from its own Sstc
 //      timer, with no tick sent between harts, and prints PASS (#1675);
-//   5. takes one timer interrupt inside el1_preempt_spin's loop (#1841
+//   5. sends hart 1 stop requests while its ordinary IRQs are masked: the
+//      debug stop is served at once, also when it arrives during the
+//      handler, the quiescent one only at the unmask (#1841 slice 21);
+//      prints PASS;
+//   6. takes one timer interrupt inside el1_preempt_spin's loop (#1841
 //      slice 19) and prints PASS when its registers survived;
-//   6. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
+//   7. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
 //      identity, a root and kernel_mmu_activate), checks that the live
 //      tables keep W^X and that activating a root under ASID 0 flushes,
 //      and prints PASS;
-//   7. takes every address slot of the process stack window, finds the next
+//   8. takes every address slot of the process stack window, finds the next
 //      one refused, maps two stacks through it and gives everything back
 //      (#1841 slice 20), and prints PASS;
-//   8. copies a small user program into a user page and enters U through
+//   9. reads the RAM region from the DTB as the kernel's boot does
+//      (platform_memory_detect, #1841 slice 21) and prints PASS;
+//  10. copies a small user program into a user page and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
 //      through the SiFive test finisher.
@@ -30,6 +36,10 @@ use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/arch/@/kernel/trap.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/kernel/ipi.tkb";
+use "kernel/arch/@/kernel/ipi_reason.tkb";
+use "kernel/arch/@/kernel/irq_ordinary.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/platform/soc_i9/memory.tkb";
 use "kernel/arch/@/kernel/plic.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
@@ -198,6 +208,30 @@ fn spin_outside_line() -> []const u8 {
 
 fn spin_register_line() -> []const u8 {
     return bs"FAIL riscv32 spin: a register did not survive the tick\n";
+}
+
+fn stops_pass_line() -> []const u8 {
+    return bs"PASS riscv32 stops: debug while masked, quiescent at the unmask\n";
+}
+
+fn stops_masked_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 stops: a quiescent stop was served while masked\n";
+}
+
+fn stops_debug_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 stops: a debug stop was not served while masked\n";
+}
+
+fn stops_unmask_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 stops: the deferred stop was not served at the unmask\n";
+}
+
+fn memory_pass_line() -> []const u8 {
+    return bs"PASS riscv32 memory: the DTB names 8 MiB at 0x80000000\n";
+}
+
+fn memory_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 memory: the DTB's RAM was not read\n";
 }
 
 fn dma_pass_line() -> []const u8 {
@@ -560,6 +594,125 @@ fn preempt_spin_check() {
     uart_puts(spin_pass_line());
 }
 
+// GitHub issue #1841 slice 21: stop requests to hart 1 while its ordinary
+// IRQs are masked. Hart 1 masks, reports ready and spins; hart 0 sends a
+// quiescent stop, then a debug stop, and, while hart 1 is inside the debug
+// stop's handler, one more of each. Then it lets hart 1 unmask.
+const STOP_READY: usize = 1;
+const STOP_UNMASK: usize = 2;
+const STOP_UNMASKED: usize = 3;
+let mut stop_phase: AtomicWord;
+let mut stop_in_handler: AtomicWord;
+let mut stop_leave_handler: AtomicWord;
+let mut stop_debug_served: AtomicWord;
+let mut stop_quiescent_served: AtomicWord;
+let mut stop_quiescent_at_unmask: AtomicWord;
+
+// trap.tkb's hook, with the reasons it took. The first debug stop holds
+// its handler until hart 0 has sent the next requests.
+fn riscv_trap_stop_requested(reasons: usize) {
+    if ((reasons & IPI_REASON_STOP) != 0) {
+        atomic_word_fetch_add(&stop_quiescent_served, 1);
+    }
+    if ((reasons & IPI_REASON_DEBUG_STOP) != 0) {
+        if (atomic_word_fetch_add(&stop_debug_served, 1) == 0) {
+            atomic_word_store(&stop_in_handler, 1);
+            stop_await(&stop_leave_handler, 1);
+        }
+    }
+}
+
+// Spins until `word` is `value`, at most 100 ms of guest time.
+fn stop_await(word: &AtomicWord, value: usize) -> bool {
+    let (start, start_hi) = riscv_time_now_lo_hi();
+    while (atomic_word_load(word) != value) {
+        let (now, now_hi) = riscv_time_now_lo_hi();
+        if (now - start > tick_interval * TICKS_WAIT_LIMIT) { return false; }
+    }
+    return true;
+}
+
+// Hart 1's part, after its own ticks.
+fn stop_target() {
+    irq_ordinary_mask();
+    riscv_software_interrupt_enable();
+    riscv_interrupts_on();
+    atomic_word_store(&stop_phase, STOP_READY);
+    if (stop_await(&stop_phase, STOP_UNMASK) == false) {
+        // Hart 0 started its own wait later and will report. An unmask here
+        // would serve the lost request and hide which step failed.
+        riscv_interrupts_off();
+        return;
+    }
+    irq_ordinary_unmask();
+    // The unmask raised SSIP, and the handler ran before this load.
+    atomic_word_store(&stop_quiescent_at_unmask,
+                      atomic_word_load(&stop_quiescent_served));
+    riscv_interrupts_off();
+    atomic_word_store(&stop_phase, STOP_UNMASKED);
+}
+
+fn stops_fail(line: []const u8) {
+    uart_puts(line);
+    stop();
+}
+
+fn stops_check() {
+    if (stop_await(&stop_phase, STOP_READY) == false) {
+        stops_fail(stops_debug_fail_line());
+    }
+    riscv_ipi_request(1, IPI_REASON_STOP);
+    riscv_ipi_request(1, IPI_REASON_DEBUG_STOP);
+    if (stop_await(&stop_in_handler, 1) == false) {
+        stops_fail(stops_debug_fail_line());
+    }
+    // Hart 1 is inside the handler: it has cleared SSIP and read the word.
+    riscv_ipi_request(1, IPI_REASON_DEBUG_STOP);
+    riscv_ipi_request(1, IPI_REASON_STOP);
+    atomic_word_store(&stop_leave_handler, 1);
+    if (stop_await(&stop_debug_served, 2) == false) {
+        stops_fail(stops_debug_fail_line());
+    }
+    if (atomic_word_load(&stop_quiescent_served) != 0) {
+        stops_fail(stops_masked_fail_line());
+    }
+    atomic_word_store(&stop_phase, STOP_UNMASK);
+    if (stop_await(&stop_phase, STOP_UNMASKED) == false ||
+            atomic_word_load(&stop_quiescent_at_unmask) != 1 ||
+            atomic_word_load(&stop_debug_served) != 2) {
+        stops_fail(stops_unmask_fail_line());
+    }
+    uart_puts(stops_pass_line());
+}
+
+// GitHub issue #1841 slice 21: the kernel's boot reads its RAM through this
+// same function; entry.S kept the DTB address for it.
+fn memory_check(dtb: usize) !{unsafe} {
+    let mut found: bool = false;
+    if (boot_dtb_address_read() == dtb) {
+        match platform_memory_detect() {
+            PlatformMemoryResult::Detected(memory) => {
+                match fdt_memory_region_at(memory, 0) {
+                    FdtMemoryRegionResult::Found(region) => {
+                        found = region.base == KERNEL_RAM_VA &&
+                            region.size == 0x800000 &&
+                            fdt_memory_region_count(memory) == 1;
+                    }
+                    FdtMemoryRegionResult::Invalid => {}
+                    FdtMemoryRegionResult::OutOfRange => {}
+                }
+            }
+            PlatformMemoryResult::InvalidDtb => {}
+            PlatformMemoryResult::MissingMemory => {}
+        }
+    }
+    if (found == false) {
+        uart_puts(memory_fail_line());
+        stop();
+    }
+    uart_puts(memory_pass_line());
+}
+
 fn ipi_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
@@ -627,6 +780,7 @@ fn secondary_main(hartid: usize) !{unsafe} {
     riscv_ipi_send(next);
     // #1675: this hart's own timer, armed here, never by another hart.
     own_ticks(hartid);
+    if (hartid == 1) { stop_target(); }
 }
 
 fn sv32_mapped(result: Sv32MapResult) -> bool {
@@ -951,6 +1105,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     traps_check(dtb);
     ring_check(dtb);
     timers_check();
+    stops_check();
     preempt_spin_check();
     dma_check();
     plic_check();
@@ -963,6 +1118,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     }
     mmu_check();
     stack_window_check();
+    memory_check(dtb);
     let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,

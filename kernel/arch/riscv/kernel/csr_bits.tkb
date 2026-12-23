@@ -5,3 +5,9 @@
 const RISCV_SIE_SSIE: usize = 0x2;
 const RISCV_SIE_STIE: usize = 0x20;
 const RISCV_SSTATUS_SIE: usize = 0x2;
+const RISCV_SIP_SSIP: usize = 0x2;
+// The enables the IRQ mask clears, SEIE and STIE: everything but the SSWI.
+const RISCV_SIE_ORDINARY: usize = 0x220;
+const RISCV_WORD_ONES: usize = 0xFFFFFFFF;
+// D58: the harts entry.S lets in; the others park.
+const RISCV_MAX_HARTS: usize = 4;

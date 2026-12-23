@@ -158,6 +158,9 @@ fn riscv_trap_unexpected(scause: usize, sepc: usize, stval: usize) !{noreturn, u
 // harness takes the breakpoint only for the trap count.
 fn riscv_trap_breakpoint_frame(frame_sp: usize) {}
 
+// trap.tkb's stop hook (#1841 slice 21): one hart, and nobody sends a stop.
+fn riscv_trap_stop_requested(reasons: usize) {}
+
 fn riscv_user_fault(scause: usize, stval: usize) !{noreturn} {
     if (scause == 12) {
         uart_puts(user_instruction_fault_line());

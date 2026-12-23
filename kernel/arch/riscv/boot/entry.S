@@ -47,7 +47,9 @@ s_mode_ok:
     sw    zero, 0(t0)
     addi  t0, t0, 4
     j     1b
-2:  la    sp, stack_top
+2:  la    t0, boot_dtb_address  /* after the clear: it is in .bss */
+    sw    s1, 0(t0)
+    la    sp, stack_top
     mv    a0, s0
     mv    a1, s1
     call  main
@@ -72,3 +74,16 @@ secondary:
 park:
     wfi
     j     park
+
+    /* kernel/arch/riscv/boot/boot_extern.tkb: the ROM's a1. */
+    .globl boot_dtb_address_read
+    .type boot_dtb_address_read, @function
+boot_dtb_address_read:
+    la    a0, boot_dtb_address
+    lw    a0, 0(a0)
+    ret
+
+    .section .bss.boot, "aw", @nobits
+    .balign 4
+boot_dtb_address:
+    .skip 4

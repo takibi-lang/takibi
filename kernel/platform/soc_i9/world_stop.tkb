@@ -1,0 +1,22 @@
+// The world-stop notification on riscv32 (GitHub issue #1841 slice 21):
+// every hart in `mask` but the initiator gets an SSWI with its reason.
+// `debug` picks the stop that is served even while ordinary IRQs are masked
+// (kernel/arch/riscv/kernel/ipi_reason.tkb).
+//
+// Current limitations (2026-12-23):
+// - No riscv32 image links this file yet: it is type-checked only. The
+//   riscv32 harness runs what it calls, between two harts.
+use "kernel/lib/execution_model.tkb";
+use "kernel/arch/@/kernel/ipi_reason.tkb";
+use "kernel/arch/@/kernel/ipi.tkb";
+
+fn platform_world_stop_notify(mask: usize, owner: usize, debug: bool) !{unsafe} {
+    static_assert(KERNEL_MAX_CORES == RISCV_MAX_HARTS, "one SSWI register per core");
+    let mut reason: usize = IPI_REASON_STOP;
+    if (debug) { reason = IPI_REASON_DEBUG_STOP; }
+    for hart: usize in 0..<KERNEL_MAX_CORES {
+        if ((mask & (1 << hart)) != 0 && hart != owner) {
+            riscv_ipi_request(hart, reason);
+        }
+    }
+}

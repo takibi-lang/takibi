@@ -742,8 +742,12 @@ CORE_SET = [
     # #1841 slice 20: calls mmu_process_stack_window_init once the memory
     # map is applied; it uncovers platform_memory_detect.
     "kernel/init/boot_memory.tkb",
+    # #1841 slice 21: the platform half of the boot.
+    "kernel/platform/soc_i9/memory.tkb",
+    "kernel/platform/soc_i9/uart.tkb",
+    "kernel/platform/soc_i9/world_stop.tkb",
 ]
-CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
+CORE_FRONTIER = ("type-check", "Undefined function: disk_status")
 # The functions the core set's type-check reports undefined (#1841 slice
 # 7). The first diagnostic alone does not move when a slice defines a name
 # reported later, so the whole set is pinned: a new name is a regression,
@@ -755,7 +759,6 @@ disk_read_sectors disk_status disk_write_sectors
 kernel_signal_return_deliver
 kernel_signal_return_deliver_selected
 kernel_syscall_uart_deliver kernel_syscall_wait4_deliver
-platform_init platform_memory_detect platform_world_stop_notify
 virtio_blk_capacity_sectors
 """.split())
 UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
