@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ec3b409b25320ddcd83a8333ff9ec7402f119dcf80fb0d9a198f27fd6213e259",
-  "workload": "Issue #2211: an address takes only the operators of an address; the compiler allocates less (#923). Accounting boundary: the objects of the 31 kernel compile commands, compared with the compiler of issue #2282. Previous review: the entry before this one.",
+  "source_sha256": "98354264ff929cc60b6aa0a6ff85b4fcadd3390a01211204a16187b28ac1812f",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto cfba2085: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Cells through shared references, and raw pointers followed by the borrow list (#2135 rows, slices 6 and 7, #2414)",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Every kernel object is identical to the base. No storage, allocator or pool changes.",
+  "assessment": "No storage, layout or allocation changes. The kernel images' own code is unchanged; data and BSS are unchanged. The EL0 test program shrinks by 216 bytes of text. The RPi5 image grows by 273 bytes: it embeds the compressed ext2 file system, in which that program is the only file that differs and compresses less well. Compared on main e61e2810c; the rebase onto b4d58a1cf changed no code of this stack.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
