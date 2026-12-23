@@ -1,9 +1,9 @@
 {
   "date": "2026-12-23",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "749927351e67d1d61196cd4bd22a80c73d374fd1448385afa45e3574759da44b",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 41ffeb10: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #2230: the Makefile recipe of the production boot passes QEMU port numbers to the host-side runner. No kernel, compiler or linker source changes. Previous review: issue #1714.",
+  "decision": "measured",
+  "source_sha256": "604991b5c11e40774393e609eec8948dfd94cf22d97dc65de7f1e9f7ff82cd3a",
+  "workload": "Issue #2236 (with #2259, #2264, #2195, #1745): a function whose contract its type cannot state is not a value. Only compiler sources change; no .tkb, C, assembly or linker source of the kernel does. Accounting boundary: both linked arm64 kernels and production images, scripts/space_delta.py against df747021c. Previous review: issue #2230.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
