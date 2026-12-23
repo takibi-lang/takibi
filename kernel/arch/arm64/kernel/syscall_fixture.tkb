@@ -4,7 +4,7 @@
  * (no ash listing shows /lib), so both kernels' fixture runners
  * (kernel/tests/ext2/fixtures.sh) start it through the ordinary syscall path.
  *
- * It runs six checks and exits with a bit set for each one that failed,
+ * It runs seven checks and exits with a bit set for each one that failed,
  * which fixtures.sh turns into one fixture line apiece:
  *   1 fd-emfile: with RLIMIT_NOFILE lowered to 48, fcntl(0, F_DUPFD) hands out every
  *     descriptor up to 47 (at least 40 of them new), the next is EMFILE,
@@ -22,6 +22,9 @@
  *   32 orphan: a child forks one that exits 118 and exits 21 itself; its own
  *     parent collects it by pid 200 ms later (GitHub issue #2181). On the
  *     shared race kernel window 2181 holds the 118 exit until that reap.
+ *   64 exec-at: execveat(2) starts a relative path at its directory
+ *     descriptor and answers Linux's errno for a bad descriptor or flag
+ *     (GitHub issue #2007). The root holds a decoy of the same name.
  * The kernel keeps its own probes for the halves EL0 cannot see (storage
  * identity, rollback, the argv page refusal, the cow page), class (b).
  * A failed check prints a line naming it.
@@ -53,6 +56,27 @@ const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const WAIT4_SYSCALL: usize = 260;
 const NANOSLEEP_SYSCALL: usize = 101;
+const DUP3_SYSCALL: usize = 24;
+const MKDIRAT_SYSCALL: usize = 34;
+const UNLINKAT_SYSCALL: usize = 35;
+const RENAMEAT_SYSCALL: usize = 38;
+const EXECVE_SYSCALL: usize = 221;
+const EXECVEAT_SYSCALL: usize = 281;
+const AT_REMOVEDIR: usize = 0x200;
+const AT_SYMLINK_NOFOLLOW: usize = 0x100;
+const AT_EMPTY_PATH: usize = 0x1000;
+const AT_UNKNOWN: usize = 0x4;
+const O_WRONLY_CREAT_TRUNC: usize = 0x241;
+const MODE_EXECUTABLE: usize = 0x1ED;
+// The exit status of a child whose exec was refused is the errno itself, so
+// the scripts' own statuses (41, 42) stand above every errno expected here.
+const EXEC_ENOENT: usize = 2;
+const EXEC_EBADF: usize = 9;
+const EXEC_ENOTDIR: usize = 20;
+const EXEC_EINVAL: usize = 22;
+const EXEC_ELOOP: usize = 40;
+const EXEC_INNER: usize = 41;
+const EXEC_ROOT: usize = 42;
 
 private fn syscall_fixture_say(line: borrow []const u8) !{unsafe} {
     // Raw ABI input only: this syscall reads the readonly bytes.
@@ -271,6 +295,167 @@ private fn syscall_fixture_orphan() -> bool !{unsafe} {
     return syscall_fixture_reap(parent, 21);
 }
 
+// Paths below are readonly and NUL-terminated.
+private fn syscall_fixture_open(path: borrow []const u8, flags: usize,
+        mode: usize) -> usize !{unsafe} {
+    return svc5(OPENAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, flags,
+                mode, 0);
+}
+
+private fn syscall_fixture_mkdir(path: borrow []const u8) !{unsafe} {
+    svc5(MKDIRAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize,
+         MODE_EXECUTABLE, 0, 0);
+}
+
+private fn syscall_fixture_unlink(path: borrow []const u8, flags: usize)
+        -> bool !{unsafe} {
+    return svc5(UNLINKAT_SYSCALL, AT_FDCWD, (unsafe { path as *u8 }) as usize, flags,
+                0, 0) == 0;
+}
+
+private fn syscall_fixture_rename(old: borrow []const u8,
+        new: borrow []const u8) -> bool !{unsafe} {
+    return svc5(RENAMEAT_SYSCALL, AT_FDCWD, (unsafe { old as *u8 }) as usize,
+                AT_FDCWD, (unsafe { new as *u8 }) as usize, 0) == 0;
+}
+
+// An executable script at `path`.
+private fn syscall_fixture_script(path: borrow []const u8,
+        text: borrow []const u8) -> bool !{unsafe} {
+    let fd: usize = syscall_fixture_open(path, O_WRONLY_CREAT_TRUNC, MODE_EXECUTABLE);
+    if (fd >= LINUX_ERRNO_FLOOR) { return false; }
+    let wrote: usize = svc5(WRITE_SYSCALL, fd, (unsafe { text as *u8 }) as usize,
+                            text.len, 0, 0);
+    return svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0) == 0 &&
+           wrote == text.len;
+}
+
+// execveat (or execve, for the call number `number`) in a child: the exit
+// status must be `expected`, the image's own or the errno of a refusal.
+private fn syscall_fixture_exec(number: usize, dirfd: usize, path: borrow []const u8,
+        flags: usize, quiet: bool, expected: usize) -> bool !{unsafe} {
+    let pid: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
+    if (pid == 0) {
+        if (quiet) {
+            let null: usize = syscall_fixture_open(bs"/dev/null\0", 1, 0);
+            svc5(DUP3_SYSCALL, null, 1, 0, 0, 0);
+        }
+        let mut argv: [usize; 2];
+        argv[0] = "exec-at" as *u8 as usize;
+        argv[1] = 0;
+        let vector: usize = argv as *usize as usize;
+        let mut refused: usize = 0;
+        if (number == EXECVE_SYSCALL) {
+            refused = svc5(EXECVE_SYSCALL, (unsafe { path as *u8 }) as usize,
+                           vector, 0, 0, 0);
+        } else {
+            refused = svc5(EXECVEAT_SYSCALL, dirfd, (unsafe { path as *u8 }) as usize,
+                           vector, 0, flags);
+        }
+        svc5(EXIT_SYSCALL, (~refused + 1) & 0xFF, 0, 0, 0, 0);
+    }
+    if (pid >= LINUX_ERRNO_FLOOR) {
+        syscall_fixture_say(bs"syscall-fixture: fork failed\n");
+        return false;
+    }
+    return syscall_fixture_reap(pid, expected);
+}
+
+// One named case, so that a failure says which.
+private fn syscall_fixture_exec_case(name: borrow []const u8, dirfd: usize,
+        path: borrow []const u8, flags: usize, expected: usize) -> bool !{unsafe} {
+    if (syscall_fixture_exec(EXECVEAT_SYSCALL, dirfd, path, flags, false,
+                             expected)) {
+        return true;
+    }
+    syscall_fixture_say(bs"syscall-fixture: execveat failed: ");
+    syscall_fixture_say(name);
+    syscall_fixture_say(bs"\n");
+    return false;
+}
+
+// 64: /exec-at/sub/which exits 41 and its decoy /which exits 42.
+private fn syscall_fixture_exec_at() -> bool !{unsafe} {
+    let which: []const u8 = bs"which\0";
+    let inner: []const u8 = bs"/exec-at/sub/which\0";
+    syscall_fixture_mkdir(bs"/exec-at\0");
+    syscall_fixture_mkdir(bs"/exec-at/sub\0");
+    if (syscall_fixture_script(inner, bs"#!/bin/sh\nexit 41\n") == false ||
+        syscall_fixture_script(bs"/which\0",
+            bs"#!/bin/sh\nexit 42\n") == false) {
+        syscall_fixture_say(bs"syscall-fixture: the exec-at scripts were not written\n");
+        return false;
+    }
+    let top: usize = syscall_fixture_open(bs"/exec-at\0", 0, 0);
+    let sub: usize = syscall_fixture_open(bs"/exec-at/sub\0", 0, 0);
+    let file: usize = syscall_fixture_open(inner, 0, 0);
+    let bin: usize = syscall_fixture_open(bs"/bin\0", 0, 0);
+    let root: usize = syscall_fixture_open(bs"/\0", 0, 0);
+    let closed: usize = 47;
+    let mut ok: bool = true;
+    if (syscall_fixture_exec_case(bs"a name under a directory descriptor",
+            sub, which, 0, EXEC_INNER) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"two components under a descriptor",
+            top, bs"sub/which\0", 0, EXEC_INNER) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"dot-dot under a descriptor",
+            sub, bs"../../which\0", 0, EXEC_ROOT) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"a name under the root's descriptor",
+            root, which, 0, EXEC_ROOT) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"a name under AT_FDCWD",
+            AT_FDCWD, which, 0, EXEC_ROOT) == false) { ok = false; }
+    if (syscall_fixture_exec(EXECVE_SYSCALL, 0, which, 0, false, EXEC_ROOT) == false) {
+        syscall_fixture_say(bs"syscall-fixture: execve of a relative name failed\n");
+        ok = false;
+    }
+    // /bin/nested-exec exits 0 only if /proc/self/exe reads its full path.
+    if (syscall_fixture_exec(EXECVEAT_SYSCALL, bin,
+            bs"nested-exec\0", 0, true, 0) == false) {
+        syscall_fixture_say(bs"syscall-fixture: an ELF under a descriptor failed, or its /proc/self/exe is not the full path\n");
+        ok = false;
+    }
+    if (syscall_fixture_exec_case(bs"a missing name",
+            top, which, 0, EXEC_ENOENT) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"a closed descriptor",
+            closed, which, 0, EXEC_EBADF) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"a file's descriptor",
+            file, which, 0, EXEC_ENOTDIR) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"an absolute path ignores the descriptor",
+            closed, inner, 0, EXEC_INNER) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"an unknown flag",
+            sub, which, AT_UNKNOWN, EXEC_EINVAL) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"AT_EMPTY_PATH is refused",
+            file, bs"\0", AT_EMPTY_PATH, EXEC_EINVAL) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"an empty path",
+            sub, bs"\0", 0, EXEC_ENOENT) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"AT_SYMLINK_NOFOLLOW on a script",
+            sub, which, AT_SYMLINK_NOFOLLOW, EXEC_INNER) == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"AT_SYMLINK_NOFOLLOW on a symlink",
+            root, bs"latest\0", AT_SYMLINK_NOFOLLOW, EXEC_ELOOP) == false) { ok = false; }
+    // The descriptor still names the directory after a rename, and names
+    // nothing to run once the directory is gone.
+    if (syscall_fixture_rename(bs"/exec-at/sub\0", bs"/exec-at/moved\0") == false) { ok = false; }
+    if (syscall_fixture_exec_case(bs"a renamed directory's descriptor",
+            sub, which, 0, EXEC_INNER) == false) { ok = false; }
+    svc5(CLOSE_SYSCALL, file, 0, 0, 0, 0);
+    if (syscall_fixture_unlink(bs"/exec-at/moved/which\0", 0) == false ||
+        syscall_fixture_unlink(bs"/exec-at/moved\0", AT_REMOVEDIR) == false) {
+        syscall_fixture_say(bs"syscall-fixture: the exec-at directory was not removed\n");
+        ok = false;
+    }
+    if (syscall_fixture_exec_case(bs"a removed directory's descriptor",
+            sub, which, 0, EXEC_ENOENT) == false) { ok = false; }
+    svc5(CLOSE_SYSCALL, sub, 0, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, top, 0, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, bin, 0, 0, 0, 0);
+    svc5(CLOSE_SYSCALL, root, 0, 0, 0, 0);
+    if (syscall_fixture_unlink(bs"/which\0", 0) == false ||
+        syscall_fixture_unlink(bs"/exec-at\0", AT_REMOVEDIR) == false) {
+        syscall_fixture_say(bs"syscall-fixture: the exec-at files were not removed\n");
+        ok = false;
+    }
+    return ok;
+}
+
 fn syscall_fixture() !{unsafe} {
     let mut failed: usize = 0;
     if (syscall_fixture_fd_emfile() == false) { failed = failed | 1; }
@@ -279,5 +464,6 @@ fn syscall_fixture() !{unsafe} {
     if (syscall_fixture_enomem() == false) { failed = failed | 8; }
     if (syscall_fixture_fanout() == false) { failed = failed | 16; }
     if (syscall_fixture_orphan() == false) { failed = failed | 32; }
+    if (syscall_fixture_exec_at() == false) { failed = failed | 64; }
     svc5(EXIT_SYSCALL, failed, 0, 0, 0, 0);
 }

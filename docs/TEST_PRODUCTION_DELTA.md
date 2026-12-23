@@ -93,7 +93,8 @@ EL0-visible half of the fd-growth and syscall-subset probes: descriptors grow
 to a lowered RLIMIT_NOFILE and then EMFILE (`fd-emfile`), and the EFAULT,
 EINVAL and ENOMEM results an EL0 caller sees (`syscall-efault`,
 `syscall-einval`, `syscall-enomem`). `process-orphan` reaps a parent whose
-child is exiting (#2181). The socket echo has no EL0 complement:
+child is exiting (#2181), and `exec-at` runs programs under a directory
+descriptor (#2007). The socket echo has no EL0 complement:
 the production fixture boot runs without the QEMU network peer.
 The ceilings were lowered to the S3 measurement after the rebase onto
 2c78da076 (qemu 928 symbols, 168248 bytes; rpi5 927, 167524).

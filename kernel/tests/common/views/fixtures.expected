@@ -6,6 +6,7 @@ fixture ext2-enospc-log-once: ok
 fixture ext2-truncate-repeat: ok
 fixture process-fanout: ok
 fixture process-orphan: ok
+fixture exec-at: ok
 fixture fd-emfile: ok
 fixture syscall-efault: ok
 fixture syscall-einval: ok
