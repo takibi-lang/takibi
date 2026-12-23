@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "d2fca67c3106cf7b7eaf5e6c9f3d06c3cd593d9142f8e855648874a4bc66cdaf",
-  "workload": "Issue #2135 slices 1 and 2: 14 packet functions make a header view again after the slice below it was used; six path syscalls and getdents64 read a byte of the scratch buffer before the slice that follows it; /bin/user_payload gains directory descriptor cases. Accounting boundary: scripts/space_delta.py against origin/main 8b32199a3, both linked arm64 kernels and production images. Previous review: issue #1841 slice 20.",
+  "source_sha256": "7ec4472e2a3919425e117185c5de586e8490ddba5c08d504b594fa06c08df2ff",
+  "workload": "Issue #2135 slice C: nine kernel functions finish with a writable view before they pass the guard, region or owner it came from. Accounting boundary: scripts/space_delta.py against issue-2135-m12, both linked arm64 kernels and production images. Previous review: issue #2135 slices 1 and 2.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Test images: text -8 bytes on QEMU, +144 on RPi5; production images: +16 and +144. On RPi5 the embedded provisioning container is 182 bytes larger with the longer /bin/user_payload test; the code around it shrinks. kernel_tcp_accept_step grows by 28 bytes on QEMU and shrinks by 24 on RPi5. Data, BSS and usable_ram_start are unchanged; no storage or allocation is added.",
+  "assessment": "Code only: production text shrinks by 32 bytes on QEMU and 88 on RPi5; test images by 24 and 128. pending_tcp_ack_frame grows by 32 bytes on QEMU and shrinks by 8 on RPi5; no other function grows by more than 12. Data, BSS and usable_ram_start are unchanged; no storage or allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
