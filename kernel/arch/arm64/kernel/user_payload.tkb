@@ -1628,6 +1628,23 @@ fn sigaltstack_probe(check_reserved: bool) !{unsafe} {
     fail_if(src_loc(), svc5(260, child, ptr_of(status_base, 0), 0, 0, 0) != child);
     fail_if(src_loc(), (payload_read_u64(status_base, 0) & 0xFFFFFFFF) != 0);
 
+    // A stack 4 GiB above the mapped one is not mapped: the frame cannot be
+    // written, and Linux ends the process with SIGSEGV. The kernel once cut
+    // the frame's address to 32 bits, which is the mapped stack, and ran
+    // the handler there (GitHub issue #2393).
+    let high_child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (high_child == 0) {
+        payload_altstack_build(stack as []u8, alt_base + 0x100000000, 0,
+                               ALTSTACK_PROBE_SIZE);
+        if (svc5(SIGALTSTACK_SYSCALL, ptr_of(stack_base, 0), 0, 0, 0, 0) == 0) {
+            altstack_probe_raise(SA_ONSTACK);
+        }
+        svc5(93, 1, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), high_child >= 0x8000000000000000);
+    fail_if(src_loc(), svc5(260, high_child, ptr_of(status_base, 0), 0, 0, 0) != high_child);
+    fail_if(src_loc(), (payload_read_u64(status_base, 0) & 0xFF7F) != 11);
+
     // SS_DISABLE removes it: an SA_ONSTACK handler runs on the process
     // stack, and uc_stack says SS_DISABLE.
     payload_altstack_build(stack as []u8, 0, SS_DISABLE, 0);
@@ -1646,7 +1663,7 @@ fn sigaltstack_probe(check_reserved: bool) !{unsafe} {
 
     altstack_probe_reset();
     let message: []const u8 =
-        bs"userspace sigaltstack: EINVAL, ENOMEM, EFAULT, SA_ONSTACK runs on it with SS_ONSTACK and EPERM, fork keeps it, SS_DISABLE ok\n";
+        bs"userspace sigaltstack: EINVAL, ENOMEM, EFAULT, SA_ONSTACK runs on it with SS_ONSTACK and EPERM, fork keeps it, one above 4 GiB SIGSEGV, SS_DISABLE ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }
