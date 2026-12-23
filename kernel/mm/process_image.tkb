@@ -2297,10 +2297,8 @@ private fn process_image_load_page(slot: borrow ProcessImageSlot[0],
     if (suffix_start > PAGE_SIZE) {
         return ProcessImagePageLoadResult::Invalid;
     }
-    let prefix = bytes[0..<destination_offset];
-    let suffix = bytes[suffix_start..<PAGE_SIZE];
-    if (byte_slice_is_zero(prefix) == false ||
-        byte_slice_is_zero(suffix) == false) {
+    if (byte_slice_is_zero(bytes[0..<destination_offset]) == false ||
+        byte_slice_is_zero(bytes[suffix_start..<PAGE_SIZE]) == false) {
         return ProcessImagePageLoadResult::Invalid;
     }
     return ProcessImagePageLoadResult::Loaded;
@@ -2387,10 +2385,8 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
     if (prefix_end > PAGE_SIZE || suffix_start > PAGE_SIZE) {
         return ProcessImagePageLoadResult::Invalid;
     }
-    let prefix = bytes[0..<prefix_end];
-    let suffix = bytes[suffix_start..<PAGE_SIZE];
-    if (byte_slice_is_zero(prefix) == false ||
-        byte_slice_is_zero(suffix) == false) {
+    if (byte_slice_is_zero(bytes[0..<prefix_end]) == false ||
+        byte_slice_is_zero(bytes[suffix_start..<PAGE_SIZE]) == false) {
         return ProcessImagePageLoadResult::Invalid;
     }
     return ProcessImagePageLoadResult::Loaded;

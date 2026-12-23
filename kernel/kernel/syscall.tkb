@@ -13738,7 +13738,6 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                     }
                 }
                 let mut name_storage: [u8; 20];
-                let name_view: []u8 = name_storage as []u8;
                 let mut scanning: bool = true;
                 while (scanning) {
                     let pid: usize = procfs_next_pid(
@@ -13747,7 +13746,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                         scanning = false;
                     } else {
                         let name_length: usize =
-                            procfs_pid_name(pid, name_view);
+                            procfs_pid_name(pid, name_storage as []u8);
                         let mut record_length: usize =
                             19 + name_length + 1;
                         record_length = (record_length + 7) &

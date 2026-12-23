@@ -4825,10 +4825,11 @@ private inline fn scheduled_process_start_publish(
     }
     let record = scheduled_process_record_owned(owner);
     process_state_start(&record.state);
+    let pid: usize = record.pid;
     let mut running:
         ScheduledProcessState[process, ProcessState::Running] =
         { owner.pool_index };
-    return (running, record.pid);
+    return (running, pid);
 }
 
 private fn scheduled_process_start_stop() !{noreturn} {
@@ -10584,8 +10585,8 @@ fn kernel_process_current_clear_deadline(current_authority: borrow ProcessCurren
 // same loads and stores on its own guarded word outside the process pool.
 fn process_signal_pending_raise(guard: borrow ProcessRunGuard[lock],
                                 pending: borrow [u64; 1..], bits: u64) {
-    process_signal_pending_store(
-        guard, pending, process_signal_pending_raised(guard, pending, bits));
+    let raised: u64 = process_signal_pending_raised(guard, pending, bits);
+    process_signal_pending_store(guard, pending, raised);
 }
 
 // The raise's two halves, the load-and-or and the store, named separately so
@@ -16264,9 +16265,9 @@ private inline fn process_resume_admit_scheduled(
 private fn process_selected_frame_headroom(
         guard: borrow ProcessRunGuard[lock],
         owner: borrow ScheduledProcessOwner[process]) -> bool {
+    let bottom: usize = kernel_stack_bottom(process_slot_of(owner.pool_index));
     let record = scheduled_process_record_owned(owner);
     let frame_sp: usize = record.saved_sp;
-    let bottom: usize = kernel_stack_bottom(process_slot_of(owner.pool_index));
     let top_frame_offset: usize =
         KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
     if (bottom == 0 || frame_sp < bottom || frame_sp % 16 != 0 ||

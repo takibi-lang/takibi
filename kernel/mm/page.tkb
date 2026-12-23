@@ -742,7 +742,8 @@ private fn page_freelist_push(pool: borrow &mut BootPagePool, metas: borrow regi
         freelist_core_remove(core, freelist_owner_new(index, generation));
         return;
     }
-    page_runtime_link_head(pool, metas, page_capacity(pool, metas, extents), index);
+    let capacity: usize = page_capacity(pool, metas, extents);
+    page_runtime_link_head(pool, metas, capacity, index);
 }
 
 // GitHub issue #746: the owner carries the page's permission, its
@@ -2397,6 +2398,9 @@ private fn page_alloc_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, f
     let capacity: usize = page_capacity(pool, metas, extents);
     let meta: &mut PageMeta = page_meta_at(metas, index);
     let next: usize = meta.next_free as usize;
+    meta.occupied = true;
+    meta.owner = owner;
+    meta.map_refcount = 0;
     pool.runtime_free_head = next;
     if (pool.runtime_free_count > 0) {
         pool.runtime_free_count = pool.runtime_free_count - 1;
@@ -2406,9 +2410,6 @@ private fn page_alloc_locked(frames: borrow PageFrameStore[fbc, fbo, fbn, fsc, f
     }
     let generation: usize = pool.runtime_next_generation;
     pool.runtime_next_generation = freelist_generation_after(generation);
-    meta.occupied = true;
-    meta.owner = owner;
-    meta.map_refcount = 0;
     match page_physical_for_index(pool, metas, extents, index) {
         PagePhysicalResult::NotManaged => {
             return PageAllocResult::OutOfMemory;

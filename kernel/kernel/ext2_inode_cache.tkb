@@ -395,8 +395,8 @@ private fn ext2_inode_ofd_put_with(
     record.ofds = count - 1;
     let discard: bool = count == 1 && record.operations == 0 &&
         place_is_full(guard, record.pending) == false;
-    ext2_inode_cleanup_enqueue(guard, cleanup, held_view);
     let mut key: Ext2InodeKey = { Ext2InodeMount::Root, record.inode };
+    ext2_inode_cleanup_enqueue(guard, cleanup, held_view);
     region_held_view_drop(held_view);
     if (discard == false) { return true; }
     return ext2_inode_discard(guard, key, reference);
@@ -637,8 +637,8 @@ private fn ext2_inode_operation_drop(
     lifetime.operations = operations - 1;
     let discard: bool = operations == 1 && lifetime.ofds == 0 &&
         place_is_full(guard, lifetime.pending) == false;
-    ext2_inode_cleanup_enqueue(guard, cleanup, operation.held_record);
     let mut identity: Ext2InodeKey = { Ext2InodeMount::Root, lifetime.inode };
+    ext2_inode_cleanup_enqueue(guard, cleanup, operation.held_record);
     region_held_view_drop(operation.held_record);
     if (discard == false) { return true; }
     return ext2_inode_discard(guard, identity, reference);
