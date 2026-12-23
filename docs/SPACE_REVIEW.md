@@ -2476,3 +2476,11 @@ of the previous review is reused.
 
 riscv32: `user_entry.S` and `user_entry.tkb`. The harness links the assembly
 (its `.bss` is the probe's two words); no image links the Takibi half yet.
+
+## #2308 and the constant and operand rules on it (measured)
+
+Repairs of constants, wire operands, operand width and order, and lost range
+facts (#2422, #2308, #2043, #2079, #2395, #2351, #2036, #2046, #2238, #2129,
+#2274, #2298, #2125, #2127). The compiler with them compiles the 31 kernel
+commands of a build to the same objects as the compiler of issue #2324. No
+kernel source changes. The pool workload is not repeated. Adopted.

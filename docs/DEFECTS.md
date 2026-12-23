@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2560 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2571 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 459 |
+| compiler | 470 |
 | kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
@@ -98,10 +98,10 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 21 |
 | runtime-check | 11 |
-| test | 774 |
+| test | 775 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1502 |
+| review | 1512 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 796 |
-| test | 554 |
+| test | 565 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 206 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 752 |
+| 2026-12 | 217 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 763 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 161 | 7 | 21 | 547 | 1 | 752 |
+| 2026-12 | 8 | 5 | 2 | 162 | 7 | 21 | 557 | 1 | 763 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 165 | 9 | 12 | 246 | 175 | 145 | 752 |
+| 2026-12 | 165 | 9 | 12 | 246 | 186 | 145 | 763 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -608,3 +608,14 @@ every total and trend below leaves them out.
 | D3366 | 2026-12-23 | compiler | a second root word switched off the check of the first | type system | #2265 |
 | D3367 | 2026-12-23 | compiler | an owner lockword with free value 3 could be acquired twice | type system | #2246 |
 | D3368 | 2026-12-23 | compiler | a function that borrows an indexed owner could return the address or a slice of an inline field, which points into its own by-value copy on a dead stack frame | type system | #2324 |
+| D3369 | 2026-12-23 | compiler | sizeof(Maybe(u8)) stopped with Unknown variant type when no other type named the instance | test | #2422 |
+| D3370 | 2026-12-23 | compiler | where i < c - r * 2 was checked as i < (c - r) * 2 | test | #2308 |
+| D3371 | 2026-12-23 | compiler | a cast to i8, i16 or i32 in a global initializer or static_assert lost the sign | test | #2043 |
+| D3372 | 2026-12-23 | compiler | const K: i32 = 0 - 3 was refused as a literal too large for i32 | test | #2079 |
+| D3373 | 2026-12-23 | compiler | a composed number, or one on the left, beside a u16be or u32be kept host byte order | test | #2351 |
+| D3374 | 2026-12-23 | compiler | an atomic word operation took its width from a narrower refined operand | test | #2036 |
+| D3375 | 2026-12-23 | compiler | addresses, bools and enums over an unsigned base were ordered as signed | test | #2046,#2238 |
+| D3376 | 2026-12-23 | compiler | the range check of a refined cast wrapped a bound that did not fit the source width, so 4294967294 passed as -2 | test | #2129 |
+| D3377 | 2026-12-23 | compiler | the common IR read the counter of a loop over a slice with the type of the element | test | #2274 |
+| D3378 | 2026-12-23 | compiler | a condition did not narrow let k = v, and a loop counter could not be cast to u16be | test | #2298,#2127 |
+| D3379 | 2026-12-23 | compiler | code generation stopped with a BUG message at a subslice of a mutable refined binding that the checker had accepted | test | #2125 |
