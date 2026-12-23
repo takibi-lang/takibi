@@ -2,11 +2,11 @@
   "date": "2026-12-22",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "3f1b9d3c7061730d346d368391abe20d995e6b674df373ab9cd24a57e8c161d6",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto dd394423: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #1714: the checker and code generation keep no condition fact about an address-taken local or a mutable global. Only compiler sources change; no .tkb, C, assembly or linker source of the kernel does. Accounting boundary: both linked arm64 kernels and production images, scripts/space_delta.py against 2c59f0222 (issue #2134's lanes). Previous review: issue #2134.",
+  "source_sha256": "5552c1969b34bcc65d8beb05018e4d36e97f2aedf2b0d30cfca2225a90332417",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4b5c089d: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4ad47248: this branch's review, rebound to the merged sources (upstream's record was 2026-12-22 incremental/measured). Issue #1841 slice 19: the riscv32 el1_preempt_spin assembly, its extern file and the riscv32 harness's tick inside the loop. scripts/space_delta.py against 24cf6f801. Accounting boundary: both linked arm64 kernels and production images. Previous review: 24cf6f801, issue #1841 slice 18.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Both production images are byte-identical to the base. Text, data, BSS and usable_ram_start of both test-root kernels are unchanged and no data or read-only symbol changed size. No kernel site needed an edit.",
+  "assessment": "No arm64 space change: every size and usable_ram_start is unchanged, and the loaded bytes of the test and production images are identical on QEMU and RPi5. The new code is riscv32 only and linked by the QEMU harness alone.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
