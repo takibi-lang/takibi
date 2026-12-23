@@ -2351,6 +2351,14 @@ let check_expected_type_value loc (e : Ast.expr) (target : ty) =
                (to_string base_ty) lo hi)))
   | _ -> ()
 
+(* Literals under the operators that a wire type has. *)
+let rec bits_of_literals (e : Ast.expr) =
+  match e.desc with
+  | IntLit _ -> true
+  | Bnot a -> bits_of_literals a
+  | BinOp ((Band | Bor | Bxor), a, b) -> bits_of_literals a && bits_of_literals b
+  | _ -> false
+
 (* GitHub issue #791: a divisor whose type is still an unresolved variable
    when its division is inferred (a literal inside an argument that is later
    unified with a refined parameter) has no Value_facts base yet.  Such
@@ -9493,6 +9501,11 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
                  (match fold_at_ty base e with
                   | Some k when k >= lo && k < hi -> TRefinedInt (k, k + 1, base)
                   | _ -> te))
+        (* GitHub issue #2351: `0x9ffa & 0xffff` has the range of its mask
+           while its base is open. At a wire type `&` has no range. *)
+        | (TU16Be | TU32Be), TRefinedInt (_, _, base)
+          when (match repr base with TVar _ -> bits_of_literals e | _ -> false) ->
+            base
         (* GitHub issue #2395: `~7 & 15` has the range of its mask by
            itself, and the value 8 here. The unification below settles an
            open base as the one of the target. *)

@@ -78,6 +78,17 @@ let operand_base (e : Ast.expr) =
         | TIsize | TUsize as t -> Some (Types.to_ast t)
         | _ -> None)
 
+(* The same for operands that hold their bytes in wire order. *)
+let wire_operand_base (e : Ast.expr) =
+  Option.bind !current_program_types (fun types ->
+    match Local_bindings.Expr_table.find_opt types.Types.operand_bases e with
+    | None -> None
+    | Some ty ->
+        match Type_inf.canon_ty ty with
+        | TU16Be -> Some Ast.TypeU16Be
+        | TU32Be -> Some Ast.TypeU32Be
+        | _ -> None)
+
 (* The base as a hint for literals; a narrow operand is computed at i32. *)
 let wide_operand_base e = match operand_base e with
   | Some (TypeI32 | TypeI64 | TypeU32 | TypeU64 | TypeIsize | TypeUsize) as t -> t
@@ -3883,6 +3894,31 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (TypeBool,
        build_phi [(skipped, left_end); (right, rhs_end)] "logical.result" builder)
 
+  (* GitHub issues #186, #2351: a value of a wire type is its stored bytes,
+     never swapped at load, and a number beside it is written in host order.
+     Both operands are generated at the wire type that inference settled,
+     where each number is swapped at compile time. Swapping bytes is a fixed
+     permutation of the bits, so & | ^ ~ == != on swapped operands give the
+     swapped result, also for a mask across a byte boundary. *)
+  | BinOp ((Eq | Ne | Band | Bor | Bxor) as op, e1, e2)
+    when wire_operand_base e <> None ->
+      let wire = Option.get (wire_operand_base e) in
+      let v1 = gen_wire_operand locals wire e1 in
+      let v2 = gen_wire_operand locals wire e2 in
+      (match op with
+       | Eq -> (TypeBool, build_icmp Icmp.Eq v1 v2 "eqtmp" builder)
+       | Ne -> (TypeBool, build_icmp Icmp.Ne v1 v2 "netmp" builder)
+       | Bor -> (wire, build_or v1 v2 "bortmp" builder)
+       | Bxor -> (wire, build_xor v1 v2 "xortmp" builder)
+       | _ -> (wire, build_and v1 v2 "andtmp" builder))
+
+  | Bnot e1 when wire_operand_base e <> None ->
+      let wire = Option.get (wire_operand_base e) in
+      let v = build_not (gen_wire_operand locals wire e1) "bnottmp" builder in
+      (wire, if wire = TypeU16Be
+             then build_and v (const_int (type_of v) 0xFFFF) "bnotmask" builder
+             else v)
+
   | BinOp (op, e1, e2) ->
       (* A literal operand is generated at the type that inference settled
          for the operands, not at a guess, and not at the expected type of
@@ -3924,58 +3960,6 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
           (ty1, v1w, ty2, v2)
         else
           (ty1, v1, ty2, v2)
-      in
-      (* GitHub issue #186: a u16be operand's own value is the raw stored
-         (wire-order) bit pattern -- never swapped at load time, only at an
-         explicit `as u16` cast. A LITERAL on the other side of ==/!=/&/|/^
-         is written the CONVENTIONAL (logical) way, e.g. 0x0806 for an
-         Ethertype, so it must be swapped here to compare/mask correctly
-         against the field's raw bytes (this is the runtime-BinOp
-         counterpart of IntLit's own directly-hinted swap above; that path
-         is never reached here because gen_operand_pair hints a literal
-         operand only with a plain integer type -- never u16be/u32be -- so
-         the literal materializes unswapped). Bitwise AND/OR/XOR are position-independent
-         operations, so applying the SAME fixed permutation (byte-swap) to
-         both operands and masking in "swapped space" gives exactly
-         swap(logical_a OP logical_b) -- correct once cast back `as u16`,
-         even for a mask that crosses the byte boundary (e.g. a 13-bit
-         subfield). type_inf.ml's BinOp guard already restricts u16be to
-         only Eq/Ne/Band/Bor/Bxor, so this is never reached for any other
-         operator with a u16be operand. *)
-      let (v1, v2) =
-        (* GitHub issue #186: u32be gets the identical treatment, 32-bit
-           width -- same reasoning as the comment above, just four bytes. *)
-        let wire_be_width = function
-          | TypeU16Be -> Some 16
-          | TypeU32Be -> Some 32
-          | TypeRefined (_, _, TypeU16Be, _) -> Some 16
-          | TypeRefined (_, _, TypeU32Be, _) -> Some 32
-          | _ -> None
-        in
-        let swap16 k = ((k land 0xFF) lsl 8) lor ((k lsr 8) land 0xFF) in
-        let swap32 k =
-          let b0 = k land 0xFF and b1 = (k lsr 8) land 0xFF in
-          let b2 = (k lsr 16) land 0xFF and b3 = (k lsr 24) land 0xFF in
-          (b0 lsl 24) lor (b1 lsl 16) lor (b2 lsl 8) lor b3
-        in
-        let swapped_const other_v = function
-          | 16 -> (fun k -> const_int (type_of other_v) (swap16 (k land 0xFFFF)))
-          | _  -> (fun k -> const_int (type_of other_v) (swap32 (k land 0xFFFFFFFF)))
-        in
-        (* fold-not-proof: emits the operand's own value, byte-swapped. *)
-        match wire_be_width ty1 with
-        | Some w ->
-            (match Const_env.folded_value e2 with
-             | Some k -> (v1, swapped_const v2 w k)
-             | None -> (v1, v2))
-        | None ->
-            (match wire_be_width ty2 with
-             | Some w ->
-                 (* fold-not-proof: as above. *)
-                 (match Const_env.folded_value e1 with
-                  | Some k -> (swapped_const v1 w k, v2)
-                  | None -> (v1, v2))
-             | None -> (v1, v2))
       in
       (* GitHub issue #102: TypeAlignedPtr is also a pointer at the LLVM
          level (see ltype_of_ast) but carries a proof that may or may not
@@ -4166,13 +4150,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
        | Band ->
            (* Range propagation (sync rule with type_inf.ml's Band case):
               x & k -> {0..<k+1} for a non-negative literal mask k,
-              regardless of x's own sign/range. GitHub issue #186: skipped
-              for u16be -- see type_inf.ml's Band case for why the bound
-              would be unsound (a raw-bytes AND bound does not translate to
-              a bound on the logical post-swap value). *)
+              regardless of x's own sign/range. A wire type has its own
+              arm above and no range. *)
            let ret_ty =
-             if canon_ty ty1 = TypeU16Be || canon_ty ty1 = TypeU32Be
-             then canon_ty ty1 else
              match fold_at_ty ty1 e2 with
              | Some k when k >= 0 ->
                  refined_or_base (canon_ty ty1) (Some 0) (Type_inf.checked_add k 1)
@@ -6486,6 +6466,16 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
 (* Both operands of an operator, min or max, at the type that inference
    settled for them (operand_base): an operand made of literals has no type
    of its own to generate (GitHub issues #1568, #2350, #1175). *)
+(* An operand at a wire type, held in 32 bits. *)
+and gen_wire_operand locals wire (e : Ast.expr) =
+  let host = if wire = Ast.TypeU16Be then Types.TU16 else Types.TU32 in
+  let e = match Type_inf.fold_at_base host e with
+    | Some k -> { e with desc = Ast.IntLit (Int64.of_int k) }
+    | None -> e in
+  let (_, v) = gen_expr ~expected_ty:wire locals e in
+  if type_of v = i32_type context then v
+  else build_zext v (i32_type context) "wire" builder
+
 and gen_operand_pair ?hint locals (e1 : Ast.expr) (e2 : Ast.expr) =
   let (ty1, v1) = gen_expr ?expected_ty:hint locals e1 in
   let (ty2, v2) = gen_expr ?expected_ty:hint locals e2 in

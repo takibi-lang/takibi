@@ -6499,7 +6499,8 @@ every field spelled `u16be`/`u32be` by hand.
   swap(b) == swap(a OP b)` for any bitwise (position-independent) `OP`, so
   a conventionally-written literal operand (e.g. `0x0806` for an
   Ethertype, which already matches its own big-endian wire encoding
-  byte-for-byte) is swapped at compile time to match the field's raw
+  byte-for-byte), on either side and also composed of several
+  (`0x4000 | 5`, `~0x2000`, GitHub issue #2351), is swapped at compile time to match the field's raw
   stored representation, and the comparison/mask result is correct once
   cast back `as u16`/`as u32` -- even for a mask that crosses a byte
   boundary (e.g. extracting IPv4's 13-bit fragment-offset subfield out of

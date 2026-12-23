@@ -23,6 +23,8 @@
 //   seq-masked: 0x02345000
 //   sugar-magic-eq: true
 //   sugar-seq: 0x12345678
+//   const-assign-bytes: 0x0000000a 0x000000bc
+//   composed: 0x00004005 true 0x00000005 0x12340000
 //   done
 
 struct packed WireHdr {
@@ -130,6 +132,21 @@ fn test_wire_endian() !{unsafe} {
     uart_print_hex(wire_bytes[0] as i32);
     uart_puts(" ");
     uart_print_hex(wire_bytes[1] as i32);
+    uart_puts("\r\n");
+
+    // GitHub issue #2351: a number made of several literals, and one on the
+    // left, are swapped as a single literal on the right is.
+    hdr.flags = 0x4000 | 5;
+    uart_puts("composed: ");
+    uart_print_hex((hdr.flags as u16) as i32);
+    hdr.flags |= 0x2000;
+    hdr.flags &= ~0x2000;
+    uart_puts(" ");
+    uart_print(hdr.flags == (0x4000 | 5));
+    uart_puts(" ");
+    uart_print_hex(((0x1fff & hdr.flags) as u16) as i32);
+    uart_puts(" ");
+    uart_print_hex((hdr.seq & ~0xffff) as u32 as i32);
     uart_puts("\r\n");
 
     uart_puts("done\r\n");

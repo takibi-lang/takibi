@@ -42351,6 +42351,24 @@ let pointer_width_fold_tests =
               "(1 << 33) | 1", "8589934593";
               "(1 << 33) ^ 3", "8589934595"; "(3 << 32) & (1 << 33)", "8589934592";
               "max(1 << 34, 7)", "17179869184"; "min(1 << 34, 7)", "7" ]) ["u64"; "i64"]));
+    (* GitHub issue #2351: a number at a wire type is swapped whole, on
+       either side and in every form, and the result keeps the wire type. *)
+    Alcotest.test_case
+      (Printf.sprintf "issue #2351: composed literals and a left literal at a wire type (%s)" triple)
+      `Quick (fun () ->
+        let row wire ret body has lacks = expect (fn_ir triple "f"
+          (Printf.sprintf "fn f(v: %s) -> %s { return %s; }" wire ret body)) ~has ~lacks in
+        row "u16be" "u16be" "0x4000 | 5" ["ret i16 1344"] [];
+        row "u16be" "u16be" "~0x2000 & 0xFFFF" ["ret i16 -33"] [];
+        row "u16be" "u16be" "v & ~0x2000" ["65503"] ["57343"; "-8193"];
+        row "u16be" "u16be" "0x1FFF & v" ["65311"; "and"] ["8191"];
+        row "u16be" "u16" "(0x1FFF & v) as u16" ["bswap.i16"] ["8191"];
+        row "u16be" "bool" "(0x1FFF & v) == 5" ["1280"] ["8191"; ", 5"];
+        row "u16be" "bool" "v == (0x6000 | 5)" ["1376"] ["24581"];
+        row "u16be" "bool" "~v == 5" ["bnotmask"; "1280"] [];
+        row "u32be" "u32be" "0x12340000 | 5" ["ret i32 83899410"] [];
+        row "u32be" "u32" "(~0xFFFF & v) as u32" ["bswap.i32"; "65535"] ["-65536"];
+        row "u32be" "bool" "(0xFF & v) != 1" ["-16777216"; "16777216"] [", 255"]);
   ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
   rows @ wide_rows
 
@@ -42376,6 +42394,7 @@ let constant_value_tests =
       List.iter (fun src -> check src ()) list) in
   [ Alcotest.test_case "issue #2043: a global initializer keeps the sign of a cast" `Quick
       (fun () ->
+        with_codegen_target "aarch64-none-elf" @@ fun () ->
         List.iter (fun (decl, value) ->
           let ir = Llvm.string_of_llmodule (codegen_mod ("let g: " ^ decl ^ ";")) in
           if not (Text_search.contains ir ("global " ^ value ^ "\n")
