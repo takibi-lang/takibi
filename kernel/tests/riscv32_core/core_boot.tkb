@@ -1,0 +1,165 @@
+// GitHub issue #1841 slice 26: the first riscv32 image that links the memory
+// and process core. Hart 0 boots it as far as the core can go without an
+// interrupt or a program.
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/arch/@/kernel/user_entry.tkb";
+use "kernel/arch/@/kernel/exception_evidence.tkb";
+use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/arch/@/boot/fdt_timebase.tkb";
+use "kernel/init/boot_prologue.tkb";
+use "kernel/init/boot_memory.tkb";
+use "kernel/platform/soc_i9/timer.tkb";
+
+exception_entry riscv_trap_entry {
+    frame: TrapFrame;
+    dispatch: core_trap;
+}
+
+// Nothing may trap in this image.
+fn core_trap(frame_sp: usize) -> usize !{unsafe} {
+    kernel_invariant_stop();
+    return frame_sp;
+}
+
+fn core_idle() !{noreturn} {
+    kernel_boot_log("core: idle reached\n");
+    while (true) {}
+}
+fn kernel_idle_exit_reenter() !{noreturn} { core_idle(); }
+fn kernel_idle_block_reenter() !{noreturn} { core_idle(); }
+fn kernel_idle_yield_reenter() !{noreturn} { core_idle(); }
+fn kernel_idle_tick_reenter() !{noreturn} { core_idle(); }
+fn kernel_idle_boot_reenter() !{noreturn} { core_idle(); }
+
+fn secondary_main(hartid: usize) {}
+
+// Create processes until one is refused.
+#[test_only]
+fn stack_fill() -> usize !{unsafe} {
+    let mut made: usize = 0;
+    while (made < 100000) {
+        match kernel_process_init_create() {
+            InitProcessCreateResult::Full => { return made; }
+            InitProcessCreateResult::Created(handle) => { made = made + 1; }
+        }
+    }
+    return made;
+}
+
+#[test_only]
+fn records_live() -> usize !{unsafe} {
+    let mut seen: usize = 0;
+    let mut cursor = scheduled_process_first_slot();
+    while (seen < 100000) {
+        match cursor {
+            ProcessSlotCursor::Done => { return seen; }
+            ProcessSlotCursor::At(slot) => {
+                seen = seen + 1;
+                cursor = scheduled_process_next_slot(slot);
+            }
+        }
+    }
+    return seen;
+}
+
+// What a round expects to run out of.
+enum RoundEnd { Pages; Slots; }
+
+const STACK_PAGES: usize = 7;
+const FEW_SLOTS: usize = 16;
+
+fn stack_expect(ok: bool, what: *u8) -> bool {
+    if (ok == false) {
+        kernel_log_begin_fragment();
+        uart_puts("FAIL riscv32 core: ");
+        uart_puts(what);
+        uart_puts("\n");
+        kernel_log_end_fragment();
+    }
+    return ok;
+}
+
+// Fill the machine with processes, reset the table, and compare the counts.
+// Each process holds one stack; the boot thread holds a record and none. The
+// reset parks one stack for the next process, so one slot stays taken.
+// `settled` is false for the first round, in which the pools take the pages
+// that they keep.
+#[test_only]
+fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
+    let total: usize = page_allocator_total_count();
+    let live: usize = page_allocator_live_count();
+    let (open, taken) = stack_window_counts();
+    let made: usize = stack_fill();
+    let full_live: usize = page_allocator_live_count();
+    let (full_open, full_taken) = stack_window_counts();
+    let full_records: usize = records_live();
+    kernel_process_execution_reset();
+    let after_records: usize = records_live();
+    let after: usize = page_allocator_live_count();
+    let (after_open, after_taken) = stack_window_counts();
+    kernel_log_begin_fragment();
+    uart_puts("round ");
+    uart_puts(name);
+    uart_puts(": processes "); uart_put_udec(made);
+    uart_puts(" pages "); uart_put_udec(live);
+    uart_puts(" "); uart_put_udec(full_live);
+    uart_puts(" "); uart_put_udec(after);
+    uart_puts(" of "); uart_put_udec(total);
+    uart_puts(" slots "); uart_put_udec(taken);
+    uart_puts(" "); uart_put_udec(full_taken);
+    uart_puts(" "); uart_put_udec(after_taken);
+    uart_puts(" of "); uart_put_udec(open);
+    uart_puts("\n");
+    kernel_log_end_fragment();
+    let mut ok: bool = stack_expect(made != 0 && full_taken == made,
+        "a process has no stack slot of its own");
+    ok = stack_expect(full_records == made + 1 && after_records == 1,
+        "the table's walk missed a process") && ok;
+    ok = stack_expect(after_taken == 1, "the reset kept a stack slot") && ok;
+    ok = stack_expect(settled == false || after == live,
+        "the reset did not give every page back") && ok;
+    ok = stack_expect(page_allocator_double_free_count() == 0,
+        "a page was freed twice") && ok;
+    match end {
+        RoundEnd::Pages => {
+            ok = stack_expect(total - full_live < STACK_PAGES && made < open,
+                "the pages did not run out first") && ok;
+        }
+        RoundEnd::Slots => {
+            // The parked stack's slot may be one past the few left open.
+            ok = stack_expect(total - full_live >= STACK_PAGES &&
+                              (made == FEW_SLOTS || made == FEW_SLOTS + 1),
+                "the slots did not run out first") && ok;
+        }
+    }
+    return ok;
+}
+
+#[test_only]
+fn main(hartid: usize, dtb: usize) !{unsafe} {
+    let mut phase = boot_phase_mint();
+    match fdt_find_timebase_frequency(dtb) {
+        FdtTimebaseResult::Found(hz) => { soc_i9_timebase_record(phase, hz as u64); }
+        FdtTimebaseResult::NotFound => { while (true) {} }
+        FdtTimebaseResult::Invalid => { while (true) {} }
+    }
+    kernel_mmu_init();
+    kernel_boot_prologue(phase);
+    kernel_boot_memory_apply();
+    boot_phase_end(phase);
+    kernel_process_execution_reset();
+    kernel_boot_log("core: boot thread ready\n");
+    let mut ok: bool = stack_round("first", RoundEnd::Pages, false);
+    ok = stack_round("pages", RoundEnd::Pages, true) && ok;
+    let (open, taken) = stack_window_counts();
+    stack_window_open(FEW_SLOTS);
+    ok = stack_round("slots", RoundEnd::Slots, true) && ok;
+    stack_window_open(open);
+    ok = stack_round("pages again", RoundEnd::Pages, true) && ok;
+    if (ok) {
+        kernel_boot_log("PASS riscv32 core: stacks run out and come back\n");
+    }
+    kernel_boot_log("core: end\n");
+    while (true) {}
+}

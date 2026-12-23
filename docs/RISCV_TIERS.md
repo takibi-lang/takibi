@@ -4,8 +4,8 @@ Maintainer decision on #1556 (2026-12-09): an RTL change runs the full
 set (Verilator RTL run, FPGA board, QEMU); a compiler or software change
 runs only qemu-system-riscv32 and the FPGA board; the full set also runs
 weekly beside the #1158 measurement notice, as a separate job and never
-inside land. This note maps change classes to lanes. Only riscv32-bare-qemu
-and riscv32-kernel-qemu (#1671) are in an aggregate: allcheck runs them as `riscvcheck` when the tier is not
+inside land. This note maps change classes to lanes. Only riscv32-bare-qemu,
+riscv32-kernel-qemu (#1671) and riscv32-core-qemu (#1841) are in an aggregate: allcheck runs them as `riscvcheck` when the tier is not
 none (D54, #1668, "Lane cache and lane budget" below); other placement
 stays with the maintainer (#908, D10, D14).
 
@@ -51,6 +51,8 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
 | `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.11 s boot (one leased vCPU) |
 | `riscv32-kernel-qemu-controls` | yes | yes | 9.3 s (three 3 s timeouts) |
+| `riscv32-core-qemu` (#1841) | yes | yes | not measured yet (one leased vCPU) |
+| `riscv32-core-qemu-controls` | yes | yes | not measured yet (three boots) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
 | `riscv32-bare-soc-controls` | no | yes | 78 s |

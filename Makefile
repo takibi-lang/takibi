@@ -749,7 +749,7 @@ COMMON_LINUX_PRINT_BASE  := $(LINUX_USER_DIR)/common/print.tkb $(LINUX_USER_DIR)
 # native process starts in a few milliseconds, so batching buys nothing.
 # This split-not-batched shape is the template to follow when adding new
 # linux_user/ tests for a new algorithm or data structure.
-LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate user_abi syscall_rv32 bump percpu page_pool \
+LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32_validate u64_div user_abi syscall_rv32 bump percpu page_pool \
                              freelist_pool freelist_generic slotmap refcount_slotmap growable_pool \
                              intrusive_pool intrusive_pool_portable pool_container branded_cell page_run tcp_pool_shape \
                              hello print_int print_hex print_ptr mem array struct struct_refined \
@@ -4485,7 +4485,7 @@ riscv-tier:
 
 ## riscvcheck: allcheck's RISC-V lane (maintainer decision D54, #1668).
 ## When scripts/riscv_tier.py classifies origin/main...HEAD as software or
-## full, it runs riscv32-bare-qemu and riscv32-kernel-qemu (#1671) under run_lane.sh (the full tier's RTL
+## full, it runs riscv32-bare-qemu, riscv32-kernel-qemu (#1671) and riscv32-core-qemu (#1841) under run_lane.sh (the full tier's RTL
 ## lanes and the FPGA lanes stay weekly / on request, docs/RISCV_TIERS.md).
 ## At tier none, under GitHub Actions (whose image installs no
 ## qemu-system-riscv32), or with no origin/main to classify against,
@@ -4501,9 +4501,9 @@ riscvcheck:
 	else tier="none (no origin/main)"; fi; \
 	echo "riscvcheck: RISC-V tier $$tier"; \
 	case "$$tier" in \
-	  software|full) bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory riscv32-bare-qemu riscv32-kernel-qemu ;; \
+	  software|full) bash scripts/run_lane.sh $@ $(MAKE) --no-print-directory riscv32-bare-qemu riscv32-kernel-qemu riscv32-core-qemu ;; \
 	  none*) bash scripts/lane_timing.sh record $@ "$$(bash scripts/lane_timing.sh now)" 0 0 || exit 1; \
-	    echo "SKIP riscvcheck: RISC-V tier $$tier, riscv32-bare-qemu and riscv32-kernel-qemu not run (skip receipt written)" ;; \
+	    echo "SKIP riscvcheck: RISC-V tier $$tier, riscv32-bare-qemu, riscv32-kernel-qemu and riscv32-core-qemu not run (skip receipt written)" ;; \
 	  *) echo "FAIL riscvcheck: unexpected tier '$$tier'" >&2; exit 1 ;; \
 	esac
 
@@ -4577,6 +4577,15 @@ riscv32-kernel-qemu: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu
 riscv32-kernel-qemu-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-controls
+
+## The first riscv32 image that links the memory and process core (#1841),
+## on the same QEMU machine with one hart. riscvcheck runs it; the -controls
+## target plants a table that is not reset and a slot count left low.
+.PHONY: riscv32-core-qemu riscv32-core-qemu-controls
+riscv32-core-qemu: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu
+riscv32-core-qemu-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --controls $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu-controls
 
 ## The same harness on the takibi-hardware SoC's Verilator simulation, one
 ## hart (#1628 W1), and with the framebuffer driver attached in the kernel
