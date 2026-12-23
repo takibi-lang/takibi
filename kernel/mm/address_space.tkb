@@ -2394,6 +2394,9 @@ fn process_address_space_probe() -> bool !{unsafe} {
     let restore: usize = address_space_active_slot_here();
     let unassigned_ok: bool =
         address_space_asid(root_a_root) == 0 && address_space_asid(root_b_root) == 0;
+    // GitHub issue #2135: both copies of each backing handle.
+    if (process_backing_copies_agree_owned(owner_a) == false ||
+        process_backing_copies_agree_owned(owner_b) == false) { roots_ok = false; }
     address_space_activate_owned_root(owner_a, running_a);
     address_space_activate_owned_root(owner_b, running_b);
     kernel_process_activate_root_here();

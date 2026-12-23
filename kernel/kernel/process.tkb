@@ -3659,7 +3659,7 @@ private fn scheduled_process_release_every_process() !{unsafe, changes_witness_P
             ProcessSlotCursor::Done => { walking = false; }
             ProcessSlotCursor::At(slot) => {
                 let next = scheduled_process_next_slot(slot);
-                scheduled_process_release_slot_resources(slot);
+                scheduled_process_release_slot_resources_unowned(slot);
                 let removal_guard = process_run_lock();
                 scheduled_process_slot_remove(removal_guard, slot);
                 process_run_unlock(removal_guard);
@@ -3676,13 +3676,19 @@ private fn scheduled_process_release_every_process() !{unsafe, changes_witness_P
 // process exiting, and address_space_release_root has already freed the
 // mappings an installed image would name. Adding one would count reaps
 // that no process performed.
-private fn scheduled_process_release_slot_resources(slot: ProcessSlot) !{unsafe} {
+//
+// Only for a process that has no owner: the whole-world reset, the end of the
+// boot thread, and a probe's slot (scripts/allowed_callers.tsv keeps others
+// out). GitHub issue #2135: the backing's release here clears the copy of the
+// handle that the run lock protects. The process's own copy names the retired
+// backing until the record goes, so for that time the two disagree. Each
+// caller removes the record next, with scheduled_process_slot_remove. Nobody
+// reads the own copy meanwhile: that takes an owner or the running process.
+private fn scheduled_process_release_slot_resources_unowned(slot: ProcessSlot) !{unsafe} {
     unified_fd_context_release(process_slot_address(slot));
     address_space_release_root(scheduled_process_address_space_root_lookup(slot));
     // GitHub issue #414: the ROOT's pages and the RECORD that named them
     // are two things, and only the first was being given back.
-    // No owner of this process exists; its own copy of the handle goes with
-    // the record, which every caller removes next.
     address_space_backing_release_unowned(scheduled_process_address_space_root_lookup(slot));
     process_image_record_release(process_slot_address(slot));
 }
@@ -4947,7 +4953,7 @@ fn scheduled_process_probe_root_release(
 
 #[test_only]
 fn scheduled_process_probe_slot_release(slot: ProcessSlot) !{unsafe} {
-    scheduled_process_release_slot_resources(slot);
+    scheduled_process_release_slot_resources_unowned(slot);
     let removal_guard = process_run_lock();
     scheduled_process_record_reset(removal_guard, slot);
     scheduled_process_slot_remove(removal_guard, slot);
@@ -7052,7 +7058,7 @@ fn kernel_process_boot_handoff(phase: sink TestDriverPhase[driver])
     // or stack run of its own).
     if (live && scheduled_process_handle_matches(boot)) {
         let mut boot_slot: ProcessSlot = process_slot_of(boot.pool_index);
-        scheduled_process_release_slot_resources(boot_slot);
+        scheduled_process_release_slot_resources_unowned(boot_slot);
         let removal_guard = process_run_lock();
         scheduled_process_slot_remove(removal_guard, boot_slot);
         process_run_unlock(removal_guard);
@@ -12980,6 +12986,8 @@ private fn kernel_process_fork_signal_probe() -> bool
                 kernel_process_current_caught_set(0) != kernel_process_signal_bit(9)) {
                 ok = false;
             }
+            // GitHub issue #2135: both copies of the child's backing handle.
+            if (process_backing_copies_agree_current(child_authority) == false) { ok = false; }
             // Sent to the child: an ignored one is discarded, a caught one
             // stays, and the parent's blocked Ctrl-C is not here.
             if (kernel_process_probe_signal(child, 15) == false ||

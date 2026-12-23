@@ -19,8 +19,9 @@
 // - An owner does not say that its process runs nowhere. The two writers with
 //   an owner run before the process is published and after its last run.
 // - scheduled_process_clear_address_space_backing_unowned leaves the own copy.
-//   Its callers remove the record next, and the handle's generation makes any
-//   use of the old copy stale.
+//   Its callers remove the record next (process.tkb,
+//   scheduled_process_release_slot_resources_unowned), and the handle's
+//   generation makes any use of the old copy stale.
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/address_space.tkb";
@@ -131,4 +132,33 @@ fn scheduled_process_clear_address_space_backing_unowned(
         }
     }
     process_run_unlock(guard);
+}
+
+// For the tests: do the two copies name one backing? Whoever asks has both
+// protectors, the run lock and the owner or the running process.
+#[test_only]
+private fn process_backing_copies_agree(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        record: borrow &mut ProcessRecord) -> bool {
+    return record.backing_own.words.address != 0 &&
+        record.backing_own.words.address == record.backing_shared.words.address &&
+        record.backing_own.words.generation == record.backing_shared.words.generation;
+}
+
+#[test_only]
+fn process_backing_copies_agree_owned(
+        owner: borrow ScheduledProcessOwner[process]) -> bool !{unsafe} {
+    let guard = process_run_lock();
+    let agree: bool = process_backing_copies_agree(guard, scheduled_process_record_owned(owner));
+    process_run_unlock(guard);
+    return agree;
+}
+
+#[test_only]
+fn process_backing_copies_agree_current(
+        running: borrow ProcessCurrent[process, phase]) -> bool !{unsafe} {
+    let guard = process_run_lock();
+    let agree: bool = process_backing_copies_agree(guard, scheduled_process_record_current(running));
+    process_run_unlock(guard);
+    return agree;
 }
