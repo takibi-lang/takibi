@@ -109,7 +109,8 @@ python3 scripts/pr_defect_report.py .contribute/pull-request.txt
 ```
 
 For a first pull request, show the person `CLA.md`. The sentence of its
-section 5 goes under "Credit" only if they say that they agree. Ask whether
+section 5 goes under "License agreement", outside the comment and with their
+name, only if they say that they agree. Ask whether
 they want to be named. Do not answer either for them.
 
 Show them the description and the diff. Remove anything private, such as

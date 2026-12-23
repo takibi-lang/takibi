@@ -35,6 +35,13 @@ You are not asked to design the prevention or to edit docs/defects.tsv.
 <!--
 May the project name you for this change and for the defects you report?
 Write your GitHub name, or: no
-In your first pull request, also copy the sentence from CLA.md, section 5,
-here if you agree to it.
+-->
+
+## License agreement (first pull request only)
+
+<!--
+Read CLA.md. If you agree, copy the next line below this comment and add
+your name. If you agreed in an earlier pull request, write: agreed before
+
+I agree to the Takibi Contributor License Agreement, version 1 (CLA.md).
 -->

@@ -10,6 +10,7 @@ import contextlib
 import io
 import json
 import pathlib
+import re
 import sys
 import tempfile
 
@@ -71,9 +72,31 @@ def exit_codes():
     return failures
 
 
+def agreement(template, cla):
+    """The template offers the CLA's own sentence, and never pre-agrees."""
+    CASES.note()
+    sentence = [l.strip() for l in cla.splitlines()
+                if l.startswith("    I agree to the ")]
+    if len(sentence) != 1:
+        return [f"CLA.md has {len(sentence)} agreement sentences, not one"]
+    if template.splitlines().count(sentence[0]) != 1:
+        return ["the template does not hold CLA.md's agreement sentence once, "
+                "on a line of its own"]
+    if sentence[0] in re.sub(r"<!--.*?-->", "", template, flags=re.S):
+        return ["the template's agreement sentence stands outside a comment, "
+                "so an unread description would agree"]
+    return []
+
+
 def main():
     template = TEMPLATE.read_text(encoding="ascii")
+    cla = (ROOT / "CLA.md").read_text(encoding="utf-8")
     failures = refuses("the unfilled template", template, "is not answered")
+    failures += agreement(template, cla)
+    if not agreement(template, cla.replace("version 1 (CLA.md)", "version 2 (CLA.md)")):
+        failures.append("a CLA.md with another sentence was accepted")
+    if not agreement(re.sub(r"<!--|-->", "", template), cla):
+        failures.append("a template that agrees by itself was accepted")
 
     # The block in the template's comment, filled in as an author would.
     start = template.index("### Short name")
@@ -131,7 +154,8 @@ def main():
     report_pass("pr-defect-report controls",
                 "the unfilled template, a missing, doubled, hidden or empty "
                 "section, prose without an entry and each missing field are "
-                "refused; none and filled entries pass", cases=CASES.ran)
+                "refused; none and filled entries pass; the template offers "
+                "CLA.md's sentence, inside a comment", cases=CASES.ran)
     return 0
 
 
