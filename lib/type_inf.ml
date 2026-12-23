@@ -4756,7 +4756,12 @@ let narrow_from_cond senv tyenv (cond : Ast.expr) (then_body : Ast.stmt list) =
   let env =
     StringMap.fold (fun name (lo_opt, hi_opt) env ->
       if killed name then env
-      else match StringMap.find_opt name env with
+      (* The type of `let k = v;` is a variable that unification has linked
+         to its integer type (GitHub issue #2298). *)
+      else match Option.map (fun (t, is_mut) ->
+          (match repr t with
+           | TRefinedInt (lo, hi, base) -> TRefinedInt (lo, hi, repr base)
+           | t -> t), is_mut) (StringMap.find_opt name env) with
       (* Already refined (e.g. an immutable let whose initializer was
          itself refined, kept via the "proofs survive weaker
          annotations" rule -- see check_bound_shadowing/B-plan) --
@@ -6037,10 +6042,13 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               truncating/widening reinterpret. *)
            let is_wire_be_flavored t = match t with
              | TU16Be | TU32Be -> true
-             | TRefinedInt (_, _, (TU16Be | TU32Be)) -> true
+             | TRefinedInt (_, _, b) ->
+                 (match repr b with TU16Be | TU32Be -> true | _ -> false)
              | _ -> false
            in
-           let base_of t = match t with TRefinedInt (_, _, b) -> b | b -> b in
+           (* The base of a loop counter is a variable linked to the type of
+              its annotation (GitHub issue #2127). *)
+           let base_of t = match t with TRefinedInt (_, _, b) -> repr b | b -> b in
            let is_refined_int = function TRefinedInt _ -> true | _ -> false in
            let same_wire_family a b = match a, b with
              | TU16Be, TU16 | TU16, TU16Be | TU16Be, TU16Be -> true
@@ -9530,8 +9538,9 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
        with TypeError (eloc, msg) ->
          let hint = match e.desc with
            | Var name when contains_substring msg "unproven" ->
-               if address_taken name then Some (address_taken_reason name)
-               else Hashtbl.find_opt guard_narrow_hints name
+               (match missing_fact_reason [Some name] with
+                | Some _ as reason -> reason
+                | None -> Hashtbl.find_opt guard_narrow_hints name)
            | _ -> None
          in
          (match hint with

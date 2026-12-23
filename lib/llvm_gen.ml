@@ -1001,8 +1001,14 @@ let apply_narrowing_mut (locals : local_env)
       if List.mem name killed then saved
       else match local_find_opt locals name with
       | Some (Mut (((TypeI8|TypeI16|TypeI32|TypeI64|TypeIsize
-                    |TypeU8|TypeU16|TypeU32|TypeU64|TypeUsize) as base), _)) ->
+                    |TypeU8|TypeU16|TypeU32|TypeU64|TypeUsize) as base), _))
+      | Some (Mut (TypeRefined (_, _, base, _), _)) ->
           let old = Hashtbl.find_opt narrowing_ctx name in
+          (* The range so far: an outer condition's, else the declared one
+             (GitHub issue #2125). *)
+          let current = match old, local_find_opt locals name with
+            | None, Some (Mut (TypeRefined _ as declared, _)) -> Some declared
+            | _ -> old in
           (* An outer if may have already narrowed this Mut variable
              (nested ifs): INTERSECT with any existing narrowing_ctx
              entry rather than overwriting it, mirroring type_inf.ml's
@@ -1020,20 +1026,20 @@ let apply_narrowing_mut (locals : local_env)
           in
           (match lo_opt, hi_opt with
            | Some lo, Some hi ->
-               let (nlo, nhi) = match old with
+               let (nlo, nhi) = match current with
                  | Some (TypeRefined (elo, ehi, _, _)) -> (max lo elo, min hi ehi)
                  | _ -> (lo, hi)
                in
                Hashtbl.replace narrowing_ctx name (TypeRefined (nlo, nhi, base, None));
                (name, old) :: saved
            | None, Some hi ->
-               (match old with
+               (match current with
                 | Some (TypeRefined (elo, ehi, _, _)) ->
                     Hashtbl.replace narrowing_ctx name (TypeRefined (elo, min hi ehi, base, None));
                     (name, old) :: saved
                 | _ -> saved)
            | Some lo, None ->
-               (match old with
+               (match current with
                 | Some (TypeRefined (elo, ehi, _, _)) ->
                     Hashtbl.replace narrowing_ctx name (TypeRefined (max lo elo, ehi, base, None));
                     (name, old) :: saved

@@ -42493,6 +42493,53 @@ let constant_value_tests =
         at "{0..<10 as u8}" "(1 << 8) & 1" ];
   ]
 
+(* Facts that did not reach a use (GitHub issues #2298, #2125, #2127). Each
+   accepted program stands beside the one that must stay refused. *)
+let kept_fact_tests =
+  let prelude = "let mut g: [u8; 8];\nlet mut gi: usize = 3;\nlet mut port: u16be;\n\
+    let mut len: u32be;\nfn get8(i: {0..<8 as usize}) {}\n" in
+  let case name run src = Alcotest.test_case name `Quick (run (prelude ^ src)) in
+  let accepted name src = case (name ^ " is accepted") (expect_trap_sites 0) src in
+  let checked name src =
+    case (name ^ " keeps its check") (expect_single_trap_reason "array bounds check remains") src in
+  let refused name what src = case (name ^ " is refused") (expect_type_error what) src in
+  let copy ty cond use = Printf.sprintf
+    "fn f(n: %s) -> u8 { let k = n; if (%s) { %s } return 0; }" ty cond use in
+  let part bound = Printf.sprintf
+    "fn f(p: {2..<11 as usize}) -> usize { if (p < 8) { let s = %s; return s.len; } return 0; }" bound in
+  [ accepted "an index by an untyped copy" (copy "usize" "k < 8" "return g[k];");
+    accepted "an untyped copy of a global" "fn f() -> u8 { let k = gi; if (k < 8) { return g[k]; } return 0; }";
+    accepted "an untyped copy as a refined argument" (copy "usize" "k < 8" "get8(k);");
+    accepted "an untyped copy as a shift amount"
+      "fn f() -> u32 { let k = gi; if (k < 32) { return 1 << (k as u32); } return 0; }";
+    accepted "an untyped copy after an early return"
+      "fn f() -> u8 { let k = gi; if (k >= 8) { return 0; } return g[k]; }";
+    accepted "an untyped copy of a refined value" (copy "{0..<100 as usize}" "k < 8" "return g[k];");
+    checked "an untyped copy below 9" (copy "usize" "k < 9" "return g[k];");
+    checked "an untyped copy that is written"
+      "fn f(n: usize) -> u8 { let mut k = n; if (k < 8) { k = 9; return g[k]; } return 0; }";
+    refused "an untyped copy below 9 as an argument" "{0..<9} vs {0..<8}"
+      (copy "usize" "k < 9" "get8(k);");
+    refused "a condition on the global itself, with its reason,"
+      "no condition on the mutable global `gi`" "fn f() { if (gi < 8) { get8(gi); } }";
+    accepted "a subslice from a refined parameter" (part "g[p..<8]");
+    accepted "a subslice up to a refined parameter" (part "g[0..<p]");
+    accepted "a subslice after an early return"
+      "fn f(p: {2..<11 as usize}) -> usize { if (p >= 8) { return 0; } let s = g[p..<8]; return s.len; }";
+    accepted "a subslice under two conditions"
+      "fn f(p: {2..<11 as usize}) -> usize { if (p < 9) { if (p < 8) { let s = g[p..<8]; return s.len; } } return 0; }";
+    refused "a subslice beyond the array" "must be provable at compile time"
+      "fn f(p: {2..<11 as usize}) { if (p < 10) { let s = g[p..<8]; } }";
+    refused "a subslice from a written variable" "must be provable at compile time"
+      "fn f(p: {2..<11 as usize}) { let mut q: {2..<11 as usize} = p; if (q < 8) { q = 10; let s = g[q..<8]; } }";
+    accepted "a u16 counter as u16be" "fn f() { for i: u16 in 0..<5 { port = i as u16be; } }";
+    accepted "a u32 counter as u32be" "fn f() { for i: u32 in 0..<5 { len = i as u32be; } }";
+    accepted "a mask with the literal on the left as u32be" "fn f(x: u32) { len = (7 & x) as u32be; }";
+    accepted "a copy of a counter as u16be" "fn f() { for i: u16 in 0..<5 { let j: u16 = i; port = j as u16be; } }";
+    refused "a u32 counter as u16be" "cannot cast" "fn f() { for i: u32 in 0..<5 { port = i as u16be; } }";
+    refused "a u8 mask as u16be" "cannot cast" "fn f(x: u8) { port = (7 & x) as u16be; }";
+  ]
+
 (* #1596: the startup refusal compares the stub's header major with the
    linked LLVM major.  These cover the decision without needing either
    environment; the live mismatch is shown by running main.exe. *)
@@ -45755,6 +45802,7 @@ let named_groups_unisolated = [
   "process-run-guard-callers", process_run_guard_policy_tests;
   "modules", module_tests;
   "constant-value", constant_value_tests;
+  "kept-fact", kept_fact_tests;
   "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;
   "uart-registration", production_uart_registration_tests;
