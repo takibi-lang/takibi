@@ -2448,3 +2448,9 @@ A compiler pass that acts on riscv32 only, and adds no storage there: the
 calls it makes are of the functions measured above. On arm64 it returns the
 program unchanged. The measurement of #85 slices A and B is reused. The name rule that joined it later only accepts
 programs it refused before, and generates nothing.
+
+## #1841 slice 22 the absent block device of riscv32 (reuse)
+
+One new kernel source, `kernel/platform/soc_i9/block_absent.tkb`: six functions
+that answer "no device", no data. No image links it yet and no file an arm64
+image links changes, so the measurement of the previous review is reused.

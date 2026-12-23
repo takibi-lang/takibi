@@ -1,0 +1,54 @@
+// The block devices of a machine that has none yet: the takibi-hardware SoC
+// (GitHub issue #1841, DECISIONS.md 2026-12-23).
+//
+// kernel/drivers/block/memory.tkb is the block interface: ext2 and every
+// other user calls it and never a driver. Below it stand two drivers, RPi5's
+// USB disk (disk_*) and QEMU's virtio disk (virtio_blk_*). Here neither has a
+// device: disk_status is an error and the capacity is 0 sectors, so neither
+// constructor of a KernelBlockDevice returns Ready, and no read or write can
+// start. The transfers refuse too, should one be reached.
+//
+// Room for storage: a driver for the SoC's SPI flash replaces this file. It
+// answers disk_status, disk_read_sectors and disk_write_sectors for the
+// flash and keeps the virtio half absent; no user of memory.tkb changes.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Type-checked only (CORE_SET in scripts/buildcheck_riscv32_compile.py): no
+//   image links it until the riscv32 kernel links its process core.
+// - memory.tkb takes KERNEL_EXT2_IMAGE_LEN as the USB disk's length. A
+//   smaller flash region needs a length from the driver there.
+use "kernel/drivers/block/device_lock.tkb";
+
+must_use variant DiskIoResult {
+    Ok;
+    Err(i32);
+}
+
+fn disk_status() -> DiskIoResult {
+    return DiskIoResult::Err(-1);
+}
+
+fn disk_read_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow []u8) -> DiskIoResult {
+    return disk_status();
+}
+
+fn disk_write_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow []u8) -> DiskIoResult {
+    return disk_status();
+}
+
+fn virtio_blk_capacity_sectors(guard: borrow BlockDeviceGuard[&block_device_lock]) -> usize {
+    return 0;
+}
+
+fn virtio_blk_read_block(guard: borrow BlockDeviceGuard[&block_device_lock],
+                         sector: u32,
+                         destination: borrow [u8; 1024..]) -> bool {
+    return false;
+}
+
+fn virtio_blk_write_block(guard: borrow BlockDeviceGuard[&block_device_lock],
+                          sector: u32,
+                          source: borrow [u8; 1024..]) -> bool {
+    return false;
+}

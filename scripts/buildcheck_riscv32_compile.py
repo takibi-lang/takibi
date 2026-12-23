@@ -748,8 +748,10 @@ CORE_SET = [
     "kernel/platform/soc_i9/world_stop.tkb",
     # #85: what interrupt_wait and interrupt_notify call on riscv32.
     "kernel/arch/riscv/kernel/event_wait.tkb",
+    # #1841 slice 22: no block device yet, behind memory.tkb's interface.
+    "kernel/platform/soc_i9/block_absent.tkb",
 ]
-CORE_FRONTIER = ("type-check", "Undefined function: disk_status")
+CORE_FRONTIER = ("type-check", "Undefined function: kernel_signal_return_deliver")
 # The functions the core set's type-check reports undefined (#1841 slice
 # 7). The first diagnostic alone does not move when a slice defines a name
 # reported later, so the whole set is pinned: a new name is a regression,
@@ -757,11 +759,9 @@ CORE_FRONTIER = ("type-check", "Undefined function: disk_status")
 # function whose body already failed may hide further names, so a slice
 # can also add names it uncovers; it records them here.
 CORE_UNDEFINED = frozenset("""
-disk_read_sectors disk_status disk_write_sectors
 kernel_signal_return_deliver
 kernel_signal_return_deliver_selected
 kernel_syscall_uart_deliver kernel_syscall_wait4_deliver
-virtio_blk_capacity_sectors
 """.split())
 UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
 # The core set's other diagnostics, (file, message) (#1841 slice 16). Until
