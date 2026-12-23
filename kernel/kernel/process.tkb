@@ -6387,7 +6387,7 @@ fn kernel_process_stack_idle_blocked() {
 // Probe-only stand-ins for the two saved exception frames.  The real UART
 // wake path writes x0 into the blocked child's frame, so using valid fixed
 // storage here proves that path without touching a raw numeric address.
-const KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS: usize = EXC_CONTEXT_SIZE / 8;
+const KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS: usize = EXC_CONTEXT_SIZE / sizeof(usize);
 private let mut kernel_process_trace_probe_parent_frame:
     [usize; KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS] align(16);
 private let mut kernel_process_trace_probe_child_frame:
@@ -16180,17 +16180,17 @@ private linear struct ProcessOrdinaryTarget[process: usize] {
 // that may silently discard a suspended activation.
 private fn process_ordinary_probe_reject(target: sink ProcessOrdinaryTarget[process]) {}
 
-extern fn arm64_ordinary_depart_exception(
+extern fn ordinary_depart_exception(
         saved: sink ProcessOrdinaryDestination[process],
         target: sink FrameRef[next, level]) -> usize !{may_block};
-extern fn arm64_ordinary_depart_idle(
+extern fn ordinary_depart_idle(
         saved: sink ProcessOrdinaryDestination[process]) -> usize !{may_block};
-extern fn arm64_ordinary_depart_ordinary(
+extern fn ordinary_depart_ordinary(
         saved: sink ProcessOrdinaryDestination[process],
         target: sink ProcessOrdinaryTarget[next]) -> usize !{may_block};
 extern fn ordinary_resume_from_process(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
-extern fn arm64_ordinary_resume_from_irq(
+extern fn ordinary_resume_from_irq(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
 
 private fn process_ordinary_destination_end(saved: sink ProcessOrdinaryDestination[process]) {}
@@ -16383,7 +16383,7 @@ private fn kernel_process_ext2_save_address(frame: borrow FrameRef[process, Exce
             process_wait_identity_matches(original, current) &&
             scheduled_process_record_live_locked(guard, current).stack_owner_cpu ==
                 cpu_here_index(execution_cpu) &&
-            bottom != 0 && sp >= bottom && sp - bottom >= 176 &&
+            bottom != 0 && sp >= bottom && sp - bottom >= ORDINARY_CONTEXT_BYTES &&
             sp < frame_ref_address(frame) &&
             kernel_process_frame_belongs_to(current, frame)) {
             address = region_held_address(current.pool_index) +
@@ -16418,12 +16418,13 @@ fn kernel_process_close_slot_reserve(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         words: borrow &mut CloseContinuationStorage @ storage) -> ProcessCloseSlot[process, storage] !{unsafe} {
-    static_assert(24 * sizeof(usize) == 192, "ordinary continuation size");
+    static_assert(24 * sizeof(usize) == CLOSE_CONTEXT_BYTES,
+                  "the words are the slot close_depart_idle writes in");
     let area = (*words).words as [usize; 24..];
     let address: usize = area as *usize as usize;
     let frame_address = frame_ref_address(frame);
     if (address % 16 != 0 || address >= frame_address ||
-        frame_address - address < 192) { return ProcessCloseSlot::Refused; }
+        frame_address - address < CLOSE_CONTEXT_BYTES) { return ProcessCloseSlot::Refused; }
 
     let mut current: ProcessHandle = process_current_handle(current_authority);
     let mut slot: ProcessSlot = process_slot_of(current.pool_index);
@@ -16462,7 +16463,7 @@ fn kernel_process_selected_close_slot_reserve(
 
 // The architecture borrows the slot until this task resumes. The dispatch
 // record stops naming it before the save call returns.
-extern fn arm64_close_depart_idle(
+extern fn close_depart_idle(
         destination: sink ProcessOrdinaryDestination[process],
         words: borrow [usize; 24..]) -> usize !{may_block};
 
@@ -16501,7 +16502,7 @@ private fn trial_process_close_park(
         offsetof(ProcessRecord, ordinary_saved_sp);
     let mut destination: ProcessOrdinaryDestination[frame_process] = { address };
     preempt_span_resume(span);
-    let from_irq: usize = arm64_close_depart_idle(destination, (*words).words as [usize; 24..]);
+    let from_irq: usize = close_depart_idle(destination, (*words).words as [usize; 24..]);
     let mut landing: TrialCloseLanding[process] = { original, from_irq };
     return TrialClosePark::Resumed(landing);
 }
@@ -16678,19 +16679,19 @@ private fn kernel_process_ext2_ordinary_park(
         BlockSwitch::Retry => { process_ordinary_destination_end(destination); }
         BlockSwitch::ToIdle(span) => {
             preempt_span_resume(span);
-            let from_irq: usize = arm64_ordinary_depart_idle(destination);
+            let from_irq: usize = ordinary_depart_idle(destination);
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
         BlockSwitch::Switch(switched) => {
             let (next, span) = switched;
             preempt_span_resume(span);
-            let from_irq: usize = arm64_ordinary_depart_exception(destination, next);
+            let from_irq: usize = ordinary_depart_exception(destination, next);
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
         BlockSwitch::Ordinary(switched) => {
             let (next, span) = switched;
             preempt_span_resume(span);
-            let from_irq: usize = arm64_ordinary_depart_ordinary(destination, next);
+            let from_irq: usize = ordinary_depart_ordinary(destination, next);
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
     }
@@ -16830,7 +16831,7 @@ private fn kernel_process_ext2_limited_park(
         }
     }
     preempt_span_resume(span);
-    let from_irq: usize = arm64_ordinary_depart_idle(destination);
+    let from_irq: usize = ordinary_depart_idle(destination);
     kernel_process_ordinary_validate(frame, original);
     preempt_count_after_switch();
     kernel_process_ext2_drain_land(frame, from_irq);

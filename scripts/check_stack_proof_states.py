@@ -115,6 +115,11 @@ FRAME_USIZE_SEAMS = {
     # riscv32 harness hook (#1892): riscv_trap_dispatch's address, handed on
     # to frame_ref_from_entry before any access.
     "riscv_trap_breakpoint_frame",
+    # riscv32 (#1841 slice 25): the trap entry's synchronous dispatch, which
+    # wraps the address at once, and the harness's after_switch hook, which
+    # keeps the address to compare it.
+    "riscv_user_sync",
+    "context_after_switch",
 }
 
 

@@ -21,7 +21,8 @@ booting (riscv32-kernel-qemu): for every sret,
      sstatus` with bit 1 precedes it in the symbol, or the symbol is the
      trap entry (the hart cleared SIE on the trap) and no function its
      calls reach writes sstatus (no csrs/csrsi/csrw sstatus, no indirect
-     call the check cannot follow).
+     call the check cannot follow). The same holds for what the symbol
+     calls after its csrci: an after_switch hook (#1841).
 
 The hart's kernel tp (#1675): the trap entry reloads tp with exactly one
 `lw tp, K(sp)` before it calls dispatch (a trap from U arrives with the
@@ -51,10 +52,14 @@ import re
 import subprocess
 import sys
 
-from buildcheck_kernel_asm_invariants import asm_takibi_entry_problems, nm_symbols
+from buildcheck_kernel_asm_invariants import (asm_takibi_entry_problems,
+                                              nm_symbols, relocation_counts)
 from pass_line import report_pass
 
 LLVM_OBJDUMP = "llvm-objdump-20"
+# ASM_GENERATED_SYMBOLS for riscv (#1841): the resume probe's jump and the
+# departure that hands a selected frame to the generated restore.
+GENERATED_SYMBOLS = {"el0_context_resume": ("user_entry.o", 2)}
 SYMBOL_RE = re.compile(r"^([0-9a-f]+) <([^>]+)>:$")
 INSN_RE = re.compile(r"^\s*([0-9a-f]+):\s+(.*)$")
 TARGET_RE = re.compile(r"<([A-Za-z_.$][\w.$]*)(\+0x[0-9a-f]+)?>")
@@ -243,27 +248,36 @@ def sret_problems(insns, trap_entry):
                             "not once (last)" % (where, sp_writes))
         before = insns[body[0]:start] if body else []
         cleared = False
+        called = set()  # by the symbol after its last csrci
         for _, m2, ops_text, _ in before:
             ops = operands(ops_text)
             if clears_sie(m2, ops):
                 cleared = True
+                called = set()
             elif writes_sstatus(m2, ops):
                 cleared = False
+            elif m2 in CALLS and TARGET_RE.search(ops_text) and \
+                    TARGET_RE.search(ops_text).group(1) != sym:
+                called.add(TARGET_RE.search(ops_text).group(1))
         if cleared:
-            continue
-        if sym != trap_entry:
+            reached = set()
+            for s in called:
+                reached |= reach(graph, s)
+        elif sym != trap_entry:
             problems.append("%s: no csrci sstatus clearing SIE before the "
                             "return interval, and %s is not the trap entry"
                             % (where, sym))
             continue
-        for s in sorted(reach(graph, sym) - {sym}):
+        else:
+            reached = reach(graph, sym)
+        for s in sorted(reached - {sym}):
             if graph.get(s, (set(), [False]))[1][0]:
-                problems.append("%s: %s, reached from the trap entry, makes "
+                problems.append("%s: %s, reached from it with SIE clear, makes "
                                 "an indirect call the check cannot follow"
                                 % (where, s))
             for _, m2, ops_text, s2 in insns:
                 if s2 == s and writes_sstatus(m2, operands(ops_text)):
-                    problems.append("%s: %s, reached from the trap entry, "
+                    problems.append("%s: %s, reached from it with SIE clear, "
                                     "writes sstatus (%s %s)"
                                     % (where, s, m2, ops_text))
                     break
@@ -433,6 +447,7 @@ GOOD = """\
 80000040 <resume>:
 80000040:	csrci	sstatus, 0x2
 80000044:	mv	sp, a0
+80000045:	jal	0x80000100 <dispatch>
 80000046:	sw	tp, 0x90(sp)
 80000048:	lw	t0, 0x7c(sp)
 8000004c:	csrw	sepc, t0
@@ -462,6 +477,9 @@ PLANTS = [
     ("dispatch reaches a function that sets SIE",
      ("80000100:	addi	a0, a0, 0x0\n",
       "80000100:	jal	0x80000200 <interrupts_on>\n")),
+    ("the resume's after_switch hook sets SIE",
+     ("80000045:	jal	0x80000100 <dispatch>\n",
+      "80000045:	jal	0x80000200 <interrupts_on>\n")),
     ("dispatch makes an indirect call",
      ("80000100:	addi	a0, a0, 0x0\n", "80000100:	jalr	a5\n")),
     ("a csrw of stvec in the return interval",
@@ -572,13 +590,22 @@ def controls():
             failures.append("%s was accepted" % name)
     asm = {"entry.o": (set(), {"main", "riscv_trap_entry", "stack_top"})}
     takibi = {"main", "riscv_trap_entry", "riscv_trap_dispatch"}
-    if asm_takibi_entry_problems({"main", "riscv_trap_entry"}, takibi, asm):
+    if asm_takibi_entry_problems({"main", "riscv_trap_entry"}, takibi, asm,
+                                 generated=GENERATED_SYMBOLS):
         failures.append("asm-entry: declared entries were refused")
     asm_bad = {"entry.o": (set(), {"main", "riscv_trap_entry",
                                    "riscv_trap_dispatch"})}
     if not asm_takibi_entry_problems({"main", "riscv_trap_entry"}, takibi,
-                                     asm_bad):
+                                     asm_bad, generated=GENERATED_SYMBOLS):
         failures.append("asm-entry: an undeclared entry was accepted")
+    resume = {"user_entry.o": (set(), {"el0_context_resume"})}
+    for count, ok in ((2, True), (3, False)):
+        if bool(asm_takibi_entry_problems(
+                set(), {"el0_context_resume"}, resume,
+                {"user_entry.o": {"el0_context_resume": count}},
+                GENERATED_SYMBOLS)) == ok:
+            failures.append("asm-entry: %d references to the generated "
+                            "resume were misjudged" % count)
     if failures:
         for f in failures:
             print("FAIL riscv32-asm-invariants-controls: %s" % f,
@@ -587,7 +614,8 @@ def controls():
     report_pass("riscv32-asm-invariants-controls",
                 "the passing trap entry and resume are accepted; sp restored "
                 "early, a store after csrw sstatus, a resume without csrci, "
-                "SIE set again, a dispatch reaching a SIE writer or an "
+                "SIE set again, a dispatch or an after_switch hook "
+                "reaching a SIE writer, a dispatch reaching an "
                 "indirect call, a foreign csrw, a branch out of the interval, "
                 "sp written twice, a missing tp reload, a tp store at "
                 "another offset and an undeclared assembly entry are refused; "
@@ -627,13 +655,15 @@ def main(argv):
     wfi_bad, wfis = wfi_problems(insns, wfi_symbols)
     problems += wfi_bad
     takibi_functions, takibi_defined, _ = nm_symbols(takibi_object)
-    asm_symbols = {}
+    asm_symbols, relocations = {}, {}
     for obj in asm_objects:
         _, defined, undefined = nm_symbols(obj)
         asm_symbols[obj] = (defined, undefined)
+        relocations[obj] = relocation_counts(obj)
     problems += asm_takibi_entry_problems(entries,
                                           takibi_functions | takibi_defined,
-                                          asm_symbols)
+                                          asm_symbols, relocations,
+                                          GENERATED_SYMBOLS)
     if problems:
         for p in problems:
             print("FAIL riscv32-asm-invariants: %s: %s" % (elf, p),

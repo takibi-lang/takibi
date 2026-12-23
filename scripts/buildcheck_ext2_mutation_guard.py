@@ -201,8 +201,8 @@ LIMITED_ENTRIES = (DRAIN_PARK, "kernel_process_ext2_keyed_park",
     "kernel_process_ext2_reader_park_with_position")
 DRAIN_FORBIDDEN = {
     "kernel_process_reap_zombie",
-    "arm64_ordinary_depart_exception",
-    "arm64_ordinary_depart_ordinary",
+    "ordinary_depart_exception",
+    "ordinary_depart_ordinary",
     "kernel_process_rollover_backoff",
     "asid_rollover_stopped",
     "world_stop_machine_begin",
@@ -219,12 +219,12 @@ def drain_landing_problems(rows: list[dict]) -> list[str]:
             call_graph_table.callee_name(entry) for entry in row["callees"])
     if DRAIN_LANDING not in callees.get(LIMITED_PARK, ()):
         return ["guarded ext2 park must reach its dedicated landing directly"]
-    if "arm64_ordinary_depart_idle" not in callees[LIMITED_PARK]:
+    if "ordinary_depart_idle" not in callees[LIMITED_PARK]:
         return ["guarded ext2 park must directly depart to idle"]
     problems = []
     guarded_routes = {entry: LIMITED_PARK for entry in LIMITED_ENTRIES}
     guarded_routes.update({
-        "trial_process_close_park_readers": "arm64_close_depart_idle",
+        "trial_process_close_park_readers": "close_depart_idle",
         "trial_process_close_land_limited": DRAIN_LANDING,
     })
     for entry, required in guarded_routes.items():

@@ -334,26 +334,26 @@ el1_resume_probe_run:
  * x0 is its private, same-generation saved-SP destination and x1 is the
  * selected SP. The common leaf publishes only after saving the AAPCS64
  * context, while this CPU still owns the stack. */
-    .global arm64_ordinary_depart_exception
-    .type arm64_ordinary_depart_exception, %function
-arm64_ordinary_depart_exception:
+    .global ordinary_depart_exception
+    .type ordinary_depart_exception, %function
+ordinary_depart_exception:
     adr     x5, .Lordinary_legacy_exception
     b       arm64_ordinary_context_save
-    .size arm64_ordinary_depart_exception, .-arm64_ordinary_depart_exception
+    .size ordinary_depart_exception, .-ordinary_depart_exception
 
-    .global arm64_ordinary_depart_idle
-    .type arm64_ordinary_depart_idle, %function
-arm64_ordinary_depart_idle:
+    .global ordinary_depart_idle
+    .type ordinary_depart_idle, %function
+ordinary_depart_idle:
     adr     x5, kernel_idle_block_enter
     b       arm64_ordinary_context_save
-    .size arm64_ordinary_depart_idle, .-arm64_ordinary_depart_idle
+    .size ordinary_depart_idle, .-ordinary_depart_idle
 
-    .global arm64_ordinary_depart_ordinary
-    .type arm64_ordinary_depart_ordinary, %function
-arm64_ordinary_depart_ordinary:
+    .global ordinary_depart_ordinary
+    .type ordinary_depart_ordinary, %function
+ordinary_depart_ordinary:
     adr     x5, ordinary_resume_from_process
     b       arm64_ordinary_context_save
-    .size arm64_ordinary_depart_ordinary, .-arm64_ordinary_depart_ordinary
+    .size ordinary_depart_ordinary, .-ordinary_depart_ordinary
 
     .type arm64_ordinary_context_save, %function
 arm64_ordinary_context_save:
@@ -380,9 +380,9 @@ arm64_ordinary_context_save:
 
 /* Reserved idle continuation (close, selected EL0 TCP wait). x0 names the
  * process's saved-SP field and x1 names the caller's reserved 192-byte slot. */
-    .global arm64_close_depart_idle
-    .type arm64_close_depart_idle, %function
-arm64_close_depart_idle:
+    .global close_depart_idle
+    .type close_depart_idle, %function
+close_depart_idle:
     msr     DAIFSet, #0x2
     stp     x19, x20, [x1, #0]
     stp     x21, x22, [x1, #16]
@@ -402,7 +402,7 @@ arm64_close_depart_idle:
     orr     x2, x1, #1
     stlr    x2, [x0]
     b       kernel_idle_block_enter
-    .size arm64_close_depart_idle, .-arm64_close_depart_idle
+    .size close_depart_idle, .-close_depart_idle
 
     .global ordinary_resume_from_process
     .type ordinary_resume_from_process, %function
@@ -412,13 +412,13 @@ ordinary_resume_from_process:
     b       arm64_ordinary_context_resume
     .size ordinary_resume_from_process, .-ordinary_resume_from_process
 
-    .global arm64_ordinary_resume_from_irq
-    .type arm64_ordinary_resume_from_irq, %function
-arm64_ordinary_resume_from_irq:
+    .global ordinary_resume_from_irq
+    .type ordinary_resume_from_irq, %function
+ordinary_resume_from_irq:
     mov     x1, #1
     tbnz    x0, #0, arm64_close_context_resume
     b       arm64_ordinary_context_resume
-    .size arm64_ordinary_resume_from_irq, .-arm64_ordinary_resume_from_irq
+    .size ordinary_resume_from_irq, .-ordinary_resume_from_irq
 
     .type arm64_ordinary_context_resume, %function
 arm64_ordinary_context_resume:

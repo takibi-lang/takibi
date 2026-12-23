@@ -112,3 +112,8 @@ fn kernel_current_sync_fail_stop_leveled(frame: sink LeveledFrame[process]) !{no
 // byte layout (EXC_CONTEXT_SAVE/EXC_CONTEXT_RESTORE), this is a mirror for
 // the .tkb code that copies a whole frame rather than one named field.
 const EXC_CONTEXT_SIZE: usize = 0x330;
+
+// What user_entry.S pushes for an ordinary kernel context, and the slot
+// close_depart_idle writes one in, with the sp to return to.
+const ORDINARY_CONTEXT_BYTES: usize = 176;
+const CLOSE_CONTEXT_BYTES: usize = 192;

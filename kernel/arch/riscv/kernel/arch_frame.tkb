@@ -46,21 +46,20 @@ inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::E
     frame_user_sp_set(frame, value);
 }
 
-// The same writes through the assembly helpers of a resumed user context
-// (user_entry_extern.tkb).
+// The same writes for a context about to resume, under arm64's names.
 inline fn el0_context_set_return_address(frame: borrow FrameRef[process, ExceptionLevel::El0],
                                          value: usize) {
-    el0_context_set_sepc(frame, value);
+    frame_sepc_set(frame, value);
 }
 
 inline fn el0_context_set_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0],
                                      value: usize) {
-    el0_context_set_sp(frame, value);
+    frame_user_sp_set(frame, value);
 }
 
 inline fn el0_context_set_thread_pointer(frame: borrow FrameRef[process, ExceptionLevel::El0],
                                          value: usize) {
-    el0_context_set_tp(frame, value);
+    frame_general_set(frame, 4, value);
 }
 
 // The kernel stack pointer, and the user translation root (satp) for a crash
@@ -70,5 +69,5 @@ inline fn kernel_stack_read_sp() -> usize {
 }
 
 inline fn crash_snapshot_read_user_root() -> usize {
-    return crash_snapshot_read_satp();
+    return csrr_satp();
 }

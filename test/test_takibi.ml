@@ -30979,16 +30979,12 @@ fn check() {
        with_codegen_target "aarch64-none-elf" (fun () ->
          ignore (gen_codegen src)));
 
-  Alcotest.test_case "issue #1671: exception_restore on riscv32 refuses after_switch and AArch64 frames" `Quick
+  Alcotest.test_case "issue #1671: exception_restore on riscv32 refuses AArch64 frames" `Quick
     (fun () ->
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          expect_type_error
            "frame 'ExcFrame' has field 'x0', which is not a riscv32 exception-frame register name"
            (exc_frame_src ^ "exception_restore el0_context_resume { frame: ExcFrame; }") ();
-         expect_type_error
-           "exception_restore 'r' key 'after_switch' has no riscv32 lowering"
-           (rv_frame_src ^ "fn hook(frame_sp: usize) {}
-             exception_restore r { frame: RvFrame; after_switch: hook; }") ();
          expect_type_error
            "frame 'RvFrame' is missing register field 'stval'"
            (rv_frame_no_stval ^ "exception_restore r { frame: RvFrame; }") ()));
@@ -31039,6 +31035,30 @@ fn check() {
        scan lines;
        Alcotest.(check int) "two sret paths" 2
          (List.length (List.filter (( = ) "sret") lines)));
+
+  (* GitHub issue #1841: after_switch on riscv32 runs on the selected frame's
+     stack with SIE clear -- cleared again after dispatch, which may have set
+     it -- and before the restore. The order is the whole claim. *)
+  Alcotest.test_case "issue #1841: riscv32 after_switch runs masked on the selected frame" `Quick
+    (fun () ->
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         ignore (gen_codegen (rv_frame_src ^
+           "fn d(frame_sp: usize) -> usize { return frame_sp; }
+            fn hook(frame_sp: usize) {}
+            exception_entry e { frame: RvFrame; dispatch: d; after_switch: hook; }
+            exception_entry plain { frame: RvFrame; dispatch: d; }
+            exception_restore r { frame: RvFrame; after_switch: hook; }"));
+         let asm = Buffer.contents Llvm_gen.raw_asm_buf in
+         List.iter (fun (what, text) ->
+           Alcotest.(check bool) what true (contains_substring asm text)) [
+           "entry: dispatch, mask, switch, hook, restore",
+           "\tcall\td\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tmv\ta0, sp\n\tcall\thook\n\tcsrci\tsstatus, 2\n\tlw\tt0, ";
+           "entry without the hook: dispatch, switch, restore",
+           "\tcall\td\n\tmv\tsp, a0\n\tlw\tt0, ";
+           "restore: mask, switch, hook, restore",
+           "r:\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tmv\ta0, sp\n\tcall\thook\n\tcsrci\tsstatus, 2\n\tlw\tt0, " ];
+         expect_type_error "after_switch"
+           (rv_frame_src ^ "exception_restore r { frame: RvFrame; after_switch: absent; }") ()));
 
   (* GitHub issue #1866: publication records lower on riscv32 with the
      atomics' RVWMO mapping. The commit word is released (fence rw,w; sw)

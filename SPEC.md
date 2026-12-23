@@ -6168,9 +6168,10 @@ moved across functions.
   BODY, the same relationship an `extern fn` normally has with a
   hand-written assembly body. `after_switch` is optional and has the same
   masked, post-SP-switch `fn(usize)` contract as on `exception_entry`.
-- On `riscv32*` targets (GitHub issue #1671) both declarations take only
-  `frame` and `dispatch` (`exception_restore`: only `frame`); every other
-  key is a type error naming the target. The frame struct must be `struct
+- On `riscv32*` targets (GitHub issue #1671) `exception_entry` takes only
+  `frame`, `dispatch` and `after_switch`, and `exception_restore` takes
+  `frame` and `after_switch`; every other key is a type error naming the
+  target. The frame struct must be `struct
   packed` with exactly the `usize` fields `x1`..`x31` (x0 is hardwired
   zero), `sepc`, `sstatus`, `scause`, `stval`, `kernel_tp`, in any order; the
   allocation is rounded to 16 bytes. The entry saves every field, `x2` as
@@ -6178,10 +6179,13 @@ moved across functions.
   address in `a0`, moves `sp` to the returned frame, writes `sepc` and
   `sstatus` back, reloads the registers with `x2` last, and executes
   `sret`. The trap already cleared `sstatus.SIE`, and the saved `sstatus`
-  carries SIE = 0, so the sequence runs masked. `exception_restore` takes
-  the frame address in `a0`, clears `sstatus.SIE` before moving `sp`, and
-  runs the same restore. Both follow the RISC-V `sscratch` convention: it
-  holds the kernel stack top while the hart runs in U and 0 while it runs
+  carries SIE = 0, so the sequence runs masked. With `after_switch`, the
+  entry clears `sstatus.SIE` again after `dispatch`, moves `sp`, and calls
+  the hook with the new `sp`, clears SIE once more and restores (#1841);
+  without it, `dispatch` must return with SIE clear. `exception_restore` takes
+  the frame address in `a0`, clears `sstatus.SIE` before moving `sp`, calls
+  its `after_switch` in the same way, and runs the same restore. Both
+  follow the RISC-V `sscratch` convention: it holds the kernel stack top while the hart runs in U and 0 while it runs
   in S. The entry swaps `sp` with `sscratch` and swaps back if the result
   is 0 (a trap from S); after the save it reads and zeroes `sscratch`, so
   the `x2` field is the interrupted user `sp` (from U) or the kernel `sp`

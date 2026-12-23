@@ -2466,3 +2466,13 @@ pool measurement of the previous review is reused.
 riscv32: the absent network, the absent fan and three arch files. No image
 links them. The absent network's only storage is one word, whose address names
 the capability.
+
+## #1841 slice 25 the riscv32 user entry (object comparison)
+
+arm64: the shared files change names only. In the four kernel objects every
+function keeps its bytes; four functions refer to a renamed symbol, and two
+constants are new. No data, storage or pool changes, so the pool measurement
+of the previous review is reused.
+
+riscv32: `user_entry.S` and `user_entry.tkb`. The harness links the assembly
+(its `.bss` is the probe's two words); no image links the Takibi half yet.

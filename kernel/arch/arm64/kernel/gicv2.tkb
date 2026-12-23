@@ -253,6 +253,6 @@ fn gic_irq_dispatch_leveled(frame: sink LeveledFrame[process])
 private fn irq_resume_frame(selected: sink IrqResume) -> AnyFrame !{interrupt} {
     match selected {
         IrqResume::Exception(frame) => { return frame_any(frame); }
-        IrqResume::Ordinary(target) => { arm64_ordinary_resume_from_irq(target); }
+        IrqResume::Ordinary(target) => { ordinary_resume_from_irq(target); }
     }
 }

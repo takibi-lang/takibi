@@ -14,8 +14,8 @@
 // change; a limitation that goes stale is worse than none.
 // - As on arm64, the mints trust the address they are given; nothing checks
 //   that it is a live frame.
-// - Nothing links this yet: the core it serves waits for a riscv
-//   user_entry.S (scripts/buildcheck_riscv32_compile.py CORE_FRONTIER).
+// - Nothing but the riscv32 harness links this yet: the core it serves waits
+//   for a root (scripts/buildcheck_riscv32_compile.py CORE_FRONTIER).
 use "kernel/arch/riscv/kernel/trap_frame.tkb";
 
 enum ExceptionLevel { El0; El1; }
@@ -222,6 +222,30 @@ fn frame_sstatus(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
 // The write keeps the frame at U: SPP is cleared whatever the value says.
 fn frame_sstatus_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
     frame_word_set(frame, offsetof(TrapFrame, sstatus), value & ~SSTATUS_SPP);
+}
+
+// What brought the frame here: the generated entry saved both.
+fn frame_scause(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_word(frame, offsetof(TrapFrame, scause));
+}
+
+fn frame_stval(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_word(frame, offsetof(TrapFrame, stval));
+}
+
+// GitHub issue #1194: the one frame the kernel writes by hand with SPP set,
+// for the boot probe that srets through it (el1_resume_probe.tkb); every other
+// writer keeps a frame at U. It takes the address, so no El1 FrameRef is
+// minted here. A return to S reloads tp from x4, so that is this hart's.
+#[test_only]
+fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, sstatus: usize,
+                         a0: usize, ra: usize) !{unsafe} {
+    let mut low: FrameRef[process, ExceptionLevel::El0] = { sp };
+    frame_initial_user(low, entry, sp + EXC_CONTEXT_SIZE);
+    frame_general_set(low, 1, ra);
+    frame_general_set(low, 4, read_tp());
+    frame_general_set(low, 10, a0);
+    frame_word_set(low, offsetof(TrapFrame, sstatus), sstatus);
 }
 
 // The user stack pointer: x2.

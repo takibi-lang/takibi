@@ -481,8 +481,8 @@ private fn fd_block_publish(pool: *RegionPool(FdBlock) @ blocks,
 
 private fn fd_block_pool_grow(guard: borrow RegionPoolGuard(FdBlock)[blocks])
         -> bool !{unsafe} {
-    static_assert(sizeof(FdEntry) == 24, "FD entry payload must remain 24 bytes");
-    static_assert(sizeof(FdBlock) == 400, "FD block payload must remain 400 bytes");
+    static_assert(sizeof(FdEntry) == 3 * sizeof(usize), "FD entry payload must remain three words");
+    static_assert(sizeof(FdBlock) == 50 * sizeof(usize), "FD block payload must remain fifty words");
     match page_alloc_contiguous(FD_BLOCK_CHUNK_PAGES, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(run_owner) => {

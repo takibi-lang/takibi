@@ -48,7 +48,6 @@ ref	kernel/arch/arm64/kernel/gicv2.tkb	FrameRef	type	kernel/arch/arm64/kernel/fr
 ref	kernel/arch/arm64/kernel/gicv2.tkb	KERNEL_MAX_CORES	const	kernel/lib/execution_model.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	LeveledFrame	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	ProcessOrdinaryTarget	type	kernel/kernel/process.tkb
-ref	kernel/arch/arm64/kernel/gicv2.tkb	arm64_ordinary_resume_from_irq	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	frame_any	fn	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	frame_any_address	fn	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	frame_ref_from_entry	fn	kernel/arch/arm64/kernel/frame_ref.tkb
@@ -58,6 +57,7 @@ ref	kernel/arch/arm64/kernel/gicv2.tkb	irq_nest_close	fn	kernel/arch/arm64/boot/
 ref	kernel/arch/arm64/kernel/gicv2.tkb	irq_nest_open	fn	kernel/arch/arm64/boot/cpu.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	kernel_process_entry_generation	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	kernel_world_stop_serve	fn	kernel/arch/arm64/kernel/exception_evidence.tkb
+ref	kernel/arch/arm64/kernel/gicv2.tkb	ordinary_resume_from_irq	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	platform_irq_dispatch_ordinary	fn	kernel/platform/qemu/intc.tkb
 ref	kernel/arch/arm64/kernel/gicv2.tkb	platform_irq_dispatch_ordinary	fn	kernel/platform/rpi5/intc.tkb
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb

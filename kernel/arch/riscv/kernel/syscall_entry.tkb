@@ -4,9 +4,9 @@
 //
 // Current limitations (2026-12-23). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
-// - Type-checked only: nothing enters the kernel through it until a riscv
-//   user_entry.S exists. That entry owes the saved sepc past the ecall (plus
-//   4), which a retried syscall takes back, as on arm64.
+// - Type-checked only: nothing enters the kernel through it until a trap
+//   vector calls riscv_user_sync (user_entry.tkb, #1844). That function moves
+//   the saved sepc past the ecall, which a retried syscall takes back.
 // - The word passed as the syndrome is taken as it is: nothing here checks
 //   that it is this trap's scause.
 use "kernel/arch/riscv/kernel/frame_ref.tkb";

@@ -57,6 +57,7 @@ use "kernel/arch/@/kernel/el1_preempt_spin_extern.tkb";
 use "kernel/arch/@/kernel/frame_pointer.tkb";
 use "kernel/arch/@/kernel/frame_resume.tkb";
 use "kernel/arch/@/kernel/exception_evidence.tkb";
+use "kernel/tests/riscv32_kernel/context_check.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -228,6 +229,18 @@ fn stops_debug_fail_line() -> []const u8 {
 
 fn stops_unmask_fail_line() -> []const u8 {
     return bs"FAIL riscv32 stops: the deferred stop was not served at the unmask\n";
+}
+
+fn context_pass_line() -> []const u8 {
+    return bs"PASS riscv32 contexts: idle, swap, close slot, hooked frame\n";
+}
+
+fn context_depart_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 contexts: a kernel context did not come back whole\n";
+}
+
+fn context_frame_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 contexts: the hooked frame did not resume as written\n";
 }
 
 fn event_pass_line() -> []const u8 {
@@ -1245,6 +1258,21 @@ fn mmu_asid0_flushes() -> bool {
 }
 
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
+// GitHub issue #1841 slice 25: context_check.tkb, with interrupts masked and
+// nothing pending.
+fn context_check() !{unsafe} {
+    if (context_departures_ok() == false) {
+        uart_puts(context_depart_fail_line());
+        stop();
+    }
+    if (context_frame_ok() == false) {
+        uart_puts(context_frame_fail_line());
+        stop();
+    }
+    uart_puts(context_pass_line());
+}
+
+#[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
@@ -1276,6 +1304,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     mmu_check();
     stack_window_check();
     memory_check(dtb);
+    context_check();
     let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,

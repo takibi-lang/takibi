@@ -1210,7 +1210,7 @@ def ordinary_context_leaf_instructions():
     return {ORDINARY_SAVE: save, ORDINARY_RESUME: resume}
 
 
-CLOSE_SAVE = "arm64_close_depart_idle"
+CLOSE_SAVE = "close_depart_idle"
 CLOSE_RESUME = "arm64_close_context_resume"
 
 
@@ -1302,25 +1302,25 @@ def ordinary_context_leaf_controls():
 
 
 ORDINARY_DEPARTURES = {
-    "arm64_ordinary_depart_exception": "el0_context_resume",
-    "arm64_ordinary_depart_idle": "kernel_idle_block_enter",
-    "arm64_ordinary_depart_ordinary": "ordinary_resume_from_process",
+    "ordinary_depart_exception": "el0_context_resume",
+    "ordinary_depart_idle": "kernel_idle_block_enter",
+    "ordinary_depart_ordinary": "ordinary_resume_from_process",
 }
 ORDINARY_LANDINGS = {
     "ordinary_resume_from_process": 0,
-    "arm64_ordinary_resume_from_irq": 1,
+    "ordinary_resume_from_irq": 1,
 }
 ORDINARY_EDGES = {
     **{name: {"kernel_process_ext2_ordinary_park"} for name in ORDINARY_DEPARTURES},
-    "arm64_ordinary_depart_idle": {
+    "ordinary_depart_idle": {
         "kernel_process_ext2_ordinary_park", "kernel_process_ext2_limited_park",
     },
     "ordinary_resume_from_process": {
-        "arm64_ordinary_depart_ordinary", "kernel_idle_loop",
+        "ordinary_depart_ordinary", "kernel_idle_loop",
         "kernel_syscall_block_return", "kernel_syscall_resume_tail",
         "kernel_syscall_ordinary_exit_return",
     },
-    "arm64_ordinary_resume_from_irq": {"irq_resume_frame"},
+    "ordinary_resume_from_irq": {"irq_resume_frame"},
     ORDINARY_SAVE: set(ORDINARY_DEPARTURES),
     ORDINARY_RESUME: set(ORDINARY_LANDINGS),
 }
@@ -1405,26 +1405,26 @@ def check_ordinary_context_predecessors(insns):
 def ordinary_context_predecessor_controls():
     valid = [
         (0, "b 0x300 <el0_context_resume>", "el1_resume_probe_run"),
-        (4, "adr x5, 0x0 <el1_resume_probe_run>", "arm64_ordinary_depart_exception"),
-        (8, f"b 0x400 <{ORDINARY_SAVE}>", "arm64_ordinary_depart_exception"),
-        (12, "adr x5, 0x500 <kernel_idle_block_enter>", "arm64_ordinary_depart_idle"),
-        (16, f"b 0x400 <{ORDINARY_SAVE}>", "arm64_ordinary_depart_idle"),
+        (4, "adr x5, 0x0 <el1_resume_probe_run>", "ordinary_depart_exception"),
+        (8, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_exception"),
+        (12, "adr x5, 0x500 <kernel_idle_block_enter>", "ordinary_depart_idle"),
+        (16, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_idle"),
         (20, "adr x5, 0x1c <ordinary_resume_from_process>",
-         "arm64_ordinary_depart_ordinary"),
-        (24, f"b 0x400 <{ORDINARY_SAVE}>", "arm64_ordinary_depart_ordinary"),
+         "ordinary_depart_ordinary"),
+        (24, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_ordinary"),
         (28, "mov x1, #0x0", "ordinary_resume_from_process"),
         (32, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_process"),
-        (36, "mov x1, #0x1", "arm64_ordinary_resume_from_irq"),
-        (40, f"b 0x600 <{ORDINARY_RESUME}>", "arm64_ordinary_resume_from_irq"),
-        (44, "bl 0x4 <arm64_ordinary_depart_exception>", "kernel_process_ext2_ordinary_park"),
-        (48, "bl 0xc <arm64_ordinary_depart_idle>", "kernel_process_ext2_ordinary_park"),
-        (50, "bl 0xc <arm64_ordinary_depart_idle>", "kernel_process_ext2_limited_park"),
-        (52, "bl 0x14 <arm64_ordinary_depart_ordinary>", "kernel_process_ext2_ordinary_park"),
+        (36, "mov x1, #0x1", "ordinary_resume_from_irq"),
+        (40, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_irq"),
+        (44, "bl 0x4 <ordinary_depart_exception>", "kernel_process_ext2_ordinary_park"),
+        (48, "bl 0xc <ordinary_depart_idle>", "kernel_process_ext2_ordinary_park"),
+        (50, "bl 0xc <ordinary_depart_idle>", "kernel_process_ext2_limited_park"),
+        (52, "bl 0x14 <ordinary_depart_ordinary>", "kernel_process_ext2_ordinary_park"),
         (56, "b 0x1c <ordinary_resume_from_process>", "kernel_idle_loop"),
         (68, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_block_return"),
         (72, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_resume_tail"),
         (76, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_ordinary_exit_return"),
-        (60, "b 0x24 <arm64_ordinary_resume_from_irq>", "irq_resume_frame"),
+        (60, "b 0x24 <ordinary_resume_from_irq>", "irq_resume_frame"),
     ]
     if check_ordinary_context_predecessors(valid):
         return ["ordinary context control: complete predecessor set rejected"]
@@ -1433,7 +1433,7 @@ def ordinary_context_predecessor_controls():
         (30, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
          "ordinary_resume_from_process"),
         (38, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
-         "arm64_ordinary_resume_from_irq"),
+         "ordinary_resume_from_irq"),
         (80, f"bl 0x800 <{CLOSE_SAVE}>", "trial_process_close_park"),
         (0x700, "msr DAIFSet, #0x2", CLOSE_RESUME),
         (0x800, "msr DAIFSet, #0x2", CLOSE_SAVE),
@@ -1454,7 +1454,7 @@ def ordinary_context_predecessor_controls():
             (64, f"b 0x600 <{ORDINARY_RESUME}>", "unrelated_caller"),
         ], f"{ORDINARY_RESUME} must be reached from"),
         ("interior restore entry", valid[:-1] + [
-            (60, "b 0x28 <arm64_ordinary_resume_from_irq+0x4>", "irq_resume_frame"),
+            (60, "b 0x28 <ordinary_resume_from_irq+0x4>", "irq_resume_frame"),
         ], "irq_resume_frame targets an interior instruction"),
     )
     failures = []
@@ -2665,13 +2665,15 @@ def relocation_counts(obj):
 
 
 def asm_takibi_entry_problems(entries, takibi_symbols, asm_symbols,
-                              relocations=None):
+                              relocations=None,
+                              generated=ASM_GENERATED_SYMBOLS):
     """Problems with assembly's calls into Takibi.
 
     `takibi_symbols` is the Takibi object's function names; `asm_symbols`
     maps each assembly object to its (defined, undefined) names;
     `relocations` maps each object to relocation_counts, to hold a generated
-    symbol to its stated number of references."""
+    symbol to its stated number of references; `generated` is the exemption
+    table."""
     relocations = relocations or {}
     asm_defined = set()
     for defined, _ in asm_symbols.values():
@@ -2683,7 +2685,7 @@ def asm_takibi_entry_problems(entries, takibi_symbols, asm_symbols,
         for name in sorted(undefined - asm_defined):
             if name not in takibi_symbols:
                 continue
-            allowed = ASM_GENERATED_SYMBOLS.get(name)
+            allowed = generated.get(name)
             if allowed is not None and os.path.basename(obj) == allowed[0]:
                 generated_used.add(name)
                 count = relocations.get(obj, {}).get(name)
@@ -2703,7 +2705,7 @@ def asm_takibi_entry_problems(entries, takibi_symbols, asm_symbols,
         problems.append(
             f"{name} is a declared assembly entry (KERNEL_ASM_ENTRIES) that "
             "no assembly object references any more; remove it")
-    for name, (obj, _) in sorted(ASM_GENERATED_SYMBOLS.items()):
+    for name, (obj, _) in sorted(generated.items()):
         if name in takibi_symbols and name not in generated_used:
             problems.append(
                 f"the generated {name} is exempted for {obj}, which no longer "

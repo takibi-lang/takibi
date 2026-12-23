@@ -1,10 +1,33 @@
-// GitHub issue #1194, #1841 slice 6: the riscv half of the boot probe that
+// GitHub issue #1194, #1841 slice 25: the riscv half of the boot probe that
 // really resumes a hand-made kernel frame (kernel/kernel/process.tkb), the
-// same names as kernel/arch/arm64/kernel/el1_resume_probe.tkb.
-// riscv stub: #1841 -- declarations only: the riscv frame, landing and
-// checks (SPP set, sepc at the landing, the markers in a0, ra and sp) are
-// not written, so nothing may link this file (ARCH_STUBS).
+// same names as kernel/arch/arm64/kernel/el1_resume_probe.tkb. The frame
+// carries markers in a0 and ra; the landing (user_entry.S) records what the
+// sret made of the hart, and this file checks it.
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
+use "kernel/arch/riscv/kernel/user_entry_extern.tkb";
+use "kernel/arch/riscv/kernel/csr_bits.tkb";
 
-extern fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize);
-extern fn arch_el1_resume_probe_run(frame: usize) -> bool;
+const EL1_RESUME_PROBE_A0: usize = 0x11940000;
+const EL1_RESUME_PROBE_RA: usize = 0x11940010;
+// sstatus.SUM: the user-access window, which a tick's frame leaves closed.
+private const EL1_RESUME_PROBE_SUM: usize = 0x40000;
+
+#[test_only]
+fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) !{unsafe} {
+    frame_handmade_kernel(frame, generation, el1_resume_probe_landing_address(), state,
+                          EL1_RESUME_PROBE_A0, EL1_RESUME_PROBE_RA);
+}
+
+// The stack at the frame's top, the markers, SIE open as the frame's SPIE
+// says, the user window closed, sscratch 0 as everywhere in S, and this
+// hart's tp.
+#[test_only]
+fn arch_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
+    let mut results: [usize; 6];
+    el1_resume_probe_checked(frame, results as []usize);
+    return results[0] == frame + EXC_CONTEXT_SIZE &&
+        results[1] == EL1_RESUME_PROBE_A0 &&
+        results[2] == EL1_RESUME_PROBE_RA &&
+        (results[3] & (RISCV_SSTATUS_SIE | EL1_RESUME_PROBE_SUM)) == RISCV_SSTATUS_SIE &&
+        results[4] == 0 && results[5] == read_tp();
+}

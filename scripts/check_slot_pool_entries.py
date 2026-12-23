@@ -116,16 +116,32 @@ FUNCTION = function_header(suffix=r"\s*\(")
 SELECTED_RESTORE_FILE = "kernel/arch/arm64/kernel/exception_frame.tkb"
 SELECTED_RESTORE = "el0_selected_context_resume"
 SELECTED_HOOK = "kernel_process_selected_el0_stack_switch_complete"
+# Each architecture's one declaration of it, with its frame type. riscv32's is
+# type-checked only: no image links it, so no linked gate reads its edge yet
+# (#1841).
+SELECTED_RESTORE_FRAMES = {
+    SELECTED_RESTORE_FILE: "ExceptionFrame",
+    "kernel/arch/riscv/kernel/user_entry.tkb": "TrapFrame",
+}
 _SELECTED_RESTORE_DECL = re.compile(
     rf"(?m)^[ \t]*(?P<kind>exception_restore)\s+(?P<entry>{SELECTED_RESTORE})\s*\{{"
-    rf"\s*frame:\s*ExceptionFrame;\s*after_switch:\s*(?P<hook>{SELECTED_HOOK});\s*\}}"
+    rf"\s*frame:\s*(?P<frame>\w+);\s*after_switch:\s*(?P<hook>{SELECTED_HOOK});\s*\}}"
 )
 
 
-def selected_restore_declaration(code):
+def selected_restore_declaration(code, frame="ExceptionFrame"):
     """Locate the two declaration tokens whose edge the linked gate verifies."""
     declarations = list(_SELECTED_RESTORE_DECL.finditer(code))
-    return declarations[0] if len(declarations) == 1 else None
+    if len(declarations) != 1 or declarations[0]["frame"] != frame:
+        return None
+    return declarations[0]
+
+
+def selected_restore_declarations(files):
+    """file -> the declaration found there, for each architecture's file."""
+    found = {path: selected_restore_declaration(code_skeleton(files.get(path, "")), frame)
+             for path, frame in SELECTED_RESTORE_FRAMES.items()}
+    return {path: row for path, row in found.items() if row}
 
 
 def functions(text):
@@ -244,7 +260,7 @@ def sleepers_in(files):
             called |= references(body)
         graph[name] = set() if name in LOCK_SLEEPS else called
     sleeping = {name for name in graph if SLEEP.match(name)}
-    if selected_restore_declaration(code_skeleton(files.get(SELECTED_RESTORE_FILE, ""))):
+    if selected_restore_declarations(files):
         # Always run the full holder analysis for the only proposed wait entry.
         # The linked gate verifies the compiler-owned edge for this declaration.
         sleeping.add(SELECTED_RESTORE)
@@ -443,8 +459,8 @@ def function_value_problems(files):
         for target in names:
             if SLEEP.match(target):
                 boundaries[target] = {"a scheduler sleep"}
-    selected = selected_restore_declaration(code_skeleton(files.get(SELECTED_RESTORE_FILE, "")))
-    if selected:
+    declared = selected_restore_declarations(files)
+    if declared:
         boundaries[SELECTED_RESTORE] = {"a scheduler sleep"}
         boundaries[SELECTED_HOOK] = {"a scheduler sleep"}
     known = set(fns) | set(boundaries)
@@ -466,8 +482,9 @@ def function_value_problems(files):
     problems = []
     for path, text in sorted(files.items()):
         code = code_skeleton(text)
+        selected = declared.get(path)
         for match in IDENTIFIER.finditer(code):
-            if path == SELECTED_RESTORE_FILE and selected and match.start() in (
+            if selected and match.start() in (
                     selected.start("entry"), selected.start("hook")):
                 # These are the declaration and its compiler-generated call,
                 # not Takibi function values. The linked gate binds this edge.
@@ -509,6 +526,12 @@ exception_restore {SELECTED_RESTORE} {{
     extra = declaration + f"\nexception_restore alternate {{ after_switch: {SELECTED_HOOK}; }}"
     if not function_value_problems({**fixture, SELECTED_RESTORE_FILE: extra}):
         raise AssertionError("selected restore hook used by an alternate entry")
+    riscv = "kernel/arch/riscv/kernel/user_entry.tkb"
+    trap = declaration.replace("ExceptionFrame", "TrapFrame")
+    if function_value_problems({**fixture, riscv: trap}):
+        raise AssertionError("the riscv32 selected restore was refused")
+    if not function_value_problems({**fixture, riscv: declaration}):
+        raise AssertionError("a riscv32 restore of the arm64 frame was accepted")
 
     # Match the global nesting check's same-block held interval, including
     # a boot entry that sleeps before acquiring and after releasing a slot.

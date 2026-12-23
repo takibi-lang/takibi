@@ -1939,7 +1939,7 @@ private fn pin_sharing_unlock(guard: sink RegionPoolGuard(PinSharingCell)[&pin_s
 
 #[test_only]
 fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
-    static_assert(sizeof(PinSharingCell) == 8, "pin sharing cell must be one word");
+    static_assert(sizeof(PinSharingCell) == sizeof(usize), "pin sharing cell must be one word");
     static_assert(PAGE_SIZE == 4096, "pin sharing layout uses one 4 KiB chunk");
     let run = match page_alloc_contiguous(1, PageOwnerTag::PoolChunk) {
         PageRunAllocResult::OutOfMemory => { return PinSharingSetupResult::NoMemory; }

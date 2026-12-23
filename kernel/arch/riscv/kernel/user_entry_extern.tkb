@@ -1,9 +1,7 @@
-// GitHub issue #1841 slice 6: the user-entry assembly names the mm/process
+// GitHub issue #1841 slices 6 and 25: the user-entry leaves the mm/process
 // core calls, the same names as kernel/arch/arm64/kernel/user_entry_extern.tkb.
-// riscv stub: #1841 -- declarations only: no riscv user_entry.S defines
-// them yet, so nothing may link this file (buildcheck_riscv32_compile.py
-// ARCH_STUBS); the slice that writes the riscv entry assembly removes the
-// marker. EXC_CONTEXT_SIZE is trap_frame.tkb's.
+// Their bodies are user_entry.S's, and the two restores' are generated from
+// user_entry.tkb's exception_restore. EXC_CONTEXT_SIZE is trap_frame.tkb's.
 use "kernel/arch/riscv/kernel/frame_ref.tkb";
 use "kernel/mm/page.tkb";
 // The preemption spin's externs, which have their assembly (#1841 slice 19).
@@ -12,6 +10,11 @@ use "kernel/arch/riscv/kernel/el1_preempt_spin_extern.tkb";
 // fence.i after writing `length` bytes of user code at `address` (identity-
 // mapped kernel view), before its executable user mapping is published.
 extern fn user_code_sync(address: usize, length: usize);
+
+// The two restores; neither returns.
+extern fn el0_context_resume(frame: sink FrameRef[process, level]) !{noreturn};
+extern fn el0_selected_context_resume(
+        selected: sink SelectedEl0Restore[process]) !{noreturn};
 
 // The DDB breakpoint lane's debug trap (ebreak), #1844 slice 2.
 extern fn kernel_ddb_breakpoint();
@@ -22,20 +25,49 @@ inline fn user_code_sync_page(page: borrow PageOwner[id])
     user_code_sync(page_physical_address(page), PAGE_SIZE);
 }
 
-// The resumed user context's registers: a0, sepc, sp (x2), tp (x4).
-extern fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
-extern fn el0_context_set_sepc(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
-extern fn el0_context_set_sp(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
-extern fn el0_context_set_tp(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize);
-extern fn el0_context_retry_syscall(frame: borrow FrameRef[process, ExceptionLevel::El0]);
-extern fn el0_context_resume(frame: sink FrameRef[process, level]) !{noreturn};
+// The resumed user context's registers, under arm64's names: a0 is what
+// neutral code calls x0. The writers are frame_ref.tkb's, since assembly here
+// names no frame offset (kernel/arch/riscv/AGENTS.md).
+fn el0_context_set_x0(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) {
+    frame_general_set(frame, 10, value);
+}
+
+// Run the ecall again: riscv_user_sync stepped sepc past it.
+fn el0_context_retry_syscall(frame: borrow FrameRef[process, ExceptionLevel::El0]) {
+    frame_sepc_set(frame, frame_sepc(frame) - RISCV_ECALL_BYTES);
+}
+const RISCV_ECALL_BYTES: usize = 4;
+
+// Resume a frame whose process the caller does not name.
+fn frame_any_resume(any: sink AnyFrame) {
+    match any {
+        AnyFrame::Frame(frame) => { el0_context_resume(frame); }
+    }
+}
+
+// What user_entry.S pushes for an ordinary kernel context, and the slot
+// close_depart_idle writes one in, with the sp to return to.
+const ORDINARY_CONTEXT_BYTES: usize = 64;
+const CLOSE_CONTEXT_BYTES: usize = 96;
 
 extern fn kernel_idle_exit_enter() !{noreturn};
 extern fn kernel_idle_yield_enter() !{noreturn};
+extern fn kernel_idle_block_enter() !{noreturn};
+extern fn kernel_idle_tick_enter() !{noreturn};
 extern fn kernel_idle_boot_enter() !{noreturn};
 extern fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn};
 
-// The kernel stack pointer (sp in S), and the user translation root (satp)
-// for a crash snapshot.
+// The kernel stack pointer (sp in S).
 extern fn kernel_stack_read_sp_riscv() -> usize;
-extern fn crash_snapshot_read_satp() -> usize;
+
+// GitHub issue #1194: resume a hand-made S frame for real and come back
+// (el1_resume_probe.tkb). The landing stores six words in `results`.
+extern fn el1_resume_probe_run(frame_address: usize, results: borrow *usize);
+fn el1_resume_probe_checked(frame_address: usize,
+        results: borrow uninit [usize; 6..]) !{unsafe}
+        ensures init(results[0..<6]) {
+    let raw: *usize = unsafe { results as *usize };
+    el1_resume_probe_run(frame_address, raw);
+    unsafe { assume_init(results[0..<6]); }
+}
+extern fn el1_resume_probe_landing_address() -> usize;

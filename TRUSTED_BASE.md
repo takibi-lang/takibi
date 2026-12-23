@@ -868,6 +868,9 @@ rules globally.
   `kernel/arch/arm64/kernel/user_entry_extern.tkb:el1_resume_probe_checked`
   trusts the landing's five register-pair stores
   (ten usize words);
+  `kernel/arch/riscv/kernel/user_entry_extern.tkb:el1_resume_probe_checked`
+  trusts its riscv32 landing's six word stores, at offsets 0 to 20 (no image
+  links it yet);
   `kernel/arch/arm64/kernel/user_entry_extern.tkb:crash_snapshot_copy_leveled_frame`
   trusts four usize
   stores in `crash_snapshot_copy_saved_frame`. The linked ELF check verifies

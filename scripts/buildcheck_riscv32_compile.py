@@ -704,7 +704,8 @@ def arch_root_extra(root):
 ARCH_ASM = ["kernel/arch/riscv/kernel/user_access.S",
             "kernel/arch/riscv/kernel/cpu_stop.S",
             "kernel/arch/riscv/kernel/caller_frame.S",
-            "kernel/arch/riscv/kernel/el1_preempt_spin.S"]
+            "kernel/arch/riscv/kernel/el1_preempt_spin.S",
+            "kernel/arch/riscv/kernel/user_entry.S"]
 
 # Coordinator decisions D5 and the #1841 slice 2 exception: every
 # `riscv stub:` marker under kernel/arch/riscv, with the issue that removes
@@ -760,6 +761,8 @@ CORE_SET = [
     "kernel/platform/soc_i9/net_absent.tkb",
     "kernel/platform/soc_i9/fan_absent.tkb",
     "kernel/kernel/syscall.tkb",
+    # #1841 slice 25: what user_entry.S and the generated entries call.
+    "kernel/arch/riscv/kernel/user_entry.tkb",
 ]
 CORE_FRONTIER = ("type-check", "Undefined function: "
                  "syscall_test_lifecycle_persistent_shell_clear")
@@ -769,12 +772,9 @@ CORE_FRONTIER = ("type-check", "Undefined function: "
 # and a name gone without its removal here is an unrecorded advance. A
 # function whose body already failed may hide further names, so a slice
 # can also add names it uncovers; it records them here.
-# #1841 slice 24: the first group is a riscv user_entry.S and its resumes
-# (slice 25); the second is what kernel/init/production.tkb and exec.tkb
-# define; the third is the platform's shutdown and the hang report.
+# #1841 slice 24: the first group is what kernel/init/production.tkb and
+# exec.tkb define; the second is the platform's shutdown and the hang report.
 CORE_UNDEFINED = frozenset("""
-el0_selected_context_resume frame_any_resume kernel_idle_block_enter
-
 kernel_ext2_reclaim_drained_note kernel_init_boot_fixture_poll
 kernel_process_child_exec_prepare kernel_process_child_exec_reap
 kernel_syscall_persistent_shell_active
@@ -931,9 +931,7 @@ def no_store_failures(arch_dir=ARCH_DIR, core_out=None):
     return bad
 
 
-ARCH_STUBS = {# Slice 6: declarations with no riscv assembly behind them.
-              "kernel/arch/riscv/kernel/user_entry_extern.tkb": "#1841",
-              "kernel/arch/riscv/kernel/el1_resume_probe.tkb": "#1841"}
+ARCH_STUBS = {}  # none since #1841 slice 25
 STUB_MARKER = "riscv stub:"
 RISCV_RUNNERS = ["Makefile"]  # plus scripts/run_riscv32_*.py, found below
 

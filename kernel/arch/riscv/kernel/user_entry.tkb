@@ -1,0 +1,118 @@
+// GitHub issue #1841 slice 25: what a synchronous trap from U means on
+// riscv32, and the two generated ways back to U; the counterpart of
+// kernel/arch/arm64/kernel/user_entry.S's el0_sync_body and of
+// exception_frame.tkb's two exception_restore. The frame carries scause and
+// stval, so nothing here reads either register after interrupts are open.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Type-checked only: no trap entry calls riscv_user_sync until the vector
+//   that also takes this kernel's interrupts exists (#1844).
+// - One hart runs user programs (user_entry.S).
+// - An instruction page fault is not resolved, as on arm64: it ends the
+//   process with SIGSEGV.
+use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+use "kernel/arch/@/kernel/syscall_entry.tkb";
+use "kernel/arch/@/kernel/exception_evidence.tkb";
+use "kernel/arch/@/kernel/csr_bits.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/arch/@/mm/user_fault.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/syscall.tkb";
+
+// The hooks run on the selected frame's stack with interrupts masked, once
+// sp has left the old one.
+exception_restore el0_context_resume {
+    frame: TrapFrame;
+    after_switch: kernel_process_stack_switch_complete;
+}
+
+exception_restore el0_selected_context_resume {
+    frame: TrapFrame;
+    after_switch: kernel_process_selected_el0_stack_switch_complete;
+}
+
+const SCAUSE_USER_LOAD_PAGE_FAULT: usize = 13;
+const SCAUSE_USER_STORE_PAGE_FAULT: usize = 15;
+
+// What the walk of this hart's root finds at a user address, added to scause:
+// scause names a missing table, a missing page and a read-only page alike
+// (mm/user_fault.tkb). Interrupts are masked, so the root is the one that
+// faulted.
+private fn riscv_user_fault_word(scause: usize, address: usize) -> usize {
+    if (address < USER_TEXT_VA ||
+        address - USER_TEXT_VA >= USER_SPACE_PAGE_COUNT * PAGE_SIZE) {
+        return scause;
+    }
+    let page: usize = (address - USER_TEXT_VA) / PAGE_SIZE;
+    let leaf: usize = mmu_user_leaf_physical(
+        mmu_root_table_of(csrr_satp()), page / USER_LEAF_ENTRY_COUNT % USER_LEAF_TABLE_COUNT);
+    if (leaf == 0) { return riscv_user_fault_syndrome(scause, false, false); }
+    let pte: usize = mmu_pte_read(leaf, page % USER_LEAF_ENTRY_COUNT);
+    return riscv_user_fault_syndrome(scause, true, pte != 0);
+}
+
+private inline fn riscv_interrupts_open() {
+    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+}
+
+// A synchronous trap from U, called with interrupts masked and the frame at
+// the top of the process's kernel stack. It returns the frame of a page fault
+// it resolved, still masked; every other way out leaves this stack through
+// one of the syscall tails and does not return.
+fn riscv_user_sync(frame_sp: usize) -> usize !{unsafe, may_block} {
+    let frame = frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation());
+    let scause: usize = frame_scause(frame);
+    if (syndrome_class(scause) == SYSCALL_SYNDROME_CLASS) {
+        riscv_user_syscall_trap(frame, scause);
+    }
+    let address: usize = frame_stval(frame);
+    if ((scause == SCAUSE_USER_LOAD_PAGE_FAULT || scause == SCAUSE_USER_STORE_PAGE_FAULT) &&
+        kernel_process_handle_el0_data_abort(riscv_user_fault_word(scause, address), address)) {
+        irq_mask_reset_user();
+        return frame_sp;
+    }
+    riscv_interrupts_open();
+    let (action, value) = kernel_el0_fault_dispatch(scause, address, frame_sp);
+    if (action == 0) {
+        // No process, or PID 1: stop with the fault's own words.
+        irq_cpu_mask();
+        riscv_exception_evidence(scause, frame_sepc(frame), address);
+    }
+    riscv_user_action(frame, action, value);
+}
+
+// The ecall. The saved sepc names it, so step past it first: a retry steps
+// back (el0_context_retry_syscall). The syscall runs with interrupts open; a
+// trap it takes builds its frame below this one.
+private fn riscv_user_syscall_trap(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                   scause: usize) !{noreturn, unsafe, may_block} {
+    frame_sepc_set(frame, frame_sepc(frame) + RISCV_ECALL_BYTES);
+    riscv_interrupts_open();
+    while (true) {
+        let (action, value) = kernel_syscall_dispatch(
+            scause, frame_syscall_number(frame),
+            frame_syscall_argument(frame, 0), frame_syscall_argument(frame, 1),
+            frame_syscall_argument(frame, 2), frame_syscall_argument(frame, 3),
+            frame_syscall_argument(frame, 4), frame_ref_address(frame));
+        // Wait for an interrupt and ask the same question again, from the
+        // saved registers. The wait keeps an event that came before it.
+        if (action != 6) { riscv_user_action(frame, action, value); }
+        interrupt_wait();
+    }
+}
+
+// The action table of a syscall or of a fault that ends the process
+// (kernel_syscall_dispatch), as arm64's .Lsyscall_action.
+private fn riscv_user_action(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                             action: usize, value: usize) !{noreturn, unsafe} {
+    let sp: usize = frame_ref_address(frame);
+    if (action == 1) { kernel_syscall_resume_return(sp, value); }
+    if (action == 2) { kernel_syscall_init_exit(value); }
+    if (action == 3) { kernel_syscall_clone_child_return(sp, value); }
+    if (action == 4) { kernel_syscall_clone_parent_return(value); }
+    if (action == 5) { kernel_syscall_block_return(sp); }
+    kernel_invariant_stop_with_frame(frame);
+}

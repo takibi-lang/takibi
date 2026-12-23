@@ -121,7 +121,7 @@ let interrupt_event_asm ~notify triple =
    it for the type checker (which rejects the declaration on a configured
    target without one) and for codegen.  GitHub issue #1671 adds riscv32:
    x1-x31 and sepc/sstatus/scause/stval, ending in sret, with only the
-   frame and dispatch keys (Riscv32_frame). *)
+   frame, dispatch and after_switch keys (Riscv32_frame). *)
 type exception_frame_kind = Aarch64_frame | Riscv32_frame
 
 let exception_frame_kind ~what triple =
@@ -138,7 +138,7 @@ let exception_frame_kind ~what triple =
 let exception_frame_key_lowered kind key =
   match kind with
   | Aarch64_frame -> true
-  | Riscv32_frame -> key = "frame" || key = "dispatch"
+  | Riscv32_frame -> List.mem key ["frame"; "dispatch"; "after_switch"]
 
 let exception_frame_lowering ~what triple =
   Result.map (fun _ -> ()) (exception_frame_kind ~what triple)

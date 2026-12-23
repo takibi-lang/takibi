@@ -29,7 +29,7 @@ run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc
     kernel identity's permissions (#1841), and enters a user
     program in U-mode that writes one line and exits through ecall.
     Requires exactly the boot line, the traps PASS line, the ring PASS
-    line, the timers PASS line, the spin, dma, plic and mmu PASS lines, the user's line and the user PASS line, and a clean finisher exit
+    line, the timers PASS line, the spin, dma, plic, mmu and contexts PASS lines, the user's line and the user PASS line, and a clean finisher exit
     within the timeout. Four vCPUs through scripts/qemu.sh under the
     host-wide lease (#719). A run that times out is refused with every
     hart's pc, sstatus, sie, sip and stimecmp and the ring and tick
@@ -76,6 +76,10 @@ and so must a satp write under ASID 0 with no flush (#1841 slice 18).
 An el1_preempt_spin.S planted to change one register in its loop, one whose
 begin address is its end, and a boot.tkb that never arms the timer for the
 spin must print the three spin FAIL lines (#1841 slice 19).
+A user_entry.S planted to lose one register, to resume a close slot on the
+resumer's stack or to reach the idle stack with interrupts open, and a
+context_check.tkb without its after_switch hook must print the contexts FAIL
+lines (#1841 slice 25).
 
 Every kernel image this script links with the real entry.S (the passing
 one and the planted probes.S and boot.tkb copies) first passes
@@ -110,11 +114,21 @@ CALLER_FRAME = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
 # the SoC harness roots do not call it.
 SPIN = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                     "el1_preempt_spin.S")
+# The kernel contexts' departures and resumes (#1841 slice 25), and the
+# callers with known registers context_check.tkb runs them from. QEMU virt's
+# kernel only, as the spin.
+USER_ENTRY = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                          "user_entry.S")
+CONTEXT_PROBE = os.path.join(HARNESS, "context_probe.S")
 # The Takibi symbols assembly may name (#1133, #1676): entry.S calls main
 # (hart 0) and secondary_main (harts 1-3) and points stvec at the
 # generated trap entry.
 TRAP_ENTRY = "riscv_trap_entry"
 ASM_ENTRIES = "main secondary_main " + TRAP_ENTRY
+# user_entry.S enters the idle loop and the stop report.
+USER_ENTRY_ENTRIES = (" kernel_idle_exit_reenter kernel_idle_yield_reenter "
+                      "kernel_idle_block_reenter kernel_idle_tick_reenter "
+                      "kernel_idle_boot_reenter kernel_invariant_evidence")
 # GitHub issue #1881: the only symbols that may hold a wfi -- entry.S's two
 # parks (SIE clear since reset) and the #1875 helpers in timer.tkb.
 WFI_SYMBOLS = ("secondary park riscv_park_wait riscv_wait_then_take_interrupt "
@@ -136,6 +150,7 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 stacks: 129 slots, two mapped, guard empty, "
             + b"all given back\n"
             + b"PASS riscv32 memory: the DTB names 8 MiB at 0x80000000\n"
+            + b"PASS riscv32 contexts: idle, swap, close slot, hooked frame\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
@@ -300,9 +315,32 @@ MEMORY_PASS = STACKS_PASS + (b"PASS riscv32 memory: the DTB names 8 MiB at "
 MEMORY_FAIL = STACKS_PASS + b"FAIL riscv32 memory: the DTB's RAM was not read\n"
 # entry.S plant: the DTB address is not kept.
 START_DTB = "    sw    s1, 0(t0)\n"
-LOAD_FAULT = MEMORY_PASS + b"FAIL riscv32 user: load page fault\n"
-STVAL_FAULT = MEMORY_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
-INSN_FAULT = MEMORY_PASS + b"FAIL riscv32 user: instruction page fault\n"
+# GitHub issue #1841 slice 25: kernel/arch/riscv/kernel/user_entry.S run by
+# kernel/tests/riscv32_kernel/context_check.tkb. Plants in the assembly: one
+# register kept in another's word, a resume that keeps the resumer's sp and a
+# departure that opens interrupts; and a frame restore without its hook, whose
+# order test/test_takibi.ml pins.
+CONTEXT_PASS = MEMORY_PASS + (b"PASS riscv32 contexts: idle, swap, close "
+                              b"slot, hooked frame\n")
+CONTEXT_FAIL = MEMORY_PASS + (b"FAIL riscv32 contexts: a kernel context did "
+                              b"not come back whole\n")
+CONTEXT_FRAME_FAIL = MEMORY_PASS + (b"FAIL riscv32 contexts: the hooked frame "
+                                    b"did not resume as written\n")
+CONTEXT_PLANTS = [
+    ("context-register", "a context that loses s11",
+     "    \\op     s11, 48(\\base)\n", "    \\op     s11, 44(\\base)\n",
+     CONTEXT_FAIL),
+    ("context-close-sp", "a close slot resumed on the resumer's stack",
+     "    lw      sp, CONTEXT_CLOSE_SP(t0)\n", "", CONTEXT_FAIL),
+    ("context-open", "a departure to idle with interrupts open",
+     "idle_stack_enter:\n    csrci   sstatus, 2\n",
+     "idle_stack_enter:\n    csrsi   sstatus, 2\n", CONTEXT_FAIL)]
+CONTEXT_CHECK = os.path.join(HARNESS, "context_check.tkb")
+CONTEXT_USE = 'use "kernel/tests/riscv32_kernel/context_check.tkb";\n'
+CONTEXT_HOOK = "    after_switch: context_after_switch;\n"
+LOAD_FAULT = CONTEXT_PASS + b"FAIL riscv32 user: load page fault\n"
+STVAL_FAULT = CONTEXT_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
+INSN_FAULT = CONTEXT_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
 RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
@@ -568,7 +606,7 @@ def compile_main(takibi, main, obj, platform):
 
 def build_kernel(takibi, out, start_text=None, probes_text=None,
                  main_text=None, platform=None, image_check=True,
-                 spin_text=None):
+                 spin_text=None, user_entry_text=None):
     """Link the kernel; platform is a SOC_PLATFORMS entry (#1628), or None
     for QEMU virt. A SoC kernel is returned as the flat image its boot ROM
     copies."""
@@ -611,6 +649,15 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
                 f.write(spin_text)
         arch_o.append(os.path.join(out, "el1_preempt_spin.o"))
         assemble(spin, arch_o[1])
+        user_entry = USER_ENTRY
+        if user_entry_text is not None:
+            user_entry = os.path.join(out, "planted_user_entry.S")
+            with open(user_entry, "w") as f:
+                f.write(user_entry_text)
+        for source, name in ((user_entry, "user_entry.o"),
+                             (CONTEXT_PROBE, "context_probe.o")):
+            arch_o.append(os.path.join(out, name))
+            assemble(source, arch_o[-1])
     head_o = []
     if platform:
         head_o = [os.path.join(out, "header.o")]
@@ -624,7 +671,8 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     if start_text is None and image_check:
         run([sys.executable, os.path.join(ROOT, "scripts",
                                           "buildcheck_riscv32_asm_invariants.py"),
-             elf, "--takibi-object", obj, "--asm-entries", ASM_ENTRIES,
+             elf, "--takibi-object", obj, "--asm-entries",
+             ASM_ENTRIES + ("" if platform else USER_ENTRY_ENTRIES),
              "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS, start_o, probes_o] + arch_o + head_o)
     if platform:
         image = os.path.join(out, "kernel.bin")
@@ -922,6 +970,24 @@ def main(argv):
     spin_outside = build_kernel(takibi, os.path.join(out, "spin-outside"),
                                 spin_text=spin_text.replace(
                                     SPIN_BEGIN, SPIN_BEGIN_AT_END))
+    with open(USER_ENTRY) as f:
+        user_entry_text = f.read()
+    context_cases = []
+    for name, what, needle, plant, expected in CONTEXT_PLANTS:
+        if user_entry_text.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (lane, needle, USER_ENTRY))
+        context_cases.append(
+            (what, build_kernel(takibi, os.path.join(out, name),
+                                user_entry_text=user_entry_text.replace(
+                                    needle, plant)),
+             expected, MACHINE, SMP))
+    context_cases.append(
+        ("a restore without its hook",
+         build_planted_arch(takibi, lane, out, "context-no-hook",
+                            CONTEXT_CHECK, CONTEXT_USE, main_text,
+                            CONTEXT_HOOK, ""),
+         CONTEXT_FRAME_FAIL, MACHINE, SMP))
     # "extern fn rv_probe_illegal();" is boot.tkb's own declaration.
     decl = "extern fn rv_probe_illegal();\n"
     if main_text.count(decl) != 1:
@@ -1016,7 +1082,7 @@ def main(argv):
                          % (lane, START_DTB))
     no_dtb = build_kernel(takibi, os.path.join(out, "no-dtb"),
                           entry_text.replace(START_DTB, ""))
-    for name, k, expected, machine, smp in stops_cases + event_cases + [
+    for name, k, expected, machine, smp in stops_cases + event_cases + context_cases + [
             ("an entry that does not keep the DTB address", no_dtb,
              MEMORY_FAIL, MACHINE, SMP),
             ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
@@ -1132,6 +1198,9 @@ def main(argv):
                 "that loses the DTB address, a notify that sets no event or "
                 "rings no sleeping hart, a wait that clears SSIP or always "
                 "sets SIE, a trap return that sets no event, "
+                "a kernel context that loses a register, comes back on the "
+                "wrong stack or leaves with interrupts open, a restore "
+                "without its hook, "
                 "aclint=off and -smp 2 print their FAIL lines; a wrong "
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
@@ -1140,7 +1209,7 @@ def main(argv):
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
-                cases=len(cases) + 32)
+                cases=len(cases) + 36)
     return 0
 
 

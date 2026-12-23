@@ -13599,14 +13599,14 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "exception_entry '%s' has unknown key '%s' (expected frame, dispatch, tail, before, after_switch, dispatch_stack, stack_guard_shift, stack_guard_stack, or stack_guard_handler)"
               name other))
         ) fields;
-        (* GitHub issue #1671: the riscv32 lowering is frame + dispatch
-           only; the other keys describe AArch64 mechanisms (TPIDR_EL1
+        (* GitHub issue #1671: the riscv32 lowering is frame, dispatch
+           and after_switch (#1841); the other keys describe AArch64 mechanisms (TPIDR_EL1
            per-core stacks, DAIF ordering) that have no riscv32 form yet. *)
         (let kind = Target_info.configured_exception_frame_kind () in
            List.iter (fun (key, _) ->
              if not (Target_info.exception_frame_key_lowered kind key) then
                raise (TypeError (loc, Printf.sprintf
-                 "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame and dispatch)"
+                 "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame, dispatch and after_switch)"
                  name key))) fields);
         (match (!dispatch_name, !tail) with
          | (Some _, None) | (None, Some _) -> ()
@@ -13698,11 +13698,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let frame_name = ref None and after_switch = ref None in
         List.iter (fun (key, value) -> match key with
           | "frame" -> frame_name := Some value
-          | "after_switch" when not (Target_info.exception_frame_key_lowered
-                                       (Target_info.configured_exception_frame_kind ()) "after_switch") ->
-              raise (TypeError (loc, Printf.sprintf
-                "exception_restore '%s' key 'after_switch' has no riscv32 lowering (riscv32 takes only frame)"
-                name))
           | "after_switch" -> after_switch := Some value
           | other -> raise (TypeError (loc, Printf.sprintf
               "exception_restore '%s' has unknown key '%s' (expected frame or after_switch)"
