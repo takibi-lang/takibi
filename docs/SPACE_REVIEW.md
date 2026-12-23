@@ -2228,3 +2228,10 @@ unchanged on qemu and -8192 on rpi5 (section alignment);
 blocks: `/bin/pipe-probe` holds its size class by sharing one two-pipe wait,
 and `/bin/signal-boundary` has 24 bytes left in its last block. The run-time costs
 stated above are unchanged. Adopted.
+
+## #2230 port claims of the production boot (reuse)
+
+The only production-scope change is the root Makefile's
+`_kernelcheck-production-qemu` recipe, which passes QEMU port numbers to the
+host-side runner. No kernel source, layout, linker flag or code generation
+changes, so the #1714 measurement is reused.
