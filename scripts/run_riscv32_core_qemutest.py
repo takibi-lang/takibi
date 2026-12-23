@@ -267,6 +267,12 @@ def write_dtb(out, name, uart_source):
     return path
 
 
+# No harness.ICOUNT here. This hart sleeps with no timer armed. Under QEMU
+# 8.2.2 with "-icount shift=0,sleep=off" the key then never arrived, and
+# QEMU's own monitor did not answer (5 of 5 boots); with sleep=on or without
+# -icount it did. The harness kernel always has a timer when it sleeps.
+# qemu-tick-window: host-ceiling one hart and no guest timer; the verdict is
+# the printed lines, and a count of idle passes that does not depend on time.
 def boot(rom, elf, dtb):
     """The transcript up to END, or until the kernel is silent too long.
     dtb: the blob in the flash window, or None for an erased one."""
@@ -275,7 +281,7 @@ def boot(rom, elf, dtb):
         % (dtb, SOC_DTB_ADDRESS)]
     process = subprocess.Popen(
         [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
-         "-m", "8M", "-smp", "1"] + harness.ICOUNT
+         "-m", "8M", "-smp", "1"]
         + loader + ["-bios", rom, "-kernel", elf, "-nographic", "-monitor", "none",
            "-serial", "stdio"],
         env=dict(os.environ, TAKIBI_QEMU_ARCH="riscv32"),
