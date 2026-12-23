@@ -1,7 +1,7 @@
 # GitHub issue #1860 (decision B, 2026-12-19): names a kernel file uses from
 # outside itself and its transitive `use` closure, and the cycles of the use
-# graph. Written by scripts/buildcheck_use_closure.py --write from both
-# kernels' --facts useclosure.tsv; checked in make kernelbuild. Shrink-only:
+# graph. Written by scripts/buildcheck_use_closure.py --write from the
+# compiles' --facts useclosure.tsv (see the Makefile rule). Shrink-only:
 # fix a `ref` row by adding the `use` it lacks, then delete the row.
 # ref<TAB>file<TAB>name<TAB>kind<TAB>declared_in | cycle<TAB>files
 cycle	kernel/arch/arm64/kernel/console.tkb,kernel/drivers/serial/pl011.tkb,kernel/printk/log.tkb
@@ -86,9 +86,6 @@ ref	kernel/arch/arm64/kernel/irq_finish.tkb	kernel_timer_tick_leave	fn	kernel/ar
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	uart_irq_after_eoi	fn	kernel/kernel/uart_irq_affinity.tkb
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	uart_irq_hang_poll	fn	kernel/kernel/uart_irq_affinity.tkb
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	workload_profile_irq_exit	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/drivers/serial/platform_uart_common.tkb	uart_isr_getc	fn	kernel/drivers/serial/pl011.tkb
-ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_discard	fn	kernel/drivers/serial/pl011.tkb
-ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	kernel/drivers/serial/pl011.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameScheduleAdmission	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameSwitch	type	kernel/kernel/process.tkb
@@ -99,7 +96,6 @@ ref	kernel/arch/arm64/kernel/secondary.tkb	LeveledFrame	type	kernel/arch/arm64/k
 ref	kernel/arch/arm64/kernel/secondary.tkb	ProcessSecondaryStart	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	TimerSwitch	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	address_space_backing_pool_init_before_secondary	fn	kernel/mm/address_space.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	ordinary_resume_from_process	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	disable_irq	fn	kernel/arch/arm64/boot/cpu.tkb
@@ -129,6 +125,7 @@ ref	kernel/arch/arm64/kernel/secondary.tkb	kernel_process_stack_idle_yield	fn	ke
 ref	kernel/arch/arm64/kernel/secondary.tkb	kernel_process_tick_charge	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	kernel_process_timer_schedule	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	kernel_stack_guard_check_interrupt	fn	kernel/kernel/process.tkb
+ref	kernel/arch/arm64/kernel/secondary.tkb	ordinary_resume_from_process	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	platform_fan_report_pass	fn	kernel/platform/qemu/fan_absent.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	platform_fan_report_pass	fn	kernel/platform/rpi5/fan.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	platform_irq_cpu_interface_init	fn	kernel/arch/arm64/kernel/gicv2.tkb
@@ -213,23 +210,10 @@ ref	kernel/drivers/net/gem_tx_wait.tkb	counter_read	fn	kernel/arch/arm64/kernel/
 ref	kernel/drivers/net/gem_tx_wait.tkb	gem_tx_slot_done	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	workload_profile_interrupt_wait	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/drivers/net/rp1_gem.tkb	delay_us	fn	kernel/platform/rpi5/pcie.tkb
-ref	kernel/drivers/net/rp1_gem.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
-ref	kernel/drivers/net/rp1_gem.tkb	kernel_ddb_dcache_clean_invalidate	fn	kernel/arch/arm64/kernel/user_entry_extern.tkb
-ref	kernel/drivers/net/rp1_gem.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
 ref	kernel/drivers/net/rp1_gem.tkb	pcie2_dma_inbound_setup	fn	kernel/platform/rpi5/pcie.tkb
-ref	kernel/drivers/net/rp1_gem.tkb	workload_profile_interrupt_wait	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/drivers/net/rp1_gem.tkb	workload_profile_note_network_rx	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/drivers/net/rp1_gem.tkb	workload_profile_note_network_tx	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/drivers/net/rp1_gem_desc.tkb	gem	global	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/drivers/net/rp1_gem_desc.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
-ref	kernel/drivers/net/virtio_net.tkb	gic_intid_clear_pending	fn	kernel/arch/arm64/kernel/gicv2.tkb
-ref	kernel/drivers/net/virtio_net.tkb	gic_intid_enable	fn	kernel/arch/arm64/kernel/gicv2.tkb
-ref	kernel/drivers/net/virtio_net.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
-ref	kernel/drivers/net/virtio_net.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
 ref	kernel/drivers/net/virtio_net.tkb	nic_irq_route	fn	kernel/kernel/nic_irq_affinity.tkb
-ref	kernel/drivers/net/virtio_net.tkb	workload_profile_interrupt_wait	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/drivers/net/virtio_net.tkb	workload_profile_note_network_rx	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/drivers/net/virtio_net.tkb	workload_profile_note_network_tx	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/drivers/net/virtio_net_tx_dma.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
 ref	kernel/drivers/net/virtio_net_tx_dma.tkb	virtio_net_tx_used_pending	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/drivers/net/virtio_net_tx_wait.tkb	VirtioRingIndex	type	kernel/drivers/virtio_ring.tkb
@@ -246,6 +230,9 @@ ref	kernel/drivers/serial/pl011_rx.tkb	uart_break_flagged	fn	kernel/drivers/seri
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_deliver	fn	kernel/drivers/serial/platform_uart_common.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_ready	fn	kernel/drivers/serial/pl011.tkb
 ref	kernel/drivers/serial/pl011_rx.tkb	uart_rx_word	fn	kernel/drivers/serial/pl011.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_isr_getc	fn	kernel/drivers/serial/pl011.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_discard	fn	kernel/drivers/serial/pl011.tkb
+ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	kernel/drivers/serial/pl011.tkb
 ref	kernel/drivers/serial/terminal_state.tkb	TerminalIoAfter	type	kernel/drivers/serial/terminal_io.tkb
 ref	kernel/drivers/serial/terminal_state.tkb	terminal_io_edit	fn	kernel/drivers/serial/terminal_io.tkb
 ref	kernel/drivers/virtio_used.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb
@@ -801,8 +788,6 @@ ref	kernel/net/tcp.tkb	NetRxCanAcquire	type	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	NetRxCanAcquire	type	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	NetRxOpened	type	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	NetRxOpened	type	kernel/drivers/net/virtio_net.tkb
-ref	kernel/net/tcp.tkb	NetRxReading	type	kernel/drivers/net/rp1_gem.tkb
-ref	kernel/net/tcp.tkb	NetRxReading	type	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	NetRxRetain	type	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	NetRxRetain	type	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	NetRxTicket	type	kernel/drivers/net/rp1_gem.tkb
@@ -828,6 +813,8 @@ ref	kernel/net/tcp.tkb	net_rx_acquire	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_rx_acquire	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	net_rx_begin_read	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_rx_begin_read	fn	kernel/drivers/net/virtio_net.tkb
+ref	kernel/net/tcp.tkb	net_rx_copy_to_user	fn	kernel/drivers/net/rp1_gem.tkb
+ref	kernel/net/tcp.tkb	net_rx_copy_to_user	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	net_rx_finish_read	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_rx_finish_read	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	net_rx_frame	fn	kernel/drivers/net/rp1_gem.tkb
@@ -836,8 +823,6 @@ ref	kernel/net/tcp.tkb	net_rx_len	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_rx_len	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	net_rx_park	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_rx_park	fn	kernel/drivers/net/virtio_net.tkb
-ref	kernel/net/tcp.tkb	net_rx_read_bytes	fn	kernel/drivers/net/rp1_gem.tkb
-ref	kernel/net/tcp.tkb	net_rx_read_bytes	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	net_rx_release	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_rx_release	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	net_rx_reply_ready	fn	kernel/drivers/net/rp1_gem.tkb

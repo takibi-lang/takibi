@@ -36,6 +36,8 @@
 // virtio_net_gic_enable() for platform_irq_init() to call once net_init()
 // has discovered the device's slot.
 
+use "kernel/kernel/process.tkb";
+use "kernel/mm/user_memory.tkb";
 use "kernel/net/netconfig.tkb";
 use "kernel/lib/init_once.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -663,9 +665,38 @@ fn net_rx_begin_read(ticket: sink NetRxTicket[0]) -> NetRxOpened {
     }
 }
 
-fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8; 0..] @ pb
+private fn net_rx_read_bytes(reading: borrow NetRxReading[pb, po]) -> [const u8; 0..] @ pb
         ensures init(result[0..<result.len]) {
     return net_rx_retained_bytes(reading.held);
+}
+
+// Keep the initialization requirement on the exact retained owner: a slice
+// taken from it first would leave only copy_to_user_span's run-time bound.
+private inline fn net_rx_retained_copy_span(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
+        start: usize, count: usize) -> UserWriteResult !{unsafe}
+        requires init(net_rx_read_bytes(reading)[0..<start + count]) {
+    return copy_to_user_span(current, range, net_rx_read_bytes(reading), start, count);
+}
+
+// Copy `count` received bytes to the user, from `offset` within the payload
+// window of the frame that starts at `payload_start` (GitHub issue #1841).
+// The bytes the device wrote are read here and not handed out, so the copy
+// is proved against this owner's own extent, and a platform without a network
+// has no bytes to promise. A window past the extent, or a span past the
+// window, is a Fault with nothing copied.
+inline fn net_rx_copy_to_user(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
+        payload_start: usize, payload_length: usize, offset: usize, count: usize)
+        -> UserWriteResult !{unsafe} {
+    let bytes = net_rx_read_bytes(reading);
+    if (payload_start <= bytes.len && payload_length <= bytes.len - payload_start &&
+        offset <= payload_length && count <= payload_length - offset) {
+        return net_rx_retained_copy_span(current, reading, range, payload_start + offset, count);
+    }
+    return UserWriteResult::Fault;
 }
 
 fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {

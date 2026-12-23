@@ -9,6 +9,9 @@ submission, completion, timeout and queue-disable statement stays verbatim.
 The occupancy import is dropped too: it reaches AArch64 kernel files, and the
 driver needs only the MachineStopped name for DDB's look (#1164), which the
 fixture never calls. The native support file declares that name.
+
+So are the copy of received bytes to a user (net_rx_copy_to_user, #1841) and
+the two kernel files it reaches: the fixture has no user memory.
 """
 import argparse
 from pathlib import Path
@@ -40,6 +43,25 @@ fn virtio_net_packet_shadows(p: borrow NetPacket[pb, po, net]) -> VirtioNetShado
 """
 
 
+USER_COPY_IMPORTS = '''use "kernel/kernel/process.tkb";
+use "kernel/mm/user_memory.tkb";
+'''
+USER_COPY_BEGIN = "// Keep the initialization requirement on the exact retained owner:"
+USER_COPY_END = "fn net_rx_restore("
+
+
+def without_user_copy(source):
+    begin, end = source.find(USER_COPY_BEGIN), source.find(USER_COPY_END)
+    if source.count(USER_COPY_BEGIN) != 1 or source.count(USER_COPY_END) != 1 \
+            or not begin < source.find("inline fn net_rx_copy_to_user(") < end:
+        raise SystemExit("virtio-net native fixture: expected the user copy just before net_rx_restore")
+    source = source[:begin] + source[end:]
+    try:
+        return layout_replace_once(source, USER_COPY_IMPORTS, "")
+    except AnchorCountError:
+        raise SystemExit("virtio-net native fixture: expected exactly one pair of user copy imports") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -54,6 +76,7 @@ def main():
         source = layout_replace_once(source, 'use "kernel/lib/occupancy.tkb";\n', "")
     except AnchorCountError:
         raise SystemExit("virtio-net native fixture: expected exactly one occupancy import") from None
+    source = without_user_copy(source)
     # GitHub issue #1416: the ring shadows are the capability's private
     # fields; the fixture's checks read them through these, which only the
     # driver's own file (this copy) can define.

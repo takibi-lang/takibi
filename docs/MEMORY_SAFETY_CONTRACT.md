@@ -167,10 +167,11 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span` is reached from `syscall_pipe_copy_out`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
 `syscall_readlinkat_executable`, `syscall_write_sockaddr_in`,
-`tcp_retained_rx_copy_span`, `tcp_rx_copy`.
-The retained TCP read path reaches the span entry indirectly:
-`tcp_retained_rx_read` calls `tcp_retained_rx_copy_span`, which makes
-the direct call.
+`net_rx_retained_copy_span`, `tcp_rx_copy`.
+The retained TCP read path reaches the span entry through the network
+driver: `tcp_retained_rx_read` calls the driver's `net_rx_copy_to_user`,
+which checks the payload window and calls `net_rx_retained_copy_span`,
+which makes the direct call.
 The inventory covers these direct calls; scalar writes, mapped pages
 and external stores have separate boundaries below.
 `scripts/buildcheck_copyout_caller_inventory.py` compares the two caller

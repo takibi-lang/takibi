@@ -27,8 +27,6 @@ from pass_line import CaseCount, report_pass
 
 
 def retained_rx_cases(repo: Path):
-    tcp_path = Path("kernel/net/tcp.tkb")
-    tcp = (repo / tcp_path).read_text(encoding="ascii")
     rx_path = Path("kernel/drivers/net/virtio_net_tx_dma.tkb")
     rx = (repo / rx_path).read_text(encoding="ascii")
     driver_path = Path("kernel/drivers/net/virtio_net.tkb")
@@ -39,27 +37,30 @@ def retained_rx_cases(repo: Path):
             raise ValueError(f"retained RX control anchor is not unique: {old!r}")
         return source.replace(old, new)
 
-    call = "tcp_retained_rx_copy_span(current, reading, range, payload_start + offset, count)"
+    call = "net_rx_retained_copy_span(current, reading, range, payload_start + offset, count)"
+    loan = ("inline fn net_rx_copy_to_user(\n"
+            "        current: borrow ProcessCurrent[process, ProcessState::Running],\n"
+            "        reading: borrow NetRxReading[pb, po],")
     unchecked_view = "return bytes[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + length]"
-    bad_prefix = ("required initialized by 'tcp_retained_rx_copy_span'", "may be uninitialized here")
+    bad_prefix = ("required initialized by 'net_rx_retained_copy_span'", "may be uninitialized here")
     return [
-        ("retained RX copy past the owner's extent", tcp_path,
-         edit(tcp, call, call.replace(", count)", ", count + 1)")), bad_prefix),
-        ("retained RX copy with another owner's length", tcp_path,
-         tcp + """
+        ("retained RX copy past the owner's extent", driver_path,
+         edit(driver, call, call.replace(", count)", ", count + 1)")), bad_prefix),
+        ("retained RX copy with another owner's length", driver_path,
+         driver + """
 private fn retained_rx_wrong_owner(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         a: borrow NetRxReading[ab, ao], b: borrow NetRxReading[bb, bo],
         range: borrow UserWriteRange[process]) -> UserWriteResult !{unsafe} {
     let bytes = net_rx_read_bytes(a);
-    return tcp_retained_rx_copy_span(current, b, range, 0, bytes.len);
+    return net_rx_retained_copy_span(current, b, range, 0, bytes.len);
 }
-""", ("'b' is required initialized by 'tcp_retained_rx_copy_span'", "is not shown initialized")),
-        ("retained RX use after returning the loan", tcp_path,
-         edit(tcp, "    let mut written = false;\n    if (payload_start <= bytes.len",
-              "    net_rx_finish_read(reading);\n"
-              "    let mut written = false;\n    if (payload_start <= bytes.len"),
-         ("cannot show the requires clause of 'tcp_retained_rx_copy_span'", "its place or bounds")),
+""", ("required initialized by 'net_rx_retained_copy_span'", "is not shown initialized")),
+        ("retained RX use after returning the loan", driver_path,
+         edit(edit(driver, loan, loan.replace("borrow NetRxReading", "sink NetRxReading")),
+              "    if (payload_start <=",
+              "    net_rx_finish_read(reading);\n    if (payload_start <="),
+         ("cannot show the requires clause of 'net_rx_retained_copy_span'", "its place or bounds")),
         ("retained RX without an RX completion", rx_path,
          rx + """
 private fn retained_rx_forged(len: {0..<1515 as u16}, slot: u8,

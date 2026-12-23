@@ -5,7 +5,8 @@ GitHub issue #1543. docs/MEMORY_SAFETY_CONTRACT.md names the direct callers
 of `copy_to_user` and `copy_to_user_span` in two sentences of the form
 "`<entry>` is reached from `a`, `b` and the `x` arm of `c`." The prose
 drifted once: it named the outer `tcp_retained_rx_read` after the call moved
-into `tcp_retained_rx_copy_span`. This check reads those two sentences
+into `tcp_retained_rx_copy_span` (since #1841 the driver's
+`net_rx_retained_copy_span`). This check reads those two sentences
 (backticked names; a name followed by "arm of" is a branch label, not a
 function) and compares each set with the direct function-level callers in
 the QEMU and RPi5 callgraph.tsv tables. It parses no Takibi source.
@@ -179,10 +180,10 @@ def moved_edge(rows):
     out = []
     for row in rows:
         row = dict(row)
-        if row["name"] == "tcp_retained_rx_copy_span":
+        if row["name"] == "net_rx_retained_copy_span":
             row["callees"] = [e for e in row["callees"]
                               if callee_name(e) != "copy_to_user_span"]
-        if row["name"] == "tcp_retained_rx_read":
+        if row["name"] == "net_rx_copy_to_user":
             row["callees"] = row["callees"] + ["copy_to_user_span@-"]
         out.append(row)
     return out
@@ -220,8 +221,8 @@ def main(argv):
         for error in errors:
             print(f"FAIL copyout-caller-inventory: {error}", file=sys.stderr)
         return 1
-    stale = text.replace("`tcp_retained_rx_copy_span`, `tcp_rx_copy`",
-                         "`tcp_retained_rx_read`, `tcp_rx_copy`")
+    stale = text.replace("`net_rx_retained_copy_span`, `tcp_rx_copy`",
+                         "`net_rx_copy_to_user`, `tcp_rx_copy`")
     controls = {
         "stale outer caller name": (stale, tables),
         "direct edge moved to the outer function":
