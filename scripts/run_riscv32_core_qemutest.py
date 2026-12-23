@@ -10,13 +10,17 @@ run_riscv32_core_qemutest.py [--controls] <takibi> <build-dir>
     process table each time and compares the page, slot and record counts.
     Then the hart idles. Two bytes are sent to its UART, each a second after
     the kernel says that it waits; each must come through the PLIC and wake
-    it, and it must have slept in between. Requires "core: boot thread
-    ready", both PASS lines and no FAIL line before "core: end".
+    it, and it must have slept in between. Before that it reads a DTB of the
+    takibi-hardware SoC's shape (soc_dtb), which QEMU's loader device puts at
+    the SoC's address in the flash window: the UART there is PLIC source 1,
+    not 10. Requires "core: boot thread ready", the three PASS lines and no
+    FAIL line before "core: end".
 
 --controls also plants, in core_boot.tkb, a round that does not reset the
 table, a slot count left low, an event at every idle pass so that the hart
 never sleeps, and a UART receive interrupt left off. The first three must
-print their FAIL line, and none may print the PASS line it breaks."""
+print their FAIL line, and none may print the PASS line it breaks. The same
+for the unplanted kernel with a DTB that names source 10, and with none."""
 import os
 import select
 import subprocess
@@ -25,6 +29,7 @@ import time
 
 import buildcheck_riscv32_compile as compile_check
 import run_riscv32_kernel_qemutest as harness
+from make_fdt_fixture import Builder
 from pass_line import report_pass
 
 ROOT = harness.ROOT
@@ -39,6 +44,9 @@ ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
 READY = b"core: boot thread ready"
 PASS = b"PASS riscv32 core: stacks run out and come back"
 PASS_KEY = b"PASS riscv32 core: a key wakes the sleeping hart"
+PASS_DTB = b"PASS riscv32 core: the SoC's DTB is read from the flash window"
+MISREAD = b"the SoC's DTB is misread: source "
+SOC_DTB_ADDRESS = 0x20200000  # Soc_map's flash_base + flash_dtb_offset
 # What the kernel prints when it is about to wait for a key.
 WAITS = (b"core: idle\n", b"core: first key\n")
 KEY_AFTER = 1.0
@@ -93,12 +101,78 @@ def build(takibi, out, main_text=None):
     return elf
 
 
-def boot(rom, elf):
-    """The transcript up to END, or until the kernel is silent too long."""
+def soc_dtb(uart_source=1):
+    """The nodes and numbers of takibi-hardware's models/soc_model/src/gen.ml
+    (read at its commit 5ca9c34) that this kernel looks at, as a blob."""
+    b = Builder()
+    cells = b.cells
+    b.begin("")
+    b.prop("#address-cells", cells(1))
+    b.prop("#size-cells", cells(1))
+    b.prop("compatible", b"takibi-hardware,soc\0")
+    b.begin("cpus")
+    b.prop("#address-cells", cells(1))
+    b.prop("#size-cells", cells(0))
+    b.prop("timebase-frequency", cells(1000000))
+    b.begin("cpu@0")
+    b.prop("device_type", b"cpu\0")
+    b.prop("reg", cells(0))
+    b.prop("compatible", b"riscv\0")
+    b.begin("interrupt-controller")
+    b.prop("#interrupt-cells", cells(1))
+    b.prop("interrupt-controller", b"")
+    b.prop("compatible", b"riscv,cpu-intc\0")
+    b.prop("phandle", cells(1))
+    b.end()
+    b.end()
+    b.end()
+    b.begin("memory@80000000")
+    b.prop("device_type", b"memory\0")
+    b.prop("reg", cells(0x80000000, 0x7FF000))
+    b.end()
+    b.begin("soc")
+    b.prop("#address-cells", cells(1))
+    b.prop("#size-cells", cells(1))
+    b.prop("compatible", b"simple-bus\0")
+    b.prop("ranges", b"")
+    b.begin("interrupt-controller@c000000")
+    b.prop("compatible", b"sifive,plic-1.0.0\0riscv,plic0\0")
+    b.prop("reg", cells(0x0C000000, 0x400000))
+    b.prop("#address-cells", cells(0))
+    b.prop("#interrupt-cells", cells(1))
+    b.prop("interrupt-controller", b"")
+    b.prop("interrupts-extended", cells(1, 11, 1, 9))
+    b.prop("riscv,ndev", cells(1))
+    b.prop("phandle", cells(2))
+    b.end()
+    b.begin("serial@10000000")
+    b.prop("compatible", b"ns16550a\0")
+    b.prop("reg", cells(0x10000000, 0x100))
+    b.prop("interrupt-parent", cells(2))
+    b.prop("interrupts", cells(uart_source))
+    b.end()
+    b.end()
+    b.end()
+    return b.finish([])
+
+
+def write_dtb(out, name, uart_source):
+    path = os.path.join(out, name)
+    with open(path, "wb") as f:
+        f.write(soc_dtb(uart_source))
+    return path
+
+
+def boot(rom, elf, dtb):
+    """The transcript up to END, or until the kernel is silent too long.
+    dtb: the blob in the flash window, or None for an erased one."""
+    loader = [] if dtb is None else [
+        "-device", "loader,file=%s,addr=%#x,force-raw=on"
+        % (dtb, SOC_DTB_ADDRESS)]
     process = subprocess.Popen(
         [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
          "-m", "8M", "-smp", "1"] + harness.ICOUNT
-        + ["-bios", rom, "-kernel", elf, "-nographic", "-monitor", "none",
+        + loader + ["-bios", rom, "-kernel", elf, "-nographic", "-monitor", "none",
            "-serial", "stdio"],
         env=dict(os.environ, TAKIBI_QEMU_ARCH="riscv32"),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -147,11 +221,13 @@ def main(argv):
             image = build(takibi, os.path.join(out, name),
                           source.replace(needle, plant))
             planted.append((what, reason, broken, image))
+    good = write_dtb(out, "soc.dtb", 1)
+    wrong = write_dtb(out, "source10.dtb", 10)
     harness.lease(1)
-    text, seconds = boot(rom, kernel)
+    text, seconds = boot(rom, kernel, good)
     sys.stdout.write(text.decode(errors="replace"))
     if FAIL in text or not all(
-            line in text for line in (READY, PASS, PASS_KEY, END)):
+            line in text for line in (READY, PASS_DTB, PASS, PASS_KEY, END)):
         print("FAIL %s: a PASS line is missing or a FAIL line is there" % LANE,
               file=sys.stderr)
         return 1
@@ -162,7 +238,7 @@ def main(argv):
                     % seconds, boots=1)
         return 0
     for what, reason, broken, image in planted:
-        text, _ = boot(rom, image)
+        text, _ = boot(rom, image, good)
         # Every plant but the first two boots as far as the wait for a key.
         reached = READY if broken == PASS else WAITS[0].strip()
         if (reached not in text or broken in text
@@ -171,8 +247,17 @@ def main(argv):
                   % (LANE, what, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
+    for what, dtb, seen in (
+            ("a DTB whose UART is on source 10", wrong, b"10 context 1 harts 1"),
+            ("an erased flash", None, b"0 context 0 harts 0")):
+        text, _ = boot(rom, kernel, dtb)
+        if FAIL + MISREAD + seen not in text or PASS_DTB in text:
+            print("FAIL %s-controls: %s was not refused: %r"
+                  % (LANE, what, text[-1500:]), file=sys.stderr)
+            return 1
+        print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
-                % len(PLANTS), boots=1 + len(PLANTS))
+                % (len(PLANTS) + 2), boots=3 + len(PLANTS))
     return 0
 
 

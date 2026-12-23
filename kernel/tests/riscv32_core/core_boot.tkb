@@ -48,6 +48,45 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     kernel_boot_log("core: end\n");
 }
 
+// The takibi-hardware SoC's DTB, as data: the runner puts one of its shape
+// where the SoC's flash has it. QEMU's own DTB differs in what matters here:
+// it lies in RAM, and its UART is on another PLIC source. Read with Sv32 on,
+// so the flash window's mapping is checked too (#1844).
+const SOC_DTB_ADDRESS: usize = 0x20200000;
+
+#[test_only]
+fn soc_dtb_check() !{unsafe} {
+    let mut uart_source: usize = 0;
+    match fdt_find_compatible_one_cell_interrupt(SOC_DTB_ADDRESS, bs"ns16550a") {
+        FdtOneCellInterruptResult::Found(source) => { uart_source = source; }
+        FdtOneCellInterruptResult::NotFound => {}
+        FdtOneCellInterruptResult::Invalid => {}
+    }
+    let mut context: usize = 0;
+    match fdt_find_plic_s_context(SOC_DTB_ADDRESS, 0) {
+        FdtPlicContextResult::Found(index) => { context = index; }
+        FdtPlicContextResult::NotFound => {}
+        FdtPlicContextResult::Invalid => {}
+    }
+    let mut harts: usize = 0;
+    match fdt_count_harts(SOC_DTB_ADDRESS) {
+        FdtHartCountResult::Found(count) => { harts = count; }
+        FdtHartCountResult::NotFound => {}
+        FdtHartCountResult::Invalid => {}
+    }
+    if (uart_source == 1 && context == 1 && harts == 1) {
+        kernel_boot_log("PASS riscv32 core: the SoC's DTB is read from the flash window\n");
+        return;
+    }
+    kernel_log_begin_fragment();
+    uart_puts("FAIL riscv32 core: the SoC's DTB is misread: source ");
+    uart_put_udec(uart_source);
+    uart_puts(" context "); uart_put_udec(context);
+    uart_puts(" harts "); uart_put_udec(harts);
+    uart_puts("\n");
+    kernel_log_end_fragment();
+}
+
 fn secondary_main(hartid: usize) {}
 
 // Create processes until one is refused.
@@ -169,6 +208,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     boot_phase_end(phase);
     kernel_process_execution_reset();
     kernel_boot_log("core: boot thread ready\n");
+    soc_dtb_check();
     let mut ok: bool = stack_round("first", RoundEnd::Pages, false);
     ok = stack_round("pages", RoundEnd::Pages, true) && ok;
     let (open, taken) = stack_window_counts();
