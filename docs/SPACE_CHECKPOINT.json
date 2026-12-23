@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "85f9e18b8f3c19fb4d721b9f68bcbb8c02433e96057ae480e9353f5ee6d41ccb",
-  "workload": "Issue #2135 slice 3: the exec functions split the scratch buffer once and pass its parts; the borrow list keeps the end of a constant range. Accounting boundary: scripts/space_delta.py against issue-2135-c, both linked arm64 kernels and production images. Previous review: issue #2135 slice C.",
+  "source_sha256": "f28caeba6d6b8ba1a0149264b5e6e2f91c4d5797feaa7841f3af19da7e415b2d",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto faea21ed: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f4bf6949: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 2e4b2bd1: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1841 slice 21: the riscv32 SSWI reason word, the kept DTB address and the soc_i9 platform functions. Accounting boundary: both linked arm64 kernels and production images, by hash of the flat image against 62cfa0dd2 (slice 20). Previous review: issue #1841 slice 20.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Code only: production and test text shrink by 40 bytes on both boards. syscall_exec_script_prefix grows by 28 bytes on RPi5 and 44 on QEMU; the other three exec functions shrink by more. Data, BSS and usable_ram_start are unchanged; no storage or allocation is added.",
+  "assessment": "arm64: the four images are equal to their base; no file they link changes. riscv32: 20 bytes of .bss (four reason words and the DTB address), linked by the QEMU and SoC harnesses.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
