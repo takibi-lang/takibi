@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2531 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2559 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 430 |
+| compiler | 458 |
 | kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
@@ -98,21 +98,21 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 21 |
 | runtime-check | 11 |
-| test | 773 |
+| test | 774 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1474 |
+| review | 1501 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 404 |
+| type system | 430 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 796 |
-| test | 552 |
+| test | 554 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 177 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 723 |
+| 2026-12 | 205 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 751 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 160 | 7 | 21 | 519 | 1 | 723 |
+| 2026-12 | 8 | 5 | 2 | 161 | 7 | 21 | 546 | 1 | 751 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 138 | 9 | 12 | 246 | 173 | 145 | 723 |
+| 2026-12 | 164 | 9 | 12 | 246 | 175 | 145 | 751 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -579,3 +579,31 @@ every total and trend below leaves them out.
 | D3337 | 2026-12-23 | compiler | a function parameter with the identity of an outer value, usize @ n, was accepted as a plain usize | type system | #1718 |
 | D3338 | 2026-12-23 | compiler | a match lost the bounds check of a subslice, or a correct program was refused, depending on the file name | type system | #2299 |
 | D3339 | 2026-12-23 | compiler | Maybe::Just(mut v) ended in Unknown variant: Maybe | test | - |
+| D3340 | 2026-12-23 | compiler | Maybe(exists l: addr. G[l]) was accepted as Maybe(G[m]), so a guard of one lock released another | type system | #2304 |
+| D3341 | 2026-12-23 | compiler | two calls of a function whose result has an exists shared the identity of their arguments; correct programs were refused | type system | #2305 |
+| D3342 | 2026-12-23 | compiler | changes_witness ran while a witness was live inside a generic variant | type system | #2105 |
+| D3343 | 2026-12-23 | compiler | a lock guard annotation on a function returning Maybe(Guard) had no effect | type system | #2098 |
+| D3344 | 2026-12-23 | compiler | a held projected lock was forgotten when its owner passed through a generic variant | type system | #2244 |
+| D3345 | 2026-12-23 | compiler | a stack slice matched out of Maybe(Maybe(slice)) could be returned | type system | #2089 |
+| D3346 | 2026-12-23 | compiler | a type argument with a wrong index count, an unknown name or an incomplete struct was accepted or ended in an internal compiler error | type system | - |
+| D3347 | 2026-12-23 | compiler | (k as i8) as usize proved an index with the value of k | type system | #2309 |
+| D3348 | 2026-12-23 | compiler | a proof about one cast was read for the expression around it | type system | #2081 |
+| D3349 | 2026-12-23 | compiler | a division was accepted because sizeof stood at the start of the divisor | type system | #2095 |
+| D3350 | 2026-12-23 | compiler | a refined cast between wire and host order was not checked | type system | #2021 |
+| D3351 | 2026-12-23 | compiler | a usize loop to 2^32 lost its entry test on a 64-bit target | test | #2016 |
+| D3352 | 2026-12-23 | compiler | a range computed while the counter's type was open was kept after that type became narrower | type system | #1717 |
+| D3353 | 2026-12-23 | compiler | an array of 2^32 or more elements got a shorter length | type system | #2217 |
+| D3354 | 2026-12-23 | compiler | n * 2^31 * 2^32 was equal to 0 in static arithmetic | type system | #1529 |
+| D3355 | 2026-12-23 | compiler | b[(k * 2) as usize] ended the compiler with an exception | test | - |
+| D3356 | 2026-12-23 | compiler | a u16be value cast to a refined u16be was checked by its bytes and not by its number | type system | #2021 |
+| D3357 | 2026-12-23 | compiler | a function whose end could be reached returned 0 where its result type excludes 0 | type system | #2023 |
+| D3358 | 2026-12-23 | compiler | permit_give(1) made a private linear handle; a null and an unaligned pointer were made the same way | type system | #2147 |
+| D3359 | 2026-12-23 | compiler | a cast to a struct with a private handle in a field made that handle | type system | #2328 |
+| D3360 | 2026-12-23 | compiler | two parameters, fields or enum cases of one name were accepted and a linear value was lost | type system | #2215 |
+| D3361 | 2026-12-23 | compiler | an owner kept from the last iteration passed as the owner of this one | type system | #2084 |
+| D3362 | 2026-12-23 | compiler | a guard in a variant or tuple local was not seen by the lock order and IRQ checks | type system | #1776 |
+| D3363 | 2026-12-23 | compiler | a holder counted as an IRQ guard after its guard was moved out | type system | #2317 |
+| D3364 | 2026-12-23 | compiler | an exception function could unmask and then call an interrupt function | type system | #2226 |
+| D3365 | 2026-12-23 | compiler | an unmask to the right of && counted as always executed | type system | #2041 |
+| D3366 | 2026-12-23 | compiler | a second root word switched off the check of the first | type system | #2265 |
+| D3367 | 2026-12-23 | compiler | an owner lockword with free value 3 could be acquired twice | type system | #2246 |
