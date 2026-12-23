@@ -2409,3 +2409,10 @@ A type rule for addresses, slices and function values; no code generation
 changes. The compiler with it compiles the 31 kernel commands of a build to
 the same objects as the compiler of issue #2211. No kernel source changes.
 The pool workload is not repeated. Adopted.
+
+## #2299: a generic instance's definition proves nothing (measured)
+
+Code generation reads a match payload's type from the checked instance. The
+compiler with it compiles the 31 kernel commands of a build to the same
+objects as the compiler of issue #1718. No kernel source changes. The pool
+workload is not repeated. Adopted.
