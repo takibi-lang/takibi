@@ -33604,6 +33604,112 @@ let mut p1: P; let mut p2: P;
         [ "({5..<9 as usize}, u8)"; "(&S, u8)" ];
       ignore (infer (global "({0..<9 as usize}, u8)"))) ]
 
+(* GitHub issues #2145, #2144, #2146: a number whose type is still open is
+   judged by the type that the rest of the program gives it. *)
+let open_number_tests =
+  let t = Alcotest.test_case in
+  let decls = {|struct S { a: usize; b: usize; }
+struct Fields { flag: bool; slot: {0..<8 as usize}; }
+enum Col: u8 { A = 0; B = 1; }
+variant Var { None; Some(usize); }
+linear view Guard;
+generic variant Mb(T: type) { No; Just(T); }
+extern fn ext(x: usize) -> usize;
+|} in
+  let get = "fn get(i: {0..<8 as usize}) -> usize { return i as usize; }\n" in
+  let outcome src =
+    match infer src with
+    | _ -> None
+    | exception Types.TypeError (loc, msg) -> Some [loc, msg]
+    | exception Types.MultiTypeError errors -> Some errors in
+  let refused label fragment src =
+    match outcome src with
+    | None -> Alcotest.failf "%s was accepted" label
+    | Some errors ->
+        if not (List.exists (fun (_, msg) -> contains_substring msg fragment) errors)
+        then Alcotest.failf "%s: unexpected %s" label
+               (String.concat "; " (List.map snd errors)) in
+  let accepted label src =
+    match outcome src with
+    | None -> ()
+    | Some errors -> Alcotest.failf "%s was refused: %s" label
+        (String.concat "; " (List.map snd errors)) in
+  let targets = [ "bool"; "Col"; "Var"; "Guard"; "&S"; "&mut S"; "S"; "[]u8";
+    "[u8; 4..]"; "fn(usize) -> usize"; "SrcLoc"; "*u8"; "*io u32"; "*align(64) u8" ] in
+  [ t "a number under a name is no other kind of value" `Quick (fun () ->
+      List.iter (fun ty ->
+        List.iter (fun (label, body) ->
+          refused (label ^ " as " ^ ty) "#2145"
+            (Printf.sprintf "%sfn take(x: %s) {}\nfn f() { %s }" decls ty body))
+          [ "a literal", "let g = 7; take(g);";
+            "a sum", "take(7 + 1);";
+            "a sum of names", "let a = 7; let b = a + 1; take(b);" ]) targets);
+    t "nor through a store, a return or a tuple" `Quick (fun () ->
+      List.iter (fun (label, src) -> refused label "#2145" (decls ^ src))
+        [ "store", "fn f(p: &mut Fields) { let g = 2; p.flag = g; }";
+          "return", "fn f() -> bool { let g = 2; return g; }";
+          "let", "fn f() { let x: bool = 1 + 1; }";
+          "tuple", "fn take(x: (bool, usize)) {}\nfn f() { take((2, 1)); }";
+          "payload", "fn take(x: Mb(bool)) {}\nfn f() { take(Mb::Just(2)); }";
+          "comparison", "fn f(p: *u8) -> bool { return p == 4096; }" ]);
+    t "a DMA owner is not made from a number" `Quick (fun () ->
+      List.iter (fun value -> refused value "#2145" (Printf.sprintf
+        {|linear opaque struct Tok;
+fn f() -> *Tok { let n = 1; return %s; }|} value)) [ "n"; "n + 1" ];
+      refused "a literal at its use, in unsafe" "a number is not a value" {|struct SpinLock { word: usize; }
+struct TaskMutex { word: usize; }
+struct dma_fixed RxBuf { private data: [u8; 64]; }
+private let mut rx: RxBuf align(64);
+fn second_owner(device: *RxBufDevice) -> *RxBufDevice !{unsafe} {
+    let n = 1 as usize;
+    let cpu: *RxBufCpu = unsafe { 1 };
+    let s = dma_cpu_slice(cpu, RxBuf);
+    s[0] = 7;                                 // the device owns rx here
+    end(dma_begin_rx(cpu, RxBuf));
+    return device;
+}
+fn end(d: sink *RxBufDevice) {}|});
+    t "a literal must be in the range that its type gets" `Quick (fun () ->
+      List.iter (fun body -> refused body "#2144"
+        (Printf.sprintf "%s%sfn f() -> usize { %s }" decls get body))
+        [ "let p = 100; return get(p);";
+          "let mut p = 1; p = 100; return get(p);";
+          "let mut p = 1; if (ext(1) == 3) { p = 100; } return get(p);";
+          "let (p, q) = (100, 1); return get(p);";
+          "let p = match ext(1) { 0 => { 1 } _ => { 100 } }; return get(p);";
+          "let a = 100; let b = a + 1; return get(b);";
+          "let a = 6; let b = 6; return get(a + b);";
+          "let p = 1 << 6; return get(p);";
+          "let n = 8; let k = 3; if (k < n) { return get(k); } return get(n);";
+          "let p = ~5; return get(p);";
+          "let m = Mb::Just(100); match m { Mb::No => { return 0; } \
+             Mb::Just(x) => { return get(x); } }" ]);
+    t "a literal inside a tuple or a payload too (#2146)" `Quick (fun () ->
+      List.iter (fun (ty, value) -> refused value "#2144"
+        (Printf.sprintf "%sfn take(x: %s) {}\nfn f() { take(%s); }" decls ty value))
+        [ "({0..<8 as usize}, usize)", "(100, 1)";
+          "Mb({0..<8 as usize})", "Mb::Just(100)" ]);
+    t "correct numbers need no annotation" `Quick (fun () ->
+      List.iter (fun body -> accepted body
+        (Printf.sprintf "%s%sfn f() -> usize { %s }" decls get body))
+        [ "let p = 3; return get(p);";
+          "let p = 7 - 4; return get(p);";
+          "return get(7 - 4);";
+          "let mut p = 1; p = 7; return get(p);";
+          "let (p, q) = (3, 100); return get(p) + q;";
+          "let p = 100; return p;";
+          "let a = 100; let b = a + 1; return b;";
+          "let mut k = 3; while (k < 8) { get(k); k = 7; } return 0;";
+          "let k = 3; if (k == 4 + 5) { return get(k); } return 0;";
+          "let k = 3; let mut a: [usize; 4] = {1, 2, 3, 4}; return a[k];";
+          "let p = -1; let q: i32 = p; return 0;";
+          "let m = Mb::Just(3); match m { Mb::No => { return 0; } \
+             Mb::Just(x) => { return get(x); } }" ]);
+    t "a literal address written at its use stays accepted" `Quick (fun () ->
+      accepted "literal" "fn take(p: *u8) {}\nfn f() { take(0x10000000); }";
+      accepted "literal in unsafe"
+        "fn f() !{unsafe} { let p: *io u32 = unsafe { 0x10000000 }; }") ]
+
 (* GitHub issue #988: --require-execution-model. Each case writes its files
    and policy to a fresh directory, parses them as distinct source files
    (as bin/main.ml does) and runs Execution_model_policy.check. The
@@ -42876,6 +42982,7 @@ let named_groups_unisolated = [
   "net-capability", net_capability_tests;
   "protocol-state-access", sealed_access_tests;
   "byte-claims", byte_claim_tests;
+  "open-numbers", open_number_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
 ]

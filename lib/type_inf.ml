@@ -3673,8 +3673,91 @@ type pointer_width_check =
      `(a op b) as T`; recorded when the operand is an unparenthesized
      arithmetic BinOp, judged once literal types have resolved. *)
   | Cast_operand of Ast.loc * Ast.binop * ty * ty
+  (* GitHub issues #2145, #2144, #2146: a literal, or an operator over open
+     operands, has a type variable for its type, and a variable unifies with
+     anything. Judged by the type that the rest of the program gave it. *)
+  | Open_number of Ast.expr * ty
 
 let pending_pointer_width_checks : pointer_width_check list ref = ref []
+
+(* Operands of a recorded [Open_number]: they share its type variable, and a
+   range is a claim about the result only (`7 - 4` as {0..<4}). *)
+let open_number_operands : unit Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 64
+
+(* Numbers written as a side of a comparison (`k < 8`). They take the type of
+   the other side but do not become a value of it, so no range is asked. *)
+let compared_numbers : unit Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 64
+
+(* Literals written where a pointer is expected; the rules of that place
+   have already judged them (#316, #659, #1420). *)
+let direct_pointer_literals : unit Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 64
+
+let record_open_number (e : Ast.expr) ty =
+  (match e.desc with
+   | Ast.BinOp ((Ast.Lt | Ast.Gt | Ast.Le | Ast.Ge | Ast.Eq | Ast.Ne), a, b) ->
+       List.iter (fun x -> Local_bindings.Expr_table.replace compared_numbers x ())
+         [a; b]
+   | _ -> ());
+  match e.desc, repr ty with
+  | (Ast.IntLit _ | Ast.BinOp _ | Ast.Bnot _), TVar { contents = Unbound _ } ->
+      (match e.desc with
+       | Ast.BinOp (_, a, b) ->
+           Local_bindings.Expr_table.replace open_number_operands a ();
+           Local_bindings.Expr_table.replace open_number_operands b ()
+       | Ast.Bnot a -> Local_bindings.Expr_table.replace open_number_operands a ()
+       | _ -> ());
+      pending_pointer_width_checks :=
+        Open_number (e, ty) :: !pending_pointer_width_checks
+  | _ -> ()
+
+(* Whether a number may have the type; Some why when it may not. Every
+   constructor is named: a new type is decided here. *)
+let open_number_error (e : Ast.expr) ty =
+  let what = match e.desc with
+    | Ast.IntLit k -> Printf.sprintf "integer literal %Ld" k
+    | _ -> "the result of this arithmetic" in
+  let refuse target = Some (Printf.sprintf
+    "%s is used where %s is expected; a number is not a value of that type \
+     (GitHub issue #2145)" what (to_string target)) in
+  let value target base holds claim =
+    if Local_bindings.Expr_table.mem compared_numbers e then None else
+    match fold_at_base base e with
+    | Some k when holds k -> None
+    | Some k -> Some (Printf.sprintf
+        "%d is used where %s is expected, and it is not %s (GitHub issue #2144)"
+        k (to_string target) claim)
+    | None -> Some (Printf.sprintf
+        "%s is used where %s is expected, and its value is not known here; \
+         give the binding an integer type and test the range before the use \
+         (GitHub issue #2144)" what (to_string target)) in
+  let rec go target =
+    match repr target with
+    | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64
+    | TU16Be | TU32Be | TIsize | TUsize | TVar _ -> None
+    | TIo inner -> go inner
+    | TRefinedInt (lo, hi, base) as t ->
+        value t base (fun k -> lo <= k && k < hi) "in that range"
+    | TMultiple (n, base) as t ->
+        value t base (fun k -> k mod n = 0) "such a multiple"
+    | TSingleton (base, term) as t ->
+        (match go base, static_repr term with
+         | (Some _ as why), _ -> why
+         | None, SConst n -> value t base (fun k -> k = n) "that value"
+         | None, _ -> refuse t)
+    | TPtr (TStruct token) | TAlignedPtr (_, TStruct token) as t
+      when Dma_fixed_registry.record_of_token token <> None -> refuse t
+    | TPtr _ | TAlignedPtr _ as t ->
+        if Local_bindings.Expr_table.mem direct_pointer_literals e then None
+        else Some (Printf.sprintf
+          "%s is used where %s is expected; an address is written there as a \
+           literal, or cast with `as` (GitHub issue #2145)" what (to_string t))
+    | TBool | TSrcLoc | TVoid | TFun _ | TArray _ | TStruct _ | TView _
+    | TVariant _ | TExists _ | TIndexedStruct _ | TTuple _ | TSlice _
+    | TRef _ | TRefMut _ as t -> refuse t in
+  if Local_bindings.Expr_table.mem open_number_operands e then None else go ty
 
 (* Literals written as `-N` / `0 - N`: an isize may hold one more there
    (0 - 2147483648 is the 32-bit minimum). Compared physically. *)
@@ -3862,6 +3945,10 @@ let check_pointer_width_constants () =
                      target (GitHub issue #1558)" n bits (name signed))
               | _ -> ())
          | _ -> ())
+    | Open_number (e, t) ->
+        (* An error at the use itself names the same literal. *)
+        if not (List.exists (fun (loc, _) -> loc = e.loc) !collected_type_errors)
+        then Option.iter (err e.loc) (open_number_error e t)
     | Shift_amount (loc, t1, t2, amount) ->
         shift_amount_check ~bits err loc t1 t2 amount
     | Cast_operand (loc, op, src, target) ->
@@ -3884,6 +3971,9 @@ let check_pointer_width_constants () =
                (Types.to_string t) opname (Types.to_string t))))
     (List.rev !pending_pointer_width_checks);
   pending_pointer_width_checks := [];
+  Local_bindings.Expr_table.reset open_number_operands;
+  Local_bindings.Expr_table.reset compared_numbers;
+  Local_bindings.Expr_table.reset direct_pointer_literals;
   negated_width_literals := [];
   exclusive_end_literals := []
 
@@ -4644,6 +4734,7 @@ let erased_view_layout_error = "an erased view has no runtime size or layout"
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
   Expr_types.record Expr_types.actual e ty;
+  record_open_number e ty;
   ty
 
 and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
@@ -8754,6 +8845,16 @@ and require_guarded_ref_scalar eenv (e : Ast.expr) t =
    infer_expr/unify_at directly instead of through here. *)
 and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
   Expr_types.record Expr_types.expected e expected;
+  (* `unsafe { 0x9000000 }` is how #316 asks for an MMIO address. *)
+  let rec written (e : Ast.expr) = match e.desc with
+    | Ast.Unsafe inner -> written inner
+    | _ -> e in
+  (match (written e).desc, repr (strip_io expected) with
+   | Ast.IntLit _, (TPtr (TStruct token) | TAlignedPtr (_, TStruct token))
+     when Dma_fixed_registry.record_of_token token <> None -> ()
+   | Ast.IntLit _, (TPtr _ | TAlignedPtr _) ->
+       Local_bindings.Expr_table.replace direct_pointer_literals (written e) ()
+   | _ -> ());
   let ty = check_expr_unrecorded senv eenv tyenv fenv e expected in
   (match e.desc with
    (* These do not pass through infer_expr. *)
@@ -10816,6 +10917,9 @@ let reset_compilation_state () =
   unsafe_depth := 0;  (* see its comment: fresh per compilation / per unit test *)
   collected_type_errors := [];  (* fresh per compilation / per unit test *)
   pending_pointer_width_checks := [];  (* GitHub issue #1558, same lifetime *)
+  Local_bindings.Expr_table.reset open_number_operands;
+  Local_bindings.Expr_table.reset compared_numbers;
+  Local_bindings.Expr_table.reset direct_pointer_literals;
   negated_width_literals := [];
   exclusive_end_literals := [];
   type_checker_unsafe_use_marker := 0;  (* GitHub issue #328, fresh per compilation / per unit test *)

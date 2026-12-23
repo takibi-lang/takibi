@@ -75,6 +75,9 @@ which unifies with anything, so `return 5;` from a `-> T` function type-checks
 unless `type_inf.ml`'s `check_integer_literal_target_shape` names `T`. Add its
 arm, and an Alcotest case per literal position (return, `let`, argument,
 struct literal field, assignment); #1024 found `SrcLoc` accepting `5` this way.
+`open_number_error` judges the same literal by its final type when a name, an
+operator, a tuple or a payload stands between it and the use (#2145). An
+operator that can return an open type must be in `record_open_number`.
 
 What a type claims beyond its bytes is decided in one place,
 `byte_claim.ml`: whether every byte pattern is a value, whether zero bytes

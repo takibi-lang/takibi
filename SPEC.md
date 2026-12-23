@@ -210,6 +210,16 @@ parameter value, or top-level declaration name.
   this check does not narrow the 64-bit bit pattern through a host-sized
   integer. Otherwise the literal defaults to `i32` if it fits in
   `0..0x7FFFFFFF`, `i64` otherwise.
+- A number under a name without an annotation (`let g = 7;`), and an
+  operator over such numbers (`g + 1`), take their type from a later use.
+  That type is checked when it is known (GitHub issues #2145, #2144,
+  #2146). It must be an integer type. If it is refined, the literal must be
+  in the range, and an operator's result must be a constant that the
+  compiler can compute and that is in the range; a sum of two names is not,
+  so annotate the binding and test the range. A number written as a side of
+  a comparison (`k < 8`) is not asked for the range. The rule covers a literal
+  inside a tuple or a variant payload. A pointer takes a literal only where
+  the literal is written, never through a name or an operator.
 - Pointer-width constants (GitHub issue #1558): when the configured
   target's `usize` is 32 bits (riscv32, thumbv7em, and the
   `--internal-check-pointer-bits 32` check), a type error names the value
