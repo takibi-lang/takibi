@@ -246,6 +246,17 @@ must_use variant Ext2LookupResult { Invalid; NotFound; Found(usize); }
 // the path from an invalid walk. Other lookup entry points keep their result.
 must_use variant Ext2DetailedLookupResult { Invalid; NotDirectory; NotFound; Found(usize); }
 
+// One directory entry: its inode, and where its name lies in the slot's file
+// block, which stays readable until the slot's next block read.
+struct Ext2DirectoryEntry { inode: usize; name_start: usize; name_length: usize; }
+must_use variant Ext2DirectoryScanResult {
+    Invalid;
+    NotDirectory;
+    NotFound;
+    Found(Ext2DirectoryEntry);
+}
+must_use variant Ext2DirectoryPathResult { Gone; TooLong; Path(usize); }
+
 must_use variant Ext2ReadResult { Invalid; Read(usize); }
 // NoSpace: allocation exhausted the block bitmap and rollback completed.
 // Invalid: the mutation did not happen, and the repair writes that put the
@@ -693,19 +704,35 @@ private fn ext2_lookup_directory_detailed_with(slot: borrow Ext2Slot[0],
     if (name.len == 0 || name.len > 255) {
         return Ext2DetailedLookupResult::Invalid;
     }
+    match ext2_directory_scan(slot, mount, directory_inode, name, 0) {
+        Ext2DirectoryScanResult::Invalid => { return Ext2DetailedLookupResult::Invalid; }
+        Ext2DirectoryScanResult::NotDirectory => { return Ext2DetailedLookupResult::NotDirectory; }
+        Ext2DirectoryScanResult::NotFound => { return Ext2DetailedLookupResult::NotFound; }
+        Ext2DirectoryScanResult::Found(entry) => {
+            return Ext2DetailedLookupResult::Found(entry.inode);
+        }
+    }
+}
+
+// The first entry called `name`, or, when `wanted_inode` is not zero, the
+// first entry that names that inode.
+private fn ext2_directory_scan(slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, directory_inode: usize,
+        name: borrow []const u8, wanted_inode: usize)
+        -> Ext2DirectoryScanResult !{unsafe} {
     match ext2_read_inode(slot, mount, directory_inode) {
-        Ext2InodeResult::Invalid => { return Ext2DetailedLookupResult::Invalid; }
+        Ext2InodeResult::Invalid => { return Ext2DirectoryScanResult::Invalid; }
         Ext2InodeResult::Inode(directory) => {
             let kind: usize = directory.mode & 0xF000;
-            if (kind == 0x8000) { return Ext2DetailedLookupResult::NotDirectory; }
+            if (kind == 0x8000) { return Ext2DirectoryScanResult::NotDirectory; }
             if (kind != 0x4000 ||
                 directory.size < 8 || directory.size > ext2_max_directory_size()) {
-                return Ext2DetailedLookupResult::Invalid;
+                return Ext2DirectoryScanResult::Invalid;
             }
             let mut cursor: usize = 0;
             while (cursor < directory.size) {
                 if (cursor > directory.size - 8) {
-                    return Ext2DetailedLookupResult::Invalid;
+                    return Ext2DirectoryScanResult::Invalid;
                 }
                 let block_offset: usize = cursor % KERNEL_BLOCK_SIZE;
                 if (block_offset == 0) {
@@ -715,7 +742,7 @@ private fn ext2_lookup_directory_detailed_with(slot: borrow Ext2Slot[0],
                                          cursor / KERNEL_BLOCK_SIZE),
                                      ext2_scratch[slot.index].file as []u8) {
                         BlockIoResult::Invalid => {
-                            return Ext2DetailedLookupResult::Invalid;
+                            return Ext2DirectoryScanResult::Invalid;
                         }
                         BlockIoResult::Ok => { }
                     }
@@ -727,35 +754,102 @@ private fn ext2_lookup_directory_detailed_with(slot: borrow Ext2Slot[0],
                 if (record_length < 8 || record_length > directory.size - cursor ||
                     record_length > KERNEL_BLOCK_SIZE - block_offset ||
                     name_length > record_length - 8) {
-                    return Ext2DetailedLookupResult::Invalid;
+                    return Ext2DirectoryScanResult::Invalid;
                 }
                 let file_bytes = ext2_scratch[slot.index].file as []u8;
                 if (block_offset > file_bytes.len) {
-                    return Ext2DetailedLookupResult::Invalid;
+                    return Ext2DirectoryScanResult::Invalid;
                 }
                 let entry_tail =
                     file_bytes[block_offset..<file_bytes.len];
                 if (record_length > entry_tail.len) {
-                    return Ext2DetailedLookupResult::Invalid;
+                    return Ext2DirectoryScanResult::Invalid;
                 }
                 let entry_bytes = entry_tail[0..<record_length];
                 if (entry_bytes.len < 8) {
-                    return Ext2DetailedLookupResult::Invalid;
+                    return Ext2DirectoryScanResult::Invalid;
                 }
                 let entry_payload = entry_bytes[8..<entry_bytes.len];
                 if (name_length > entry_payload.len) {
-                    return Ext2DetailedLookupResult::Invalid;
+                    return Ext2DirectoryScanResult::Invalid;
                 }
                 let entry_name = entry_payload[0..<name_length];
-                if (inode_number != 0 &&
-                    ext2_name_matches(entry_name, name)) {
-                    return Ext2DetailedLookupResult::Found(inode_number);
+                let mut matches: bool = false;
+                if (wanted_inode != 0) {
+                    matches = inode_number == wanted_inode;
+                } else {
+                    matches = inode_number != 0 &&
+                              ext2_name_matches(entry_name, name);
+                }
+                if (matches) {
+                    let mut found: Ext2DirectoryEntry = {
+                        inode_number, block_offset + 8, name_length
+                    };
+                    return Ext2DirectoryScanResult::Found(found);
                 }
                 cursor = cursor + record_length;
             }
         }
     }
-    return Ext2DetailedLookupResult::NotFound;
+    return Ext2DirectoryScanResult::NotFound;
+}
+
+// The absolute path of a directory, right-aligned in `destination`, with no
+// slash at the end: the answer is its length, 0 for the root (GitHub issue
+// #2007). Each directory's `..` names its parent, whose entry for the inode
+// gives the name. A name takes at least two bytes with its slash, so the
+// buffer bounds the walk. The caller's ext2 reader count keeps every rename
+// out until it ends, so the names belong to one tree. Gone: the directory
+// has no name any more, or is no ext2 directory.
+fn ext2_directory_path(mount: borrow &Ext2Mount, inode_number: usize,
+        destination: borrow init []u8) -> Ext2DirectoryPathResult !{unsafe} {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: Ext2DirectoryPathResult =
+        ext2_directory_path_with(slot, mount, inode_number, destination);
+    ext2_slot_release(slot);
+    return result;
+}
+
+private inline fn ext2_directory_path_with(slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, inode_number: usize,
+        destination: borrow init []u8) -> Ext2DirectoryPathResult !{unsafe} {
+    let mut current: usize = inode_number;
+    let mut start: usize = destination.len;
+    while (current != 2) {
+        let parent: usize = match ext2_directory_scan(slot, mount, current,
+                                                      bs"..", 0) {
+            Ext2DirectoryScanResult::Found(entry) => { entry.inode }
+            _ => { return Ext2DirectoryPathResult::Gone; }
+        };
+        let entry: Ext2DirectoryEntry = match ext2_directory_scan(slot, mount,
+                parent, bs"", current) {
+            Ext2DirectoryScanResult::Found(found) => { found }
+            _ => { return Ext2DirectoryPathResult::Gone; }
+        };
+        let entry_start: usize = entry.name_start;
+        let name_length: usize = entry.name_length;
+        let block = ext2_scratch[slot.index].file as []u8;
+        if (name_length == 0 || entry_start > block.len) {
+            return Ext2DirectoryPathResult::Gone;
+        }
+        let tail = block[entry_start..<block.len];
+        if (name_length > tail.len) { return Ext2DirectoryPathResult::Gone; }
+        let name = tail[0..<name_length];
+        // The free front of the buffer, and in it the slash and the name.
+        let free_end: usize = start;
+        if (free_end > destination.len) { return Ext2DirectoryPathResult::TooLong; }
+        let front = destination[0..<free_end];
+        if (name_length >= front.len) { return Ext2DirectoryPathResult::TooLong; }
+        let text_start: usize = front.len - name_length;
+        if (text_start > front.len) { return Ext2DirectoryPathResult::TooLong; }
+        slice_copy(front[text_start..<front.len], name);
+        let slash: usize = text_start - 1;
+        if (slash >= front.len) { return Ext2DirectoryPathResult::TooLong; }
+        front[slash] = 0x2F;
+        start = slash;
+        current = parent;
+    }
+    return Ext2DirectoryPathResult::Path(destination.len - start);
 }
 
 #[test_only]

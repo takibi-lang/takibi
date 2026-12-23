@@ -62,6 +62,10 @@ use "kernel/arch/@/kernel/debug_uart.tkb";
 // - execve argv is bounded to fifteen entries and 512 bytes, including
 //   all interpreter arguments and script names in a nested shebang chain.
 //   Up to five script levels are resolved; the sixth returns ELOOP.
+// - execveat refuses AT_EMPTY_PATH, and a relative exec path is staged as an
+//   absolute one of at most 255 bytes. A script's interpreter opens that
+//   path by name after the exec, so a rename in between shows it ENOENT or
+//   the file that has the path then (GitHub issue #2007).
 //
 const AARCH64_NR_WRITE: usize = 64;
 const AARCH64_NR_IOCTL: usize = 29;
@@ -187,6 +191,7 @@ let LINUX_ESRCH: usize = 0 - 3;
 // exists to avoid.
 let LINUX_E2BIG: usize = 0 - 7;
 let LINUX_ELOOP: usize = 0 - 40;
+let LINUX_ENAMETOOLONG: usize = 0 - 36;
 let LINUX_ENOEXEC: usize = 0 - 8;
 // Linux's answer for an ELF interpreter that exists but cannot be used.
 let LINUX_ELIBBAD: usize = 0 - 80;
@@ -203,6 +208,8 @@ const LINUX_O_MUTATING: usize = 0x240;
 let LINUX_EBUSY: usize = 0 - 16;
 let LINUX_ENODEV: usize = 0 - 19;
 const LINUX_AT_REMOVEDIR: usize = 0x200;
+const LINUX_AT_SYMLINK_NOFOLLOW: usize = 0x100;
+const LINUX_AT_EMPTY_PATH: usize = 0x1000;
 // RLIMIT_NOFILE, and Linux's RLIM64_INFINITY.
 const LINUX_RLIMIT_NOFILE: usize = 7;
 // Linux's RLIM_NLIMITS (include/uapi/asm-generic/resource.h): the number of
@@ -12343,7 +12350,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
             MaybeFrame::Frame(found) => { found }
         };
-        match syscall_execve_current(current_authority, number, x0, x1, x2) {
+        match syscall_execve_current(current_authority, number, x0, x1, x2, x4) {
             SyscallExecveResult::Refused(errno) => {
                 return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
                     SyscallAction::Resume(errno), current_authority);
@@ -14013,18 +14020,80 @@ private inline fn syscall_stage_exec_path(
     }
 }
 
+must_use variant SyscallExecDirectory { Errno(usize); Prefix(usize); }
+
+// Stages the absolute path of the directory a relative exec path starts at,
+// slash included, at the front of file_buffer's path region, and answers its
+// length. The script line region, which is not in use yet, holds the path
+// while it is built from its end. `name_length` is what must still fit after
+// it. The exec's ext2 reader count (syscall_ext2_read_mode) is held from
+// before this walk until the image is prepared, and a rename waits for it,
+// so the lookups that follow find the file this path named here.
+private fn syscall_exec_directory_path(slot: borrow SyscallSlot[0], dirfd: usize,
+        name_length: usize) -> SyscallExecDirectory !{unsafe}
+        requires init(syscall_scratch[slot.index].file_buffer) {
+    let inode: usize = match kernel_syscall_path_start(dirfd, false) {
+        SyscallPathStart::Errno(errno) => { return SyscallExecDirectory::Errno(errno); }
+        SyscallPathStart::Inode(found) => { found }
+    };
+    let buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
+    let staged: []u8 = buffer[512..<768];
+    let built: []u8 = buffer[768..<1024];
+    let mut length: usize = 0;
+    if (inode != EXT2_ROOT_INODE) {
+        let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+            SyscallFilesystemReady::Unconfigured => {
+                return SyscallExecDirectory::Errno(LINUX_ENOENT);
+            }
+            SyscallFilesystemReady::Configured(found) => { found }
+        };
+        match ext2_directory_path(&mount, inode, built) {
+            Ext2DirectoryPathResult::Gone => {
+                return SyscallExecDirectory::Errno(LINUX_ENOENT);
+            }
+            Ext2DirectoryPathResult::TooLong => {
+                return SyscallExecDirectory::Errno(LINUX_ENAMETOOLONG);
+            }
+            Ext2DirectoryPathResult::Path(count) => { length = count; }
+        }
+    }
+    if (length >= 255 || name_length >= 255 - length) {
+        return SyscallExecDirectory::Errno(LINUX_ENAMETOOLONG);
+    }
+    let built_start: usize = 256 - length;
+    if (built_start > built.len || length >= staged.len) {
+        return SyscallExecDirectory::Errno(LINUX_ENAMETOOLONG);
+    }
+    slice_copy(staged[0..<length], built[built_start..<built.len]);
+    staged[length] = 0x2F;
+    return SyscallExecDirectory::Prefix(length + 1);
+}
+
+private fn syscall_exec_path_is_symlink(path: borrow []const u8) -> bool !{unsafe} {
+    if (path.len < 2) { return false; }
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => { return false; }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    match ext2_lookup_path(&mount, path[1..<path.len]) {
+        Ext2LookupResult::Found(inode) => { return ext2_inode_is_symlink(&mount, inode); }
+        Ext2LookupResult::NotFound => { return false; }
+        Ext2LookupResult::Invalid => { return false; }
+    }
+}
+
 private fn syscall_execve_current(
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize)
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x4: usize)
         -> SyscallExecveResult !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let result: SyscallExecveResult = syscall_execve_current_with(slot, current_authority, number, x0, x1, x2);
+    let result: SyscallExecveResult = syscall_execve_current_with(slot, current_authority, number, x0, x1, x2, x4);
     syscall_slot_release(slot);
     return result;
 }
 
 private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
         
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize)
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x4: usize)
         -> SyscallExecveResult !{unsafe} {
     // First handoff slice: only the current parent image may request an
     // exec. The child path still needs a process-owned image token and is
@@ -14036,15 +14105,30 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     // (#775, #831).
     let mut path_address: usize = x0;
     let mut argv_address: usize = x1;
+    // execve is execveat(AT_FDCWD, path, argv, envp, 0).
+    let mut dirfd: usize = LINUX_AT_FDCWD;
+    let mut flags: usize = 0;
     if (number == AARCH64_NR_EXECVEAT) {
         path_address = x1;
         argv_address = x2;
+        dirfd = x0;
+        flags = x4 & 0xFFFFFFFF;
     }
     let exec_lookup_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, path_address) {
         SyscallPathResult::Fault => { return SyscallExecveResult::Refused(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => { return SyscallExecveResult::Refused(LINUX_ENOENT); }
+        SyscallPathResult::Invalid => {
+            // Not Linux's answer, which runs the file dirfd names: a file's
+            // inode does not lead back to a path (kernel/SYSCALLS.md).
+            if ((flags & LINUX_AT_EMPTY_PATH) != 0) {
+                return SyscallExecveResult::Refused(LINUX_EINVAL);
+            }
+            return SyscallExecveResult::Refused(LINUX_ENOENT);
+        }
         SyscallPathResult::Name(path) => { path }
     };
+    if ((flags & ~LINUX_AT_SYMLINK_NOFOLLOW) != 0) {
+        return SyscallExecveResult::Refused(LINUX_EINVAL);
+    }
     let exec_lookup_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let exec_lookup_name: []u8 = exec_lookup_name_buffer[exec_lookup_name_span.start..<exec_lookup_name_span.limit];
     let mut path_length: usize = exec_lookup_name.len;
@@ -14052,7 +14136,7 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     if (path_view[0] == 0x2F) { path_length = path_length + 1; }
     if (path_length == 0 || argv_address == 0) { return SyscallExecveResult::Refused(LINUX_EINVAL); }
     let exec_path_absolute: bool = path_view[0] == 0x2F;
-    if (path_length > 256) { return SyscallExecveResult::Refused(LINUX_EINVAL); }
+    if (path_length > 255) { return SyscallExecveResult::Refused(LINUX_EINVAL); }
     // GitHub issue #974: the staging helpers and every function between
     // here and them require file_buffer initialized; this fill is what
     // shows it, checked at each call.
@@ -14061,11 +14145,43 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     let exec_path_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
     let exec_path: []u8 = exec_path_buffer[512..<768];
     for path_index: usize in 0..<256 { exec_path[path_index] = 0; }
-    let saved_path: usize = slice_copy(
-        exec_path[0..<path_length],
-        path_view[0..<path_length]);
-    if (saved_path != path_length) {
+    let mut directory_length: usize = 0;
+    if (exec_path_absolute == false) {
+        // GitHub issue #2007: a relative path becomes the absolute path of
+        // the same file, which the format check, a script's interpreter and
+        // /proc/self/exe all use.
+        match syscall_exec_directory_path(slot, dirfd, path_length) {
+            SyscallExecDirectory::Errno(errno) => {
+                return SyscallExecveResult::Refused(errno);
+            }
+            SyscallExecDirectory::Prefix(length) => { directory_length = length; }
+        }
+    }
+    let staged_length: usize = directory_length + path_length;
+    if (directory_length > staged_length || staged_length > 255) {
+        return SyscallExecveResult::Refused(LINUX_ENAMETOOLONG);
+    }
+    let name_offset: usize = directory_length;
+    if (name_offset > exec_path.len) {
+        return SyscallExecveResult::Refused(LINUX_ENAMETOOLONG);
+    }
+    let exec_path_tail = exec_path[name_offset..<exec_path.len];
+    let name_length: usize = path_length;
+    if (name_length > exec_path_tail.len) {
+        return SyscallExecveResult::Refused(LINUX_ENAMETOOLONG);
+    }
+    let staged_name = exec_path_tail[0..<name_length];
+    if (name_length > path_view.len) {
+        return SyscallExecveResult::Refused(LINUX_ENAMETOOLONG);
+    }
+    let saved_path: usize = slice_copy(staged_name, path_view[0..<name_length]);
+    if (saved_path != name_length) {
         return SyscallExecveResult::Refused(LINUX_EFAULT);
+    }
+    path_length = staged_length;
+    if ((flags & LINUX_AT_SYMLINK_NOFOLLOW) != 0 &&
+        syscall_exec_path_is_symlink(exec_path[0..<staged_length])) {
+        return SyscallExecveResult::Refused(LINUX_ELOOP);
     }
     // The executable format is decided from the file, before the
     // caller's argv is copied: a `#!` target replaces argv[0] with its
@@ -14074,44 +14190,42 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     let mut script_argc: usize = 0;
     let mut script_offset: usize = 0;
     let mut exec_inode: SyscallExecInode = syscall_exec_inode_none();
-    if (exec_path_absolute) {
-        match syscall_exec_format(slot, path_length) {
-            SyscallExecFormatResult::NotMounted => {}
-            SyscallExecFormatResult::Executable(inode) => {
-                exec_inode = inode;
-            }
-            SyscallExecFormatResult::Absent => {
-                return SyscallExecveResult::Refused(LINUX_ENOENT);
-            }
-            SyscallExecFormatResult::NotPermitted => {
-                return SyscallExecveResult::Refused(LINUX_EACCES);
-            }
-            SyscallExecFormatResult::Unreadable => {
-                return SyscallExecveResult::Refused(LINUX_EIO);
-            }
-            SyscallExecFormatResult::NotExecutable => {
-                return SyscallExecveResult::Refused(LINUX_ENOEXEC);
-            }
-            SyscallExecFormatResult::InterpreterAbsent => {
-                return SyscallExecveResult::Refused(LINUX_ENOENT);
-            }
-            SyscallExecFormatResult::InterpreterUnsupported => {
-                return SyscallExecveResult::Refused(LINUX_ELIBBAD);
-            }
-            SyscallExecFormatResult::Invalid => {
-                return SyscallExecveResult::Refused(LINUX_EINVAL);
-            }
-            SyscallExecFormatResult::TooBig => {
-                return SyscallExecveResult::Refused(LINUX_E2BIG);
-            }
-            SyscallExecFormatResult::TooDeep => {
-                return SyscallExecveResult::Refused(LINUX_ELOOP);
-            }
-            SyscallExecFormatResult::Script(prefix) => {
-                script_argc = prefix.argc;
-                script_offset = prefix.length;
-                exec_inode = prefix.inode;
-            }
+    match syscall_exec_format(slot, path_length) {
+        SyscallExecFormatResult::NotMounted => {}
+        SyscallExecFormatResult::Executable(inode) => {
+            exec_inode = inode;
+        }
+        SyscallExecFormatResult::Absent => {
+            return SyscallExecveResult::Refused(LINUX_ENOENT);
+        }
+        SyscallExecFormatResult::NotPermitted => {
+            return SyscallExecveResult::Refused(LINUX_EACCES);
+        }
+        SyscallExecFormatResult::Unreadable => {
+            return SyscallExecveResult::Refused(LINUX_EIO);
+        }
+        SyscallExecFormatResult::NotExecutable => {
+            return SyscallExecveResult::Refused(LINUX_ENOEXEC);
+        }
+        SyscallExecFormatResult::InterpreterAbsent => {
+            return SyscallExecveResult::Refused(LINUX_ENOENT);
+        }
+        SyscallExecFormatResult::InterpreterUnsupported => {
+            return SyscallExecveResult::Refused(LINUX_ELIBBAD);
+        }
+        SyscallExecFormatResult::Invalid => {
+            return SyscallExecveResult::Refused(LINUX_EINVAL);
+        }
+        SyscallExecFormatResult::TooBig => {
+            return SyscallExecveResult::Refused(LINUX_E2BIG);
+        }
+        SyscallExecFormatResult::TooDeep => {
+            return SyscallExecveResult::Refused(LINUX_ELOOP);
+        }
+        SyscallExecFormatResult::Script(prefix) => {
+            script_argc = prefix.argc;
+            script_offset = prefix.length;
+            exec_inode = prefix.inode;
         }
     }
     // GitHub issue #610 kept exec'ing BusyBox Extras on core 0 because its
@@ -14208,9 +14322,6 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     if (argc == 0 || path_length == 0) {
         return SyscallExecveResult::Refused(LINUX_EINVAL);
     }
-    // Keep the path validation explicit even though this first image
-    // registry currently contains one static BusyBox ELF.
-    if (exec_path_absolute == false) { return SyscallExecveResult::Refused(LINUX_ENOENT); }
     if (argc >= 16) { return SyscallExecveResult::Refused(LINUX_EINVAL); }
     let packed_argc: {0..<16 as usize} = argc;
     // GitHub issue #700: the last fallible step, before anything below
