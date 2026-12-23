@@ -235,11 +235,11 @@ extent and the completion and cache transition remain trusted premises.
 | UART reads | A run-guarded pop returns a scalar byte and a delimiter flag. The syscall checks pending input under the same guard before exporting the scalar. The byte and mark arrays are part of the zeroed terminal BSS frames in both links | Queue cursor and canonical-mode publication must ensure the selected byte represents current input. The scalar type and BSS zeroing establish no ring freshness claim |
 | user_write_byte/u16/u32/u64 and user_zero_fill | Typed scalar inputs or constant zero; range/COW checks and access windows | Individual store offsets, ABI padding and untouched caller bytes |
 | Fresh user pages, including exec/stack and COW copies | [User page publication](PAGE_PUBLICATION.md) checks full initialization of the incoming `PageOwner` at `address_space_map_page` | Allocator and frame identity, COW source lifetime, descriptor visibility and TLB ordering |
-| Signal frames on the ordinary or alternate user stack | `signal_handler_enter` uses the common `syscall_signal_frame_write` to clear the checked 4688-byte user span and store the ABI fields before installing the handler's SP and PC. Successful ordinary and alternate-stack fixtures check the FPSIMD terminator, the 3560-byte reserved suffix and `uc_stack` padding | Unsuccessful writes are outside these fixtures; destination mapping, COW and the user access window remain premises |
+| Signal frames on the ordinary or alternate user stack | `signal_handler_enter` uses the common `syscall_signal_frame_write` to clear the checked 4688-byte user span and store the ABI fields (the saved registers through the architecture's `signal_context_write`) before installing the handler's SP and PC. Successful ordinary and alternate-stack fixtures check the FPSIMD terminator, the 3560-byte reserved suffix and `uc_stack` padding | Unsuccessful writes are outside these fixtures; destination mapping, COW and the user access window remain premises |
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 43 direct edges into
+The normal QEMU and RPi5 call graphs agree on 45 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
