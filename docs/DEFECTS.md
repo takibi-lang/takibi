@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2427 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2430 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 595 |
+| tooling | 598 |
 | docs | 101 |
 | hardware | 12 |
 | other | 34 |
@@ -99,9 +99,9 @@ every total and trend below leaves them out.
 | compiler-lint | 20 |
 | runtime-check | 11 |
 | test | 767 |
-| qemu | 51 |
+| qemu | 52 |
 | hardware | 52 |
-| review | 1388 |
+| review | 1390 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 331 |
 | compiler lint | 20 |
 | model check | 69 |
-| build check | 789 |
+| build check | 792 |
 | test | 533 |
 | none | 629 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 100 | 129 | 6 | 10 | 120 | 221 | 25 | 4 | 9 | 0 | 0 | 624 |
+| 2026-12 | 100 | 129 | 6 | 10 | 120 | 224 | 25 | 4 | 9 | 0 | 0 | 627 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 154 | 6 | 16 | 433 | 1 | 624 |
+| 2026-12 | 8 | 4 | 2 | 154 | 7 | 16 | 435 | 1 | 627 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 65 | 9 | 12 | 239 | 154 | 145 | 624 |
+| 2026-12 | 65 | 9 | 12 | 242 | 154 | 145 | 627 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -475,3 +475,6 @@ every total and trend below leaves them out.
 | D3108 | 2026-12-22 | tooling | the reference interpreter did not report a stale handle that was loaded for a waiting argument | test | #2254 |
 | D3130 | 2026-12-22 | tooling | the CoreMark board check (takibi-hardware designs/mcu_i9 coremark-check) anchored its UART patterns at the start of a line and compared whole lines, so a NUL byte received before the board's first line hid that line and a complete run was reported as failed (takibi-hardware B-0075) | test | - |
 | D3131 | 2026-12-22 | worker-slip | bench/coremark/build.sh (takibi-hardware) resolved its relative output path after cd into its own directory, so the image went to a nested build directory (takibi-hardware B-0076) | test | - |
+| D3132 | 2026-12-22 | tooling | kernelcheck-dma-qemu's production boot started the interactive shell runner on its default ports, and so did the shell smoke test at the end of kernelcheck-qemu-main; one make -j runs both, so when the boots overlapped the later one failed with `tcp port ... is already in use` | build check | #2230,#1800 |
+| D3133 | 2026-12-22 | tooling | the profile lane's four ports, 18760 to 18763, lay inside the window that repeat_kernel_lane.sh gives to the samples of a repeated lane, so a repeated sample and the profile lane could take one port | build check | #2230,#497 |
+| D3134 | 2026-12-22 | tooling | make kernelcheck-qemu-debug-repeat always exited 2 before its first boot: it passed --port-base 18683, and repeat_kernel_lane.sh refuses a base below the session's repeat window; the documented example of the runner had the same mistake with 18724 | build check | #2230 |
