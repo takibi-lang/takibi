@@ -174,7 +174,7 @@ def main_soc(takibi, out, controls):
         return 1
     if not controls:
         report_pass(SOC_LANE, "the linked kernel drew three slides on the "
-                    "SoC, changed by typed keys that woke its idle hart, and "
+                    "SoC, changed by typed keys that came as interrupts, and "
                     "read back what the slide file holds, in %.2fs" % seconds,
                     boots=1)
         return 0
