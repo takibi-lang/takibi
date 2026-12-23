@@ -1079,7 +1079,7 @@ def main(argv):
 
 
 def main_slides(takibi, out, controls):
-    from run_riscv32_bare_qemutest import boot_soc
+    from run_riscv32_bare_qemutest import WRONG_LINES, boot_soc
     lane = "riscv32-kernel-soc-slides"
     platform = SOC_PLATFORMS["soc-slides"]
     if os.environ.get("TAKIBI_SLIDES"):
@@ -1163,7 +1163,7 @@ def main_slides(takibi, out, controls):
             ("a picture drawn two pixels to the left", moved, right, left),
             ("a wrong expected sum", kernel, wrong, right)]:
         bad, _, secs = sim(image, TRAPS_PASS + want, stop)
-        if bad is None or not bad.startswith("last UART lines"):
+        if bad is None or not bad.startswith(WRONG_LINES):
             print("FAIL %s-controls: %s: %s" % (lane, what, bad or "accepted"),
                   file=sys.stderr)
             return 1
@@ -1178,7 +1178,8 @@ def main_slides(takibi, out, controls):
 def main_soc(takibi, out, name, controls):
     if SOC_PLATFORMS[name].get("slides"):
         return main_slides(takibi, out, controls)
-    from run_riscv32_bare_qemutest import boot_soc, plant_fb_mutant
+    from run_riscv32_bare_qemutest import (
+        OUT_OF_CYCLES, WRONG_LINES, boot_soc, plant_fb_mutant)
     lane = "riscv32-kernel-" + name
     platform = SOC_PLATFORMS[name]
     expected = platform["expected"]
@@ -1207,12 +1208,14 @@ def main_soc(takibi, out, name, controls):
     hang = build_kernel(takibi, os.path.join(out, "hang"), HANG_START,
                         platform=platform)
     cases = [("wrong expected line", kernel,
-              expected.replace(b"entry", b"entrY"), platform["cycles"]),
-             ("hung kernel start", hang, expected, SOC_HANG_CYCLES)]
-    for what, image, want, cycles in cases:
+              expected.replace(b"entry", b"entrY"), platform["cycles"],
+              WRONG_LINES),
+             ("hung kernel start", hang, expected, SOC_HANG_CYCLES,
+              OUT_OF_CYCLES)]
+    for what, image, want, cycles, refusal in cases:
         bad, _, secs = sim(image, want, cycles)
-        if bad is None:
-            print("FAIL %s-controls: %s was accepted" % (lane, what),
+        if bad is None or not bad.startswith(refusal):
+            print("FAIL %s-controls: %s: %s" % (lane, what, bad or "accepted"),
                   file=sys.stderr)
             return 1
         print("refused %s in %.2fs: %s" % (what, secs, bad))

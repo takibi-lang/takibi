@@ -307,6 +307,12 @@ def lockstep_line(stderr):
     return m.group(0).decode(errors="replace")
 
 
+# How boot_soc's refusals begin. A control names the one it is about: a hung
+# or slow simulator must not count as the refusal of a wrong line (D3250).
+WRONG_LINES = "last UART lines"
+OUT_OF_CYCLES = "simulator exit"
+
+
 def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
              console=False, typed=None, stop=None):
     """Return (refusal or None, transcript, seconds). console: soc_i9.tkb
@@ -354,7 +360,7 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
         f.write(proc.stdout + b"\n--- stderr ---\n" + proc.stderr)
     if proc.returncode != 0 or b"[sim] OK" not in proc.stderr:
         tail = proc.stderr.decode(errors="replace").strip().splitlines()[-3:]
-        return ("simulator exit %d: %s (log %s)"
+        return (OUT_OF_CYCLES + " %d: %s (log %s)"
                 % (proc.returncode, " | ".join(tail), log), proc.stdout, secs)
     lockstep = lockstep_line(proc.stderr)
     if lockstep is None:
@@ -367,7 +373,7 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
     want = expected.rstrip(b"\n").split(b"\n")
     got = proc.stdout.split(b"\n")[-len(want):]
     if got != want:
-        return ("last UART lines %r, expected %r (log %s)"
+        return (WRONG_LINES + " %r, expected %r (log %s)"
                 % ([g[-80:] for g in got], want, log), proc.stdout, secs)
     return (None, expected, secs)
 
@@ -396,7 +402,8 @@ def plant_fb_mutant(out):
 
 def main_fb(takibi, out, controls):
     lane = "riscv32-bare-soc-fb"
-    boot = lambda img, want: boot_soc(img, want, FB_TIMEOUT, fb=True)
+    boot = lambda img, want, stop=None: boot_soc(img, want, FB_TIMEOUT,
+                                                 fb=True, stop=stop)
     expected = fb_line(fb_sum())
     image = build(takibi, "soc-fb", out)
     bad, text, secs = boot(image, expected)
@@ -417,13 +424,13 @@ def main_fb(takibi, out, controls):
         print("FAIL %s-controls: the id mutant did not print %r: %s"
               % (lane, refusal, bad), file=sys.stderr)
         return 1
-    for name, img, want in [("wrong expected line", image,
-                             fb_line(fb_sum() ^ 1)),
-                            ("driver expecting another version", mutant,
-                             expected)]:
-        bad, _, secs = boot(img, want)
-        if bad is None:
-            print("FAIL %s-controls: %s was accepted" % (lane, name),
+    # Each run ends at the line the image prints, not at the cycle limit.
+    for name, img, want, stop in [
+            ("wrong expected line", image, fb_line(fb_sum() ^ 1), expected),
+            ("driver expecting another version", mutant, expected, refusal)]:
+        bad, _, secs = boot(img, want, stop)
+        if bad is None or not bad.startswith(WRONG_LINES):
+            print("FAIL %s-controls: %s: %s" % (lane, name, bad or "accepted"),
                   file=sys.stderr)
             return 1
         print("refused %s in %.2fs: %s" % (name, secs, bad))
