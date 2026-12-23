@@ -576,6 +576,11 @@ parameter value, or top-level declaration name.
   compile-time or runtime bounds obligation as reading `arr[i]`. Indexing a
   raw pointer is excluded: `&raw[i]` cannot mint a safe reference from an
   unproven address; use the raw pointer directly.
+- The name of a compiler builtin cannot name a function, and a call of that
+  name is a compile error while a function value of that name is in scope: a
+  parameter, a local, a match payload or a global (GitHub issue #2340). A
+  variable that is not a function may have the name, since it cannot be
+  called: `max = max(max, x)` calls the builtin.
 - `min(a, b)` / `max(a, b)` -- compiler builtins (reserved names; defining
   a user `fn`/`extern fn` with either name is a compile error). Clamp a
   value's provable range: `min(x, LITERAL)` proves an upper bound of

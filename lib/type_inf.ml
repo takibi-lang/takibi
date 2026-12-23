@@ -4828,6 +4828,27 @@ let is_compare_swap name =
 
 let erased_view_layout_error = "an erased view has no runtime size or layout"
 
+(* GitHub issues #2340, #2122: every pass takes a call of a builtin's name
+   for the builtin, so a function value of that name would never be called.
+   Functions cannot have such a name (check_reserved_fn); a variable that is
+   not a function can, since its name cannot be called. *)
+let check_builtin_not_shadowed tyenv (e : Ast.expr) =
+  let check name =
+    if Language_words.is_reserved_function_name name then
+      match StringMap.find_opt name tyenv with
+      | Some (ty, _) when (match strip_singleton ty with TFun _ -> true | _ -> false) ->
+          raise (TypeError (e.loc, Printf.sprintf
+            "'%s' is a compiler builtin, and a function value of that name \
+             is in scope here; the call would run the builtin, so give the \
+             function value another name" name))
+      | _ -> () in
+  match e.desc with
+  | Ast.Call (name, _) ->
+      check name;
+      if Hashtbl.mem Generic_variant.place_borrow_sites e.loc then
+        check "place_borrow"
+  | _ -> ()
+
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
   Expr_types.record Expr_types.actual e ty;
@@ -4836,6 +4857,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
 
 and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   check_owned_index_at tyenv e;
+  check_builtin_not_shadowed tyenv e;
   match e.desc with
   | (Index (b, _) | FieldGet (b, _))
     when guarded_ref_rooted b

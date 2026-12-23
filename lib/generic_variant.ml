@@ -283,6 +283,11 @@ let require_array_unmentioned (arr : expr) (st : stmt) =
         "place_borrow lends one element of '%s' for its Full arm; the arm \
          cannot use '%s' until the element is back" name name))
 
+(* Where the source wrote `match place_borrow(...)`: the call becomes a
+   place_take there, and the checker still asks what the written name means
+   (GitHub issue #2340). *)
+let place_borrow_sites : (Lexing.position, unit) Hashtbl.t = Hashtbl.create 8
+
 let rec desugar_place_borrow_stmts (stmts : stmt list) : stmt list =
   List.map desugar_place_borrow_stmt stmts
 
@@ -297,6 +302,7 @@ and desugar_place_borrow_stmt (s : stmt) : stmt =
   let d = desugar_place_borrow_stmts in
   match s.desc with
   | Match ({ desc = Call ("place_borrow", [ { desc = Index (arr, i); _ } ]); _ } as scrut, arms) ->
+      Hashtbl.replace place_borrow_sites scrut.loc ();
       (* An element lent for one arm: taken, then restored after the arm.
          The arm may not mention the array, so the element stays empty
          until the restore. *)
@@ -312,6 +318,7 @@ and desugar_place_borrow_stmt (s : stmt) : stmt =
         | arm -> arm) arms in
       { s with desc = Match ({ scrut with desc = Call ("__places_take", [arr; i]) }, arms) }
   | Match ({ desc = Call ("place_borrow", args); _ } as scrut, arms) ->
+      Hashtbl.replace place_borrow_sites scrut.loc ();
       let arms = List.map desugar_place_borrow_arm arms in
       let put_loc = borrow_put_loc scrut.loc in
       Hashtbl.replace proven_empty_puts put_loc ();
@@ -326,6 +333,7 @@ and desugar_place_borrow_stmt (s : stmt) : stmt =
       { s with desc = Match ({ scrut with desc = Call ("place_take", args) }, arms) }
   | Match (e, arms) -> { s with desc = Match (e, List.map desugar_place_borrow_arm arms) }
   | LetMatch (m, id, t, ({ desc = Call ("place_borrow", args); _ } as scrut), arms) ->
+      Hashtbl.replace place_borrow_sites scrut.loc ();
       (* A match that yields a value: the arm's final `yield e` is evaluated
          into a temporary before the put, then yielded. *)
       let arms = List.map desugar_place_borrow_arm arms in
@@ -360,6 +368,7 @@ and desugar_place_borrow_stmt (s : stmt) : stmt =
   | _ -> s
 
 let desugar_place_borrows (prog : toplevel list) : toplevel list =
+  Hashtbl.reset place_borrow_sites;
   List.map (function
     | FuncDef f -> FuncDef { f with body = desugar_place_borrow_stmts f.body }
     | item -> item) prog

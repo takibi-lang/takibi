@@ -33887,6 +33887,55 @@ let settled_late_tests =
           accepted (index ^ "fn f() { let a = 3; put(a); }");
           refused "cannot unify" "fn f() -> u8 { let a: u16 = 3; return a; }")) ]
 
+let builtin_name_tests =
+  let t = Alcotest.test_case in
+  let shadowed name src =
+    match infer src with
+    | _ -> Alcotest.failf "accepted: %s" src
+    | exception (Types.TypeError (_, msg) | Types.MultiTypeError ((_, msg) :: _)) ->
+        if not (contains_substring msg
+                  (Printf.sprintf "'%s' is a compiler builtin, and a function value" name))
+        then Alcotest.failf "unexpected %s for %s" msg src in
+  let op = "fn op(a: usize, b: usize) -> usize { return a + b; }\n" in
+  [ t "a call through a parameter, a local, a global or a payload (#2340)" `Quick (fun () ->
+      List.iter (fun name ->
+        List.iter (fun src -> shadowed name (op ^ src))
+          [ Printf.sprintf "fn f(%s: fn(usize, usize) -> usize) -> usize { return %s(3, 7); }" name name;
+            Printf.sprintf "fn f() -> usize { let %s = op; return %s(3, 7); }" name name;
+            Printf.sprintf "let mut %s: fn(usize, usize) -> usize;\n\
+                            fn f() -> usize { return %s(3, 7); }" name name;
+            Printf.sprintf "generic variant Maybe(T: type) { Nothing; Just(T); }\n\
+              fn f() { let mut o = Maybe::Nothing; for i: i32 in 0..<2 {\n\
+              match o { Maybe::Just(%s) => { let y: usize = %s(3, 7); } Maybe::Nothing => {} }\n\
+              o = Maybe::Just(op); } }" name name ])
+        [ "min"; "max" ]);
+    t "every reserved name (#2122)" `Quick (fun () ->
+      List.iter (fun name ->
+        shadowed name (Printf.sprintf "fn f(%s: fn()) { %s(); }" name name))
+        (Language_words.compiler_builtins @ Language_words.removed_words
+         @ Language_words.generator_builtins));
+    t "the effect and escape programs (#2122)" `Quick (fun () ->
+      List.iter (fun (name, src) -> shadowed name src)
+        [ "place_borrow", "fn tick(place_borrow: fn !{may_block, locks}()) !{interrupt} { place_borrow(); }";
+          "atomic_word_load", "fn nmi_tick(atomic_word_load: fn !{may_block, locks}()) !{nmi} { atomic_word_load(); }";
+          "place_borrow", "fn pure(place_borrow: fn !{may_block, locks}()) !{} { place_borrow(); }";
+          "place_borrow", "fn lend(place_borrow: fn([]u8)) { let mut b: [u8; 8]; zero_fill(b as []u8); place_borrow(b as []u8); }" ]);
+    t "match place_borrow(...)" `Quick (fun () ->
+      shadowed "place_borrow"
+        "fn take(p: usize) -> Place(u32) { return Place::Empty; }\n\
+         fn f() { let place_borrow = take;\n\
+         match place_borrow(3) { Place::Full(x) => {} Place::Empty => {} } }");
+    t "the names stay legal where no function value is called" `Quick (fun () ->
+      ignore (infer (op ^ "struct O { min: usize; }\nlet mut max: usize = 3;\n\
+        fn largest(xs: []usize) -> usize { let mut max: usize = 0;\n\
+          for x in xs { max = max(max, x); } return max; }\n\
+        fn global() -> usize { return max(max, 4); }\n\
+        fn param(min: usize) -> usize { return min(min, 7); }\n\
+        fn uncalled(min: fn(usize, usize) -> usize) -> usize { let f = min; return f(1, 2); }\n\
+        fn passed(min: fn(usize, usize) -> usize) -> usize { return uncalled(min); }\n\
+        fn field(o: O) -> usize { return min(o.min, 3); }\n\
+        fn closed() -> usize { { let min = op; } return min(3, 4); }"))) ]
+
 (* GitHub issue #988: --require-execution-model. Each case writes its files
    and policy to a fresh directory, parses them as distinct source files
    (as bin/main.ml does) and runs Execution_model_policy.check. The
@@ -43161,6 +43210,7 @@ let named_groups_unisolated = [
   "byte-claims", byte_claim_tests;
   "open-numbers", open_number_tests;
   "settled-late", settled_late_tests;
+  "builtin-names", builtin_name_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
 ]
