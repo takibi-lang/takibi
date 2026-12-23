@@ -1514,13 +1514,13 @@ let check
   (* Resolve a contract predicate to facts in the CURRENT function's terms.
      [arg_view x] gives the view the caller passes for parameter x (or the
      callee's own root, when checking a body); [env] maps names to terms. *)
-  let rec resolve_pred ?(strengthen = false) ?(owner_view = fun _ -> None)
+  let rec resolve_pred ?(strengthen = false) ?(need = strengthen) ?(owner_view = fun _ -> None)
       ~arg_view ~index_expr ~env (p : Init_state.pred)
       : (view * Init_pred.interval) option list =
     match p with
     | Init_state.PTrue -> []
     | Init_state.PLinked (_, head) ->
-        resolve_pred ~strengthen ~owner_view ~arg_view ~index_expr ~env (Init_state.PInit head)
+        resolve_pred ~strengthen ~need ~owner_view ~arg_view ~index_expr ~env (Init_state.PInit head)
     | Init_state.PInit e | Init_state.PFields e ->
         let endpoint = match p with Init_state.PFields _ -> -2 | _ -> -1 in
         (match split_target ~fields:(endpoint = -2) e with
@@ -1555,6 +1555,10 @@ let check
              (match v with
               | None -> [None]
               | Some `Untracked -> []
+              | Some (`Whole _) when bounds <> None && not need ->
+                  (* GitHub issue #2283: a range of a place that has no
+                     elements here is less than the place. *)
+                  [None]
               | Some (`Whole p) ->
                   [Some ({ vp = p; off = Init_pred.const 0; len = None },
                          (Init_pred.const 0, Init_pred.const endpoint))]
@@ -2390,7 +2394,33 @@ let check
     | Ast.SliceOf (b, lo, hi) -> expr (expr (place_subexprs st b) lo) hi
     | Ast.AddrOf b | Ast.Cast (_, b) -> place_subexprs_any st b
     | _ -> place_subexprs st e
-  and fill_target (a : Ast.expr) =
+  (* GitHub issue #2342: what a callee can fill through this argument. A
+     pointer covers one pointee: [`Whole] only when that is the place, one
+     element when an array decays or is cast to its element's pointer, and
+     otherwise a part that has no name ([`Short]). *)
+  and fill_target (a : Ast.expr) = match named_target a with
+    | `Whole (p, inner) as whole ->
+        let same t place =
+          let t = strip t and place = strip place in
+          t = place
+          || (match t, place with
+              | (Ast.TypeNamed a | Ast.TypeIndexed (a, _)),
+                (Ast.TypeNamed b | Ast.TypeIndexed (b, _)) -> a = b
+              | _ -> not (padded t) && size_of t <> None && size_of t = size_of place) in
+        let place_type = expr_ty inner in
+        let pointed = match a.desc with
+          | Ast.Cast (t, _) -> pointee t
+          | Ast.AddrOf _ -> None
+          | _ -> (match Option.map strip place_type with
+              | Some (Ast.TypeArray (el, _)) -> Some el | _ -> None) in
+        (match pointed, Option.map strip place_type with
+         | None, _ -> whole
+         | Some t, Some place when same t place -> whole
+         | Some t, Some (Ast.TypeArray (el, n)) when n > 0 && same t el -> `Element (p, inner)
+         | Some _, _ -> `Short (p, inner))
+    | (`Partial _ | `Other) as other -> other
+  and one_element p = { vp = p; off = Init_pred.const 0; len = Some (Init_pred.const 1) }
+  and named_target (a : Ast.expr) =
     (* GitHub issue #1786: the elements a descriptor leaf (see
        descriptor_leaf) points at are not the descriptor; filling them
        cannot initialize it, so the argument is an ordinary read. *)
@@ -2404,7 +2434,7 @@ let check
          | Some p when not p.inside -> `Whole (p, inner)
          | Some _ -> `Partial inner
          | None -> (match inner.desc with
-             | Ast.Cast _ | Ast.AddrOf _ -> fill_target inner
+             | Ast.Cast _ | Ast.AddrOf _ -> named_target inner
              | Ast.SliceOf (b, _, _) when place b <> None -> `Partial inner
              | _ -> `Other))
     | Ast.SliceOf (b, _, _) when place b <> None -> `Partial a
@@ -2416,6 +2446,9 @@ let check
   and fill_arg st a =
     match fill_target a with
     | `Whole (p, inner) -> fill (place_subexprs st inner) p
+    | `Element (p, inner) ->
+        add_bytes_iv (place_subexprs st inner) p (Init_pred.const 0, Init_pred.const 1)
+    | `Short (_, inner) -> place_subexprs st inner
     | `Partial inner ->
         (match view_of st a with
          | Some ({ len = Some n; _ } as v) ->
@@ -2521,13 +2554,17 @@ let check
                | Some _ -> (place_subexprs_view st a, fills)
                | None ->
                    (match fill_target a with
-                    | `Whole (_, inner) -> (place_subexprs st inner, fills)
+                    | `Whole (_, inner) | `Element (_, inner) | `Short (_, inner) -> (place_subexprs st inner, fills)
                     | `Partial inner -> (place_subexprs_any st inner, fills)
                     | `Other when has_view_base st a -> (place_subexprs_view st a, fills)
                     | `Other -> (expr st a, fills)))
           | `Out ->
               (match fill_target a with
                | `Whole (p, inner) -> (place_subexprs st inner, (`P p) :: fills)
+               | `Element (p, inner) ->
+                   (place_subexprs st inner,
+                    (`V (one_element p, (Init_pred.const 0, Init_pred.const 1))) :: fills)
+               | `Short (_, inner) -> (place_subexprs st inner, fills)
                | `Partial inner ->
                    (match view_of st a with
                     | Some ({ len = Some n; _ } as v) when out = `Out ->
@@ -2560,12 +2597,11 @@ let check
           | _ -> idx in
         let arg_view x = match arg_of x with
           | Some a ->
-              (match view_of st a with
-               | Some v -> Some (`View v)
-               | None ->
-                   (match fill_target a with
-                    | `Whole (p, _) -> Some (`Whole p)
-                    | _ -> Some `Untracked))
+              (match fill_target a, view_of st a with
+               | `Element (p, _), _ -> Some (`View (one_element p))
+               | _, Some v -> Some (`View v)
+               | `Whole (p, _), None -> Some (`Whole p)
+               | _ -> Some `Untracked)
           | None -> None in
         let env ~binder x kind =
           if x = "result" then (match kind, result with
@@ -2620,7 +2656,7 @@ let check
               else match view_of st arg with
                 | Some v -> forget_padding st v.vp
                 | None -> (match fill_target arg with
-                    | `Whole (p, _) -> forget_padding st p
+                    | `Whole (p, _) | `Element (p, _) | `Short (p, _) -> forget_padding st p
                     | _ -> st)) st ps args in
         (* GitHub issue #2287: a struct with padding that the callee can
            store through an argument lands in the place the argument names,
@@ -2641,7 +2677,7 @@ let check
             else if not direct || global_storage arg then st
             else match view_of st arg, fill_target arg with
               | Some v, _ -> forget_padding st v.vp
-              | None, `Whole (p, _) -> forget_padding st p
+              | None, (`Whole (p, _) | `Element (p, _) | `Short (p, _)) -> forget_padding st p
               | None, `Partial inner ->
                   (match place (match inner.desc with
                      | Ast.SliceOf (b, _, _) -> b | _ -> inner) with
@@ -2685,6 +2721,7 @@ let check
                 | Some arg ->
                     let destination = match fill_target arg with
                       | `Whole (p, _) when not p.inside -> Some (p, suffix)
+                      | `Element (p, _) | `Short (p, _) -> Some (p, [])
                       | _ -> (match view_of st arg with
                           | Some v -> Some (v.vp, [])
                           | None -> None) in
@@ -2879,7 +2916,7 @@ let check
         | None ->
             error loc "cannot show this ensures clause here: its bounds are \
                        not expressible at this return";
-            st) st (resolve_pred ~index_expr:Fun.id ~arg_view:own_arg_view
+            st) st (resolve_pred ~need:true ~index_expr:Fun.id ~arg_view:own_arg_view
                       ~owner_view:(fun name ->
                         Option.bind (List.assoc_opt name param_ids) (projected_view st))
                       ~env:(own_env ~result ~binder ~result_field:(fun field ->

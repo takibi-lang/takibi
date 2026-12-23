@@ -979,7 +979,7 @@ Rules:
   alias: it reads nothing when bound, and each later use reads its own
   range of `P`.
 - `zero_fill(dst)` stores zero over every byte of a writable slice or of a
-  pointer's pointee, padding included, and makes the place `init`. The
+  pointer's pointee, padding included, and makes what it cleared `init`. The
   target's type must accept all-zero bytes (GitHub issue #794): a refined
   range or singleton without 0, an exhaustive enum without a 0 case, a
   slice with a minimum length, a variant, a reference or an affine or
@@ -990,7 +990,14 @@ Rules:
   assertion, and TRUSTED_BASE.md lists every such site.
 - Passing `p`, `p as []T` or `&p` to a `borrow uninit` parameter makes `p`
   `init` after the call, padding included, unless explicit contracts replace
-  that default. An ordinary `&mut T` argument requires initialized fields
+  that default. A pointer covers one pointee, so a pointer argument does this
+  only when its pointee is `p` itself. The bare name of an array is a pointer
+  to its first element: `f(a)` and `zero_fill(a)` make element 0 `init`,
+  while `a as []T` and `&a` cover the array. A cast to a pointer of another
+  type, `&s as *u8`, makes nothing `init` (GitHub issue #2342). A range in an
+  `ensures` over an argument that has no elements here, such as the bytes of
+  a struct, gives the caller no fact either; it is less than the whole place
+  (GitHub issue #2283). An ordinary `&mut T` argument requires initialized fields
   and establishes no initialization fact. Output APIs use `borrow uninit`
   with checked contracts; a mutable reference alone is not an output contract.
 - At an `if` or `match`, a leaf is `uninit` after the merge if it is `uninit`

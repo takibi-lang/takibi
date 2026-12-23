@@ -44118,7 +44118,180 @@ fn f(c: bool) -> u8 {
 }|});
   ]
 
+(* GitHub issues #2283 and #2342: a callee's write counts for what the
+   contract and the pointer cover, not for the whole place. *)
+let partial_fill_tests =
+  let base = {|struct S { x: usize; y: usize; z: usize; }
+struct R { ar: [usize; 4]; }
+fn sum(s: []const usize) -> usize { let mut t: usize = 0; for x in s { t = t + x; } return t; }
+fn add(s: &S) -> usize { return s.x + s.y + s.z; }
+fn one(p: borrow uninit *usize) { *p = 1; }
+fn onee(p: borrow uninit *usize) ensures init(p) { *p = 1; }
+fn one8(p: borrow uninit *u8) { *p = 1; }
+fn whole(p: borrow uninit *S) { p.x = 1; p.y = 1; p.z = 1; }
+|} in
+  let bad name message src = Alcotest.test_case (name ^ " is one part only") `Quick
+      (expect_type_error message src) in
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick (expect_ok src) in
+  [
+    bad "#2342: an array name passed to zero_fill" "'s' is viewed as memory here" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; zero_fill(s); return sum(s as []const usize); }|});
+    bad "#2342: an array name passed as an out pointer" "'s' is viewed as memory here" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; one(s); return sum(s as []const usize); }|});
+    bad "#2342: an array name with an ensures clause" "'s' is viewed as memory here" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; onee(s); return sum(s as []const usize); }|});
+    bad "#2342: an array field passed to zero_fill" "'r.ar' is viewed as memory here" (base ^
+      {|fn g() -> usize { let mut r: R; zero_fill(r.ar); return sum(r.ar as []const usize); }|});
+    bad "#2342: an array field as the only write of an output" "'o' must be initialized on every return" (base ^
+      {|fn g(o: borrow uninit &mut R) { zero_fill(o.ar); }|});
+    bad "#2342: a struct cast to *u8" "'s.x' is uninitialized" (base ^
+      {|fn g() -> usize { let mut s: S; zero_fill(&s as *u8); return add(&s); }|});
+    bad "#2342: a struct cast to the pointer of its first field" "'s.x' is uninitialized" (base ^
+      {|fn g() -> usize { let mut s: S; zero_fill(&s as *usize); return add(&s); }|});
+    bad "#2342: a struct cast to *u8 as an out pointer" "'s.x' is uninitialized" (base ^
+      {|fn g() -> usize { let mut s: S; one8(&s as *u8); return add(&s); }|});
+    bad "#2342: a scratch array passed to zero_fill" "'buf[literal:3]' is uninitialized" (base ^
+      {|scratch let mut buf: [usize; 4];
+fn g() -> usize { zero_fill(buf); return buf[3]; }|});
+    ok "#2342: the first element after zero_fill" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; zero_fill(s); return s[0]; }|});
+    ok "#2342: the first element after an out pointer" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; one(s); return s[0]; }|});
+    ok "#2342: the first element after an ensures clause" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; onee(s); return s[0]; }|});
+    ok "#2342: a slice of the whole array" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; zero_fill(s as []usize); return sum(s as []const usize); }|});
+    ok "#2342: the address of the array" (base ^
+      {|fn g() -> usize { let mut s: [usize; 4]; zero_fill(&s); return sum(s as []const usize); }|});
+    ok "#2342: the address of the struct" (base ^
+      {|fn g() -> usize { let mut s: S; zero_fill(&s); return add(&s); }|});
+    ok "#2342: a cast to the same pointer type" (base ^
+      {|fn g() -> usize { let mut s: S; zero_fill(&s as *S); return add(&s); }|});
+    ok "#2342: an out pointer to the struct" (base ^
+      {|fn g() -> usize { let mut s: S; whole(&s); return add(&s); }|});
+    ok "#2342: a slice of an output field" (base ^
+      {|fn g(o: borrow uninit &mut R) { zero_fill(o.ar as []usize); }|});
+    ok "#2342: a reference parameter" (base ^
+      {|fn g(o: borrow uninit &mut S) { zero_fill(o); }|});
+    bad "#2283: a range of a struct seen as bytes" "'v.h.b' is uninitialized"
+      {|struct E { a: u32; b: u32; }
+struct P { h: E; t: [E; 3]; }
+let mut src: [u8; 4] = { 1, 2, 3, 4 };
+noinline fn look(v: borrow []u8) -> i32 {
+  let mut s: i32 = 0;
+  for i in 0..<v.len { s = (s + (v[i] as i32)) % 100; }
+  return s;
+}
+noinline fn dirty() -> i32 {
+  let mut t: [u8; 512];
+  for i in 0..<512 { t[i] = 0x5a; }
+  return look(t as []u8);
+}
+noinline fn cp(o: borrow uninit []u8, s: borrow []const u8) -> usize
+    ensures init(o[0..<result]) {
+  let n = slice_copy(o, s);
+  return n;
+}
+noinline fn f() -> i32 {
+  let mut v: P;
+  let n = cp(&v.h as []u8, src as []const u8);
+  return (v.h.b % 256) as i32;
+}
+fn main() -> i32 { dirty(); return f(); }|};
+    bad "#2283: a range under a condition" "'v.h.b' is uninitialized"
+      {|struct E { a: u32; b: u32; }
+struct P { h: E; t: [E; 3]; }
+let mut src: [u8; 4] = { 1, 2, 3, 4 };
+noinline fn look(v: borrow []u8) -> i32 {
+  let mut s: i32 = 0;
+  for i in 0..<v.len { s = (s + (v[i] as i32)) % 100; }
+  return s;
+}
+noinline fn dirty() -> i32 {
+  let mut t: [u8; 512];
+  for i in 0..<512 { t[i] = 0x5a; }
+  return look(t as []u8);
+}
+noinline fn cp(o: borrow uninit []u8, s: borrow []const u8) -> usize
+    ensures init(o[0..<result]) {
+  let n = slice_copy(o, s);
+  return n;
+}
+noinline fn half(o: borrow uninit []u8, x: usize) -> bool ensures init(o[0..<x]) if (result) {
+  if (x <= o.len) { zero_fill(o[0..<x]); return true; }
+  return false;
+}
+noinline fn f() -> i32 {
+  let mut v: P;
+  if (half(&v.h as []u8, 2)) { return (v.h.b % 256) as i32; }
+  return 0;
+}
+fn main() -> i32 { dirty(); return f(); }|};
+    bad "#2283: a range passed on by an output" "'p' must be initialized on every return"
+      {|struct E { a: u32; b: u32; }
+struct P { h: E; t: [E; 3]; }
+let mut src: [u8; 4] = { 1, 2, 3, 4 };
+noinline fn look(v: borrow []u8) -> i32 {
+  let mut s: i32 = 0;
+  for i in 0..<v.len { s = (s + (v[i] as i32)) % 100; }
+  return s;
+}
+noinline fn dirty() -> i32 {
+  let mut t: [u8; 512];
+  for i in 0..<512 { t[i] = 0x5a; }
+  return look(t as []u8);
+}
+noinline fn cp(o: borrow uninit []u8, s: borrow []const u8) -> usize
+    ensures init(o[0..<result]) {
+  let n = slice_copy(o, s);
+  return n;
+}
+fn g(p: borrow uninit &mut E) { cp(p as []u8, src as []const u8); }
+noinline fn f() -> i32 {
+  let mut v: P;
+  g(&v.h);
+  return (v.h.b % 256) as i32;
+}
+fn main() -> i32 { dirty(); return f(); }|};
+    bad "#2283: a range of a scratch array" "'sa[literal:5]' is uninitialized"
+      {|scratch let mut sa: [u8; 16];
+noinline fn earlier() { for i: usize in 0..<16 { sa[i] = 77; } }
+noinline fn first3(o: borrow uninit [u8; 9..]) ensures init(o[0..<3]) { zero_fill(o[0..<3]); }
+noinline fn f() -> i32 {
+  first3(sa as []u8);
+  return sa[5] as i32;
+}
+fn main() -> i32 { earlier(); return f(); }|};
+    ok "#2283: a range over storage that was cleared before"
+      {|struct E { a: u32; b: u32; }
+struct P { h: E; t: [E; 3]; }
+let mut src: [u8; 4] = { 1, 2, 3, 4 };
+noinline fn look(v: borrow []u8) -> i32 {
+  let mut s: i32 = 0;
+  for i in 0..<v.len { s = (s + (v[i] as i32)) % 100; }
+  return s;
+}
+noinline fn dirty() -> i32 {
+  let mut t: [u8; 512];
+  for i in 0..<512 { t[i] = 0x5a; }
+  return look(t as []u8);
+}
+noinline fn cp(o: borrow uninit []u8, s: borrow []const u8) -> usize
+    ensures init(o[0..<result]) {
+  let n = slice_copy(o, s);
+  return n;
+}
+noinline fn f() -> i32 {
+  let mut v: P;
+  zero_fill(&v as []u8);
+  let n = cp(&v.h as []u8, src as []const u8);
+  return (v.h.b % 256) as i32;
+}
+fn main() -> i32 { dirty(); return f(); }|};
+  ]
+
 let named_groups_unisolated = [
+  "partial-fill", partial_fill_tests;
   "padding-loss", padding_loss_tests;
   "binding-names", binding_name_tests;
   "common-ir", common_ir_tests;
