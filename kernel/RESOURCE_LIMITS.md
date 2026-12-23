@@ -251,7 +251,8 @@ and carries on to the final accounting. The lane requires
 `resources: pooled per-process records back to the baseline`, proving the
 process, address-space backing, image, and fd records came back;
 `resources: pages=0`, checking the page balance after allowing for the
-spare stack, PID 1's mmap pages, and linked process-pool chunks; and
+spare stack, PID 1's mmap pages, linked process-pool chunks, and the empty
+descriptor-block chunk that pool keeps; and
 `resources: no double free`. The syscall subset probe also checks that clone
 allocation exhaustion maps to `-EAGAIN` while invalid clone arguments remain
 `-EINVAL`.

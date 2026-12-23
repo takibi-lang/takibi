@@ -4270,6 +4270,17 @@ fn fd_context_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     return sample;
 }
 
+// Pages of the empty chunk fd_block_return_empty keeps, by the pool's own
+// count. A chunk that holds a block in use is not among them, so a leaked
+// block's chunk still shows in the end-of-run page balance.
+#[test_only]
+fn fd_block_pool_empty_pages() -> usize !{unsafe} {
+    let guard = fd_block_pool_lock(&fd_block_pool);
+    let empty: usize = region_pool_empty_chunks(guard);
+    fd_block_pool_unlock(guard);
+    return empty * FD_BLOCK_CHUNK_PAGES;
+}
+
 // Samples allocator metadata while holding only this pool allocation guard.
 #[test_only]
 fn fd_block_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {

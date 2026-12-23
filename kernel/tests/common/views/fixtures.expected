@@ -14,4 +14,4 @@ fixture syscall-enomem: ok
 fixture dev-null: ok
 fixture dev-zero: ok
 fixture read-directory: ok
-fixtures: end 15 ok
+fixtures: end 16 ok
