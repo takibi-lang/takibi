@@ -1014,7 +1014,7 @@ def main(argv):
                 pristine = os.path.join(work, "pristine.img")
                 make_image(pristine)
                 problems, results = compare_run(pristine, lines, work)
-            for line, result in list(zip(lines, results))[fillers:]:
+            for line, result in zip(lines, results):
                 print(f"{line} -> {result['errno']} free={result['free']}")
             for problem in problems:
                 print(f"PROBLEM {problem}")

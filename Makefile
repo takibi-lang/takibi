@@ -1189,6 +1189,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/slides_capture_check.py self-test
 	@python3 scripts/ext2_host.py eq kernel/tests/ext2_eq/ops.eq
 	@python3 scripts/ext2_host.py campaign
+	@python3 scripts/ext2_host.py replay 0 20 >/dev/null
 	@python3 scripts/ext2_host.py faults
 	@python3 scripts/ext2_host.py nearfull
 	@python3 scripts/ext2_host.py holes
