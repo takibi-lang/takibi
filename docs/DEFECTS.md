@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2493 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2495 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 397 |
+| compiler | 399 |
 | kernel | 682 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 770 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1439 |
+| review | 1441 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
-| test | 544 |
+| test | 546 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 144 | 133 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 685 |
+| 2026-12 | 146 | 133 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 687 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 484 | 1 | 685 |
+| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 486 | 1 | 687 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 109 | 9 | 12 | 245 | 165 | 145 | 685 |
+| 2026-12 | 109 | 9 | 12 | 245 | 167 | 145 | 687 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -541,3 +541,5 @@ every total and trend below leaves them out.
 | D3277 | 2026-12-23 | compiler | an address written as an operator over literals was computed at i32 and lost its upper bits | type system | #2399 |
 | D3278 | 2026-12-23 | compiler | a store to a field of an element, through a slice that was never set, was accepted and wrote through a stale stack address | type system | #2271 |
 | D3279 | 2026-12-23 | compiler | a function with a borrow mut owner, called through an inferred function value, got the owner by value and used its bytes as an address, so safe code wrote to any address | type system | #2337 |
+| D3280 | 2026-12-23 | compiler | a copy of a local that had taken over a call result slot was read after the local was written, so the copy changed too | test | #2013 |
+| D3281 | 2026-12-23 | compiler | the by-value copy of an immutable aggregate was made once before a loop, so a callee that writes its parameter changed it for the next call | test | #2014 |
