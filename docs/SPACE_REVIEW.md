@@ -3025,3 +3025,14 @@ riscv32, the test image of 8 MiB on QEMU: 865 KB of text, 24 KB of constants,
 201 KB of unwind tables, 727 KB of BSS and 393 KB of boot, interrupt and
 overflow stacks. 990 pages are left for the allocator. A process with nothing
 mapped takes about 8.6 pages, 7 of them its kernel stack: 113 fit.
+
+## #1844 and #1628 slices 27 and 28 traps, idle and slides on riscv32 (object comparison)
+
+arm64: the compiler changes (the RegionPool step, the riscv32 trap entry)
+leave the four kernel objects byte-identical. `kernel/boot/fdt.tkb` gains one
+function that no arm64 image calls; `--gc-sections` drops its 172 bytes. The
+pool measurement of the previous review is reused.
+
+riscv32, the slide image of the FPGA board: 1,565,896 bytes in flash, 460 KB
+of them the three test slides. Pages start at 0x80298000, which leaves
+5.4 MiB of the 8 MiB for the allocator.
