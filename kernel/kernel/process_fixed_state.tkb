@@ -1,0 +1,91 @@
+// What a ProcessRecord never changes after its process is published (GitHub
+// issue #2135; process_signal_state.tkb has the rule for the other parts).
+//
+// The creator writes each field once, through the owner of a process that
+// nobody can find yet; the pid goes in with the hold that publishes. From
+// then on every CPU reads them under whatever authority gave it the record.
+// So the readers take only the cell. Nothing clears them when the record is
+// removed: a slot is zeroed when it is allocated.
+//
+// Current limitations, which nothing here enforces:
+//
+// - An owner does not say that its process is unpublished. That the writers
+//   run only while a process is created is held by the caller lists in
+//   scripts/allowed_callers.tsv, which the compiler checks.
+// - Inside this file a function could still write a field through a record it
+//   reached with another authority; that is checked by reading.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
+
+struct ProcessFixedCell {
+    // GitHub issue #392: the pid this process reports to userspace, and
+    // the ONLY place it is written. It used to be computed as
+    // `pool_index + 1` at some twenty sites, which made the pid a second
+    // reading of the slot index rather than a number of its own -- and a
+    // slot index is exactly what the remaining stage of this issue stops
+    // being a small integer. A pid derived from a pool address would be
+    // an address: visible to userspace through getpid()/wait4(), printed
+    // into every oops line, and expected to be 1 for PID 1 by the oops
+    // lane's own pattern.
+    //
+    // Allocated monotonically from scheduled_process_pid_cell, so a
+    // reused slot does NOT reuse its pid. That is a deliberate behaviour
+    // change and the Unix one: `pid - 1` was a valid way to find a
+    // process only while a pid named a table row.
+    private pid: usize;
+    private start_time_ticks: u64;
+    // GitHub issue #831 (maintainer decision 2026-10-20, item 2-2 B): the
+    // boot thread, pid 0, Linux's swapper. It never enters EL0, stands on the
+    // boot stack rather than a run of its own, and runs on root 0, the
+    // kernel's own root, as Linux's kernel threads run on init_mm. Written
+    // once, before the record is published; false in every other record.
+    private kernel_thread: bool;
+    // GitHub issue #392 stage 1: the run backing this slot's kernel
+    // stack, as its base physical address (0 = never backed). It was a
+    // parallel [usize; KERNEL_PROCESS_MAX] beside this array, indexed in
+    // lockstep -- the shape issue #264 consolidated the rest of this
+    // file's per-process state out of, and which a new field walked
+    // straight back into.
+    //
+    // Being a field rather than a parallel array is also what lets the
+    // whole record eventually be pooled: an array keyed by slot cannot
+    // outlive the slot, and the slot is the ceiling this is on the way to
+    // removing.
+    private stack_run: usize;
+}
+
+inline fn process_fixed_pid(cell: borrow &ProcessFixedCell) -> usize { return cell.pid; }
+
+inline fn process_fixed_start_time(cell: borrow &ProcessFixedCell) -> u64 {
+    return cell.start_time_ticks;
+}
+
+inline fn process_fixed_kernel_thread(cell: borrow &ProcessFixedCell) -> bool {
+    return cell.kernel_thread;
+}
+
+inline fn process_fixed_stack_run(cell: borrow &ProcessFixedCell) -> usize {
+    return cell.stack_run;
+}
+
+// In the hold that publishes the process.
+inline fn process_fixed_set_pid(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        creating: borrow ScheduledProcessOwner[process], pid: usize) !{unsafe} {
+    scheduled_process_record_owned(creating).fixed.pid = pid;
+}
+
+inline fn process_fixed_set_start_time(
+        creating: borrow ScheduledProcessOwner[process], ticks: u64) !{unsafe} {
+    scheduled_process_record_owned(creating).fixed.start_time_ticks = ticks;
+}
+
+inline fn process_fixed_set_kernel_thread(
+        creating: borrow ScheduledProcessOwner[process]) !{unsafe} {
+    scheduled_process_record_owned(creating).fixed.kernel_thread = true;
+}
+
+inline fn process_fixed_set_stack_run(
+        creating: borrow ScheduledProcessOwner[process], base: usize) !{unsafe} {
+    scheduled_process_record_owned(creating).fixed.stack_run = base;
+}

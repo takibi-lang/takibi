@@ -45,7 +45,7 @@ fn scheduled_process_address_space_root_owned(
         owner: borrow ScheduledProcessOwner[process]) -> AddressSpaceRoot !{unsafe} {
     let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
     // The boot thread runs on the kernel's own root (#831).
-    if (record.kernel_thread) { return address_space_boot_root(); }
+    if (process_fixed_kernel_thread(&record.fixed)) { return address_space_boot_root(); }
     let mut words: ProcessPoolHandleWords = record.backing_own.words;
     return address_space_root_mint(scheduled_process_owner_slot(owner), words);
 }
@@ -65,7 +65,7 @@ fn scheduled_process_address_space_root_locked(
         }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    if (record.kernel_thread) { return address_space_boot_root(); }
+    if (process_fixed_kernel_thread(&record.fixed)) { return address_space_boot_root(); }
     let mut words: ProcessPoolHandleWords = record.backing_shared.words;
     return address_space_root_mint(slot, words);
 }

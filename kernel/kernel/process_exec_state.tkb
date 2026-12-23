@@ -89,7 +89,7 @@ inline fn process_ids_of_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProcessIds !{unsafe} {
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    let mut ids: ProcessIds = { record.pid, record.exec.part.session_id };
+    let mut ids: ProcessIds = { process_fixed_pid(&record.fixed), record.exec.part.session_id };
     return ids;
 }
 
@@ -146,7 +146,7 @@ private fn scheduled_process_diagnostic_record_fill(
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
         ensures init_fields(snapshot) {
     let exec: &ProcessExecPart = &record.exec.part;
-    snapshot.pid = record.pid;
+    snapshot.pid = process_fixed_pid(&record.fixed);
     snapshot.session_id = exec.session_id;
     snapshot.ppid = parent_pid;
     match process_state_kind(&record.state) {
@@ -160,7 +160,7 @@ private fn scheduled_process_diagnostic_record_fill(
     }
     snapshot.resident_pages = resident_pages;
     snapshot.start_time_ticks =
-        record.start_time_ticks;
+        process_fixed_start_time(&record.fixed);
     snapshot.cpu.user_ticks = record.cpu_user_ticks;
     snapshot.cpu.system_ticks = record.cpu_system_ticks;
     snapshot.cpu_children.user_ticks = record.cpu_children_user_ticks;

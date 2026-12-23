@@ -35,7 +35,7 @@ private fn current_phase_control(
         state: sink ScheduledProcessState[process, ProcessState::{phase}],
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0]) -> usize {{
     let next = {transition}({lead}owner, state{extra});
-    let pid: usize = scheduled_process_record_current(current).pid;
+    let pid: usize = process_fixed_pid(&scheduled_process_record_current(current).fixed);
     scheduled_process_state_drop(next);
     return pid;
 }}
@@ -45,7 +45,7 @@ private fn current_phase_control(
 private fn current_phase_control(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> usize {{
     {reset}();
-    return scheduled_process_record_current(current).pid;
+    return process_fixed_pid(&scheduled_process_record_current(current).fixed);
 }}
 ''', False))
     cases.append(('consume before transition', '''
@@ -53,7 +53,7 @@ private fn current_phase_control(
         current: ProcessCurrent[process, ProcessState::Running],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Running]) -> usize {
-    let pid: usize = scheduled_process_record_current(current).pid;
+    let pid: usize = process_fixed_pid(&scheduled_process_record_current(current).fixed);
     process_current_end(current);
     let next = scheduled_process_yield(owner, state);
     scheduled_process_state_drop(next);
@@ -132,14 +132,14 @@ private fn root_teardown_control(
     let record = scheduled_process_record_owned(owner);
     let guard = scheduled_process_reap_teardown(owner, state);
     process_run_unlock(guard);
-    return record.pid;
+    return process_fixed_pid(&record.fixed);
 }
 """, False, "derived"),
         ('teardown after completed loan', """
 private fn root_teardown_control(
         owner: sink ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Reapable]) -> usize {
-    let pid: usize = scheduled_process_record_owned(owner).pid;
+    let pid: usize = process_fixed_pid(&scheduled_process_record_owned(owner).fixed);
     let guard = scheduled_process_reap_teardown(owner, state);
     process_run_unlock(guard);
     return pid;

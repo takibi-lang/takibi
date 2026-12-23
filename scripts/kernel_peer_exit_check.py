@@ -53,7 +53,7 @@ class PeerExitBoundary(gdb.Breakpoint):
         if int(gdb.parse_and_eval("$x1")) != expected:
             return False
         record = current_record(cpu)
-        if record is None or int(record["pid"]) != int(pair["peer_exit_pid"]["value"]):
+        if record is None or int(record["fixed"]["pid"]) != int(pair["peer_exit_pid"]["value"]):
             return False
         self.reached = True
         self.cpu = cpu
@@ -162,7 +162,7 @@ class ProcessReservation(gdb.Breakpoint):
         successor = record_for_handle(caller.read_var("owner"))
         if successor is None:
             return False
-        incoming = int(successor["pid"])
+        incoming = int(successor["fixed"]["pid"])
         outgoing = int(current["pid"])
         if not incoming or not outgoing or outgoing == incoming:
             return False

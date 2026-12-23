@@ -23,6 +23,7 @@ from source_scan import code_only, function_header, header_is_private
 PATH = pathlib.Path("kernel/kernel/process.tkb")
 PARTS_PATH = pathlib.Path("kernel/kernel/process_signal_state.tkb")
 EXEC_PATH = pathlib.Path("kernel/kernel/process_exec_state.tkb")
+FIXED_PATH = pathlib.Path("kernel/kernel/process_fixed_state.tkb")
 BACKING_PATH = pathlib.Path("kernel/kernel/process_backing_state.tkb")
 # struct -> its fields that must be private.
 PART_FIELDS = {
@@ -33,6 +34,7 @@ PART_FIELDS = {
     "ProcessIdentityPart": ("executable_path", "executable_path_length"),
     # One value, a copy for each protector; no function returns a part of these.
     "ProcessBackingSharedCell": ("words",), "ProcessBackingOwnCell": ("words",),
+    "ProcessFixedCell": ("pid", "start_time_ticks", "kernel_thread", "stack_run"),
 }
 # These take an owner, which does not say that its process runs nowhere, so
 # only their own file may call them.
@@ -58,7 +60,7 @@ PART_ACCESSORS = {
         "owner: borrow ScheduledProcessOwner[process]",
 }
 PART_RETURN_RE = re.compile(
-    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*Process(?:Run|Own|Exec|Identity|BackingShared|BackingOwn)(?:Part|Cell)\b")
+    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*Process(?:Run|Own|Exec|Identity|BackingShared|BackingOwn|Fixed)(?:Part|Cell)\b")
 BUDGET = 0
 RAW_CALLS = Counter()
 OWNER_MINTS = Counter({name: 1 for name in (
@@ -160,7 +162,7 @@ def problems(text: str) -> list[str]:
 
 def parts_text() -> str:
     """Every file that could name a part: the state files and process.tkb."""
-    return "\n".join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, BACKING_PATH, PATH))
+    return "\n".join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, FIXED_PATH, BACKING_PATH, PATH))
 
 
 def part_problems(text: str) -> list[str]:
