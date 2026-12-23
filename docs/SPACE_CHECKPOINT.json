@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "b096f188581ea1ac8a94ec04dec0a2133da5fcadd6fcf9271bdaaff620124d1d",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 707f8d08: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #2299: the shared definition of a generic variant instance carries no ranges or identities. Accounting boundary: the objects of the 31 kernel compile commands, compared with the compiler of issue #1718. Previous review: the entry before this one.",
+  "source_sha256": "24dd31dd2cf3819bd98bbfdf91a973c201f0c851d6ae3c5874de4ca2e9484e2b",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 7960d8e2: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issues #2304, #2105, #2309, #2023, #2147 and #1776: checker rules, and an explicit end of two kernel functions. Accounting boundary: the objects of the 31 kernel compile commands, compared by compiler with one source and by source with one compiler. Previous review: the entry before this one.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Every kernel object is identical to the base. No storage, allocator or pool changes.",
+  "assessment": "Text shrinks by 8 bytes (QEMU) and 12 bytes (RPi5) per kernel object. No storage, allocator or pool changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
