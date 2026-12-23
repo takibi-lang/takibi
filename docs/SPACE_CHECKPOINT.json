@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "37fc15a29a533f9bb7799121d086ec79ec9c24b97ac18126c0f1f44d90f94708",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 94dd4ddc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issues #1753, #2316 and #2399: a cast extends an integer by its source type, and the QEMU boot log prints \"none\" for a missing network device. Accounting boundary: scripts/space_delta.py against origin/main 4103ae9e1, both linked arm64 kernels and production images. Previous review: issue #2267.",
+  "source_sha256": "291213a2f316525a4655652672bbfd33ec622e5b74191945a8ce7395e0cd1b67",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto f6ff0ed0: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issues #2013 and #2014: a by-value aggregate is copied where its source can change. Accounting boundary: scripts/space_delta.py against c95d81321 (issue #1753), both linked arm64 kernels and production images. Previous review: issue #1753.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Production text +48 bytes on QEMU and 0 on RPi5. Data, BSS and usable_ram_start are unchanged; no storage, allocator or pool changes.",
+  "assessment": "Both production images are byte-identical to the base. No storage, allocator or pool changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
