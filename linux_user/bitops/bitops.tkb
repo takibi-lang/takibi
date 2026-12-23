@@ -84,6 +84,9 @@ noinline fn refined_index(v: u8) {
     clamped.st[i as {0..<8 as usize}] = v;
 }
 
+// GitHub issue #1716: a cast operand of literals is computed at the target.
+noinline fn cast_divide(n: usize) -> usize { return n / ((65536 * 65536) as usize); }
+
 fn test_literal_operands() {
     let mut wrong: i32 = 0;
     let far: usize = 0 - 9;
@@ -100,6 +103,7 @@ fn test_literal_operands() {
     if (refined_divide(0x500000000) != 5) { wrong |= 0x200; }
     refined_index(42);
     if (clamped.st[6] != 42) { wrong |= 0x400; }
+    if (cast_divide(0x200000000) != 2) { wrong |= 0x800; }
     uart_println_hex(wrong);    // 0x00000000
 }
 

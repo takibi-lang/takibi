@@ -4877,6 +4877,32 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
   | Ast.Call (name, _) -> check name
   | _ -> ()
 
+(* GitHub issue #1716: an operator, min or max over literals has no type of
+   its own under a cast. It is computed at the target, as the range rules
+   (value_facts_of_expr) already read it; a name keeps its own open type.
+   At 32 bits a literal that does not fit leaves the operand as it is: the
+   cast may cut a number (#1565), and it is cut after the operator. *)
+let type_literal_cast_operand (e : Ast.expr) src target =
+  let base t = match repr t with TRefinedInt (_, _, b) -> repr b | t -> t in
+  let limit = match base target with
+    | TI32 -> 0x7FFFFFFFL | TU32 -> 0xFFFFFFFFL | _ -> -1L in
+  let rec literals (x : Ast.expr) = match x.desc with
+    | Ast.IntLit k -> Int64.unsigned_compare k limit <= 0
+    | Ast.BinOp (_, a, b) -> literals a && literals b
+    | Ast.Bnot a -> literals a
+    | Ast.Call (("min" | "max"), args) -> List.for_all literals args
+    | _ -> false in
+  match e.desc, base src, base target with
+  | Ast.IntLit _, _, _ -> ()
+  | _, (TVar { contents = Unbound _ } as open_ty),
+    (TI32 | TI64 | TU32 | TU64 | TIsize | TUsize as t) when literals e ->
+      if t = TI32 || t = TU32 then
+        pending_pointer_width_checks := List.filter (function
+          | Width_literal (_, _, u) | Width_folded (_, u) -> repr u != open_ty
+          | _ -> true) !pending_pointer_width_checks;
+      unify_at e.loc open_ty t
+  | _ -> ()
+
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
   Expr_types.record Expr_types.actual e ty;
@@ -5436,6 +5462,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             infer_field_access ~slice_source:true ~decay:true
               senv eenv tyenv fenv e.loc base_expr fname
         | _ -> infer_expr senv eenv tyenv fenv e in
+      type_literal_cast_operand e src_ty (of_ast target_ty);
       (* The first two sources do not pass through infer_expr. *)
       Expr_types.record Expr_types.actual e src_ty;
       (match e.desc with

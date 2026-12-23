@@ -41230,6 +41230,21 @@ let pointer_width_fold_tests =
             ~has:[Printf.sprintf "and i32 %%bnottmp, %d" mask] ~lacks:["slt"; "sgt"])
           [ "u8", 255; "u16", 65535 ]);
     Alcotest.test_case
+      (Printf.sprintf "issue #1716: a cast operand of literals is computed at the target (%s)" triple)
+      `Quick (fun () ->
+        let f ty body = fn_ir triple "f"
+          (Printf.sprintf "fn f() -> %s { return (%s) as %s; }" ty body ty) in
+        List.iter (fun ty ->
+          List.iter (fun (body, value) ->
+            expect (f ty body) ~has:["ret i64 " ^ value] ~lacks:["ext"])
+            [ "65536 * 65536", "4294967296"; "1 << 40", "1099511627776";
+              "2147483647 + 1", "2147483648"; "0 - 1", "-1"; "~(1 << 3)", "-9";
+              "min(65536 * 65536, 9)", "9" ]) ["u64"; "i64"];
+        (* At 32 bits the cast still cuts a number, also a wide literal. *)
+        List.iter (fun (body, value) ->
+          expect (f "u32" body) ~has:["ret i32 " ^ value] ~lacks:[])
+          [ "0 - 1", "-1"; "65536 * 65536", "0"; "4294967296 / 2", "-2147483648" ]);
+    Alcotest.test_case
       (Printf.sprintf "issue #1752: + - * << of a narrow type wrap before a wider use (%s)" triple)
       `Quick (fun () ->
         List.iter (fun op ->
@@ -42273,6 +42288,9 @@ let ir_interp_tests =
        fn put(v: u8) { let i: {0..<8 as u64} = 65536 * 65536 - 4294967290;
          m.buf[i as {0..<8 as usize}] = v; }
        fn main() { put(42); linux_exit(m.buf[6] as i32); }";
+    exits "a cast operand of literals is computed at the target (#1716)" 2
+      "let mut n: u64 = 8589934592;
+       fn main() { linux_exit((n / ((65536 * 65536) as u64)) as i32); }";
     exits "control: the last element" 4 (pointer "n = p[3];");
     violates "a pointer that leaves the element it borrows" "outside what was borrowed"
       "struct V { a: u32; b: u32; } let mut two: [V; 2];
