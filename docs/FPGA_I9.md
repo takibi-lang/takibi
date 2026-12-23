@@ -17,15 +17,70 @@ aggregate (`allcheck`, `kernelcheck`, `cicheck*`).
 | `make fpga-i9-kernel-smoke` | `fpga-i9-kernel-prog`, then require `takibi riscv32 hello` on the UART within 60 s | yes | flash kernel slot |
 | `make fpga-i9-hdmi-dvi [HDMI_MODE=640x480\|1080p30]` | build takibi-hardware's `designs/dvi_i9` colour bars (#47/#48; no `HDMI_MODE` means its Makefile's default), then its `hdmi-check`: load into SRAM, capture the HDMI output with the attached UVC dongle, check the eight bars | yes (+ capture dongle) | no |
 | `make fpga-i9-hdmi-fb` | build the `soc-fb` harness kernel (`kernel/tests/riscv32_kernel_soc/soc_i9_fb.tkb`) and write it into the flash kernel slot, build `soc_i9 FB=1`, then its `hdmi-check`: load into SRAM, let the kernel draw, capture, check the colour bands | yes (+ capture dongle) | flash kernel slot (left holding the harness) |
+| `make fpga-i9-hdmi-slides [SLIDES=file.tks]` | build the slide viewer (`kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb`) with the three test slides or the given file, write it into the flash kernel slot, load `soc_i9 FB=1`, type keys on the UART and compare a capture of every slide (see "Slides") | yes (+ capture dongle) | flash kernel slot (left holding the slides) |
 | `make fpga-i9-term` | picocom at 115200 on the DAPLink serial port | yes (UART) | no |
 | `make fpga-hw-ci [CHECKS="a b"]` | takibi-hardware's `make ci` set and the extra checks its `docs/WORKFLOW.md` names, pass/fail per check | no | no |
 | `make hardware-formal-rv32 [JOBS=n]` | riscv-formal (pinned by commit in the checkout's `formal/riscv-formal.lock`) on the RVFI records of the RV32I multi-cycle core (37 RV32I insn checks, reg, pc_fwd, pc_bwd, causal, unique, and a planted SUB-as-ADD bug that insn_sub must fail; #1690) and of the pipelined core (RV32I and RV32M insn checks with ALTOPS M results and the same consistency checks, and a planted missing rs2 bypass that reg must fail; #1915); slow tier #1919 | no | no |
 
-`fpga-i9-kernel-*` and `fpga-i9-hdmi-fb` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
+`fpga-i9-kernel-*`, `fpga-i9-hdmi-fb` and `fpga-i9-hdmi-slides` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
 board's flash kernel slot (whatever Linux image `soc-i9-flash` put there).
 The bitstream at flash offset 0 is never written. The maintainer approved
 this path (D44 on #1631, below); the variable keeps the flash write a
 deliberate step.
+
+## Slides (#1628)
+
+`python3 scripts/slides.py convert OUT.tks a.png b.png ...` makes a slide
+file from PNG pictures of 640x480 with at most 16 colours each; `--reduce`
+lets it choose 16 when there are more. `--size` and `--depth` make other
+shapes, but the viewer refuses a file whose width, height or depth is not the
+framebuffer's. The image, slides included, must fit the kernel slot
+(6225920 bytes) and be copied to the 8 MiB of RAM; a slide takes 153664 bytes.
+
+On the UART (`make fpga-i9-term`): `n` next, `p` previous, `f` first. The
+slides stay in the flash, but the bitstream is in SRAM: after a power cycle,
+`make fpga-i9-prog` alone does not bring them back, because it loads the SoC
+without the framebuffer. Run the slides target again.
+
+The capture check averages blocks of 4x4 pixels, because the dongle shares
+colour between neighbouring pixels and stretches the levels;
+`scripts/slides_capture_check.py` states the tolerance and what it cannot see.
+The same frame must fail against every other slide, a moved picture and one
+with red and blue exchanged.
+
+### Showing the slides through a laptop
+
+For a screen that does not take 640x480: board, HDMI capture dongle, laptop,
+and the laptop's own HDMI output. The dongle is an ordinary USB camera (UVC),
+so any player that opens V4L2 devices shows it full screen, for example
+ffmpeg's:
+
+    v4l2-ctl -d /dev/video0 \
+        --set-ctrl=brightness=0,contrast=128,saturation=128
+    ffplay -f v4l2 -input_format yuyv422 -video_size 640x480 \
+        -fflags nobuffer -flags low_delay \
+        -vf "scale=in_range=full:in_color_matrix=bt709:out_range=full,format=gbrp" \
+        -fs /dev/video0
+
+The first command and the `-vf` line are for the colours. This dongle's own
+defaults (brightness -11, contrast 148, saturation 180) are not neutral, and
+it sends full-range BT.709 while it announces limited-range BT.601. Captured
+from the board on 2026-12-23, the 16 colours of test slide 3 were up to 84 of
+255 off without both, 41 with the settings alone, 51 with the filter alone and
+4 with both. The filter was measured with ffmpeg; ffplay was only seen to
+accept it, without a screen. The settings last until they are set again or,
+probably, the dongle is unplugged; the lanes' checks expect the defaults, so
+put them back (`brightness=-11,contrast=148,saturation=180`). Another dongle
+needs its own look: `v4l2-ctl --list-ctrls` shows what it has.
+
+`v4l2-ctl --list-devices` names the device if `/dev/video0` is the laptop's
+own camera. The player keeps the 4:3 shape, so a 16:9 screen has a black bar
+on each side. `fpga-i9-hdmi-slides` prints two delays. On 2026-12-23, in three
+runs, a key took 257, 258 and 264 ms to the kernel's line for the drawn slide,
+and a frame with the new slide came out of the dongle 11, 10 and 22 ms after
+that line.
+The laptop's player and display come on top. This path with a laptop has not
+been tried yet.
 
 ## How the kernel image reaches the SoC
 

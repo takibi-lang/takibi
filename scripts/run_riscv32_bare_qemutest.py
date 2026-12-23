@@ -308,10 +308,13 @@ def lockstep_line(stderr):
 
 
 def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
-             console=False):
+             console=False, typed=None, stop=None):
     """Return (refusal or None, transcript, seconds). console: soc_i9.tkb
     prints SOC_CONSOLE_PASS first (#1942); the riscv32 kernel lanes, which
-    also call this, do not."""
+    also call this, do not. typed: lines, each ending in \\r, that the
+    simulator types one after each prompt "> " on the UART (#1628). stop: the
+    line that ends the run, when it is not expected's last one: a control
+    that prints another line ends at it, not at the timeout."""
     hw = hardware_checkout()
     sim = os.path.join(hw, "_build/default/designs/soc_i9/sim/main.exe")
     rom = os.path.join(hw, "_build/default/sw/linux/boot/boot.bin")
@@ -322,21 +325,22 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
                     b"", 0.0)
     if console:
         expected = SOC_CONSOLE_PASS + expected
-    until = expected.decode().rstrip("\n").rsplit("\n", 1)[-1]
+    until = (stop or expected).decode().rstrip("\n").rsplit("\n", 1)[-1]
     # The hardware toolchain's environment only inside this subshell; the
     # takibi build's dune and opam variables must not reach it.
     script = ('unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS MAKELEVEL '
               'OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH '
               'OCAML_TOPLEVEL_PATH; cd "$1" && eval "$(scripts/toolchain.sh env)" '
               '&& cd "$2" && exec "$3" --verilator "$4" "$5" "$6" '
-              '--until "$7" --max "$8" ${9:+"$9"}')
+              '--until "$7" --max "$8" "${@:9}"')
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
             ["bash", "-c", script, "soc", hw, os.path.dirname(image), sim,
              rom, dtb, image, until,
              str(max_cycles or (FB_MAX_CYCLES if fb else SOC_MAX_CYCLES))]
-            + (["--fb"] if fb else []),
+            + (["--fb"] if fb else [])
+            + (["--input", typed] if typed else []),
             stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         return ("simulator did not finish within %.0fs" % timeout,

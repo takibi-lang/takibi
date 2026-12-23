@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The riscv32 kernel-shaped harness on QEMU virt (GitHub issue #1671, #50).
 
-run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc-fb] <takibi> <build-dir>
+run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc-fb|soc-slides] <takibi> <build-dir>
     --compile-only runs only the takibi step of the platform's (or QEMU
     virt's) kernel: langcheck's compile of every riscv32 root (#1972, #1973).
     With --platform (GitHub issue #1628), the same harness on the
@@ -84,12 +84,14 @@ interval and assembly's declared entries, checked on the disassembled
 image. --controls also runs that check's own planted shapes.
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 
+import slides
 from pass_line import report_pass
 from qemu_vcpu_lease import QEMU, lease
 
@@ -306,8 +308,20 @@ SOC_PLATFORMS = {
     "soc-fb": {"main": os.path.join(SOC_DIR, "soc_i9_fb.tkb"), "fb": True,
                "expected": TRAPS_PASS + SOC_FB_LINE + SOC_USER,
                "cycles": 30000000},
+    # GitHub issue #1628 stage a: slides, and keys that change them. The
+    # expected lines come from the slide file (slides_expected).
+    "soc-slides": {"main": os.path.join(SOC_DIR, "soc_i9_slides.tkb"),
+                   "fb": True, "slides": True, "cycles": 120000000},
 }
+# The slide file soc_i9_slides.tkb embeds, written before every compile: the
+# test slides, or the file TAKIBI_SLIDES names (scripts/fpga_i9.sh).
+SLIDES_FILE = os.path.join(ROOT, "kernel", "build", "slides", "deck.tks")
+# What the simulator types, a line at each prompt, and the slide each line
+# leads to: x is no key, and n on the last of the three slides does nothing.
+SLIDES_TYPED = [("n", 2), ("xn", 3), ("np", 2), ("f", 1)]
 SOC_TIMEOUT = 900.0
+# Three slides drawn and read back take about 700 s on a quiet host.
+SLIDES_TIMEOUT = 1800.0
 # A hung start's bound: past the passing run's traps line (~1M cycles).
 SOC_HANG_CYCLES = 2000000
 SMP = 4
@@ -464,8 +478,31 @@ def build_planted_arch(takibi, lane, out, name, source, use, main_text,
                         main_text=main_text.replace(use, plant_use))
 
 
+def write_slides():
+    given = os.environ.get("TAKIBI_SLIDES")
+    if given:
+        with open(given, "rb") as f:
+            data = f.read()
+        slides.read_deck(data, given)
+    else:
+        data = slides.pack_deck(slides.test_deck())
+    slides.write_file(SLIDES_FILE, data)
+
+
+def slides_expected(deck):
+    """soc_i9_slides.tkb's lines for SLIDES_TYPED."""
+    out, count = TRAPS_PASS, len(deck.slides)
+    for draw, number in enumerate([1] + [n for _, n in SLIDES_TYPED], 1):
+        out += (b"> " if draw > 1 else b"") + b"slide %d/%d draw %d sum %08x\n" % (
+            number, count, draw,
+            slides.shown_sum(deck.shape, deck.slides[number - 1]))
+    return out
+
+
 def compile_main(takibi, main, obj, platform):
     """The takibi step alone: main.tkb to an RV32 object."""
+    if platform and platform.get("slides"):
+        write_slides()
     features = "+m,+a" if platform else "+m,+a,+zicbom"
     # GitHub issue #2133: each function must also lower to the common IR.
     run([takibi, main, "--facts", obj + ".facts", "--require-ir",
@@ -1041,7 +1078,106 @@ def main(argv):
     return 0
 
 
+def main_slides(takibi, out, controls):
+    from run_riscv32_bare_qemutest import boot_soc
+    lane = "riscv32-kernel-soc-slides"
+    platform = SOC_PLATFORMS["soc-slides"]
+    if os.environ.get("TAKIBI_SLIDES"):
+        raise SystemExit("FAIL %s: runs on the test slides; unset "
+                         "TAKIBI_SLIDES" % lane)
+    expected = slides_expected(slides.test_deck())
+    typed = "".join(keys + "\\r" for keys, _ in SLIDES_TYPED)
+
+    def sim(image, want, stop=None):
+        return boot_soc(image, want, SLIDES_TIMEOUT, fb=True,
+                        max_cycles=platform["cycles"], typed=typed, stop=stop)
+
+    kernel = build_kernel(takibi, os.path.join(out, "kernel"),
+                          platform=platform)
+    bad, text, secs = sim(kernel, expected)
+    sys.stdout.write(text.decode(errors="replace"))
+    if bad:
+        print("FAIL %s: %s" % (lane, bad), file=sys.stderr)
+        return 1
+    print("passed in %.2fs (simulator log %s.sim.log)" % (secs, kernel))
+    if not controls:
+        report_pass(lane, "the kernel harness drew three slides, changed them "
+                    "by typed keys, and read back from the framebuffer what "
+                    "the slide file holds, in lockstep, in %.2fs" % secs,
+                    boots=1)
+        return 0
+    with open(platform["main"]) as f:
+        main_text = f.read()
+
+    def planted(name, needle, path):
+        """The root with `needle`'s path replaced, built."""
+        if main_text.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (lane, needle, platform["main"]))
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
+        text = main_text.replace(needle, re.sub('".*"', '"%s"' % rel, needle))
+        return build_kernel(takibi, os.path.join(out, name), main_text=text,
+                            platform=platform)
+
+    embed = 'embed_file("kernel/build/slides/deck.tks")'
+    good = slides.pack_deck(slides.test_deck())
+    small = slides.Shape(320, 240, 4)
+    files = [
+        ("magic", b"X" + good[1:], b"slides: wrong magic\n"),
+        ("short", good[:-1], b"slides: file too short\n"),
+        ("shape", slides.pack_deck(slides.Deck(small, [slides.slide(
+            [[0] * 320] * 240, "small", shape=small)])),
+         b"slides: the framebuffer has another shape\n")]
+    for name, data, line in files:
+        path = os.path.join(out, name + ".tks")
+        slides.write_file(path, data)
+        bad, _, secs = sim(planted(name, embed, path), TRAPS_PASS + line)
+        if bad:
+            print("FAIL %s-controls: %s: %s" % (lane, name, bad),
+                  file=sys.stderr)
+            return 1
+        print("a wrong slide file (%s) prints %r in %.2fs"
+              % (name, line.decode().rstrip(), secs))
+    # A viewer that draws every line two pixels to the left: the sums differ.
+    view = os.path.join(ROOT, "kernel", "drivers", "video", "slide_view.tkb")
+    with open(view) as f:
+        view_text = f.read()
+    draw = "fb_put_line(y, file, start);"
+    if view_text.count(draw) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, draw, view))
+    path = os.path.join(out, "moved_view.tkb")
+    with open(path, "w") as f:
+        f.write(view_text.replace(draw, "fb_put_line(y, file, start + 1);"))
+    moved = planted("moved", 'use "kernel/drivers/video/slide_view.tkb"', path)
+    # Both runs end at slide 1's line, which is known for the moved picture
+    # too. Only the comparison of lines counts as a refusal: a run that hangs
+    # or times out has not shown what the control is about.
+    shape, (palette, body) = slides.STAGE1, slides.test_deck().slides[0]
+    start = slides.HEADER_BYTES + shape.slide_bytes - len(body) + 1
+    line = "slide 1/%d draw 1 sum %%08x\n" % len(slides.test_deck().slides)
+    right, left = ((line % slides.shown_sum(shape, (palette, pixels))).encode()
+                   for pixels in (body, good[start:start + len(body)]))
+    wrong = right[:-2] + (b"0" if right[-2:-1] != b"0" else b"1") + b"\n"
+    for what, image, want, stop in [
+            ("a picture drawn two pixels to the left", moved, right, left),
+            ("a wrong expected sum", kernel, wrong, right)]:
+        bad, _, secs = sim(image, TRAPS_PASS + want, stop)
+        if bad is None or not bad.startswith("last UART lines"):
+            print("FAIL %s-controls: %s: %s" % (lane, what, bad or "accepted"),
+                  file=sys.stderr)
+            return 1
+        print("refused %s in %.2fs: %s" % (what, secs, bad))
+    report_pass(lane + "-controls", "the passing run is accepted; a slide "
+                "file with a wrong magic, a missing byte or another shape is "
+                "refused by name; a picture drawn two pixels to the left and "
+                "a wrong expected sum are refused", cases=len(files) + 2)
+    return 0
+
+
 def main_soc(takibi, out, name, controls):
+    if SOC_PLATFORMS[name].get("slides"):
+        return main_slides(takibi, out, controls)
     from run_riscv32_bare_qemutest import boot_soc, plant_fb_mutant
     lane = "riscv32-kernel-" + name
     platform = SOC_PLATFORMS[name]

@@ -1,0 +1,196 @@
+// The slide file (GitHub issue #1628): what scripts/slides.py writes and the
+// framebuffer viewer (kernel/drivers/video/slide_view.tkb) shows. The layout
+// is in that script's header: eight little-endian words, then per slide a
+// palette of 16 words and the pixels, 4 bits each.
+//
+// The file is untrusted: today it is built into the image, later the same
+// reader takes it from flash. slide_deck_open checks every header word
+// before a slide is named, and each read below compares its index with the
+// slice it is given, so a wrong file gives a refusal or wrong colours, never
+// an access outside the slice.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - A SlideDeck does not remember which slice it was opened from. A caller
+//   that passes another one gets SlideWord::Outside or that slice's bytes.
+// - Bytes after the length the header states are ignored, so that a file can
+//   be read from a flash window longer than it. Nothing checks the pixels:
+//   there is no checksum.
+// - All slides of a file have one shape. Whether a screen can show it is the
+//   viewer's question, not this file's.
+
+const SLIDE_MAGIC: u32 = 0x4C534B54; // "TKSL", first byte lowest
+const SLIDE_VERSION: u32 = 1;
+const SLIDE_COUNT_MAX: u32 = 64;
+// With these, 64 slides stay under 2^30 bytes: no sum below can wrap.
+const SLIDE_SIDE_MAX: u32 = 4096;
+const SLIDE_STRIDE_MAX: u32 = 2048;
+const SLIDE_HEADER_BYTES: usize = 32;
+
+struct SlideDeck {
+    private count: u32;
+    private width: u32;
+    private height: u32;
+    private stride: u32;
+    // Bits a pixel, 1 or 4.
+    private depth: u32;
+}
+
+must_use variant SlideDeckOpen {
+    Ready(SlideDeck);
+    // Shorter than the header, or than the length the header states.
+    TooShort;
+    WrongMagic;
+    WrongVersion(u32);
+    // No pixels, a depth other than 1 and 4, more than SLIDE_SIDE_MAX or
+    // SLIDE_STRIDE_MAX, or a stride shorter than a line.
+    BadShape;
+    // No slide, or more than SLIDE_COUNT_MAX.
+    BadCount(u32);
+    // The stated length is not that of `count` slides.
+    BadLength;
+}
+
+must_use variant SlideWord {
+    Word(u32);
+    Outside;
+}
+
+// Where something lies in the file.
+must_use variant SlideOffset {
+    At(usize);
+    Outside;
+}
+
+must_use variant SlideKey {
+    Show(u32);
+    Ignored;
+}
+
+fn slide_word(file: borrow []const u8, at: usize) -> SlideWord {
+    // Bounds `at` first, so that at + 3 cannot wrap.
+    if (at >= file.len) {
+        return SlideWord::Outside;
+    }
+    let mut value: u32 = 0;
+    for k: usize in 0..<4 {
+        let index: usize = at + 3 - k;
+        if (index < file.len) {
+            value = value * 256 + (file[index] as u32);
+        } else {
+            return SlideWord::Outside;
+        }
+    }
+    return SlideWord::Word(value);
+}
+
+// A header word. The caller has checked that the header is there; 0 is no
+// valid value of any field.
+private fn slide_header(file: borrow []const u8, at: usize) -> u32 {
+    match slide_word(file, at) {
+        SlideWord::Outside => { return 0; }
+        SlideWord::Word(value) => { return value; }
+    }
+}
+
+// A line's pixels in bytes, the last byte perhaps partly used.
+private fn slide_packed(width: u32, depth: u32) -> u32 {
+    return (width * depth + 7) / 8;
+}
+
+private fn slide_colours(depth: u32) -> usize {
+    if (depth == 1) {
+        return 2;
+    }
+    return 16;
+}
+
+private fn slide_bytes(stride: u32, height: u32, depth: u32) -> usize {
+    return slide_colours(depth) * 4 + (stride as usize) * (height as usize);
+}
+
+fn slide_deck_open(file: borrow []const u8) -> SlideDeckOpen {
+    if (file.len < SLIDE_HEADER_BYTES) {
+        return SlideDeckOpen::TooShort;
+    }
+    if (slide_header(file, 0) != SLIDE_MAGIC) {
+        return SlideDeckOpen::WrongMagic;
+    }
+    let version: u32 = slide_header(file, 4);
+    if (version != SLIDE_VERSION) {
+        return SlideDeckOpen::WrongVersion(version);
+    }
+    let count: u32 = slide_header(file, 8);
+    let width: u32 = slide_header(file, 12);
+    let height: u32 = slide_header(file, 16);
+    let stride: u32 = slide_header(file, 20);
+    let depth: u32 = slide_header(file, 24);
+    // Every factor is bounded here, before the products below.
+    if (count == 0 || count > SLIDE_COUNT_MAX) {
+        return SlideDeckOpen::BadCount(count);
+    }
+    if (width == 0 || width > SLIDE_SIDE_MAX || height == 0
+        || height > SLIDE_SIDE_MAX || stride > SLIDE_STRIDE_MAX
+        || (depth != 1 && depth != 4)
+        || stride < slide_packed(width, depth)) {
+        return SlideDeckOpen::BadShape;
+    }
+    let bytes: usize = SLIDE_HEADER_BYTES
+        + (count as usize) * slide_bytes(stride, height, depth);
+    if ((slide_header(file, 28) as usize) != bytes) {
+        return SlideDeckOpen::BadLength;
+    }
+    if (file.len < bytes) {
+        return SlideDeckOpen::TooShort;
+    }
+    let mut deck: SlideDeck = { count, width, height, stride, depth };
+    return SlideDeckOpen::Ready(deck);
+}
+
+fn slide_count(deck: SlideDeck) -> u32 { return deck.count; }
+fn slide_width(deck: SlideDeck) -> u32 { return deck.width; }
+fn slide_height(deck: SlideDeck) -> u32 { return deck.height; }
+fn slide_depth(deck: SlideDeck) -> u32 { return deck.depth; }
+
+fn slide_palette_entries(deck: SlideDeck) -> usize {
+    return slide_colours(deck.depth);
+}
+
+private fn slide_start(deck: SlideDeck, number: u32) -> usize {
+    return SLIDE_HEADER_BYTES
+        + (number as usize) * slide_bytes(deck.stride, deck.height, deck.depth);
+}
+
+// Palette entry `entry` of slide `number` (from 0), as 0x00RRGGBB.
+fn slide_palette(file: borrow []const u8, deck: SlideDeck, number: u32,
+        entry: usize) -> SlideWord {
+    if (number >= deck.count || entry >= slide_colours(deck.depth)) {
+        return SlideWord::Outside;
+    }
+    return slide_word(file, slide_start(deck, number) + entry * 4);
+}
+
+// Where line `y` of slide `number` starts.
+fn slide_line(deck: SlideDeck, number: u32, y: u32) -> SlideOffset {
+    if (number >= deck.count || y >= deck.height) {
+        return SlideOffset::Outside;
+    }
+    return SlideOffset::At(slide_start(deck, number)
+                           + slide_colours(deck.depth) * 4
+                           + (y as usize) * (deck.stride as usize));
+}
+
+// The slide a key asks for: n next, p previous, f first. Any other key, next
+// on the last slide and previous on the first one change nothing.
+fn slide_key(deck: SlideDeck, current: u32, key: u8) -> SlideKey {
+    if (key == 0x6E && current < deck.count && deck.count - current > 1) {
+        return SlideKey::Show(current + 1);
+    }
+    if (key == 0x70 && current > 0) {
+        return SlideKey::Show(current - 1);
+    }
+    if (key == 0x66) {
+        return SlideKey::Show(0);
+    }
+    return SlideKey::Ignored;
+}

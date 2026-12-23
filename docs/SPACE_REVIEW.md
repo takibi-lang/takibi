@@ -2311,3 +2311,13 @@ slot that a later write or call can change.
 every data symbol and `usable_ram_start` are unchanged on both targets, and
 both production images are byte-identical. No kernel function had the shape.
 The pool workload is not repeated. Adopted.
+
+## #1628 stage a slides from the riscv32 harness (reuse)
+
+The new kernel sources (`kernel/lib/slide_deck.tkb`,
+`kernel/drivers/video/slide_view.tkb`, a harness root), the changed
+`kernel/drivers/video/fb.tkb` and its shared test are linked by the riscv32 SoC harness images
+alone; no arm64 image names them. The Makefile adds lanes and host checks, no
+kernel flag. The slide file is read-only data in the image (461 KB for three
+640x480 slides of 16 colours) and is drawn in place, so no slide is held in RAM.
+The arm64 measurement is reused.

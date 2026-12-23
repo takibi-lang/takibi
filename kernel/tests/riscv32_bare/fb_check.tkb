@@ -63,6 +63,27 @@ fn draw_and_check() -> u32 {
     return sum;
 }
 
+// What the slides use (kernel/drivers/video/slide_view.tkb): depth, palette
+// read back, whole packed lines and their sum. A source of two bytes writes
+// four pixels and leaves the fifth. Runs after draw_and_check, on line 1,
+// and puts that line's colour back.
+fn line_check() -> bool {
+    let mut two: [u8; 2] = { 0x21, 0x43 };
+    let plain: u32 = fb_line_sum(1, 7);
+    let mut good: bool = fb_depth_now() == 4
+        && fb_get_palette(15) == 0x3366CC && fb_get_palette(1) == 0xFFFFFF
+        && plain == fb_line_sum(2, 7);
+    fb_put_line(1, two as []const u8, 0);
+    for x: u32 in 0..<5 {
+        if (fb_get_pixel(x, 1) != (x + 1) % 5) { good = false; }
+    }
+    if (fb_line_sum(1, 7) == plain) { good = false; }
+    fb_put_line(1, two as []const u8, 2);
+    fb_put_line(fb_height_now(), two as []const u8, 0);
+    fb_fill_line(1, 0);
+    return good && fb_line_sum(1, 7) == plain;
+}
+
 // Report an attach failure; true when the device is attached.
 fn fb_check_attached(fb: FbAttach) -> bool {
     match fb {
@@ -79,6 +100,7 @@ fn fb_check_attached(fb: FbAttach) -> bool {
 // Draw, check, enable, wait: the one result line.
 fn fb_check_run() {
     let sum: u32 = draw_and_check();
+    if (line_check() == false) { uart_puts(bs"fb: line check failed\n"); }
     fb_enable(true);
     uart_puts(bs"fb ");
     put_dec(fb_width_now());

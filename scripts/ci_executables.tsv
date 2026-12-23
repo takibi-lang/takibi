@@ -14,6 +14,7 @@ debugfs	apt:e2fsprogs
 dumpe2fs	apt:e2fsprogs
 dune	setup:opam
 e2fsck	apt:e2fsprogs
+ffmpeg	not-ci:only make fpga-i9-hdmi-slides runs it, to time the HDMI capture dongle beside the FPGA board (#1628)
 flock	runner
 gdb-multiarch	apt:gdb-multiarch
 gh	runner

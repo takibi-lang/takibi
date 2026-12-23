@@ -18,6 +18,10 @@
 #   fpga_i9.sh hdmi-fb       the soc-fb harness kernel into the flash kernel
 #                            slot (FPGA_I9_FLASH_KERNEL=1, as kernel-prog),
 #                            soc_i9 FB=1 into SRAM, capture, check the bands
+#   fpga_i9.sh hdmi-slides [FILE.tks]  slides (scripts/slides.py; default the
+#                            test slides) in the harness kernel, written as
+#                            hdmi-fb does; every slide is asked for over the
+#                            UART, captured and compared
 #   fpga_i9.sh hw-ci [CHECK...]  takibi-hardware's make ci set and the extra
 #                            checks its docs/WORKFLOW.md names, pass/fail each
 #
@@ -109,6 +113,17 @@ fb_kernel_image() {
   echo "$out/kernel.bin"
 }
 
+# The slide viewer (soc_i9_slides.tkb, #1628) with the slide file $1, or the
+# test slides when it is empty; the file it embeds stays beside the image.
+slides_kernel_image() {
+  local out=$root/kernel/build/riscv32_kernel/fpga-i9-slides
+  make --no-print-directory -C "$root" build >&2
+  ( cd "$root" && TAKIBI_SLIDES=$1 PYTHONPATH=$root/scripts python3 -c \
+    'import shutil, sys, run_riscv32_kernel_qemutest as r; r.build_kernel(sys.argv[1], sys.argv[2], platform=r.SOC_PLATFORMS["soc-slides"]); shutil.copyfile(r.SLIDES_FILE, sys.argv[2] + "/deck.tks")' \
+    "$root/_build/default/bin/main.exe" "$out" ) >&2
+  echo "$out/kernel.bin"
+}
+
 flash_refusal() {
   echo "FAIL fpga-i9-$1: this writes the board's SPI flash (kernel slot" \
        "at $FLASH_KERNEL, replacing whatever is there). Set" \
@@ -121,6 +136,14 @@ flash_refusal() {
 # 0x210000 write, which it then drops silently. Clear the protection bits on
 # their own first (no data written); --verify catches the rest.
 flash_kernel_slot() {
+  # Slides make an image large. Past the end of the 8 MiB flash the address
+  # may wrap to offset 0, which is never written.
+  local size room=$((0x800000 - FLASH_KERNEL))
+  size=$(stat -c %s "$1") || return 1
+  if [ "$size" -gt "$room" ]; then
+    echo "FAIL fpga-i9: $1 is $size bytes, the kernel slot holds $room" >&2
+    return 1
+  fi
   ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash ) &&
   ( hw_env; openFPGALoader -b colorlight-i9 --unprotect-flash --verify \
       -o "$FLASH_KERNEL" -f "$1" )
@@ -131,8 +154,8 @@ flash_kernel_slot() {
 FLASH_KERNEL=0x210000
 
 case "$cmd" in
-  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci|hdmi-dvi|hdmi-fb) ;;
-  *) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  prog|kernel-prog|kernel-smoke|mcu-smoke|term|hw-ci|hdmi-dvi|hdmi-fb|hdmi-slides) ;;
+  *) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 
 hw=$("$root/scripts/fetch_hardware.sh")
@@ -216,6 +239,26 @@ case "$cmd" in
     # #1838: as hdmi-dvi, hdmi-check loads the stamp-checked file unrebuilt.
     ( hw_env; make --no-print-directory -C designs/soc_i9 FB=1 BUILD="$fb_out" \
         -o "$fb_out/top.bit" FPGA_I9_LEASE_HELD=1 hdmi-check )
+    ;;
+  hdmi-slides)
+    # GitHub issue #1628 stage a. The flash slot keeps the slides afterwards.
+    [ "${FPGA_I9_FLASH_KERNEL:-0}" = 1 ] || flash_refusal "$cmd"
+    file=${1:-}
+    [ -z "$file" ] || file=$(realpath -e "$file")
+    image=$(slides_kernel_image "$file")
+    fb_out=$root/_build/fpga-i9/$commit/soc-fb
+    soc_build "$commit" "$fb_out" FB=1
+    tty=$(uart_tty)
+    lease fpga-i9 fpga-i9-hdmi-slides
+    echo "fpga-i9: hdmi-slides, hardware $commit" >&2
+    slides_load() {
+      flash_kernel_slot "$image" && load_checked "$fb_out/top.bit" "$commit"
+    }
+    export -f slides_load flash_kernel_slot load_checked stamp_verify hw_env
+    export hw image fb_out commit FLASH_KERNEL
+    FPGA_I9_LEASE_HELD=1 python3 "$root/scripts/fpga_i9_slides.py" "$tty" \
+      "$(dirname "$image")/deck.tks" "$hw/scripts/hdmi_capture.sh" \
+      "$root/_build/fpga-i9/slides" -- bash -c slides_load
     ;;
   term)
     tty=$(uart_tty)

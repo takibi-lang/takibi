@@ -225,6 +225,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/siphash/siphash.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/sizeof_offsetof/sizeof_offsetof.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/slice/slice.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/slice_from_field/slice_from_field.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/slide_deck/slide_deck.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/slotmap/slotmap.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/spinlock/spinlock.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/src_loc/src_loc.tkb

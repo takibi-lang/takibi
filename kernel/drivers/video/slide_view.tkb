@@ -1,0 +1,70 @@
+// Slides on the framebuffer (GitHub issue #1628): draws one slide of a file
+// kernel/lib/slide_deck.tkb has opened, through kernel/drivers/video/fb.tkb.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - One caller, as fb.tkb: nothing serialises two of them. Today it is
+//   kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb.
+// - The output is black while a slide is drawn, so that no frame shows one
+//   slide in the other's colours. There is no second buffer to draw in.
+// - The device must have the slides' width, height and depth. Anything else
+//   is WrongShape and nothing is drawn: no scaling, centring or cutting.
+
+use "kernel/lib/slide_deck.tkb";
+use "kernel/drivers/video/fb.tkb";
+
+must_use variant SlideDraw {
+    Drawn;
+    NoSuchSlide;
+    // The framebuffer has another width, height or depth.
+    WrongShape;
+}
+
+fn slide_draw(file: borrow []const u8, deck: SlideDeck, number: u32)
+        -> SlideDraw {
+    if (slide_width(deck) != fb_width_now()
+        || slide_height(deck) != fb_height_now()
+        || slide_depth(deck) != fb_depth_now()
+        || slide_palette_entries(deck) > FB_PALETTE_ENTRIES) {
+        return SlideDraw::WrongShape;
+    }
+    if (number >= slide_count(deck)) {
+        return SlideDraw::NoSuchSlide;
+    }
+    fb_enable(false);
+    for entry: usize in 0..<FB_PALETTE_ENTRIES {
+        if (entry < slide_palette_entries(deck)) {
+            match slide_palette(file, deck, number, entry) {
+                SlideWord::Outside => { return SlideDraw::NoSuchSlide; }
+                SlideWord::Word(rgb) => { fb_set_palette(entry, rgb); }
+            }
+        }
+    }
+    for y: u32 in 0..<slide_height(deck) {
+        match slide_line(deck, number, y) {
+            SlideOffset::Outside => { return SlideDraw::NoSuchSlide; }
+            SlideOffset::At(start) => { fb_put_line(y, file, start); }
+        }
+    }
+    fb_enable(true);
+    return SlideDraw::Drawn;
+}
+
+// What the device holds now, read back: the slides' palette entries, then
+// every 8th line and the last one (scripts/slides.py's shown_sum computes the
+// same from the file).
+fn slide_view_sum(deck: SlideDeck) -> u32 {
+    let mut sum: u32 = 0;
+    for entry: usize in 0..<FB_PALETTE_ENTRIES {
+        if (entry < slide_palette_entries(deck)) {
+            sum = sum * 31 + fb_get_palette(entry) + 1;
+        }
+    }
+    let height: u32 = fb_height_now();
+    for y: u32 in 0..<height {
+        if ((y & 7) == 0 || y == height - 1) {
+            sum = fb_line_sum(y, sum);
+        }
+    }
+    return sum;
+}

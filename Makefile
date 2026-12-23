@@ -737,7 +737,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash checked_u64 riscv_user_pte riscv_fdt slice slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue slide_deck
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -781,6 +781,11 @@ LINUX_USER_LZ4_FIXTURE := $(LINUX_USER_BUILD_DIR)/lz4/image.tkz
 $(LINUX_USER_LZ4_FIXTURE): scripts/lz4_image.py
 	python3 scripts/lz4_image.py fixture $(LINUX_USER_BUILD_DIR)/lz4
 $(LINUX_USER_DIR)/lz4/lz4_exe.o: kernel/lib/lz4.tkb kernel/lib/lz4_image.tkb $(LINUX_USER_LZ4_FIXTURE)
+# GitHub issue #1628: the slide-file reader against the converter's own file.
+LINUX_USER_SLIDES_FIXTURE := $(LINUX_USER_BUILD_DIR)/slides/deck.tks
+$(LINUX_USER_SLIDES_FIXTURE): scripts/slides.py
+	python3 scripts/slides.py test-deck $@
+$(LINUX_USER_DIR)/slide_deck/slide_deck_exe.o: kernel/lib/slide_deck.tkb $(LINUX_USER_SLIDES_FIXTURE)
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: LINUX_USER_EXTRA_SRCS := kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/signal_probe_gate/signal_probe_gate_exe.o: kernel/lib/signal_probe_gate.tkb
@@ -1178,6 +1183,10 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py self-test
 	@# GitHub issue #1218: the host LZ4 encoder and its decoder.
 	@python3 scripts/lz4_image.py self-test
+	@# GitHub issue #1628: the slide converter, and the comparison of a
+	@# captured HDMI frame with a slide.
+	@python3 scripts/slides.py self-test
+	@python3 scripts/slides_capture_check.py self-test
 	@python3 scripts/ext2_host.py eq kernel/tests/ext2_eq/ops.eq
 	@python3 scripts/ext2_host.py campaign
 	@python3 scripts/ext2_host.py faults
@@ -4269,6 +4278,12 @@ fpga-i9-hdmi-dvi:
 fpga-i9-hdmi-fb:
 	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh hdmi-fb
+## SLIDES=file.tks (scripts/slides.py convert) shows other slides than the
+## three test slides.
+.PHONY: fpga-i9-hdmi-slides
+fpga-i9-hdmi-slides:
+	@$(WORKER_LAND_WAIT)
+	scripts/fpga_i9.sh hdmi-slides $(SLIDES)
 fpga-i9-term:
 	scripts/fpga_i9.sh term
 fpga-hw-ci:
@@ -4406,6 +4421,12 @@ riscv32-kernel-soc-fb: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb
 riscv32-kernel-soc-fb-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls --platform soc-fb $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-fb-controls
+## #1628 stage a: slides from the harness kernel, changed by typed keys.
+.PHONY: riscv32-kernel-soc-slides riscv32-kernel-soc-slides-controls
+riscv32-kernel-soc-slides: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --platform soc-slides $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-slides
+riscv32-kernel-soc-slides-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --controls --platform soc-slides $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-slides-controls
 # GitHub issue #1972: the takibi step of the soc-fb kernel alone, in
 # langcheck; fb.tkb is compiled by no other langcheck or allcheck lane.
 .PHONY: riscv32-kernel-soc-fb-compile
@@ -4422,3 +4443,4 @@ riscv32-roots-compile: build
 	done
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-compile
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-compile
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc-slides $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-slides-compile

@@ -1,0 +1,94 @@
+// GitHub issue #1628, stage a: slides over HDMI from the riscv32 kernel
+// harness on the takibi-hardware SoC built with the framebuffer. After the
+// trap checks it opens the slide file built into the image, shows slide 1
+// and then the slide each key on the UART asks for (n, p, f; slide_deck.tkb).
+//
+// Every drawn slide prints one line, "slide 2/3 draw 4 sum 1234abcd", the sum
+// read back from the device, and then the prompt "> ". `draw` counts the
+// slides drawn, so that a runner waiting for a line never takes an older one
+// for it. A key that changes nothing prints nothing. The UART is polled: its
+// interrupts stay off, and one key can be lost while a slide is drawn.
+//
+// It never returns, so the harness's Sv32 and user steps do not run here;
+// soc_i9.tkb and soc_i9_fb.tkb run them.
+
+use "kernel/tests/riscv32_kernel_soc/harness.tkb";
+use "kernel/drivers/video/slide_view.tkb";
+use "kernel/tests/riscv32_bare/fb_check.tkb";
+
+// Written by the runner before every compile (scripts/slides.py).
+private let slides_file = embed_file("kernel/build/slides/deck.tks");
+
+fn slides_open() -> SlideDeck {
+    match slide_deck_open(slides_file as []const u8) {
+        SlideDeckOpen::Ready(deck) => { return deck; }
+        SlideDeckOpen::TooShort => { uart_puts(bs"slides: file too short\n"); }
+        SlideDeckOpen::WrongMagic => { uart_puts(bs"slides: wrong magic\n"); }
+        SlideDeckOpen::WrongVersion(version) => {
+            uart_puts(bs"slides: wrong version ");
+            put_dec(version);
+            uart_puts(bs"\n");
+        }
+        SlideDeckOpen::BadShape => { uart_puts(bs"slides: bad shape\n"); }
+        SlideDeckOpen::BadCount(count) => {
+            uart_puts(bs"slides: bad count ");
+            put_dec(count);
+            uart_puts(bs"\n");
+        }
+        SlideDeckOpen::BadLength => { uart_puts(bs"slides: bad length\n"); }
+    }
+    stop();
+}
+
+fn slides_show(deck: SlideDeck, number: u32, draws: u32) {
+    match slide_draw(slides_file as []const u8, deck, number) {
+        SlideDraw::Drawn => {}
+        SlideDraw::NoSuchSlide => { uart_puts(bs"slides: no such slide\n"); stop(); }
+        SlideDraw::WrongShape => { uart_puts(bs"slides: the framebuffer has another shape\n"); stop(); }
+    }
+    uart_puts(bs"slide ");
+    put_dec(number + 1);
+    uart_puts(bs"/");
+    put_dec(slide_count(deck));
+    uart_puts(bs" draw ");
+    put_dec(draws);
+    uart_puts(bs" sum ");
+    put_hex(slide_view_sum(deck));
+    uart_puts(bs"\n> ");
+}
+
+fn slides_run() !{noreturn} {
+    let mut deck: SlideDeck = slides_open();
+    let mut current: u32 = 0;
+    let mut draws: u32 = 1;
+    slides_show(deck, current, draws);
+    while (true) {
+        if (uart_rx_ready()) {
+            match slide_key(deck, current, uart_rx_byte()) {
+                SlideKey::Ignored => {}
+                SlideKey::Show(next) => {
+                    current = next;
+                    draws = draws + 1;
+                    slides_show(deck, current, draws);
+                }
+            }
+        }
+    }
+}
+
+// The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
+fn main(hartid: usize, dtb: usize) !{unsafe} {
+    let mut phase = boot_phase_mint();
+    let attached: bool = harness_attach(phase);
+    let fb: FbAttach = fb_attach(phase);
+    boot_phase_end(phase);
+    if (attached == false) {
+        // No console: the runner's timeout reports it.
+        while (true) {}
+    }
+    harness_start(dtb);
+    if (fb_check_attached(fb) == false) {
+        stop();
+    }
+    slides_run();
+}

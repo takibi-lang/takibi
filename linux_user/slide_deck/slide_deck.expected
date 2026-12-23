@@ -1,0 +1,47 @@
+whole: ready 3
+one byte short: too short
+header alone: too short
+half a header: too short
+empty: too short
+magic: wrong magic
+version: wrong version 2
+no slides: bad count 0
+65 slides: bad count 65
+most slides: bad count 4294967295
+two slides, length of three: bad length
+no width: bad shape
+width past the stride: bad shape
+widest: bad shape
+no height: bad shape
+height: bad length
+highest: bad shape
+short stride: bad shape
+longest stride: bad shape
+depth 2: bad shape
+depth 1, length of 4: bad length
+length: bad length
+whole again: ready 3
+slide 0 colour 0: 170
+slide 2 colour 15: 16777215
+slide 0 colour 16: outside
+slide 3 colour 0: outside
+last word: 1145324612
+last byte: outside
+far: outside
+slide 0 line 0: 96
+slide 2 line 479: 460704
+slide 2 line 480: outside
+slide 3 line 0: outside
+n on 0: show 1
+n on 2: ignored
+n on 9: ignored
+p on 0: ignored
+p on 2: show 1
+f on 2: show 0
+x on 1: ignored
+return on 1: ignored
+one bit: ready 1
+one bit, short: too short
+9 2 1 2
+one bit colour 2: outside
+one bit line 1: 43
