@@ -23,6 +23,14 @@ line in `make langcheck`.
   a record therefore lands after `make langcheck` alone. The record names
   the commit it measured, so the record commit needs no measurement.
 
+- The clock is not constant in the RPi5 records up to `df747021c`
+  (2026-12-23, #2322). The firmware lowers the cores from 2.4 to 1.5 GHz about
+  a minute after a reset and those kernels did not ask for a clock, so a
+  phase's clock depends on how long after the reset it began. In the record
+  of `df747021c`, xargs and fork ran at 2.4 GHz, pipe and hackbench at
+  1.5 GHz, and exec began near the drop. Two records compare safely only for
+  phases that ran at the same clock.
+
 - `RESULTS.md` is the page the top-level README links to. Whoever commits a
   weekly record also updates its table, date and causes.
 
