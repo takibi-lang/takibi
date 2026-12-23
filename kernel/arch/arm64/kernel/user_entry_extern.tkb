@@ -100,7 +100,7 @@ fn crash_snapshot_copy_leveled_frame(frame: sink LeveledFrame[process],
     unsafe { assume_init(output[0..<4]); }
 }
 
-fn kernel_current_sync_fail_stop_leveled(frame: sink LeveledFrame[process]) {
+fn kernel_current_sync_fail_stop_leveled(frame: sink LeveledFrame[process]) !{noreturn} {
     match frame {
         LeveledFrame::El0(user_frame) => { kernel_current_sync_fail_stop(user_frame); }
         LeveledFrame::El1(kernel_frame) => { kernel_current_sync_fail_stop(kernel_frame); }

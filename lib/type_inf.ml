@@ -18523,6 +18523,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           "function '%s' returns an affine/linear value and must return explicitly on every path"
           fdef.name))
     end;
+    (* GitHub issue #2023: code generation closed an open end with a return
+       of 0, which the declared result type may exclude. *)
+    if finfo.ret_type <> Ast.TypeVoid
+       && Control_flow.falls_through ~noreturn:checked_noreturn_call fdef.body then
+      raise (TypeError (fdef.def_loc, Printf.sprintf
+        "function '%s' can reach its end without a return; return a value on \
+         every path, or end the path in a noreturn call" fdef.name));
     let initial_region_taints = List.fold_left (fun taints (name, ty_opt) ->
       let reference_parameter = returns_indexed_reference &&
         (match Option.map strip_borrow ty_opt with

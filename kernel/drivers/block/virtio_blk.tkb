@@ -544,6 +544,7 @@ fn virtio_blk_submit(guard: borrow BlockDeviceGuard[&block_device_lock],
         }
         VirtioBlkReceiveAuthority::Device(stale) => {
             virtio_blk_receive_fail_device(stale);
+            return false;
         }
     }
 }

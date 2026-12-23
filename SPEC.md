@@ -435,6 +435,8 @@ parameter value, or top-level declaration name.
 - `for x in slice_expr { ... }` -- element iteration over a slice; see
   "Slices" below.
 - `return e` -- returns a value from a non-void function.
+  Every path of such a function ends in one, in a `noreturn` call or in a
+  loop that never ends; a function whose end can be reached is an error.
 - `return;` (GitHub issue #153-adjacent fix) -- bare early return, legal
   only inside a function with no declared return type (void). A bare
   `return;` inside a value-returning function is a compile error ("bare

@@ -33976,6 +33976,31 @@ let proved_value_tests =
       Alcotest.(check (option int)) "u32" (Some 4294967295)
         (Type_inf.for_end_past_counter Types.TU32 hi)) ]
 
+(* GitHub issue #2023: a function with a result has no open end. *)
+let open_end_tests =
+  let types = {|struct S { a: [u8; 64]; }
+enum E: u8 { A = 1; B = 2; }
+variant V { X; Y; }
+extern fn stop() !{noreturn};
+|} in
+  let bad name src = Alcotest.test_case (name ^ " is refused") `Quick
+    (expect_type_error "can reach its end without a return" (types ^ src)) in
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick
+    (expect_codegen_ok (types ^ src)) in
+  [ bad "a refined result" "fn f(c: bool) -> {5..<8 as usize} { if (c) { return 6; } }";
+    bad "an enum result" "fn f(c: bool) -> E { if (c) { return E::B; } }";
+    bad "an end after a loop" "fn f(c: bool) -> u32 { while (c) { return 1; } }";
+    bad "a struct result" "fn f(c: bool, s: &S) -> S { if (c) { return *s; } }";
+    bad "a pointer result" "fn f(c: bool, p: *u8) -> *u8 { if (c) { return p; } }";
+    bad "a match arm without a return"
+      "fn f(v: V) -> u32 { match v { V::X => { return 1; } V::Y => {} } }";
+    bad "an endless loop with a break" "fn f(c: bool) -> u32 { while (true) { if (c) { break; } } }";
+    bad "an empty body" "fn f() -> u32 {}";
+    ok "both branches" "fn f(c: bool) -> u32 { if (c) { return 1; } else { return 2; } }";
+    ok "an end in a noreturn call" "fn f(c: bool) -> u32 { if (c) { return 1; } stop(); }";
+    ok "an endless loop" "fn f() -> u32 { while (true) {} }";
+    ok "a void function" "fn f(c: bool) { if (c) { return; } }" ]
+
 (* GitHub issues #2145, #2144, #2146: a number whose type is still open is
    judged by the type that the rest of the program gives it. *)
 let open_number_tests =
@@ -45055,6 +45080,7 @@ let named_groups_unisolated = [
   "hidden-identity", hidden_identity_tests;
   "type-argument-walk", type_argument_walk_tests;
   "proved-value", proved_value_tests;
+  "open-end", open_end_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "function-names", function_name_tests;

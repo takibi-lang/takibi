@@ -40,3 +40,5 @@ and statement ~noreturn (s : Ast.stmt) =
 let never_returns ~noreturn body =
   let exits = statements ~noreturn body in
   not (exits.next || exits.returns || exits.breaks || exits.continues)
+
+let falls_through ~noreturn body = (statements ~noreturn body).next
