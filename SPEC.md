@@ -183,7 +183,14 @@ parameter value, or top-level declaration name.
   Types" below. The bare form `{lo..<hi}` (no explicit `as base`) is
   rejected -- the base must always be spelled out. Refined ranges follow
   interval containment: `{a..<b as T}` is a subtype of `{c..<d as T}`
-  when `[a,b)` is contained by `[c,d)`.
+  when `[a,b)` is contained by `[c,d)`. This is about a value, which is
+  converted where it is passed. What lies behind a pointer, in a slice or an
+  array, or in the signature of a function value is not converted: there the
+  bases must be the same type. Behind a writable pointer or slice the whole
+  type must be the same, range and minimum length included, because a store
+  through a wider type would break the narrower one; a `[]const` slice may
+  forget a range (GitHub issues #1718, #2039, #2307). The parameters of a
+  function value go the other way; see `fn !{}` contracts below.
 - **`multiple(N) usize`** is a `usize` value proven divisible by the
   positive power-of-two compile-time constant `N`. It has the same runtime
   representation as `usize`, widens to `usize`, and can satisfy
@@ -3267,8 +3274,15 @@ the same directional row compatibility; they do not silently union effects
 that the initial row does not allow.
 
 An effect-free callback may therefore enter a slot permitting operational
-effects, but the reverse is rejected. An unannotated Takibi function cannot
-enter a `fn !{}(...)` slot until its declaration states `!{}`; that assertion
+effects, but the reverse is rejected. The result of a function value goes the
+same way as the function; a parameter goes the other way, because the caller
+passes what the destination type names. So `fn(usize) -> u8` may stand where
+`fn({0..<8 as usize}) -> u8` is expected and not the reverse, and a callback
+that takes a `fn !{}()` may not stand where it would be given a
+`fn !{may_block}()` (GitHub issues #1718, #2295). A parameter written
+`usize @ n` for an outer `n` may not become a plain `usize`.
+
+An unannotated Takibi function cannot enter a `fn !{}(...)` slot until its declaration states `!{}`; that assertion
 is checked against its complete body/call graph. An extern without an
 operational effect remains a trusted effect-free contract.
 
@@ -3276,8 +3290,8 @@ Indirect calls through explicit contracts use their function-pointer row
 during transitive effect analysis. Inferred concrete aliases use their actual
 initial row, with every replacement checked against it. An unannotated function pointer remains effect-unknown and is
 rejected below `!{interrupt}` or `!{}`. Effect rows cannot be invented with a
-cast, and are invariant behind writable pointers so an alias cannot replace a
-non-blocking callback with a blocking one. Invariance compares both actual
+cast, and are invariant behind writable pointers and slices so an alias cannot
+replace a non-blocking callback with a blocking one. Invariance compares both actual
 initial rows when a pointee type is inferred; equal declaration rows alone
 are insufficient. Effects still erase completely:
 they add no LLVM parameter, field, instruction, or metadata.

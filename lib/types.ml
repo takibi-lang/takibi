@@ -454,17 +454,34 @@ and unify_inner t1 t2 =
   | TUsize, TUsize -> ()
   | TPtr t1, TPtr t2 ->
       require_writable_pointer_effect_invariance t1 t2;
-      unify_mutable_pointee t1 t2
+      unify_stored ~writable:true t1 t2
   | TIo  t1, TIo  t2 -> unify t1 t2
   | TArray (t1, n1), TArray (t2, n2) ->
       if n1 <> n2 then
         raise (Unify_error (Printf.sprintf "array size mismatch: %d vs %d" n1 n2));
-      unify_mutable_pointee t1 t2
+      unify_stored ~writable:false t1 t2
   | TFun (ps1, r1, effects1, origin1), TFun (ps2, r2, effects2, origin2) ->
       if List.length ps1 <> List.length ps2 then
         raise (Unify_error "argument count mismatch");
-      List.iter2 unify_mutable_pointee ps1 ps2;
-      unify r1 r2;
+      (* The caller passes what [t2] asks for, and [t1] receives it, so a
+         parameter goes the other way than the function. No adapter is
+         generated: arguments and result keep their width. *)
+      List.iter2 (fun p1 p2 ->
+        let p1 = match repr p1, repr p2 with
+          | TSingleton _, (TSingleton _ | TVar _) -> p1
+          | TSingleton (base, n), _ ->
+              (* An open static is a name that only this parameter carries,
+                 or #2236 refuses the function as a value. A settled one is
+                 a demand on the argument. *)
+              (match static_repr n with
+               | SVar _ -> base
+               | n -> raise (Unify_error (Printf.sprintf
+                   "the function needs an argument with the identity '@ %s', \
+                    and it would be called with any %s"
+                   (static_to_string n) (to_string p2))))
+          | _ -> p1 in
+        unify_stored ~writable:false p2 p1) ps1 ps2;
+      unify_stored ~writable:false r1 r2;
       (match effects1, effects2 with
        | _, None -> ()
        | None, Some _ ->
@@ -531,7 +548,7 @@ and unify_inner t1 t2 =
           "cannot pass readonly %s where writable %s is required; \
            declare the receiver '[]const ...' if it only reads"
           (to_string (TSlice (e1, m1, a1))) (to_string (TSlice (e2, m2, a2)))));
-      unify_mutable_pointee e1 e2
+      unify_slice_elements a2 e1 e2
   (* GitHub issue #186: TU16Be is deliberately NOT one of the ordinary
      integer bases the generic range-fit rules just below apply to. Those
      rules are base-BLIND (they only check whether the numeric range fits,
@@ -594,10 +611,10 @@ and unify_inner t1 t2 =
            (%d is not a multiple of %d)"
           n1 (to_string t1) n2 (to_string t2) n1 n2));
       require_writable_pointer_effect_invariance t1 t2;
-      unify_mutable_pointee t1 t2
+      unify_stored ~writable:true t1 t2
   | TAlignedPtr (_, t1), TPtr t2 ->
       require_writable_pointer_effect_invariance t1 t2;
-      unify_mutable_pointee t1 t2
+      unify_stored ~writable:true t1 t2
   | TPtr t1, TAlignedPtr (n, t2) when t1 = repr t2 ->
       raise (Unify_error (Printf.sprintf
         "cannot pass unproven %s where *align(%d) %s is required; use `&x` \
@@ -616,16 +633,16 @@ and unify_inner t1 t2 =
      reference can never become exclusive. *)
   | TRef t1, TRef t2 ->
       require_writable_pointer_effect_invariance t1 t2;
-      unify t1 t2
+      unify_stored ~writable:false t1 t2
   | TRefMut t1, TRefMut t2 ->
       require_writable_pointer_effect_invariance t1 t2;
-      unify_mutable_pointee t1 t2
+      unify_stored ~writable:true t1 t2
   | TRefMut t1, TRef t2 ->
       require_writable_pointer_effect_invariance t1 t2;
-      unify t1 t2
+      unify_stored ~writable:false t1 t2
   | TRef t1, TPtr t2 | TRefMut t1, TPtr t2 ->
       require_writable_pointer_effect_invariance t1 t2;
-      unify t1 t2  (* widening to a plain pointer is always OK *)
+      unify_stored ~writable:true t1 t2  (* widening to a plain pointer is always OK *)
   | TTuple ts1, TTuple ts2 ->
       if List.length ts1 <> List.length ts2 then
         raise (Unify_error (Printf.sprintf
@@ -726,10 +743,42 @@ and unify_inner t1 t2 =
       raise (Unify_error (Printf.sprintf "cannot unify %s with %s"
         (to_string t1) (to_string t2)))
 
-and unify_mutable_pointee actual expected =
+(* GitHub issues #1718, #2039, #2294, #2295, #2307: [unify] says when a value
+   may be passed, and the value is converted then. What is reached through an
+   address, or through a function value, is not converted. So the integers in
+   it must have one width, and what the other side may write must have the
+   same type in both directions: a store through the wider type would break
+   the narrower one. *)
+and unify_stored ~writable actual expected =
   unify actual expected;
-  if contains_multiple actual || contains_multiple expected then
-    unify expected actual
+  same_representation actual expected;
+  if writable then unify expected actual
+
+and unify_slice_elements access actual expected =
+  let writable = access = Ast.SliceWritable in
+  if writable then require_writable_pointer_effect_invariance actual expected;
+  unify_stored ~writable actual expected
+
+(* The integer base under every range is the same. Called after [unify], so
+   only ranges, singletons and multiples can hide a different one. A base
+   that is still open is settled here, not left to a later use. Pointers,
+   slices and functions inside check their own contents. *)
+and same_representation actual expected =
+  let rec base t = match repr t with
+    | TRefinedInt (_, _, b) | TMultiple (_, b) | TSingleton (b, _) -> base b
+    | t -> t in
+  match repr actual, repr expected with
+  | TIo a, TIo b -> same_representation a b
+  | TTuple xs, TTuple ys -> List.iter2 same_representation xs ys
+  | a, b ->
+      let base_a = base a and base_b = base b in
+      if (base_a != a || base_b != b) && base_a <> base_b then
+        (match base_a, base_b with
+         | TVar _, _ | _, TVar _ -> unify base_a base_b
+         | _ -> raise (Unify_error (Printf.sprintf
+             "%s and %s have different widths or signs; values behind a \
+              pointer, a slice or a function type are not converted"
+             (to_string a) (to_string b))))
 
 and unify_static s1 s2 =
   match static_repr s1, static_repr s2 with

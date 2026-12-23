@@ -33619,6 +33619,70 @@ let mut p1: P; let mut p2: P;
         [ "({5..<9 as usize}, u8)"; "(&S, u8)" ];
       ignore (infer (global "({0..<9 as usize}, u8)"))) ]
 
+(* GitHub issues #1718, #2039, #2294, #2295, #2307: what is reached through
+   an address or a function value is not converted, so its type must fit as it
+   is stored, not as it could be passed. *)
+let stored_type_tests =
+  let bad = "{0..<8 as usize}" in
+  let refused name src fragment = Alcotest.test_case (name ^ " is refused") `Quick
+    (expect_type_error fragment src) in
+  let accepted name src = Alcotest.test_case (name ^ " is accepted") `Quick
+    (expect_ok src) in
+  let unproven = "cannot pass unproven usize" and width = "different widths or signs" in
+  let pass from into = Printf.sprintf
+    "fn take(x: %s) {}\nfn f(x: %s) { take(x); }" into from in
+  [ refused "a refined pointee as its base, passed (#1718)" (pass ("*" ^ bad) "*usize") unproven;
+    refused "a refined pointee as its base, bound"
+      "fn f() { let mut r: {0..<8 as usize} = 3; let p: *usize = &r; }" unproven;
+    refused "a pointee with a smaller range" (pass "*{0..<4 as usize}" ("*" ^ bad)) "range mismatch";
+    refused "a pointee of another width" (pass "*{0..<8 as u8}" "*u32") width;
+    refused "a register of another type" (pass "*io {0..<8 as u32}" "*io u32") "cannot pass unproven u32";
+    accepted "a pointee of the same type" (pass ("*" ^ bad) ("*" ^ bad));
+    refused "a writable slice of refined elements (#1718)" (pass ("[]" ^ bad) "[]usize") unproven;
+    refused "an array of refined elements viewed for writing"
+      "let mut a: [{0..<8 as usize}; 4] = {0, 0, 0, 0}; fn f() { let s = a as []usize; }" unproven;
+    refused "a slice cast of refined elements"
+      ("fn f(s: []" ^ bad ^ ") { let t = s as []usize; }") unproven;
+    refused "a slice of slices with a dropped minimum"
+      (pass "[][]u8" "[][u8; 4..]") "cannot pass";
+    refused "a writable slice of slices that forgets the minimum"
+      (pass "[][u8; 4..]" "[][]u8") "cannot pass";
+    refused "a readonly slice of another width (#2307)" (pass "[]const {0..<4 as u8}" "[]const u32") width;
+    refused "a slice of another width" (pass "[]{0..<4 as u8}" "[]u32") width;
+    refused "slice_copy between widths"
+      "fn f(d: []u32, s: []const {0..<8 as u8}) { slice_copy(d, s); }" width;
+    refused "slice_eq between widths"
+      "fn f(d: []const u32, s: []const {0..<8 as u8}) -> bool { return slice_eq(d, s); }" width;
+    accepted "slice_copy that forgets a range"
+      "fn f(d: []usize, s: []const {0..<8 as usize}) { slice_copy(d, s); }";
+    refused "a readonly slice of another sign" (pass "[]const {0..<4 as u8}" "[]const i8") width;
+    refused "a readonly view of an array of another width"
+      "let mut a: [{0..<4 as u8}; 4] = {0, 0, 0, 0}; fn f() { let s = a as []const u32; }" width;
+    accepted "a readonly slice of refined elements" (pass ("[]const " ^ bad) "[]const usize");
+    accepted "a writable slice read as its base" (pass ("[]" ^ bad) "[]const usize");
+    accepted "a value of another width" (pass "{0..<4 as u8}" "u32");
+    refused "a function that needs a range (#1718)" (pass "fn({0..<8 as usize}) -> u8" "fn(usize) -> u8") unproven;
+    accepted "a function that needs no range" (pass "fn(usize) -> u8" "fn({0..<8 as usize}) -> u8");
+    refused "a function parameter of another width" (pass "fn(u32) -> u8" "fn({0..<8 as u8}) -> u8") width;
+    refused "a function that needs a minimum length" (pass "fn([u8; 4..]) -> u8" "fn([]u8) -> u8") "cannot pass";
+    accepted "a function that needs no minimum length" (pass "fn([]u8) -> u8" "fn([u8; 4..]) -> u8");
+    refused "a function result of another width (#2039)" (pass "fn(usize) -> {0..<4 as u8}" "fn(usize) -> usize") width;
+    refused "a function result of another sign" (pass "fn() -> {0..<4 as i32}" "fn() -> i64") width;
+    refused "a tuple result of another width" (pass "fn() -> ({0..<4 as u8}, u8)" "fn() -> (usize, u8)") width;
+    accepted "a function result with a range" (pass "fn() -> {0..<4 as usize}" "fn() -> usize");
+    refused "a function result without its range" (pass "fn() -> usize" "fn() -> {0..<4 as usize}") unproven;
+    refused "a writable slice of quiet functions (#2294)" (pass "[]fn !{}() -> void" "[]fn !{may_block}() -> void") "invariant behind writable";
+    accepted "a readonly slice of quiet functions" (pass "[]const fn !{}() -> void" "[]const fn !{may_block}() -> void");
+    refused "a function that takes a quiet function (#2295)"
+      (pass "fn !{}(fn !{}() -> void) -> void" "fn !{}(fn !{may_block}() -> void) -> void") "may have effect may_block";
+    accepted "a function that takes a function that may block"
+      (pass "fn !{}(fn !{may_block}() -> void) -> void" "fn !{}(fn !{}() -> void) -> void");
+    refused "a function type that forgets an identity"
+      "fn go(g: fn(usize) -> usize) -> usize { return g(3); } fn f(a: usize @ n, h: fn(usize @ n) -> usize) -> usize { return go(h); }"
+      "needs an argument with the identity '@ n'";
+    accepted "a function with an identity of its own"
+      "fn any(i: usize @ k) -> usize { return i; } fn go(g: fn(usize) -> usize) -> usize { return g(3); } fn f() -> usize { return go(any); }" ]
+
 (* GitHub issues #2145, #2144, #2146: a number whose type is still open is
    judged by the type that the rest of the program gives it. *)
 let open_number_tests =
@@ -41931,7 +41995,7 @@ fn run(h: fn(usize, usize) -> usize) -> usize { return h(1, 2); }
 fn run(h: fn(usize) -> usize) -> usize { return h(3); }
 |}
     ~right:"fn f() -> usize { return two(2); }" ~wrong:"fn f() -> usize { return two(3); }"
-    [ "through an argument", "fn f() -> usize { return run(two); }" ]
+    []
   @ List.concat_map (fun kind ->
       table (kind ^ " handle (#1745)") "whether parameter 't' consumes" (token kind)
         ~right:"fn f() { let t: *Token = make(); release(t); }"
@@ -41954,7 +42018,10 @@ fn run(h: fn(usize) -> usize) -> usize { return h(3); }
       ok "a scoped callback for one owner" (scoped ^ enter 1 "one");
       bad "a scoped callback for another owner" "static value mismatch" (scoped ^ enter 2 "one");
       bad "a scoped callback that relates a plain argument"
-        (not_a_value "the relation that '@ n' states") (scoped ^ enter 1 "same");
+        "needs an argument with the identity" (scoped ^ enter 1 "same");
+      bad "a constant static argument through an argument"
+        "needs an argument with the identity '@ 2'"
+        "fn two(a: usize @ 2) -> usize { return a; } fn run(h: fn(usize) -> usize) -> usize { return h(3); } fn f() -> usize { return run(two); }";
       bad "a scoped callback with a where clause" (not_a_value "its 'where' clause")
         (scoped ^ enter 1 "below") ]
   @ [ bad "an interrupt function (#2195)" (not_a_value "the word 'interrupt'")
@@ -44690,6 +44757,7 @@ let named_groups_unisolated = [
   "protocol-state-access", sealed_access_tests;
   "byte-claims", byte_claim_tests;
   "open-numbers", open_number_tests;
+  "stored-type", stored_type_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "function-names", function_name_tests;

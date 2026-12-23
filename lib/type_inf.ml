@@ -1362,6 +1362,11 @@ let unify_at loc t1 t2 =
   try unify t1 t2
   with Unify_error msg -> raise (TypeError (loc, msg))
 
+let unify_elements_at loc access t1 t2 =
+  static_obligation_loc := loc;
+  try Types.unify_slice_elements access t1 t2
+  with Unify_error msg -> raise (TypeError (loc, msg))
+
 (* GitHub issues #2353 to #2358: many rules look at a type once, where they
    meet the expression. A binding whose type is still open there gives them
    nothing to refuse, and a later statement settles it. Such a binding is
@@ -5786,7 +5791,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                 let el_want = of_ast el_ast in
                 (match repr src_ty with
                  | TSlice (el_s, m, src_access) ->
-                     unify_at e.loc el_s el_want;
+                     unify_elements_at e.loc want_access el_s el_want;
                      if m < want_min then
                        raise (TypeError (e.loc, Printf.sprintf
                          "cannot cast %s to %s: minimum length %d is not proven"
@@ -5819,7 +5824,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                               (fun () -> place_undecayed_type senv eenv tyenv fenv place) in
                           (match repr place_ty with
                            | TArray (el_a, n) when n >= want_min ->
-                               unify_at e.loc el_a el_want;
+                               unify_elements_at e.loc want_access el_a el_want;
                                Hashtbl.replace slice_cast_len e.loc n;
                                TSlice (el_want, n, want_access)
                            | t' -> raise (TypeError (e.loc, Printf.sprintf
@@ -5842,7 +5847,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                             place_undecayed_type senv eenv tyenv fenv e in
                           (match repr place_ty with
                            | TArray (el_a, n) ->
-                               unify_at e.loc el_a el_want;
+                               unify_elements_at e.loc want_access el_a el_want;
                                if n < want_min then
                                  raise (TypeError (e.loc, Printf.sprintf
                                    "cannot cast [_; %d] to %s: array is shorter \
