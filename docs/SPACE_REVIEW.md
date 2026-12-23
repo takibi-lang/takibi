@@ -2255,3 +2255,10 @@ under `kernel/arch/riscv`, `kernel/platform/soc_i9` and the riscv32 harness.
 The four arm64 images are compared by hash with their base. riscv32: one
 reason word per hart (16 bytes) and the DTB address (4 bytes) in .bss, linked
 by the QEMU and SoC harnesses. Adopted.
+
+## #2389 z3 time budgets judged by allcheck (reuse)
+
+The only production-scope change is the root Makefile's `allcheck` target,
+which sets an environment variable that a host-side check script reads. No
+kernel source, layout, linker flag or code generation changes, so the
+measurement of #2135 slice C is reused.
