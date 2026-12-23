@@ -17,9 +17,8 @@
 //   contexts 0..RISCV_PLIC_CONTEXTS-1 and sources 1..RISCV_PLIC_SOURCES-1;
 //   a hart or source past them does not compile, and a DTB context past
 //   them is refused (Beyond).
-// - Nothing takes an external interrupt yet (sie.SEIE stays clear): the
-//   only caller, the riscv32-kernel-qemu harness, polls the claim register.
-//   irq_finish over a claim waits on the exec.tkb closure (#1841).
+// - kernel/platform/soc_i9/intc.tkb takes hart 0's external interrupts with
+//   it; the riscv32-kernel-qemu harness polls the claim register instead.
 // - The window is the one the DTB names ("riscv,plic0"); the caller attaches
 //   it once, before any other hart is released.
 

@@ -1754,6 +1754,45 @@ fn fdt_find_compatible_gic_interrupt(base: usize, compatible: []const u8)
     }
 }
 
+// The one interrupt of a device whose controller takes one cell, the
+// source number, as a PLIC does (GitHub issue #1844 slice 27). NotFound: no
+// such device, no interrupt, or no controller for it. Invalid: more than one
+// interrupt, or a controller of another cell count.
+must_use variant FdtOneCellInterruptResult {
+    Invalid;
+    NotFound;
+    Found(usize);
+}
+
+fn fdt_find_compatible_one_cell_interrupt(base: usize, compatible: []const u8)
+        -> FdtOneCellInterruptResult !{unsafe} {
+    match fdt_find_compatible_reg(base, compatible) {
+        FdtDeviceRegionResult::Invalid => { return FdtOneCellInterruptResult::Invalid; }
+        FdtDeviceRegionResult::NotFound => { return FdtOneCellInterruptResult::NotFound; }
+        FdtDeviceRegionResult::Found(device) => {
+            if (device.interrupt_parent == 0 || device.interrupts_length == 0) {
+                return FdtOneCellInterruptResult::NotFound;
+            }
+            match fdt_find_interrupt_controller(base, device.interrupt_parent) {
+                FdtInterruptControllerScanResult::Invalid => {
+                    return FdtOneCellInterruptResult::Invalid;
+                }
+                FdtInterruptControllerScanResult::NotFound => {
+                    return FdtOneCellInterruptResult::NotFound;
+                }
+                FdtInterruptControllerScanResult::Found(controller) => {
+                    if (controller.interrupt_cells != 1 || device.interrupts_length != 4) {
+                        return FdtOneCellInterruptResult::Invalid;
+                    }
+                    return FdtOneCellInterruptResult::Found(fdt_read_be32(
+                        base, fdt_read_be32(base, FDT_HEADER_SIZE, 4),
+                        device.interrupts_offset));
+                }
+            }
+        }
+    }
+}
+
 fn fdt_find_compatible_gic_transport_index(
         base: usize, compatible: []const u8, index: usize)
         -> FdtMmioTransportResult !{unsafe} {

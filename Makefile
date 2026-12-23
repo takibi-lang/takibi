@@ -4580,7 +4580,7 @@ riscv32-kernel-qemu-controls: build
 
 ## The first riscv32 image that links the memory and process core (#1841),
 ## on the same QEMU machine with one hart. riscvcheck runs it; the -controls
-## target plants a table that is not reset and a slot count left low.
+## target plants its faults.
 .PHONY: riscv32-core-qemu riscv32-core-qemu-controls
 riscv32-core-qemu: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu

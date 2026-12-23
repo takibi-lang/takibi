@@ -9,8 +9,8 @@
  * - user_code_sync reaches this hart alone. Another hart that runs the new
  *   code needs a fence.i of its own (an IPI, as for sfence.vma, D58), so
  *   this kernel runs user programs on one hart until that exists (#1844).
- * - The five idle entries branch to kernel_idle_*_reenter, and the tick's to
- *   a path no riscv timer takes yet: both are the idle loop's (#1844). */
+ * - The five idle entries branch to kernel_idle_*_reenter (idle.tkb); no
+ *   riscv timer takes the tick's yet (#1844). */
     .section .text, "ax"
 
     .macro LEAF name

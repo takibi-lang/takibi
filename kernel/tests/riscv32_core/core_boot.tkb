@@ -1,36 +1,52 @@
 // GitHub issue #1841 slice 26: the first riscv32 image that links the memory
-// and process core. Hart 0 boots it as far as the core can go without an
-// interrupt or a program.
+// and process core. Hart 0 boots it as far as the core can go without a
+// program: it fills the process table, then idles and is woken by keys
+// through the PLIC (#1844 slice 27).
 use "kernel/kernel/process.tkb";
 use "kernel/kernel/syscall.tkb";
-use "kernel/arch/@/kernel/user_entry.tkb";
-use "kernel/arch/@/kernel/exception_evidence.tkb";
-use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/arch/@/kernel/kernel_trap.tkb";
+use "kernel/arch/@/kernel/idle.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+use "kernel/drivers/serial/ns16550.tkb";
+use "kernel/drivers/serial/platform_uart_common.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/platform/soc_i9/intc.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/init/boot_memory.tkb";
 use "kernel/platform/soc_i9/timer.tkb";
 
-exception_entry riscv_trap_entry {
-    frame: TrapFrame;
-    dispatch: core_trap;
+// A key must wake the sleeping hart, twice. An idle pass is one look for
+// work and one wait, so a hart that sleeps makes a few passes between two
+// keys (the log's own transmit interrupts end a wait too) and one that spins
+// makes thousands.
+const CORE_SLEEP_PASSES: usize = 200;
+
+let mut core_keys: AtomicWord;
+let mut core_passes: usize;
+let mut core_keys_seen: usize;
+
+fn core_key(received: u8) !{unsafe} {
+    let before: usize = atomic_word_fetch_add(&core_keys, 1);
 }
 
-// Nothing may trap in this image.
-fn core_trap(frame_sp: usize) -> usize !{unsafe} {
-    kernel_invariant_stop();
-    return frame_sp;
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+    core_passes = core_passes + 1;
+    if (atomic_word_load(&core_keys) == core_keys_seen) { return; }
+    core_keys_seen = core_keys_seen + 1;
+    if (core_keys_seen == 1) {
+        core_passes = 0;
+        kernel_boot_log("core: first key\n");
+        return;
+    }
+    if (core_keys_seen != 2) { return; }
+    if (core_passes < CORE_SLEEP_PASSES) {
+        kernel_boot_log("PASS riscv32 core: a key wakes the sleeping hart\n");
+    } else {
+        kernel_boot_log("FAIL riscv32 core: the idle hart did not sleep\n");
+    }
+    kernel_boot_log("core: end\n");
 }
-
-fn core_idle() !{noreturn} {
-    kernel_boot_log("core: idle reached\n");
-    while (true) {}
-}
-fn kernel_idle_exit_reenter() !{noreturn} { core_idle(); }
-fn kernel_idle_block_reenter() !{noreturn} { core_idle(); }
-fn kernel_idle_yield_reenter() !{noreturn} { core_idle(); }
-fn kernel_idle_tick_reenter() !{noreturn} { core_idle(); }
-fn kernel_idle_boot_reenter() !{noreturn} { core_idle(); }
 
 fn secondary_main(hartid: usize) {}
 
@@ -147,6 +163,9 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     kernel_mmu_init();
     kernel_boot_prologue(phase);
     kernel_boot_memory_apply();
+    if (platform_irq_init(phase, dtb) == false) {
+        kernel_boot_log("FAIL riscv32 core: no PLIC or UART source in the DTB\n");
+    }
     boot_phase_end(phase);
     kernel_process_execution_reset();
     kernel_boot_log("core: boot thread ready\n");
@@ -160,6 +179,8 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     if (ok) {
         kernel_boot_log("PASS riscv32 core: stacks run out and come back\n");
     }
-    kernel_boot_log("core: end\n");
-    while (true) {}
+    uart_set_rx_handler(core_key);
+    irq_uart_rx_unmask();
+    kernel_boot_log("core: idle\n");
+    kernel_idle_boot_enter();
 }

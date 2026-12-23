@@ -1,0 +1,86 @@
+// The kernel's S-mode trap vector on riscv32 (GitHub issue #1844 slice 27):
+// what each cause does once the memory and process core is linked. The
+// riscv32 harness, which has no process, uses trap.tkb instead; an image
+// links one of the two, since both define riscv_trap_entry, where entry.S
+// points stvec (direct mode).
+//
+// One vector takes both kinds of trap: the SoC's stvec is direct mode only.
+// kernel_trap.S parts them by scause's top bit, so that interrupts have a
+// root of their own, checked as `interrupt`, beside the exceptions' root,
+// under which a syscall may block. The hardware masks interrupts on every
+// trap entry, which is what `interrupt` asks of a caller.
+//
+// The frame is on the stack that was interrupted, or at the top of the
+// process's kernel stack for a trap from U. No interrupt switches processes
+// yet, so every return is to the frame that came in.
+//
+// Current limitations (2026-12-23):
+// - No tick: the timer interrupt only disarms the timer.
+// - No world stop: one hart runs, so a stop reason stops the kernel.
+// - A trap from S that is not an interrupt is fatal and is reported from the
+//   stack it was taken on, so a kernel stack overflow faults again.
+use "kernel/arch/@/kernel/trap_frame.tkb";
+use "kernel/arch/@/kernel/csr_bits.tkb";
+use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/arch/@/kernel/ipi_reason.tkb";
+use "kernel/arch/@/kernel/irq_ordinary.tkb";
+use "kernel/arch/@/kernel/event_wait.tkb";
+use "kernel/arch/@/kernel/exception_evidence.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/arch/@/kernel/user_entry.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/platform/soc_i9/intc.tkb";
+
+exception_entry riscv_trap_entry {
+    frame: TrapFrame;
+    dispatch: riscv_trap_split;
+}
+extern fn riscv_trap_split(frame_sp: usize) -> usize;
+
+const SCAUSE_S_SOFTWARE_INTERRUPT: usize = 0x80000001;
+const SCAUSE_S_TIMER_INTERRUPT: usize = 0x80000005;
+const SCAUSE_S_EXTERNAL_INTERRUPT: usize = 0x80000009;
+
+// A synchronous trap. From S it is a kernel fault; from U the frame that
+// comes back is a page fault's, resolved.
+fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
+    let mut next: usize = frame_sp;
+    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+        LeveledFrame::El0(frame) => { next = riscv_user_sync(frame_sp); }
+        LeveledFrame::El1(frame) => {
+            riscv_exception_evidence(frame_scause(frame), frame_sepc(frame),
+                                     frame_stval(frame));
+        }
+    }
+    riscv_event_trap_return();
+    return next;
+}
+
+fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
+    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+        LeveledFrame::El0(frame) => { riscv_trap_interrupt_serve(frame); }
+        LeveledFrame::El1(frame) => { riscv_trap_interrupt_serve(frame); }
+    }
+    // Last: whoever waits must look again at what this trap changed.
+    riscv_event_trap_return();
+    return frame_sp;
+}
+
+private fn riscv_trap_interrupt_serve(frame: borrow FrameRef[process, level])
+        !{interrupt, unsafe} {
+    let scause: usize = frame_scause(frame);
+    if (scause == SCAUSE_S_EXTERNAL_INTERRUPT) {
+        platform_irq_dispatch();
+        return;
+    }
+    if (scause == SCAUSE_S_TIMER_INTERRUPT) {
+        riscv_timer_disarm();
+        return;
+    }
+    if (scause == SCAUSE_S_SOFTWARE_INTERRUPT) {
+        // Clear the interrupt before the look at why (ipi_reason.tkb, ORDER).
+        riscv_ipi_acknowledge();
+        if (riscv_ipi_reasons_take(cpu_id(), irq_ordinary_masked()) == 0) { return; }
+    }
+    riscv_exception_evidence(scause, frame_sepc(frame), frame_stval(frame));
+}

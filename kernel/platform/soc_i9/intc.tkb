@@ -1,0 +1,77 @@
+// The takibi-hardware SoC's external interrupts through its PLIC (GitHub
+// issue #1844 slice 27). QEMU `virt` has the same PLIC, with the UART on
+// source 10 where the SoC has it on 1, so the number comes from the DTB and
+// one image runs on both.
+//
+// The claim is the serial service's guard. A claimed source is not raised
+// again on any hart until its complete, so no hart runs uart_irq_service
+// while another is inside it, and the busy word uart_irq_affinity.tkb keeps
+// for the GIC is not needed.
+//
+// Current limitations (2026-12-23):
+// - One source, the UART, on hart 0 alone.
+// - A BREAK is taken and dropped: there is no DDB to enter.
+// - No interrupt counts (kernel/kernel/irq_counts.tkb is by GIC INTID).
+use "kernel/lib/boot_once.tkb";
+use "kernel/arch/@/boot/cpu.tkb";
+use "kernel/arch/@/boot/fdt_timebase.tkb";
+use "kernel/arch/@/kernel/plic.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/boot/fdt.tkb";
+use "kernel/drivers/serial/ns16550_console.tkb";
+
+let mut soc_i9_plic_context: BootOnce(RiscvPlicContext[0]);
+let mut soc_i9_uart_source: BootOnce(usize);
+
+// False when the DTB names no PLIC or no UART source this kernel can use. The UART's own
+// receive interrupt stays off until irq_uart_rx_unmask().
+fn platform_irq_init(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
+    match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
+        FdtDeviceRegionResult::Found(region) => {
+            if (riscv_plic_attach(phase, region.base, region.size) == false) { return false; }
+        }
+        FdtDeviceRegionResult::NotFound => { return false; }
+        FdtDeviceRegionResult::Invalid => { return false; }
+    }
+    let FdtOneCellInterruptResult::Found(source) =
+        fdt_find_compatible_one_cell_interrupt(dtb, bs"ns16550a") else {
+            FdtOneCellInterruptResult::NotFound => { return false; }
+            FdtOneCellInterruptResult::Invalid => { return false; }
+        };
+    let uart_source: usize = source;
+    if (uart_source < 1 || uart_source >= RISCV_PLIC_SOURCES) { return false; }
+    boot_once_set(&soc_i9_uart_source, phase, uart_source);
+    match riscv_plic_context(dtb, 0) {
+        RiscvPlicContextResult::Found(context) => {
+            let hart_context: RiscvPlicContext[0] = context;
+            boot_once_set(&soc_i9_plic_context, phase, hart_context);
+            riscv_plic_source_enable(context, uart_source);
+        }
+        RiscvPlicContextResult::Invalid => { return false; }
+        RiscvPlicContextResult::NotFound => { return false; }
+        RiscvPlicContextResult::Beyond => { return false; }
+    }
+    // enable_irq opens the timer too, and its compare register is not reset.
+    riscv_timer_disarm();
+    return true;
+}
+
+// The external interrupt. The PLIC has nothing to give when another claim
+// took it first.
+fn platform_irq_dispatch() !{interrupt, unsafe} {
+    #[expect(fixed_core, reason = "only hart 0's PLIC context has a source enabled")]
+    if (cpu_id() != 0) { kernel_invariant_stop(); }
+    let interrupted: usize = irq_nest_open();
+    let context: RiscvPlicContext[0] = boot_once_get(&soc_i9_plic_context);
+    match riscv_plic_claim(context) {
+        RiscvPlicTaken::Idle => {}
+        RiscvPlicTaken::Claimed(claim) => {
+            // Only the UART's source is enabled.
+            if (riscv_plic_claim_source(claim) as usize == boot_once_get(&soc_i9_uart_source)) {
+                let debug_break: bool = uart_irq_service();
+            }
+            riscv_plic_complete(context, claim);
+        }
+    }
+    irq_nest_close(interrupted);
+}

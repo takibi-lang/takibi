@@ -78,5 +78,6 @@ kernel/tests/riscv32_kernel/context_check.tkb	0	1	9	riscv32 harness run of user_
 kernel/tests/riscv32_kernel/pool_check.tkb	0	1	0	riscv32 harness run of a RegionPool: the address of its chunk, a static array (#2420)
 kernel/tests/riscv32_kernel_soc/harness.tkb	0	0	2	the same harness on the takibi-hardware SoC: probes in probes.S and the identity-mapped addresses of its Sv32 tables, user pages and trap stack (#1628)
 kernel/arch/riscv/boot/boot_extern.tkb	0	0	1	the DTB address entry.S keeps from the boot ROM, the analogue of the arm64 row (#1841)
+kernel/arch/riscv/kernel/kernel_trap.tkb	0	0	1	the split of the one direct-mode vector into an interrupt root and an exception root, in kernel_trap.S (#1844)
 kernel/arch/riscv/kernel/caller_frame_extern.tkb	0	0	3	the riscv caller frame and stack read by caller_frame.S for the irqsoff walk, the analogue of the arm64 row (#1890)
 kernel/arch/riscv/kernel/el1_preempt_spin_extern.tkb	0	0	4	the riscv preemption spin and its loop bounds in el1_preempt_spin.S, declared by user_entry_extern.tkb on arm64 (#1841)
