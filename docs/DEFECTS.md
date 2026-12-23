@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2489 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2491 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 393 |
+| compiler | 395 |
 | kernel | 682 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 770 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1435 |
+| review | 1437 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 371 |
+| type system | 373 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 140 | 133 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 681 |
+| 2026-12 | 142 | 133 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 683 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 480 | 1 | 681 |
+| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 482 | 1 | 683 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 105 | 9 | 12 | 245 | 165 | 145 | 681 |
+| 2026-12 | 107 | 9 | 12 | 245 | 165 | 145 | 683 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -493,6 +493,8 @@ every total and trend below leaves them out.
 | D3147 | 2026-12-23 | hardware | the pipelined MCU core (takibi-hardware Rv32.Pipeline) let the commit stage's decode, CSR read and trap decision reach the ALU operand, the branch, the redirect and the fetch queue enables in one cycle, so every nextpnr seed was limited to 41-44 MHz by a path most of whose decisions could not matter (takibi-hardware B-0077) | build check | #2001 |
 | D3148 | 2026-12-23 | tooling | the board UART capture (takibi-hardware scripts/uart_capture.sh) looked for the program's first line only after the loader had exited, so a loader that exits late shortened the host's time and a correct CoreMark run was refused (takibi-hardware B-0078) | test | #2001 |
 | D3149 | 2026-12-23 | tooling | the kernelsh-qemu HTTP bridge took one connection at a time and waited for its request without a limit, so a speculative connection a browser never used kept the page from loading | test | #2359 |
+| D3201 | 2026-12-23 | compiler | a u32 cast to i64 was sign-extended and a signed value cast to u64 zero-extended, so a proved index went 4 GiB below its array and a divisor proved nonzero was 0 | type system | #1753,#2316 |
+| D3202 | 2026-12-23 | compiler | an address written as an operator over literals was computed at i32 and lost its upper bits | type system | #2399 |
 | D3230 | 2026-12-23 | tooling | every build judged the z3 proof time against a wall budget set on the development host, so a correct tree failed to build on a slower machine: the first build of a new user, and a CI runner on f4bf6949e | build check | #2389 |
 | D3231 | 2026-12-23 | tooling | check_per_cpu_carried_fields.py matched its patterns over every kernel file although only a file with a per_cpu struct can declare a field, and so used 1.8 s of its 2 s CPU budget; a loaded host turned a land red | build check | #2397 |
 | D3232 | 2026-12-23 | worker-slip | the first form of the RPi5 firmware request did not write the CPU's request back to memory before dma_begin_rx invalidated its lines, while the file header said that it did | build check | #2322 |
