@@ -2348,3 +2348,17 @@ text grows by 424 bytes on QEMU and by 456 on RPi5, the same for the
 production and the test images. Data, BSS, every data and BSS symbol size and
 `usable_ram_start` are unchanged: the flag takes padding. No allocator, pool
 or stack size changes. Adopted.
+
+## #1998 the ext2 fixture image grows from 6 to 8 MiB (measured)
+
+Both fixture images are now one full 8192-block group: 6,291,456 -> 8,388,608
+bytes raw. The LZ4 container the RPi5 kernel carries grows by 8,624 bytes
+(3,369,586 -> 3,378,210), because the added blocks are `/pad` data that packs
+well. Free space stays at 143 and 129 blocks, above the floor of 128.
+`scripts/space_delta.py` against origin/main 198a0c58b, together with #2322:
+text +432 bytes on QEMU and +9,048 on RPi5, the container included, production
+and test images alike. No data or BSS symbol changes size and
+`usable_ram_start` is unchanged; RPi5 BSS is 8,192 bytes smaller in alignment
+only. The boot copies the image to USB in 128 write commands instead of 96:
+232 to 458 ms in five boots, 158 to 436 ms in 44 boots before. No allocator,
+pool or stack size changes. Adopted.
