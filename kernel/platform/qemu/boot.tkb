@@ -144,7 +144,9 @@ fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{unsafe} {
             kernel_boot_log("virtio: source=dtb net_base_bytes=");
             uart_put_udec(virtio_net_base() as usize);
             kernel_boot_log(" net_intid=");
-            uart_put_udec(virtio_net_intid() as usize);
+            let net_intid: i32 = virtio_net_intid();
+            if (net_intid < 0) { kernel_boot_log("none"); }
+            else { uart_put_udec(net_intid as usize); }
             kernel_boot_log(" block_base_bytes=");
             uart_put_udec(virtio_blk_base_get() as usize);
             kernel_boot_log("\n");
