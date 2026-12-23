@@ -4859,7 +4859,7 @@ let reject_wire_order_operand loc what t =
 let check_builtin_not_shadowed tyenv (e : Ast.expr) =
   let check name =
     if Language_words.is_reserved_function_name name then
-      match StringMap.find_opt name tyenv with
+      match StringMap.find_opt (Unique_names.called_beside e name) tyenv with
       | Some (ty, _) when (match strip_singleton ty with TFun _ -> true | _ -> false) ->
           raise (TypeError (e.loc, Printf.sprintf
             "'%s' is a compiler builtin, and a function value of that name \
@@ -4884,7 +4884,7 @@ let check_function_not_shadowed tyenv fenv (e : Ast.expr) =
   match e.desc with
   | Ast.Call (name, _) ->
       let written = List.hd (String.split_on_char '$' name) in
-      (match StringMap.find_opt written tyenv with
+      (match StringMap.find_opt (Unique_names.called_beside e written) tyenv with
        | Some (ty, _) when (StringMap.mem name fenv
                             || Hashtbl.mem Generic_scope.functions name)
                         && (match strip_singleton ty with TFun _ -> true | _ -> false) ->
@@ -16577,10 +16577,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       fdef.borrow_contract = None && PathSet.mem path loan_input_paths
       && not (is_tracked_path (loan_authority path)) in
     let require_no_loan_shadow loc taints name =
+      let name = Option.value ~default:name
+          (Unique_names.hidden_by fdef name) in
       if Hashtbl.mem visible_bindings name
          && has_loan_origin (TaintEnv.get name taints)
          && not (inferred_referent (pvar name)) then
         raise (TypeError (loc, "provenance loan cannot be shadowed")) in
+    (* An assignment: the name is the binding it writes. *)
     let require_no_authority_rebind loc declared taints name =
       if StringMap.mem name scoped_callbacks then
         raise (TypeError (loc, "cannot rebind a scoped callback parameter"));
@@ -16606,6 +16609,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             name dependent))
       | None -> ()
     in
+    (* A binder: the rule is about the binding it hides, which has another
+       name since Unique_names. *)
+    let require_no_authority_shadow loc declared taints name =
+      require_no_authority_rebind loc declared taints
+        (Option.value ~default:name (Unique_names.hidden_by fdef name)) in
     (* Region-bound values cannot escape unless the current signature performs
        the narrow indexed-owner handoff described above. *)
     let require_no_taint_escape loc taints escape (e : Ast.expr) =
@@ -17016,7 +17024,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             record_held_guard_site {
               held_loc = e.loc; held_caller = fdef.name; held_callee = target;
               held_guards = List.map (fun (binding, id, guard_name, held, definite) ->
-                { held_binding = binding; held_binding_id = id; held_type = guard_name;
+                { held_binding = Binding_name.source_name binding;
+                  held_binding_id = id; held_type = guard_name;
                   held_rank = held.Effect_rules.rank; held_lock = held.label;
                   held_definite = definite })
                 (live_guards guard_bindings) };
@@ -17902,7 +17911,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           Option.iter (fun ty ->
             var_types := StringMap.add name ty !var_types)
             ty_opt;
-          require_no_authority_rebind s.loc declared taints name;
+          require_no_authority_shadow s.loc declared taints name;
           Hashtbl.replace visible_bindings name
             (List.hd (Local_bindings.ids_for_stmt binding_resolution s));
           let p = pvar name in
@@ -17955,7 +17964,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             raise (TypeError (s.loc, "tuple destructuring of provenance loans is unsupported"));
           List.iter (require_no_loan_shadow s.loc taints) names;
           List.iter
-            (require_no_authority_rebind s.loc declared taints) names;
+            (require_no_authority_shadow s.loc declared taints) names;
           List.iter2 (fun n id -> Hashtbl.replace visible_bindings n id)
             names (Local_bindings.ids_for_stmt binding_resolution s);
           List.iter (fun n -> set_decl_loc (pvar n) s.loc) names;
@@ -18007,7 +18016,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
              (TaintEnv.join_branches head_taints body_taints))
       | Ast.For (name, _, lo, hi, body) ->
           require_no_loan_shadow s.loc taints name;
-          require_no_authority_rebind s.loc declared taints name;
+          require_no_authority_shadow s.loc declared taints name;
           let moved = check_expr taints (check_expr taints moved false lo) false hi in
           let old_binding = Hashtbl.find_opt visible_bindings name in
           Hashtbl.replace visible_bindings name
@@ -18041,7 +18050,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                       && alias_free_slice collection)) ||
              (not (PathSet.is_empty sources) && not (alias_free_slice collection)) then
             raise (TypeError (s.loc, "foreach over provenance loans is unsupported"));
-          require_no_authority_rebind s.loc declared taints name;
+          require_no_authority_shadow s.loc declared taints name;
           let moved = check_expr taints moved false collection in
           let old_binding = Hashtbl.find_opt visible_bindings name in
           Hashtbl.replace visible_bindings name
@@ -18130,7 +18139,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             in
             Option.iter (function Ast.PayloadBind (name, _) ->
                 require_no_loan_shadow s.loc taints name;
-                require_no_authority_rebind s.loc declared taints name
+                require_no_authority_shadow s.loc declared taints name
               | Ast.PayloadIgnore -> ())
               binding;
             (match binding with
@@ -18265,7 +18274,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             var_types := StringMap.add name ty !var_types)
             ty_expr;
           require_no_loan_shadow s.loc taints name;
-          require_no_authority_rebind s.loc declared taints name;
+          require_no_authority_shadow s.loc declared taints name;
           Hashtbl.replace visible_bindings name
             (List.hd (Local_bindings.ids_for_stmt binding_resolution s));
           let p = pvar name in
@@ -19528,3 +19537,12 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         match List.rev (bindings_settled_late ()) with
         | [] -> second
         | b :: _ -> refuse b)
+
+(* A refusal names bindings as the source wrote them. *)
+let infer_program prog =
+  let written (loc, message) = (loc, Binding_name.source_text message) in
+  try infer_program prog with
+  | TypeError (loc, message) ->
+      raise (TypeError (loc, Binding_name.source_text message))
+  | Types.MultiTypeError errors ->
+      raise (Types.MultiTypeError (List.map written errors))

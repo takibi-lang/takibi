@@ -962,7 +962,8 @@ let rec run ?(explain_inference = false) (prog : toplevel list) : toplevel list 
   let out = run_unchecked ~explain_inference prog in
   (* GitHub issues #1581, #1589: every struct layout is registered now. *)
   Type_layout.check_declared_alignments out;
-  out
+  (* Last: a rule about a generic function's names reads the source. *)
+  Unique_names.run out
 
 and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
   let prog = Generic_variant.with_builtins prog in

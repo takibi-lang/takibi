@@ -182,7 +182,8 @@ let omissions = ref OmissionSet.empty
 let record_size_omission loc ~rule ~claim =
   if !enabled then
     let row = Printf.sprintf "%s\t%s\t%s"
-        (String.escaped (site_of_loc loc)) rule (String.escaped claim) in
+        (String.escaped (site_of_loc loc)) rule
+        (String.escaped (Binding_name.source_text claim)) in
     omissions := OmissionSet.add row !omissions
 
 let record (loc : Lexing.position) (o : t) =
@@ -280,6 +281,7 @@ let fault_lowered_offset = ref false
    directory, digest naming and site lines of the range obligations. *)
 let record_text (loc : Lexing.position) (text : string) =
   if !enabled then begin
+    let text = Binding_name.source_text text in
     let key = Digest.to_hex (Digest.string text) in
     let sites = match Hashtbl.find_opt table key with
       | Some (_, sites) -> sites

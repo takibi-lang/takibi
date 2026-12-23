@@ -287,6 +287,14 @@ parameter value, or top-level declaration name.
   sliced, or decayed: use `let mut`. Its scalar fields can be read.
 - `let mut x = e` / `let mut x: T = e` -- mutable binding (reassignment
   allowed).
+- A second binding of a name in a function (a `let`, a loop variable, a
+  tuple name) is a binding of its own: what is known or refused
+  about one, such as its range, alignment, index or loan, says nothing about
+  the other. Until the new binding has its value the name means the outer
+  one: in the initializer, and in the head and the arms of a `match` that
+  gives the value (GitHub issue #2082). Some shadows are refused: of a
+  constant, of a region backing global, by a match payload, and of a
+  binding with a live loan, guard or authority.
 - At **global** scope: `const NAME: IntType = INTEGER_LITERAL;` declares
   a named compile-time integer constant, where `IntType` must be one of
   the primitive integer types (`i8`/`u8`/.../`isize`/`usize`). It is the

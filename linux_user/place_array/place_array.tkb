@@ -265,7 +265,72 @@ fn test_put_back() !{unsafe} {
     places_keep(arr);
 }
 
+// An arm that gives the index's name to another value: the token still goes
+// back to the element it was lent from (GitHub issue #2161).
+linear struct Token[n: usize] { private id: usize @ n; }
+private region let mut token_cells: [u8; 256] align(16);
+let mut token_seen: usize = 0;
+
+fn token_new(id: usize @ n) -> Token[n] {
+    let mut t: Token[n] = { id };
+    return t;
+}
+fn token_id(t: borrow Token[n]) -> usize { return t.id; }
+fn token_drop(t: sink Token[n]) {}
+
+fn token_store(a: borrow slots(Token)[b, n], j: usize @ m, t: sink Token[q]) {
+    if (j < places_count(a)) {
+        match place_put(a[j], t) {
+            Place::Empty => { return; }
+            Place::Full(back) => { token_drop(back); return; }
+        }
+    }
+    token_drop(t);
+}
+
+fn token_look(a: borrow slots(Token)[b, n], i: usize @ k, j: usize @ m)
+        where k < n, m < n {
+    match place_borrow(a[i]) {
+        Place::Empty => {}
+        Place::Full(t) => { let i = j; token_seen = token_id(t) + i; }
+    }
+}
+
+fn token_look_at(a: borrow slots(Token)[b, n], i: usize, j: usize) {
+    if (i < places_count(a) && j < places_count(a)) { token_look(a, i, j); }
+}
+
+fn token_drain(a: borrow slots(Token)[b, n]) -> usize {
+    let mut count: usize = 0;
+    for i: usize in 0..<places_count(a) {
+        match place_take(a[i]) {
+            Place::Empty => {}
+            Place::Full(t) => { token_drop(t); count = count + 1; }
+        }
+    }
+    return count;
+}
+
+fn test_borrow_index_name() {
+    let RegionOf(u8)::Taken(cells) = region_of(token_cells) else {
+        RegionOf(u8)::Gone => { return; }
+    };
+    let SlotsFrom(Token)::Made(a) = slots_from_bytes__Token(cells) else {
+        SlotsFrom(Token)::Misaligned(back) => { region_release(back); return; }
+    };
+    token_store(a, 0, token_new(10));
+    token_store(a, 1, token_new(11));
+    token_look_at(a, 0, 1);
+    uart_puts("lent token: ");
+    uart_print(token_seen);
+    uart_puts("\ntokens back: ");
+    uart_print(token_drain(a));
+    uart_puts("\n");
+    places_keep(a);
+}
+
 fn app_main() !{unsafe} {
     test_place_array();
     test_put_back();
+    test_borrow_index_name();
 }

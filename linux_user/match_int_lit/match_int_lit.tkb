@@ -47,6 +47,26 @@ fn classify_or(v: i32) -> *u8 {
     }
 }
 
+// A name is the outer value where the new binding of it does not exist yet:
+// in its own initializer and in the arms of its match (GitHub issue #2082).
+struct Pair { x: u32; y: u32; }
+
+noinline fn swapped(a: Pair) -> u32 {
+    let mut a: Pair = { a.y, a.x };
+    return a.x * 10 + a.y;
+}
+
+noinline fn arm_reads_outer(c: u8, a: u32) -> u32 {
+    let a: u32 = match c { 0 => { a + 1 } _ => { 0 } };
+    return a;
+}
+
+fn test_outer_name() {
+    let mut p: Pair = { 1, 2 };
+    if (swapped(p) == 21) { uart_puts("swapped\r\n"); } else { uart_puts("not swapped\r\n"); }
+    if (arm_reads_outer(0, 7) == 8) { uart_puts("outer\r\n"); } else { uart_puts("not outer\r\n"); }
+}
+
 fn test_match_int_lit() {
     uart_puts(classify_i32(0));
     uart_puts(classify_i32(1));
@@ -68,4 +88,5 @@ fn test_match_int_lit() {
 
 fn app_main() {
     test_match_int_lit();
+    test_outer_name();
 }

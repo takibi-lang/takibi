@@ -6833,6 +6833,7 @@ let gen_func ?prog_types fdef =
      but not dbg.value, so immutable SSA lets get debug-only allocas under -g;
      without those, gdb would have no stable location to inspect. *)
   let declare_var ~is_param ~argno ~name ~ast_ty ~line ~ptr =
+    let name = Binding_name.source_name name in
     match di_ctx with
     | None -> ()
     | Some (dib, file, sp) ->

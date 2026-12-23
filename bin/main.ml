@@ -12,7 +12,8 @@ let report_error pos msg =
   let line = pos.Lexing.pos_lnum in
   let col = pos.Lexing.pos_cnum - pos.Lexing.pos_bol + 1 in
   let file = pos.Lexing.pos_fname in
-  Printf.eprintf "File \"%s\", line %d, character %d: %s\n" file line col msg
+  Printf.eprintf "File \"%s\", line %d, character %d: %s\n" file line col
+    (Binding_name.source_text msg)
 
 let parse_file filename =
   let chan = open_in filename in
@@ -1014,7 +1015,7 @@ let () =
          instead of an uncaught OCaml exception trace. Every other
          Llvm_gen.Error is an internal-consistency failure and reads
          better this way too. *)
-      Printf.eprintf "Error: %s\n" msg;
+      Printf.eprintf "Error: %s\n" (Binding_name.source_text msg);
       exit 1
   | Typechecker.MultiTypeError errors ->
       (* GitHub issue #327 Stage 1: Type_inf.infer_program's Pass 3 keeps

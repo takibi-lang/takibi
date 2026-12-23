@@ -16698,7 +16698,7 @@ linear struct Owner746b[page: usize] {
         stopped_read(stopped, words1159[core].word) = 1;
       }"));
   Alcotest.test_case "stopped_read rejects a local shadowing the authority" `Quick
-    (expect_type_error "not the borrowed MachineStopped"
+    (expect_type_error "is not a parameter of type `borrow MachineStopped"
        (stopped_read_base ^ "
       fn peek1159(stopped: borrow MachineStopped[&stop1159],
                   core: {0..<4 as usize}) -> usize {
@@ -22224,8 +22224,9 @@ let codegen_tests = [
   Alcotest.test_case
     "if-narrowing is killed by a for-counter rebinding the narrowed name: \
      the fresh {0..<100 as i32} counter must not inherit the outer {0..<8 as i32} proof \
-     (2 sites: the in-loop store against size 8, and the read after)" `Quick
-    (expect_trap_sites 2
+     (1 site: the in-loop store against size 8; the read after is of the \
+     outer v, which no statement wrote)" `Quick
+    (expect_trap_sites 1
        "let mut fkill_buf_c: [u8; 8];
         fn fkill_rebind(v: usize) -> u8 {
           if (v >= 0 && v < 8) {
@@ -23207,13 +23208,13 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
         }");
 
   Alcotest.test_case
-    "for-in rebinding a narrowed name kills the narrowing (written_names \
-     covers ForEach): the read after the loop keeps its bounds check" `Quick
+    "for-in rebinding a narrowed name: the element has no proof, and the \
+     outer v, which no statement wrote, keeps its own after the loop" `Quick
     (expect_trap_sites 1
        "let mut ftfe_buf: [u8; 8];
         fn ftfe_kill(v: usize, s: []u8) -> u8 {
           if (v >= 0 && v < 8) {
-            for v in s { }
+            for v in s { ftfe_buf[v as usize] = 1; }
             return ftfe_buf[v];
           }
           return 0 as u8;
@@ -38479,7 +38480,7 @@ let stopped_store_tests =
     bad "parameter shadow of global rejected before index exemption" "actual per_cpu global"
       (ordinary ^ ", store1159: []usize")
       "stopped_store(stopped, store1159[core], 1);";
-    bad "local fake root rejected before index exemption" "actual per_cpu global"
+    bad "local fake root rejected before index exemption" "real per_cpu global"
       ordinary "let mut store1159: [usize; 4]; stopped_store(stopped, store1159[core], 1);";
     bad "wrong global root rejected" "real per_cpu global" ordinary
       "stopped_store(stopped, controller1159, 1);";
@@ -43624,7 +43625,238 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       Alcotest.(check int) "types" 0 (Expr_types.Table.length Expr_types.actual));
   ]
 
+(* GitHub issues #1749, #1750, #2082, #2083, #2108, #2157, #2161, #2293,
+   #2330, #2331, #2335: rules kept tables under a local's name, so a second
+   binding of the name read or replaced the first one's entry. *)
+let binding_name_tests =
+  let bad name message src =
+    Alcotest.test_case (name ^ " is refused") `Quick
+      (expect_type_error message src) in
+  let lib = "private let mut state: usize = 41;
+private fn secret() { state = state + 1; }
+" in
+  let other name message src =
+    Alcotest.test_case (name ^ " is refused") `Quick
+      (expect_type_error_files message [ "lib.tkb", lib; "use.tkb", src ]) in
+  [
+  (* A rule that refuses a shadow: the hidden or the new binding has a name of
+     its own by then, and the rule has to see through it. *)
+  bad "a second binding with a constant's name" "'N' shadows a global constant of the same name"
+    {|const N: usize = 4;
+fn f(a: [u8; 8]) -> usize { { let x: usize = 1; if (x == 9) { return 0; } } let N: usize = 9; return N; }|};
+  bad "a payload that shadows a renamed local" "payload binding 'x' shadows an existing value"
+    {|variant V { A; B(usize); }
+fn f(v: V) -> usize { { let x: usize = 1; if (x == 9) { return 0; } } let x: usize = 5; match v { V::A => { return x; } V::B(x) => { return x; } } }|};
+  bad "a renamed local called with a builtin's name" "'min' is a compiler builtin"
+    {|fn h(a: usize, b: usize) -> usize { return a + b; }
+fn f() -> usize { { let min: usize = 1; if (min == 9) { return 0; } } let min = h; return min(1, 2); }|};
+  bad "a function value with a function's name" "'g' is a function, and a function value of that name"
+    {|fn g(a: usize) -> usize { return a; }
+fn h(a: usize) -> usize { return a + 1; }
+fn f(g: fn(usize) -> usize) -> usize { return g(1); }|};
+  bad "a renamed local that hides a loan" "provenance loan cannot be shadowed"
+    {|linear struct OriginSlot[u: usize] { private index: {0..<1 as usize}; }
+struct OriginLock { value: usize; }
+struct OriginRow { lock: OriginLock; bytes: [u8; 2]; }
+private let mut origin_rows: [OriginRow; 1] owned_by(OriginSlot.index, 1);
+fn acquire_origin() -> OriginSlot[0] { let mut slot: OriginSlot[0] = {0}; return slot; }
+fn release_origin(slot: sink OriginSlot[0]) {}
+fn legacy_origin(slot: borrow OriginSlot[u]) -> &mut OriginRow @ u { return &origin_rows[slot.index]; }
+fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
+fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; { let row: usize = 5; if (row == 6) { return; } } release_origin(slot); }|};
+  bad "a counter that hides a loan" "provenance loan cannot be shadowed"
+    {|linear struct OriginSlot[u: usize] { private index: {0..<1 as usize}; }
+struct OriginLock { value: usize; }
+struct OriginRow { lock: OriginLock; bytes: [u8; 2]; }
+private let mut origin_rows: [OriginRow; 1] owned_by(OriginSlot.index, 1);
+fn acquire_origin() -> OriginSlot[0] { let mut slot: OriginSlot[0] = {0}; return slot; }
+fn release_origin(slot: sink OriginSlot[0]) {}
+fn legacy_origin(slot: borrow OriginSlot[u]) -> &mut OriginRow @ u { return &origin_rows[slot.index]; }
+fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
+fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; for row: usize in 0..<2 { if (row == 6) { return; } } release_origin(slot); }|};
+  (* Two bindings of one name are two bindings. *)
+  bad "#2083: a tuple's name is not the owner's index" "static value mismatch"
+    {|generic variant Maybe(T: type) { Nothing; Just(T); }
+private linear struct Lease[n: usize] { private idx: {0..<4 as usize} @ n; }
+fn lease(i: {0..<4 as usize} @ n) -> Lease[n] { let mut l: Lease[n] = { i }; return l; }
+fn differs(l: borrow Lease[n], i: {0..<4 as usize} @ n) -> usize { if (l.idx == i) { return 0; } return 1; }
+fn end(l: sink Lease[n]) {}
+fn next(k: usize) -> {0..<4 as usize} { if (k == 0) { return 0; } return 3; }
+fn two() -> ({0..<4 as usize}, usize) { return (next(1), 1); }
+fn some(k: usize) -> Maybe({0..<4 as usize}) { return Maybe::Just(next(k)); }
+fn by_tuple() -> usize {
+    let i: {0..<4 as usize} = next(0); let l = lease(i);
+    let (i, z) = two();
+    let r: usize = differs(l, i);
+    end(l); return r;
+}
+fn two_matches() -> usize {
+    let mut r: usize = 0;
+    let mut kept = Maybe::Nothing;
+    match some(0) {
+        Maybe::Just(i) => { match kept { Maybe::Just(l) => { end(l); } Maybe::Nothing => {} } kept = Maybe::Just(lease(i)); }
+        Maybe::Nothing => {}
+    }
+    match some(1) {
+        Maybe::Just(i) => { match kept { Maybe::Just(l) => { r = differs(l, i); end(l); } Maybe::Nothing => {} } }
+        Maybe::Nothing => { match kept { Maybe::Just(l) => { end(l); } Maybe::Nothing => {} } }
+    }
+    return r;
+}|};
+  bad "#2293: the place after a tuple took the index's name" "static value mismatch"
+    {|linear view G[l: addr];
+struct Slot { m: i32; }
+let mut slots: [Slot; 4];
+noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn two() -> ({0..<4 as usize}, bool) { return (2, true); }
+noinline fn f(i: {0..<4 as usize}) {
+  let g = lock(&slots[i].m);
+  let (i, b) = two();
+  unlock(g, &slots[i].m);
+}
+fn main() -> i32 {
+  f(0);
+  if (slots[0].m == 1 && slots[2].m == 0 - 1) { return 90; }
+  return 0;
+}|};
+  bad "#2108: a hidden preemption owner is held" "calls 'wait_for' while PreemptOff 'p' is held"
+    {|linear struct PreemptOff[unit: usize] { u: usize @ unit; }
+let mut off_depth: usize = 0;
+let mut blocked_at: usize = 0;
+fn off() -> PreemptOff[0] { off_depth = 1; let mut p: PreemptOff[0] = { 0 }; return p; }
+fn on(p: sink PreemptOff[u]) { off_depth = 0; }
+fn wait_for(n: usize) !{may_block} { blocked_at = off_depth; }
+fn by_let() -> usize {
+    let p = off();
+    { let p: usize = 3; wait_for(p); }
+    on(p);
+    return blocked_at;
+}
+fn by_for() -> usize {
+    let p = off();
+    for p: usize in 0..<1 { wait_for(p); }
+    on(p);
+    return blocked_at;
+}|};
+  bad "#2157: alignment is the binding's own" "cannot pass unproven *u8 where *align(16) u8"
+    {|let mut abuf: [u8; 64] align(16);
+let mut pad: u8;
+struct S { a: usize; b: usize; }
+let mut gs: S;
+noinline fn off(p: *align(16) u8) -> usize { return (p as usize) % 16; }
+noinline fn global_name() -> usize { return off(abuf); }
+noinline fn local_array() -> usize { let mut abuf: [u8; 9]; zero_fill(abuf as []u8); return off(abuf); }
+noinline fn param(abuf: S) -> usize { let q: *align(16) S = &abuf; return (q as usize) % 16; }
+fn param_caller() -> usize { return param(gs); }
+noinline fn after_block() -> usize {
+    let mut k: usize = 1;
+    { let mut k: usize align(16) = 2; pad = k as u8; }
+    let q: *align(16) usize = &k;
+    return (q as usize) % 16;
+}
+noinline fn match_arms(c: u8) -> usize {
+    match c { 0 => { let mut m: u8 align(16) = 2; pad = m; } _ => { let mut m: u8 = 3; return off(&m); } }
+    return 0;
+}|};
+  bad "#2330: a match value's name is the old binding in the head" "cannot pass unproven usize where {0..<8}"
+    {|private let mut ar: [usize; 8];
+private let mut after: [usize; 8];
+variant Num { Z; V(usize); }
+noinline fn big() -> usize { return 12; }
+noinline fn put(i: {0..<8 as usize}) -> Num { ar[i] = 77; return Num::V(1); }
+fn main() -> i32 {
+  let r: usize = big();
+  let r: {0..<8 as usize} = match put(r) { Num::Z => { 1 } Num::V(v) => { 2 } };
+  return after[4] as i32;
+}|};
+  bad "#2331: a block's name does not end a loan" "cannot be used after 't' is consumed"
+    {|linear struct Tok[k: usize] { private id: {0..<8 as usize}; }
+struct Rec { value: usize; }
+variant Num { Z; V(usize); }
+private let mut store: [Rec; 8];
+noinline fn mk() -> Tok[1] { store[1].value = 40; let mut t: Tok[1] = { 1 }; return t; }
+noinline fn rec(t: borrow Tok[k]) -> &mut Rec @ k { return &store[t.id]; }
+noinline fn release(t: sink Tok[k]) { store[t.id].value = 77; }
+noinline fn num(r: borrow &mut Rec) -> Num { return Num::V(r.value); }
+fn main() -> i32 {
+  let t = mk();
+  let mut r: &mut Rec = &store[7];
+  {
+    r = rec(t);
+    let r: usize = 5;
+  }
+  release(t);
+  return r.value as i32;
+}|};
+  bad "#2335: a match value's name does not end a loan early" "cannot be used after 't' is consumed"
+    {|linear struct Tok[k: usize] { private id: {0..<8 as usize}; }
+struct Rec { value: usize; }
+variant Num { Z; V(usize); }
+private let mut store: [Rec; 8];
+noinline fn mk() -> Tok[1] { store[1].value = 40; let mut t: Tok[1] = { 1 }; return t; }
+noinline fn rec(t: borrow Tok[k]) -> &mut Rec @ k { return &store[t.id]; }
+noinline fn release(t: sink Tok[k]) { store[t.id].value = 77; }
+noinline fn num(r: borrow &mut Rec) -> Num { return Num::V(r.value); }
+fn main() -> i32 {
+  let t = mk();
+  let r: &mut Rec = rec(t);
+  release(t);
+  let r: &mut Rec = match num(r) {
+    Num::Z => { &store[7] }
+    Num::V(v) => { store[0].value = v; &store[0] }
+  };
+  return r.value as i32;
+}|};
+  Alcotest.test_case "a number with a function's name beside its call" `Quick (expect_ok
+    {|fn g(a: usize) -> usize { return a; }
+fn f() -> usize { let g: usize = 3; return g(1) + g; }|});
+  Alcotest.test_case "one name for function values of two blocks" `Quick (expect_ok
+    {|fn h(a: usize) -> usize { return a + 1; }
+fn f() -> usize { { let k = h; if (k(1) == 9) { return 0; } } let k = h; return k(1); }|});
+  bad "#2157: a local is no DMA buffer by a global's alignment" "where *align(64) u8 is required"
+    {|let mut rx: [u8; DMA_CACHE_LINE] align(DMA_CACHE_LINE);
+fn receive() -> u8 {
+    let mut rx: [u8; DMA_CACHE_LINE];
+    zero_fill(rx as []u8);
+    dma_prepare_rx(rx, DMA_CACHE_LINE);
+    dma_finish_rx(rx, DMA_CACHE_LINE);
+    return rx[0];
+}|};
+  Alcotest.test_case "&name is the global beside a local of that name" `Quick (expect_ok
+    {|linear view G[l: addr];
+let mut word: usize = 0;
+fn lock() -> G[&word] { return view G[&word]; }
+fn unlock(g: sink G[&word]) {}
+fn f() -> usize {
+    let g = lock();
+    let word: usize = 3;
+    let h: G[&word] = g;
+    unlock(h);
+    return word;
+}|});
+  Alcotest.test_case "a static name is the signature's beside a local of that name" `Quick
+    (expect_ok
+    {|linear view G[n: usize];
+fn mk(i: usize @ n) -> G[n] { return view G[n]; }
+fn end(i: usize @ n, g: sink G[n]) {}
+fn f(i: usize @ k) {
+    { let k: usize = 1; if (k == 9) { return; } }
+    let k: usize = 3;
+    let h: G[k] = view G[k];
+    end(i, h);
+}|});
+  other "#1749: a call to a private function after a block with its name"
+    "'secret' is a private function declared in 'lib.tkb'"
+    "fn f() { { let secret: usize = 1; if (secret == 2) { return; } } secret(); }";
+  other "#1750: a write to a private global after a block with its name"
+    "'state' is a private global declared in 'lib.tkb'"
+    "fn f() { { let state: usize = 1; if (state == 2) { return; } } state = 7; }";
+  ]
+
 let named_groups_unisolated = [
+  "binding-names", binding_name_tests;
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;
   "settled-programs", settled_program_tests;
