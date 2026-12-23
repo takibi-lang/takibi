@@ -3014,3 +3014,14 @@ RPi5, 10198 bytes of the text are the USB provisioning image. An exec's
 environment uses the page that the exec already owns; the new image's first
 stack page has room for 3456 bytes of strings and vectors, and what a program
 does not use goes back to its stack. Adopted, as a stopgap.
+
+## #1841 slice 26 the first image with the process core (measured)
+
+arm64: the RegionPool step is written as the size of a usize (#2420) and the
+four kernel objects are byte-identical, so the pool measurement of the
+previous review is reused.
+
+riscv32, the test image of 8 MiB on QEMU: 865 KB of text, 24 KB of constants,
+201 KB of unwind tables, 727 KB of BSS and 393 KB of boot, interrupt and
+overflow stacks. 990 pages are left for the allocator. A process with nothing
+mapped takes about 8.6 pages, 7 of them its kernel stack: 113 fit.
