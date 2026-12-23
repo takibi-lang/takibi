@@ -3791,6 +3791,12 @@ let record_open_number (e : Ast.expr) ty =
          [a; b]
    | _ -> ());
   match e.desc, repr ty with
+  | Ast.Call (("min" | "max"), _),
+    (TVar { contents = Unbound _ } as base | TRefinedInt (_, _, base))
+    when (match repr base with TVar { contents = Unbound _ } -> true | _ -> false) ->
+      (* Its range is derived from the operands; only the base is open. *)
+      pending_pointer_width_checks :=
+        Open_number (e, base) :: !pending_pointer_width_checks
   | (Ast.IntLit _ | Ast.BinOp _ | Ast.Bnot _), TVar { contents = Unbound _ } ->
       (match e.desc with
        | Ast.BinOp (_, a, b) ->
@@ -3854,7 +3860,11 @@ let open_number_error (e : Ast.expr) ty =
     | TBool | TSrcLoc | TVoid | TFun _ | TArray _ | TStruct _ | TView _
     | TVariant _ | TExists _ | TIndexedStruct _ | TTuple _ | TSlice _
     | TRef _ | TRefMut _ as t -> refuse t in
-  if Local_bindings.Expr_table.mem open_number_operands e then None else go ty
+  match e.desc, canon_ty ty with
+  | _ when Local_bindings.Expr_table.mem open_number_operands e -> None
+  | Ast.Call _, (TU16Be | TU32Be) -> go (canon_ty ty)
+  | Ast.Call _, _ -> None
+  | _ -> go ty
 
 (* Literals written as `-N` / `0 - N`: an isize may hold one more there
    (0 - 2147483648 is the 32-bit minimum). Compared physically. *)
@@ -4828,6 +4838,15 @@ let is_compare_swap name =
 
 let erased_view_layout_error = "an erased view has no runtime size or layout"
 
+(* Ordering and arithmetic would read the swapped bytes as the number. *)
+let reject_wire_order_operand loc what t =
+  match strip_singleton t with
+  | TU16Be | TU32Be | TRefinedInt (_, _, (TU16Be | TU32Be)) ->
+      raise (TypeError (loc, Printf.sprintf
+        "cannot use a wire-endian (u16be/u32be) value with %s; convert with \
+         `as u16`/`as u32` first (==, !=, &, |, ^ are allowed directly)" what))
+  | _ -> ()
+
 (* GitHub issues #2340, #2122: every pass takes a call of a builtin's name
    for the builtin, so a function value of that name would never be called.
    Functions cannot have such a name (check_reserved_fn); a variable that is
@@ -5054,19 +5073,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                     field or element, or call a function (GitHub issues \
                     #884, #941, #942)" (binop_symbol op) kind))
              | None -> ()) [ (e1, t1); (e2, t2) ]);
-      (let is_wire_be_ty t = match repr t with
-         | TU16Be | TU32Be -> true
-         | TRefinedInt (_, _, (TU16Be | TU32Be)) -> true
-         | _ -> false
-       in
-       match op with
+      (match op with
        | Eq | Ne | Band | Bor | Bxor -> ()
        | _ ->
-           if is_wire_be_ty t1 || is_wire_be_ty t2 then
-             raise (TypeError (e.loc,
-               "cannot use a wire-endian (u16be/u32be) value with this \
-                operator; convert with `as u16`/`as u32` first (==, !=, &, \
-                |, ^ are allowed directly)")));
+           reject_wire_order_operand e.loc "this operator" t1;
+           reject_wire_order_operand e.loc "this operator" t2);
       (match op with
        (* refined-range rules begin (#935): a result range here is built only
           through refined_or_base; scripts/check_refined_range_constructor.py *)
@@ -7821,6 +7832,18 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               range's negative lower bound doesn't fit an unsigned
               destination -- see sentinel_lo below). *)
            let base = repr base_raw in
+           (* GitHub issues #2344, #2346: the result is one of the operands,
+              chosen by order. Only host integers have the order that code
+              generation computes, and only they can be used again after
+              it. A type that is still open is a number; one that a later
+              statement settles is judged by the second check (#2353). *)
+           reject_wire_order_operand e.loc (Printf.sprintf "`%s`" fname) base;
+           (match base with
+            | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64
+            | TIsize | TUsize | TVar _ -> ()
+            | t -> raise (TypeError (e.loc, Printf.sprintf
+                "`%s` compares integers, and its operands have type %s"
+                fname (to_string t))));
            let range_of (ae : Ast.expr) (aty : ty) =
              (* #961: at the result's base, so max(x, 0xFFFFFFFFFFFFFFFF)
                 on u64 is not {..} below x's range. *)

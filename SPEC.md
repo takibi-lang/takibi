@@ -582,7 +582,10 @@ parameter value, or top-level declaration name.
   variable that is not a function may have the name, since it cannot be
   called: `max = max(max, x)` calls the builtin.
 - `min(a, b)` / `max(a, b)` -- compiler builtins (reserved names; defining
-  a user `fn`/`extern fn` with either name is a compile error). Clamp a
+  a user `fn`/`extern fn` with either name is a compile error). Both operands
+  are integers in host byte order, of one type; `u16be`/`u32be`, enums,
+  `bool`, pointers, handles and aggregates are refused (GitHub issues #2344,
+  #2346). Clamp a
   value's provable range: `min(x, LITERAL)` proves an upper bound of
   `LITERAL` regardless of `x`'s own range; `max(x, LITERAL)` proves a
   lower bound, similarly. When both arguments have a known bound, the

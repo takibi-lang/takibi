@@ -33936,6 +33936,44 @@ let builtin_name_tests =
         fn field(o: O) -> usize { return min(o.min, 3); }\n\
         fn closed() -> usize { { let min = op; } return min(3, 4); }"))) ]
 
+let min_max_operand_tests =
+  let t = Alcotest.test_case in
+  let refused fragment src =
+    match infer src with
+    | _ -> Alcotest.failf "accepted: %s" src
+    | exception (Types.TypeError (_, msg) | Types.MultiTypeError ((_, msg) :: _)) ->
+        if not (contains_substring msg fragment) then
+          Alcotest.failf "unexpected %s for %s" msg src in
+  let decls = "enum E: u8 { A = 1; B = 200; }\nstruct P { a: u32; }\n\
+    linear opaque struct F;\naffine opaque struct G;\n" in
+  let both fragment ty =
+    List.iter (fun name ->
+      refused fragment (Printf.sprintf "%sfn f(x: %s, y: %s) { let z = %s(x, y); }"
+        decls ty ty name)) [ "min"; "max" ] in
+  [ t "wire-order integers (#2344)" `Quick (fun () ->
+      List.iter (both "cannot use a wire-endian")
+        [ "u16be"; "u32be"; "{0..<9 as u16be}"; "{0..<9 as u32be}" ];
+      refused "cannot use a wire-endian"
+        "fn f(x: u16be) -> u16 { return min(x, 5) as u16; }";
+      refused "wire order"
+        "fn g(x: {0..<9 as u16be}) {}\nfn f() { g(min(5, 8)); }";
+      refused "wire order" "generic variant Maybe(T: type) { Nothing; Just(T); }\n\
+        extern fn port() -> u16be;\n\
+        fn f() { let mut o = Maybe::Nothing; for i: i32 in 0..<2 {\n\
+        match o { Maybe::Just(v) => { let z = min(v, 5); } Maybe::Nothing => {} }\n\
+        o = Maybe::Just(port()); } }");
+    t "handles and other values (#2346)" `Quick (fun () ->
+      List.iter (both "compares integers")
+        [ "*F"; "*G"; "*u8"; "&P"; "P"; "E"; "bool"; "borrow []u8";
+          "fn(u32) -> u32"; "(u32, bool)"; "SrcLoc" ]);
+    t "host integers" `Quick (fun () ->
+      List.iter (fun ty ->
+        ignore (infer (Printf.sprintf
+          "fn f(x: %s, y: %s) { let a = min(x, y); let b = max(x, 3); let c = min(3, x); }" ty ty)))
+        [ "u8"; "i8"; "u16"; "i16"; "u32"; "i32"; "u64"; "i64"; "usize"; "isize";
+          "{2..<9 as i32}"; "usize @ k" ];
+      ignore (infer "fn g(x: {0..<9 as usize}) {}\nfn f() { g(min(5, 8)); }")) ]
+
 (* GitHub issue #988: --require-execution-model. Each case writes its files
    and policy to a fresh directory, parses them as distinct source files
    (as bin/main.ml does) and runs Execution_model_policy.check. The
@@ -43211,6 +43249,7 @@ let named_groups_unisolated = [
   "open-numbers", open_number_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
+  "min-max-operands", min_max_operand_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
 ]
