@@ -69,6 +69,15 @@ TERMINAL_READ_SKIP = "/bin/signal-terminal-skip"
 TERMINAL_READ_RAN = b"signal-terminal: handler ran"
 
 
+# GitHub issue #2322: the RPi5 kernel's report of a fan the temperature
+# switched (kernel/platform/rpi5/fan.tkb). An idle core prints it at any time,
+# as a wire line of its own, so it can come between any two lines here. A fan
+# commanded by /proc/takibi/fan prints nothing, and any other text still fails.
+FAN_LINE = re.compile(
+    r"fan: automatic, (?:on|off) at -?[0-9]+ millidegrees, change [0-9]+|"
+    r"fan: automatic, no temperature reading, so the fan is on")
+
+
 def ash_command_results(transcript, commands, setup):
     """Remove exact command echoes, including terminal line wrapping."""
     lines = []
@@ -76,6 +85,8 @@ def ash_command_results(transcript, commands, setup):
         while line.startswith("/ # ") or line.startswith(" # "):
             line = line[4:] if line.startswith("/ # ") else line[3:]
         if line.startswith("signal-terminal: "):
+            continue
+        if FAN_LINE.fullmatch(line):
             continue
         if line:
             lines.append(line)

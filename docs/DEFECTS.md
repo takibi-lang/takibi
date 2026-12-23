@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2455 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2456 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 605 |
+| tooling | 606 |
 | docs | 102 |
 | hardware | 13 |
 | other | 34 |
@@ -100,7 +100,7 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 769 |
 | qemu | 52 |
-| hardware | 56 |
+| hardware | 57 |
 | review | 1403 |
 | design | 11 |
 
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
-| test | 540 |
+| test | 541 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 109 | 131 | 6 | 10 | 120 | 231 | 26 | 5 | 9 | 0 | 0 | 647 |
+| 2026-12 | 109 | 131 | 6 | 10 | 120 | 232 | 26 | 5 | 9 | 0 | 0 | 648 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 156 | 7 | 20 | 448 | 1 | 647 |
+| 2026-12 | 8 | 5 | 2 | 156 | 7 | 21 | 448 | 1 | 648 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 75 | 9 | 12 | 245 | 161 | 145 | 647 |
+| 2026-12 | 75 | 9 | 12 | 245 | 162 | 145 | 648 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -503,3 +503,4 @@ every total and trend below leaves them out.
 | D3237 | 2026-12-23 | kernel | the RPi5 kernel never asked for a CPU clock, so it ran in the firmware's boot turbo at 2.4 GHz for its first minute and at 1.5 GHz afterwards, and comments and measurements assumed one clock | test | #2322 |
 | D3238 | 2026-12-23 | kernel | /proc/takibi/thermal, and on the branch /proc/takibi/clock, stopped the kernel when the boot check had refused the device, although both promise to read as absent | type system | #2322,#1666 |
 | D3240 | 2026-12-23 | tooling | the contribute skill gave gh pr create as the only way to open a pull request, which a fine-grained token without write permission for pull requests refuses although the push worked | test | #2404 |
+| D3242 | 2026-12-23 | tooling | the RPi5 kernel's report of a fan the temperature switched, printed by an idle core at any time, landed in the shell transcript that kernelcheck-rpi5 compares line by line, and turned a land red | test | #2322 |

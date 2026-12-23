@@ -209,6 +209,24 @@ def main() -> int:
             ["ls /bin", "ps"], setup) != ["ps", "process rows"]:
         failures.append("a listed filename that equals a later command was removed")
 
+    # GitHub issue #2322: the fan's own report may come between any two lines,
+    # also inside a wrapped echo. Text that only resembles it is a result.
+    for line, kept in (
+            ("fan: automatic, off at 49600 millidegrees, change 2", False),
+            ("fan: automatic, on at 60050 millidegrees, change 1", False),
+            ("fan: automatic, off at -500 millidegrees, change 4", False),
+            ("fan: automatic, no temperature reading, so the fan is on", False),
+            ("fan: automatic, off at", True),
+            ("fan: automatic, off at 49600 millidegrees, change 2 x", True),
+            ("fan: broken", True)):
+        CASES.note()
+        rest = [line] if kept else []
+        if driver.ash_command_results(
+                ["one-ok", line, "/ # echo wrap", *([] if kept else [line]),
+                 "ped", "two-ok"], ["echo wrapped"], setup) != [
+                     "one-ok", *rest, "two-ok"]:
+            failures.append(f"the fan report rule misjudged {line!r}")
+
     # A requested command may never have reached its send prerequisites.
     # Keep that failure separate from corruption of a command actually sent.
     for typed in (b"/bin/peer-settings", b"/bin/peer-tty"):
