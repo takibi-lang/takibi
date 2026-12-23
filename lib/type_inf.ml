@@ -16064,6 +16064,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             let name, _ = List.nth fdef.params index in
             PathSet.add (pvar name) paths) PathSet.empty indices
       | _ -> PathSet.empty in
+    let returns_borrowed_region =
+      not (PathSet.is_empty borrowed_region_return_authorities) in
     let returns_indexed_reference = match Option.bind fdef.ret_type region_return_annotation with
       | Some ((Ast.TypeRef _ | Ast.TypeRefMut _), _, _) -> true
       | _ -> false in
@@ -16563,7 +16565,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       | Ast.FieldGet (base, field) ->
           let named = Option.bind (expr_ast_type base) (fun ty ->
             match strip_borrow ty with
-            | Ast.TypeNamed name -> Some name
+            | Ast.TypeNamed name | Ast.TypeIndexed (name, _) -> Some name
             | Ast.TypePtr (Ast.TypeNamed name)
             | Ast.TypeRef (Ast.TypeNamed name)
             | Ast.TypeRefMut (Ast.TypeNamed name)
@@ -16592,6 +16594,22 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                Some path
            | _ -> None)
       | _ -> None in
+    (* GitHub issue #2324: a shared borrow of a struct or an indexed owner
+       is passed by value, so an inline field of that parameter lies in this
+       call's copy, not in the caller's owner. Only the address of the copy
+       is local: a pointer or slice stored in a field keeps its own origin. *)
+    let borrowed_copy_storage place name =
+      match place, List.assoc_opt name fdef.params with
+      | PVar (id, _), Some (Some (Ast.TypeBorrow
+          (Ast.TypeNamed n | Ast.TypeIndexed (n, _))))
+        when place = pvar name && StringMap.mem n senv ->
+          Some (PField (id, name, "%argument_storage"))
+      | _ -> None in
+    (* What a stored pointer or slice refers to is not in that copy. *)
+    let without_borrowed_copy paths = PathSet.filter (function
+      | PField (id, name, "%argument_storage") ->
+          borrowed_copy_storage (PVar (id, name)) name = None
+      | _ -> true) paths in
     let rec expr_taint taints (e : Ast.expr) = match e.desc with
       | Ast.Call (name, [source]) when Io_span.constructor name <> None ->
           base_taint taints source
@@ -16599,7 +16617,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           let rec address_origin place = match place.Ast.desc with
             | Ast.Var name when returns_indexed_reference
                                   && StringMap.mem name !var_types ->
-                PathSet.singleton (pvar_expr place name)
+                let path = pvar_expr place name in
+                PathSet.singleton (Option.value ~default:path
+                  (borrowed_copy_storage path name))
             | Ast.Var name ->
                 let path = pvar_expr place name in
                 if PathSet.mem path loan_input_paths then base_taint taints place
@@ -16657,7 +16677,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       | Ast.Deref x | Ast.FieldGet (x, _) when expr_has_region_result e ->
           expr_taint taints x
       | Ast.Index (base, _) when expr_has_region_result e ->
-          base_taint taints base  (* issue #217: same reasoning as SliceOf's case above *)
+          without_borrowed_copy
+            (base_taint taints base)  (* issue #217: same reasoning as SliceOf's case above *)
       | Ast.BinOp ((Ast.Add | Ast.Sub | Ast.Mul | Ast.Div | Ast.Mod
                    | Ast.Bor | Ast.Bxor | Ast.Band | Ast.Shr | Ast.Shl),
                    left, right) ->
@@ -16740,6 +16761,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 PField (id, name, "%argument_storage")
             | _ -> place in
           (match ty with
+           | _ when returns_borrowed_region
+                    && borrowed_copy_storage place n <> None ->
+               PathSet.add (Option.get (borrowed_copy_storage place n)) inherited
            | Some (Ast.TypeArray _) when PathSet.mem place loan_input_paths ->
                PathSet.add own_storage inherited
            | Some (Ast.TypeNamed name) when StringMap.mem name senv ->
@@ -16754,11 +16778,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 | _ -> inherited)
            | None -> inherited)
       | Ast.Index (parent, index) ->
-          PathSet.union (owned_index_origin index) (base_taint taints parent)
+          let paths = base_taint taints parent in
+          PathSet.union (owned_index_origin index)
+            (if expr_has_region_result base then without_borrowed_copy paths
+             else paths)
       | Ast.FieldGet (parent, _) | Ast.Deref parent ->
           if expr_has_region_result base then
             let paths = expr_taint taints base in
-            if not (PathSet.is_empty paths) then paths else base_taint taints parent
+            if not (PathSet.is_empty paths) then paths
+            else without_borrowed_copy (base_taint taints parent)
           else base_taint taints parent
       | Ast.Unsafe inner -> base_taint taints inner
       | _ -> expr_taint taints base
@@ -16998,8 +17026,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       (* #131 place rule: a field of a borrowed authority holder is that
          holder's authority -- a borrow cannot take the field out. *)
       let t_holders = PathSet.map (function
-        | PField (id, holder, _)
-          when PathSet.mem (PVar (id, holder)) borrowed_region_return_authorities ->
+        | PField (id, holder, field)
+          when field <> "%argument_storage"
+               && PathSet.mem (PVar (id, holder)) borrowed_region_return_authorities ->
             PVar (id, holder)
         | p -> p) t in
       let borrowed_return = escape = `Return
@@ -17031,8 +17060,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let msg = match escape with
           | `Return -> Printf.sprintf
               "%s '%s' cannot be returned from this \
-               function (it is tied to %s '%s')"
+               function (it is tied to %s '%s')%s"
               derived_kind (taint_source_name e) authority_kind owner
+              (if PathSet.equal t (without_borrowed_copy t) then ""
+               else "; a shared `borrow` of a struct is passed by value, so \
+                     take `borrow mut` to return a part of the caller's owner")
           | `Store -> Printf.sprintf
               "%s '%s' cannot be stored into a global, \
                struct field, array element, or through a pointer (it is \

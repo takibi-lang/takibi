@@ -44879,6 +44879,153 @@ fn main() -> i32 {
   };
   return r.value as i32;
 }|};
+  bad "#2324: a reference to a field of a shared-borrowed owner cannot be returned" "a shared `borrow` of a struct is passed by value"
+    {|struct In { v: usize; w: [usize; 8]; }
+private linear struct O[k: usize] {
+  private id: usize @ k; private nn: In;
+  private s: [usize; 8..]; private a: [[usize; 8..]; 2];
+}
+private let mut src: In;
+private let mut buf: [usize; 8];
+fn mk() -> O[1] {
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  return o;
+}
+fn end(o: sink O[k]) -> usize { return o.id; }
+fn part(o: borrow O[k]) -> &mut In @ k { return &o.nn; }
+fn main() -> i32 {
+  let mut o = mk();
+  let p = part(o);
+  let r = p.v;
+  let z = end(o);
+  return r as i32;
+}|};
+  bad "#2324: a slice of a field of a shared-borrowed owner cannot be returned" "a shared `borrow` of a struct is passed by value"
+    {|struct In { v: usize; w: [usize; 8]; }
+private linear struct O[k: usize] {
+  private id: usize @ k; private nn: In;
+  private s: [usize; 8..]; private a: [[usize; 8..]; 2];
+}
+private let mut src: In;
+private let mut buf: [usize; 8];
+fn mk() -> O[1] {
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  return o;
+}
+fn end(o: sink O[k]) -> usize { return o.id; }
+fn part(o: borrow O[k]) -> [usize; 8..] @ k { return o.nn.w[0..<8]; }
+fn main() -> i32 {
+  let mut o = mk();
+  let p = part(o);
+  let r = p[2];
+  let z = end(o);
+  return r as i32;
+}|};
+  bad "#2324: a field cast to a slice of a shared-borrowed owner cannot be returned" "a shared `borrow` of a struct is passed by value"
+    {|struct In { v: usize; w: [usize; 8]; }
+private linear struct O[k: usize] {
+  private id: usize @ k; private nn: In;
+  private s: [usize; 8..]; private a: [[usize; 8..]; 2];
+}
+private let mut src: In;
+private let mut buf: [usize; 8];
+fn mk() -> O[1] {
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  return o;
+}
+fn end(o: sink O[k]) -> usize { return o.id; }
+fn part(o: borrow O[k]) -> [usize; 0..] @ k { return o.nn.w as []usize; }
+fn main() -> i32 {
+  let mut o = mk();
+  let p = part(o);
+  let r = p.len;
+  let z = end(o);
+  return r as i32;
+}|};
+  bad "#2324: a local alias of such a slice of a shared-borrowed owner cannot be returned" "a shared `borrow` of a struct is passed by value"
+    {|struct In { v: usize; w: [usize; 8]; }
+private linear struct O[k: usize] {
+  private id: usize @ k; private nn: In;
+  private s: [usize; 8..]; private a: [[usize; 8..]; 2];
+}
+private let mut src: In;
+private let mut buf: [usize; 8];
+fn mk() -> O[1] {
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  return o;
+}
+fn end(o: sink O[k]) -> usize { return o.id; }
+fn part(o: borrow O[k]) -> [usize; 8..] @ k { let q = o.nn.w[0..<8]; return q; }
+fn main() -> i32 {
+  let mut o = mk();
+  let p = part(o);
+  let r = p[2];
+  let z = end(o);
+  return r as i32;
+}|};
+  Alcotest.test_case "#2324: a reference through borrow mut can be returned" `Quick (expect_ok
+    {|struct In { v: usize; w: [usize; 8]; }
+private linear struct O[k: usize] {
+  private id: usize @ k; private nn: In;
+  private s: [usize; 8..]; private a: [[usize; 8..]; 2];
+}
+private let mut src: In;
+private let mut buf: [usize; 8];
+fn mk() -> O[1] {
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  return o;
+}
+fn end(o: sink O[k]) -> usize { return o.id; }
+fn part(o: borrow mut O[k]) -> &mut In @ k { return &o.nn; }
+fn main() -> i32 {
+  let mut o = mk();
+  let p = part(o);
+  let r = p.v;
+  let z = end(o);
+  return r as i32;
+}|});
+  Alcotest.test_case "#2324: a part of a stored slice can be returned" `Quick (expect_ok
+    {|struct In { v: usize; w: [usize; 8]; }
+private linear struct O[k: usize] {
+  private id: usize @ k; private nn: In;
+  private s: [usize; 8..]; private a: [[usize; 8..]; 2];
+}
+private let mut src: In;
+private let mut buf: [usize; 8];
+fn mk() -> O[1] {
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  return o;
+}
+fn end(o: sink O[k]) -> usize { return o.id; }
+fn part(o: borrow O[k]) -> [usize; 4..] @ k { return o.s[0..<4]; }
+fn main() -> i32 {
+  let mut o = mk();
+  let p = part(o);
+  let r = p[2];
+  let z = end(o);
+  return r as i32;
+}|});
+  Alcotest.test_case "#2324: a slice stored in an array can be returned" `Quick (expect_ok
+    {|struct In { v: usize; w: [usize; 8]; }
+private linear struct O[k: usize] {
+  private id: usize @ k; private nn: In;
+  private s: [usize; 8..]; private a: [[usize; 8..]; 2];
+}
+private let mut src: In;
+private let mut buf: [usize; 8];
+fn mk() -> O[1] {
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  return o;
+}
+fn end(o: sink O[k]) -> usize { return o.id; }
+fn part(o: borrow O[k]) -> [usize; 8..] @ k { return o.a[1]; }
+fn main() -> i32 {
+  let mut o = mk();
+  let p = part(o);
+  let r = p[2];
+  let z = end(o);
+  return r as i32;
+}|});
   Alcotest.test_case "a number with a function's name beside its call" `Quick (expect_ok
     {|fn g(a: usize) -> usize { return a; }
 fn f() -> usize { let g: usize = 3; return g(1) + g; }|});

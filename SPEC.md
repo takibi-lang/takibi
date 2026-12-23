@@ -4268,6 +4268,13 @@ unusable once that authority is possibly consumed. In particular, consuming
 error. Returning the tied pointer or storing it durably has the same escape
 rejection as a tied slice.
 
+A shared `borrow` of a struct or an indexed owner is passed by value, so its
+inline fields lie in the called function's own copy. Returning the address of
+such a field, or a slice of it, is a compile error, also through a local alias
+and under a matching `@ name` (GitHub issue #2324). Take `borrow mut` to return
+a part of the caller's owner. A pointer or slice that is stored in a field does
+not point into the copy and may be returned.
+
 A pointer or reference result may also name a concrete global address,
 for example `fn shared_access(g: borrow KGuard[&shared_lock]) -> &Shared @ &shared_lock`.
 The declaration must be a Takibi function body and have exactly one

@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2559 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2560 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 458 |
+| compiler | 459 |
 | kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 774 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1501 |
+| review | 1502 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 430 |
+| type system | 431 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 796 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 205 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 751 |
+| 2026-12 | 206 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 752 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 161 | 7 | 21 | 546 | 1 | 751 |
+| 2026-12 | 8 | 5 | 2 | 161 | 7 | 21 | 547 | 1 | 752 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 164 | 9 | 12 | 246 | 175 | 145 | 751 |
+| 2026-12 | 165 | 9 | 12 | 246 | 175 | 145 | 752 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -607,3 +607,4 @@ every total and trend below leaves them out.
 | D3365 | 2026-12-23 | compiler | an unmask to the right of && counted as always executed | type system | #2041 |
 | D3366 | 2026-12-23 | compiler | a second root word switched off the check of the first | type system | #2265 |
 | D3367 | 2026-12-23 | compiler | an owner lockword with free value 3 could be acquired twice | type system | #2246 |
+| D3368 | 2026-12-23 | compiler | a function that borrows an indexed owner could return the address or a slice of an inline field, which points into its own by-value copy on a dead stack frame | type system | #2324 |
