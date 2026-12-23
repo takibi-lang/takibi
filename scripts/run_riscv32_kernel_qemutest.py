@@ -227,7 +227,7 @@ STACKS_PASS = MMU_PASS + (b"PASS riscv32 stacks: 129 slots, two mapped, "
                           b"guard empty, all given back\n")
 STACKS_FAIL = MMU_PASS + (b"FAIL riscv32 stacks: the window's slots or "
                           b"mappings are wrong\n")
-STACKS_LINK = "    mmu_stack_window_link(1, (stack_leaf_1 as *usize) as usize);\n"
+STACKS_LINK = "    mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 1));\n"
 STACKS_OPEN = "    stack_window_open(slots);\n"
 STACKS_OPEN_MORE = "    stack_window_open(slots + 1);\n"
 STACKS_GUARD = "    return stack_slot_guard_ok(slot)\n"

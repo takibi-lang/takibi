@@ -747,7 +747,7 @@ fn sv32_setup() -> bool !{unsafe} {
     let code_physical: usize = (user_code_page as *u32) as usize;
     let stack_physical: usize = (user_stack_page as *u8) as usize;
     mmu_init_kernel_identity_tables();
-    mmu_stack_window_link(0, (stack_leaf_0 as *usize) as usize);
+    mmu_stack_window_link(0, stack_test_page(STACK_TEST_LEAVES));
     mmu_init_root_physical(root_physical);
     if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], DEVICE_LOW_BASE,
                                       DEVICE_LOW_BASE,
@@ -832,9 +832,9 @@ fn mmu_check() {
 const STACK_TEST_PAGES: usize = 896;
 const STACK_TEST_SLOTS: usize = 129;
 const STACK_TEST_BACKING: usize = 7;
-let mut stack_leaf_0: [usize; 1024] align(4096);
-let mut stack_leaf_1: [usize; 1024] align(4096);
-let mut stack_test_pages: [usize; 7168] align(4096);
+// Seven backing pages, then the two leaf tables.
+const STACK_TEST_LEAVES: usize = 7;
+let mut stack_test_pages: [usize; 9216] align(4096);
 
 fn stack_test_page(page: usize) -> usize {
     return (stack_test_pages as *usize) as usize + page * USER_PAGE_BYTES;
@@ -853,15 +853,14 @@ fn stack_window_fail_line() -> []const u8 {
 // at the slot's.
 fn stack_test_mapping_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
     for page: usize in 0..<STACK_TEST_BACKING {
-        stack_test_pages[(page * 1024) % 7168] = 0x51A0 + page;
+        stack_test_pages[(page * 1024) % 9216] = 0x51A0 + page;
         if (stack_slot_map_page(slot, page, stack_test_page(page)) == false) { return false; }
         // A second mapping of the same entry is refused.
         if (stack_slot_map_page(slot, page, stack_test_page(page))) { return false; }
         if (stack_slot_entry_read(slot, page)
                 != stack_slot_entry_expected(stack_test_page(page))) { return false; }
-        let seen: *usize = unsafe {
-            (stack_slot_va(slot) + (page + 1) * USER_PAGE_BYTES) as *usize };
-        if (*seen != 0x51A0 + page) { return false; }
+        if (rv_probe_load(stack_slot_va(slot) + (page + 1) * USER_PAGE_BYTES)
+                != 0x51A0 + page) { return false; }
     }
     return stack_slot_guard_ok(slot)
         && stack_window_readable(stack_slot_va(slot) + USER_PAGE_BYTES, 7 * USER_PAGE_BYTES)
@@ -894,7 +893,7 @@ fn stack_test_exhaust(number: usize) -> bool !{unsafe} {
 
 // Twice: the second round finds every slot of the first one again.
 fn stack_window_check() !{unsafe} {
-    mmu_stack_window_link(1, (stack_leaf_1 as *usize) as usize);
+    mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 1));
     let slots: usize = stack_window_slots_for(STACK_TEST_PAGES);
     stack_window_open(slots);
     if (slots != STACK_TEST_SLOTS || stack_window_leaves_for(slots) != 2
