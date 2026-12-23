@@ -2,7 +2,7 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "75673bb4c3ebda66903b8401f08681f8310d99ff714132ecbbe9e0f53174b54f",
+  "source_sha256": "a650d666ea42f71921cd6b1b0ef88f04298b009acc9dca6b2b02ee754a3856c3",
   "workload": "Issue #2324, a checker rule on the stack of #2304 to #1776. Accounting boundary: the objects of the 31 kernel compile commands with the compiler before and after. Previous review: the entry before this one.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
