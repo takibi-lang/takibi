@@ -24,6 +24,8 @@ ROOT = pathlib.Path("kernel")
 ALLOWED = {
     "process_running_here": Counter({
         "kernel_process_fanout_probe": 3,
+        "kernel_process_fork_signal_probe": 2,
+        "kernel_process_probe_action_set": 1,
         "kernel_process_activate_root_here": 1,
         "kernel_process_ext2_wait_complete": 1,
         "address_space_asid_rollover_probe": 1,

@@ -9357,7 +9357,7 @@ fn syscall_signal_suspend_under(current_authority: borrow ProcessCurrent[current
         ProcessSignalPendingResult::Missing => {}
     }
     kernel_process_current_suspend_mask_restore();
-    let wait_set: u64 = kernel_process_current_caught_set(current_authority, mask);
+    let wait_set: u64 = kernel_process_current_caught_set(mask);
     kernel_process_current_prepare_signal_suspend(current_authority, wait_set);
     if (pause && syscall_terminal_ppoll_probe() &&
         syscall_test_evidence_record_ppoll_pause_block()) {
@@ -12649,7 +12649,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // signal keeps its action (GitHub issue #629); SIGKILL and SIGSTOP
         // cannot have one, and real-time signals have no table here.
         // SIGCHLD=SIG_IGN is not merely a handler choice on Linux: children
-        // must not remain as zombies, which sigchld_ignored carries.
+        // must not remain as zombies (kernel_process_child_exit reads it).
         let sig: usize = x0;
         let act: usize = x1;
         let oact: usize = x2;
@@ -12664,10 +12664,6 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 UserWriteRangeResult::Ok(range) => {
                     let mut old: SignalAction =
                         kernel_process_current_signal_action(current_authority, sig);
-                    if (sig == LINUX_SIGCHLD &&
-                        kernel_process_current_sigchld_ignored(current_authority)) {
-                        old.handler = 1;
-                    }
                     let written =
                         syscall_sigaction_write(current_authority, range, old);
                     match written {
@@ -12708,10 +12704,6 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         (((flags as usize) & LINUX_SA_RESTORER) == 0 ||
                          restorer == 0)) {
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                    }
-                    if (sig == LINUX_SIGCHLD) {
-                        kernel_process_current_set_sigchld_ignored(current_authority,
-                            handler == 1);
                     }
                     let mut action: SignalAction = {
                         handler as usize, flags as usize,
@@ -13411,6 +13403,23 @@ private fn syscall_clone_current(
         ProcessCloneResult::ResourceExhausted(restored) => {
             preempt_span_end(span);
             return syscall_finish_current(frame, kernel_syscall_clone_failure_action(ProcessCloneFailure::ResourceExhausted), restored);
+        }
+        // GitHub issue #2401: back to the SVC with x0 as it was. A handler
+        // runs first and its rt_sigreturn comes back here; a fatal signal is
+        // taken when the call enters again. Linux: ERESTARTNOINTR.
+        ProcessCloneResult::Restart(restored) => {
+            preempt_span_end(span);
+            match frame {
+                MaybeFrame::NoFrame => {
+                    return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EAGAIN), restored);
+                }
+                MaybeFrame::Frame(present) => {
+                    el0_context_retry_syscall(present);
+                    let first: usize = frame_syscall_argument(present, 0);
+                    return syscall_finish_current(MaybeFrame::Frame(present),
+                        SyscallAction::Resume(first), restored);
+                }
+            }
         }
         ProcessCloneResult::ChildConstructing(child_authority) => {
             let child_pid: usize = kernel_process_current_pid();

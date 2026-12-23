@@ -18,6 +18,11 @@
 //   phase 2, the process-run lock: core 0 holds the lock across its load and
 //     store, so each peer's raise waits for the lock, runs after the store,
 //     and no round loses any.
+//   phase 3, the real send and the real rt_sigaction (GitHub issue #2402):
+//     core 0 sets SIGUSR1 to SIG_IGN while every peer sends it. A send before
+//     the change is discarded by it, one after it is discarded by itself, so
+//     none may be left pending. No forged half: the types refuse a write of
+//     either word without the lock (process_signal_state.tkb).
 //
 // The first version of this probe let both cores loop and waited for the
 // windows to meet. QEMU lost 716 updates; four-core RPi5 lost none in eight
@@ -54,7 +59,7 @@ struct SignalProbePending {
 
 private let mut signal_probe_pending: SignalProbePending;
 
-// 0 = phase 1, forged guard. 1 = phase 2, locked.
+// 0 = phase 1, forged guard. 1 = phase 2, locked. 2 = phase 3, sigaction.
 private let mut signal_probe_phase: AtomicWord;
 // The low two bits are initial (0), open (1), closed (2), or abandoned
 // (3). Bit cpu + 1 records each admitted peer. A single atomic word orders
@@ -173,16 +178,20 @@ fn signal_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsaf
     while ((atomic_word_load(&signal_probe_gate) & SIGNAL_PROBE_GATE_STATE) == SIGNAL_PROBE_OPEN) {
         let go: usize = atomic_word_load(&signal_probe_go);
         if (go != peer_tally_count(&signal_probe_done, cpu)) {
+            let mut sent: bool = true;
             if (atomic_word_load(&signal_probe_phase) == 1) {
                 let guard = process_run_lock();
-                process_signal_pending_raise(guard, guarded_ref(guard, signal_probe_pending.word)[0..<1], bit);
+                process_signal_pending_raise(guarded_ref(guard, signal_probe_pending.word)[0..<1], bit);
                 process_run_unlock(guard);
+            } else if (atomic_word_load(&signal_probe_phase) == 2) {
+                sent = kernel_process_boot_thread_signal();
             } else {
                 let forged = process_run_guard_forge_unlocked();
-                process_signal_pending_raise(forged, guarded_ref(forged, signal_probe_pending.word)[0..<1], bit);
+                process_signal_pending_raise(guarded_ref(forged, signal_probe_pending.word)[0..<1], bit);
                 process_run_guard_discard_unlocked(forged);
             }
-            peer_tally_set(&signal_probe_done, cpu, go);
+            // Not sent: the round never completes, and the phase fails.
+            if (sent) { peer_tally_set(&signal_probe_done, cpu, go); }
         }
     }
     signal_probe_leave(visit);
@@ -220,24 +229,24 @@ private fn signal_probe_round(round: usize, locked: bool) -> usize
         let guard = process_run_lock();
         guarded_ref(guard, signal_probe_pending.word)[0] = 0;
         let value: u64 = process_signal_pending_raised(
-            guard, guarded_ref(guard, signal_probe_pending.word)[0..<1], SIGNAL_PRIMARY_BIT);
+            guarded_ref(guard, signal_probe_pending.word)[0..<1], SIGNAL_PRIMARY_BIT);
         atomic_word_store(&signal_probe_go,
                                   round);
         let early: bool = signal_probe_hold_locked(round);
-        process_signal_pending_store(guard, guarded_ref(guard, signal_probe_pending.word)[0..<1], value);
+        process_signal_pending_store(guarded_ref(guard, signal_probe_pending.word)[0..<1], value);
         process_run_unlock(guard);
     } else {
         let forged = process_run_guard_forge_unlocked();
         guarded_ref(forged, signal_probe_pending.word)[0] = 0;
         let value: u64 = process_signal_pending_raised(
-            forged, guarded_ref(forged, signal_probe_pending.word)[0..<1], SIGNAL_PRIMARY_BIT);
+            guarded_ref(forged, signal_probe_pending.word)[0..<1], SIGNAL_PRIMARY_BIT);
         atomic_word_store(&signal_probe_go,
                                   round);
         if (signal_probe_wait_done(round) == false) {
             process_run_guard_discard_unlocked(forged);
             return 2;
         }
-        process_signal_pending_store(forged, guarded_ref(forged, signal_probe_pending.word)[0..<1], value);
+        process_signal_pending_store(guarded_ref(forged, signal_probe_pending.word)[0..<1], value);
         process_run_guard_discard_unlocked(forged);
     }
     if (signal_probe_wait_done(round) == false) { return 2; }
@@ -248,6 +257,17 @@ private fn signal_probe_round(round: usize, locked: bool) -> usize
     if (mask != 0 && kept == 0) { return 1; }
     if (kept == mask) { return 0; }
     return 3;
+}
+
+// One round of phase 3: 0 when nothing stayed pending, 1 when a send did, 2
+// when some peer never sent.
+private fn signal_probe_action_round(round: usize) -> usize !{unsafe} {
+    if (kernel_process_probe_action_set(0x1000)) { return 1; }
+    atomic_word_store(&signal_probe_go, round);
+    let at_once: bool = kernel_process_probe_action_set(1);
+    if (signal_probe_wait_done(round) == false) { return 2; }
+    if (at_once || kernel_process_probe_usr1_pending()) { return 1; }
+    return 0;
 }
 
 // A phase can reuse the record only after a complete close and drain.
@@ -264,7 +284,13 @@ private fn signal_contention_run_phase(locked: usize) -> SignalProbePhase !{unsa
         // A missing participant invalidates the phase. Retrying every
         // remaining round would multiply its emergency timeout by the round count.
         if (missed == false) {
-            match signal_probe_round(index + 1, locked == 1) {
+            let mut verdict: usize = 0;
+            if (locked == 2) {
+                verdict = signal_probe_action_round(index + 1);
+            } else {
+                verdict = signal_probe_round(index + 1, locked == 1);
+            }
+            match verdict {
                 0 => {}
                 1 => { lost = lost + 1; }
                 _ => { missed = true; }
@@ -296,6 +322,10 @@ fn signal_contention_probe() -> bool !{unsafe} {
     let SignalProbePhase::Complete(locked_lost) = signal_contention_run_phase(1) else {
         SignalProbePhase::Failed => { return false; }
     };
+    let SignalProbePhase::Complete(left_pending) = signal_contention_run_phase(2) else {
+        SignalProbePhase::Failed => { return false; }
+    };
+    let reset: bool = kernel_process_probe_action_set(0);
     kernel_boot_log("signal contention counts: unlocked-lost=");
     uart_put_udec(unlocked_lost);
     kernel_boot_log(" locked-lost=");
@@ -303,5 +333,6 @@ fn signal_contention_probe() -> bool !{unsafe} {
     kernel_boot_log(" rounds=");
     uart_put_udec(SIGNAL_CONTENTION_ROUNDS);
     kernel_boot_log("\n");
-    return unlocked_lost == SIGNAL_CONTENTION_ROUNDS && locked_lost == 0;
+    return unlocked_lost == SIGNAL_CONTENTION_ROUNDS && locked_lost == 0 &&
+           left_pending == 0 && reset == false;
 }

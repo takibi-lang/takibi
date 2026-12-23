@@ -582,14 +582,27 @@ readers without these authorities would need a separate reclamation protocol.
 
 `pending_signals` and `signal_mask` are read-modify-written by a sender on
 whichever CPU it runs on and by the target on its own (GitHub issue #570).
-Outside a record's construction and teardown every access holds the
-process-run lock: raising and clearing go through
-`process_signal_pending_raise` and `process_signal_pending_clear`, which
-take its guard, and delivery takes the guard its caller holds -- the exit
-path's own, or `kill`'s, taken around the delivery only. Nothing delivery
-calls takes that lock again. `kernel/kernel/signal_contention_evidence.tkb`
-shows the lost update with a forged guard and none under the lock.
-Reporters (DDB, the oops) read the words without it, as reporters do.
+They are in `ProcessRunPart` (`kernel/kernel/process_signal_state.tkb`),
+which is private to that file and reached only with the guard of the
+process-run lock (GitHub issue #2325). Delivery takes the guard its caller
+holds -- the exit path's own, or `kill`'s, taken around the delivery only.
+Nothing delivery calls takes that lock again.
+`kernel/kernel/signal_contention_evidence.tkb` shows the lost update with a
+forged guard and none under the lock. DDB copies the words with the machine
+stopped.
+
+The action table is the process's own, in `ProcessOwnPart`; a sender on
+another CPU never reads it. What a sender needs is in two masks under the
+run lock, caught and ignored, and every function that writes the table
+writes the masks in one hold (GitHub issue #2402). So a sender sees the old
+action or the new one: a signal is sent before `rt_sigaction` or after it.
+
+Fork takes effect in one hold of the run lock (GitHub issue #2401). Before
+it, no lookup finds the child. In it, the child gets its pid, state,
+session, mask and actions, unless the parent has a signal it must act on:
+then no child is created and the call starts again, as Linux's
+ERESTARTNOINTR. A signal the parent blocks or ignores counts as sent before
+the fork, so the child does not have it.
 
 
 A syscall-return scheduler selection gives its EL0 successor a dedicated

@@ -3,7 +3,11 @@
 
 Bare record lookup is forbidden in the production source. The
 compiler checks loans at marked deletion boundaries; this source check keeps
-those markers and the private ownership mint from silently disappearing. It
+those markers and the private ownership mint from silently disappearing.
+
+GitHub issue #2325: the parts of a ProcessRecord that one authority protects
+are private to PARTS_PATH, and the compiler refuses their use elsewhere. This
+keeps the fields private and lets only the listed accessors return a part. It
 reads tracked source only and does not prove the mint or allocator protocol.
 """
 
@@ -17,6 +21,24 @@ from pass_line import report_pass
 from source_scan import code_only, function_header, header_is_private
 
 PATH = pathlib.Path("kernel/kernel/process.tkb")
+PARTS_PATH = pathlib.Path("kernel/kernel/process_signal_state.tkb")
+# struct -> its fields that must be private.
+PART_FIELDS = {
+    "ProcessRunCell": ("part",), "ProcessOwnCell": ("part",),
+    "ProcessRunPart": ("actions",), "ProcessOwnPart": ("table",),
+    "ProcessSignalMasks": ("caught", "ignored"),
+}
+# The only functions that return a part, and the authority each one takes.
+PART_ACCESSORS = {
+    "scheduled_process_run_live_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    "scheduled_process_own_current":
+        "running: borrow ProcessCurrent[process, phase]",
+    "scheduled_process_own_owned":
+        "owner: borrow ScheduledProcessOwner[process]",
+}
+PART_RETURN_RE = re.compile(
+    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*Process(?:Run|Own)(?:Part|Cell)\b")
 BUDGET = 0
 RAW_CALLS = Counter()
 OWNER_MINTS = Counter({name: 1 for name in (
@@ -28,7 +50,6 @@ OWNER_MINTS = Counter({name: 1 for name in (
     "scheduled_process_exited_take",
     "scheduled_process_running_take",
     "scheduled_process_blocked_take",
-    "kernel_process_clone_begin",
 )})
 CONTRACTS = {
     "scheduled_process_transfer_owned_loan": "loan_transfer",
@@ -101,7 +122,7 @@ def problems(text: str) -> list[str]:
     if sum(raw.values()) != BUDGET or raw != RAW_CALLS:
         result.append("bare record lookup must remain absent")
     if owners != OWNER_MINTS:
-        result.append("scheduled ownership mints differ from the eight "
+        result.append("scheduled ownership mints differ from the seven "
                       "reviewed allocation/state-transfer bodies")
     if "\nprivate linear view ProcessCurrent[" not in "\n" + text:
         result.append("ProcessCurrent must remain a private view mint")
@@ -117,15 +138,34 @@ def problems(text: str) -> list[str]:
     return result
 
 
+def part_problems(text: str) -> list[str]:
+    text = code_only(text)
+    result = []
+    for name, fields in PART_FIELDS.items():
+        match = re.search(r"\bstruct\s+" + name + r"\s*\{([^}]*)\}", text)
+        for field in fields:
+            if match is None or not re.search(
+                    r"\bprivate\s+" + field + r"\s*:", match[1]):
+                result.append(f"{name}.{field} must stay private to {PARTS_PATH}")
+    found = {match[1]: " ".join(match[2].split())
+             for match in PART_RETURN_RE.finditer(text)}
+    for name in sorted(set(found) | set(PART_ACCESSORS)):
+        if name not in PART_ACCESSORS:
+            result.append(f"{name} returns a part of ProcessRecord and is not reviewed")
+        elif not found.get(name, "").startswith(PART_ACCESSORS[name]):
+            result.append(f"{name} must take `{PART_ACCESSORS[name]}`")
+    return result
+
+
 def main() -> int:
     source = PATH.read_text()
-    failures = problems(source)
+    failures = problems(source) + part_problems(PARTS_PATH.read_text())
     if failures:
         for failure in failures:
             print("FAIL process-record-bare-uses: " + failure, file=sys.stderr)
         return 1
     report_pass("process-record-bare-uses",
-                "no bare lookup, eight ownership mint bodies, "
+                "no bare lookup, seven ownership mint bodies, private record parts, "
                 "private constructors, owned loan transfer and destructive teardown/removal contracts",
                 lines=len(source.splitlines()), owner_mints=sum(OWNER_MINTS.values()))
     return 0

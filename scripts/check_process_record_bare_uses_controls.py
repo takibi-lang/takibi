@@ -2,7 +2,7 @@
 """Controls for ProcessRecord mint scope and destructive annotation retention."""
 
 from control_patch import replace_once, replace_in_function
-from check_process_record_bare_uses import PATH, problems
+from check_process_record_bare_uses import PARTS_PATH, PATH, part_problems, problems
 from pass_line import report_pass
 
 
@@ -40,9 +40,30 @@ def main() -> int:
     for name, changed in controls.items():
         assert changed != source, f"control {name} did not change the input"
         assert problems(changed), f"control {name} was accepted"
+    parts = PARTS_PATH.read_text()
+    assert not part_problems(parts), "the production parts must pass"
+    # GitHub issue #2325: a part that another file or a lock-free view reaches.
+    part_controls = {
+        "public run part": replace_once(parts, "private part: ProcessRunPart;", "part: ProcessRunPart;"),
+        "public own part": replace_once(parts, "private part: ProcessOwnPart;", "part: ProcessOwnPart;"),
+        "public mask": replace_once(parts, "private caught: u64;", "caught: u64;"),
+        "public masks": replace_once(parts, "private actions: ProcessSignalMasks;", "actions: ProcessSignalMasks;"),
+        "public table": replace_once(parts, "private table: [", "table: ["),
+        "commented private": replace_once(parts, "private table: [", "/* private table: */ table: ["),
+        "any lock's guard": replace_in_function(
+            parts, "fn scheduled_process_run_live_locked(",
+            "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
+        "unreviewed accessor": parts +
+            "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
+            "        -> &mut ProcessRunPart @ record { return &record.run.part; }\n",
+    }
+    for name, changed in part_controls.items():
+        assert changed != parts, f"control {name} did not change the input"
+        assert part_problems(changed), f"control {name} was accepted"
+    count = len(controls) + len(part_controls)
     report_pass("process-record-bare-uses controls",
-                f"production passes and {len(controls)} marker/mint regressions fail",
-                controls=len(controls))
+                f"production passes and {count} marker/mint/part regressions fail",
+                controls=count)
     return 0
 
 

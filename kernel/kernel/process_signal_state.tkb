@@ -1,0 +1,238 @@
+// A process's signal state, in the two parts of ProcessRecord that hold it
+// (GitHub issue #2135). It is apart from process.tkb because private fields
+// are private to a file: process.tkb cannot reach these except as below.
+//
+// - ProcessRunPart is what the run lock protects. A writable view of it
+//   comes only from scheduled_process_run_live_locked, which takes the guard
+//   of that lock. So a record view made without the lock cannot name a field
+//   of it, and a function that takes a ProcessRunPart is called with the
+//   lock held (GitHub issue #2325).
+// - ProcessOwnPart is what only the process itself uses, or whoever creates
+//   or removes it: the accessors take ProcessCurrent or the owner. A record
+//   view made under the run lock does not reach it.
+// - ProcessSignalMasks, in the run part, is what other CPUs need of the
+//   action table. No code outside this file can write either of the two.
+// scripts/check_process_record_bare_uses.py keeps the parts private and the
+// list of accessors as it is here.
+//
+// Invariant, for every signal: caught has its bit exactly when the table's
+// handler is above 1, ignored exactly when it is 1. A zeroed record holds it.
+// The functions that write the table write the masks too, in a hold of the
+// run lock. A sender (GitHub issue #2402) holds that lock and reads only the
+// masks, so it sees the old action or the new one, never a part of each: the
+// signal is sent before the change or after it, as Linux's siglock orders
+// them. The process itself may read the table without the lock, because
+// nobody else writes it.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/wait_status.tkb";
+use "kernel/lib/occupancy.tkb";
+
+// GitHub issue #629: the standard Linux signals 1..31 each have an action.
+// Real-time signals (32..64) have none; rt_sigaction refuses them.
+const PROCESS_SIGNAL_ACTIONS: usize = 31;
+
+// rt_sigaction's action. handler 0 is SIG_DFL and 1 SIG_IGN; anything larger
+// is an EL0 entry point, reached at a syscall return.
+struct SignalAction {
+    handler: usize;
+    flags: usize;
+    restorer: usize;
+    mask: u64;
+}
+
+struct ProcessSignalMasks {
+    private caught: u64;
+    private ignored: u64;
+}
+
+struct ProcessRunPart {
+    // Linux signal sets use bit (signum - 1), and are u64 on every target:
+    // 64 signals, as Linux's sigset_t (#1931).
+    signal_mask: u64;
+    pending_signals: [u64; 1];
+    private actions: ProcessSignalMasks;
+    // rt_sigsuspend's mask swap, as Linux's saved_sigmask: the mask the
+    // caller had, put back into the signal frame (and so restored by
+    // rt_sigreturn) or restored directly when nothing is delivered.
+    sigsuspend_saved_mask: u64;
+    // GitHub issue #885: the siginfo of this process's pending SIGCHLD --
+    // the child's pid and its recorded end (kernel/kernel/wait_status.tkb).
+    // Written when a child's exit raises a SIGCHLD that is not already
+    // pending, and not otherwise: standard signals do not queue, and Linux
+    // keeps the siginfo of the one that was. 0 pid when none was recorded.
+    sigchld_pid: usize;
+    sigchld_status: ProcessEnd;
+    // GitHub issue #894: the pid of the process whose kill(2) made each
+    // standard signal pending, indexed by signum - 1, for siginfo's si_pid
+    // with SI_USER. Written when the signal becomes pending and not while
+    // it stays pending (Linux keeps the first instance's siginfo); 0 when
+    // the kernel raised it. u32 because si_pid is; si_uid has no slot yet
+    // and reads 0 (GitHub issue #1176 gave processes real uids).
+    signal_sender: [u32; PROCESS_SIGNAL_ACTIONS];
+    sigsuspend_mask_saved: bool;
+    // A Signal-blocked waiter that is rt_sigsuspend rather than
+    // rt_sigtimedwait: its frame is rewound, and a wake leaves the signal
+    // pending for the rerun to deliver instead of consuming it.
+    sigwait_suspend: bool;
+    // GitHub issue #1732: a signal without a handler does not end this
+    // process, SIGKILL included. PID 1 only, as Linux's SIGNAL_UNKILLABLE;
+    // written in the hold that gives the process its pid.
+    unkillable: bool;
+    // Admission to an ext2 read and the first committed exit signal. A
+    // signal selected here survives retries of the ordinary exit tail.
+    ext2_reader_waiting: bool;
+    ext2_reader_fatal: u8;
+}
+
+struct ProcessRunCell {
+    private part: ProcessRunPart;
+}
+
+struct ProcessOwnPart {
+    // Indexed by signum - 1.
+    private table: [SignalAction; PROCESS_SIGNAL_ACTIONS];
+}
+
+struct ProcessOwnCell {
+    private part: ProcessOwnPart;
+}
+
+// The accessors. Each takes the authority that protects the part, and the
+// reference it returns lives no longer than that authority. They are the only
+// functions that name `part`, which is private to this file, so a record
+// view reaches neither part, whatever authority it was made from.
+
+// The run part of the record a live handle names (see
+// scheduled_process_record_live_locked for what makes it live).
+inline fn scheduled_process_run_live_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        handle: ProcessHandle)
+        -> &mut ProcessRunPart @ &scheduled_process_run_lock !{unsafe} {
+    return &scheduled_process_record_live_locked(guard, handle).run.part;
+}
+
+// The own part, for the process itself.
+inline fn scheduled_process_own_current(
+        running: borrow ProcessCurrent[process, phase])
+        -> &mut ProcessOwnPart @ process !{unsafe} {
+    return &scheduled_process_record_current(running).own.part;
+}
+
+// The own part, for whoever creates the process or removes it.
+inline fn scheduled_process_own_owned(
+        owner: borrow ScheduledProcessOwner[process])
+        -> &mut ProcessOwnPart @ process !{unsafe} {
+    return &scheduled_process_record_owned(owner).own.part;
+}
+
+// The two words the debugger copies, as values: no CPU runs, so none is in a
+// hold of the run lock.
+struct ProcessSignalWords {
+    pending: u64;
+    masked: u64;
+}
+
+fn process_signal_words_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                                cell: borrow &ProcessRunCell) -> ProcessSignalWords {
+    let mut words: ProcessSignalWords =
+        { cell.part.pending_signals[0], cell.part.signal_mask };
+    return words;
+}
+
+fn process_signal_action(own: borrow &ProcessOwnPart,
+                         index: {0..<PROCESS_SIGNAL_ACTIONS as usize}) -> SignalAction {
+    return own.table[index];
+}
+
+// The signals with a handler, and those set to SIG_IGN.
+inline fn process_signals_caught(run: borrow &ProcessRunPart) -> u64 {
+    return run.actions.caught;
+}
+
+inline fn process_signals_ignored(run: borrow &ProcessRunPart) -> u64 {
+    return run.actions.ignored;
+}
+
+// The four functions below are the only writers of the table and of the
+// masks. Each is one hold of the run lock, which a sender takes too, so a
+// sender sees both masks as they were before the call or after it, never one
+// of each. It never reads the table; only the process does, and it is in this
+// call, not yet running or already gone. Either order of a send and an
+// rt_sigaction is one Linux allows: do_sigaction and the sender take the
+// same siglock.
+fn process_signal_action_store(own: borrow &mut ProcessOwnPart,
+                               run: borrow &mut ProcessRunPart,
+                               index: {0..<PROCESS_SIGNAL_ACTIONS as usize},
+                               action: SignalAction) {
+    let bit: u64 = (1 as u64) << (index as u64);
+    own.table[index] = action;
+    run.actions.caught = run.actions.caught & ~bit;
+    run.actions.ignored = run.actions.ignored & ~bit;
+    if (action.handler == 1) {
+        run.actions.ignored = run.actions.ignored | bit;
+    } else if (action.handler > 1) {
+        run.actions.caught = run.actions.caught | bit;
+    }
+}
+
+// Linux: a forked child inherits its parent's actions and mask.
+fn process_signal_state_inherit(own: borrow &mut ProcessOwnPart,
+                                run: borrow &mut ProcessRunPart,
+                                parent_own: borrow &ProcessOwnPart,
+                                parent_mask: u64) {
+    let mut caught: u64 = 0;
+    let mut ignored: u64 = 0;
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        let bit: u64 = (1 as u64) << (index as u64);
+        let mut action: SignalAction = parent_own.table[index];
+        own.table[index] = action;
+        if (action.handler == 1) {
+            ignored = ignored | bit;
+        } else if (action.handler > 1) {
+            caught = caught | bit;
+        }
+    }
+    run.actions.caught = caught;
+    run.actions.ignored = ignored;
+    run.signal_mask = parent_mask;
+}
+
+// Linux's flush_signal_handlers, for execve: every caught signal goes back to
+// SIG_DFL, because its handler named the image just replaced. An ignored one
+// stays ignored. Flags, restorer and mask are cleared for every signal.
+fn process_signal_actions_exec_reset(own: borrow &mut ProcessOwnPart,
+                                     run: borrow &mut ProcessRunPart) {
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        let mut reset: SignalAction = { 0, 0, 0, 0 };
+        if (own.table[index].handler == 1) { reset.handler = 1; }
+        own.table[index] = reset;
+    }
+    run.actions.caught = 0;
+}
+
+// Both parts as a zeroed record has them, for a record that is removed in
+// this hold: nobody is left who uses its own part.
+fn process_signal_state_reset(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        removed: ProcessHandle) !{unsafe} {
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, removed);
+    let own: &mut ProcessOwnPart = &record.own.part;
+    let run: &mut ProcessRunPart = &record.run.part;
+    let mut cleared: SignalAction = { 0, 0, 0, 0 };
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        own.table[index] = cleared;
+        run.signal_sender[index] = 0;
+    }
+    run.actions.caught = 0;
+    run.actions.ignored = 0;
+    run.signal_mask = 0;
+    run.pending_signals[0] = 0;
+    run.sigsuspend_saved_mask = 0;
+    run.sigsuspend_mask_saved = false;
+    run.sigwait_suspend = false;
+    run.unkillable = false;
+    run.sigchld_pid = 0;
+    run.sigchld_status = ProcessEnd::Exited(0);
+    run.ext2_reader_waiting = false;
+    run.ext2_reader_fatal = 0;
+}
