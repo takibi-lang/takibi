@@ -1,3 +1,4 @@
+use "kernel/lib/boot_mark.tkb";
 use "kernel/arch/@/kernel/timer.tkb";
 // The RPi5 fan and the BCM2712 temperature sensor, for benchmark runs only
 // (GitHub issue #1666, maintainer decision D55): the fan is either off (the
@@ -67,9 +68,9 @@ io struct Rpi5AvsMonitorRegs {
 }
 
 let mut rpi5_avs_monitor: IoHandle(Rpi5AvsMonitorRegs);
-// 1 once the DTB check attached the AVS monitor; 0 until then or if it
-// refused, in which case the sensor reads as absent.
-let mut rpi5_avs_attached: BootOnce(usize);
+// Set once the DTB check attached the AVS monitor. If the check refused, the
+// sensor reads as absent.
+let mut rpi5_avs_attached: BootMark;
 
 must_use variant Rpi5AvsDtbResult {
     Invalid;
@@ -93,14 +94,14 @@ fn rpi5_avs_verify_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5AvsDtbResult !
                 Rpi5Attach::Refused => { return Rpi5AvsDtbResult::Invalid; }
                 Rpi5Attach::Attached => {}
             }
-            boot_once_set(&rpi5_avs_attached, phase, 1);
+            boot_mark_set(&rpi5_avs_attached, phase);
             return Rpi5AvsDtbResult::Verified(region.base);
         }
     }
 }
 
 fn platform_thermal_read() -> PlatformThermalResult {
-    if (boot_once_get(&rpi5_avs_attached) != 1) {
+    if (boot_mark_is_set(&rpi5_avs_attached) == false) {
         return PlatformThermalResult::NoSensor;
     }
     let status: u32 = rpi5_avs_monitor.temp_status;

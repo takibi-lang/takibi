@@ -15,8 +15,11 @@
 //   0x00000001   the phase has ended
 //   0x08000000   the cell still reads after the end
 //   0x00000001   a struct value round-trips
+//   0x00000000   a mark that boot never set answers no, and nothing stops
+//   0x00000001   a mark that boot set answers yes
 //   refused      an unwritten cell is refused
 
+use "kernel/lib/boot_mark.tkb";
 use "kernel/lib/boot_once.tkb";
 
 struct BootOnceMac { bytes: [u8; 6]; }
@@ -24,6 +27,8 @@ struct BootOnceMac { bytes: [u8; 6]; }
 let mut cell_base: BootOnce(usize);
 let mut cell_mac: BootOnce(BootOnceMac);
 let mut cell_never: BootOnce(usize);
+let mut mark_set: BootMark;
+let mut mark_never: BootMark;
 
 // The kernel's stops the CPU (kernel/init/boot_prologue.tkb).
 fn boot_once_unwritten_stop() {
@@ -46,11 +51,15 @@ fn app_main() -> i32 !{unsafe} {
     uart_println_hex(boot_once_get(&cell_base) as i32);
     let mut mac: BootOnceMac = { {2, 0, 32, 0, 0, 2} };
     boot_once_set(&cell_mac, phase, mac);
+    boot_mark_set(&mark_set, phase);
     boot_phase_end(phase);
     report(boot_phase_is_ended());
     uart_println_hex(boot_once_get(&cell_base) as i32);
     let mut back: BootOnceMac = boot_once_get(&cell_mac);
     report(back.bytes[2] == 32 && back.bytes[5] == 2);
+    // GitHub issue #2322: the question a refused device check must survive.
+    report(boot_mark_is_set(&mark_never));
+    report(boot_mark_is_set(&mark_set));
     let never: usize = boot_once_get(&cell_never);
     uart_println_hex(never as i32);
     return 1;

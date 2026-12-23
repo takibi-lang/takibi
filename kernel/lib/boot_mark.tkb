@@ -1,0 +1,22 @@
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/boot_once.tkb";
+// GitHub issue #2322: whether boot did something, when "no" is an ordinary
+// answer: a device that the boot DTB check refused, for example.
+//
+// A BootOnce flag invites the wrong question. Boot writes 1 on success and
+// nothing on a refusal, and boot_once_get stops the kernel on a cell that was
+// never written, so `boot_once_get(&flag) != 1` stops it in the very case it
+// was written for. A BootMark has no value to get, only the question.
+//
+// Current limitations:
+// - It says that the mark was set, not why it was not.
+
+struct no_copy BootMark { private set: AtomicWord; }
+
+fn boot_mark_set(mark: &mut BootMark, phase: borrow BootPhase[boot]) {
+    atomic_word_store(&(*mark).set, 1);
+}
+
+fn boot_mark_is_set(mark: &mut BootMark) -> bool {
+    return atomic_word_load(&(*mark).set) != 0;
+}

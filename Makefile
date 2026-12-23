@@ -686,6 +686,7 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/platform/rpi5/rp1_dtb.tkb \
 	kernel/platform/rpi5/rp1_gem_dtb.tkb \
 	kernel/platform/rpi5/system_timer_dtb.tkb \
+	kernel/lib/boot_mark.tkb \
 	kernel/platform/rpi5/fan.tkb \
 	kernel/platform/rpi5/timer_irq.tkb \
 	kernel/platform/rpi5/device_map.tkb \
@@ -956,7 +957,7 @@ $(LINUX_USER_DIR)/spinlock/spinlock_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/s
 # prototypes take -- spinlock for the exchange, pool_lock_check for the
 # mutex_irq_save/_restore pair a hosted build has no interrupts to mask.
 # GitHub issue #1013: kernel/lib/boot_once.tkb, run natively.
-$(LINUX_USER_DIR)/boot_once/boot_once_exe.o: kernel/lib/boot_once.tkb kernel/lib/atomic_word.tkb kernel/lib/execution_model.tkb
+$(LINUX_USER_DIR)/boot_once/boot_once_exe.o: kernel/lib/boot_mark.tkb kernel/lib/boot_once.tkb kernel/lib/atomic_word.tkb kernel/lib/execution_model.tkb
 # GitHub issue #1159 rule 3: kernel/lib/set_once.tkb, run natively.
 $(LINUX_USER_DIR)/set_once/set_once_exe.o: kernel/lib/set_once.tkb kernel/lib/atomic_word.tkb
 $(LINUX_USER_DIR)/set_once/set_once_exe.o: LINUX_USER_EXTRA_FLAGS := --regions
