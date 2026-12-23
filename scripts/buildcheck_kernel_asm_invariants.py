@@ -1304,10 +1304,10 @@ def ordinary_context_leaf_controls():
 ORDINARY_DEPARTURES = {
     "arm64_ordinary_depart_exception": "el0_context_resume",
     "arm64_ordinary_depart_idle": "kernel_idle_block_enter",
-    "arm64_ordinary_depart_ordinary": "arm64_ordinary_resume_from_process",
+    "arm64_ordinary_depart_ordinary": "ordinary_resume_from_process",
 }
 ORDINARY_LANDINGS = {
-    "arm64_ordinary_resume_from_process": 0,
+    "ordinary_resume_from_process": 0,
     "arm64_ordinary_resume_from_irq": 1,
 }
 ORDINARY_EDGES = {
@@ -1315,7 +1315,7 @@ ORDINARY_EDGES = {
     "arm64_ordinary_depart_idle": {
         "kernel_process_ext2_ordinary_park", "kernel_process_ext2_limited_park",
     },
-    "arm64_ordinary_resume_from_process": {
+    "ordinary_resume_from_process": {
         "arm64_ordinary_depart_ordinary", "kernel_idle_loop",
         "kernel_syscall_block_return", "kernel_syscall_resume_tail",
         "kernel_syscall_ordinary_exit_return",
@@ -1409,21 +1409,21 @@ def ordinary_context_predecessor_controls():
         (8, f"b 0x400 <{ORDINARY_SAVE}>", "arm64_ordinary_depart_exception"),
         (12, "adr x5, 0x500 <kernel_idle_block_enter>", "arm64_ordinary_depart_idle"),
         (16, f"b 0x400 <{ORDINARY_SAVE}>", "arm64_ordinary_depart_idle"),
-        (20, "adr x5, 0x1c <arm64_ordinary_resume_from_process>",
+        (20, "adr x5, 0x1c <ordinary_resume_from_process>",
          "arm64_ordinary_depart_ordinary"),
         (24, f"b 0x400 <{ORDINARY_SAVE}>", "arm64_ordinary_depart_ordinary"),
-        (28, "mov x1, #0x0", "arm64_ordinary_resume_from_process"),
-        (32, f"b 0x600 <{ORDINARY_RESUME}>", "arm64_ordinary_resume_from_process"),
+        (28, "mov x1, #0x0", "ordinary_resume_from_process"),
+        (32, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_process"),
         (36, "mov x1, #0x1", "arm64_ordinary_resume_from_irq"),
         (40, f"b 0x600 <{ORDINARY_RESUME}>", "arm64_ordinary_resume_from_irq"),
         (44, "bl 0x4 <arm64_ordinary_depart_exception>", "kernel_process_ext2_ordinary_park"),
         (48, "bl 0xc <arm64_ordinary_depart_idle>", "kernel_process_ext2_ordinary_park"),
         (50, "bl 0xc <arm64_ordinary_depart_idle>", "kernel_process_ext2_limited_park"),
         (52, "bl 0x14 <arm64_ordinary_depart_ordinary>", "kernel_process_ext2_ordinary_park"),
-        (56, "b 0x1c <arm64_ordinary_resume_from_process>", "kernel_idle_loop"),
-        (68, "b 0x1c <arm64_ordinary_resume_from_process>", "kernel_syscall_block_return"),
-        (72, "b 0x1c <arm64_ordinary_resume_from_process>", "kernel_syscall_resume_tail"),
-        (76, "b 0x1c <arm64_ordinary_resume_from_process>", "kernel_syscall_ordinary_exit_return"),
+        (56, "b 0x1c <ordinary_resume_from_process>", "kernel_idle_loop"),
+        (68, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_block_return"),
+        (72, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_resume_tail"),
+        (76, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_ordinary_exit_return"),
         (60, "b 0x24 <arm64_ordinary_resume_from_irq>", "irq_resume_frame"),
     ]
     if check_ordinary_context_predecessors(valid):
@@ -1431,7 +1431,7 @@ def ordinary_context_predecessor_controls():
     close_valid = [
         *valid,
         (30, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
-         "arm64_ordinary_resume_from_process"),
+         "ordinary_resume_from_process"),
         (38, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
          "arm64_ordinary_resume_from_irq"),
         (80, f"bl 0x800 <{CLOSE_SAVE}>", "trial_process_close_park"),

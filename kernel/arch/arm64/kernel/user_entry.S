@@ -351,7 +351,7 @@ arm64_ordinary_depart_idle:
     .global arm64_ordinary_depart_ordinary
     .type arm64_ordinary_depart_ordinary, %function
 arm64_ordinary_depart_ordinary:
-    adr     x5, arm64_ordinary_resume_from_process
+    adr     x5, ordinary_resume_from_process
     b       arm64_ordinary_context_save
     .size arm64_ordinary_depart_ordinary, .-arm64_ordinary_depart_ordinary
 
@@ -404,13 +404,13 @@ arm64_close_depart_idle:
     b       kernel_idle_block_enter
     .size arm64_close_depart_idle, .-arm64_close_depart_idle
 
-    .global arm64_ordinary_resume_from_process
-    .type arm64_ordinary_resume_from_process, %function
-arm64_ordinary_resume_from_process:
+    .global ordinary_resume_from_process
+    .type ordinary_resume_from_process, %function
+ordinary_resume_from_process:
     mov     x1, #0
     tbnz    x0, #0, arm64_close_context_resume
     b       arm64_ordinary_context_resume
-    .size arm64_ordinary_resume_from_process, .-arm64_ordinary_resume_from_process
+    .size ordinary_resume_from_process, .-ordinary_resume_from_process
 
     .global arm64_ordinary_resume_from_irq
     .type arm64_ordinary_resume_from_irq, %function

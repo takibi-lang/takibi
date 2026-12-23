@@ -99,7 +99,7 @@ ref	kernel/arch/arm64/kernel/secondary.tkb	LeveledFrame	type	kernel/arch/arm64/k
 ref	kernel/arch/arm64/kernel/secondary.tkb	ProcessSecondaryStart	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	TimerSwitch	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	address_space_backing_pool_init_before_secondary	fn	kernel/mm/address_space.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	arm64_ordinary_resume_from_process	fn	kernel/kernel/process.tkb
+ref	kernel/arch/arm64/kernel/secondary.tkb	ordinary_resume_from_process	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	disable_irq	fn	kernel/arch/arm64/boot/cpu.tkb

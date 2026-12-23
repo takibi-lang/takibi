@@ -168,7 +168,7 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
                     let (next, span) = started;
                     if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_RESUME); }
                     preempt_span_resume(span);
-                    arm64_ordinary_resume_from_process(next);
+                    ordinary_resume_from_process(next);
                 }
             }
             // GitHub issue #846: an idle CPU retransmits what nobody

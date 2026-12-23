@@ -16188,7 +16188,7 @@ extern fn arm64_ordinary_depart_idle(
 extern fn arm64_ordinary_depart_ordinary(
         saved: sink ProcessOrdinaryDestination[process],
         target: sink ProcessOrdinaryTarget[next]) -> usize !{may_block};
-extern fn arm64_ordinary_resume_from_process(
+extern fn ordinary_resume_from_process(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
 extern fn arm64_ordinary_resume_from_irq(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
