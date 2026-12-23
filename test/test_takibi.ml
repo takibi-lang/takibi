@@ -44018,7 +44018,108 @@ fn f(i: usize) { let g = mk(i); { let i: usize = 3; out = i; } end(i, g); }|});
     "fn f() { { let state: usize = 1; if (state == 2) { return; } } state = 7; }";
   ]
 
+(* GitHub issues #2019, #2285, #2286, #2287: a struct value brings no padding,
+   so padding that was written becomes undefined again. Every way in which
+   that can happen has to reach the state of the place. *)
+let padding_loss_tests =
+  let base = {|struct P { a: u8; b: u32; }
+let mut gl: P;
+let mut word: usize;
+fn put(p: &mut P) { let mut q: P; q.a = 1; q.b = 2; *p = q; }
+fn putp(p: *P) { let mut q: P; q.a = 1; q.b = 2; *p = q; }
+fn putb(p: &mut P) -> bool { put(p); return true; }
+fn first(s: []P) { let mut q: P; q.a = 1; q.b = 2; if (0 < s.len) { s[0] = q; } }
+fn look(p: &P) -> u8 { return p.a; }
+fn num(p: *usize) { *p = 1; }
+fn big(n: usize) -> bool { return n > 4; }
+fn bytes(v: borrow []const u8) -> u8 { if (1 < v.len) { return v[1]; } return 0; }
+variant R { Ok; No; }
+fn fill(o: borrow uninit &mut P, k: usize) -> R
+  ensures match result { R::Ok => init(o), _ => true } {
+  if (0 < k) { zero_fill(o as []u8); zero_fill(o); return R::Ok; }
+  return R::No;
+}
+|} in
+  let clear = "let mut v: P; zero_fill(&v as []u8); zero_fill(&v); " in
+  let q = "let mut q: P; q.a = 1; q.b = 2; " in
+  let use = " return bytes(&v as []const u8); }" in
+  let f body = base ^ "fn f(n: usize) -> u8 { " ^ clear ^ q ^ body ^ use in
+  let bad name src = Alcotest.test_case (name ^ " leaves padding undefined") `Quick
+      (expect_type_error "is used as bytes here, but the padding of" src) in
+  let ok name src = Alcotest.test_case (name ^ " keeps padding") `Quick (expect_ok src) in
+  let array body = base ^ "fn f() -> u8 { let mut v: [P; 2]; zero_fill(&v as []u8); "
+                   ^ body ^ use in
+  [ bad "#2285: a loop body" (f "for i in 0..<n { v = q; }");
+    bad "#2285: a while body" (f "let mut i: usize = 0; while (i < n) { v = q; i = i + 1; }");
+    bad "#2285: a loop body two steps away"
+      (f "let mut w: P; zero_fill(&w as []u8); zero_fill(&w); for i in 0..<n { v = w; w = q; }");
+    bad "#2285: a loop left by break"
+      (f "while (true) { v = q; if (n > 3) { break; } zero_fill(&v as []u8); zero_fill(&v); }");
+    bad "#2285: the iteration before"
+      (f "for i in 0..<n { word = bytes(&v as []const u8) as usize; v = q; } zero_fill(&v as []u8);");
+    bad "#2285: the right side of &&" (f "if (n > 3 && putb(&v)) { word = 1; }");
+    bad "#2285: the right side of ||" (f "if (n > 3 || putb(&v)) { word = 1; }");
+    bad "#2286: a kept result after an assignment"
+      (base ^ "fn f(k: usize) -> u8 { let mut v: P; " ^ q ^ "let r = fill(&v, k); v = q;
+        match r { R::Ok => { return bytes(&v as []const u8); } R::No => { } } return 0; }");
+    bad "#2286: a kept result after a call"
+      (base ^ "fn f(k: usize) -> u8 { let mut v: P; zero_fill(&v); let r = fill(&v, k); put(&v);
+        match r { R::Ok => { return bytes(&v as []const u8); } R::No => { } } return 0; }");
+    ok "#2286: a kept result with nothing after it"
+      (base ^ "fn f(k: usize) -> u8 { let mut v: P; let r = fill(&v, k);
+        match r { R::Ok => { return bytes(&v as []const u8); } R::No => { } } return 0; }");
+    ok "#2286: the fields of a kept result stay, which"
+      (base ^ "fn f(k: usize) -> u8 { let mut v: P; let r = fill(&v, k);
+        match r { R::Ok => { put(&v); return v.a; } R::No => { } } return 0; }");
+    bad "#2287: a call with a local reference" (f "let r: &mut P = &v; put(r);");
+    bad "#2287: a call with a local pointer" (f "let r: *P = &v; putp(r);");
+    bad "#2287: a call with a pointer to the place" (f "putp(&v);");
+    bad "#2287: a call of a function value" (f "let h = put; h(&v);");
+    bad "#2287: a store through a reference" (f "let r: &mut P = &v; *r = q;");
+    bad "#2287: a call with one element" (array "put(&v[0]);");
+    bad "#2287: a call with a mutable slice" (array "let mut s = v as []P; first(s);");
+    bad "#2287: a store into a field of an element"
+      (base ^ "struct A { p: P; n: usize; }
+        fn f() -> u8 { let mut v: [A; 2]; zero_fill(&v as []u8); " ^ q ^ "v[0].p = q;" ^ use);
+    bad "#2287: a callee that writes the scratch global"
+      (base ^ "scratch let mut sc: P;
+        fn w() { let mut q: P; q.a = 1; q.b = 2; sc = q; }
+        fn f() -> u8 { zero_fill(&sc as []u8); zero_fill(&sc); w();
+          return bytes(&sc as []const u8); }");
+    ok "#2287: a callee that writes another global"
+      (base ^ "scratch let mut sc: P;
+        fn w() { word = 3; }
+        fn f() -> u8 { zero_fill(&sc as []u8); zero_fill(&sc); w();
+          return bytes(&sc as []const u8); }");
+    ok "#2287: a shared reference" (f "let r: &P = &v; look(r);");
+    ok "#2287: a pointer to a scalar" (f "let p: *usize = &word; num(p); *p = 3;");
+    ok "#2287: a store to a global struct" (f "put(&gl); gl.a = 3; gl = q;");
+    ok "#2287: a field store through a reference" (f "let r: &mut P = &v; r.b = 7;");
+    ok "a right operand without effect" (f "if (n > 3 && big(n)) { return 1; }");
+    ok "a loop that stores fields" (f "for i in 0..<n { v.b = 3; look(&v); }");
+    ok "a loop that clears the bytes again"
+      (f "for i in 0..<n { v = q; zero_fill(&v as []u8); zero_fill(&v); }");
+    ok "a loop with a struct of its own"
+      (f "for i in 0..<n { let mut z: P = { 1, 2 }; put(&z); look(&z); }");
+    Alcotest.test_case "#2019: the right side of && moves a selector" `Quick
+      (expect_type_error "is uninitialized on some path"
+      {|linear struct Lease[u: usize] { index: {0..<2 as usize}; }
+struct Data { bytes: [u8; 8]; }
+scratch let mut slots: [Data; 2];
+fn release(s: sink Lease[0]) {}
+fn move_on(s: borrow mut Lease[0]) -> bool { s.index = 1; return true; }
+fn f(c: bool) -> u8 {
+    let mut a: Lease[0] = {0};
+    zero_fill(slots[a.index].bytes as []u8);
+    let mut v: u8 = 0;
+    if (c && move_on(a)) { v = slots[a.index].bytes[3]; }
+    release(a);
+    return v;
+}|});
+  ]
+
 let named_groups_unisolated = [
+  "padding-loss", padding_loss_tests;
   "binding-names", binding_name_tests;
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;

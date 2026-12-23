@@ -191,6 +191,7 @@ let check
     ?(callee_ret : string -> Ast.type_expr option = fun _ -> None)
     ?(global_singleton : string -> int option = fun _ -> None)
     ?(global_byte_array_length : string -> int option = fun _ -> None)
+    ?(global_type : string -> Ast.type_expr option = fun _ -> None)
     ?(noreturn : Ast.expr -> bool = fun _ -> false)
     ?(write_footprint : Ast.expr -> Init_writes.t = fun _ -> Init_writes.Unknown)
     ?(pointer_store_origin : Ast.expr -> string option = fun _ -> None)
@@ -1069,18 +1070,40 @@ let check
   let padding_place p =
     let q = { p with path = p.path @ [pad] } in
     if leaf_type q.root q.path <> None then Some q else None in
+  (* The facts an immutable binding of a call's result keeps for later. *)
+  let bound_gs : (int, guarded list) Hashtbl.t = Hashtbl.create 8 in
+  (* Padding that was written can become undefined again: a struct value
+     that replaces the storage brings none. Every such event goes through
+     [lose_padding]: the leaves return to [u], a kept fact stops speaking of
+     them (GitHub issue #2286), and an enclosing loop hears of them (#2285). *)
+  let note_lost = ref (fun (_ : leaf) -> ()) in
+  let lose_padding st pads =
+    if pads = [] then st else begin
+      List.iter (fun leaf -> !note_lost leaf) pads;
+      let keep ((v, (lo, hi)) as fact) =
+        if not (List.exists (fun (root, path) ->
+            root = v.vp.root && is_prefix v.vp.path path) pads) then Some fact
+        else if is_pad v.vp.path then None
+        else if v.len = None && Init_pred.equal lo (Init_pred.const 0)
+                && Init_pred.equal hi (Init_pred.const (-1)) then
+          (* whole storage: the fields only, see [whole_kind] *)
+          Some (v, (lo, Init_pred.const (-2)))
+        else Some fact in
+      Hashtbl.filter_map_inplace (fun _ gs -> Some (List.map (function
+        | GBool (pol, fs) -> GBool (pol, List.filter_map keep fs)
+        | GPositive (value, fs) -> GPositive (value, List.filter_map keep fs)
+        | GCase (tag, binder, fs) -> GCase (tag, binder, List.filter_map keep fs)) gs)) bound_gs;
+      { st with u = List.fold_left (fun u leaf -> Leaves.add leaf u) st.u pads;
+                iv = List.filter (fun (leaf, _) -> not (List.mem leaf pads)) st.iv }
+    end in
   let forget_array_padding st p = match padding_place p with
     | None -> st
-    | Some q ->
-        let leaf = (q.root, q.path) in
-        { st with u = Leaves.add leaf st.u;
-                  iv = List.filter (fun (l, _) -> l <> leaf) st.iv } in
+    | Some q -> lose_padding st [(q.root, q.path)] in
   let forget_padding st p =
     let st = touch_root st p.root in
     let pads = List.filter (fun (r, path) ->
       r = p.root && is_prefix p.path path && is_pad path) (all_leaves p.root) in
-    { st with u = List.fold_left (fun u leaf -> Leaves.add leaf u) st.u pads;
-              iv = List.filter (fun (leaf, _) -> not (List.mem leaf pads)) st.iv } in
+    lose_padding st pads in
   let add_bytes_iv st p iv =
     let st = add_iv st p iv in
     match padding_place p with Some q -> add_iv st q iv | None -> st in
@@ -1716,7 +1739,6 @@ let check
       apply_pred = establish_link; invalidate_aliases }) in
   let unsafe_depth = ref 0 in
   let unsafe_uses = ref 0 in
-  let bound_gs : (int, guarded list) Hashtbl.t = Hashtbl.create 8 in
   let discard_guarded_init affected =
     Hashtbl.filter_map_inplace (fun _ gs ->
       let gs = List.filter (function GBool (_, fs) | GPositive (_, fs) | GCase (_, _, fs) ->
@@ -1728,7 +1750,7 @@ let check
       (is_prefix p.path path || is_prefix path p.path) in
     discard_guarded_init (fun (view, _) -> overlaps (view.vp.root, view.vp.path));
     let u = List.fold_left (fun u leaf ->
-      if overlaps leaf then Leaves.add leaf u else u) st.u (all_leaves p.root) in
+      if overlaps leaf then (!note_lost leaf; Leaves.add leaf u) else u) st.u (all_leaves p.root) in
     { st with u; iv = List.filter (fun (leaf, _) -> not (overlaps leaf)) st.iv } in
   let invalidate_selector st id =
     !note_selector_invalidation id;
@@ -1941,6 +1963,192 @@ let check
               ~facts:st.facts st.eqs ~index:t ~len)
            | _ -> ())
       | _ -> () end in
+  let rename_state st a b =
+    let t = Init_pred.atom b in
+    let r = Init_pred.subst a t in
+    { st with
+      iv = List.map (fun (l, (lo, hi)) -> (l, (r lo, r hi))) st.iv;
+      eqs = List.map (fun (x, e) -> ((if x = a then b else x), r e)) st.eqs;
+      facts = { Init_pred.ge = List.map r st.facts.Init_pred.ge;
+                mins = List.map (fun (x, l, h) ->
+                  ((if x = a then b else x), r l, r h)) st.facts.Init_pred.mins } } in
+  (* A merge keeps an interval only if every live arm has it, or has the
+     leaf fully initialized. *)
+  let merge results =
+    match List.filter (fun (_, dead) -> not dead) results with
+    | [] -> ({ extras = empty_extras; u = Leaves.empty; iv = []; eqs = []; facts = Init_pred.no_facts;
+                vers = Types.IntMap.empty }, true)
+    | live ->
+        (* GitHub issue #978: a local whose version differs between arms
+           gets a fresh version, and each arm's facts about its own version
+           are restated for the fresh one (a phi). *)
+        let states = List.map fst live in
+        let touched = List.fold_left (fun acc st -> StringSet.union acc st.extras.touched)
+          StringSet.empty states in
+        let states = List.map (fun st -> StringSet.fold
+          (fun key st -> touch_root st key) touched st) states in
+        let ids = List.sort_uniq compare (List.concat_map (fun s ->
+          List.map fst (Types.IntMap.bindings s.vers)) states) in
+        let (vers, states) = List.fold_left (fun (vers, states) id ->
+          let vs = List.map (fun s -> Types.IntMap.find_opt id s.vers) states in
+          match vs with
+          | Some k :: rest when List.for_all (( = ) (Some k)) rest ->
+              (Types.IntMap.add id k vers, states)
+          | _ ->
+              let k = fresh_ver () in
+              (Types.IntMap.add id k vers,
+               List.map (fun s -> match Types.IntMap.find_opt id s.vers with
+                 | Some old -> rename_state s (ver_name id old) (ver_name id k)
+                 | None -> s) states))
+          (Types.IntMap.empty, states) ids in
+        let first = List.hd states and rest = List.map (fun s -> (s, false)) (List.tl states) in
+        let all = states in
+        let u = List.fold_left (fun acc s -> Leaves.union acc s.u) first.u
+            (List.map fst rest) in
+        let existing = List.concat_map (fun s ->
+          List.filter (fun (leaf, _) -> Leaves.mem leaf u) s.iv) all in
+        let leaves = List.sort_uniq compare (List.map fst existing) in
+        let counters = if leaves = [] then [] else List.filter_map (fun (id, k) ->
+          if not (unsigned_id id) then None else
+          let bound = Init_pred.atom (ver_name id k) in
+          Some (bound, List.map (fun s -> Init_pred.normalize s.eqs bound) all))
+          (Types.IntMap.bindings vers) in
+        let prefixes = List.concat_map (fun leaf ->
+          (* Guess aliases of observed endpoints, not arbitrary expressions
+             that merely share one atom. Normalize once per predecessor.
+             These are only search candidates;
+             every retained interval still needs all-predecessor coverage. *)
+          let endpoints = List.concat_map (fun s ->
+            List.concat_map (fun (lo, hi) ->
+              [Init_pred.normalize s.eqs lo; Init_pred.normalize s.eqs hi])
+              (ivs_of s leaf)) all in
+          List.filter_map (fun (bound, normalized) ->
+            let related = List.exists (fun normalized ->
+              List.exists (fun endpoint ->
+                not (Init_pred.equal normalized (Init_pred.const 0)) &&
+                Init_pred.equal normalized endpoint) endpoints) normalized in
+            if related then Some (leaf, (Init_pred.const 0, bound)) else None)
+            counters) leaves in
+        let cands = List.sort_uniq compare (existing @ prefixes) in
+        let iv = List.filter (fun (l, i) ->
+          Leaves.mem l u &&
+          List.for_all (fun s ->
+            if not (Leaves.mem l s.u) then true
+            else if List.exists (fun (l', i') -> l' = l && Init_pred.interval_equal i i') s.iv then true
+            else Init_pred.uncovered ~need_gap:false ~eqs:s.eqs ~facts:s.facts (ivs_of s l) i = None)
+            all) cands in
+        (* Only retained facts need certificates. A candidate that fails in
+           another arm never contributes to the merged state. *)
+        List.iter (fun (l, i) -> List.iter (fun s ->
+          if Leaves.mem l s.u && not (List.exists (fun (l', i') ->
+              l' = l && Init_pred.interval_equal i i') s.iv) then
+            Range_obligation.record_text !cur_loc
+              (Init_pred.obligation ~claim:"branch join initialization coverage"
+                ~facts:s.facts s.eqs (ivs_of s l) i)) all) iv;
+        let eqs = List.filter (fun (a, t) ->
+          List.for_all (fun s ->
+            List.exists (fun (a', t') -> a = a' && Init_pred.equal t t') s.eqs) all)
+            first.eqs in
+        (* GitHub issue #975: a path fact survives a merge when every live
+           arm knows it. *)
+        let in_all f = List.for_all f all in
+        let ge = List.filter (fun t ->
+          in_all (fun s -> List.exists (Init_pred.equal t) s.facts.Init_pred.ge))
+          first.facts.Init_pred.ge in
+        let mins = List.filter (fun (x, a, b) ->
+          in_all (fun s -> List.exists (fun (x', a', b') ->
+            x = x' && Init_pred.equal a a' && Init_pred.equal b b') s.facts.Init_pred.mins))
+          first.facts.Init_pred.mins in
+        let links = List.fold_left (fun acc st -> Init_link.join acc st.extras.links)
+             (List.hd states).extras.links (List.tl states) in
+        let owners = Types.IntMap.filter (fun id root ->
+          in_all (fun st -> Types.IntMap.find_opt id st.extras.owners = Some root))
+          first.extras.owners in
+        let owner_guards = Types.IntMap.filter_map (fun id roots ->
+          let roots = StringSet.filter (fun root ->
+            in_all (fun st -> Option.fold ~none:false ~some:(StringSet.mem root)
+              (Types.IntMap.find_opt id st.extras.owner_guards))) roots in
+          if StringSet.is_empty roots then None else Some roots)
+          first.extras.owner_guards in
+        let extras =
+          if links == first.extras.links && touched == first.extras.touched &&
+             owners == first.extras.owners && owner_guards == first.extras.owner_guards
+          then first.extras else {links; touched; owners; owner_guards} in
+        ({ extras; u; iv; eqs; facts = { Init_pred.ge; mins }; vers }, false)
+  in
+  (* ---- writes that name no tracked place (GitHub issue #2287) ---------- *)
+  let rec whole_param ty = match strip ty with
+    | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t -> whole_param t
+    | t -> t in
+  let pointee ty = match whole_param ty with
+    | Ast.TypeRef t | Ast.TypeRefMut t | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) ->
+        Some (whole_param t)
+    | _ -> None in
+  let through ty = Option.value ~default:ty (pointee ty) in
+  (* The type of a place or address expression, as far as names tell it. *)
+  let rec expr_ty (e : Ast.expr) = match e.desc with
+    | Ast.Var x -> Option.map whole_param
+        (match Local_bindings.id_for_expr bindings e with
+         | Some id -> id_type id | None -> global_type x)
+    | Ast.Deref b -> Option.bind (expr_ty b) pointee
+    | Ast.FieldGet (b, f) ->
+        Option.map whole_param (Option.bind (Option.bind (expr_ty b)
+          (fun t -> record_fields (through t))) (List.assoc_opt f))
+    | Ast.Index (b, _) ->
+        Option.bind (expr_ty b) (fun t -> match through t with
+          | Ast.TypeArray (el, _) | Ast.TypeSlice (el, _, _) -> Some (whole_param el)
+          | _ -> pointee t)
+    | Ast.SliceOf (b, _, _) -> expr_ty b
+    | Ast.Cast (t, _) -> Some (whole_param t)
+    | Ast.AddrOf b -> Option.map (fun t -> Ast.TypeRefMut t) (expr_ty b)
+    | Ast.Unsafe b -> expr_ty b
+    | Ast.Call (f, _) -> Option.map whole_param (callee_ret f)
+    | _ -> None in
+  let padded ty = List.exists (fun (path, _) -> is_pad path) (leaves_of [] [] ty) in
+  (* The types a callee can store through an argument of this type. *)
+  let rec stored seen ty = match whole_param ty with
+    | Ast.TypeRefMut t | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t)
+    | Ast.TypeSlice (t, _, Ast.SliceWritable) -> t :: stored seen t
+    | Ast.TypeRef t | Ast.TypeSlice (t, _, _) | Ast.TypeArray (t, _) -> stored seen t
+    | Ast.TypeNamed n | Ast.TypeIndexed (n, _) when not (List.mem n seen) ->
+        let seen = n :: seen in
+        (match struct_fields n, variant_cases n with
+         | Some fields, _ -> List.concat_map (fun (_, t) -> stored seen t) fields
+         | None, Some cases -> List.concat_map (fun (case, _) ->
+             Option.fold ~none:[] ~some:(stored seen) (variant_payload n case)) cases
+         | None, None -> [])
+    | _ -> [] in
+  (* Storage of a global that is not scratch, reached without a pointer. It
+     overlaps no tracked place. *)
+  let rec global_storage (e : Ast.expr) = match e.desc with
+    | Ast.Var x -> Local_bindings.id_for_expr bindings e = None
+        && not (StringMap.mem x scratch_names)
+        && (match Option.map strip (global_type x) with
+            | Some (Ast.TypeRef _ | Ast.TypeRefMut _ | Ast.TypePtr _
+                   | Ast.TypeAlignedPtr _ | Ast.TypeSlice _) | None -> false
+            | Some _ -> true)
+    | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.SliceOf (b, _, _) ->
+        global_storage b && (match expr_ty b with
+          | Some t -> pointee t = None
+              && (match t with Ast.TypeSlice _ -> false | _ -> true)
+          | None -> false)
+    | Ast.AddrOf b | Ast.Cast (_, b) -> global_storage b
+    | _ -> false in
+  let padded_roots () = Hashtbl.fold (fun key r acc ->
+    if List.exists (fun (path, _) -> is_pad path) r.leaves then key :: acc else acc) roots [] in
+  let forget_roots st keys = List.fold_left (fun st root ->
+    forget_padding st { root; path = []; inside = false }) st (List.sort compare keys) in
+  let forget_all_padding st = forget_roots st (padded_roots ()) in
+  (* A struct stored through [lhs], which is no place of its own. *)
+  let stored_through st (lhs : Ast.expr) =
+    if global_storage lhs then st else
+    match place lhs, expr_ty lhs with
+    | _, Some t when not (padded t) -> st
+    | Some ({ inside = true; _ } as p), _
+      when (match Option.map strip (leaf_type p.root p.path) with
+            | Some (Ast.TypeArray _) -> true | _ -> false) ->
+        forget_array_padding st { p with inside = false }
+    | _ -> forget_all_padding st in
   let rec expr st (e : Ast.expr) : state =
     let result = expr_inner st e in
     if not linked_contract && Init_link.Values.is_empty result.extras.links then result else
@@ -2094,9 +2302,13 @@ let check
     | Ast.Call _ -> fst (call st e ~result:None)
     | Ast.BinOp ((Ast.And | Ast.Or) as op, l, r) ->
         let st = expr st l in
-        (* The right operand runs only when the left one did not decide. *)
-        ignore (expr (assume st l (op = Ast.And)) r);
-        bump st (assigned_e [] r)
+        (* The right operand runs only when the left one did not decide:
+           the state after is the join of both ways (GitHub issues #2019,
+           #2285). An operand that changes nothing needs no join. *)
+        let after = expr (assume st l (op = Ast.And)) r in
+        if Leaves.equal after.u st.u && after.iv = st.iv && after.vers == st.vers
+           && after.extras == st.extras then st
+        else bump (fst (merge [(st, false); (after, false)])) (assigned_e [] r)
     | Ast.BinOp (_, l, r) -> expr (expr st l) r
     | Ast.Index (l, r) -> expr (expr st l) r
     | Ast.Assign ({ desc = Ast.Index (b, j); _ }, rhs) when view_of st b <> None ->
@@ -2133,7 +2345,7 @@ let check
         check_field_store st e rhs;
         (match target with
          | Some p when not p.inside -> assign st p rhs
-         | _ -> st)
+         | _ -> stored_through st lhs)
     | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.FieldGet (x, _) ->
         expr st x
     | Ast.Unsafe x ->
@@ -2230,7 +2442,7 @@ let check
         | `Literal -> true
         | `Untracked -> false
         | `Place q -> Leaves.mem (q.root, q.path @ suffix) st0.u in
-      if uninit then { st with u = Leaves.add (r, l) st.u } else st) st pads
+      if uninit then lose_padding st [(r, l)] else st) st pads
   (* A call: arguments, then the callee's contract. Returns the state after
      the call and the facts that hold only for some results. [result] is
      the term the caller binds the result to, if any. *)
@@ -2410,6 +2622,48 @@ let check
                 | None -> (match fill_target arg with
                     | `Whole (p, _) -> forget_padding st p
                     | _ -> st)) st ps args in
+        (* GitHub issue #2287: a struct with padding that the callee can
+           store through an argument lands in the place the argument names,
+           or, when it names none, in any tracked place. *)
+        let st = if padded_roots () = [] then st else
+          List.fold_left (fun st (i, arg) ->
+            let ty = match params with
+              | Some (ps, _) -> (match snd (List.nth ps i) with
+                  | Some _ as t -> t | None -> expr_ty arg)
+              | None -> expr_ty arg in
+            let targets = Option.fold ~none:[] ~some:(stored []) ty in
+            if not (List.exists padded targets) then st else
+            let direct, deeper = match Option.map whole_param ty, targets with
+              | Some (Ast.TypeRefMut _ | Ast.TypePtr _ | Ast.TypeAlignedPtr _
+                     | Ast.TypeSlice (_, _, Ast.SliceWritable)), t :: rest -> padded t, rest
+              | _ -> false, targets in
+            if List.exists padded deeper then forget_all_padding st
+            else if not direct || global_storage arg then st
+            else match view_of st arg, fill_target arg with
+              | Some v, _ -> forget_padding st v.vp
+              | None, `Whole (p, _) -> forget_padding st p
+              | None, `Partial inner ->
+                  (match place (match inner.desc with
+                     | Ast.SliceOf (b, _, _) -> b | _ -> inner) with
+                   | Some p when not p.inside || (match Option.map strip (leaf_type p.root p.path) with
+                       | Some (Ast.TypeArray _) -> true | _ -> false) ->
+                       forget_padding st { p with inside = false }
+                   | _ -> forget_all_padding st)
+              | None, `Other -> forget_all_padding st)
+            st (List.mapi (fun i arg -> i, arg) args) in
+        let st =
+          let element name key = String.starts_with ~prefix:("G" ^ name ^ "[") key in
+          let scratch = List.filter (String.starts_with ~prefix:"G") (padded_roots ()) in
+          if scratch = [] then st else
+          match write_footprint e with
+          | Init_writes.Unknown -> forget_roots st scratch
+          | Init_writes.Writes paths -> Init_writes.Paths.fold (fun (root, path) st ->
+              match root with
+              | Init_writes.Parameter _ -> st
+              | Init_writes.Global name -> List.fold_left (fun st key ->
+                  if key = "G" ^ name then forget_padding st { root = key; path; inside = false }
+                  else if element name key then forget_roots st [key]
+                  else st) st scratch) paths st in
         let st = List.fold_left (fun st f -> match f with
           | `P p -> fill st p
           | `V (v, iv) -> add_bytes_iv st v.vp iv) st fills in
@@ -2716,119 +2970,6 @@ let check
   in
   (* GitHub issue #978: restate a state's facts about atom [a] for atom
      [b]. *)
-  let rename_state st a b =
-    let t = Init_pred.atom b in
-    let r = Init_pred.subst a t in
-    { st with
-      iv = List.map (fun (l, (lo, hi)) -> (l, (r lo, r hi))) st.iv;
-      eqs = List.map (fun (x, e) -> ((if x = a then b else x), r e)) st.eqs;
-      facts = { Init_pred.ge = List.map r st.facts.Init_pred.ge;
-                mins = List.map (fun (x, l, h) ->
-                  ((if x = a then b else x), r l, r h)) st.facts.Init_pred.mins } } in
-  (* A merge keeps an interval only if every live arm has it, or has the
-     leaf fully initialized. *)
-  let merge results =
-    match List.filter (fun (_, dead) -> not dead) results with
-    | [] -> ({ extras = empty_extras; u = Leaves.empty; iv = []; eqs = []; facts = Init_pred.no_facts;
-                vers = Types.IntMap.empty }, true)
-    | live ->
-        (* GitHub issue #978: a local whose version differs between arms
-           gets a fresh version, and each arm's facts about its own version
-           are restated for the fresh one (a phi). *)
-        let states = List.map fst live in
-        let touched = List.fold_left (fun acc st -> StringSet.union acc st.extras.touched)
-          StringSet.empty states in
-        let states = List.map (fun st -> StringSet.fold
-          (fun key st -> touch_root st key) touched st) states in
-        let ids = List.sort_uniq compare (List.concat_map (fun s ->
-          List.map fst (Types.IntMap.bindings s.vers)) states) in
-        let (vers, states) = List.fold_left (fun (vers, states) id ->
-          let vs = List.map (fun s -> Types.IntMap.find_opt id s.vers) states in
-          match vs with
-          | Some k :: rest when List.for_all (( = ) (Some k)) rest ->
-              (Types.IntMap.add id k vers, states)
-          | _ ->
-              let k = fresh_ver () in
-              (Types.IntMap.add id k vers,
-               List.map (fun s -> match Types.IntMap.find_opt id s.vers with
-                 | Some old -> rename_state s (ver_name id old) (ver_name id k)
-                 | None -> s) states))
-          (Types.IntMap.empty, states) ids in
-        let first = List.hd states and rest = List.map (fun s -> (s, false)) (List.tl states) in
-        let all = states in
-        let u = List.fold_left (fun acc s -> Leaves.union acc s.u) first.u
-            (List.map fst rest) in
-        let existing = List.concat_map (fun s ->
-          List.filter (fun (leaf, _) -> Leaves.mem leaf u) s.iv) all in
-        let leaves = List.sort_uniq compare (List.map fst existing) in
-        let counters = if leaves = [] then [] else List.filter_map (fun (id, k) ->
-          if not (unsigned_id id) then None else
-          let bound = Init_pred.atom (ver_name id k) in
-          Some (bound, List.map (fun s -> Init_pred.normalize s.eqs bound) all))
-          (Types.IntMap.bindings vers) in
-        let prefixes = List.concat_map (fun leaf ->
-          (* Guess aliases of observed endpoints, not arbitrary expressions
-             that merely share one atom. Normalize once per predecessor.
-             These are only search candidates;
-             every retained interval still needs all-predecessor coverage. *)
-          let endpoints = List.concat_map (fun s ->
-            List.concat_map (fun (lo, hi) ->
-              [Init_pred.normalize s.eqs lo; Init_pred.normalize s.eqs hi])
-              (ivs_of s leaf)) all in
-          List.filter_map (fun (bound, normalized) ->
-            let related = List.exists (fun normalized ->
-              List.exists (fun endpoint ->
-                not (Init_pred.equal normalized (Init_pred.const 0)) &&
-                Init_pred.equal normalized endpoint) endpoints) normalized in
-            if related then Some (leaf, (Init_pred.const 0, bound)) else None)
-            counters) leaves in
-        let cands = List.sort_uniq compare (existing @ prefixes) in
-        let iv = List.filter (fun (l, i) ->
-          Leaves.mem l u &&
-          List.for_all (fun s ->
-            if not (Leaves.mem l s.u) then true
-            else if List.exists (fun (l', i') -> l' = l && Init_pred.interval_equal i i') s.iv then true
-            else Init_pred.uncovered ~need_gap:false ~eqs:s.eqs ~facts:s.facts (ivs_of s l) i = None)
-            all) cands in
-        (* Only retained facts need certificates. A candidate that fails in
-           another arm never contributes to the merged state. *)
-        List.iter (fun (l, i) -> List.iter (fun s ->
-          if Leaves.mem l s.u && not (List.exists (fun (l', i') ->
-              l' = l && Init_pred.interval_equal i i') s.iv) then
-            Range_obligation.record_text !cur_loc
-              (Init_pred.obligation ~claim:"branch join initialization coverage"
-                ~facts:s.facts s.eqs (ivs_of s l) i)) all) iv;
-        let eqs = List.filter (fun (a, t) ->
-          List.for_all (fun s ->
-            List.exists (fun (a', t') -> a = a' && Init_pred.equal t t') s.eqs) all)
-            first.eqs in
-        (* GitHub issue #975: a path fact survives a merge when every live
-           arm knows it. *)
-        let in_all f = List.for_all f all in
-        let ge = List.filter (fun t ->
-          in_all (fun s -> List.exists (Init_pred.equal t) s.facts.Init_pred.ge))
-          first.facts.Init_pred.ge in
-        let mins = List.filter (fun (x, a, b) ->
-          in_all (fun s -> List.exists (fun (x', a', b') ->
-            x = x' && Init_pred.equal a a' && Init_pred.equal b b') s.facts.Init_pred.mins))
-          first.facts.Init_pred.mins in
-        let links = List.fold_left (fun acc st -> Init_link.join acc st.extras.links)
-             (List.hd states).extras.links (List.tl states) in
-        let owners = Types.IntMap.filter (fun id root ->
-          in_all (fun st -> Types.IntMap.find_opt id st.extras.owners = Some root))
-          first.extras.owners in
-        let owner_guards = Types.IntMap.filter_map (fun id roots ->
-          let roots = StringSet.filter (fun root ->
-            in_all (fun st -> Option.fold ~none:false ~some:(StringSet.mem root)
-              (Types.IntMap.find_opt id st.extras.owner_guards))) roots in
-          if StringSet.is_empty roots then None else Some roots)
-          first.extras.owner_guards in
-        let extras =
-          if links == first.extras.links && touched == first.extras.touched &&
-             owners == first.extras.owners && owner_guards == first.extras.owner_guards
-          then first.extras else {links; touched; owners; owner_guards} in
-        ({ extras; u; iv; eqs; facts = { Init_pred.ge; mins }; vers }, false)
-  in
   let trackable _ty = true in
   (* GitHub issue #888, generalized by #954: a counted loop that stores
      element i of a view on every iteration,
@@ -3416,6 +3557,32 @@ let check
       owner_head := List.fold_left invalidate_selector !owner_head
         (List.sort_uniq compare !sel)
     end;
+    (* GitHub issue #2285: padding the body leaves undefined is undefined at
+       the head and after the loop. One iteration can pass it on to another
+       place, so this runs until nothing is added. Where every iteration
+       runs to its end, only the state there matters. *)
+    let rec settle () =
+      let lost = ref [] in
+      let outer = !note_lost in
+      note_lost := (fun leaf -> lost := leaf :: !lost; outer leaf);
+      let fin = Fun.protect ~finally:(fun () -> note_lost := outer)
+        (fun () -> quiet (fun () -> run (head_of []))) in
+      let at_end = if leaves_iteration 0 body then fun _ -> true else match fin with
+        | None -> fun _ -> false
+        | Some fin -> fun leaf -> Leaves.mem leaf fin.u in
+      let head = !owner_head in
+      let fresh = List.filter (fun ((root, _) as leaf) ->
+        at_end leaf
+        && not (List.exists (fun id -> root = "L" ^ string_of_int id) inside)
+        && (not (Leaves.mem leaf head.u) || List.mem_assoc leaf head.iv))
+        (List.sort_uniq compare !lost) in
+      if fresh <> [] then begin
+        owner_head := { head with
+          u = List.fold_left (fun u leaf -> Leaves.add leaf u) head.u fresh;
+          iv = List.filter (fun (leaf, _) -> not (List.mem leaf fresh)) head.iv };
+        settle ()
+      end in
+    if Hashtbl.length roots > 0 then settle ();
     (* Linked candidates are the entry certificates, intersected with every
        backedge. Mutable binding keys denote their current values here; the
        scalar assignments above replace, rather than accumulate, certificates.

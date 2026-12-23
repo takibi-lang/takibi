@@ -14446,6 +14446,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         | None -> init_signature name)
     ~global_singleton:init_global_singleton
     ~global_byte_array_length:init_global_byte_array_length
+    ~global_type:init_global_type
     ~scratch:init_scratch
     ~variant_cases:init_variant_cases
     ~variant_payload:init_variant_payload

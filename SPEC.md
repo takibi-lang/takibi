@@ -995,7 +995,11 @@ Rules:
   with checked contracts; a mutable reference alone is not an output contract.
 - At an `if` or `match`, a leaf is `uninit` after the merge if it is `uninit`
   at the end of any arm that reaches the merge. A loop body may run no times,
-  so the state after a loop is the state before it.
+  so what it initializes does not count after the loop. Padding that it
+  leaves undefined does: that padding is `uninit` at the start of every
+  iteration and after the loop (GitHub issue #2285). The right operand of
+  `&&` or `||` may not run either, and the state after the expression is the
+  merge of both ways (GitHub issue #2019).
 
 `borrow init T` and `borrow uninit T` qualify a parameter. `init` states that
 the argument is fully initialized; since every read already requires that,
@@ -1221,6 +1225,17 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
   undefined padding. A field-only guarantee restores no padding; a subsequent
   byte view needs an explicit whole-byte guarantee. Readonly calls retain
   padding facts. This is conservative even for a field-only writer.
+  The same holds for the facts that a binding of an earlier call's result
+  keeps for a later `match` (GitHub issue #2286).
+- A struct with padding that is stored where the text names no tracked place
+  may land in any of them (GitHub issue #2287). A store through a reference,
+  a pointer or a mutable slice, and a call that can store such a struct
+  through an argument of that kind, make the padding of every tracked place
+  `uninit`. An argument that names a tracked place or a part of it (`&v`,
+  `&v[i]`, `&v.f`) affects that place only, and one that names a global
+  affects none. A type without padding never does. A call also makes the
+  padding of the `scratch` globals its body may write `uninit`; when its
+  writes are not known, of all of them.
   This keeps typed field access usable without adding runtime zeroing just
   to satisfy a byte-complete contract.
 - `ensures C` holds at every return. On a `borrow uninit` parameter it
