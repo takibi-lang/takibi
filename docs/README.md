@@ -18,6 +18,8 @@ after the issue or development session which produced it has ended.
   it checks, what it does not check yet and what it refuses.
 - `BORROW_LIST.md` describes the compiler's list of places that break a rule for
   borrows, and what a missing row does not mean.
+- `OWNERSHIP_LIST.md` describes the compiler's list of owners that are used
+  twice or lost on the common IR, and what a missing row does not mean.
 - `MEMORY_SAFETY_CONTRACT.md` is the matching inventory of evidence and
   premises at dated revisions. It defines nothing.
 - `BUILD_CHECKS.md` is the complete inventory of repository policy checks

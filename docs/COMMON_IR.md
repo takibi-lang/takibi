@@ -12,6 +12,7 @@ access, borrow, E1 to E4); this document says how the IR expresses them.
 Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/ir_interrupts.ml` (where interrupts are masked),
 `lib/region_spec.ml` (what each region and pool operation does),
+`lib/ir_events.ml` (what each instruction does to places and values),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape

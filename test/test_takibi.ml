@@ -44248,6 +44248,161 @@ let ir_interp_tests =
   ]
 
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
+(* GitHub issue #2136, step 1: owners on the common IR. Each planted program
+   loses an owner or uses one twice and must be listed; its control must not
+   be. [refused] first shows that today's checker stops the program, then lists
+   it with that checker turned off. *)
+let ir_ownership_tests =
+  let lower src =
+    Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
+    let prog = Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
+        (Publish_record.run (Region_builtin.run ~enabled:false (parse src))))) in
+    Expr_types.enabled := true;
+    Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
+      (fun () ->
+        let types = Type_inf.infer_program prog in
+        let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
+        List.iter (fun (what, u) ->
+          Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
+        program) in
+  let listed src = List.sort_uniq compare (List.map (fun (x : Ir_ownership.finding) ->
+      Printf.sprintf "%s: %s, %s paths" (Ir_ownership.form_text x.form) x.name
+        (if x.certain then "all" else "some")) (Ir_ownership.findings (lower src))) in
+  let base = "linear struct Tok[n: usize] { private id: usize @ n; }
+    fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
+    fn done(t: sink Tok[n]) { }
+    fn look(t: borrow Tok[n]) -> bool { return t.id > 3; }
+    fn again(t: sink Tok[n]) -> bool { return t.id > 3; }
+    linear struct Two[d: usize] { private a: Tok[d]; private b: Tok[d]; }
+    fn two() -> Two[1] { let x = tok(); let y = tok(); let mut h: Two[1] = { x, y }; return h; }
+    fn done2(h: sink Two[k]) { done(field_take(h.a)); done(field_take(h.b)); }
+    must_use variant Status { Ok; Err(i32); }
+    fn step() -> Status { return Status::Err(1); }
+    generic variant Maybe(T: type) { Nothing; Just(T); }
+    fn try_take() -> Maybe(exists n: usize. Tok[n]) { return Maybe::Just(tok()); }
+    linear view Perm; fn perm_end(p: sink Perm) -> bool { return false; }
+    linear opaque struct Token; extern fn token_end(t: sink *Token) -> bool;
+    affine opaque struct Hint; extern fn hint_end(t: sink *Hint); extern fn hint() -> *Hint;
+    extern fn stop() -> void !{noreturn};
+    let mut bytes: [u8; 4];
+    " in
+  let accepted name expected text = Alcotest.test_case name `Quick (fun () ->
+    Alcotest.(check (list string)) name expected (listed (base ^ text))) in
+  let refused name message expected text = Alcotest.test_case name `Quick (fun () ->
+    expect_type_error message (base ^ text) ();
+    Type_inf.fault_ownership := true;
+    Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
+      Alcotest.(check (list string)) name expected (listed (base ^ text)))) in
+  let lost_in_loop v = [Printf.sprintf "lost: overwritten: %s, some paths" v;
+                        Printf.sprintf "lost: return: %s, some paths" v] in
+  [ (* #1744 *)
+    refused "#1744: a condition consumes an indexed owner" "already consumed"
+      ["used after move: t, some paths"] "fn f(t: sink Tok[n]) { while (again(t)) { } }";
+    refused "#1744: a condition consumes a view" "already consumed"
+      ["used after move: p, some paths"] "fn f(p: sink Perm) { while (perm_end(p)) { } }";
+    refused "#1744: a condition consumes a handle" "already consumed"
+      ["used after move: t, some paths"] "fn f(t: sink *Token) { while (token_end(t)) { } }";
+    accepted "#1744 control: a condition borrows" []
+      "fn f() { let t = tok(); while (look(t)) { } done(t); }";
+    refused "#2268: the body makes what the condition consumes" "already consumed" []
+      "fn f() { let mut t = tok(); while (again(t)) { t = tok(); } }";
+    (* #1746 *)
+    accepted "#1746: for" (lost_in_loop "u")
+      "fn f() { let mut u = tok(); done(u); for i: usize in 0..<3 { u = tok(); } }";
+    accepted "#1746: while" (lost_in_loop "u")
+      "fn f() { let mut u = tok(); done(u); let mut i: usize = 0;
+         while (i < 3) { u = tok(); i = i + 1; } }";
+    accepted "#1746: for over a slice" (lost_in_loop "u")
+      "fn f() { let mut u = tok(); done(u); for x in bytes as []const u8 { u = tok(); } }";
+    accepted "#1746: a must_use value" (lost_in_loop "s")
+      "fn f() { let mut s = step(); match s { Status::Ok => {} Status::Err(e) => {} }
+         for i: usize in 0..<3 { s = step(); } }";
+    accepted "#1746 control: consumed, then assigned" []
+      "fn f() { let mut u = tok(); for i: usize in 0..<3 { done(u); u = tok(); } done(u); }";
+    accepted "control: a must_use value matched in each turn" []
+      "fn f() { for i: usize in 0..<3 { let s = step();
+         match s { Status::Ok => {} Status::Err(e) => {} } } }";
+    (* Stored fields *)
+    accepted "#2332: a field taken in a loop" ["used after move: h.a, some paths"]
+      "fn f() { let h = two(); for i: usize in 0..<2 { done(field_take(h.a)); } done2(h); }";
+    accepted "#2332: a field filled in a loop" ["lost: overwritten: h.a, some paths"]
+      "fn f() { let mut h = two(); done(field_take(h.a));
+         for i: usize in 0..<3 { field_put(h.a, tok()); } field_put(h.a, tok()); done2(h); }";
+    accepted "#2332 control: taken and put back" []
+      "fn f() { let mut h = two(); for i: usize in 0..<2 {
+         let a = field_take(h.a); field_put(h.a, tok()); done(a); } done2(h); }";
+    accepted "#2315: a fresh holder, then a put"
+      ["lost: overwritten: h.a, all paths"; "lost: overwritten: h.b, all paths"]
+      "fn f() { let mut h = two(); done(field_take(h.a)); done(field_take(h.b));
+         h = two(); field_put(h.a, tok()); field_put(h.b, tok()); done2(h); }";
+    refused "#2315: a fresh holder used whole" "taken out with field_take" []
+      "fn f() { let mut h = two(); done(field_take(h.a)); done(field_take(h.b));
+         h = two(); done2(h); }";
+    accepted "control: a holder is discharged field by field" []
+      "fn f() { let h = two(); done(field_take(h.a)); done(field_take(h.b)); }";
+    (* match *)
+    accepted "#2088: a wildcard arm hides an owner" ["lost: scope ends: match, some paths"]
+      "fn f() { match try_take() { Maybe::Nothing => {} _ => {} } }";
+    accepted "#2088 control: the payload is bound" []
+      "fn f() { match try_take() { Maybe::Nothing => {} Maybe::Just(t) => { done(t); } } }";
+    accepted "#2088 control: only a case without an owner is left" []
+      "fn f() { match try_take() { Maybe::Just(t) => { done(t); } _ => {} } }";
+    (* Function pointers: the mode is in the pointer's type (#1745) *)
+    Alcotest.test_case "#1745: given away through a pointer, then again" `Quick (fun () ->
+      let src = base ^ "fn end_(t: sink *Token) { token_end(t); }
+        fn f(t: sink *Token) { let g: fn(*Token) = end_; g(t); g(t); }" in
+      expect_type_error "cannot be used as a value" src ();
+      Type_inf.fault_function_value := true; Type_inf.fault_ownership := true;
+      Fun.protect ~finally:(fun () -> Type_inf.fault_function_value := false;
+          Type_inf.fault_ownership := false) (fun () ->
+        Alcotest.(check (list string)) "list" ["used after move: t, all paths"] (listed src)));
+    (* Paths *)
+    refused "lost on one branch" "some paths but not on every path"
+      ["lost: return: t, some paths"]
+      "fn f(c: bool) { let t = tok(); if (c) { done(t); } }";
+    accepted "control: an early return has its own consumption" []
+      "fn f(c: bool) { let t = tok(); if (c) { done(t); return; } done(t); }";
+    refused "lost at an early return" "still pending at this return"
+      ["lost: return: t, all paths"]
+      "fn f(c: bool) { let t = tok(); if (c) { return; } done(t); }";
+    refused "lost at the end of a block" "is never consumed" ["lost: scope ends: t, all paths"]
+      "fn f(c: bool) { if (c) { let t = tok(); } }";
+    refused "a parameter lost at a return" "not consumed on every path"
+      ["lost: return: t, some paths"]
+      "fn f(t: Tok[n], c: bool) { if (c) { done(t); } }";
+    refused "consumed twice" "already consumed" ["used after move: t, all paths"]
+      "fn f() { let t = tok(); done(t); done(t); }";
+    refused "an unnamed result is lost" "must be moved into" ["lost: result not used: Tok[1], all paths"]
+      "fn f() { tok(); }";
+    refused "a borrowed parameter is given away" "borrow" ["borrowed value moved: t, all paths"]
+      "fn f(t: borrow Tok[n]) { done(t); }";
+    accepted "control: an affine value may be dropped" []
+      "fn f(c: bool) { let t = hint(); if (c) { hint_end(t); } }";
+    refused "an affine value used after one branch gave it away" "already consumed"
+      ["used after move: t, some paths"]
+      "fn f(c: bool) { let t = hint(); if (c) { hint_end(t); } hint_end(t); }";
+    (* Undecided: SPEC.md refuses the first on purpose, and has no rule for
+       the second. *)
+    refused "undecided: consumed in a loop that it then leaves" "declared outside a loop" []
+      "fn f(c: bool) { let t = tok(); while (true) { if (c) { done(t); break; } } }";
+    accepted "undecided: held at a call that does not return"
+      ["held at a call that does not return: t, all paths"]
+      "fn f(c: bool) { let t = tok(); if (c) { stop(); } done(t); }";
+    (* A slice that outlives its owner is a matter of borrows; the list of
+       #2135 has it. *)
+    Alcotest.test_case "#1748: a slice of an earlier turn's owner" `Quick (fun () ->
+      let turn body = base ^ "fn part(t: borrow Tok[n]) -> [u8; 4..] @ n { return bytes[0..<4]; }
+        fn f() -> u8 { let mut s: [u8; 4..] = bytes[0..<4]; let mut n: u8 = 0;
+          for i: usize in 0..<2 { let t = tok(); s = part(t); " ^ body ^ " } return n; }" in
+      let borrows src = List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) ->
+        x.rule ^ " " ^ Ir_borrow.access_text x.access) (Ir_borrow.findings (lower src))) in
+      let kept = "fn g() -> u8 { let mut s: [u8; 4..] = bytes[0..<4];
+          for i: usize in 0..<2 { let t = tok(); s = part(t); done(t); } return s[0]; }" in
+      Alcotest.(check (list string)) "kept" ["B3 end"; "B9 move"] (borrows (turn "n = s[0]; done(t);" ^ kept));
+      Alcotest.(check (list string)) "control" [] (borrows (turn "n = s[0]; done(t);"));
+      Alcotest.(check (list string)) "owners" [] (listed (turn "n = s[0]; done(t);" ^ kept)))
+  ]
+
 (* GitHub issue #2135: the list of what breaks a rule for borrows
    (docs/BORROW_LIST.md). Each planted program breaks one rule and must be
    listed; its control is correct and must not be. The list is only trusted
@@ -46149,6 +46304,7 @@ let named_groups_unisolated = [
   "function-value", function_value_tests;
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;
+  "ir-ownership", ir_ownership_tests;
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
   "process-run-guard-callers", process_run_guard_policy_tests;

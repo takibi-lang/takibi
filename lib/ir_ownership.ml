@@ -1,0 +1,334 @@
+(* GitHub issue #2136, step 1: is every linear value consumed exactly once, and
+   every affine one at most once, on every path? Computed on the common IR. It
+   reports and rejects nothing: the ownership rules of lib/type_inf.ml still
+   decide, and this list is compared with them (docs/OWNERSHIP_LIST.md).
+
+   What is tracked is a part of a local that holds an owner: the local itself,
+   or a field of it. A part is empty, full, or either, and the state is joined
+   where paths meet. So a loop needs no rule of its own: its condition and its
+   body are blocks like any other, and the state is computed until it is
+   stable. *)
+
+open Ir
+
+(* ---- Types -------------------------------------------------------------- *)
+
+let is_borrow = function
+  | Ast.TypeBorrow _ | TypeBorrowMut _ -> true
+  | _ -> false
+
+let rec is_must_use t = match Ir_lower.shape t with
+  | TypeVariant (name, _, _) -> Hashtbl.mem Type_inf.must_use_variants name
+  | TypeTuple ts -> List.exists is_must_use ts
+  | _ -> false
+
+(* Whether it must be consumed on every path. An affine value may be dropped. *)
+let must_end t =
+  not (is_borrow t) && (Type_inf.is_linear_type t || is_must_use t)
+
+let owns t = must_end t || (not (is_borrow t) && Type_inf.is_affine_type t)
+
+type program = {
+  structs : (string, (string * Ast.type_expr) list) Hashtbl.t;
+  variants : (string, string list * (string * Ast.type_expr option) list) Hashtbl.t;
+}
+
+(* The parts of a value that hold an owner, as field names from the outside
+   in. A struct that stores linear fields is discharged when all of them are
+   taken; any other owner is a part itself. *)
+let rec parts p t =
+  let own = if owns t then [([], must_end t)] else [] in
+  match if is_borrow t then None else Ir_lower.struct_name t with
+  | None -> own
+  | Some name ->
+      let fields = Option.value (Hashtbl.find_opt p.structs name) ~default:[] in
+      let inner = List.concat_map (fun (field, ty) ->
+        List.map (fun (path, strict) -> (field :: path, strict)) (parts p ty)) fields in
+      if List.exists snd inner then inner else own @ inner
+
+(* Whether a case of a variant type carries an owner. *)
+let case_owns p t case = match Ir_lower.shape t with
+  | TypeVariant (name, _, args) ->
+      (match Hashtbl.find_opt p.variants name with
+       | None -> true
+       | Some (types, cases) ->
+           match List.assoc_opt case cases with
+           | Some None | None -> false
+           | Some (Some payload) ->
+               owns (if List.compare_lengths types args = 0
+                     then Generic_variant.substitute (List.combine types args) payload
+                     else payload))
+  | _ -> true
+
+let case_names p t = match Ir_lower.shape t with
+  | TypeVariant (name, _, _) ->
+      List.map fst (Option.fold ~none:[] ~some:snd (Hashtbl.find_opt p.variants name))
+  | _ -> []
+
+(* ---- State -------------------------------------------------------------- *)
+
+module Part = struct
+  type t = int * string list   (* the local, and the fields *)
+  let compare = compare
+end
+module Parts = Map.Make (Part)
+
+(* What can be true of a part, over all paths to here. *)
+type status = {
+  full : bool;
+  moved : Ast.loc option;   (* it was moved out there, the first place found *)
+  unset : bool;             (* it was never filled *)
+}
+
+let filled = { full = true; moved = None; unset = false }
+let untouched = { full = false; moved = None; unset = true }
+let emptied loc = { full = false; moved = Some loc; unset = false }
+
+let join = Parts.union (fun _ a b -> Some {
+  full = a.full || b.full;
+  moved = (match a.moved, b.moved with
+    | Some x, Some y -> Some (min x y) | None, m | m, None -> m);
+  unset = a.unset || b.unset })
+
+type form =
+  | Used_after_move
+  | Lent_value_moved          (* a `borrow` parameter is given away *)
+  | Lost_overwritten
+  | Lost_at_scope_end
+  | Lost_at_return
+  | Lost_result               (* a value that nothing takes *)
+  | Held_without_return       (* at a call that does not return *)
+
+let form_text = function
+  | Used_after_move -> "used after move"
+  | Lent_value_moved -> "borrowed value moved"
+  | Lost_overwritten -> "lost: overwritten"
+  | Lost_at_scope_end -> "lost: scope ends"
+  | Lost_at_return -> "lost: return"
+  | Lost_result -> "lost: result not used"
+  | Held_without_return -> "held at a call that does not return"
+
+type finding = {
+  func : string;
+  form : form;
+  certain : bool;             (* false: on some of the paths *)
+  loc : Ast.loc;
+  name : string;
+  moved_at : Ast.loc option;
+}
+
+(* ---- One function ------------------------------------------------------- *)
+
+(* A linear value may be ended only in the file that declares its type. A
+   `sink` parameter elsewhere still has to give it to someone. *)
+let rec ended_elsewhere (at : Ast.loc) t = match Ir_lower.shape t with
+  | TypeTuple ts -> List.exists (ended_elsewhere at) ts
+  | TypeIndexed (name, _) | TypeNamed name | TypeView (name, _)
+  | TypeVariant (name, _, _) when Type_inf.is_linear_type t ->
+      (match Hashtbl.find_opt Type_inf.type_decl_files name with
+       | Some file -> not (Module_scope.visible ~decl_file:file at)
+       | None -> false)
+  | _ -> false
+
+let analyse p (f : func) ~report =
+  let locals = Hashtbl.create 16 and defs = Hashtbl.create 64 in
+  let parts_of = Hashtbl.create 16 in
+  List.iter (fun (l : local) ->
+    Hashtbl.replace locals l.local_id l;
+    let found = parts p l.local_ty in
+    if found <> [] then Hashtbl.replace parts_of l.local_id found) f.locals;
+  List.iter (fun b -> List.iter (fun (i : instr) ->
+    Hashtbl.replace defs i.id i) b.instrs) f.blocks;
+  let parts_of id = Option.value (Hashtbl.find_opt parts_of id) ~default:[] in
+
+  let name_of (id, path) =
+    String.concat "." ((Hashtbl.find locals id : local).name :: path) in
+  let add form ~certain ?moved_at loc name =
+    report { func = f.key; form; certain; loc; name; moved_at } in
+
+  (* The tracked parts that a place covers, and whether the place is a whole
+     part or something inside of one. *)
+  let covered (place : place) = match place.root with
+    | Global _ | Pointee _ -> []
+    | Local id ->
+        let rec fields = function
+          | Field { field; _ } :: rest ->
+              let path, exact = fields rest in (field :: path, exact)
+          | Under _ :: rest -> fields rest
+          | [] -> ([], true)
+          (* A payload is all that its variant owns. *)
+          | Case _ :: _ -> ([], true)
+          | (Index _ | View_as _) :: _ -> ([], false) in
+        let path, exact = fields place.path in
+        let rec prefix a b = match a, b with
+          | [], _ -> true | x :: a, y :: b -> x = y && prefix a b | _ -> false in
+        List.filter_map (fun (part, strict) ->
+          if prefix path part then Some ((id, part), strict, exact)
+          else if prefix part path then Some ((id, part), strict, false)
+          else None) (parts_of id) in
+
+  let read loc state place = List.iter (fun (key, _, _) ->
+    match Parts.find_opt key state with
+    | Some ({ moved = Some at; _ } as s) ->
+        add Used_after_move ~certain:(not s.full) ~moved_at:at loc (name_of key)
+    | _ -> ()) (covered place) in
+  let lose form loc state keep =
+    Parts.iter (fun ((id, _) as key) s ->
+      if s.full then match keep id with
+        | Some parts when List.exists (fun (part, strict) ->
+            strict && (id, part) = key) parts ->
+            add form ~certain:(s.moved = None && not s.unset)
+              ?moved_at:s.moved loc (name_of key)
+        | _ -> ()) state in
+  let is_lent id = match (Hashtbl.find locals id : local).kind with
+    | Param (Borrowed | Borrowed_mut) -> true | _ -> false in
+  (* What the function has to consume before it returns. *)
+  let owed id =
+    let l : local = Hashtbl.find locals id in
+    match l.kind with
+    | Param (Borrowed | Borrowed_mut) -> None
+    | Param Sunk ->
+        let stored = List.exists (fun (part, _) -> part <> []) (parts_of id) in
+        if stored || ended_elsewhere f.def_loc l.local_ty then Some (parts_of id) else None
+    | Param Owned | Binding | Slot -> Some (parts_of id) in
+
+  let event loc state = function
+    | Ir_events.Reads place -> read loc state place; state
+    | Moves_out place ->
+        read loc state place;
+        List.fold_left (fun state ((id, _) as key, _, exact) ->
+          if not exact then state else begin
+            if is_lent id then
+              add Lent_value_moved ~certain:true loc (name_of key);
+            Parts.add key (emptied loc) state end) state (covered place)
+    | Writes place ->
+        List.fold_left (fun state (key, strict, exact) ->
+          if not exact then state else begin
+            (match Parts.find_opt key state with
+             | Some s when s.full && strict ->
+                 add Lost_overwritten ~certain:(s.moved = None && not s.unset)
+                   ?moved_at:s.moved loc (name_of key)
+             | _ -> ());
+            Parts.add key filled state end) state (covered place)
+    | Starts id ->
+        List.fold_left (fun state (part, _) ->
+          Parts.add (id, part) untouched state) state (parts_of id)
+    | Stops id ->
+        lose Lost_at_scope_end loc state
+          (fun other -> if other = id then Some (parts_of id) else None);
+        Parts.filter (fun (other, _) _ -> other <> id) state
+    | Takes _ -> state in
+  let step state (i : instr) =
+    (* The IR loads a must_use value, or a struct with an owner in it, as a
+       copy. For its owner that is a move. *)
+    let events = match i.op with
+      | Load (place, _, Copy) when parts p place.place_ty <> [] ->
+          List.map (function
+            | Ir_events.Reads place -> Ir_events.Moves_out place
+            | e -> e) (Ir_events.of_op i.op)
+      | op -> Ir_events.of_op op in
+    List.fold_left (event i.loc) state events in
+
+  (* The case that a match found says what is left in its subject. Without an
+     owner in it, nothing is; what else the case holds can still be read. *)
+  let along state (b : block) target = match b.term with
+    | Switch { on = Value id; cases; default } ->
+        (match Hashtbl.find_opt defs id with
+         | Some { op = Discriminant place; _ } ->
+             let named = List.concat_map (fun (labels, block) ->
+               List.filter_map (function
+                 | Case_name (_, case) -> Some (case, block)
+                 | Case_int _ -> None) labels) cases in
+             let all = case_names p place.place_ty in
+             let here = List.filter_map (fun (case, block) ->
+               if block = target then Some case else None) named
+               @ (if default = Some target then
+                    List.filter (fun c -> not (List.mem_assoc c named)) all
+                  else []) in
+             if here = [] || List.exists (case_owns p place.place_ty) here then state
+             else List.fold_left (fun state (key, _, exact) ->
+               if exact then Parts.add key untouched state else state)
+               state (covered place)
+         | _ -> state)
+    | _ -> state in
+
+  let blocks = Hashtbl.create 16 in
+  List.iter (fun (b : block) -> Hashtbl.replace blocks b.label b) f.blocks;
+  let incoming = Hashtbl.create 16 and pending = Queue.create () in
+  let entry = (List.hd f.blocks).label in
+  Hashtbl.replace incoming entry
+    (List.fold_left (fun state (l : local) -> match l.kind with
+      | Param _ -> List.fold_left (fun state (part, _) ->
+          Parts.add (l.local_id, part) filled state) state (parts_of l.local_id)
+      | Binding | Slot -> state) Parts.empty f.locals);
+  Queue.add entry pending;
+  (* The state only grows, over the parts of the function's locals. *)
+  while not (Queue.is_empty pending) do
+    let b = Hashtbl.find blocks (Queue.pop pending) in
+    let state = List.fold_left step (Hashtbl.find incoming b.label) b.instrs in
+    List.iter (fun target ->
+      let state = along state b target in
+      let next = match Hashtbl.find_opt incoming target with
+        | None -> state | Some old -> join old state in
+      if Option.fold ~none:true ~some:(fun old -> not (Parts.equal (=) old next))
+           (Hashtbl.find_opt incoming target) then begin
+        Hashtbl.replace incoming target next; Queue.add target pending end)
+      (List.sort_uniq compare (successors b.term))
+  done;
+  (incoming, step, lose, owed, add)
+
+(* Values that no instruction takes. Every use of an unnamed owner is in the
+   expression that made it, so whether one exists does not depend on a path. *)
+let unused reached (f : func) add =
+  let taken = Hashtbl.create 64 in
+  let note = List.iter (function
+    | Ir_events.Takes (Value id) -> Hashtbl.replace taken id () | _ -> ()) in
+  List.iter (fun (b : block) ->
+    List.iter (fun (i : instr) -> note (Ir_events.of_op i.op)) b.instrs;
+    note (Ir_events.of_term b.term)) f.blocks;
+  List.iter (fun (b : block) -> if Hashtbl.mem reached b.label then
+    List.iter (fun (i : instr) -> match i.ty with
+      | Some t when must_end t && not (Hashtbl.mem taken i.id) ->
+          add Lost_result ~certain:true ?moved_at:None i.loc (Ir.type_text t)
+      | _ -> ()) b.instrs) f.blocks
+
+(* ---- The program -------------------------------------------------------- *)
+
+(* The bodies that the compiler writes for regions, pools and protocols are
+   part of the operations; the instructions say what those do. *)
+let is_written (f : func) =
+  let file = Ast.source_file_of_loc f.def_loc in
+  not (Ir_lower.is_generated file)
+
+let findings (program : Ir.program) =
+  let p = { structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
+  List.iter (function
+    | Struct { name; fields; _ } -> Hashtbl.replace p.structs name fields
+    | Variant { name; types; cases; _ } -> Hashtbl.replace p.variants name (types, cases)
+    | Enum _ | View _ | Opaque _ -> ()) program.declarations;
+  let found = Hashtbl.create 64 in
+  List.iter (fun (f : func) -> if f.blocks <> [] && is_written f then begin
+    let reporting = ref false in
+    let report x = if !reporting then Hashtbl.replace found x () in
+    let incoming, step, lose, owed, add = analyse p f ~report in
+    reporting := true;
+    List.iter (fun (b : block) -> match Hashtbl.find_opt incoming b.label with
+      | None -> ()
+      | Some state ->
+          let state = List.fold_left step state b.instrs in
+          match b.term with
+          | Return _ -> lose Lost_at_return b.term_loc state owed
+          | Unreachable -> lose Held_without_return b.term_loc state owed
+          | Goto _ | Branch _ | Switch _ -> ()) f.blocks;
+    unused incoming f add end) program.functions;
+  List.sort compare (Hashtbl.fold (fun x () acc -> x :: acc) found [])
+
+let write file program =
+  let at (loc : Ast.loc) = Printf.sprintf "%s:%d:%d" (Ast.source_file_of_loc loc)
+      loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1) in
+  Out_channel.with_open_bin file (fun out ->
+    output_string out "form\tpaths\tat\tvalue\tmoved\tfunction\n";
+    List.iter (fun x ->
+      Printf.fprintf out "%s\t%s\t%s\t%s\t%s\t%s\n" (form_text x.form)
+        (if x.certain then "all" else "some") (at x.loc) x.name
+        (Option.fold ~none:"-" ~some:at x.moved_at) x.func) (findings program))
