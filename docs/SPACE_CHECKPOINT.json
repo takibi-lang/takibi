@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "6564097c68b36779ec702960ba507ca78f4b954ac02f20a46e4aa278c4fa09a9",
-  "workload": "Socket functions make their view of the connection after each use of its owner (#2135 slice 4)",
+  "source_sha256": "37fc15a29a533f9bb7799121d086ec79ec9c24b97ac18126c0f1f44d90f94708",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 94dd4ddc: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issues #1753, #2316 and #2399: a cast extends an integer by its source type, and the QEMU boot log prints \"none\" for a missing network device. Accounting boundary: scripts/space_delta.py against origin/main 4103ae9e1, both linked arm64 kernels and production images. Previous review: issue #2267.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No storage, layout or allocation changes. Production text grows by 360 bytes on RPi5 and 152 bytes on QEMU, from looking the connection up again after an owner call. Data and BSS are unchanged.",
+  "assessment": "Production text +48 bytes on QEMU and 0 on RPi5. Data, BSS and usable_ram_start are unchanged; no storage, allocator or pool changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
