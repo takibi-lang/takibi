@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "b1cda5aefa18e0582a3c2bf29171b4954a8a9bf93a1073d99bdcf8a9ebdd09bb",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d008b898: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). scripts/space_delta.py against origin/main 198a0c58b: the ext2 fixture images grow from 6 to 8 MiB (#1998), measured together with the retained-only log line (#2322)",
+  "source_sha256": "99007da5290f58fc70d6d14d4b56a3c1fd7c4e6aef4f7a679f45db67363b2767",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 7671e616: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #2282: zero_fill of a type with padding clears every byte. Accounting boundary: scripts/space_delta.py against issue #1749, both linked arm64 kernels and production images. Previous review: issues #2283 and #2342.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text grows by 432 bytes on QEMU and by 9,048 on RPi5, of which 8,624 are the packed ext2 image. No data or BSS symbol changes size and usable_ram_start is unchanged. The raw image grows by 2 MiB on the block device, not in kernel memory.",
+  "assessment": "Text is 208 bytes smaller on QEMU and 192 on RPi5. No storage, allocator or pool changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
