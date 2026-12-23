@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2509 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2520 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 410 |
+| compiler | 421 |
 | kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,18 +101,18 @@ every total and trend below leaves them out.
 | test | 771 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1454 |
+| review | 1465 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 386 |
+| type system | 396 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 796 |
-| test | 548 |
+| test | 549 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 157 | 134 | 6 | 10 | 121 | 233 | 26 | 5 | 9 | 0 | 0 | 701 |
+| 2026-12 | 168 | 134 | 6 | 10 | 121 | 233 | 26 | 5 | 9 | 0 | 0 | 712 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 158 | 7 | 21 | 499 | 1 | 701 |
+| 2026-12 | 8 | 5 | 2 | 158 | 7 | 21 | 510 | 1 | 712 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 120 | 9 | 12 | 246 | 169 | 145 | 701 |
+| 2026-12 | 130 | 9 | 12 | 246 | 170 | 145 | 712 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -557,3 +557,14 @@ every total and trend below leaves them out.
 | D3293 | 2026-12-23 | compiler | the head of a match could use a reference whose owner was released when the match gave its value to a binding of the same name | type system | #2335 |
 | D3294 | 2026-12-23 | kernel | the report of a fan the temperature switched went to the live console at any time, so after the repair of D3242 it could still split the echo of a typed command or the raw echo bytes that kernelcheck-rpi5 compares | test | #2322 |
 | D3295 | 2026-12-23 | tooling | scripts/ext2_host.py replay, the command that a failed campaign names, ended in a NameError: an edit meant for the loop of nearfull also reached the loop of replay | build check | #1998,#1086 |
+| D3296 | 2026-12-23 | compiler | a kept loop interval could name a binding of the body, and the next iteration read it about the new value | type system | #2017 |
+| D3297 | 2026-12-23 | compiler | a kept loop interval could name the counter of its own `for` loop, with the same effect | type system | #2017 |
+| D3298 | 2026-12-23 | compiler | a u8 or u32 sum whose atoms cancel was held to the pointer width, so a wrapped value counted as the mathematical one | type system | #2018 |
+| D3299 | 2026-12-23 | compiler | the bound of a filling loop was read at its version after the loop, so elements nobody wrote counted as initialized; an `if` whose other arm wrote the index was refused | type system | #2280 |
+| D3300 | 2026-12-23 | compiler | padding that a loop body made undefined counted as initialized after the loop and in the next iteration | type system | #2285 |
+| D3301 | 2026-12-23 | compiler | what the right operand of && or || made undefined was forgotten, for padding, selectors and owners | type system | #2019 |
+| D3302 | 2026-12-23 | compiler | a call result kept for a later match gave padding back that a store in between had made undefined | type system | #2286 |
+| D3303 | 2026-12-23 | compiler | a struct stored through a reference, a pointer, an element, a mutable slice or a callee that writes a scratch global left padding initialized | type system | #2287 |
+| D3304 | 2026-12-23 | compiler | a range in an ensures over the bytes of a struct made the whole struct initialized at the caller | type system | #2283 |
+| D3305 | 2026-12-23 | compiler | an array name passed to zero_fill or as an out pointer made the whole array initialized though one element is written | type system | #2342 |
+| D3306 | 2026-12-23 | compiler | zero_fill of a pointee or of a slice of structs stored the zero value of the type, which writes the fields only, while init flow counted the padding as initialized | test | #2282 |
