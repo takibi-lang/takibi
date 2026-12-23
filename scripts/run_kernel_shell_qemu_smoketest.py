@@ -6,10 +6,12 @@ import pty
 import re
 import select
 import signal
+import socket
 import subprocess
 import shutil
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 from lease_wait import lease_pending, timed_out_waiting
@@ -193,17 +195,21 @@ def verify_uart_transcript(pid, terminal_transcript, stop_marker, command):
 
 
 def verify_http(url):
-    for request_number in range(1, 3):
-        with urllib.request.urlopen(url, timeout=5) as response:
-            body = response.read()
-            if response.status != 200:
-                raise RuntimeError(
-                    f"HTTP request {request_number} returned {response.status}"
-                )
-            if HTTP_BODY_MARKER not in body:
-                raise RuntimeError(
-                    f"HTTP request {request_number} missed the index marker"
-                )
+    # A browser opens a connection it may never use. The bridge used to wait
+    # for that one's request and served no page until it closed.
+    address = urllib.parse.urlsplit(url)
+    with socket.create_connection((address.hostname, address.port), timeout=5):
+        for request_number in range(1, 3):
+            with urllib.request.urlopen(url, timeout=5) as response:
+                body = response.read()
+                if response.status != 200:
+                    raise RuntimeError(
+                        f"HTTP request {request_number} returned {response.status}"
+                    )
+                if HTTP_BODY_MARKER not in body:
+                    raise RuntimeError(
+                        f"HTTP request {request_number} missed the index marker"
+                    )
 
 
 def run_one(command, http_offset):
