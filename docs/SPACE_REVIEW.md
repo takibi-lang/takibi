@@ -2362,3 +2362,11 @@ and test images alike. No data or BSS symbol changes size and
 only. The boot copies the image to USB in 128 write commands instead of 96:
 232 to 458 ms in five boots, 158 to 436 ms in 44 boots before. No allocator,
 pool or stack size changes. Adopted.
+
+## #2017, #2018, #2280: an initialization fact names the value it was proved for (measured)
+
+A rule of the compiler's initialization check; no code generation changes.
+The compiler with this branch and the two next to it (#2017, #2285, #2283)
+compiles the 31 kernel commands of a build to the same objects as the
+compiler of issue #1749. No kernel source changes. The pool workload is not
+repeated. Adopted.
