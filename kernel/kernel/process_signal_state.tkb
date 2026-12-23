@@ -23,6 +23,17 @@
 // signal is sent before the change or after it, as Linux's siglock orders
 // them. The process itself may read the table without the lock, because
 // nobody else writes it.
+//
+// Current limitations, which nothing here enforces:
+//
+// - The compiler keeps other files away from the parts. Inside this file a
+//   function could still name `part` through a record it reached with another
+//   authority; that is checked by reading.
+// - process_signal_actions_copy takes any owner of a process. Its one caller,
+//   fork, gives the owner of a child that is not published yet, so no CPU
+//   runs that child.
+// - The masks repeat what the action table says. That each writer of the
+//   table writes them too is checked by reading, not by the compiler.
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/kernel/wait_status.tkb";

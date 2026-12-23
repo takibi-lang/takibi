@@ -7,6 +7,17 @@
 //   read it from other CPUs. Every view of it takes the guard of that lock.
 // - ProcessIdentityPart is what only the process itself uses, or whoever
 //   creates it before it is published.
+//
+// Current limitations, which nothing here enforces:
+//
+// - The compiler keeps other files away from the parts. Inside this file a
+//   function could still name `part` through a record it reached with another
+//   authority; that is checked by reading.
+// - process_identity_inherit takes any owner of a process. Its one caller,
+//   fork, gives the owner of a child that is not published yet, so no CPU
+//   runs that child.
+// - The readers for the debugger trust MachineStopped: a CPU that did not
+//   stop may be writing.
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 
