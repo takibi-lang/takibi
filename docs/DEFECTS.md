@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2416 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2425 | 2026-10-12 .. 2026-12-22 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,12 +79,12 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 345 |
+| compiler | 353 |
 | kernel | 678 |
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 593 |
+| tooling | 594 |
 | docs | 101 |
 | hardware | 12 |
 | other | 34 |
@@ -98,21 +98,21 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 20 |
 | runtime-check | 11 |
-| test | 766 |
+| test | 767 |
 | qemu | 51 |
 | hardware | 51 |
-| review | 1380 |
+| review | 1388 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 323 |
+| type system | 331 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 789 |
-| test | 531 |
+| test | 532 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 92 | 129 | 6 | 10 | 120 | 219 | 25 | 4 | 9 | 0 | 0 | 614 |
+| 2026-12 | 100 | 129 | 6 | 10 | 120 | 220 | 25 | 4 | 9 | 0 | 0 | 623 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 153 | 6 | 15 | 425 | 1 | 614 |
+| 2026-12 | 8 | 4 | 2 | 154 | 6 | 15 | 433 | 1 | 623 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 57 | 9 | 12 | 239 | 152 | 145 | 614 |
+| 2026-12 | 65 | 9 | 12 | 239 | 153 | 145 | 623 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -464,3 +464,12 @@ every total and trend below leaves them out.
 | D3086 | 2026-12-22 | compiler | a place taken empty through an accessor call was still known empty after the accessor's index argument was assigned, so the put wrote over another record's live value and lost it | type system | #1714,#2097 |
 | D3087 | 2026-12-22 | compiler | two facts keyed by a local survived a store through an earlier pointer to it: the initialized state of a scratch element selected by it, and the witness that keeps a handle alive | type system | #1714 |
 | D3088 | 2026-12-22 | worker-slip | the first version of the #1714 fix asked whether a global name was ever bound locally, which an earlier inner shadow defeated, and its lock identity rule covered a bare index only and missed a field index | test | #1714 |
+| D3100 | 2026-12-22 | compiler | an index, a field or a slice that only a later part of the same assignment or slice expression initializes was accepted as initialized, so the store went through an unset index | type system | #2256 |
+| D3101 | 2026-12-22 | compiler | a slice or a reference was used after a later operand of the same expression had released its owner: a subslice bound, slice_copy, slice_eq, zero_fill, for-in, and stores through a field or a pointer | type system | #2257,#2184 |
+| D3102 | 2026-12-22 | compiler | a handle argument was read by the callee after a later argument had destroyed the object that it names | type system | #2254 |
+| D3103 | 2026-12-22 | compiler | a guard given as an argument counted as released while the later arguments still ran, so they could take a lower ranked or the same lock, block, or unmask IRQs under it | type system | #2248 |
+| D3104 | 2026-12-22 | compiler | one call could borrow an owner and consume it with a later argument, and the callee used it after the release | type system | #1747 |
+| D3105 | 2026-12-22 | compiler | a later argument could give up the guard of a guarded_ref slice that an earlier argument passes, and a replacement value the guard of its own place_put | type system | #1778 |
+| D3106 | 2026-12-22 | compiler | an interrupt function could be called with IRQs unmasked when its own argument released the guard | type system | #2200 |
+| D3107 | 2026-12-22 | compiler | a place emptied by an argument stayed known empty after the callee, which has the guard, could fill it, so a put could lose an owner | type system | #2256 |
+| D3108 | 2026-12-22 | tooling | the reference interpreter did not report a stale handle that was loaded for a waiting argument | test | #2254 |
