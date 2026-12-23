@@ -2429,6 +2429,7 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
                       kind: PendingTcpKind, frame: borrow [u8; 1514..],
                       frame_length: usize, kept_slot: usize)
         -> usize !{unsafe} {
+    let generation: usize = tcp_connection_identity(connection_owner);
     let conn: &mut TcpConnection = tcp_connection_of(connection_owner);
     match tcp_retx_take() {
         Place::Empty => {
@@ -2451,8 +2452,7 @@ fn pending_tcp_record(ready: borrow NetRxCanAcquire[net], connection_owner: borr
             // already zeroed all of it.
             task_mutex_init(&entry.mutex);
             entry.connection = conn.self_address;
-            entry.connection_generation =
-                tcp_connection_identity(connection_owner);
+            entry.connection_generation = generation;
             entry.kind = kind;
             entry.frame_length = frame_length;
             entry.expected_ack = conn.snd_nxt;
@@ -2684,9 +2684,9 @@ fn pending_tcp_ack_matches(frame: borrow [u8; 1514..], len: i32,
 // against every entry this connection still has outstanding, and each one
 // it acknowledges released. The caller holds the network capability, which
 // is what keeps a second walker off the stack-wide chain (#838).
-fn pending_tcp_ack_frame(held: borrow NetPacket[pb, po, net], conn: borrow &mut TcpConnection,
-                         frame: borrow [u8; 1514..], len: i32) !{unsafe} {
+fn pending_tcp_ack_frame(held: borrow NetPacket[pb, po, net], conn: borrow &mut TcpConnection, len: i32) !{unsafe} {
     let mut link: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = retx_chain_take(retx_chain_turn_rx(held));
+    let frame = net_rx_frame(held);
     let mut kept: Place(exists p: addr. exists k: usize. RegionSlot(RetxEntry)[p, k]) = Place::Empty;
     let mut walking: bool = true;
     while (walking) {
@@ -3067,8 +3067,8 @@ fn pending_tcp_service_once(conn: borrow &mut TcpConnection,
         NetRxAcquire::None(next) => { ready = next; }
         NetRxAcquire::Acquired(acquired) => {
             let len: i32 = net_rx_len(acquired);
+            pending_tcp_ack_frame(acquired, conn, len);
             let frame = net_rx_frame(acquired);
-            pending_tcp_ack_frame(acquired, conn, frame, len);
             match tcp_parse_segment(frame, len) {
                 TcpSegmentParseResult::Reject => {
                     ready = net_rx_release(acquired);
@@ -3348,6 +3348,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                           ready_in: sink NetRxCanAcquire[net])
         -> KernelTcpAcceptStep[net] !{unsafe} {
     let mut ready = ready_in;
+    let own_slot: usize = tcp_connection_slot(owner);
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     // Another receive waiter can acquire the final ACK first and complete
     // this half-open connection through tcp_route_received_segment(). The
@@ -3412,7 +3413,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                                       slice_eq(ip[IP_SRC..<IP_DST],
                                           remote_ip_bytes[0..<4]))) &&
                                     tcp_tuple_held_elsewhere(
-                                        tcp_connection_slot(owner), port,
+                                        own_slot, port,
                                         ip[IP_SRC..<IP_DST],
                                         header.src_port) == false) {
                                     handled_current = true;
@@ -3495,7 +3496,7 @@ fn kernel_tcp_accept_step(owner: borrow TcpConnectionOwner[connection_pool, conn
                             }
                             if (handled_current == false) {
                                 match tcp_route_received_segment(
-                                        tcp_connection_slot(owner),
+                                        own_slot,
                                         frame, header) {
                                     TcpReceiveRouteResult::NoReceiver => {
                                         let source_ip =
@@ -3938,6 +3939,7 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
                            ready_in: sink NetRxCanAcquire[net])
         -> KernelTcpReceiveResult[net] !{unsafe} {
     let mut ready = ready_in;
+    let own_slot: usize = tcp_connection_slot(owner);
     let conn: &mut TcpConnection = tcp_connection_of(owner);
     if (conn.receive_waiting == false) {
         conn.receive_started_at = counter_read();
@@ -3960,10 +3962,10 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
         }
         NetRxAcquire::Acquired(acquired) => {
             let len: i32 = net_rx_len(acquired);
-            let frame = net_rx_frame(acquired);
             if (conn.retx_count != 0) {
-                pending_tcp_ack_frame(acquired, conn, frame, len);
+                pending_tcp_ack_frame(acquired, conn, len);
             }
+            let frame = net_rx_frame(acquired);
             let mut disposition: TcpReceiveDisposition =
                 TcpReceiveDisposition::ProtocolDrop;
             let mut payload_fin: bool = false;
@@ -4050,7 +4052,7 @@ fn kernel_tcp_receive_once(owner: borrow TcpConnectionOwner[connection_pool, con
                         }
                     } else {
                         match tcp_route_received_segment(
-                                tcp_connection_slot(owner), frame, header) {
+                                own_slot, frame, header) {
                             TcpReceiveRouteResult::NoReceiver => {}
                             TcpReceiveRouteResult::Routed => {
                                 disposition = TcpReceiveDisposition::Routed;

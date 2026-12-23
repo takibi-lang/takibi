@@ -11148,16 +11148,6 @@ fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
                             state != ProcessSlotState::Reaping && armed != 0) {
                             let mut rearmed: u64 = armed;
                             if (now >= armed) {
-                                match scheduled_process_handle_of_slot(guard, slot) {
-                                    ProcessHandleOfSlot::Absent => {}
-                                    ProcessHandleOfSlot::Live(handle) => {
-                                        match kernel_process_signal_deliver_to(
-                                                guard, handle, PROCESS_SIGALRM, 0) {
-                                            ProcessSignalSendResult::Missing => {}
-                                            ProcessSignalSendResult::Delivered => {}
-                                        }
-                                    }
-                                }
                                 let interval: u64 = record.itimer_real_interval_ticks;
                                 rearmed = 0;
                                 if (interval != 0) {
@@ -11176,6 +11166,17 @@ fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
                                     }
                                 }
                                 record.itimer_real_due = rearmed;
+                                // The record is not used below: delivery makes its own view.
+                                match scheduled_process_handle_of_slot(guard, slot) {
+                                    ProcessHandleOfSlot::Absent => {}
+                                    ProcessHandleOfSlot::Live(handle) => {
+                                        match kernel_process_signal_deliver_to(
+                                                guard, handle, PROCESS_SIGALRM, 0) {
+                                            ProcessSignalSendResult::Missing => {}
+                                            ProcessSignalSendResult::Delivered => {}
+                                        }
+                                    }
+                                }
                             }
                             if (rearmed != 0 && (next_due == 0 || rearmed < next_due)) {
                                 next_due = rearmed;
@@ -12038,12 +12039,12 @@ private fn kernel_process_tick_wake_enqueue(
     let raw_core: usize = cpu_id();
     if (raw_core >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw_core;
+    let head: usize = tick_wake_head_of(guard, core);
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => { return; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
     record.tick_wake_core = core + 1;
-    let head: usize = tick_wake_head_of(guard, core);
     record.tick_wake_next = head;
     tick_wake_head_set(guard, core, slot.word | 1);
     let earliest: u64 = atomic_u64_cell_load(&kernel_process_tick_wake_due[core]);
@@ -12067,6 +12068,8 @@ private fn kernel_process_tick_wake_unlink(
     let core: {0..<KERNEL_MAX_CORES as usize} = raw_core;
     let target: usize = slot.word | 1;
     let after: usize = record.tick_wake_next;
+    record.tick_wake_core = 0;
+    record.tick_wake_next = 0;
     let head: usize = tick_wake_head_of(guard, core);
     if (head == target) {
         tick_wake_head_set(guard, core, after);
@@ -12087,8 +12090,6 @@ private fn kernel_process_tick_wake_unlink(
             }
         }
     }
-    record.tick_wake_core = 0;
-    record.tick_wake_next = 0;
 }
 
 // End one due wait from the tick. A deadline completes the timed syscall
@@ -14095,6 +14096,7 @@ private fn kernel_process_clone_frame_inputs_locked(
             child_record.saved_sp == 0) {
         return CloneFrameInputsResult::Missing;
     }
+    let child_sp: usize = child_record.saved_sp;
     let ProcessRecordLookup::Found(found_parent) =
         scheduled_process_record_of_locked(guard, physical) else {
             ProcessRecordLookup::Absent => { return CloneFrameInputsResult::Missing; }
@@ -14111,7 +14113,7 @@ private fn kernel_process_clone_frame_inputs_locked(
         return CloneFrameInputsResult::Missing;
     }
     let mut inputs: CloneFrameInputs =
-        { physical.generation, child.generation, child_record.saved_sp };
+        { physical.generation, child.generation, child_sp };
     return CloneFrameInputsResult::Ready(inputs);
 }
 

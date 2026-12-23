@@ -2026,19 +2026,21 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
     let mut found_hole: bool = false;
     while (extent_index < pool.runtime_extent_count) {
         let extent: &mut PageExtent = page_extent_at(extents, extent_index);
-        if (extent.start >= extent.end ||
-            extent.start % PAGE_SIZE != 0 ||
-            extent.end % PAGE_SIZE != 0 ||
-            extent.first_index != next_index) {
+        let start: usize = extent.start;
+        let end: usize = extent.end;
+        let first_index: usize = extent.first_index;
+        if (start >= end ||
+            start % PAGE_SIZE != 0 ||
+            end % PAGE_SIZE != 0 ||
+            first_index != next_index) {
             return PageDiscontiguousProbeResult::Invalid;
         }
-        let pages: usize = (extent.end - extent.start) / PAGE_SIZE;
+        let pages: usize = (end - start) / PAGE_SIZE;
         if (pages == 0 || next_index > ~(0 as usize) - pages) {
             return PageDiscontiguousProbeResult::Invalid;
         }
-        let first_index: usize = extent.first_index;
         let last_index: usize = first_index + pages - 1;
-        match page_index_for_physical(pool, metas, extents, extent.start) {
+        match page_index_for_physical(pool, metas, extents, start) {
             PageIndexResult::NotManaged => {
                 return PageDiscontiguousProbeResult::Invalid;
             }
@@ -2051,7 +2053,7 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
                         return PageDiscontiguousProbeResult::Invalid;
                     }
                     PagePhysicalResult::Found(physical) => {
-                        if (physical != extent.start) {
+                        if (physical != start) {
                             return PageDiscontiguousProbeResult::Invalid;
                         }
                     }
@@ -2063,7 +2065,7 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
                 return PageDiscontiguousProbeResult::Invalid;
             }
             PagePhysicalResult::Found(physical) => {
-                if (physical != extent.end - PAGE_SIZE) {
+                if (physical != end - PAGE_SIZE) {
                     return PageDiscontiguousProbeResult::Invalid;
                 }
                 match page_index_for_physical(pool, metas, extents, physical) {
@@ -2079,13 +2081,12 @@ private fn page_discontiguous_extent_probe_locked(pool: borrow &mut BootPagePool
             }
         }
         if (extent_index + 1 < pool.runtime_extent_count) {
-            let following: &mut PageExtent =
-                page_extent_at(extents, extent_index + 1);
-            if (extent.end > (*following).start) {
+            let following: usize = page_extent_at(extents, extent_index + 1).start;
+            if (end > following) {
                 return PageDiscontiguousProbeResult::Invalid;
             }
-            if (extent.end < (*following).start) {
-                match page_index_for_physical(pool, metas, extents, extent.end) {
+            if (end < following) {
+                match page_index_for_physical(pool, metas, extents, end) {
                     PageIndexResult::Found(index) => {
                         return PageDiscontiguousProbeResult::Invalid;
                     }
