@@ -2370,3 +2370,11 @@ The compiler with this branch and the two next to it (#2017, #2285, #2283)
 compiles the 31 kernel commands of a build to the same objects as the
 compiler of issue #1749. No kernel source changes. The pool workload is not
 repeated. Adopted.
+
+## #2285, #2019, #2286, #2287: padding that becomes undefined reaches every state (measured)
+
+A rule of the compiler's initialization check; no code generation changes.
+The compiler with this branch and the two next to it (#2017, #2285, #2283)
+compiles the 31 kernel commands of a build to the same objects as the
+compiler of issue #1749. No kernel source changes. The pool workload is not
+repeated. Adopted.
