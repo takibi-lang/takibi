@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2507 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2508 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 410 |
-| kernel | 682 |
+| kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
 | test | 522 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 770 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1453 |
+| review | 1454 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
-| test | 547 |
+| test | 548 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 157 | 133 | 6 | 10 | 121 | 232 | 26 | 5 | 9 | 0 | 0 | 699 |
+| 2026-12 | 157 | 134 | 6 | 10 | 121 | 232 | 26 | 5 | 9 | 0 | 0 | 700 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 498 | 1 | 699 |
+| 2026-12 | 8 | 5 | 2 | 157 | 7 | 21 | 499 | 1 | 700 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 120 | 9 | 12 | 245 | 168 | 145 | 699 |
+| 2026-12 | 120 | 9 | 12 | 245 | 169 | 145 | 700 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -555,3 +555,4 @@ every total and trend below leaves them out.
 | D3291 | 2026-12-23 | compiler | the head of a match got the type of the binding the match gives its value to, so an integer passed as a bounded index or as &mut | type system | #2330 |
 | D3292 | 2026-12-23 | compiler | a second binding of a name in a block ended the loan of the outer reference, which was then used after its owner was released | type system | #2331 |
 | D3293 | 2026-12-23 | compiler | the head of a match could use a reference whose owner was released when the match gave its value to a binding of the same name | type system | #2335 |
+| D3294 | 2026-12-23 | kernel | the report of a fan the temperature switched went to the live console at any time, so after the repair of D3242 it could still split the echo of a typed command or the raw echo bytes that kernelcheck-rpi5 compares | test | #2322 |
