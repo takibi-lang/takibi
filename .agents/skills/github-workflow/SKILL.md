@@ -55,6 +55,28 @@ can act on a closing keyword even when the surrounding sentence negates it.
 For work that leaves an issue open, use `Refs #123` or `#123 remains open`.
 The shared commit-message hook rejects simple negated closing directives.
 
+## Defect labels
+
+Give every issue that reports a defect or vulnerability the `bug` label and
+one category label when it is created. Choose the first category that fits:
+
+- `soundness`: the compiler accepts a program that breaks safety without
+  `unsafe`.
+- `kernel-safety`: kernel memory corruption, stop, resource hold or data race.
+- `security`: permission, information leak or denial of service.
+- `data-loss`: file or network data is lost or corrupted.
+- `miscompile`: a wrong value or layout, with no safety break shown.
+- `linux-compat`: behaviour differs from Linux.
+- `diagnostics`: a correct program is refused, an error text is poor, or a
+  report is missing.
+- `tooling`: check scripts, build, lanes or land.
+- `intermittent`: an intermittent failure whose cause is not established.
+  Replace it with the real category once the cause is known.
+
+Proposals, unimplemented features, slow performance and audits of an
+unconfirmed suspicion do not take `bug`. Search the open issues of the same
+category before filing, so one defect is not reported twice.
+
 ## Protocol
 
 An issue-closing commit also requires one `Protocol:` trailer:
