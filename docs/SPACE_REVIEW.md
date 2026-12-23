@@ -2330,3 +2330,12 @@ own before checking and code generation.
 every data symbol and `usable_ram_start` are unchanged on both targets, and
 both production images are byte-identical. No kernel function had one of the
 shapes. The pool workload is not repeated. Adopted.
+
+## #2322 the fan's report goes to the retained log only (measured)
+
+`kernel_boot_log_only`, one more flag in each CPU's staged line and a boot
+check of such a line. `scripts/space_delta.py` against origin/main 4103ae9e1:
+text grows by 424 bytes on QEMU and by 456 on RPi5, the same for the
+production and the test images. Data, BSS, every data and BSS symbol size and
+`usable_ram_start` are unchanged: the flag takes padding. No allocator, pool
+or stack size changes. Adopted.
