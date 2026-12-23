@@ -257,6 +257,215 @@ let is_pointer t = match Ir_lower.shape t with
   | TypePtr _ | TypeAlignedPtr _ | TypeRef _ | TypeRefMut _ | TypeSlice _ -> true
   | _ -> false
 
+(* ---- An authority outlives its guards ----------------------------------- *)
+
+(* A guard is a linear value that a function's signature ties to an authority
+   it borrows, `-> Guard[id] @ id`. It holds no pointer, so it is followed here
+   by itself: the authority may not end while such a guard is still to be
+   consumed. A span has the same tie to the storage it was made from.
+
+   A value is known by the instruction that made it, a parameter by its
+   position. [Storage] is a local's own memory. *)
+type origin = Made of int | Given of int | Storage of int
+
+module Origins = Set.Make (struct type t = origin let compare = compare end)
+
+type held = {
+  inside : Origins.t Int_map.t;  (* the values each local holds *)
+  guards : Origins.t;            (* made on some path here and not consumed *)
+}
+
+let guard_name t = match Ir_lower.shape t with
+  | Ast.TypeView (name, _) | TypeIndexed (name, _) -> Some name | _ -> None
+
+(* The guard types: what some signature ties to an authority. *)
+let guard_types (program : Ir.program) = List.filter_map (fun (f : func) ->
+  match f.tied_to with
+  | From { authorities = _ :: _; _ } when Type_inf.is_linear_type f.ret -> guard_name f.ret
+  | _ -> None) program.functions
+
+(* [ends] is told every instruction where an authority in a local ends
+   without being consumed: its scope ends, or another value replaces it. *)
+let follow_guards p (f : func) ~guard_types ~ends ~report =
+  let locals = Hashtbl.create 16 and defs = Hashtbl.create 64 in
+  List.iter (fun (l : local) -> Hashtbl.replace locals l.local_id l) f.locals;
+  List.iter (fun b -> List.iter (fun (i : instr) -> Hashtbl.replace defs i.id i) b.instrs)
+    f.blocks;
+  let params = List.filter (fun (l : local) -> match l.kind with
+    | Param _ -> true | Binding | Slot -> false) f.locals in
+  let values = Hashtbl.create 64 and ties = Hashtbl.create 8 in
+  let settled = ref false in
+  let changed = ref false in
+  let merge table key found =
+    let old = Option.value (Hashtbl.find_opt table key) ~default:Origins.empty in
+    let all = Origins.union old found in
+    if not (Origins.equal old all) then begin
+      changed := true; Hashtbl.replace table key all end in
+  let value = function
+    | Const _ -> Origins.empty
+    | Value id -> Option.value (Hashtbl.find_opt values id) ~default:Origins.empty in
+  let tied o = Option.value (Hashtbl.find_opt ties o) ~default:Origins.empty in
+  let inside state id =
+    Option.value (Int_map.find_opt id state.inside) ~default:Origins.empty in
+  (* The local an argument was borrowed or converted from. *)
+  let rec root = function
+    | Const _ -> None
+    | Value id -> (match Hashtbl.find_opt defs id with
+        | Some { op = Borrow (_, _, { root = Local l; _ })
+                    | Subslice { base = { root = Local l; _ }; _ }
+                    | Load ({ root = Local l; _ }, _, (Copy | Reborrow _)); _ } ->
+            Hashtbl.find_opt locals l
+        | Some { op = Convert { operand; _ }; _ } -> root operand
+        | _ -> None) in
+  let name = function
+    | Given n -> (List.nth params n).name
+    | Storage l -> (Hashtbl.find locals l).name
+    | Made id ->
+        let stored = List.find_map (fun b -> List.find_map (fun (i : instr) -> match i.op with
+          | Store ({ root = Local l; path = []; _ }, _, Value v) when v = id ->
+              Option.map (fun (l : local) -> l.name) (Hashtbl.find_opt locals l)
+          | _ -> None) b.instrs) f.blocks in
+        Option.value stored ~default:"(unnamed)" in
+  let made = function
+    | Made id -> (Hashtbl.find defs id).loc
+    | Given n -> (List.nth params n).local_loc
+    | Storage l -> (Hashtbl.find locals l).local_loc in
+  let row ~loc ~form ~access text guard =
+    if !settled then Option.iter (fun add -> add
+      { through = "authority"; func = f.key; loc; made = made guard; rule = "B3"; form;
+        certain = true; access; against = false; text }) report in
+  let end_of ~loc ending guards =
+    Origins.iter (fun g ->
+      match Origins.choose_opt (Origins.inter (tied g) ending) with
+      | Some authority when not (Origins.mem g ending) ->
+          row ~loc ~form:"guard outlives its authority" ~access:End
+            (name authority ^ " / " ^ name g) g
+      | _ -> ()) guards in
+  (* A local's own authorities, not those a borrow gave it. *)
+  let owns id = match Hashtbl.find_opt locals id with
+    | Some { kind = Param (Borrowed | Borrowed_mut); _ } | None -> false
+    | Some l -> Ir_lower.is_owning l.local_ty in
+  let local_ends state ~loc ~at id ~storage =
+    let ending = if owns id then inside state id else Origins.empty in
+    if not (Origins.is_empty ending) && !settled then ends at;
+    end_of ~loc (if storage then Origins.add (Storage id) ending else ending) state.guards in
+  let put state id found = { state with inside = Int_map.add id found state.inside } in
+  let step (state, consumed) (i : instr) =
+    let give found = merge values i.id found in
+    let own = Origins.singleton (Made i.id) in
+    let made_by_call key arguments =
+      give own;
+      let tie authority = merge ties (Made i.id) authority in
+      match i.ty, Option.bind key (Hashtbl.find_opt p.functions) with
+      | Some ty, Some { tied_to = From { authorities; _ }; _ }
+        when authorities <> [] && Type_inf.is_linear_type ty ->
+          List.iter (fun n -> Option.iter (fun o ->
+            match root o with
+            | None -> tie (value o)
+            | Some l ->
+                tie (inside state l.local_id);
+                (* An authority without a name ends with this statement. *)
+                if l.kind = Slot && owns l.local_id then
+                  row ~loc:i.loc ~form:"guard outlives its authority" ~access:End
+                    ("(unnamed) / " ^ name (Made i.id)) (Made i.id))
+            (List.nth_opt arguments n)) authorities;
+          { state with guards = Origins.add (Made i.id) state.guards }
+      | _ -> state in
+    let next = match i.op with
+      | Storage_live id -> put state id Origins.empty
+      | Storage_dead id ->
+          local_ends state ~loc:i.loc ~at:i.id id ~storage:true;
+          { state with inside = Int_map.remove id state.inside }
+      | Load ({ root = Local id; path; _ }, _, use) ->
+          give (inside state id);
+          if use = Move && path = [] then put state id Origins.empty else state
+      | Store ({ root = Local id; path; _ }, _, v) ->
+          if path = [] then local_ends state ~loc:i.loc ~at:i.id id ~storage:false;
+          put state id (if path = [] then value v
+                        else Origins.union (value v) (inside state id))
+      | Exchange ({ root = Local id; _ }, v) ->
+          give (inside state id); put state id (Origins.union (value v) (inside state id))
+      (* What is stored elsewhere is not followed. *)
+      | Store (_, _, v) | Exchange (_, v) ->
+          { state with guards = Origins.diff state.guards (value v) }
+      | Consume { authority; _ } ->
+          let ending = value authority in
+          (* The arguments of one call are consumed together. *)
+          end_of ~loc:i.loc ending (Origins.union consumed state.guards);
+          { state with guards = Origins.diff state.guards ending }
+      | Cpu_end id -> local_ends state ~loc:i.loc ~at:i.id id ~storage:false;
+          put state id Origins.empty
+      | Convert { operand; _ } | Component (operand, _) -> give (value operand); state
+      | Mint (_, os) | Aggregate (_, os) ->
+          give (List.fold_left (fun all o -> Origins.union all (value o)) own os); state
+      | Io_span (Io_read_span o | Io_write_span o) ->
+          give own;
+          let stored_here (l : local) = match Ir_lower.shape l.local_ty, l.kind with
+            | (TypeArray _ | TypeNamed _), (Binding | Slot | Param (Owned | Sunk)) -> true
+            | _ -> false in
+          (match root o with
+           | Some l when stored_here l ->
+               merge ties (Made i.id) (Origins.singleton (Storage l.local_id))
+           | _ -> ());
+          { state with guards = Origins.add (Made i.id) state.guards }
+      | Call { callee = Direct key; arguments; _ } | Pool { body = key; arguments; _ }
+      | Protocol { body = key; arguments; _ } -> made_by_call (Some key) arguments
+      | _ -> (if i.ty <> None then give own); state in
+    let consumed = match i.op with
+      | Consume { authority; _ } ->
+          Origins.union consumed (Origins.inter (value authority) state.guards)
+      | _ -> Origins.empty in
+    (next, consumed) in
+  let start = List.mapi (fun n (l : local) -> (l.local_id, Origins.singleton (Given n))) params in
+  let incoming = Hashtbl.create 16 in
+  Hashtbl.replace incoming (List.hd f.blocks).label
+    { inside = Int_map.of_seq (List.to_seq start); guards = Origins.empty };
+  let walk b =
+    let state = Hashtbl.find incoming b.label in
+    let state, _ = List.fold_left step (state, Origins.empty) b.instrs in
+    match b.term with
+    | Return result when !settled ->
+        let returned = match result with Some o -> value o | None -> Origins.empty in
+        Int_map.iter (fun id _ ->
+          local_ends state ~loc:b.term_loc ~at:(-1) id ~storage:true) state.inside;
+        let named n = match f.tied_to with
+          | From { authorities; _ } -> List.mem n authorities | _ -> false in
+        let unnamed text = row ~loc:b.term_loc ~form:"signature does not name it"
+            ~access:Return_it text in
+        let is_guard = match guard_name f.ret with
+          | Some name -> List.mem name guard_types && Type_inf.is_linear_type f.ret
+          | None -> false in
+        Origins.iter (fun g ->
+          Origins.iter (function
+            | Given n when not (named n) ->
+                unnamed (name (Given n) ^ " / " ^ name g) g
+            | _ -> ()) (tied g);
+          (* Another function made this guard. Only its signature could tell
+             the caller what it still depends on. *)
+          match g with
+          | Given n when is_guard && not (named n) && (match f.tied_to with
+              | From { authorities = _ :: _; _ } -> false | _ -> true) -> unnamed (name g) g
+          | _ -> ()) returned;
+        state
+    | _ -> state in
+  let round () = List.iter (fun b ->
+    if Hashtbl.mem incoming b.label then
+      let out = walk b in
+      List.iter (fun label -> match Hashtbl.find_opt incoming label with
+        | None -> changed := true; Hashtbl.replace incoming label out
+        | Some old ->
+            let joined = {
+              inside = Int_map.union (fun _ a b -> Some (Origins.union a b)) old.inside out.inside;
+              guards = Origins.union old.guards out.guards } in
+            if not (Int_map.equal Origins.equal joined.inside old.inside
+                    && Origins.equal joined.guards old.guards) then begin
+              changed := true; Hashtbl.replace incoming label joined end)
+        (successors b.term)) f.blocks in
+  changed := true;
+  while !changed do changed := false; round () done;
+  settled := true;
+  List.iter (fun b -> if Hashtbl.mem incoming b.label then ignore (walk b)) f.blocks
+
 (* ---- One function ------------------------------------------------------- *)
 
 type state = {
@@ -278,7 +487,7 @@ let equal a b = Int_map.equal Refs.equal a.contents b.contents
 let value_key id = 2 * id
 let local_key id = 2 * id + 1
 
-let analyse p (f : func) ~report =
+let analyse p (f : func) ~ended ~report =
   let locals = Hashtbl.create 16 and defs = Hashtbl.create 64 in
   List.iter (fun (l : local) -> Hashtbl.replace locals l.local_id l) f.locals;
   let stores = Hashtbl.create 16 in
@@ -716,7 +925,12 @@ let analyse p (f : func) ~report =
               | No_borrow | Unknown -> not (lent_by_caller id || from_authority r.target) in
             if not (named || List.mem Effect_rules.loan_transfer_annotation f.effects) then
               unnamed ~certain Return_it "" r
-        | None -> ()) rs;
+        | None -> (match r.target.base with
+            (* The authority is a local of this function and ends with it. *)
+            | Of_local id when not (is_param id) && from_authority r.target
+                && Ir_lower.is_owning (Hashtbl.find locals id).local_ty ->
+                outlives ~loc ~rule:"B3" ~form:"outlives its place" ~certain Return_it "" r
+            | _ -> ())) rs;
     (* The one function whose signature names another authority than its body
        uses has to use the first one. *)
     match f.tied_to with
@@ -726,17 +940,9 @@ let analyse p (f : func) ~report =
              | None -> false) rs) ->
         Refs.iter (unnamed ~certain Return_it "") rs
     | _ -> () in
-  (* An authority is consumed, and what it gave is still used. *)
-  let check_end ~(instr : instr) ~state ~live authority =
-    let places = match authority with
-      | Value v ->
-          (match Hashtbl.find_opt defs v with
-           | Some { op = Load ({ root = Local id; path = []; _ }, _, Move); _ } ->
-               List.map (fun id -> { base = Of_local id; steps = []; exact = true;
-                                     under = Plainly }) (same_authority [] id)
-           | _ -> [])
-          @ List.map (fun r -> r.target) (Refs.elements (refs authority))
-      | Const _ -> [] in
+  let whole_local id = { base = Of_local id; steps = []; exact = true; under = Plainly } in
+  (* An authority in one of these places ends, and what it gave is still used. *)
+  let check_end ~(instr : instr) ~state ~live places =
     if !settled then Ints.iter (fun id ->
       let l = Hashtbl.find loans id in
       Refs.iter (fun lent ->
@@ -750,6 +956,21 @@ let analyse p (f : func) ~report =
                                            && inside o.steps lent.target.steps) places
         then outlives ~loc:instr.loc ~rule:"B3" ~form:"outlives its place" ~certain:true End ""
             { target = lent.target; loan = Some id }) l.targets) (live_loans state live) in
+  (* The scope of a local ends, and something that refers to it is still used. *)
+  let check_storage ~(instr : instr) ~state ~live id =
+    if !settled then
+      let live = Ints.remove (local_key id) live in
+      (* [follow_guards] has the rule for spans. *)
+      let is_span t = match Ir_lower.shape t with
+        | TypeNamed name | TypeIndexed (name, _) -> List.mem name spans | _ -> false in
+      let reached = Ints.fold (fun key acc ->
+        let ty, found = if key land 1 = 0
+          then (type_of (Value (key / 2)), refs (Value (key / 2)))
+          else ((Hashtbl.find locals (key / 2)).local_ty, held state (key / 2)) in
+        if is_span ty then acc else Refs.union acc found) live Refs.empty in
+      Refs.iter (fun r -> if own_storage r.target && r.target.base = Of_local id then
+        outlives ~loc:instr.loc ~rule:"F5" ~form:"outlives its place" ~certain:true End "" r)
+        reached in
   (* A call can end records of these kinds. Which ones is known only when both
      authorities have a constant index. *)
   let check_records ~(instr : instr) ~state ~live kinds direct arguments =
@@ -783,6 +1004,16 @@ let analyse p (f : func) ~report =
             | _ -> ()) live
       end
     end in
+
+  (* An authority without a name ends with its statement, so what it gives may
+     not be stored in a local and used later. *)
+  let nameless_authority loc rs =
+    Refs.iter (fun r -> match r.target.base with
+      | Of_local id when from_authority r.target
+          && (let l = Hashtbl.find locals id in
+              l.kind = Slot && Ir_lower.is_owning l.local_ty) ->
+          outlives ~loc ~rule:"B3" ~form:"outlives its place" ~certain:true End "" r
+      | _ -> ()) rs in
 
   let make_loan ?(authority = false) ?(view = false) ?(owners = []) (i : instr) ~exclusive ~range ~holders targets =
     (* The authority is lent for as long as what is reached with it. *)
@@ -961,12 +1192,20 @@ let analyse p (f : func) ~report =
           check_records ~instr:i ~state ~live:live_now p.kinds false arguments
       | _ -> () in
     ends_records ();
+    (* The scope of an authority ends, or another value takes its place. *)
+    if List.mem i.id ended then (match i.op with
+      | Storage_dead id | Cpu_end id | Store ({ root = Local id; _ }, _, _) ->
+          check_end ~instr:i ~state ~live:live_after [whole_local id]
+      | _ -> ());
     let span token =
       set (make_loan ~authority:true ~view:true i ~exclusive:false ~range:false ~holders:[]
         (Refs.map (fun r -> { r with target = extend r.target
           (Inside { pool = false; key = Any }) }) (refs token))); state in
     match i.op with
     | Storage_live id | Storage_dead id ->
+        (match i.op with
+         | Storage_dead _ -> check_storage ~instr:i ~state ~live:live_after id
+         | _ -> ());
         { state with contents = Int_map.remove id state.contents }
     | Load (place, how, use) ->
         let places, holders = resolve place in
@@ -992,6 +1231,10 @@ let analyse p (f : func) ~report =
         let places, holders = resolve place in
         use_holders holders;
         access (match how with Atomic _ -> Read | Plain | Volatile -> Write) places;
+        (match place with
+         | { root = Local id; path = []; _ } when Ints.mem (local_key id) live_after ->
+             nameless_authority i.loc (refs v)
+         | _ -> ());
         store place places (refs v) state
     | Exchange (place, v) ->
         let places, holders = resolve place in
@@ -1047,7 +1290,15 @@ let analyse p (f : func) ~report =
     | Protocol { body; arguments; sources; _ } ->
         call (Some body) arguments sources
     | Consume { authority; _ } ->
-        check_end ~instr:i ~state ~live:live_after authority; state
+        let places = match authority with
+          | Value v ->
+              (match Hashtbl.find_opt defs v with
+               | Some { op = Load ({ root = Local id; path = []; _ }, _, Move); _ } ->
+                   List.map whole_local (same_authority [] id)
+               | _ -> [])
+              @ List.map (fun r -> r.target) (Refs.elements (refs authority))
+          | Const _ -> [] in
+        check_end ~instr:i ~state ~live:live_after places; state
     | Io_span (Io_read_span o | Io_write_span o) -> set (refs o); state
     | Dma (Device_span { token; _ } | Region_span { region = token; _ }) ->
         span token
@@ -1203,8 +1454,12 @@ let findings (program : Ir.program) =
     | _ -> () in
   List.iter (fun (f : func) -> visit f.key) program.functions;
   let order = List.rev !order in
+  let guard_types = guard_types program in
   let round report = List.iter (fun (f : func) ->
-    if f.blocks <> [] then Hashtbl.replace p.summaries f.key (analyse p f ~report)) order in
+    if f.blocks <> [] then begin
+      let ended = ref [] in
+      follow_guards p f ~guard_types ~ends:(fun at -> ended := at :: !ended) ~report;
+      Hashtbl.replace p.summaries f.key (analyse p f ~ended:!ended ~report) end) order in
   round None;
   let found = Hashtbl.create 256 in
   round (Some (fun x ->

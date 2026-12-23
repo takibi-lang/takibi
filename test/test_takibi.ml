@@ -43073,6 +43073,19 @@ let ir_borrow_tests =
     private inline fn payload(l: borrow Live[g]) -> *Rec @ g { return &rec; }
     private fn move_loan(l: borrow Live[g], r: borrow Running[g]) -> *Rec @ g !{loan_transfer} {
       return " ^ body ^ "; }" in
+  let guard_row = ["B3 guard outlives its authority, certain, authority"] in
+  let scope text = authority_guard_fixture ^ text in
+  let affine_scope text = "affine" ^ String.sub (scope text) 6
+      (String.length (scope text) - 6) in
+  let both_end = "fn close_both(g: sink ScopeGuard[id], p: sink ScopePhase[id]) {
+      scope_close(g); scope_end(p); } " in
+  let live text = "struct Rec { v: usize; } private let mut rec: Rec;
+    affine view Live[g: usize];
+    fn live(n: usize @ g) -> Live[g] { return view Live[g]; }
+    fn pass(l: sink Live[g]) -> Live[g] { return l; }
+    fn get(l: borrow Live[g]) -> *Rec @ g { return &rec; }
+    private fn move_loan(l: borrow Live[g], r: borrow Live[g]) -> *Rec @ g !{loan_transfer} {
+      return get(l); } " ^ text in
   let guard name expected text = case name expected
       (guarded_ref_base ^ "fn write_row(a: borrow []u8, g: borrow G1159[&m1159]) {
          guarded_ref(g, st1159.rows)[1].bytes[0] = 1; if (a.len > 0) { a[0] = 1; } }
@@ -43310,6 +43323,109 @@ let ir_borrow_tests =
       ["B3 signature does not name it, certain"] (transfer "&rec");
     case "B3 control: a loan_transfer that does" [] (transfer "payload(l)");
     (* A callee that ends records of a kind *)
+    (* An authority must outlive its guard. Affine authorities are used where a
+       linear one would also be a lost value. *)
+    refused "guard: the authority ends first" "cannot end authority 'p'" guard_row
+      (scope "fn f() { let p = scope_phase(); let g = scope_begin(p);
+         scope_end(p); scope_close(g); }");
+    refused "guard: the same after the guard was moved" "cannot end authority 'p'" guard_row
+      (scope "fn f() { let p = scope_phase(); let g = scope_begin(p); let alias = g;
+         scope_end(p); scope_close(alias); }");
+    case "guard control: the guard is closed first" []
+      (scope "fn f(b: bool) { let p = scope_phase(); if (b) { let g = scope_begin(p);
+           let alias = g; scope_close(alias); }
+         { let g = scope_begin(p); scope_close(g); } scope_end(p); }");
+    refused "guard: closed on one path only" "cannot end authority 'p'" guard_row
+      (scope "fn f(b: bool) { let p = scope_phase(); let g = scope_begin(p);
+         if (b) { scope_close(g); } scope_end(p); }");
+    refused "guard: closed on every path, but too late on one" "cannot end authority 'p'"
+      guard_row
+      (scope "fn f(b: bool) { let p = scope_phase(); let g = scope_begin(p);
+         if (b) { scope_close(g); scope_end(p); } else { scope_end(p); scope_close(g); } }");
+    case "guard control: closed in time on every path" []
+      (scope "fn f(b: bool) { let p = scope_phase(); let g = scope_begin(p);
+         if (b) { scope_close(g); } else { scope_close(g); } scope_end(p); }");
+    refused "guard: a guard of the turn before" "cannot" guard_row
+      (scope "fn f(p: borrow ScopePhase[&scope_word]) { let mut g = scope_begin(p);
+         for i: usize in 0..<2 { let q = scope_phase(); scope_close(g); g = scope_begin(q);
+           scope_end(q); } scope_close(g); }");
+    refused "guard: the scope of an affine authority ends" "cannot end authority 'p'" guard_row
+      (affine_scope "fn f() { let mut g = view ScopeGuard[&scope_word]; scope_close(g);
+         { let p = scope_phase(); g = scope_begin(p); } scope_close(g); }");
+    refused "guard: the authority has no name" "directly tracked" guard_row
+      (scope "fn f() { let g = scope_begin(scope_phase()); scope_close(g); }");
+    refused "guard: an affine authority has no name" "directly tracked" guard_row
+      (affine_scope "fn f() { let g = scope_begin(scope_phase()); scope_close(g); }");
+    refused "guard: the authority is overwritten" "cannot rebind authority 'p'" guard_row
+      (scope "fn f() { let mut p = scope_phase(); let g = scope_begin(p);
+         p = scope_phase(); scope_close(g); scope_end(p); }");
+    refused "guard: a shadowed guard is still held" "cannot rebind derived guard" guard_row
+      (scope "fn f() { let p = scope_phase(); let q = scope_phase(); let g = scope_begin(p);
+         { let g = scope_begin(q); scope_close(g); scope_end(p); }
+         scope_close(g); scope_end(q); }");
+    refused "guard: one call takes both" "another argument of the same call" guard_row
+      (scope (both_end ^ "fn f() { let p = scope_phase(); let g = scope_begin(p);
+         close_both(g, p); }"));
+    refused "guard: one call takes both, the guard has no name"
+      "another argument of the same call" guard_row
+      (scope (both_end ^ "fn f() { let p = scope_phase(); close_both(scope_begin(p), p); }"));
+    refused "guard: returned without its authority" "cannot be returned"
+      ["B3 signature does not name it, certain, authority"]
+      (scope "fn f(p: borrow ScopePhase[id]) -> ScopeGuard[id] { return scope_begin(p); }");
+    refused "guard: passed through a function that hides its authority" "cannot be returned"
+      ["B3 signature does not name it, certain, authority"]
+      (scope "fn f(g: sink ScopeGuard[id]) -> ScopeGuard[id] { return g; }");
+    case "guard control: the signature names the authority" []
+      (scope "fn f(p: borrow ScopePhase[id]) -> ScopeGuard[id] @ id {
+         let g = scope_begin(p); return g; }");
+    refused "guard: returned while its authority ends here" "cannot be returned" guard_row
+      (affine_scope "fn f() -> ScopeGuard[&scope_word] { let p = scope_phase();
+         return scope_begin(p); }");
+    refused "guard: a span is not ended on every path" "cannot end authority 'a'" guard_row
+      "fn f(ok: bool) { let mut a: [u8; 8]; let s = io_read_span(a as []u8);
+         if (ok) { io_span_end(s); } }";
+    refused "guard: a span is ended after its memory's scope" "cannot" guard_row
+      "fn f() { let mut z: [u8; 8]; let mut s = io_read_span(z as []u8);
+         { let mut a: [u8; 8]; io_span_end(s); s = io_read_span(a as []u8); }
+         io_span_end(s); }";
+    case "guard control: a span ends in the scope of its memory" []
+      "fn f(ok: bool) { { let mut a: [u8; 8]; let s = io_read_span(a as []u8);
+         if (ok) { io_span_end(s); } else { io_span_end(s); } } }";
+    (* The same for a pointer that an authority gives. *)
+    refused "B3: a pointer from an authority without a name" "directly tracked"
+      ["B3 outlives its place, certain, authority"]
+      (live "fn f() -> usize { let p = get(pass(live(1))); return p.v; }");
+    refused "B3: the same through a loan_transfer" "directly tracked"
+      ["B3 outlives its place, certain, authority"]
+      (live "fn f(l: borrow Live[1]) { let p = move_loan(l, live(1)); p.v = 1; }");
+    case "B3: a pointer after the scope of its affine authority"
+      ["B3 outlives its place, certain, authority"]
+      (live "fn f() -> usize { let mut p: *Rec = &rec;
+         { let l = live(1); p = get(l); } return p.v; }");
+    refused "B3: a pointer from a local affine authority is returned" "cannot be returned"
+      ["B3 outlives its place, unproven, authority"]
+      (live "fn f() -> *Rec { let l = live(1); return get(l); }");
+    refused "B3 control: nothing uses the pointer" "directly tracked" []
+      (live "fn f() { let p = get(live(1)); }");
+    case "B3 control: the authority is still there" []
+      (live "fn f() -> usize { let l = live(1); let p = get(l); return p.v; }");
+    (* The compiler accepts these three today. *)
+    case "F5: a reference is used after the scope of its local"
+      ["F5 outlives its place, certain"]
+      "struct V { a: u32; } fn look(r: borrow &V) -> u32 { return r.a; }
+       fn f() -> u32 { let mut y: V = {1}; let mut p: &V = &y;
+         { let mut x: V = {3}; p = &x; } return look(p); }";
+    case "F5: a pointer is" ["F5 outlives its place, certain"]
+      "fn f() -> u32 { let mut y: u32 = 1; let mut p: *u32 = &y;
+         { let mut x: u32 = 7; p = &x; } return *p; }";
+    case "F5: a slice is" ["F5 outlives its place, certain"]
+      "fn f() -> u8 { let mut y: [u8; 2] = {1, 1}; let mut p: []u8 = y as []u8;
+         { let mut x: [u8; 2] = {2, 2}; p = x as []u8; }
+         if (p.len > 0) { return p[0]; } return 0; }";
+    case "F5 control: it refers to something else by then" []
+      "struct V { a: u32; } fn look(r: borrow &V) -> u32 { return r.a; }
+       fn f() -> u32 { let mut y: V = {1}; let mut p: &V = &y; let mut n: u32 = 0;
+         { let mut x: V = {3}; p = &x; n = look(p); p = &y; } return n + look(p); }";
     refused "B9: another owner's record ends" "record mutation"
       ["B9 callee ends the record, unproven, authority"]
       (record "fn f(a: borrow Owner[x], b: sink Owner[y]) -> usize { let p = access(a); destroy(b);

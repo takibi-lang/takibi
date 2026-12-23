@@ -37,7 +37,8 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 | view plus owner | an owner is given to a call while a writable view of what it gives is live. The callee is not seen to use the place |
 | write through a shared borrow | B8 |
 | outlives its place | a borrow is returned, stored, or kept by a callee, and what it refers to ends first: a local of this function (F5), or what a `borrow` parameter or an authority lent (B3). Or an authority is consumed while something it gave is still used (B3) |
-| signature does not name it | the result refers to a `borrow` parameter or an authority that the signature does not name (B3). The caller cannot know how long it may use the result |
+| signature does not name it | the result refers to a `borrow` parameter or an authority that the signature does not name (B3). The caller cannot know how long it may use the result. The same for a guard, also one that came in as a parameter |
+| guard outlives its authority | a guard or a span is not consumed yet when what it depends on ends (B3): the authority is consumed, also by the call that takes the guard, it is overwritten, its scope ends, or it never had a name |
 | callee ends the record | a call can end records (`record_mutates_KIND`, in the callee, below it, or behind a function pointer) while a pointer into such a record is still used (B9) |
 
 ## What it follows
@@ -51,6 +52,12 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   the end of its owner or of its record.
 - Records of two authorities are apart only when both have a constant index and
   the indices differ. The record of a pool pin ends with the pin alone.
+- A local ends with its scope, and an authority also when another value replaces
+  it. An authority without a name ends with its statement.
+- A guard is a linear value that a signature ties to an authority,
+  `-> Guard[id] @ id`. It holds no pointer and is followed by itself, through
+  moves and into structs and variants. It must be consumed, so it counts as used
+  until then, also on a path that forgets it.
 - A callee keeps a parameter when it stores it in a global, behind a pointer,
   or in a callee that keeps it. An extern keeps a `&T` or `&mut T` parameter
   that is not `borrow`.
@@ -80,7 +87,10 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   keep a slice or a `*T`.
 - A pointer that was loaded from memory is not tied to the place it was loaded
   from. A slice is, when a parameter lent that place.
-- A guard that outlives the authority it depends on is a matter of ownership,
+- A guard that is stored in a global, behind a pointer or in a slot is not
+  followed any more.
+- An authority that nothing uses any more may end, although a pointer from it is
+  still in scope. Whether a linear authority is lost is a matter of ownership,
   and is not listed here.
 - An address that became an integer is no longer followed.
 - Two parameters are taken not to overlap. The caller is checked for that.
