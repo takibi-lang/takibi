@@ -2358,7 +2358,8 @@ fn kernel_listener_set_port(fd: usize, port: u16) -> bool {
     }
 }
 
-fn kernel_connected_fd_duplicate(old_fd: usize, new_fd: usize) -> bool !{unsafe} {
+// A new reference to whatever old_fd names, sockets included; new_fd is free.
+fn kernel_fd_duplicate(old_fd: usize, new_fd: usize) -> bool !{unsafe} {
     match unified_fd_duplicate(kernel_syscall_process_key(), old_fd,
                                new_fd) {
         UnifiedFdInstallResult::Invalid => { return false; }
@@ -2368,25 +2369,35 @@ fn kernel_connected_fd_duplicate(old_fd: usize, new_fd: usize) -> bool !{unsafe}
     }
 }
 
-// Keep ordinary file/terminal descriptor duplication separate from connected
-// socket ownership. dup3 uses this path when replacing a standard descriptor
-// with another non-socket object.
-fn kernel_regular_fd_duplicate(old_fd: usize, new_fd: usize) -> bool {
-    if (syscall_fd_is_plain(old_fd) == false) {
-        return false;
-    }
-    if (old_fd == new_fd) { return true; }
-    if (syscall_fd_is_plain(new_fd)) {
-        match unified_fd_close(kernel_syscall_process_key(), new_fd) {
-            UnifiedFdResult::Invalid => { return false; }
-            UnifiedFdResult::Ok => {}
+// GitHub issue #1986: what dup3 does with the descriptor it replaces, one
+// arm per kind, so a kind added later says how it closes. A connected
+// socket's close may wait for the connection's owner, so the caller does it.
+must_use variant KernelDupTarget { Free; Connected; Failed; }
+
+private fn kernel_dup_target_close(new_fd: usize) -> KernelDupTarget !{unsafe} {
+    match unified_fd_kind(kernel_syscall_process_key(), new_fd) {
+        UnifiedFdKind::Empty => { return KernelDupTarget::Free; }
+        UnifiedFdKind::Connection => { return KernelDupTarget::Connected; }
+        UnifiedFdKind::Listener => {
+            let closed: KernelDupTarget = kernel_dup_target_drop(new_fd);
+            // As close(2): the last reference resets the queue at once.
+            listener_orphans_reap();
+            return closed;
         }
+        UnifiedFdKind::Terminal => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::OpenFile => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::Directory => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::PipeRead => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::PipeWrite => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::ZeroDevice => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::NullDevice => { return kernel_dup_target_drop(new_fd); }
     }
-    match unified_fd_duplicate(kernel_syscall_process_key(), old_fd, new_fd) {
-        UnifiedFdInstallResult::Invalid => { return false; }
-        UnifiedFdInstallResult::RefOverflow => { return false; }
-        UnifiedFdInstallResult::NoMemory => { return false; }
-        UnifiedFdInstallResult::Ok => { return true; }
+}
+
+private fn kernel_dup_target_drop(new_fd: usize) -> KernelDupTarget !{unsafe} {
+    match unified_fd_close(kernel_syscall_process_key(), new_fd) {
+        UnifiedFdResult::Invalid => { return KernelDupTarget::Failed; }
+        UnifiedFdResult::Ok => { return KernelDupTarget::Free; }
     }
 }
 
@@ -2703,7 +2714,7 @@ private fn syscall_connected_release_frame(
     if (closed) {
         if (mode == SyscallConnectedRelease::Replace) {
             let mut result: usize = LINUX_EINVAL;
-            if (kernel_connected_fd_duplicate(source_fd, fd)) { result = fd; }
+            if (kernel_fd_duplicate(source_fd, fd)) { result = fd; }
             return syscall_finish_current(MaybeFrame::Frame(entry),
                 SyscallAction::Resume(result), resumed);
         }
@@ -3065,7 +3076,8 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
            kernel_connected_fd_is_open(1) == false &&
            kernel_connected_fd_is_open(5) == false &&
            kernel_connected_fd_is_open(6) == false &&
-           syscall_test_evidence_connected_close_calls() == 3 &&
+           // #1986 two more: A's first descriptor, then its duplicate.
+           syscall_test_evidence_connected_close_calls() == 5 &&
            // GitHub issue #761 added B's long and short reads and its
            // one-byte answer between them; #842 the blocked read on A.
            // #846 one more of each: A's unread byte and B's read.
@@ -3082,7 +3094,8 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
            syscall_test_evidence_connected_write_calls() == 12 &&
            // Count the bound/listening endpoint, not unrelated Created
            // sockets closed by descriptor-error probes before this fixture.
-           syscall_test_evidence_socket_close_calls() == 1 &&
+           // #1986: the listener closes twice, its duplicate last.
+           syscall_test_evidence_socket_close_calls() == 2 &&
            kernel_listener_state(4) == UnifiedListenerState::Closed;
     syscall_test_evidence_finish_socket_fixture();
     return valid;
@@ -8278,31 +8291,9 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
     return SyscallExt2ReadMode::None;
 }
 
-// A terminal, ext2 file, directory or pipe descriptor: the kinds whose
-// table entries fcntl, dup3 and close edit without reaching a socket's
-// state. A pipe end's last close reaches the pipe through the object
-// release (GitHub issue #1042), under the pipe's own lock.
-// GitHub issue #1980: one arm per descriptor kind, so a kind added later
-// does not compile until it says whether it is plain.
-fn syscall_fd_is_plain(fd: usize) -> bool {
-    match unified_fd_kind(kernel_syscall_process_key(), fd) {
-        UnifiedFdKind::Empty => { return false; }
-        UnifiedFdKind::Terminal => { return true; }
-        UnifiedFdKind::OpenFile => { return true; }
-        UnifiedFdKind::Directory => { return true; }
-        UnifiedFdKind::Listener => { return false; }
-        UnifiedFdKind::Connection => { return false; }
-        UnifiedFdKind::PipeRead => { return true; }
-        UnifiedFdKind::PipeWrite => { return true; }
-        UnifiedFdKind::ZeroDevice => { return true; }
-        UnifiedFdKind::NullDevice => { return true; }
-    }
-}
-
-// GitHub issue #1980: whether fcntl's F_SETFD and F_DUPFD reach a
-// descriptor, one arm per kind (0, or the errno). F_SETFD also edits a
-// socket's flag (#1901, #1913); F_DUPFD of a socket is EBADF here, where
-// Linux's f_dupfd (fs/fcntl.c) duplicates any descriptor.
+// GitHub issue #1980: whether an fcntl command reaches a descriptor, one
+// arm per kind (0, or the errno). A socket takes F_SETFD (#1901, #1913) and,
+// since #1986, F_DUPFD: Linux's f_dupfd (fs/fcntl.c) duplicates any open file.
 fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
     match unified_fd_kind(kernel_syscall_process_key(), fd) {
         UnifiedFdKind::Empty => { return LINUX_EBADF; }
@@ -8319,7 +8310,8 @@ fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
 }
 
 private fn syscall_fcntl_socket_admits(cmd: usize) -> usize {
-    if (cmd == LINUX_F_SETFD) { return 0; }
+    if (cmd == LINUX_F_SETFD || cmd == LINUX_F_DUPFD ||
+        cmd == LINUX_F_DUPFD_CLOEXEC) { return 0; }
     return LINUX_EBADF;
 }
 
@@ -12032,43 +12024,41 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         if (flags != 0 || oldfd == newfd) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
-        if (kernel_connected_fd_is_open(oldfd) == false) {
-            if (kernel_regular_fd_duplicate(oldfd, newfd) == false) {
+        // Linux's ksys_dup3 (fs/file.c) looks at both numbers before it
+        // closes anything.
+        if (unified_fd_kind(kernel_syscall_process_key(), oldfd) == UnifiedFdKind::Empty ||
+            newfd >= kernel_syscall_fd_limit_soft()) {
+            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
+        }
+        match kernel_dup_target_close(newfd) {
+            KernelDupTarget::Failed => {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
             }
-            return syscall_finish_current(frame, SyscallAction::Resume(newfd), current_authority);
-        }
-        if (syscall_fd_is_plain(newfd)) {
-            match unified_fd_close(kernel_syscall_process_key(), newfd) {
-                UnifiedFdResult::Invalid => {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-                }
-                UnifiedFdResult::Ok => {}
-            }
-        }
-        if (kernel_connected_fd_is_open(newfd)) {
-            match frame {
-                MaybeFrame::Frame(entry) => {
-                    if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
-                    return syscall_connected_release_frame(entry, current_authority,
-                        newfd, SyscallConnectedRelease::Replace, oldfd);
-                }
-                MaybeFrame::NoFrame => {
-                    if (kernel_connected_descriptor_close(newfd) == false) {
-                        return syscall_finish_current(MaybeFrame::NoFrame,
-                            SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+            KernelDupTarget::Free => {}
+            KernelDupTarget::Connected => {
+                match frame {
+                    MaybeFrame::Frame(entry) => {
+                        if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                        return syscall_connected_release_frame(entry, current_authority,
+                            newfd, SyscallConnectedRelease::Replace, oldfd);
                     }
-                    if (kernel_connected_fd_duplicate(oldfd, newfd) == false) {
+                    MaybeFrame::NoFrame => {
+                        if (kernel_connected_descriptor_close(newfd) == false) {
+                            return syscall_finish_current(MaybeFrame::NoFrame,
+                                SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+                        }
+                        if (kernel_fd_duplicate(oldfd, newfd) == false) {
+                            return syscall_finish_current(MaybeFrame::NoFrame,
+                                SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                        }
                         return syscall_finish_current(MaybeFrame::NoFrame,
-                            SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                            SyscallAction::Resume(newfd), current_authority);
                     }
-                    return syscall_finish_current(MaybeFrame::NoFrame,
-                        SyscallAction::Resume(newfd), current_authority);
                 }
             }
         }
-        if (kernel_connected_fd_duplicate(oldfd, newfd) == false) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+        if (kernel_fd_duplicate(oldfd, newfd) == false) {
+            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }
         return syscall_finish_current(frame, SyscallAction::Resume(newfd), current_authority);
     }

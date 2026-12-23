@@ -89,7 +89,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
         UnifiedFdAllocResult::Allocated(fd) => { fd }
     };
     let had_stdout: bool = kernel_syscall_terminal_is_open(1);
-    if (had_stdout && kernel_regular_fd_duplicate(1, saved_fd) == false) {
+    if (had_stdout && kernel_fd_duplicate(1, saved_fd) == false) {
         return false;
     }
     let owner = match tcp_connection_alloc() {
@@ -177,7 +177,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
         TcpConnectionTakeResult::Ready(after) => { kernel_connection_free_capped(after); }
     }
     kernel_connected_fd_clear(1);
-    if (had_stdout && kernel_regular_fd_duplicate(saved_fd, 1) == false) {
+    if (had_stdout && kernel_fd_duplicate(saved_fd, 1) == false) {
         ok = false;
     }
     kernel_connected_fd_clear(saved_fd);
