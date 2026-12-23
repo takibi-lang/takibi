@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2442 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2445 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -84,9 +84,9 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 599 |
+| tooling | 601 |
 | docs | 101 |
-| hardware | 12 |
+| hardware | 13 |
 | other | 34 |
 | worker-slip | 0 |
 | not-a-defect | 0 |
@@ -100,8 +100,8 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 767 |
 | qemu | 52 |
-| hardware | 52 |
-| review | 1400 |
+| hardware | 53 |
+| review | 1402 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,8 +111,8 @@ every total and trend below leaves them out.
 | type system | 340 |
 | compiler lint | 20 |
 | model check | 69 |
-| build check | 792 |
-| test | 534 |
+| build check | 793 |
+| test | 536 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 109 | 129 | 6 | 10 | 120 | 225 | 25 | 4 | 9 | 0 | 0 | 637 |
+| 2026-12 | 109 | 129 | 6 | 10 | 120 | 227 | 25 | 5 | 9 | 0 | 0 | 640 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 4 | 2 | 154 | 7 | 16 | 445 | 1 | 637 |
+| 2026-12 | 8 | 4 | 2 | 154 | 7 | 17 | 447 | 1 | 640 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 74 | 9 | 12 | 242 | 155 | 145 | 637 |
+| 2026-12 | 74 | 9 | 12 | 243 | 157 | 145 | 640 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -490,3 +490,6 @@ every total and trend below leaves them out.
 | D3144 | 2026-12-23 | tooling | the network peers accepted TCP frames from the guest without checking their IPv4 and TCP checksums, except in the echo exchange | test | #2135 |
 | D3145 | 2026-12-23 | worker-slip | the first packet header branch broke the import in the network readiness control, and its next form lacked the record that the edited control passes beside a CPU hog | build check | #2135 |
 | D3146 | 2026-12-23 | worker-slip | the path syscall branch removed one cast from the EL0 test and did not lower the recorded cast count of that file | build check | #2135 |
+| D3147 | 2026-12-23 | hardware | the pipelined MCU core (takibi-hardware Rv32.Pipeline) let the commit stage's decode, CSR read and trap decision reach the ALU operand, the branch, the redirect and the fetch queue enables in one cycle, so every nextpnr seed was limited to 41-44 MHz by a path most of whose decisions could not matter (takibi-hardware B-0077) | build check | #2001 |
+| D3148 | 2026-12-23 | tooling | the board UART capture (takibi-hardware scripts/uart_capture.sh) looked for the program's first line only after the loader had exited, so a loader that exits late shortened the host's time and a correct CoreMark run was refused (takibi-hardware B-0078) | test | #2001 |
+| D3149 | 2026-12-23 | tooling | the kernelsh-qemu HTTP bridge took one connection at a time and waited for its request without a limit, so a speculative connection a browser never used kept the page from loading | test | #2359 |
