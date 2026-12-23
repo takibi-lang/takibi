@@ -4282,6 +4282,36 @@ let check_null_pointer_literal loc (src_expr : Ast.expr) (tgt : ty) =
    than its bytes (Byte_claim), reading it could yield a false claim
    -- a refined field out of range, a bool that is neither -- so the cast
    needs `unsafe`. Casting to the source's own pointee makes no new claim. *)
+(* GitHub issue #2328: a private handle comes from its declaring file only,
+   and `unsafe` does not change that. Reading it out of a struct that a cast
+   laid over other bytes would make one too. *)
+let check_private_handle_field (senv : senv) loc pointee =
+  let rec walk seen (ty : Ast.type_expr) = match ty with
+    | Ast.TypePtr (Ast.TypeNamed name) | Ast.TypeAlignedPtr (_, Ast.TypeNamed name)
+      when StringSet.mem name !affine_opaque_names
+           || StringSet.mem name !linear_opaque_names ->
+        (match Hashtbl.find_opt private_opaque_types name with
+         | Some file when not (Module_scope.visible ~decl_file:file loc) ->
+             raise (TypeError (loc, Printf.sprintf
+               "this cast would make a value of private type '%s' outside \
+                its declaring file '%s' (that file's functions are the only \
+                legal source)" name file))
+         | _ -> ())
+    | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
+        if not (List.mem name seen) then
+          (match StringMap.find_opt name senv with
+           | Some (fields, _, _) ->
+               List.iter (fun (_, ty) -> walk (name :: seen) ty) fields
+           | None ->
+               List.iter (fun (_, payload) -> Option.iter (walk (name :: seen)) payload)
+                 (Option.value (Hashtbl.find_opt variant_defs name) ~default:[]))
+    | Ast.TypeVariant (name, _, targs) ->
+        walk seen (Ast.TypeNamed name); List.iter (walk seen) targs
+    | Ast.TypeArray (ty, _) | Ast.TypeIo ty | Ast.TypeExists (_, _, ty) -> walk seen ty
+    | Ast.TypeTuple ts -> List.iter (walk seen) ts
+    | _ -> () in
+  walk [] pointee
+
 let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
   let tgt_pointee = match tgt with
     | TPtr p | TAlignedPtr (_, p) -> Some p | _ -> None in
@@ -4293,6 +4323,7 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
     | _ -> false in
   match tgt_pointee with
   | Some p when not (same_pointee p) ->
+      check_private_handle_field senv loc (to_ast p);
       (match (byte_claim senv eenv (to_ast p)).bytes with
        | None -> ()
        | Some why ->
@@ -9244,7 +9275,18 @@ and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
    | Ast.IntLit _, (TPtr (TStruct token) | TAlignedPtr (_, TStruct token))
      when Dma_fixed_registry.record_of_token token <> None -> ()
    | Ast.IntLit _, (TPtr _ | TAlignedPtr _) ->
-       Local_bindings.Expr_table.replace direct_pointer_literals (written e) ()
+       Local_bindings.Expr_table.replace direct_pointer_literals (written e) ();
+       (* GitHub issue #2147: a literal written where a pointer is expected
+          makes the same pointer as the literal with a cast. *)
+       (match e.desc, repr expected with
+        | Ast.IntLit _, (TPtr (TIo _) | TAlignedPtr (_, TIo _)) -> ()
+        | Ast.IntLit _, (TPtr _ | TAlignedPtr _ as target) ->
+            check_private_type_construction e.loc (to_ast target);
+            check_kinded_ptr_cast_needs_unsafe e.loc e target;
+            check_aligned_ptr_cast_needs_unsafe e.loc e target;
+            check_null_pointer_literal e.loc e target;
+            check_raw_claim_needs_unsafe senv eenv e.loc TUsize target
+        | _ -> ())
    | _ -> ());
   let ty = check_expr_unrecorded senv eenv tyenv fenv e expected in
   (match e.desc with
@@ -9582,7 +9624,50 @@ let rewrite_letmatch_arm_bodies (name : string) (arms : Ast.match_arm list)
    raw_locals accumulates every Let type seen (including inside blocks/if/while)
    so that codegen can pre-allocate mutable locals at function entry. *)
 
+(* GitHub issue #2084: a loop body is typed once, so one identity made in it
+   stands for the value of every iteration. A binding declared outside the
+   loop carries its value into the next one and may not name it. An identity
+   of an outer place or value can be first asked for in the body; it is the
+   same in every iteration. *)
+let check_loop_identities tyenv ~before loc =
+  let outer key =
+    let rec go i after_dot =
+      if i >= String.length key then true
+      else
+        let j = ref i in
+        let word c = c <> '.' && c <> '[' && c <> ']' in
+        while !j < String.length key && word key.[!j] do incr j done;
+        let token = String.sub key i (!j - i) in
+        (token = "" || after_dot || int_of_string_opt token <> None
+         || StringMap.mem token tyenv)
+        && (!j >= String.length key || go (!j + 1) (key.[!j] = '.')) in
+    go 0 false in
+  let lasting = StringMap.fold (fun key identity ids ->
+    match static_repr identity with
+    | SParam (id, _) when outer key -> id :: ids
+    | _ -> ids) in
+  let lasting = lasting !value_static_identities
+    (lasting !place_static_identities []) in
+  StringMap.iter (fun name (ty, _) ->
+    List.iter (fun (id, what) ->
+      if id > before && not (List.mem id lasting) then
+        raise (TypeError (loc, Printf.sprintf
+          "'%s' is declared outside this loop, but its type names a value made \
+           in the loop body: %s; every iteration makes a new one, and '%s' \
+           may hold the one before (GitHub issue #2084)" name what name)))
+      (free_static_params ty)) tyenv
+
 let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
+    : tyenv * ty StringMap.t =
+  match s.desc with
+  | Ast.While _ | Ast.For _ | Ast.ForEach _ ->
+      let before = !next_static_id in
+      let result = infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop s in
+      if !next_static_id > before then check_loop_identities tyenv ~before s.loc;
+      result
+  | _ -> infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop s
+
+and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
     : tyenv * ty StringMap.t =
   match s.desc with
   | Break | Continue ->
@@ -12889,8 +12974,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      | Ast.StaticAssert _
      | Ast.Break | Ast.Continue -> ())
   in
+  (* GitHub issue #2215: a later one of the same name hides the first. *)
+  let reject_repeated loc describe names =
+    ignore (List.fold_left (fun seen name ->
+      if List.mem name seen then
+        raise (TypeError (loc, "duplicate " ^ describe name));
+      name :: seen) [] names) in
   let rec validate_toplevel_def = function
     | Ast.FuncDef f ->
+        reject_repeated f.def_loc
+          (fun name -> Printf.sprintf "parameter '%s' of '%s'" name f.name)
+          (List.map fst f.params);
         Option.iter
           (validate_effects ~allow_declaration_only:true ~allow_noreturn:true f.def_loc "function" f.name)
           f.effects;
@@ -12975,6 +13069,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         allow_implicit_static := false;
         List.iter validate_stmt_types f.body
     | Ast.ExternFuncDef (name, params, ret, effects, eloc) ->
+        reject_repeated eloc
+          (fun p -> Printf.sprintf "parameter '%s' of '%s'" p name)
+          (List.map fst params);
         if List.exists (fun (_, ty) -> Option.fold ~none:false ~some:type_contains_owner_prefix ty) params
            || Option.fold ~none:false ~some:type_contains_owner_prefix ret then
           raise (TypeError (eloc, "an extern function cannot carry an owner prefix invariant"));
@@ -13085,7 +13182,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                storage (OWNERSHIP_KERNEL.md 5.9)" gname));
           validate_nonparam_type gloc t) ty;
         Option.iter validate_expr_types init
+    | Ast.EnumDef (ename, _, cases, _) ->
+        reject_repeated Lexing.dummy_pos (Printf.sprintf "case '%s::%s'" ename)
+          (List.map fst cases)
     | Ast.StructDef (sname, fields, _, _, _, sloc) ->
+        reject_repeated sloc (Printf.sprintf "field '%s.%s'" sname)
+          (List.map fst fields);
         validation_static_scope := None;
         allow_implicit_static := false;
         List.iter (fun (fname, ty) ->
@@ -13179,6 +13281,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           validate_nonparam_type sloc ty;
           holder_named_self := false) fields
     | Ast.OwnedStructDef (sname, okind, params, fields, _, _, private_fields, _, sloc) ->
+        reject_repeated sloc (Printf.sprintf "field '%s.%s'" sname)
+          (List.map fst fields);
         Option.iter (fun (prefix : Init_state.owner_prefix) ->
           if okind <> Ast.KindLinear || not (List.mem prefix.owner private_fields)
               || not (List.mem prefix.extent private_fields) || prefix.owner = prefix.extent then
@@ -13613,7 +13717,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "exception_restore '%s' after_switch target '%s' is not defined"
               name target))) !after_switch;
         validate_exception_frame "exception_restore" name loc frame
-    | Ast.OpaqueStructDef _ | Ast.EnumDef _ | Ast.UseDef _
+    | Ast.OpaqueStructDef _ | Ast.UseDef _
     | Ast.GenericStructDef _ | Ast.ExternSymbolDef _ | Ast.ProtocolDef _ -> ()
     (* GitHub issue #732: a generic variant is checked as the variant it
        would be with every type parameter replaced by a plain stand-in;

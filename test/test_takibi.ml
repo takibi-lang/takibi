@@ -34001,6 +34001,100 @@ extern fn stop() !{noreturn};
     ok "an endless loop" "fn f() -> u32 { while (true) {} }";
     ok "a void function" "fn f(c: bool) { if (c) { return; } }" ]
 
+(* GitHub issues #2147, #2328, #2215: a literal is no way around the pointer
+   rules, a private handle is not made through a field, and a name is
+   declared once. *)
+let made_value_tests =
+  let case name run = Alcotest.test_case name `Quick run in
+  let bad name message src =
+    case (name ^ " is refused") (expect_type_error message src) in
+  let null = "writes a null raw pointer" in
+  let align = "asserts alignment with no evidence" in
+  let outside = "outside its declaring file 'permit.tkb'" in
+  let permit = "private affine opaque struct Permit;
+private let mut cell: usize;
+fn permit_take() -> *Permit { return &cell as *Permit; }
+fn permit_give(p: sink *Permit) {}" in
+  let foreign name src = case (name ^ " is refused")
+    (expect_type_error_files outside ["permit.tkb", permit; "user.tkb", src]) in
+  let aligned = "fn al(p: *align(16) u8) -> usize { return p as usize; }\n" in
+  let holder = "struct Raw { v: usize; }\nstruct Holder { p: *Permit; }\n" in
+  [ foreign "a literal as a private handle (#2147)" "fn f() { permit_give(1); }";
+    foreign "a literal bound as a private handle"
+      "fn f() { let p: *Permit = 2; permit_give(p); }";
+    bad "a literal as a linear handle" "asserts it is valid with no evidence"
+      "linear opaque struct Q;\nfn finish(q: sink *Q) {}\nfn f() { finish(1); }";
+    bad "a literal that is not aligned" align (aligned ^ "fn f() -> usize { return al(5); }");
+    case "an aligned literal is accepted" (expect_ok (aligned ^ "fn f() -> usize { return al(32); }"));
+    bad "a null argument" null "fn same(p: *u8) -> *u8 { return p; }\nfn f() -> *u8 { return same(0); }";
+    bad "a null binding" null "fn f() { let p: *u8 = 0; }";
+    bad "a null result" null "fn f() -> *u8 { return 0; }";
+    bad "a null global" null "let mut p: *u8 = 0;";
+    bad "a null assignment" null "let mut p: *u8;\nfn f() { p = 0; }";
+    bad "a literal address of a claiming type" "claims more than its bytes"
+      "struct R { b: bool; }\nfn f() { let p: *R = 4096; }";
+    case "a fixed address of plain data is accepted"
+      (expect_ok "fn f() { let p: *i32 = 0x09000000; }");
+    foreign "a private handle read through a field (#2328)"
+      (holder ^ "fn f() { let mut r: Raw = { 4096 }; let h = &r as *Holder; permit_give(h.p); }");
+    foreign "the same inside unsafe"
+      (holder ^ "fn f() !{unsafe} { let mut r: Raw = { 4096 }; let h = unsafe { &r as *Holder }; permit_give(h.p); }");
+    bad "a repeated parameter (#2215)" "duplicate parameter 'a' of 'f'" "fn f(a: u32, a: u32) {}";
+    bad "a repeated external parameter" "duplicate parameter 'a' of 'f'" "extern fn f(a: u32, a: u32);";
+    bad "a repeated field" "duplicate field 'S.a'" "struct S { a: u32; a: u8; }";
+    bad "a repeated field of an owner" "duplicate field 'S.a'"
+      "linear struct S[n: usize] { a: usize @ n; a: u8; }";
+    bad "a repeated enum case" "duplicate case 'E::A'" "enum E: u8 { A = 0; A = 1; }" ]
+
+(* GitHub issue #2084: a value made in a loop body is new in every iteration. *)
+let loop_identity_tests =
+  let types = {|generic variant Maybe(T: type) { Nothing; Just(T); }
+struct Tag[n: usize] { private idx: usize @ n; }
+fn tag(i: usize @ n) -> Tag[n] { let mut l: Tag[n] = { i }; return l; }
+fn used(l: Tag[n], i: usize @ n) -> bool { return l.idx == i; }
+struct Rec { a: usize; b: usize; }
+fn atag(r: *Rec @ p) -> ATag[p] { let mut l: ATag[p] = { 0 }; return l; }
+struct ATag[p: addr] { private x: usize; }
+fn ause(l: ATag[p], r: *Rec @ p) {}
+fn any(k: usize) -> Maybe(exists n: usize. Tag[n]) { return Maybe::Just(tag(k)); }
+fn next(k: usize) -> usize { return k + 1; }
+let mut g: Rec;
+let mut garr: [Rec; 4];
+|} in
+  let bad name message src = Alcotest.test_case (name ^ " is refused") `Quick
+    (expect_type_error message (types ^ src)) in
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick
+    (expect_ok (types ^ src)) in
+  [
+    ok "one value named twice"
+      {|fn f(c: bool, a: usize, b: usize) -> bool { let mut r = true; let i = a; let mut kept = Maybe::Nothing; if (c) { kept = Maybe::Just(tag(i)); } match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, i); } } return r; }|};
+    bad "another value" "static value mismatch"
+      {|fn f(c: bool, a: usize, b: usize) -> bool { let mut r = true; let i = a; let mut kept = Maybe::Nothing; if (c) { let j = b; kept = Maybe::Just(tag(j)); } match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, i); } } return r; }|};
+    bad "an inner let of the same name" "static value mismatch"
+      {|fn f(c: bool, a: usize, b: usize) -> bool { let mut r = true; let i = a; let mut kept = Maybe::Nothing; if (c) { let i = b; kept = Maybe::Just(tag(i)); } match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, i); } } return r; }|};
+    ok "an outer value named in a loop"
+      {|fn f(c: bool, a: usize, b: usize) -> bool { let mut r = true; let i = a; let mut kept = Maybe::Nothing; for k: usize in 0..<2 { kept = Maybe::Just(tag(i)); } match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, i); } } return r; }|};
+    bad "a let of the iteration before (#2084)" "is declared outside this loop"
+      {|fn f() -> bool { let mut r = true; let mut kept = Maybe::Nothing; for k: usize in 0..<2 { let n = next(k); match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, n); } } kept = Maybe::Just(tag(n)); } return r; }|};
+    bad "the same in a while loop" "is declared outside this loop"
+      {|fn f() -> bool { let mut r = true; let mut k: usize = 0; let mut kept = Maybe::Nothing; while (k < 2) { let n = next(k); match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, n); } } kept = Maybe::Just(tag(n)); k = k + 1; } return r; }|};
+    bad "the counter of the iteration before" "is declared outside this loop"
+      {|fn f() -> bool { let mut r = true; let mut kept = Maybe::Nothing; for n: usize in 0..<2 { match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, n); } } kept = Maybe::Just(tag(n)); } return r; }|};
+    bad "the element of the iteration before" "is declared outside this loop"
+      {|fn f(s: []usize) -> bool { let mut r = true; let mut kept = Maybe::Nothing; for n in s { match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, n); } } kept = Maybe::Just(tag(n)); } return r; }|};
+    bad "an opened value of the iteration before" "is declared outside this loop"
+      {|fn same(a: Tag[n], b: Tag[n]) -> bool { return a.idx == b.idx; } fn f() -> bool { let mut r = true; let mut kept = Maybe::Nothing; for k: usize in 0..<2 { match any(k) { Maybe::Nothing => {} Maybe::Just(t) => { match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = same(l, t); } } kept = Maybe::Just(t); } } } return r; }|};
+    ok "a binding of the body"
+      {|fn f() -> bool { let mut r = true; for k: usize in 0..<2 { let n = next(k); let mut kept = Maybe::Nothing; kept = Maybe::Just(tag(n)); match kept { Maybe::Nothing => {} Maybe::Just(l) => { r = used(l, n); } } } return r; }|};
+    ok "the address of a global named in a loop"
+      {|fn f() { let mut kept = Maybe::Nothing; for k: usize in 0..<2 { kept = Maybe::Just(atag(&g)); } match kept { Maybe::Nothing => {} Maybe::Just(l) => { ause(l, &g); } } }|};
+    ok "a hidden value kept across iterations"
+      {|fn f() { let mut kept: Maybe(exists n: usize. Tag[n]) = Maybe::Nothing; for k: usize in 0..<2 { let n = next(k); kept = Maybe::Just(tag(n)); } }|};
+    bad "an indexed place of the iteration before" "is declared outside this loop"
+      {|fn f() { let mut kept = Maybe::Nothing; for k: usize in 0..<2 { let j: {0..<4 as usize} = k; match kept { Maybe::Nothing => {} Maybe::Just(l) => { ause(l, &garr[j]); } } kept = Maybe::Just(atag(&garr[j])); } }|};
+    ok "a pointer named before the loop"
+      {|fn f(p: *Rec) { let q = p; let mut kept = Maybe::Nothing; for k: usize in 0..<2 { kept = Maybe::Just(atag(q)); } match kept { Maybe::Nothing => {} Maybe::Just(l) => { ause(l, q); } } }|} ]
+
 (* GitHub issues #2145, #2144, #2146: a number whose type is still open is
    judged by the type that the rest of the program gives it. *)
 let open_number_tests =
@@ -45081,6 +45175,8 @@ let named_groups_unisolated = [
   "type-argument-walk", type_argument_walk_tests;
   "proved-value", proved_value_tests;
   "open-end", open_end_tests;
+  "made-value", made_value_tests;
+  "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "function-names", function_name_tests;

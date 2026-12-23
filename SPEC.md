@@ -2101,6 +2101,14 @@ The slice returned by `net_rx_frame` is separately tied to `desc` by its
 region-annotated return type. Consuming the RX owner, whether for release or
 TX start, invalidates later use of that slice in the caller.
 
+The parameters of a function, the fields of a struct and the cases of an
+enum have different names.
+
+A value made in a loop body, by a `let`, a binder or an opened package, is a
+new one in every iteration, so its identity may not occur in the type of a
+binding declared outside that loop (GitHub issue #2084). Declare the binding
+in the body, or give it a type with an `exists`.
+
 Two independently opened packages receive distinct identities. They cannot
 be passed to a function requiring the same static index merely because their
 runtime values happen to be equal. This is the B1/Core property that an
@@ -6562,6 +6570,12 @@ Currently gates these six categories:
   reference, which is how the kernel already spells it. A null that arrives
   from a runtime integer cast is not a typing question: that cast needs
   `unsafe` above, and is a mint-site obligation.
+- A literal written where a pointer is expected, without a cast, follows the
+  rules of the literal with that cast: null, alignment, handles, private
+  types and pointees that claim more than their bytes.
+- A cast may not lay a type with a private handle inside, in a field or an
+  element, over other bytes outside the file that declares the handle.
+  `unsafe` does not allow it.
 - Casting **any** value -- literal-derived or not -- to an affine/linear
   opaque handle pointer requires `unsafe`, with the one exception of a real
   object's address (`&x`) (GitHub issue #325, narrowing #218's own
