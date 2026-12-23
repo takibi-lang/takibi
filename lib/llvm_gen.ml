@@ -3783,6 +3783,17 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          (GitHub issues #232, #1175, #2314). The hint is a plain integer of
          32 bits or more only: a u8 or u16 operand is held in 32 bits, and a
          literal at i8 beside it would be invalid IR. *)
+      (* A u8, u16, i8 or i16 is held in 32 bits. `+ - * <<` can leave its
+         width, and a wider use must not see that (GitHub issue #1752). *)
+      let narrow (ty, v) =
+        let i32 = i32_type context in
+        let sext t = build_sext (build_trunc v t "narrow" builder) i32 "narrow" builder in
+        (ty, match operand_base e with
+          | Some TypeU8 -> build_and v (const_int i32 0xFF) "narrow" builder
+          | Some TypeU16 -> build_and v (const_int i32 0xFFFF) "narrow" builder
+          | Some TypeI8 -> sext (i8_type context)
+          | Some TypeI16 -> sext (i16_type context)
+          | _ -> v) in
       let operand_hint = match wide_operand_base e, expected_ty with
         | (Some _ as base), _ -> base
         | None, Some ((TypeI32 | TypeI64
@@ -3948,7 +3959,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                                           ~ob:(e.loc, Range_obligation.Add, Range_obligation.Const e1, Some (Range_obligation.Range (c, d)))
                                     | _ -> canon_ty ty1))
                      in
-                     (ret_ty, sum)))
+                     narrow (ret_ty, sum)))
        | Sub ->
            (* Pointer difference is measured in elements; pointer - isize
               remains element-addressed GEP with a negated index. *)
@@ -3975,7 +3986,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                              (Type_inf.checked_sub b k)
                        | _ -> canon_ty ty1)
                 in
-                (ret_ty, diff))
+                narrow (ret_ty, diff))
        | Mul ->
            (* Range propagation (sync rule with type_inf.ml's Mul):
               {a..<b} * k (a positive compile-time constant expression)
@@ -4001,7 +4012,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                         Some (Range_obligation.Range (c, d)))
              | _ -> canon_ty ty1
            in
-           (ret_ty, build_mul v1 v2 "multmp" builder)
+           narrow (ret_ty, build_mul v1 v2 "multmp" builder)
        | Div ->
            emit_divisor_check e2.loc "division" ty2 v2;
            if not (is_unsigned ty1) then
@@ -4071,7 +4082,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                         then build_lshr v1 v2 "shrtmp" builder
                         else build_ashr v1 v2 "shrtmp" builder
            in (canon_ty ty1, result)
-       | Shl  -> (canon_ty ty1, build_shl v1 v2 "shltmp" builder)
+       | Shl  -> narrow (canon_ty ty1, build_shl v1 v2 "shltmp" builder)
        (* Range propagation: n % m where m is a positive constant and n is guaranteed non-negative.
           Symmetric condition with type_inf.ml: relaxing only one side causes a mismatch. *)
        | Mod  ->

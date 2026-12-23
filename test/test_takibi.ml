@@ -41229,6 +41229,18 @@ let pointer_width_fold_tests =
             (Printf.sprintf "fn f(v: %s) -> bool { return ~v > 32; }" ty))
             ~has:[Printf.sprintf "and i32 %%bnottmp, %d" mask] ~lacks:["slt"; "sgt"])
           [ "u8", 255; "u16", 65535 ]);
+    Alcotest.test_case
+      (Printf.sprintf "issue #1752: + - * << of a narrow type wrap before a wider use (%s)" triple)
+      `Quick (fun () ->
+        List.iter (fun op ->
+          let f ty = fn_ir triple "f" (Printf.sprintf
+            "fn f(a: %s, b: %s) -> u32 { return (a %s 3) as u32; }" ty ty op) in
+          expect (f "u8") ~has:[", 255"] ~lacks:[];
+          expect (f "u16") ~has:[", 65535"] ~lacks:[];
+          expect (f "i8") ~has:["trunc i32 "; "sext i8 %narrow"] ~lacks:[];
+          expect (f "i16") ~has:["trunc i32 "; "sext i16 %narrow"] ~lacks:[];
+          expect (f "u32") ~has:[] ~lacks:["narrow"])
+          ["+"; "-"; "*"; "<<"]);
     (* GitHub issue #2314: a refined expected type is not a hint for the
        operands; they are computed at its base. *)
     Alcotest.test_case

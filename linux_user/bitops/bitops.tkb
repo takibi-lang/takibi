@@ -23,6 +23,7 @@
 //   0x0000000f   10 after += 5
 //   0x0000000c   15 after -= 3
 //   0x00000000   no wrong result in the rows of test_literal_operands
+//   0x00000000   the same for test_narrow_results
 
 fn test_bitops() -> i32 {
     // --- Flag manipulation: set / clear / toggle ---
@@ -102,7 +103,36 @@ fn test_literal_operands() {
     uart_println_hex(wrong);    // 0x00000000
 }
 
+// GitHub issue #1752: `+ - * <<` of a u8, u16 or i8 wrap at that width before
+// a wider use, as they do when the result is stored first.
+struct Wrapped { buf: [u8; 256]; after: [u8; 1024]; }
+let mut wrapped: Wrapped;
+noinline fn sum_store(a: u8, b: u8) { wrapped.buf[(a + b) as {0..<256 as usize}] = 1; }
+noinline fn shift_store(a: u8) { wrapped.buf[(a << 2) as {0..<256 as usize}] = 1; }
+noinline fn sum_wide(a: u8, b: u8) -> u32 { return (a + b) as u32; }
+noinline fn difference(a: u8, b: u8) -> usize { return (a - b) as usize; }
+noinline fn product(a: u16, b: u16) -> u32 { return (a * b) as u32; }
+noinline fn average(a: u8, b: u8) -> u8 { return (a + b) / 2; }
+noinline fn above(a: u8, b: u8, c: u8) -> bool { return (a + b) > c; }
+noinline fn signed_sum(a: i8, b: i8) -> bool { return (a + b) < 0; }
+
+fn test_narrow_results() {
+    let mut wrong: i32 = 0;
+    sum_store(200, 100);
+    if (wrapped.buf[44] != 1 || wrapped.after[44] != 0) { wrong |= 0x01; }
+    shift_store(255);
+    if (wrapped.buf[252] != 1 || wrapped.after[764] != 0) { wrong |= 0x02; }
+    if (sum_wide(200, 100) != 44) { wrong |= 0x04; }
+    if (difference(1, 2) != 255) { wrong |= 0x08; }
+    if (product(65535, 65535) != 1) { wrong |= 0x10; }
+    if (average(200, 100) != 22) { wrong |= 0x20; }
+    if (above(200, 100, 50)) { wrong |= 0x40; }
+    if (signed_sum(127, 1) == false) { wrong |= 0x80; }
+    uart_println_hex(wrong);    // 0x00000000
+}
+
 fn app_main() {
     test_bitops();
     test_literal_operands();
+    test_narrow_results();
 }

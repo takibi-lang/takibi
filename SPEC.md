@@ -509,6 +509,9 @@ parameter value, or top-level declaration name.
   wrapped modulo 32 on riscv32 and printed every word twice).
 - Unary minus (`-expr`) desugars to `BinOp(Sub, IntLit 0, expr)` in the
   parser; no separate AST node.
+- The result of `+`, `-`, `*` and `<<` at `u8`, `u16`, `i8` or `i16` wraps at
+  that width before any use: `(a + b) as u32` with `a, b: u8` is at most 255
+  (GitHub issue #1752).
 - `as` binds looser than `+ - * / % << >>`, so `a + b as T` is
   `(a + b) as T` (Rust reads it as `a + (b as T)`). When the cast target's
   base type differs from the type that unparenthesized operator is computed
