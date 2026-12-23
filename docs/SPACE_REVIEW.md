@@ -2395,3 +2395,10 @@ kernel text is 208 bytes smaller on QEMU and 192 on RPi5, in the test and in
 the production image. Data, BSS, every data symbol and `usable_ram_start`
 are unchanged. The compiler repairs in between (#2017, #2285, #2283) change
 no kernel object. The pool workload is not repeated. Adopted.
+
+## #2211: operators on addresses, and a smaller compile (measured)
+
+A type rule for operators, and less allocation inside the compiler; no code
+generation changes. The compiler with both compiles the 31 kernel commands
+of a build to the same objects as the compiler of issue #2282. No kernel
+source changes. The pool workload is not repeated. Adopted.

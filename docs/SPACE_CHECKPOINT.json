@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "99007da5290f58fc70d6d14d4b56a3c1fd7c4e6aef4f7a679f45db67363b2767",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 7671e616: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #2282: zero_fill of a type with padding clears every byte. Accounting boundary: scripts/space_delta.py against issue #1749, both linked arm64 kernels and production images. Previous review: issues #2283 and #2342.",
+  "source_sha256": "ec3b409b25320ddcd83a8333ff9ec7402f119dcf80fb0d9a198f27fd6213e259",
+  "workload": "Issue #2211: an address takes only the operators of an address; the compiler allocates less (#923). Accounting boundary: the objects of the 31 kernel compile commands, compared with the compiler of issue #2282. Previous review: the entry before this one.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text is 208 bytes smaller on QEMU and 192 on RPi5. No storage, allocator or pool changes.",
+  "assessment": "Every kernel object is identical to the base. No storage, allocator or pool changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
