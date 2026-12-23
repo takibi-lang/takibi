@@ -351,6 +351,31 @@ let require_writable_pointer_effect_invariance t1 t2 =
    TExists alpha-equivalence check (aligning the two binders before
    comparing bodies) and by instantiate_exists_ty below (opening a sealed
    existential for packing -- see its own comment). *)
+(* GitHub issue #1529: static arithmetic on the compiler's own integers. A
+   result that does not fit is an error, never a wrapped number: 2^63 would
+   read as 0 and prove an identity. min_int is refused too, because it has
+   no negation. *)
+let static_overflow what =
+  raise (Unify_error (Printf.sprintf
+    "static arithmetic is too large for the compiler: %s" what))
+
+let static_sum a b =
+  let c = a + b in
+  if (a >= 0) = (b >= 0) && (c >= 0) <> (a >= 0) || c = min_int then
+    static_overflow (Printf.sprintf "%d + %d" a b)
+  else c
+
+let static_product a b =
+  if a = 0 || b = 0 then 0
+  else
+    let c = a * b in
+    if a = min_int || b = min_int || c = min_int || c / b <> a then
+      static_overflow (Printf.sprintf "%d * %d" a b)
+    else c
+
+let static_negate a =
+  if a = min_int then static_overflow (Printf.sprintf "- %d" a) else - a
+
 let rec subst_static_term old replacement term =
   match static_repr old, static_repr term with
   | SParam (old_id, _), SParam (id, _) when old_id = id -> replacement
@@ -841,15 +866,15 @@ and static_poly t : ((int * int) list * int) list * (int * int, static_term) Has
     let tbl = Hashtbl.create 8 in
     List.iter (fun (m, c) ->
       let cur = try Hashtbl.find tbl m with Not_found -> 0 in
-      Hashtbl.replace tbl m (cur + c)) p;
+      Hashtbl.replace tbl m (static_sum cur c)) p;
     Hashtbl.fold (fun m c acc -> if c = 0 then acc else (m, c) :: acc) tbl []
     |> List.sort compare in
   let mul p q =
     norm (List.concat_map (fun (m1, c1) ->
-      List.map (fun (m2, c2) -> (List.sort compare (m1 @ m2), c1 * c2)) q) p) in
+      List.map (fun (m2, c2) -> (List.sort compare (m1 @ m2), static_product c1 c2)) q) p) in
   let rec go t =
     match static_repr t with
-    | SConst n -> norm [([], n)]
+    | SConst n -> norm [([], static_negate (static_negate n))]
     | SGlobal name -> raise (Unify_error (Printf.sprintf
         "global address &%s cannot take part in static arithmetic" name))
     | (SParam _ | SVar { contents = SUnbound _ }) as a ->
@@ -857,7 +882,7 @@ and static_poly t : ((int * int) list * int) list * (int * int, static_term) Has
          | Some k -> Hashtbl.replace atoms k a; [([k], 1)]
          | None -> assert false)
     | SAdd (a, b) -> norm (go a @ go b)
-    | SSub (a, b) -> norm (go a @ List.map (fun (m, c) -> (m, -c)) (go b))
+    | SSub (a, b) -> norm (go a @ List.map (fun (m, c) -> (m, static_negate c)) (go b))
     | SMul (a, b) -> mul (go a) (go b)
     | SEnum (name, case) ->
         raise (Unify_error (Printf.sprintf
@@ -975,7 +1000,7 @@ and unify_static_poly s1 s2 =
     | ([ k ], coef) :: _ ->
         (* coef * k + rest = 0, so k = -rest / coef with coef = +-1. *)
         let rest = List.filter (fun (m, _) -> m <> [ k ]) p in
-        let rest = if coef = 1 then List.map (fun (m, c) -> (m, -c)) rest
+        let rest = if coef = 1 then List.map (fun (m, c) -> (m, static_negate c)) rest
                    else rest in
         let solution = static_of_poly (rest, atoms) in
         (match static_repr (Hashtbl.find atoms k) with

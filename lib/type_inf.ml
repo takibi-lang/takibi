@@ -270,15 +270,19 @@ let rec affine_store_rhs (e : Ast.expr) = match e.desc with
 let range_fact_unavailable_at : (string * Lexing.position, string) Hashtbl.t =
   Hashtbl.create 16
 let while_fact_drops : (string * Lexing.position) list ref = ref []
-let refined_cast_proven_in_bounds_at : (Lexing.position, unit) Hashtbl.t =
-  Hashtbl.create 64
+(* Keyed by the source expression itself. A position does not name it: the
+   operand of `(x as usize) as T` starts where the whole starts (#2081). *)
+let refined_cast_proven : unit Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 64
 let active_binding_exclusions : Value_facts.integer list IntMap.t ref =
   ref IntMap.empty
 let active_parameter_bindings = ref IntSet.empty
 let binding_fact_sources : (Local_bindings.id, Ast.expr * ty) Hashtbl.t =
   Hashtbl.create 64
-let intrinsic_nonzero_at : (Lexing.position, unit) Hashtbl.t =
-  Hashtbl.create 32
+(* A sizeof or alignof whose value is known only to be nonzero, by its node:
+   `sizeof(S) * k` starts at the same position (#2095). *)
+let intrinsic_nonzero : unit Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 32
 
 let record_stmt_binding_type (stmt : Ast.stmt) slot ty =
   match !active_local_bindings with
@@ -550,7 +554,9 @@ let check_where_clause ~defer loc fname bounds names relations cmp a b =
     | None -> static_to_string s in
   let diff = SSub (b, a) in
   let diff = match cmp with Ast.WhereLt -> SSub (diff, SConst 1) | Ast.WhereLe -> diff in
-  let (poly, _) = static_poly diff in
+  let (poly, _) = try static_poly diff with Unify_error reason ->
+    raise (TypeError (loc, Printf.sprintf "%s requires %s %s %s: %s"
+      fname (describe a) (where_cmp_text cmp) (describe b) reason)) in
   let lower = List.fold_left (fun acc (m, c) ->
     match acc, m with
     | None, _ -> None
@@ -2119,6 +2125,19 @@ let int_base_value_range = function
   | TU64   -> (0, None)
   | _      -> (min_int, None)
 
+(* GitHub issue #1884: the counter's largest value when a for loop's constant
+   end is one past it. Such an end does not fit the counter, and every start
+   is below it, so the loop has no entry test. For usize and isize the table
+   above gives the 32-bit limit; on a wider target larger starts exist and
+   the end fits, so the ordinary loop is right (#2016). *)
+let for_end_past_counter base (hi : Ast.expr) =
+  match repr base with
+  | (TUsize | TIsize) when Target_info.pointer_bit_width () > 32 -> None
+  | base ->
+      (match int_base_value_range base, fold_at_base ~bound:true base hi with
+       | (_, Some max), Some hi when hi = max + 1 -> Some max
+       | _ -> None)
+
 let int_value_fits_base v base =
   let (lo, hi_opt) = int_base_value_range base in
   v >= lo && (match hi_opt with Some hi -> v <= hi | None -> true)
@@ -2163,6 +2182,24 @@ let fold_within_facts_base (base : Value_facts.base) expr =
       base.Value_facts.bits in
   Const_env.folded_value_within lo hi expr
 
+(* The type an operand has by itself. A literal has none: it takes the type
+   of the place it stands in. *)
+let rec own_type_of_expr (expr : Ast.expr) =
+  match expr.desc with
+  | Cast (target, _) -> Some (of_ast target)
+  | SizeOf _ | AlignOf _ -> Some TUsize
+  | Var _ ->
+      Option.bind !active_local_bindings (fun bindings ->
+        Option.bind (Local_bindings.id_for_expr bindings expr) (fun id ->
+          match Hashtbl.find_opt binding_fact_sources id with
+          | Some (_, ty) -> Some ty
+          | None -> Hashtbl.find_opt active_binding_types id))
+  | BinOp ((Add | Sub | Mul | Div | Mod | Band | Bor | Bxor | Shl | Shr), left, right) ->
+      (match own_type_of_expr left with
+       | Some _ as ty -> ty
+       | None -> own_type_of_expr right)
+  | _ -> None
+
 let rec value_facts_of_expr ty (expr : Ast.expr) =
   let open Value_facts in
   (* A singleton carries a static equality witness but preserves all runtime
@@ -2181,7 +2218,7 @@ let rec value_facts_of_expr ty (expr : Ast.expr) =
            let hi = of_signed_int64 (Int64.of_int (hi - 1)) in
            (try Some (interval base lo hi)
             with Invalid_argument _ -> Some (unknown base))
-       | _ when Hashtbl.mem intrinsic_nonzero_at expr.loc ->
+       | _ when Local_bindings.Expr_table.mem intrinsic_nonzero expr ->
            Some (prove_nonzero (unknown base))
        | _ -> match expr.desc with
        | IntLit value ->
@@ -2191,29 +2228,45 @@ let rec value_facts_of_expr ty (expr : Ast.expr) =
            in
            (try Some (exact base mathematical)
             with Invalid_argument _ -> Some (unknown base))
+       (* No object reaches half of the address space, so a small constant
+          added to its size neither wraps nor gives zero. *)
+       | BinOp (Add, size, addend)
+         when Local_bindings.Expr_table.mem intrinsic_nonzero size
+              && (match fold_within_facts_base base addend with
+                  | Some k -> k >= 0 && k <= 0x7FFFFFFF | None -> false) ->
+           Some (prove_nonzero (unknown base))
        | BinOp (Mul, left, right) ->
            (match value_facts_of_expr ty left, value_facts_of_expr ty right with
-            | Some lhs, Some rhs ->
+            | Some lhs, Some rhs
+              when same_base lhs.base rhs.base && same_base lhs.base base ->
                 (match multiply_exact lhs rhs with
                  | Some facts -> Some facts
                  | None -> Some (unknown base))
             | _ -> Some (unknown base))
-       | Cast (_, inner) ->
-           let inner_facts = match inner.desc with
-             | IntLit value ->
-                 let mathematical = match base.signedness with
+       | Cast (target, inner) ->
+           (* GitHub issue #2309: the operand has its value at its own type,
+              the cast brings it to the target, and only that value reaches
+              the type asked for. *)
+           let target = of_ast target in
+           let target_base = value_facts_base_of_ty (match repr (strip_singleton target) with
+             | TRefinedInt (_, _, base) | TMultiple (_, base) -> base
+             | target -> target) in
+           let inner_facts = match inner.desc, target_base with
+             | IntLit value, Some own ->
+                 let mathematical = match own.signedness with
                    | Signed -> of_signed_int64 value
                    | Unsigned -> of_unsigned_int64 value
                  in
-                 Some (exact base (cast_integer base mathematical))
-             | _ -> value_facts_of_expr ty inner
+                 Some (exact own (cast_integer own mathematical))
+             | _ -> value_facts_of_expr
+                      (Option.value (own_type_of_expr inner) ~default:target) inner
            in
-           (match inner_facts with
-            | Some facts ->
-                (match cast_exact base facts with
-                 | Some casted -> Some casted
-                 | None -> Some (unknown base))
-            | None -> Some (unknown base))
+           let through base facts = Option.bind facts (cast_exact base) in
+           (match target_base with
+            | None -> Some (unknown base)
+            | Some own ->
+                Some (Option.value (through base (through own inner_facts))
+                        ~default:(unknown base)))
        | Var _ ->
            (match !active_local_bindings with
             | Some bindings ->
@@ -2475,7 +2528,7 @@ let check_owned_index_at tyenv (e : Ast.expr) =
     | None -> ()
 
 let try_refined_cast_proof lo hi source_ty target_base
-    (expr : Ast.expr) cast_loc =
+    (expr : Ast.expr) =
   let facts = match value_facts_of_expr source_ty expr with
     | Some facts -> Some facts
     (* Bare literals are initially polymorphic, so use the explicit cast
@@ -2489,16 +2542,16 @@ let try_refined_cast_proof lo hi source_ty target_base
       let upper = of_signed_int64 (Int64.of_int hi) in
       if compare_integer facts.interval.lo lower >= 0
          && compare_integer facts.interval.hi upper < 0 then begin
-        Hashtbl.replace refined_cast_proven_in_bounds_at cast_loc ();
+        Local_bindings.Expr_table.replace refined_cast_proven expr ();
         true
       end else false
   | None -> false
 
 let record_refined_cast_proof lo hi source_ty target_base
-    (expr : Ast.expr) cast_loc =
-  if not (try_refined_cast_proof lo hi source_ty target_base expr cast_loc)
+    (expr : Ast.expr) =
+  if not (try_refined_cast_proof lo hi source_ty target_base expr)
   then defer_value_proof (fun () ->
-    try_refined_cast_proof lo hi source_ty target_base expr cast_loc)
+    try_refined_cast_proof lo hi source_ty target_base expr)
 
 let collect_excluded_cond tyenv (cond : Ast.expr) =
   (* #956: the constant folds at the compared variable's base. *)
@@ -3799,6 +3852,9 @@ type pointer_width_check =
      operands, has a type variable for its type, and a variable unifies with
      anything. Judged by the type that the rest of the program gave it. *)
   | Open_number of Ast.expr * ty
+  (* GitHub issue #1717: a range computed while the base type was open. It
+     holds only if the type that later code gave the base can hold it. *)
+  | Open_range of Ast.loc * int * int * ty
 
 let pending_pointer_width_checks : pointer_width_check list ref = ref []
 
@@ -4090,6 +4146,14 @@ let check_pointer_width_constants () =
         (* An error at the use itself names the same literal. *)
         if not (List.exists (fun (loc, _) -> loc = e.loc) !collected_type_errors)
         then Option.iter (err e.loc) (open_number_error e t)
+    | Open_range (loc, lo, hi, base) ->
+        let base = match repr base with TVar _ -> TI32 | base -> base in
+        if range_within_base base (Some lo) (Some hi) = None then
+          err loc (Printf.sprintf
+            "this value was computed as %d..<%d, which '%s' cannot hold; the \
+             type comes from a later use, so write it at the counter or \
+             binding, as in `for i: %s in ...`"
+            lo hi (Types.to_string base) (Types.to_string base))
     | Shift_amount (loc, t1, t2, amount) ->
         shift_amount_check ~bits err loc t1 t2 amount
     | Cast_operand (loc, op, src, target) ->
@@ -4981,6 +5045,14 @@ let type_literal_cast_operand (e : Ast.expr) src target =
 
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
+  (match e.desc, repr (strip_singleton ty) with
+   | (Ast.BinOp _ | Ast.Call _), TRefinedInt (lo, hi, base) ->
+       (match repr base with
+        | TVar _ ->
+            pending_pointer_width_checks :=
+              Open_range (e.loc, lo, hi, base) :: !pending_pointer_width_checks
+        | _ -> ())
+   | _ -> ());
   Expr_types.record Expr_types.actual e ty;
   record_open_number e ty;
   ty
@@ -5625,7 +5697,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                "casting to a branded container pointer requires unsafe; a cast cannot prove its pool identity")));
       (match target_ty with
        | Ast.TypeRefined (lo, hi, base, _) ->
-           record_refined_cast_proof lo hi src_ty (of_ast base) e e.loc
+           record_refined_cast_proof lo hi src_ty (of_ast base) e
        | Ast.TypeMultiple (_, _) ->
            ignore (check_expr senv eenv tyenv fenv e tgt_ty)
        (* A bare integer cast has no checked range obligation. Codegen may
@@ -5634,8 +5706,9 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
           refined cast. *)
        | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
        | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64
+       | Ast.TypeU16Be | Ast.TypeU32Be
        | Ast.TypeIsize | Ast.TypeUsize ->
-           Hashtbl.replace refined_cast_proven_in_bounds_at e.loc ()
+           Local_bindings.Expr_table.replace refined_cast_proven e ()
        | _ -> ());
       if type_has_explicit_function_effect senv (to_ast src_ty)
          || type_has_explicit_function_effect senv target_ty
@@ -5908,6 +5981,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | _ -> false
            in
            let base_of t = match t with TRefinedInt (_, _, b) -> b | b -> b in
+           let is_refined_int = function TRefinedInt _ -> true | _ -> false in
            let same_wire_family a b = match a, b with
              | TU16Be, TU16 | TU16, TU16Be | TU16Be, TU16Be -> true
              | TU32Be, TU32 | TU32, TU32Be | TU32Be, TU32Be -> true
@@ -5923,7 +5997,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              (* no-range-obligation: a wire-endian cast keeps the logical
                 value's range (#186); the byte swap is not an arithmetic
                 operation on it, so there is nothing for z3 to check. *)
-             | TRefinedInt (lo, hi, _) -> refined_or_base tgt (Some lo) (Some hi)
+             | TRefinedInt (lo, hi, _) when not (is_refined_int tgt) ->
+                 refined_or_base tgt (Some lo) (Some hi)
+             (* A refined target is a claim: proved above, or checked by the
+                generated code (#2021). *)
              | _ -> tgt
            end else
            (match repr src_ty with
@@ -6548,7 +6625,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            record_size_obligation senv e.loc ~rule:"size-value"
              ~claim:(Printf.sprintf "sizeof(%s) = %d" (size_claim_name ty) v) ty
              (fun size -> Printf.sprintf "(= %s %d)" size v);
-           if v > 0 then Hashtbl.replace intrinsic_nonzero_at e.loc ();
+           if v > 0 then Local_bindings.Expr_table.replace intrinsic_nonzero e ();
            TRefinedInt (v, v + 1, TUsize)
        | None ->
            (* Deferred to the target layout: code generation checks the
@@ -6558,7 +6635,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              Hashtbl.replace Range_obligation.deferred_sizes e.loc
                (size_claim_name ty, Option.map fst (layout_smt senv ty));
            if type_size_proven_nonzero senv eenv ty then
-             Hashtbl.replace intrinsic_nonzero_at e.loc ();
+             Local_bindings.Expr_table.replace intrinsic_nonzero e ();
            TUsize)
 
   | ContainsStableOwner ty ->
@@ -6586,7 +6663,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                                   && not (Hashtbl.mem variant_defs name) ->
            raise (TypeError (e.loc, Printf.sprintf "unknown type '%s' in alignof" name))
        | _ -> ());
-      Hashtbl.replace intrinsic_nonzero_at e.loc ();
+      Local_bindings.Expr_table.replace intrinsic_nonzero e ();
       (* Deliberately NOT refined to a singleton range, unlike SizeOf.
          Refining means committing to a value here, in OCaml, and this
          value has no target-independent formula worth committing to:
@@ -10880,7 +10957,7 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     runtime_bounds := Runtime_bounds.without !address_taken_names !runtime_bounds;
     Hashtbl.reset active_binding_types;
     Hashtbl.reset binding_fact_sources;
-    Hashtbl.reset intrinsic_nonzero_at;
+    Local_bindings.Expr_table.reset intrinsic_nonzero;
     active_overflow_audit_sites := [];
     pending_value_proofs := [];
     owned_pending := [];
@@ -11281,9 +11358,9 @@ let reset_compilation_state () =
   Hashtbl.reset arithmetic_array_index_proven_at;
   Hashtbl.reset range_fact_unavailable_at;
   while_fact_drops := [];
-  Hashtbl.reset refined_cast_proven_in_bounds_at;
+  Local_bindings.Expr_table.reset refined_cast_proven;
   Hashtbl.reset binding_fact_sources;
-  Hashtbl.reset intrinsic_nonzero_at;
+  Local_bindings.Expr_table.reset intrinsic_nonzero;
   active_binding_exclusions := IntMap.empty;
   active_parameter_bindings := IntSet.empty;
   enclosing_future_writes := StringSet.empty;  (* fresh per compilation / per unit test *)

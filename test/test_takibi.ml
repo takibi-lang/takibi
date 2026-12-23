@@ -6566,13 +6566,13 @@ fn ordinary() -> usize {
            return a + b;
          }");
       Alcotest.(check int) "only the exact immutable source is proved" 1
-        (Hashtbl.length Type_inf.refined_cast_proven_in_bounds_at);
+        (Local_bindings.Expr_table.length Type_inf.refined_cast_proven);
       ignore (infer
         "fn fact_cast(n: i32) -> usize {
            return n as {0..<8 as usize};
          }");
       Alcotest.(check int) "cast proof table resets between compilations" 0
-        (Hashtbl.length Type_inf.refined_cast_proven_in_bounds_at));
+        (Local_bindings.Expr_table.length Type_inf.refined_cast_proven));
   (* GitHub issue #358: the parser cannot know whether Name[args] denotes
      an indexed owner, view, or variant. Lock down the post-registration
      invariant directly: views/variants are canonical everywhere in the
@@ -33893,6 +33893,89 @@ fn f(o: sink ProofOwner[p,k]) !{locks, unsafe} {
     ok "a type argument that names a signature's index"
       "struct Ref[n: usize, k: usize] { m: usize @ n; id: usize @ k; }\nfn f(x: Maybe(exists k: usize. Ref[n, k]), m: usize @ n) {}" ]
 
+(* GitHub issues #2309, #2081, #2021, #2016, #1717, #2095, #2217: a range is
+   claimed only for the value that the machine has. *)
+let proved_value_tests =
+  let case name run src = Alcotest.test_case name `Quick (run src) in
+  let refused name what src =
+    case (name ^ " keeps its check") (expect_single_trap_reason what) src in
+  let free name src = case (name ^ " needs no check") (expect_trap_sites 0) src in
+  let bounds = "array bounds check remains" in
+  let zero = "division by zero check remains" in
+  let cast = "checked cast remains" in
+  let index k e = Printf.sprintf
+    "let mut buf: [u8; 256];\nfn f() -> u8 { let k: u32 = %s; return buf[%s]; }" k e in
+  let divide e = Printf.sprintf
+    "struct S { a: u8; b: u64; }\nfn f(n: usize, k: usize) -> usize { return n / (%s); }" e in
+  let large = "static arithmetic is too large for the compiler" in
+  let view formal more actual argument = Printf.sprintf
+    "linear view V[n: usize];\nfn finish(v: sink V[%s]%s) {}\nfn f(v: sink V[%s], k: usize @ n) { finish(v%s); }"
+    formal more actual argument in
+  [ refused "an index through i8 (#2309)" bounds (index "200" "(k as i8) as usize");
+    refused "an index through i8 and isize" bounds (index "200" "((k as i8) as isize) as usize");
+    refused "a literal through i8" bounds (index "0" "(200 as i8) as usize");
+    refused "a divisor through u8" zero
+      "fn f(n: u32) -> u32 { let k: u32 = 256; return n / ((k as u8) as u32); }";
+    refused "a divisor through u32" zero
+      "fn f(n: u64) -> u64 { let k: u64 = 4294967296; return n / ((k as u32) as u64); }";
+    refused "a divisor of -1 through i8" "signed division overflow check remains"
+      "fn f(n: i32) -> i32 { let k: u32 = 255; return n / ((k as i8) as i32); }";
+    free "an index that fits u8" (index "200" "(k as u8) as usize");
+    free "an index that u8 makes smaller" (index "456" "(k as u8) as usize");
+    free "a product inside a cast" (index "3" "(k * 2) as usize");
+    refused "a product that wraps" bounds
+      "let mut buf: [u8; 64];\nfn f() -> u8 { let k: u8 = 130; return buf[((k * 130) as u32) as usize]; }";
+    refused "a refined cast of a cast (#2081)" cast
+      "fn f(x: u32) -> {0..<8 as usize} { return (x as usize) as {0..<8 as usize}; }";
+    refused "a chain of casts" cast
+      "fn f(x: usize) -> {0..<4 as u32} { return x as u32 as {0..<4 as u32}; }";
+    refused "a refined cast of a proved one" cast
+      "fn f(x: {0..<100 as u32}) -> {0..<8 as u32} { return (x as {0..<200 as u32}) as {0..<8 as u32}; }";
+    refused "a refined cast from wire order (#2021)" cast
+      "fn f(x: u16be) -> {0..<8 as u16} { return x as {0..<8 as u16}; }";
+    refused "a refined cast to wire order" cast
+      "fn f(x: u16) -> {0..<8 as u16be} { return x as {0..<8 as u16be}; }";
+    refused "a refined cast in wire order" cast
+      "fn f(x: u32be) -> {0..<8 as u32be} { return x as {0..<8 as u32be}; }";
+    free "a refined wire value in host order"
+      "fn f(x: {20..<1501 as u16be}) -> {20..<1501 as u16} { return x as u16; }";
+    refused "a product with sizeof (#2095)" zero (divide "sizeof(S) * k");
+    refused "a difference with sizeof" zero (divide "sizeof(S) - 8");
+    refused "a narrowed sizeof" zero (divide "(sizeof(S) as u8) as usize");
+    refused "a difference with alignof" zero (divide "alignof(S) - 8");
+    free "sizeof by itself" (divide "sizeof(S)");
+    free "sizeof plus a small constant" (divide "sizeof(S) + 8");
+    refused "sizeof plus a variable" zero (divide "sizeof(S) + k");
+    refused "sizeof plus a large constant" zero (divide "sizeof(S) + 18446744073709551600");
+    case "a range from an open counter type (#1717)"
+      (expect_type_error "computed as 200..<300, which 'u8' cannot hold")
+      "fn f(z: u8, n: usize) -> usize { let mut acc: usize = 0;
+        for i in 0..<100 { let x = i + 200; if (i == z) { acc = acc + 1; } acc = acc + n / (x as usize); }
+        return acc; }";
+    case "a range that fits the later type" expect_ok
+      "fn f(z: u8) -> usize { let mut acc: usize = 0;
+        for i in 0..<50 { let x = i + 200; if (i == z) { acc = acc + (x as usize); } } return acc; }";
+    case "a static product that wraps to 0 (#1529)" (expect_type_error large)
+      (view "0" "" "n * 2147483648 * 4294967296" "");
+    case "a static sum that wraps to n" (expect_type_error large)
+      (view "n" ", k: usize @ n" "n + 4611686018427387903 + 4611686018427387903 + 2" ", k");
+    case "a wrapped bound of a where clause" (expect_type_error large)
+      "fn g(k: usize @ n) where n * 2147483648 * 4294967296 < 1 {}\nfn f() { g(5); }";
+    case "a large product equal to itself" expect_ok
+      (view "n * 2147483648 * 4294967296" ", k: usize @ n" "n * 2147483648 * 4294967296" ", k");
+    case "a small product with another value" (expect_type_error "static value mismatch")
+      (view "0" "" "n * 1024 * 1073741824" "");
+    case "an array longer than LLVM's count (#2217)"
+      (expect_codegen_error "an array of 4294967304 elements is too long")
+      "let mut big: [u32; 4294967304];\nfn f() -> u32 { return big[0]; }";
+    Alcotest.test_case "a usize end of 2^32 keeps its entry test (#2016)" `Quick (fun () ->
+      let usize = Types.TUsize and hi = { Ast.desc = Ast.IntLit 4294967296L; loc = Lexing.dummy_pos } in
+      let saved = Target_info.pointer_bit_width () in
+      Alcotest.(check (option int)) "64-bit" None
+        (if saved = 64 then Type_inf.for_end_past_counter usize hi else None);
+      Alcotest.(check (option int)) "u32" (Some 4294967295)
+        (Type_inf.for_end_past_counter Types.TU32 hi)) ]
+
 (* GitHub issues #2145, #2144, #2146: a number whose type is still open is
    judged by the type that the rest of the program gives it. *)
 let open_number_tests =
@@ -44971,6 +45054,7 @@ let named_groups_unisolated = [
   "shared-instance", shared_instance_tests;
   "hidden-identity", hidden_identity_tests;
   "type-argument-walk", type_argument_walk_tests;
+  "proved-value", proved_value_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "function-names", function_name_tests;

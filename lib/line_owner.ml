@@ -152,9 +152,9 @@ let rec closed = function
 
 let rec eval = function
   | SConst n -> n
-  | SAdd (a, b) -> eval a + eval b
-  | SSub (a, b) -> eval a - eval b
-  | SMul (a, b) -> eval a * eval b
+  | SAdd (a, b) -> static_sum (eval a) (eval b)
+  | SSub (a, b) -> static_sum (eval a) (static_negate (eval b))
+  | SMul (a, b) -> static_product (eval a) (eval b)
   | _ -> raise (Unknown "a region identity used as an offset")
 
 let refuse loc proto why =
@@ -169,7 +169,8 @@ let refuse loc proto why =
 let reach loc r =
   match r.rb with
   | SGlobal g ->
-      let o = (try eval r.ro with Unknown why -> refuse loc r.proto why) in
+      let o = (try eval r.ro with
+        | Unknown why | Unify_error why -> refuse loc r.proto why) in
       Device_protocol_registry.add_reaching r.proto (g, o, loc)
   | _ -> refuse loc r.proto "a non-global identity"
 

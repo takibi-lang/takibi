@@ -808,7 +808,7 @@ and cast st want (e : expr) target (inner : expr) =
         | _ -> place in
       borrow st e.loc want kind place ty
   | TypeRefined _, _ ->
-      let proven = Hashtbl.mem Type_inf.refined_cast_proven_in_bounds_at inner.loc in
+      let proven = Local_bindings.Expr_table.mem Type_inf.refined_cast_proven inner in
       let v = value st plain inner in
       convert ~range:(evidence st proven) v
   | _ -> convert (value st plain inner)
@@ -1226,11 +1226,7 @@ and lower_stmt st (s : stmt) =
       (* The loop runs while i <= max when the end is one past the largest
          value of the type (#1884); then `i < hi` cannot be computed in it. *)
       let past_max =
-        let base = Types.of_ast base in
-        match Type_inf.int_base_value_range base,
-              Type_inf.fold_at_base ~bound:true base hi with
-        | (_, Some max), Some hi when hi = max + 1 -> Some max
-        | _ -> None in
+        Type_inf.for_end_past_counter (Types.of_ast base) hi in
       scoped st s.loc (fun () ->
         let place = counter_slot st s.loc counter ("for " ^ name) base lo_v in
         counted_loop st s.loc place base ~binder:(binder, name, binder_ty)

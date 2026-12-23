@@ -6228,6 +6228,13 @@ moved across functions.
   the language, a digit string wider than 64 bits has already wrapped to its
   low 64 bits in the lexer before this bound-specific check. Negative bounds
   remain available through arithmetic such as `0 - 1`.
+- A range is a claim about the value the machine has. A cast is evaluated
+  at its operand's type and then at its target, at every step of a nested
+  one. A range over a counter whose type is still open must fit the type
+  that later code gives it. A cast to a refined `u16be` or `u32be` tests the
+  number, not its bytes.
+- An array has at most 4294967295 elements, and static arithmetic whose
+  result does not fit the compiler's integers is an error.
 - **Range propagation** through ordinary arithmetic preserves the
   operand's own base (not always `i32`): `{a..<b} + {c..<d} ->
   {a+c..<b+d-1}`; `{a..<b} + k -> {a+k..<b+k}` (`k` may be checked

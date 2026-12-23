@@ -1631,7 +1631,12 @@ let rec ltype_of_ast_with_query_loc query_loc = function
   | TypeIo t ->
       (* io T has the same LLVM value type as T. *)
       ltype_of_ast_with_query_loc query_loc t
-  | TypeArray (t, n) -> array_type (ltype_of_ast_with_query_loc query_loc t) n
+  | TypeArray (t, n) ->
+      (* GitHub issue #2217: LLVM's binding takes a 32-bit element count. *)
+      if n > 0xFFFFFFFF then
+        raise (Error (Printf.sprintf
+          "an array of %d elements is too long: at most 4294967295" n));
+      array_type (ltype_of_ast_with_query_loc query_loc t) n
   | TypeFn _        -> pointer_type context   (* function pointers are also opaque ptr *)
   | TypeRefined (_, _, base, _) -> ltype_of_ast_with_query_loc query_loc base
   | TypeMultiple (_, base) -> ltype_of_ast_with_query_loc query_loc base
@@ -3398,6 +3403,15 @@ let emit_bounds_check ~idx_loc loc idx_ty idx_v n =
    Signed compare is correct here: every unproven source arrives either
    i32-widened (widen_load invariant) or as a genuine i64 (i64/u64/usize);
    a u64 bit pattern >= 2^63 compares negative and correctly traps. *)
+let byte_swap width v =
+  let ty = if width = 16 then i16_type context else i32_type context in
+  let ft = function_type ty [| ty |] in
+  let fn = declare_function (Printf.sprintf "llvm.bswap.i%d" width) ft !the_module in
+  build_call ft fn [| v |] (Printf.sprintf "bswap%d" width) builder
+
+(* An unsigned host-order number wide enough for a signed comparison. *)
+let wire_check_value v = build_zext v (i64_type context) "wire_zext" builder
+
 let emit_refined_cast_check loc src_ty v lo hi =
   let what = Printf.sprintf
     "checked cast remains: %s as {%d..<%d} needs a runtime range check"
@@ -4459,13 +4473,18 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       in
       (match wire_be_pair_width (src_base, tgt_base) with
        | Some width ->
-           let bswap_ty = if width = 16 then i16_type context else i32_type context in
            let narrowed = coerce ~src:src_base v src_base in  (* real i16/i32, not widen_load's i32 *)
-           let bswap_ft = function_type bswap_ty [| bswap_ty |] in
-           let bswap_name = if width = 16 then "llvm.bswap.i16" else "llvm.bswap.i32" in
-           let bswap_fn = declare_function bswap_name bswap_ft !the_module in
-           let swapped = build_call bswap_ft bswap_fn [| narrowed |]
-             (Printf.sprintf "bswap%d" width) builder in
+           let swapped = byte_swap width narrowed in
+           (* The range is about the number, which is in host order on one
+              side of the swap (#2021). *)
+           (match target_ty with
+            | TypeRefined (lo, hi, _, _)
+              when not (Local_bindings.Expr_table.mem
+                          Type_inf.refined_cast_proven src_e) ->
+                let host = match src_base with
+                  | TypeU16Be | TypeU32Be -> swapped | _ -> narrowed in
+                emit_refined_cast_check e.loc src_ty (wire_check_value host) lo hi
+            | _ -> ());
            (target_ty, to_arith_width target_ty swapped)
        | None ->
       (match target_ty with
@@ -4537,9 +4556,15 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               whether src's base happens to match the cast target's base,
               selected by `{lo..<hi as base}`. *)
            let checker_proven =
-             Hashtbl.mem Type_inf.refined_cast_proven_in_bounds_at src_e.loc in
+             Local_bindings.Expr_table.mem Type_inf.refined_cast_proven src_e in
            if not checker_proven then
-             emit_refined_cast_check e.loc src_ty v lo hi;
+             emit_refined_cast_check e.loc src_ty
+               (match src_base with
+                | TypeU16Be | TypeU32Be ->
+                    let width = if src_base = TypeU16Be then 16 else 32 in
+                    wire_check_value
+                      (byte_swap width (coerce ~src:src_base v src_base))
+                | _ -> v) lo hi;
            (target_ty, to_arith_width target_ty (coerce ~src:src_ty v target_ty))
        | TypeSlice (el, _, _) ->
            (* Slice creation cast. type_inf already proved the minimum-length
@@ -7433,12 +7458,7 @@ let gen_func ?prog_types fdef =
            holds (lo fits the base), and the increment leaves at i == max
            before adding. *)
         let past_max =
-          let base = Types.of_ast counter_base in
-          match Type_inf.int_base_value_range base,
-                Type_inf.fold_at_base ~bound:true base hi_expr with
-          | (_, Some max), Some hi_k when hi_k = max + 1 -> Some max
-          | _ -> None
-        in
+          Type_inf.for_end_past_counter (Types.of_ast counter_base) hi_expr in
         position_at_end cond_bb builder;
         let i_raw = build_load (ltype_of_ast counter_base) ctr_ptr "for_i" builder in
         let i_val = to_arith_width counter_base i_raw in
