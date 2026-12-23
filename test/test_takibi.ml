@@ -44293,6 +44293,19 @@ let ir_ownership_tests =
     Type_inf.fault_ownership := true;
     Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
       Alcotest.(check (list string)) name expected (listed (base ^ text)))) in
+  let handle = "struct Handle { slot: usize; } linear view Current[id: usize];
+    fn enter() -> Current[1] { return view Current[1]; }
+    fn leave(c: sink Current[id]) { }
+    fn current(c: borrow Current[id]) -> Handle !{handle_of_witness} {
+      let mut h: Handle = { 0 }; return h; }
+    fn lookup() -> Handle { let mut h: Handle = { 0 }; return h; }
+    fn destroy() !{invalidates_Handle} { }
+    fn deliver() { destroy(); }
+    fn reap_one() -> usize { destroy(); return 1; }
+    fn peek(h: Handle) -> usize { return h.slot; }
+    " in
+  let stale v = Printf.sprintf "handle used after its object may be gone: %s, all paths" v in
+  let stale_on_some v = Printf.sprintf "handle used after its object may be gone: %s, some paths" v in
   let lost_in_loop v = [Printf.sprintf "lost: overwritten: %s, some paths" v;
                         Printf.sprintf "lost: return: %s, some paths" v] in
   [ (* #1744 *)
@@ -44410,6 +44423,35 @@ let ir_ownership_tests =
     refused "an affine value used after one branch gave it away" "already consumed"
       ["used after move: t, some paths"]
       "fn f(c: bool) { let t = hint(); if (c) { hint_end(t); } hint_end(t); }";
+    (* Handles: a call that may destroy objects, and what vouches for one *)
+    accepted "#1779: the witness's local holds another witness" [stale "me"]
+      (handle ^ "fn f() -> usize { let mut c = enter(); let mut me: Handle = current(c); leave(c);
+         c = enter(); deliver(); let n = peek(me); leave(c); return n; }");
+    accepted "#1779: the same in a loop" [stale "me"]
+      (handle ^ "fn f(n: usize) -> usize { let mut c = enter(); let mut me: Handle = current(c);
+         let mut i: usize = 0; let mut total: usize = 0;
+         while (i < n) { leave(c); c = enter(); deliver(); total = total | peek(me); i = i | 1; }
+         leave(c); return total; }");
+    accepted "#1779 control: the witness is held" []
+      (handle ^ "fn f() -> usize { let c = enter(); let mut me: Handle = current(c); let mut copy: Handle = me;
+         deliver(); let n = peek(me) | peek(copy); leave(c); return n; }");
+    refused "a handle without a witness" "may name a destroyed object" [stale "h"]
+      (handle ^ "fn f(h: Handle) -> usize { deliver(); return h.slot; }");
+    refused "a handle whose witness is given away" "may name a destroyed object" [stale "me"]
+      (handle ^ "fn f() -> usize { let c = enter(); let mut me: Handle = current(c); leave(c);
+         deliver(); return peek(me); }");
+    refused "a call through a pointer may destroy it" "may name a destroyed object" [stale "h"]
+      (handle ^ "fn f(h: Handle, g: fn() -> void) -> usize { g(); return peek(h); }");
+    refused "an operand that is read before the call that destroys" "may name a destroyed object"
+      [stale "h"]
+      (handle ^ "fn two(h: Handle, n: usize) -> usize { return h.slot | n; }
+       fn f(h: Handle) -> usize { return two(h, reap_one()); }");
+    refused "a handle destroyed in the turn before" "may name a destroyed object"
+      [stale_on_some "h"]
+      (handle ^ "fn f(h: Handle) -> usize { let mut n: usize = 0;
+         for i: usize in 0..<3 { n = n | peek(h); deliver(); } return n; }");
+    accepted "control: a handle that is read again" []
+      (handle ^ "fn f() -> usize { let mut h: Handle = lookup(); deliver(); h = lookup(); return peek(h); }");
     (* Undecided: SPEC.md refuses the first on purpose, and has no rule for
        the second. *)
     refused "undecided: consumed in a loop that it then leaves" "declared outside a loop" []

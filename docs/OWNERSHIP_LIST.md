@@ -28,6 +28,7 @@ main.exe FILES ... --internal-ir-ownership list.tsv -o out.o
 | Form | Meaning |
 | --- | --- |
 | used after move | read, lent or given away when it may be gone |
+| handle used after its object may be gone | a handle is read after a call that may destroy what it names; `moved` is that call |
 | borrowed value moved | a `borrow` parameter is given away |
 | lost: overwritten | another value is stored over it |
 | lost: scope ends, lost: return | its storage ends while it is still there |
@@ -51,6 +52,12 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 - A call through a pointer takes what the pointer's type says.
 - A `sink` parameter may be dropped only in the file that declares its type.
 
+- A call that reaches a function marked `invalidates_T`, or a call through a
+  pointer, ends every handle of type `T`, also one that an earlier operand of
+  the same call has read. It does not end one whose witness is held. The
+  witness is the authority that `handle_of_witness` was given, not the local it
+  was in: when it is given away or replaced, the handle has none.
+
 ## What a missing row does not mean
 
 - An owner in a global, behind a pointer or in an array element is not
@@ -58,20 +65,22 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 - Bodies that the compiler generates for regions and protocols are left out.
 - A slice or a pointer that outlives its owner is a matter of borrows
   ([BORROW_LIST.md](BORROW_LIST.md)).
-- Handles and their witnesses are not followed yet.
+- A handle in a struct, a tuple, an array or a global is not followed. One that
+  is read from there counts as fresh, as `SPEC.md` says.
 
 ## Where it differs from the compiler
 
 Compared over the programs of the unit tests: the ownership pass of
 `lib/type_inf.ml` (`check_affine_func`) on one side, this list on the other.
-The pass also has the rules for locks, interrupts, handles and derived values;
-only its ownership rules are compared.
+The pass also has the rules for locks, interrupts and derived values; only its
+rules for ownership and for handles are compared.
 
 | Program | The compiler | This list | Class |
 | --- | --- | --- | --- |
 | a loop assigns over a value it made in the turn before (#1746) | accepts | lost: overwritten, lost: return | hole in the compiler |
 | a loop takes or fills a stored field in each turn (#2332) | accepts | used after move; lost: overwritten | hole in the compiler |
 | `_` hides a payload that must be consumed (#2088) | accepts | lost: scope ends | hole in the compiler |
+| the local of a handle's witness gets another witness (#1779) | accepts | handle used after its object may be gone | hole in the compiler |
 | a fresh holder is stored, then its fields are filled again (#2315) | accepts | lost: overwritten | hole in the compiler |
 | a fresh holder is stored and used whole (#2315) | refuses | no row | the compiler refuses a correct program |
 | the body of a loop makes what the condition consumes (#2268) | refuses | no row | the compiler refuses a correct program |
@@ -82,7 +91,8 @@ only its ownership rules are compared.
 
 In the maintained tree (both kernels, their production images, the riscv32
 kernels, the EL0 programs and `linux_user`) the list has rows only for the
-undecided forms below. A planted #1746 is listed in both kernels.
+undecided forms below. A planted #1746 is listed in both kernels, and a
+planted #1779 with the handle of a process in the QEMU kernel.
 
 ## Undecided
 
@@ -118,8 +128,9 @@ proposal for both:
   two calls give two values. The compiler accepts them when the function and
   its unwritten arguments are the same, so the IR has to say that about a call.
 
-A handle and its witness have the same shape: a fact about a value that lasts
-while a local is held, and that some calls end.
+A handle and its witness have the same shape, and the list follows them this
+way: a fact about a value that lasts while a local is held, and that some calls
+end.
 
 `test/test_takibi.ml`, group `ir-ownership`, has a program for each form, with
 a correct one beside it. `Type_inf.fault_ownership` lets the programs that the

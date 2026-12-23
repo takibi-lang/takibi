@@ -7,7 +7,11 @@
    or a field of it. A part is empty, full, or either, and the state is joined
    where paths meet. So a loop needs no rule of its own: its condition and its
    body are blocks like any other, and the state is computed until it is
-   stable. *)
+   stable.
+
+   A handle, the copyable name of an object that a call may destroy (GitHub
+   issue #493), is tracked the same way: such a call empties it, unless the
+   authority that vouches for it is still held. *)
 
 open Ir
 
@@ -28,7 +32,15 @@ let must_end t =
 
 let owns t = must_end t || (not (is_borrow t) && Type_inf.is_affine_type t)
 
+(* What can end the object that a handle names. *)
+type handles = {
+  ends : (string * string, unit) Hashtbl.t;   (* a handle type, a function *)
+  kinds : string list;                        (* the types with such functions *)
+  accessors : (string, unit) Hashtbl.t;       (* !{handle_of_witness} *)
+}
+
 type program = {
+  handles : handles;
   structs : (string, (string * Ast.type_expr) list) Hashtbl.t;
   variants : (string, string list * (string * Ast.type_expr option) list) Hashtbl.t;
 }
@@ -65,33 +77,66 @@ let case_names p t = match Ir_lower.shape t with
       List.map fst (Option.fold ~none:[] ~some:snd (Hashtbl.find_opt p.variants name))
   | _ -> []
 
+(* A call through a pointer may end the object of any handle. *)
+let handles_of (program : Ir.program) =
+  let ends = Hashtbl.create 64 and accessors = Hashtbl.create 8 in
+  let seeds = List.concat_map (fun (f : func) ->
+    if List.mem Effect_rules.handle_of_witness_annotation f.effects then
+      Hashtbl.replace accessors f.key ();
+    List.filter_map (fun word -> Option.map (fun kind -> (kind, f.key))
+      (Effect_rules.invalidation_annotation word)) f.effects) program.functions in
+  let kinds = List.sort_uniq compare (List.map fst seeds) in
+  if kinds <> [] then begin
+    let callers = Hashtbl.create 1024 in
+    let rec reach kind key =
+      if not (Hashtbl.mem ends (kind, key)) then begin
+        Hashtbl.replace ends (kind, key) ();
+        List.iter (reach kind) (Hashtbl.find_all callers key) end in
+    let indirect = ref [] in
+    List.iter (fun (f : func) -> List.iter (fun b -> List.iter (fun (i : instr) ->
+      match i.op with
+      | Call { callee = Direct key; _ } | Pool { body = key; _ }
+      | Protocol { body = key; _ } -> Hashtbl.add callers key f.key
+      | Call { callee = Indirect _; _ } -> indirect := f.key :: !indirect
+      | _ -> ()) b.instrs) f.blocks) program.functions;
+    List.iter (fun (kind, key) -> reach kind key) seeds;
+    List.iter (fun kind -> List.iter (reach kind) !indirect) kinds end;
+  { ends; kinds; accessors }
+
 (* ---- State -------------------------------------------------------------- *)
 
 module Part = struct
-  type t = int * string list   (* the local, and the fields *)
+  (* The local, and the fields. A value that is a handle is [value_part]. *)
+  type t = int * string list
   let compare = compare
 end
 module Parts = Map.Make (Part)
+let value_part id : Part.t = (-1 - id, [])
 
 (* What can be true of a part, over all paths to here. *)
 type status = {
   full : bool;
   moved : Ast.loc option;   (* it was moved out there, the first place found *)
   unset : bool;             (* it was never filled *)
+  witness : Part.t list;
+      (* a handle: the authority that keeps its object alive. It is the one
+         that is held now; a new one in the same local is another. *)
 }
 
-let filled = { full = true; moved = None; unset = false }
-let untouched = { full = false; moved = None; unset = true }
-let emptied loc = { full = false; moved = Some loc; unset = false }
+let filled = { full = true; moved = None; unset = false; witness = [] }
+let untouched = { filled with full = false; unset = true }
+let emptied loc = { filled with full = false; moved = Some loc }
 
 let join = Parts.union (fun _ a b -> Some {
   full = a.full || b.full;
   moved = (match a.moved, b.moved with
     | Some x, Some y -> Some (min x y) | None, m | m, None -> m);
-  unset = a.unset || b.unset })
+  unset = a.unset || b.unset;
+  witness = if a.witness = b.witness then a.witness else [] })
 
 type form =
   | Used_after_move
+  | Stale_handle              (* its object may be destroyed *)
   | Lent_value_moved          (* a `borrow` parameter is given away *)
   | Lost_overwritten
   | Lost_at_scope_end
@@ -102,6 +147,7 @@ type form =
 
 let form_text = function
   | Used_after_move -> "used after move"
+  | Stale_handle -> "handle used after its object may be gone"
   | Lent_value_moved -> "borrowed value moved"
   | Lost_overwritten -> "lost: overwritten"
   | Lost_at_scope_end -> "lost: scope ends"
@@ -135,16 +181,30 @@ let rec ended_elsewhere (at : Ast.loc) t = match Ir_lower.shape t with
 let analyse p (f : func) ~report =
   let locals = Hashtbl.create 16 and defs = Hashtbl.create 64 in
   let parts_of = Hashtbl.create 16 in
+  let handle_kind t = match Ir_lower.shape t with
+    | TypeNamed kind when List.mem kind p.handles.kinds -> Some kind
+    | _ -> None in
+  let kind_of = Hashtbl.create 16 in   (* of a handle's part *)
   List.iter (fun (l : local) ->
     Hashtbl.replace locals l.local_id l;
-    let found = parts p l.local_ty in
+    Option.iter (Hashtbl.replace kind_of (l.local_id, [])) (handle_kind l.local_ty);
+    let found = if handle_kind l.local_ty <> None then [([], false)]
+      else parts p l.local_ty in
     if found <> [] then Hashtbl.replace parts_of l.local_id found) f.locals;
   List.iter (fun b -> List.iter (fun (i : instr) ->
-    Hashtbl.replace defs i.id i) b.instrs) f.blocks;
+    Hashtbl.replace defs i.id i;
+    Option.iter (Hashtbl.replace kind_of (value_part i.id))
+      (Option.bind i.ty handle_kind)) b.instrs) f.blocks;
   let parts_of id = Option.value (Hashtbl.find_opt parts_of id) ~default:[] in
 
   let name_of (id, path) =
-    String.concat "." ((Hashtbl.find locals id : local).name :: path) in
+    let id = if id >= 0 then Some id
+      else match Hashtbl.find_opt defs (-1 - id) with
+        | Some { op = Load ({ root = Local id; _ }, _, _); _ } -> Some id
+        | _ -> None in
+    match id with
+    | Some id -> String.concat "." ((Hashtbl.find locals id : local).name :: path)
+    | None -> "a value" in
   let add form ~certain ?moved_at loc name =
     report { func = f.key; form; certain; loc; name; moved_at } in
 
@@ -180,14 +240,16 @@ let analyse p (f : func) ~report =
               | parts -> List.map (fun (part, strict) -> ((id, part), strict, false)) parts in
         if found = [] then holder path else found in
 
-  let read loc state place = List.iter (fun (key, _, _) ->
-    match Parts.find_opt key state with
+  let use loc state key = match Parts.find_opt key state with
     | Some ({ moved = Some at; _ } as s) ->
-        add Used_after_move ~certain:(not s.full) ~moved_at:at loc (name_of key)
-    | _ -> ()) (covered place) in
+        add (if Hashtbl.mem kind_of key then Stale_handle else Used_after_move)
+          ~certain:(not s.full) ~moved_at:at loc (name_of key)
+    | _ -> () in
+  let read loc state place =
+    List.iter (fun (key, _, _) -> use loc state key) (covered place) in
   let lose form loc state keep =
     Parts.iter (fun ((id, _) as key) s ->
-      if s.full then match keep id with
+      if s.full && id >= 0 then match keep id with
         | Some parts when List.exists (fun (part, strict) ->
             strict && (id, part) = key) parts ->
             add form ~certain:(s.moved = None && not s.unset)
@@ -205,6 +267,12 @@ let analyse p (f : func) ~report =
         if stored || ended_elsewhere f.def_loc l.local_ty then Some (parts_of id) else None
     | Param Owned | Binding | Slot -> Some (parts_of id) in
 
+  (* An authority left its local, so the handles that it vouches for are on
+     their own. What is stored there later is another authority (#1779). *)
+  let unvouch key state =
+    if p.handles.kinds = [] then state
+    else Parts.map (fun s ->
+      if List.mem key s.witness then { s with witness = [] } else s) state in
   let event loc state = function
     | Ir_events.Reads place -> read loc state place; state
     | Moves_out place ->
@@ -213,7 +281,7 @@ let analyse p (f : func) ~report =
           if not exact then state else begin
             if is_lent id then
               add Lent_value_moved ~certain:true loc (name_of key);
-            Parts.add key (emptied loc) state end) state (covered place)
+            unvouch key (Parts.add key (emptied loc) state) end) state (covered place)
     | Writes place ->
         let parts = covered place in
         (* A store into a part, not over it, uses it. *)
@@ -226,28 +294,84 @@ let analyse p (f : func) ~report =
                  add Lost_overwritten ~certain:(s.moved = None && not s.unset)
                    ?moved_at:s.moved loc (name_of key)
              | _ -> ());
-            Parts.add key filled state end) state parts
+            unvouch key (Parts.add key filled state) end) state parts
     | Starts id ->
         List.fold_left (fun state (part, _) ->
           Parts.add (id, part) untouched state) state (parts_of id)
     | Stops id ->
         lose Lost_at_scope_end loc state
           (fun other -> if other = id then Some (parts_of id) else None);
+        let state = List.fold_left (fun state (part, _) ->
+          unvouch (id, part) state) state (parts_of id) in
         Parts.filter (fun (other, _) _ -> other <> id) state
+    | Takes (Value id) ->
+        (* A handle that an earlier operand read is used here; so is one
+           whose address it took. *)
+        use loc state (value_part id);
+        (match Hashtbl.find_opt defs id with
+         | Some { op = Borrow (_, _, { root = Local l; path; _ }); _ }
+           when Hashtbl.mem kind_of (l, []) && path = [] -> use loc state (l, [])
+         | _ -> ());
+        state
     | Takes _ -> state in
+  (* After its operands are used, a call may destroy objects. *)
+  let destroy loc state op =
+    let ends kind = match op with
+      | Call { callee = Direct key; _ } | Pool { body = key; _ }
+      | Protocol { body = key; _ } -> Hashtbl.mem p.handles.ends (kind, key)
+      | Call { callee = Indirect _; _ } -> true
+      | _ -> false in
+    if not (List.exists ends p.handles.kinds) then state
+    else Parts.mapi (fun key s -> match Hashtbl.find_opt kind_of key with
+      | Some kind when s.full && ends kind
+          && not (s.witness <> [] && List.for_all (fun w ->
+               match Parts.find_opt w state with
+               | Some w -> w.full && w.moved = None && not w.unset
+               | None -> false) s.witness) -> { (emptied loc) with witness = [] }
+      | _ -> s) state in
+  (* The handle that an instruction gives, or puts into a local. *)
+  let name_handle state (i : instr) =
+    let from_value v = match v with
+      | Value id -> Option.value (Parts.find_opt (value_part id) state) ~default:filled
+      | _ -> filled in
+    let state = match i.op with
+      | Store ({ root = Local id; path = []; _ }, _, v) when Hashtbl.mem kind_of (id, []) ->
+          Parts.add (id, []) (from_value v) state
+      (* Another handle may be written through the address. *)
+      | Borrow ((Exclusive | Raw), _, { root = Local id; _ })
+        when Hashtbl.mem kind_of (id, []) ->
+          Parts.update (id, []) (Option.map (fun s -> { s with witness = [] })) state
+      | _ -> state in
+    if not (Hashtbl.mem kind_of (value_part i.id)) then state
+    else Parts.add (value_part i.id) (match i.op with
+      | Load ({ root = Local id; path = []; _ }, _, _) ->
+          let s = Option.value (Parts.find_opt (id, []) state) ~default:filled in
+          (* A stale one is reported where it is read, once. *)
+          if s.moved = None then s else filled
+      | Call { callee = Direct key; arguments; _ } when Hashtbl.mem p.handles.accessors key ->
+          { filled with witness = List.concat_map (function
+              | Value id -> (match Hashtbl.find_opt defs id with
+                  | Some { op = (Borrow (_, _, place) | Load (place, _, _)); _ } ->
+                      List.map (fun (key, _, _) -> key) (covered place)
+                  | _ -> [])
+              | _ -> []) arguments }
+      | _ -> filled) state in
   let step state (i : instr) =
     (* The IR loads a must_use value, or a struct with an owner in it, as a
        copy. For the owner that is a move. A copy of a linear pointer is only
        the address that the next access goes through. *)
     let events = match i.op with
       | Load (place, _, Copy) when parts p place.place_ty <> []
+            && handle_kind place.place_ty = None
             && not (Type_inf.is_linear_type place.place_ty
                     || Type_inf.is_affine_type place.place_ty) ->
           List.map (function
             | Ir_events.Reads place -> Ir_events.Moves_out place
             | e -> e) (Ir_events.of_op i.op)
       | op -> Ir_events.of_op op in
-    List.fold_left (event i.loc) state events in
+    let state = List.fold_left (event i.loc) state events in
+    if p.handles.kinds = [] then state
+    else name_handle (destroy i.loc state i.op) i in
 
   (* The case that a match found says what is left in its subject. Without an
      owner in it, nothing is; what else the case holds can still be read. *)
@@ -357,7 +481,7 @@ let is_written (f : func) =
   not (Ir_lower.is_generated file)
 
 let findings (program : Ir.program) =
-  let p = { structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
+  let p = { handles = handles_of program; structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
   List.iter (function
     | Struct { name; fields; _ } -> Hashtbl.replace p.structs name fields
     | Variant { name; types; cases; _ } -> Hashtbl.replace p.variants name (types, cases)
