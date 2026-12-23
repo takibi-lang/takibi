@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2523 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2529 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 422 |
+| compiler | 428 |
 | kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 772 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1467 |
+| review | 1473 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 397 |
+| type system | 403 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 796 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 169 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 715 |
+| 2026-12 | 175 | 134 | 6 | 10 | 122 | 234 | 26 | 5 | 9 | 0 | 0 | 721 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 159 | 7 | 21 | 512 | 1 | 715 |
+| 2026-12 | 8 | 5 | 2 | 159 | 7 | 21 | 518 | 1 | 721 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 131 | 9 | 12 | 246 | 172 | 145 | 715 |
+| 2026-12 | 137 | 9 | 12 | 246 | 172 | 145 | 721 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -571,3 +571,9 @@ every total and trend below leaves them out.
 | D3307 | 2026-12-23 | compiler | a function value was an operand of every operator, and two data pointers of the bitwise ones, * / % and shifts: internal errors without a location, and < compared code addresses | type system | #2211 |
 | D3330 | 2026-12-23 | test | two common-ir rows parsed without resetting the compilation state, so a declaration of the row before made them fail in a shuffled run | test | #2417 |
 | D3331 | 2026-12-23 | tooling | the borrow list and the IR interpreter did not tie a raw pointer made from a place (&x as a pointer, or an array used as one) to that place, so a conflicting write between two uses had no report | test | #2414 |
+| D3332 | 2026-12-23 | compiler | a pointer, a writable slice or a function parameter with a range was accepted as the plain integer type, so a store or a call broke a proved range | type system | #1718 |
+| D3333 | 2026-12-23 | compiler | a function with a refined u8 result was accepted as one with a usize result, and the caller read undefined bits | type system | #2039 |
+| D3334 | 2026-12-23 | compiler | a slice of refined u8 elements was accepted as a slice of u32, also by slice_copy and slice_eq, and was read with the wrong stride | type system | #2307 |
+| D3335 | 2026-12-23 | compiler | a writable slice of quiet functions was accepted as a slice of functions that may block | type system | #2294 |
+| D3336 | 2026-12-23 | compiler | a callback that takes a quiet function was accepted where it is given one that may block | type system | #2295 |
+| D3337 | 2026-12-23 | compiler | a function parameter with the identity of an outer value, usize @ n, was accepted as a plain usize | type system | #1718 |
