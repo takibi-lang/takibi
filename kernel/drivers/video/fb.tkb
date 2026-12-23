@@ -14,8 +14,9 @@
 //   fb_attach fills once during boot (the BootPhase token) and nothing
 //   serialises later callers. The callers are test roots, one an image:
 //   kernel/tests/riscv32_bare/soc_i9_fb.tkb and, under
-//   kernel/tests/riscv32_kernel_soc/, soc_i9_fb.tkb and soc_i9_slides.tkb;
-//   kernel integration comes with the RV32 kernel (#1628 work item 1).
+//   kernel/tests/riscv32_kernel_soc/, soc_i9_fb.tkb and soc_i9_slides.tkb,
+//   and riscv32_core/soc_i9_slides.tkb, on the linked kernel; /dev/fb0 is
+//   #1628's next stage.
 // - Only FB_FORMAT_INDEXED4_LE is drawn; any other FORMAT is refused at
 //   attach time rather than drawn wrongly.
 // - fb_wait_frames bounds its wait by a poll count, not a clock: the bare

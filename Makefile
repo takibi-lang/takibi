@@ -4453,6 +4453,11 @@ fpga-i9-hdmi-fb:
 fpga-i9-hdmi-slides:
 	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh hdmi-slides $(SLIDES)
+## The same check of the linked kernel, whose keys arrive as interrupts.
+.PHONY: fpga-i9-hdmi-core-slides
+fpga-i9-hdmi-core-slides:
+	@$(WORKER_LAND_WAIT)
+	scripts/fpga_i9.sh hdmi-core-slides $(SLIDES)
 fpga-i9-term:
 	scripts/fpga_i9.sh term
 fpga-hw-ci:
@@ -4586,6 +4591,13 @@ riscv32-core-qemu: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu
 riscv32-core-qemu-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --controls $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu-controls
+## #1628: slides from the linked kernel on the takibi-hardware SoC's
+## simulation. Minutes; in no aggregate, as riscv32-kernel-soc-slides.
+.PHONY: riscv32-core-soc-slides riscv32-core-soc-slides-controls
+riscv32-core-soc-slides: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --soc $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/soc-slides
+riscv32-core-soc-slides-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --soc --controls $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/soc-slides-controls
 
 ## The same harness on the takibi-hardware SoC's Verilator simulation, one
 ## hart (#1628 W1), and with the framebuffer driver attached in the kernel

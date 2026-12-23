@@ -4,7 +4,8 @@
 // Current limitations (2026-12-23). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
 // - One caller, as fb.tkb: nothing serialises two of them. Today it is
-//   kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb.
+//   soc_i9_slides.tkb of kernel/tests/riscv32_kernel_soc/ or, in another
+//   image, of kernel/tests/riscv32_core/.
 // - The output is black while a slide is drawn, so that no frame shows one
 //   slide in the other's colours. There is no second buffer to draw in.
 // - The device must have the slides' width, height and depth. Anything else

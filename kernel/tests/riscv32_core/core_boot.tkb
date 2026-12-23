@@ -2,19 +2,14 @@
 // and process core. Hart 0 boots it as far as the core can go without a
 // program: it fills the process table, then idles and is woken by keys
 // through the PLIC (#1844 slice 27).
+use "kernel/tests/riscv32_core/core_start.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/kernel/syscall.tkb";
-use "kernel/arch/@/kernel/kernel_trap.tkb";
-use "kernel/arch/@/kernel/idle.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/drivers/serial/ns16550.tkb";
 use "kernel/drivers/serial/platform_uart_common.tkb";
 use "kernel/lib/atomic_word.tkb";
-use "kernel/platform/soc_i9/intc.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
-use "kernel/init/boot_prologue.tkb";
-use "kernel/init/boot_memory.tkb";
-use "kernel/platform/soc_i9/timer.tkb";
 
 // A key must wake the sleeping hart, twice. An idle pass is one look for
 // work and one wait, so a hart that sleeps makes a few passes between two
@@ -86,8 +81,6 @@ fn soc_dtb_check() !{unsafe} {
     uart_puts("\n");
     kernel_log_end_fragment();
 }
-
-fn secondary_main(hartid: usize) {}
 
 // Create processes until one is refused.
 #[test_only]
@@ -194,17 +187,7 @@ fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
-    match fdt_find_timebase_frequency(dtb) {
-        FdtTimebaseResult::Found(hz) => { soc_i9_timebase_record(phase, hz as u64); }
-        FdtTimebaseResult::NotFound => { while (true) {} }
-        FdtTimebaseResult::Invalid => { while (true) {} }
-    }
-    kernel_mmu_init();
-    kernel_boot_prologue(phase);
-    kernel_boot_memory_apply();
-    if (platform_irq_init(phase, dtb) == false) {
-        kernel_boot_log("FAIL riscv32 core: no PLIC or UART source in the DTB\n");
-    }
+    core_start(phase, dtb);
     boot_phase_end(phase);
     kernel_process_execution_reset();
     kernel_boot_log("core: boot thread ready\n");

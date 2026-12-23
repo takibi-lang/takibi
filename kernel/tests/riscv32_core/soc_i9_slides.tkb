@@ -1,0 +1,123 @@
+// GitHub issue #1628, stage c: slides over HDMI from the linked kernel on the
+// takibi-hardware SoC. It boots the memory and process core, opens the slide
+// file built into the image, shows slide 1 and idles. A key on the UART
+// (n, p, f; slide_deck.tkb) comes as an interrupt, ends the idle hart's wait,
+// and the idle loop's hook draws the slide it asks for.
+//
+// The lines are those of kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb,
+// so that scripts/fpga_i9_slides.py judges both: "slide 2/3 draw 4 sum
+// 1234abcd", the sum read back from the device. The prompt "> " is a line of
+// its own here, since the kernel's log writes whole lines.
+//
+// Current limitations (2026-12-23):
+// - No program runs: the viewer is the idle hook. A viewer in U through
+//   /dev/fb0 is #1628's next stages.
+// - Sixteen keys wait at most while a slide is drawn; more are dropped.
+use "kernel/tests/riscv32_core/core_start.tkb";
+use "kernel/drivers/video/slide_view.tkb";
+use "kernel/drivers/serial/ns16550.tkb";
+use "kernel/drivers/serial/platform_uart_common.tkb";
+use "kernel/lib/atomic_word.tkb";
+
+// Written by the runner before every compile (scripts/slides.py).
+private let slides_file = embed_file("kernel/build/slides/core.tks");
+
+const SLIDE_KEYS: usize = 16;
+
+// The handler writes `slide_keys_in` and the idle hook `slide_keys_out`; both
+// only count up, and the key is stored before the count that announces it.
+private let mut slide_keys: [AtomicWord; SLIDE_KEYS];
+private let mut slide_keys_in: AtomicWord;
+private let mut slide_keys_out: AtomicWord;
+
+// The idle hook's alone, after main has set them.
+private let mut slides_deck: SlideDeck;
+private let mut slides_current: u32;
+private let mut slides_draws: u32;
+private let mut slides_ready: bool;
+
+fn slides_key(received: u8) !{unsafe} {
+    let next: usize = atomic_word_load(&slide_keys_in);
+    if (next - atomic_word_load(&slide_keys_out) >= SLIDE_KEYS) { return; }
+    atomic_word_store(&slide_keys[next % SLIDE_KEYS], received as usize);
+    atomic_word_store(&slide_keys_in, next + 1);
+}
+
+private fn slides_put_hex8(value: u32) !{logs, unsafe} {
+    for k: u32 in 0..<8 {
+        let digit: u32 = (value >> (28 - 4 * k)) & 0xF;
+        if (digit < 10) { uart_putc((0x30 + digit) as u8); }
+        else { uart_putc((0x57 + digit) as u8); }
+    }
+}
+
+private fn slides_stop(why: *u8) !{noreturn, logs, unsafe} {
+    kernel_boot_log(why);
+    kernel_invariant_stop();
+}
+
+private fn slides_show(number: u32) !{logs, unsafe} {
+    match slide_draw(slides_file as []const u8, slides_deck, number) {
+        SlideDraw::Drawn => {}
+        SlideDraw::NoSuchSlide => { slides_stop("slides: no such slide\n"); }
+        SlideDraw::WrongShape => {
+            slides_stop("slides: the framebuffer has another shape\n");
+        }
+    }
+    slides_current = number;
+    slides_draws = slides_draws + 1;
+    let sum: u32 = slide_view_sum(slides_deck);
+    kernel_log_begin_fragment();
+    uart_puts("slide "); uart_put_udec((number + 1) as usize);
+    uart_puts("/"); uart_put_udec(slide_count(slides_deck) as usize);
+    uart_puts(" draw "); uart_put_udec(slides_draws as usize);
+    uart_puts(" sum "); slides_put_hex8(sum);
+    uart_puts("\n");
+    kernel_log_end_fragment();
+    kernel_boot_log("> \n");
+}
+
+fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
+    if (slides_ready == false) { return; }
+    let next: usize = atomic_word_load(&slide_keys_out);
+    if (next == atomic_word_load(&slide_keys_in)) { return; }
+    let key: u8 = (atomic_word_load(&slide_keys[next % SLIDE_KEYS]) & 0xFF) as u8;
+    atomic_word_store(&slide_keys_out, next + 1);
+    match slide_key(slides_deck, slides_current, key) {
+        SlideKey::Ignored => {}
+        SlideKey::Show(number) => { slides_show(number); }
+    }
+    // Another key may be here already: look again before the wait.
+    interrupt_notify();
+}
+
+fn main(hartid: usize, dtb: usize) !{unsafe} {
+    let mut phase = boot_phase_mint();
+    core_start(phase, dtb);
+    let mut attached: bool = false;
+    match fb_attach(phase) {
+        FbAttach::Attached => { attached = true; }
+        FbAttach::NoRegisters => {}
+        FbAttach::WrongId(id) => {}
+        FbAttach::UnknownFormat(format) => {}
+        FbAttach::BadGeometry => {}
+        FbAttach::NoPixelMemory => {}
+    }
+    boot_phase_end(phase);
+    kernel_process_execution_reset();
+    if (attached == false) { slides_stop("slides: no framebuffer this kernel can draw\n"); }
+    match slide_deck_open(slides_file as []const u8) {
+        SlideDeckOpen::Ready(deck) => { slides_deck = deck; }
+        SlideDeckOpen::TooShort => { slides_stop("slides: file too short\n"); }
+        SlideDeckOpen::WrongMagic => { slides_stop("slides: wrong magic\n"); }
+        SlideDeckOpen::WrongVersion(version) => { slides_stop("slides: wrong version\n"); }
+        SlideDeckOpen::BadShape => { slides_stop("slides: bad shape\n"); }
+        SlideDeckOpen::BadCount(count) => { slides_stop("slides: bad count\n"); }
+        SlideDeckOpen::BadLength => { slides_stop("slides: bad length\n"); }
+    }
+    slides_ready = true;
+    uart_set_rx_handler(slides_key);
+    irq_uart_rx_unmask();
+    slides_show(0);
+    kernel_idle_boot_enter();
+}

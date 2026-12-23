@@ -18,11 +18,12 @@ aggregate (`allcheck`, `kernelcheck`, `cicheck*`).
 | `make fpga-i9-hdmi-dvi [HDMI_MODE=640x480\|1080p30]` | build takibi-hardware's `designs/dvi_i9` colour bars (#47/#48; no `HDMI_MODE` means its Makefile's default), then its `hdmi-check`: load into SRAM, capture the HDMI output with the attached UVC dongle, check the eight bars | yes (+ capture dongle) | no |
 | `make fpga-i9-hdmi-fb` | build the `soc-fb` harness kernel (`kernel/tests/riscv32_kernel_soc/soc_i9_fb.tkb`) and write it into the flash kernel slot, build `soc_i9 FB=1`, then its `hdmi-check`: load into SRAM, let the kernel draw, capture, check the colour bands | yes (+ capture dongle) | flash kernel slot (left holding the harness) |
 | `make fpga-i9-hdmi-slides [SLIDES=file.tks]` | build the slide viewer (`kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb`) with the three test slides or the given file, write it into the flash kernel slot, load `soc_i9 FB=1`, type keys on the UART and compare a capture of every slide (see "Slides") | yes (+ capture dongle) | flash kernel slot (left holding the slides) |
+| `make fpga-i9-hdmi-core-slides [SLIDES=file.tks]` | the same check of the linked kernel (`kernel/tests/riscv32_core/soc_i9_slides.tkb`): it boots the memory and process core, and each key comes as an interrupt that ends the idle hart's wait (#1628) | yes (+ capture dongle) | flash kernel slot (left holding the slides) |
 | `make fpga-i9-term` | picocom at 115200 on the DAPLink serial port | yes (UART) | no |
 | `make fpga-hw-ci [CHECKS="a b"]` | takibi-hardware's `make ci` set and the extra checks its `docs/WORKFLOW.md` names, pass/fail per check | no | no |
 | `make hardware-formal-rv32 [JOBS=n]` | riscv-formal (pinned by commit in the checkout's `formal/riscv-formal.lock`) on the RVFI records of the RV32I multi-cycle core (37 RV32I insn checks, reg, pc_fwd, pc_bwd, causal, unique, and a planted SUB-as-ADD bug that insn_sub must fail; #1690) and of the pipelined core (RV32I and RV32M insn checks with ALTOPS M results and the same consistency checks, and a planted missing rs2 bypass that reg must fail; #1915); slow tier #1919 | no | no |
 
-`fpga-i9-kernel-*`, `fpga-i9-hdmi-fb` and `fpga-i9-hdmi-slides` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
+`fpga-i9-kernel-*`, `fpga-i9-hdmi-fb`, `fpga-i9-hdmi-slides` and `fpga-i9-hdmi-core-slides` refuse unless `FPGA_I9_FLASH_KERNEL=1`: they overwrite the
 board's flash kernel slot (whatever Linux image `soc-i9-flash` put there).
 The bitstream at flash offset 0 is never written. The maintainer approved
 this path (D44 on #1631, below); the variable keeps the flash write a

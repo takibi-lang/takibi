@@ -2,7 +2,7 @@
 """The first riscv32 image that links the memory and process core, on QEMU
 virt with 8 MiB and one hart (GitHub issue #1841 slice 26, #1844 slice 27).
 
-run_riscv32_core_qemutest.py [--controls] <takibi> <build-dir>
+run_riscv32_core_qemutest.py [--soc] [--controls] <takibi> <build-dir>
     Compile buildcheck_riscv32_compile.py's CORE_SET with
     kernel/tests/riscv32_core/core_boot.tkb, link it at the RAM's start and
     boot it. The kernel fills the machine with processes until none can be
@@ -15,6 +15,11 @@ run_riscv32_core_qemutest.py [--controls] <takibi> <build-dir>
     the SoC's address in the flash window: the UART there is PLIC source 1,
     not 10. Requires "core: boot thread ready", the three PASS lines and no
     FAIL line before "core: end".
+
+--soc runs another root of the same core, soc_i9_slides.tkb, in the
+takibi-hardware SoC's simulation with its framebuffer (#1628): three slides,
+changed by typed keys, each line compared with the slide file. Its controls
+are a wrong sum and a UART receive interrupt left off.
 
 --controls also plants, in core_boot.tkb, a round that does not reset the
 table, a slot count left low, an event at every idle pass so that the hart
@@ -29,6 +34,7 @@ import time
 
 import buildcheck_riscv32_compile as compile_check
 import run_riscv32_kernel_qemutest as harness
+import slides
 from make_fdt_fixture import Builder
 from pass_line import report_pass
 
@@ -41,6 +47,11 @@ ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
            "__udivdi3", "__umoddi3"] + [
     "kernel_idle_%s_reenter" % why
     for why in ("exit", "block", "yield", "tick", "boot")]
+# What the assembly enters, and where a wfi may stand: the kernel harness's
+# names, the two trap roots, and neutral code's park.
+ASM_ENTRIES = (harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
+               + " riscv_trap_exception riscv_trap_interrupt")
+WFI_SYMBOLS = (harness.WFI_SYMBOLS + " cpu_wait_for_interrupt")
 READY = b"core: boot thread ready"
 PASS = b"PASS riscv32 core: stacks run out and come back"
 PASS_KEY = b"PASS riscv32 core: a key wakes the sleeping hart"
@@ -54,6 +65,12 @@ KEY_ANSWER = 10.0
 FAIL = b"FAIL riscv32 core: "
 END = b"core: end"
 TIMEOUT = 60.0
+# The SoC (--soc): the slides root in takibi-hardware's Verilator simulation.
+SOC_LANE = "riscv32-core-soc-slides"
+SLIDES_MAIN = CORE + "soc_i9_slides.tkb"
+SLIDES_FILE = os.path.join(ROOT, "kernel", "build", "slides", "core.tks")
+SOC_CYCLES = 240000000
+SOC_TIMEOUT = 3600.0
 PLANTS = [
     # name, what, the text to replace, its replacement, the FAIL line's
     # reason (None: the kernel cannot say), the PASS line that must be gone
@@ -72,11 +89,11 @@ PLANTS = [
 ]
 
 
-def build(takibi, out, main_text=None):
+def build(takibi, out, main_text=None, main=MAIN, soc=False):
+    """The linked ELF; for the SoC the flat image its boot ROM copies."""
     os.makedirs(out, exist_ok=True)
-    main = MAIN
     if main_text is not None:
-        main = os.path.relpath(os.path.join(out, "planted_core_boot.tkb"), ROOT)
+        main = os.path.relpath(os.path.join(out, "planted_main.tkb"), ROOT)
         with open(os.path.join(ROOT, main), "w") as f:
             f.write(main_text)
     obj = os.path.join(out, "core.o")
@@ -91,14 +108,101 @@ def build(takibi, out, main_text=None):
     objects = []
     for source in (["kernel/arch/riscv/boot/entry.S"] + compile_check.ARCH_ASM
                    + ["kernel/arch/riscv/kernel/kernel_trap.S",
-                      CORE + "core_probe.S"]):
+                      CORE + "core_probe.S"]
+                   + ([harness.SOC_HEADER] if soc else [])):
         name = os.path.splitext(os.path.basename(source))[0] + ".o"
         objects.append(os.path.join(out, name))
         harness.assemble(os.path.join(ROOT, source), objects[-1])
     elf = os.path.join(out, "core.elf")
-    harness.run(["ld.lld-20", "-T", os.path.join(ROOT, CORE, "link_core_qemu.ld")]
+    harness.run(["ld.lld-20", "-T", os.path.join(ROOT, CORE, "link_core_soc_i9.ld" if soc
+                                               else "link_core_qemu.ld")]
                 + objects + [obj, "-o", elf])
+    # GitHub issue #1676: the sret path and assembly entries, on the image.
+    harness.run([sys.executable, os.path.join(
+        ROOT, "scripts", "buildcheck_riscv32_asm_invariants.py"), elf,
+        "--takibi-object", obj, "--asm-entries", ASM_ENTRIES, "--trap-entry",
+        harness.TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS] + objects)
+    if soc:
+        image = os.path.join(out, "kernel.bin")
+        harness.run(["llvm-objcopy-20", "-O", "binary", elf, image])
+        return image
     return elf
+
+
+def slides_deck():
+    """The file TAKIBI_SLIDES names, or the test slides, embedded next."""
+    given = os.environ.get("TAKIBI_SLIDES")
+    if not given:
+        return slides.test_deck()
+    with open(given, "rb") as f:
+        return slides.read_deck(f.read(), given)
+
+
+def slides_build(takibi, out, main_text=None):
+    slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
+    return build(takibi, out, main_text, main=SLIDES_MAIN, soc=True)
+
+
+def slides_lines(deck):
+    """What SLIDES_TYPED leads to, from the slide file alone."""
+    lines = b""
+    for draw, number in enumerate(
+            [1] + [n for _, n in harness.SLIDES_TYPED], 1):
+        lines += b"slide %d/%d draw %d sum %08x\n> \n" % (
+            number, len(deck.slides), draw,
+            slides.shown_sum(deck.shape, deck.slides[number - 1]))
+    # The simulator stops at the last slide's line, before its prompt.
+    return lines[:-len(b"> \n")]
+
+
+def main_soc(takibi, out, controls):
+    from run_riscv32_bare_qemutest import OUT_OF_CYCLES, WRONG_LINES, boot_soc
+    if os.environ.get("TAKIBI_SLIDES"):
+        raise SystemExit("FAIL %s: runs on the test slides; unset "
+                         "TAKIBI_SLIDES" % SOC_LANE)
+    typed = "".join(keys + "\\r" for keys, _ in harness.SLIDES_TYPED)
+    kernel = slides_build(takibi, os.path.join(out, "kernel"))
+    want = slides_lines(slides.test_deck())
+
+    def sim(image, lines, stop=None, cycles=SOC_CYCLES):
+        return boot_soc(image, lines, SOC_TIMEOUT, fb=True, max_cycles=cycles,
+                        typed=typed, stop=stop)
+    bad, text, seconds = sim(kernel, want)
+    sys.stdout.write(text.decode(errors="replace"))
+    if bad:
+        print("FAIL %s: %s" % (SOC_LANE, bad), file=sys.stderr)
+        return 1
+    if not controls:
+        report_pass(SOC_LANE, "the linked kernel drew three slides on the "
+                    "SoC, changed by typed keys that woke its idle hart, and "
+                    "read back what the slide file holds, in %.2fs" % seconds,
+                    boots=1)
+        return 0
+    with open(os.path.join(ROOT, SLIDES_MAIN)) as f:
+        source = f.read()
+    needle = "    irq_uart_rx_unmask();\n"
+    if source.count(needle) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (SOC_LANE, needle, SLIDES_MAIN))
+    deaf = slides_build(takibi, os.path.join(out, "deaf"),
+                        source.replace(needle, ""))
+    first = want.split(b"\n", 1)[0] + b"\n"
+    wrong = first[:-2] + (b"0" if first[-2:-1] != b"0" else b"1") + b"\n"
+    for what, image, lines, stop, refusal in (
+            ("a wrong expected sum", kernel, wrong, first, WRONG_LINES),
+            ("a UART receive interrupt left off", deaf, want, None,
+             OUT_OF_CYCLES)):
+        bad, text, _ = sim(image, lines, stop)
+        if (bad is None or not bad.startswith(refusal)
+                or first.rstrip() not in text):
+            print("FAIL %s-controls: %s: %s" % (SOC_LANE, what,
+                                                bad or "accepted"),
+                  file=sys.stderr)
+            return 1
+        print("control: %s: refused" % what)
+    report_pass(SOC_LANE + "-controls", "a wrong sum and a deaf UART are "
+                "refused", boots=3)
+    return 0
 
 
 def soc_dtb(uart_source=1):
@@ -202,11 +306,13 @@ def boot(rom, elf, dtb):
 
 def main(argv):
     controls = "--controls" in argv[1:]
-    args = [a for a in argv[1:] if a != "--controls"]
+    args = [a for a in argv[1:] if a not in ("--controls", "--soc")]
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
+    if "--soc" in argv[1:]:
+        return main_soc(takibi, out, controls)
     # Every image first: the vCPU lease is for the boots alone.
     rom = harness.build_rom(os.path.join(out, "rom"))
     kernel = build(takibi, os.path.join(out, "kernel"))
