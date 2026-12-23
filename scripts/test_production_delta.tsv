@@ -3,5 +3,5 @@
 # Lower a row when a test moves to the test disk; raise one only with a reason
 # naming the issue whose in-kernel probe needs it (class (b), #1801).
 platform	symbols	bytes	reason
-qemu	936	170296	#1801 S3: 928 symbols, 168248 bytes after the ext2 create probes moved to EL0
-rpi5	935	169572	#1801 S3: 927 symbols, 167524 bytes after the ext2 create probes moved to EL0
+qemu	938	170296	#2267: the connection pool probe reads ppoll's readiness word while an owner still holds the connection and after each release, which no EL0 program can arrange (two helpers); before, #1801 S3: 928 symbols, 168248 bytes after the ext2 create probes moved to EL0
+rpi5	936	169572	#2267: the connection pool probe reads ppoll's readiness word while an owner still holds the connection and after each release, which no EL0 program can arrange (two helpers); before, #1801 S3: 927 symbols, 167524 bytes after the ext2 create probes moved to EL0

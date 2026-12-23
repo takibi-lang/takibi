@@ -8206,7 +8206,9 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
             // dropped.
             // GitHub issue #598: written under the owner,
             // since this may run on a peer while core 0's
-            // receive path reaches the same connection.
+            // receive path reaches the same connection. Released before
+            // the descriptor exists: the release publishes the readiness
+            // ppoll reads, which is "gone" until then (#2267).
             tcp_connection_of(owner).connection_open = true;
             tcp_connection_of(owner).socket_buffer_length = 0;
             tcp_connection_of(owner).socket_buffer_offset = 0;

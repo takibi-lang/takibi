@@ -252,7 +252,6 @@ struct TcpConnection {
     // The accept retry budget, including the abandoned state, fits in a byte.
     accept_syn_ack_retries: u8;
     receive_started_at: u64;
-    data_segment_counter: usize;
     // GitHub issue #257: the syscall layer's own per-connection state,
     // which was four more [T; TCP_CONNECTION_MAX] arrays (private ones)
     // in kernel/kernel/syscall.tkb until it moved here. They are public
@@ -272,6 +271,11 @@ struct TcpConnection {
     // No queued segment can exceed the 1460-byte TCP payload limit.
     socket_buffer_length: u16;
     socket_buffer_offset: u16;
+    // Data segments sent, read only by tcp_drop_data_segment_claim for the
+    // deliberate-drop tests. 32 bits, here, to fill the hole before the next
+    // word (#2267 needed one more word). It wraps after 2^32 segments on one
+    // connection; a wrapped index matches no drop unless a test armed one.
+    data_segment_counter: u32;
     // GitHub issue #469: the accept handshake's own state.
     //
     // These were locals of the old blocking accept loop, which was fine
@@ -334,6 +338,10 @@ struct TcpConnection {
     private lock: TaskMutex;
     // Set after wait registration, before the acquire retry. Zeroed on allocation.
     private lock_wait_pending: AtomicWord;
+    // GitHub issue #2267: what a read and a write would answer, for ppoll,
+    // which takes no connection lock (tcp_connection_ready_publish has the
+    // protocol). TCP_READY_* bits; zero, a fresh slot, is "gone".
+    private ready_state: AtomicWord;
     private frames_mutex: TaskMutex;
     private tx: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]);
     private rx: Place(exists p: addr. exists k: usize. TcpRxPacket[p, k]);
@@ -1182,8 +1190,12 @@ fn tcp_connection_owner_new(pin: sink RegionPin(TcpConnection)[p, k])
     return owner;
 }
 
+// The one way an owner ends (tcp_connection_put, tcp_connection_free), so
+// the one place that publishes the readiness word: still under the lock,
+// which the caller releases next.
 private fn tcp_connection_owner_release(owner: sink TcpConnectionOwner[p, k])
-        -> RegionPin(TcpConnection)[p, k] {
+        -> RegionPin(TcpConnection)[p, k] !{unsafe} {
+    tcp_connection_ready_publish(tcp_connection_of(owner));
     return owner.pin;
 }
 
@@ -1367,13 +1379,84 @@ fn tcp_connection_reset_reported(conn: borrow &mut TcpConnection) {
     conn.reset_error_pending = false;
 }
 
-// ppoll's view of the same two answers. It takes no connection lock,
-// deliberately: poll must not wait behind a receive that holds the owner,
-// and its answer is only a readiness hint. Each field is one aligned word,
-// and the read or write that follows re-decides under the owner (GitHub
-// issue #581). The pin must still name the descriptor's transport
-// generation, so a reused slot reads as gone, never as another
-// connection's state.
+// The readiness word: a read answer and a write answer. Zero is
+// tcp_gone_read_ready and tcp_gone_write_ready together.
+const TCP_READY_READ_DATA: usize = 1;
+const TCP_READY_READ_OPEN: usize = 2;
+const TCP_READY_READ_RESET: usize = 3;
+const TCP_READY_READ_MASK: usize = 3;
+const TCP_READY_WRITE_OPEN: usize = 4;
+const TCP_READY_WRITE_RESET: usize = 8;
+const TCP_READY_WRITE_MASK: usize = 12;
+
+// GitHub issue #2267: ppoll used to read the classifiers' fields with no
+// lock while an owner on another core wrote them. Now an owner publishes
+// the two answers as one atomic word when it lets go, as a pipe's owner
+// does (pipe_poll_publish, kernel/kernel/pipe.tkb).
+//
+// Before the publish: every store to connection_open, socket_buffer_offset,
+// socket_buffer_length, peer_fin, peer_reset, reset_error_pending and
+// local_read_shut. Each is made through tcp_connection_of, so under an
+// owner, and an owner ends only in tcp_connection_owner_release; a reset,
+// a shutdown and an aborted accept end in tcp_connection_put or
+// tcp_connection_free like any other. The unlocks that publish nothing are
+// those of a taker that found the connection retired: it had no owner and
+// stored nothing, and tcp_connection_free published "gone" before it. A
+// reused slot is zeroed, so it reads "gone" until its first owner lets go;
+// accept lets go before it makes the descriptor. The publish comes before
+// the unlock, so that a later owner's word is never overwritten by an
+// earlier one's.
+//
+// Read without the owner: only by tcp_connection_ready_hint, for
+// syscall_poll_fd_ready. It reads no other field on the word's strength.
+//
+// The word can be old, since an owner may be changing the record. An old
+// "ready" costs a read or write that decides again under the owner. An old
+// "not ready" costs at most one tick: nothing wakes a socket's poller by
+// name, and no ppoll sleeps on the word alone. A scan that asked for POLLIN
+// and found none drives the socket, looks again, and waits as NetRx, as a
+// deadline rerun on each tick, or as PollTable, and every tick ends each of
+// those (kernel_process_tick_wake_due_of) with a new scan. POLLOUT has no
+// "not ready": the mask always carries it, so a scan for it returns at once
+// and an old word can only leave POLLHUP or POLLERR out of that answer; the
+// write then reports the error.
+private fn tcp_connection_ready_publish(conn: borrow &mut TcpConnection) {
+    let mut state: usize = 0;
+    match tcp_connection_read_ready(conn) {
+        TcpReadReady::Eof => {}
+        TcpReadReady::Data => { state = TCP_READY_READ_DATA; }
+        TcpReadReady::Open => { state = TCP_READY_READ_OPEN; }
+        TcpReadReady::Reset => { state = TCP_READY_READ_RESET; }
+    }
+    match tcp_connection_write_ready(conn) {
+        TcpWriteReady::Broken => {}
+        TcpWriteReady::Open => { state = state | TCP_READY_WRITE_OPEN; }
+        TcpWriteReady::Reset => { state = state | TCP_READY_WRITE_RESET; }
+    }
+    atomic_word_store(&conn.ready_state, state);
+}
+
+private fn tcp_ready_state_read(state: usize) -> TcpReadReady {
+    let read: usize = state & TCP_READY_READ_MASK;
+    if (read == TCP_READY_READ_DATA) { return TcpReadReady::Data; }
+    if (read == TCP_READY_READ_OPEN) { return TcpReadReady::Open; }
+    if (read == TCP_READY_READ_RESET) { return TcpReadReady::Reset; }
+    return tcp_gone_read_ready();
+}
+
+private fn tcp_ready_state_write(state: usize) -> TcpWriteReady {
+    let write: usize = state & TCP_READY_WRITE_MASK;
+    if (write == TCP_READY_WRITE_OPEN) { return TcpWriteReady::Open; }
+    if (write == TCP_READY_WRITE_RESET) { return TcpWriteReady::Reset; }
+    return tcp_gone_write_ready();
+}
+
+// ppoll's view of the same two answers, as the last owner published them.
+// It takes no connection lock, deliberately: poll must not wait behind a
+// receive that holds the owner, and its answer is only a readiness hint;
+// the read or write that follows re-decides under the owner (GitHub issue
+// #581). The pin must still name the descriptor's transport generation, so
+// a reused slot reads as gone, never as another connection's state.
 fn tcp_connection_ready_hint(address: usize, generation: usize)
         -> (TcpReadReady, TcpWriteReady) !{unsafe} {
     let pinned = tcp_connection_pin(&tcp_connection_pool, address, generation);
@@ -1382,11 +1465,9 @@ fn tcp_connection_ready_hint(address: usize, generation: usize)
             return (tcp_gone_read_ready(), tcp_gone_write_ready());
         }
         RegionPinned(TcpConnection)::Pinned(pin) => {
-            let conn: &mut TcpConnection = region_pin_record(pin);
-            let read: TcpReadReady = tcp_connection_read_ready(conn);
-            let write: TcpWriteReady = tcp_connection_write_ready(conn);
+            let state: usize = atomic_word_load(&region_pin_record(pin).ready_state);
             tcp_connection_unpin(pin);
-            return (read, write);
+            return (tcp_ready_state_read(state), tcp_ready_state_write(state));
         }
     }
 }
@@ -4193,7 +4274,7 @@ fn kernel_tcp_send_user(owner: borrow TcpConnectionOwner[connection_pool, connec
         // free slot instead of always overwriting slot 0.
         let mut serviced = pending_tcp_service_once(
             conn, ready, counter_frequency() / 5);
-        let this_index: usize = conn.data_segment_counter;
+        let this_index: usize = conn.data_segment_counter as usize;
         conn.data_segment_counter =
             conn.data_segment_counter + 1;
         if (tcp_drop_data_segment_claim(this_index)) {

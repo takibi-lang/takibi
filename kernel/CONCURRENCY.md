@@ -682,7 +682,8 @@ match, without transferring network data or switching tasks.
 
 Both targets keep a 192-byte TCP connection payload and 20 connections
 per pool page. The hint uses the space recovered by grouping byte-sized
-flags. The process record stays at 2496 bytes. Against the same-core
+flags, and ppoll's `ready_state` (#2267) the space of a counter that moved
+into a hole. The process record stays at 2496 bytes. Against the same-core
 ext2 fixture alone (56c547776), the standard links add 4508 bytes to
 llvm-size text on QEMU and 4468 bytes on RPi5. Initialized data is
 unchanged. QEMU's aligned stack placement advances the start of usable
@@ -730,9 +731,15 @@ and the idle loop. Each runs
 within a budget of four sends and 1 ms, takes each connection with
 `tcp_connection_try_take` and skips one a syscall holds, and so never
 waits on a lock while it holds the capability. A syscall still services
-only its own connection's deadlines (#257). Poll's pending-read probe takes
-no connection lock on purpose -- it must not wait behind a receive -- and the
-read that follows re-decides open and available bytes under the owner.
+only its own connection's deadlines (#257). ppoll's scan takes no connection
+lock on purpose -- it must not wait behind a receive -- and reads no field of
+the connection: it loads `ready_state`, one atomic word that every owner
+publishes just before the unlock (`tcp_connection_ready_publish`, GitHub issue
+#2267), as a pipe's owner publishes `poll_state`. The read or write that
+follows decides again under the owner. A pipe's poller sleeps through a locked
+look and a named wake (`PipeWait.tla`, variant `poll`); a socket's poller has
+no named wake, so that model does not cover it. Its sleep ends at every tick
+instead, with a new scan, so an old word delays an answer by at most a tick.
 Neither lock names a CPU, so routing the network interrupt elsewhere changes nothing
 here.
 

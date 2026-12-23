@@ -43,6 +43,31 @@ fn kernel_process_current_read_cost_log() !{unsafe} {
     kernel_boot_log("\n");
 }
 
+// GitHub issue #2267: what ppoll's lockless look answers for a connection.
+private fn tcp_ready_hint_is(address: usize, generation: usize,
+                             read: TcpReadReady, write: TcpWriteReady) -> bool !{unsafe} {
+    let (seen_read, seen_write) = tcp_connection_ready_hint(address, generation);
+    return seen_read == read && seen_write == write;
+}
+
+// The same after an owner left these fields and let go.
+private fn tcp_ready_hint_after(address: usize, generation: usize, buffered: u16,
+                                fin: bool, reset: bool, reset_pending: bool,
+                                read: TcpReadReady, write: TcpWriteReady) -> bool !{unsafe} {
+    match tcp_connection_take(address, generation) {
+        TcpConnectionTakeResult::Missing => { return false; }
+        TcpConnectionTakeResult::Ready(owner) => {
+            tcp_connection_of(owner).socket_buffer_offset = 0;
+            tcp_connection_of(owner).socket_buffer_length = buffered;
+            tcp_connection_of(owner).peer_fin = fin;
+            tcp_connection_of(owner).peer_reset = reset;
+            tcp_connection_of(owner).reset_error_pending = reset_pending;
+            tcp_connection_put(owner);
+        }
+    }
+    return tcp_ready_hint_is(address, generation, read, write);
+}
+
 // GitHub issue #257: what this probe used to prove was that the pool
 // reported Full at exactly TCP_CONNECTION_MAX = 2 concurrently held
 // connections (issue #295's boundary test). There is no such number to
@@ -133,21 +158,37 @@ fn tcp_connection_pool_probe(ready: borrow NetRxCanAcquire[net]) -> bool !{unsaf
         TcpConnectionAllocResult::Allocated(reused) => {
             let address: usize = tcp_connection_slot(reused);
             let generation: usize = tcp_connection_identity(reused);
+            // GitHub issue #2267: ppoll sees what an owner published when
+            // it let go, not the record: still "gone" under this owner,
+            // then each state in turn.
             tcp_connection_of(reused).connection_open = true;
-            tcp_connection_of(reused).peer_fin = true;
+            let unpublished: bool = tcp_ready_hint_is(address, generation,
+                tcp_gone_read_ready(), tcp_gone_write_ready());
+            tcp_connection_put(reused);
+            let states: bool =
+                tcp_ready_hint_is(address, generation,
+                                  TcpReadReady::Open, TcpWriteReady::Open) &&
+                tcp_ready_hint_after(address, generation, 1, false, false, false,
+                                     TcpReadReady::Data, TcpWriteReady::Open) &&
+                tcp_ready_hint_after(address, generation, 0, false, true, true,
+                                     TcpReadReady::Reset, TcpWriteReady::Reset) &&
+                tcp_ready_hint_after(address, generation, 0, false, true, false,
+                                     TcpReadReady::Eof, TcpWriteReady::Broken) &&
+                tcp_ready_hint_after(address, generation, 0, true, false, false,
+                                     TcpReadReady::Eof, TcpWriteReady::Open);
             // GitHub issue #1939: the live generation reads the peer FIN;
             // the stale one reads as gone, never as the reused record.
-            let (live_read, live_write) =
-                tcp_connection_ready_hint(address, generation);
-            let (stale_read, stale_write) =
-                tcp_connection_ready_hint(address, stale_generation);
-            let hint: bool = address == slot_a &&
-                live_read == TcpReadReady::Eof &&
-                live_write == TcpWriteReady::Open &&
-                stale_read == tcp_gone_read_ready() &&
-                stale_write == tcp_gone_write_ready();
-            tcp_connection_free(ready, reused);
-            hint
+            let stale: bool = tcp_ready_hint_is(address, stale_generation,
+                tcp_gone_read_ready(), tcp_gone_write_ready());
+            let freed: bool = match tcp_connection_take(address, generation) {
+                TcpConnectionTakeResult::Missing => { false }
+                TcpConnectionTakeResult::Ready(again) => {
+                    tcp_connection_free(ready, again);
+                    tcp_ready_hint_is(address, generation,
+                        tcp_gone_read_ready(), tcp_gone_write_ready())
+                }
+            };
+            address == slot_a && unpublished && states && stale && freed
         }
     };
 
