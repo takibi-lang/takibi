@@ -40,6 +40,9 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 
 - A local, and each field of it that stores an owner, is a part of its own. A
   holder is discharged when all its stored linear fields are taken.
+- An ordinary field of a holder is not to be used while one of its owners is
+  out.
+- An access under a guard or a token uses that guard or token.
 - States are joined where paths meet and computed until they are stable. The
   condition and the body of a loop have no rule of their own.
 - A `match` narrows its subject to the case of the arm. A `_` arm stands for
@@ -55,6 +58,26 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 - A slice or a pointer that outlives its owner is a matter of borrows
   ([BORROW_LIST.md](BORROW_LIST.md)).
 - Handles and their witnesses are not followed yet.
+
+## Where it differs from the compiler
+
+Compared over the programs of the unit tests: the ownership pass of
+`lib/type_inf.ml` (`check_affine_func`) on one side, this list on the other.
+The pass also has the rules for locks, interrupts, handles and derived values;
+only its ownership rules are compared.
+
+| Program | The compiler | This list | Class |
+| --- | --- | --- | --- |
+| a loop assigns over a value it made in the turn before (#1746) | accepts | lost: overwritten, lost: return | hole in the compiler |
+| a loop takes or fills a stored field in each turn (#2332) | accepts | used after move; lost: overwritten | hole in the compiler |
+| `_` hides a payload that must be consumed (#2088) | accepts | lost: scope ends | hole in the compiler |
+| a fresh holder is stored, then its fields are filled again (#2315) | accepts | lost: overwritten | hole in the compiler |
+| a fresh holder is stored and used whole (#2315) | refuses | no row | the compiler refuses a correct program |
+| the body of a loop makes what the condition consumes (#2268) | refuses | no row | the compiler refuses a correct program |
+| one call borrows a value and consumes it | refuses | no row; the borrow list has it | belongs to borrows |
+| `let Place::Empty = place_put(...)` where the place may be full | refuses | no row | not followed: the content of a place |
+| a linear `let` without a value, an assignment to a `sink` parameter, a missing `return` | refuses | no row | a rule of form, which stays in the type checker |
+| code after a call that does not return | checks it | does not: it is never reached | undecided |
 
 ## Undecided
 

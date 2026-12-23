@@ -44273,8 +44273,8 @@ let ir_ownership_tests =
     fn done(t: sink Tok[n]) { }
     fn look(t: borrow Tok[n]) -> bool { return t.id > 3; }
     fn again(t: sink Tok[n]) -> bool { return t.id > 3; }
-    linear struct Two[d: usize] { private a: Tok[d]; private b: Tok[d]; }
-    fn two() -> Two[1] { let x = tok(); let y = tok(); let mut h: Two[1] = { x, y }; return h; }
+    linear struct Two[d: usize] { private a: Tok[d]; private b: Tok[d]; private k: usize; }
+    fn two() -> Two[1] { let x = tok(); let y = tok(); let mut h: Two[1] = { x, y, 7 }; return h; }
     fn done2(h: sink Two[k]) { done(field_take(h.a)); done(field_take(h.b)); }
     must_use variant Status { Ok; Err(i32); }
     fn step() -> Status { return Status::Err(1); }
@@ -44340,6 +44340,35 @@ let ir_ownership_tests =
          h = two(); done2(h); }";
     accepted "control: a holder is discharged field by field" []
       "fn f() { let h = two(); done(field_take(h.a)); done(field_take(h.b)); }";
+    refused "an ordinary field of a holder whose owner is out" "already consumed"
+      ["used after move: h.a, all paths"; "used after move: h.b, all paths"]
+      "fn f() -> usize { let h = two(); let k = h.k; done(field_take(h.a));
+         done(field_take(h.b)); return h.k; }";
+    refused "a store into an owner that is gone" "already consumed"
+      ["used after move: t, all paths"]
+      "fn f() { let mut t = tok(); done(t); t.id = 1; }";
+    (* A copy of a linear pointer is the address of the next access. *)
+    accepted "control: a publish token" []
+      "struct publish Ev { seq: usize; code: usize; } let mut slot: Ev;
+       fn f(n: usize) { let w = publish_begin(&slot);
+         if (n == 0) { publish_abandon(w); return; } w.code = n; publish_commit(w, n); }";
+    refused "a publish token is lost" "never consumed" ["lost: return: w, all paths"]
+      "struct publish Ev { seq: usize; code: usize; } let mut slot: Ev;
+       fn f() { let w = publish_begin(&slot); w.code = 1; }";
+    (* The guard of an access is used by it. *)
+    refused "a guarded field after its guard is gone" "already consumed"
+      ["used after move: g, all paths"]
+      "struct Lock { private word: usize; } let mut lock: Lock;
+       linear struct Guard[l: addr] { private cpu: usize; }
+       struct State { private count: usize guarded_by(lock); } private let mut state: State;
+       fn take() -> Guard[&lock] { let mut g: Guard[&lock] = { 0 }; return g; }
+       fn give(g: sink Guard[&lock]) { }
+       fn f() { let g = take(); give(g); guarded_ref(g, state.count) = 1; }";
+    (* A parameter that is lent while the same call takes it is a matter of
+       borrows (B6 in docs/BORROW_LIST.md). *)
+    refused "lent and given away in one call" "already consumed" []
+      "fn both(a: borrow Tok[a], b: sink Tok[b]) { done(b); }
+       fn f() { let t = tok(); both(t, t); }";
     (* match *)
     accepted "#2088: a wildcard arm hides an owner" ["lost: scope ends: match, some paths"]
       "fn f() { match try_take() { Maybe::Nothing => {} _ => {} } }";

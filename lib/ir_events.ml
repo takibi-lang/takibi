@@ -20,17 +20,20 @@ type event =
 (* In the order they happen: the operands, then the places. *)
 let of_op op =
   let takes = List.map (fun o -> Takes o) in
-  let indices places = takes (List.concat_map place_operands places) in
+  (* An index is an operand. An access under a guard or a token also needs its
+     holder to be there. *)
+  let through p =
+    takes (place_operands p) @ List.map (fun h -> Reads h) (List.tl (nested_places p)) in
   match op with
   | Storage_live id -> [Starts id]
   | Storage_dead id -> [Stops id]
-  | Load (p, _, Move) -> indices [p] @ [Moves_out p]
-  | Load (p, _, (Copy | Reborrow _)) -> indices [p] @ [Reads p]
-  | Store (p, _, v) -> indices [p] @ [Takes v; Writes p]
-  | Borrow (_, _, p) | Discriminant p -> indices [p] @ [Reads p]
-  | Subslice { base; lo; hi; _ } -> indices [base] @ takes [lo; hi] @ [Reads base]
+  | Load (p, _, Move) -> through p @ [Moves_out p]
+  | Load (p, _, (Copy | Reborrow _)) -> through p @ [Reads p]
+  | Store (p, _, v) -> through p @ [Takes v; Writes p]
+  | Borrow (_, _, p) | Discriminant p -> through p @ [Reads p]
+  | Subslice { base; lo; hi; _ } -> through base @ takes [lo; hi] @ [Reads base]
   (* The old content is the result, so nothing is lost. *)
-  | Exchange (p, v) -> indices [p] @ [Takes v; Moves_out p; Writes p]
+  | Exchange (p, v) -> through p @ [Takes v; Moves_out p; Writes p]
   (* The borrow was made, and its place read, by an earlier instruction. *)
   | Activate _ -> []
   (* The authority of a `preempt_off` block is an ordinary value in a local. *)

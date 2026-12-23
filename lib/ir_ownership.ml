@@ -162,10 +162,21 @@ let analyse p (f : func) ~report =
         let path, exact = fields place.path in
         let rec prefix a b = match a, b with
           | [], _ -> true | x :: a, y :: b -> x = y && prefix a b | _ -> false in
-        List.filter_map (fun (part, strict) ->
+        let all = parts_of id in
+        let found = List.filter_map (fun (part, strict) ->
           if prefix path part then Some ((id, part), strict, exact)
           else if prefix part path then Some ((id, part), strict, false)
-          else None) (parts_of id) in
+          else None) all in
+        (* An ordinary field belongs to its holder, which is not to be used
+           while one of its owners is out. *)
+        let rec holder path = match List.rev path with
+          | [] -> []
+          | _ :: rest ->
+              let path = List.rev rest in
+              match List.filter (fun (part, _) -> prefix path part) all with
+              | [] -> holder path
+              | parts -> List.map (fun (part, strict) -> ((id, part), strict, false)) parts in
+        if found = [] then holder path else found in
 
   let read loc state place = List.iter (fun (key, _, _) ->
     match Parts.find_opt key state with
@@ -202,6 +213,10 @@ let analyse p (f : func) ~report =
               add Lent_value_moved ~certain:true loc (name_of key);
             Parts.add key (emptied loc) state end) state (covered place)
     | Writes place ->
+        let parts = covered place in
+        (* A store into a part, not over it, uses it. *)
+        if not (List.exists (fun (_, _, exact) -> exact) parts) then
+          read loc state place;
         List.fold_left (fun state (key, strict, exact) ->
           if not exact then state else begin
             (match Parts.find_opt key state with
@@ -209,7 +224,7 @@ let analyse p (f : func) ~report =
                  add Lost_overwritten ~certain:(s.moved = None && not s.unset)
                    ?moved_at:s.moved loc (name_of key)
              | _ -> ());
-            Parts.add key filled state end) state (covered place)
+            Parts.add key filled state end) state parts
     | Starts id ->
         List.fold_left (fun state (part, _) ->
           Parts.add (id, part) untouched state) state (parts_of id)
@@ -220,9 +235,12 @@ let analyse p (f : func) ~report =
     | Takes _ -> state in
   let step state (i : instr) =
     (* The IR loads a must_use value, or a struct with an owner in it, as a
-       copy. For its owner that is a move. *)
+       copy. For the owner that is a move. A copy of a linear pointer is only
+       the address that the next access goes through. *)
     let events = match i.op with
-      | Load (place, _, Copy) when parts p place.place_ty <> [] ->
+      | Load (place, _, Copy) when parts p place.place_ty <> []
+            && not (Type_inf.is_linear_type place.place_ty
+                    || Type_inf.is_affine_type place.place_ty) ->
           List.map (function
             | Ir_events.Reads place -> Ir_events.Moves_out place
             | e -> e) (Ir_events.of_op i.op)
@@ -277,18 +295,30 @@ let analyse p (f : func) ~report =
   done;
   (incoming, step, lose, owed, add)
 
+(* `let Place::Empty = place_put(...)` drops what the exchange gives back. That
+   it was empty is a fact about the place, whose content is not followed here;
+   the rule that proves it is in lib/type_inf.ml. *)
+let is_put defs = function
+  | Exchange (_, Value id) ->
+      (match Hashtbl.find_opt defs id with
+       | Some { op = Aggregate (Variant_value (_, "Full"), _); _ } -> true
+       | _ -> false)
+  | _ -> false
+
 (* Values that no instruction takes. Every use of an unnamed owner is in the
    expression that made it, so whether one exists does not depend on a path. *)
 let unused reached (f : func) add =
   let taken = Hashtbl.create 64 in
   let note = List.iter (function
     | Ir_events.Takes (Value id) -> Hashtbl.replace taken id () | _ -> ()) in
+  let defs = Hashtbl.create 64 in
   List.iter (fun (b : block) ->
-    List.iter (fun (i : instr) -> note (Ir_events.of_op i.op)) b.instrs;
+    List.iter (fun (i : instr) ->
+      Hashtbl.replace defs i.id i; note (Ir_events.of_op i.op)) b.instrs;
     note (Ir_events.of_term b.term)) f.blocks;
   List.iter (fun (b : block) -> if Hashtbl.mem reached b.label then
     List.iter (fun (i : instr) -> match i.ty with
-      | Some t when must_end t && not (Hashtbl.mem taken i.id) ->
+      | Some t when must_end t && not (Hashtbl.mem taken i.id) && not (is_put defs i.op) ->
           add Lost_result ~certain:true ?moved_at:None i.loc (Ir.type_text t)
       | _ -> ()) b.instrs) f.blocks
 
