@@ -4792,7 +4792,9 @@ on ARM/AArch64 (`wfe`/`sev`). On riscv32, which has no retained event, they
 are calls of two functions the program must define, `arch_event_wait()`
 (declared `!{may_block}`) and `arch_event_notify()`, whose effects count as
 in any call; the kernel's are in `kernel/arch/riscv/kernel/event_wait.tkb`
-(#85). A riscv32 program without the function, and any other configured
+(#85). No parameter, local or payload of a program that defines one may have
+its name there, so the call always means the function, and neither builtin
+may stand in a global's initializer. A riscv32 program without the function, and any other configured
 target (riscv64, x86), is a type error rather than a silent lowering to a
 racy `wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
 likewise rejected at type check on a target with no DMA cache-maintenance

@@ -5021,6 +5021,8 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
   | Ast.Call _ when Ast.is_builtin_prefixed e
                     || String.starts_with ~prefix:"<" e.loc.pos_fname ->
       ()  (* written with the prefix, or the compiler's own source *)
+  | Ast.Call _ when Hashtbl.mem Event_call.sites e.loc ->
+      check (Hashtbl.find Event_call.sites e.loc)  (* on riscv32, likewise *)
   | Ast.Call _ when Hashtbl.mem Generic_variant.place_borrow_sites e.loc ->
       check "place_borrow"  (* rewritten to a place_take; judge what was written *)
   | Ast.Call _ when Generic_variant.is_proven_empty_put e -> ()  (* inserted *)
@@ -5032,6 +5034,8 @@ let check_builtin_not_shadowed tyenv (e : Ast.expr) =
    ("name$..."), before any binding is looked at. *)
 let check_function_not_shadowed tyenv fenv (e : Ast.expr) =
   match e.desc with
+  | Ast.Call _ when Hashtbl.mem Event_call.sites e.loc ->
+      ()  (* written as a builtin; check_builtin_not_shadowed judges it *)
   | Ast.Call (name, _) ->
       let written = List.hd (String.split_on_char '$' name) in
       (match StringMap.find_opt (Unique_names.called_beside e written) tyenv with

@@ -30870,6 +30870,80 @@ fn check() {
              "must not be private",
              "private fn arch_event_wait() !{may_block} {}" ]));
 
+  (* GitHub issue #85: nothing in scope can catch the rewritten call, and a
+     global's initializer is refused as such. *)
+  Alcotest.test_case "issue #85: names around the riscv32 event calls" `Quick
+    (fun () ->
+       let functions = "fn arch_event_wait() !{may_block} {}
+         fn arch_event_notify() {}
+         fn other() {}
+         enum E { A; }
+         variant V { None; Some(usize); }
+         " in
+       with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+         let refused = "'arch_event_notify' is the function interrupt_notify \
+                        calls on this target" in
+         List.iter (fun src -> expect_type_error refused (functions ^ src) ())
+           [ "fn f(arch_event_notify: fn()) { interrupt_notify(); }";
+             "fn f() { let arch_event_notify: fn() = other; interrupt_notify(); }";
+             "fn f() { let mut arch_event_notify: usize = 1; arch_event_notify = 2; }";
+             "fn f() { for arch_event_notify: usize in 0..<2 { interrupt_notify(); } }";
+             "fn f() { let (arch_event_notify, b) = (1, 2); interrupt_notify(); }";
+             "fn f(v: V) { match v { V::Some(arch_event_notify) => { interrupt_notify(); } V::None => {} } }" ];
+         expect_type_error "'arch_event_notify' is already defined as a function"
+           (functions ^ "let arch_event_notify: fn() = other;
+             fn f() { interrupt_notify(); }") ();
+         List.iter (fun src ->
+           expect_type_error
+             "interrupt_notify() cannot be called in the initializer of a global"
+             src ())
+           [ functions ^ "let g: usize = interrupt_notify();";
+             "let mut g: usize = 1 + interrupt_notify();" ]));
+
+  (* GitHub issue #85: a value named like the builtin is judged on riscv32 as
+     on aarch64, in the same words (#2340): the bare call beside a function
+     value is refused, also in an instance of a generic function, and
+     `builtin::` and a value that is no function are accepted. *)
+  Alcotest.test_case "issue #85: a value named like an event builtin, riscv32 as aarch64" `Quick
+    (fun () ->
+       let verdict triple src =
+         with_codegen_target triple (fun () ->
+           match infer src with
+           | _ -> "accepted"
+           | exception Types.TypeError (_, message) -> message
+           | exception Types.MultiTypeError list ->
+               String.concat "; " (List.map snd list)) in
+       let functions = "fn arch_event_wait() !{may_block} {}
+         fn arch_event_notify() {}
+         fn other() {}
+         " in
+       List.iter (fun builtin ->
+         let refused = Printf.sprintf
+           "'%s' is a compiler builtin, and a function value of that name"
+           builtin in
+         let same src =
+           let expected = verdict "aarch64-none-elf" src in
+           Alcotest.(check string) src expected
+             (verdict "riscv32-unknown-none-elf" src);
+           expected in
+         List.iter (fun binding ->
+           let src call = functions ^ binding builtin (call ^ "();") in
+           if not (contains_substring (same (src builtin)) refused) then
+             Alcotest.failf "not refused: %s" (src builtin);
+           Alcotest.(check string) (src ("builtin::" ^ builtin)) "accepted"
+             (same (src ("builtin::" ^ builtin))))
+           [ Printf.sprintf "fn f(%s: fn()) { %s }";
+             Printf.sprintf "fn f() { let %s: fn() = other; %s }";
+             Printf.sprintf "fn w(T: type, a: T, %s: fn()) { %s }
+               fn f(x: u32, g: fn()) { w(x, g); }";
+             (* The second binding of the name, which Unique_names renames. *)
+             (fun name call -> Printf.sprintf
+               "fn f() { let %s: usize = 1; if (%s == 1) { let %s: fn() = other; %s } }"
+               name name name call) ];
+         let number = Printf.sprintf "fn f(%s: usize) { %s(); }" builtin builtin in
+         Alcotest.(check string) number "accepted" (same (functions ^ number)))
+         ["interrupt_wait"; "interrupt_notify"]);
+
   (* GitHub issue #1578: the declarations and builtins the riscv32 sweep
      found reaching a codegen error (exception_entry/exception_restore as
      an internal BUG) are refused at type check, one case per surface, and

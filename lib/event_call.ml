@@ -9,7 +9,15 @@
    A program that does not define the function keeps the builtin, and the type
    checker refuses it with Target_info.interrupt_event_asm's message, which
    names the function and its file. On every other target the program is
-   returned as it is. *)
+   returned as it is.
+
+   Names. The rewritten call must mean the program's function, so on riscv32
+   nothing inside a function may have that function's name: a parameter, a
+   local, a loop variable or a payload is refused where it is bound (a global
+   of that name is a duplicate definition). A value named like the builtin is
+   not this pass's to judge: the rewritten call keeps its position, [sites]
+   records which builtin was written there, and
+   Type_inf.check_builtin_not_shadowed judges that name. *)
 open Ast
 
 let builtins = ["interrupt_wait"; "interrupt_notify"]
@@ -31,14 +39,24 @@ let check_shape builtin (f : func) =
      && not (List.mem "may_block" (Option.value f.effects ~default:[])) then
     refuse "declare !{may_block}"
 
+let sites : (Lexing.position, string) Hashtbl.t = Hashtbl.create 8
+
+let refuse_binding targets loc name =
+  List.iter (fun (builtin, target) ->
+    if name = target then
+      raise (Types.TypeError (loc, Printf.sprintf
+        "'%s' is the function %s calls on this target; give this binding \
+         another name" name builtin))) targets
+
 let rec expr targets e =
   let ex = expr targets in
   let desc = match e.desc with
     | IntLit _ | BoolLit _ | StringLit _ | ByteSliceLit _ | Var _
     | EnumVariant _ | EmbedFile _ | ViewLit _ | SizeOf _ | AlignOf _
     | ContainsStableOwner _ | OffsetOf _ as d -> d
-    | Call (name, []) ->
-        Call (Option.value (List.assoc_opt name targets) ~default:name, [])
+    | Call (name, []) when List.mem_assoc name targets ->
+        Hashtbl.replace sites e.loc name;
+        Call (List.assoc name targets, [])
     | Call (name, args) -> Call (name, List.map ex args)
     | VariantCtor (v, c, payload) -> VariantCtor (v, c, ex payload)
     | BinOp (op, a, b) -> BinOp (op, ex a, ex b)
@@ -58,7 +76,13 @@ let rec expr targets e =
 
 let rec stmt targets s =
   let ex = expr targets and body = List.map (stmt targets) in
-  let arms = List.map (arm targets) in
+  let arms = List.map (arm targets s.loc) in
+  let bind = refuse_binding targets s.loc in
+  (match s.desc with
+   | Let (_, n, _, _, _) | For (n, _, _, _, _) | ForEach (n, _, _)
+   | LetMatch (_, n, _, _, _) -> bind n
+   | LetTuple (ns, _) -> List.iter bind ns
+   | _ -> ());
   let desc = match s.desc with
     | Return e -> Return (Option.map ex e)
     | Expr e -> Expr (ex e)
@@ -78,8 +102,12 @@ let rec stmt targets s =
   in
   { s with desc }
 
-and arm targets a =
+and arm targets loc a =
   let body = List.map (stmt targets) in
+  (match a with
+   | ArmVariant (_, _, Some (PayloadBind (n, _)), _) ->
+       refuse_binding targets loc n
+   | _ -> ());
   match a with
   | ArmVariant (v, c, b, ss) -> ArmVariant (v, c, b, body ss)
   | ArmWild ss -> ArmWild (body ss)
@@ -96,7 +124,24 @@ let run (prog : toplevel list) : toplevel list =
           | FuncDef f when f.name = name ->
               check_shape builtin f; Some (builtin, name)
           | _ -> None) prog) builtins in
+  Hashtbl.reset sites;
+  (* A global's initializer is no place for either: say so, rather than that
+     the function is missing. A const's has been refused already, as every
+     call there is. *)
+  if Target_info.interrupt_event_function "interrupt_wait" <> None then begin
+    let refuse_in e =
+      let named = List.map (fun b -> (b, b)) builtins in
+      ignore (expr named e);
+      Hashtbl.iter (fun loc builtin ->
+        raise (Types.TypeError (loc, builtin ^
+          "() cannot be called in the initializer of a global"))) sites in
+    List.iter (function
+      | LetDef (_, _, Some e, _, _, _, _) -> refuse_in e
+      | _ -> ()) prog
+  end;
   if defined = [] then prog
   else List.map (function
-    | FuncDef f -> FuncDef { f with body = List.map (stmt defined) f.body }
+    | FuncDef f ->
+        List.iter (fun (n, _) -> refuse_binding defined f.def_loc n) f.params;
+        FuncDef { f with body = List.map (stmt defined) f.body }
     | item -> item) prog
