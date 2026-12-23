@@ -322,8 +322,6 @@ fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
         TcpConnectionAllocResult::Allocated(owner) => { owner }
     };
     let conn: &mut TcpConnection = tcp_connection_of(echo_owner);
-    let remote_ip_bytes =
-        conn.remote_ip as []u8;
     conn.state = ConnState::Listen;
     conn.local_port = TCP_ECHO_PORT;
     atomic_word_store(&tcp_completed_handshakes, 0);
@@ -352,7 +350,7 @@ fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
                                     let ip = frame[14..<34];
                                     if (conn.state == ConnState::Listen) {
                                         if ((header.flags & TCP_FLAG_SYN) != 0) {
-                                            slice_copy(remote_ip_bytes[0..<4],
+                                            slice_copy(conn.remote_ip[0..<4],
                                                 ip[IP_SRC..<IP_DST]);
                                             conn.remote_port = header.src_port;
                                             conn.rcv_nxt = header.seq + 1;
@@ -367,7 +365,7 @@ fn kernel_tcp_echo_check(ready_in: sink NetRxCanAcquire[net])
                                         // SYN_RCVD, ESTABLISHED, or LAST_ACK: only the
                                         // recorded connection's segments matter.
                                         if (slice_eq(ip[IP_SRC..<IP_DST],
-                                                remote_ip_bytes[0..<4]) &&
+                                                conn.remote_ip[0..<4]) &&
                                             header.src_port == conn.remote_port) {
                                             if ((header.flags & TCP_FLAG_RST) != 0) {
                                                 // Abrupt close from the client: drop the
