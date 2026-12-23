@@ -33955,7 +33955,9 @@ let proved_value_tests =
     free "sizeof by itself" (divide "sizeof(S)");
     free "sizeof plus a small constant" (divide "sizeof(S) + 8");
     refused "sizeof plus a variable" zero (divide "sizeof(S) + k");
-    refused "sizeof plus a large constant" zero (divide "sizeof(S) + 18446744073709551600");
+    case "sizeof plus a large constant keeps its check" (fun src () ->
+        with_codegen_target "aarch64-none-elf" (expect_single_trap_reason zero src))
+      (divide "sizeof(S) + 18446744073709551600");
     case "a range from an open counter type (#1717)"
       (expect_type_error "computed as 200..<300, which 'u8' cannot hold")
       "fn f(z: u8, n: usize) -> usize { let mut acc: usize = 0;
@@ -34058,9 +34060,7 @@ fn permit_give(p: sink *Permit) {}" in
 (* GitHub issues #1776, #2317, #2226, #2041, #2265, #2246: which guard is held
    and what a function may reach. Each refused program has an accepted twin. *)
 let held_guard_tests =
-  let on_arm64 run () =
-    Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
-    Fun.protect ~finally:Target_info.reset run in
+  let on_arm64 run () = with_codegen_target "aarch64-none-elf" run in
   let on name run = Alcotest.test_case name `Quick (on_arm64 run) in
   let bad name message src = on (name ^ " is refused") (expect_type_error message src) in
   let ok name src = on (name ^ " is accepted") (expect_ok src) in
