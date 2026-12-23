@@ -52,6 +52,7 @@ use "kernel/lib/freelist.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/arch/@/mm/stack_slot.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/mm/memory_map.tkb";
 use "kernel/printk/number.tkb";
@@ -2595,6 +2596,11 @@ linear struct StackBacking[anchor: usize] {
     private fifth: exists page: usize. PageOwner[page];
     private sixth: exists page: usize. PageOwner[page];
     private seventh: exists page: usize. PageOwner[page];
+    // GitHub issue #1841 (D2): the address slot the pages are mapped in.
+    // Empty on arm64; a number on riscv32, where addresses are scarce. Not
+    // private: the arch's mmu_process_stack_* borrow it. The private fields
+    // still keep every other file from building or taking apart a backing.
+    slot: exists slot: usize. StackSlot[slot];
 }
 
 must_use variant StackBackingAlloc {
@@ -2668,11 +2674,26 @@ private fn page_stack_backing_alloc_tail(first: sink PageOwner[anchor])
         }
         PageAllocResult::Allocated(page) => { page }
     };
-    let mut backing: StackBacking[anchor] = { first, second, third, fourth, fifth, sixth, seventh };
+    let slot = match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => {
+            page_free(seventh);
+            page_free(sixth);
+            page_free(fifth);
+            page_free(fourth);
+            page_free(third);
+            page_free(second);
+            page_free(first);
+            return StackBackingAlloc::OutOfMemory;
+        }
+        StackSlotAlloc::Allocated(given) => { given }
+    };
+    let mut backing: StackBacking[anchor] = { first, second, third, fourth, fifth, sixth, seventh, slot };
     return StackBackingAlloc::Allocated(backing);
 }
 
 fn page_stack_backing_free(backing: sink StackBacking[anchor]) !{unsafe} {
+    let slot = field_take(backing.slot);
+    stack_slot_free(slot);
     let seventh = field_take(backing.seventh);
     page_free(seventh);
     let sixth = field_take(backing.sixth);

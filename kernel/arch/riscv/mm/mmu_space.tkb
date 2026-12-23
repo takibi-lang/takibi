@@ -1,6 +1,7 @@
 use "kernel/arch/@/arch.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/stack_slot.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
@@ -33,7 +34,9 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 // - After mmu_user_leaf_remove, address_space.tkb skips the ASID flush when
 //   the root's ASID is 0. That holds while asid.tkb never gives a live root
 //   0; a mode for harts without ASID bits must keep it or flush there.
-// - The process stack aliases (mmu_process_stack_*) are not here.
+// - The process stacks' slots, tables and raw entries are mm/stack_slot.tkb's,
+//   which riscv32-kernel-qemu runs; the mmu_process_stack_* functions here
+//   only take them out of a StackBacking.
 
 // The flush does not depend on the ASID. arm64 skips it for ASID 0, a root
 // that was never activated; on a hart without ASID bits a live root may run
@@ -119,4 +122,83 @@ fn mmu_user_leaf_remove(root_physical: usize, branch: {0..<USER_LEAF_TABLE_COUNT
 
 inline fn mmu_init_root(run: borrow PageRunOwner[root_run]) {
     mmu_init_root_physical(page_run_physical_address(run));
+}
+
+// The process kernel stacks (decision D2, mm/stack_slot.tkb): the stack's
+// address comes from the slot its StackBacking owns, not from its pages.
+fn mmu_process_stack_va(run: borrow StackBacking[run_id]) -> usize {
+    return stack_slot_va(run.slot);
+}
+
+must_use variant ProcessStackMapResult {
+    Mapped;
+    Unavailable;
+}
+
+// Serialized with the release by the process stack cache guard, as on
+// arm64. The leaf table is there since boot, so nothing is allocated here.
+fn mmu_process_stack_map(run: borrow StackBacking[run_id]) -> ProcessStackMapResult !{unsafe} {
+    static_assert(KERNEL_STACK_BACKING_PAGES == STACK_SLOT_MAPPED_PAGES,
+                  "a slot has one entry for every backing page");
+    let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        if (stack_slot_map_page(run.slot, i, physical.pages[i]) == false) {
+            // Only the pages this call mapped: an entry in use means the
+            // slot is not this stack's alone.
+            for j: usize in 0..<i { stack_slot_unmap_page(run.slot, j); }
+            return ProcessStackMapResult::Unavailable;
+        }
+    }
+    return ProcessStackMapResult::Mapped;
+}
+
+// The entries go and are flushed first; only then are the pages and the
+// slot free for another stack.
+fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe} {
+    stack_slot_unmap(run.slot);
+    page_stack_backing_free(run);
+}
+
+// A cached stack retains its pages only: the leaf tables are permanent.
+#[test_only]
+fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize {
+    return KERNEL_STACK_BACKING_PAGES;
+}
+
+#[test_only]
+fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool {
+    if (stack_slot_guard_ok(run.slot) == false) { return false; }
+    let mut physical: StackBackingAddresses = page_stack_backing_addresses(run);
+    for i: usize in 0..<KERNEL_STACK_BACKING_PAGES {
+        if (stack_slot_entry_read(run.slot, i) !=
+                stack_slot_entry_expected(physical.pages[i])) { return false; }
+    }
+    return true;
+}
+
+fn mmu_process_stack_readable(
+        stopped: borrow MachineStopped[&kernel_world_stop], va: usize, count: usize) -> bool {
+    return stack_window_readable(va, count);
+}
+
+// Called once, when the memory map is applied: one slot for every stack
+// that the allocator's pages can back, and the leaf tables behind them.
+// If a table cannot be had, the window ends before it.
+fn mmu_process_stack_window_init() !{unsafe} {
+    let slots: usize = stack_window_slots_for(page_allocator_total_count());
+    for table: usize in 0..<stack_window_leaves_for(slots) {
+        match page_alloc(PageOwnerTag::PageTable) {
+            PageAllocResult::OutOfMemory => {
+                stack_window_open(table * STACK_SLOTS_PER_LEAF);
+                return;
+            }
+            PageAllocResult::Allocated(leaf) => {
+                let bytes = page_bytes(leaf);
+                zero_fill(bytes[0..<PAGE_SIZE]);
+                mmu_stack_window_link(table, page_physical_address(leaf));
+                page_owner_transfer(leaf);
+            }
+        }
+    }
+    stack_window_open(slots);
 }

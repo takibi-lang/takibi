@@ -126,6 +126,8 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 plic: claim uart complete\n"
             + b"PASS riscv32 mmu: kernel identity W^X, satp names the root, "
             + b"ASID 0 flushes\n"
+            + b"PASS riscv32 stacks: 129 slots, two mapped, guard empty, "
+            + b"all given back\n"
             + b"user: hello from U-mode\n" + b"PASS riscv32 user: write exit\n")
 TRAPS_PASS = BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
 TRAPS_FAIL = BOOT + b"FAIL riscv32 traps: a trap was not seen exactly once\n"
@@ -217,9 +219,24 @@ MMU_STORE_TEXT = MMU_CHECK + "    rv_probe_store(rv_probe_breakpoint_address());
 MMU_JUMP_DATA = MMU_CHECK + "    rv_probe_jump(sv32_root_physical());\n"
 MMU_PROBE_DECLS = ("extern fn rv_probe_store(address: usize);\n"
                    "extern fn rv_probe_jump(address: usize);\n")
-LOAD_FAULT = MMU_PASS + b"FAIL riscv32 user: load page fault\n"
-STVAL_FAULT = MMU_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
-INSN_FAULT = MMU_PASS + b"FAIL riscv32 user: instruction page fault\n"
+# GitHub issue #1841 slice 20: the process stack window, in
+# kernel/arch/riscv/mm/stack_slot.tkb. boot.tkb plants: the second leaf table
+# never linked, one slot more than the page count needs, and a store at the
+# address just below a mapped stack, which the hart must refuse.
+STACKS_PASS = MMU_PASS + (b"PASS riscv32 stacks: 129 slots, two mapped, "
+                          b"guard empty, all given back\n")
+STACKS_FAIL = MMU_PASS + (b"FAIL riscv32 stacks: the window's slots or "
+                          b"mappings are wrong\n")
+STACKS_LINK = "    mmu_stack_window_link(1, (stack_leaf_1 as *usize) as usize);\n"
+STACKS_OPEN = "    stack_window_open(slots);\n"
+STACKS_OPEN_MORE = "    stack_window_open(slots + 1);\n"
+STACKS_GUARD = "    return stack_slot_guard_ok(slot)\n"
+STACKS_GUARD_STORE = ("    rv_probe_store(stack_slot_va(slot) + 0xFFC);\n"
+                      + STACKS_GUARD)
+STACKS_GUARD_VA = 0xC0000FFC
+LOAD_FAULT = STACKS_PASS + b"FAIL riscv32 user: load page fault\n"
+STVAL_FAULT = STACKS_PASS + b"FAIL riscv32 user: page fault with an unexpected stval\n"
+INSN_FAULT = STACKS_PASS + b"FAIL riscv32 user: instruction page fault\n"
 RING_BROKEN = TRAPS_PASS + b"FAIL riscv32 ipi: the ring did not come back in order\n"
 RING_NO_SSWI = TRAPS_PASS + b"FAIL riscv32 ipi: no ACLINT SSWI in the DTB\n"
 RING_TWO_HARTS = TRAPS_PASS + b"FAIL riscv32 ipi: the DTB does not describe 4 harts\n"
@@ -803,6 +820,16 @@ def main(argv):
                                 "rv_probe_breakpoint_ebreak")
     mmu_jump_evidence = MMU_PASS + UNEXPECTED[len(BOOT):] + \
         exception_evidence_line(mmu_jump, "sv32_root", 12, "sv32_root")
+    for needle in (STACKS_LINK, STACKS_OPEN, STACKS_GUARD):
+        if main_text.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (lane, needle, MAIN))
+    stacks_unlinked = mmu_plant("stacks-unlinked", STACKS_LINK, "")
+    stacks_more = mmu_plant("stacks-more", STACKS_OPEN, STACKS_OPEN_MORE)
+    stacks_guard = mmu_plant("stacks-guard", STACKS_GUARD, STACKS_GUARD_STORE)
+    stacks_guard_evidence = MMU_PASS + UNEXPECTED[len(BOOT):] + \
+        exception_evidence_line(stacks_guard, "rv_probe_store", 15,
+                                STACKS_GUARD_VA)
     x9 = build_planted_arch(takibi, lane, out, "frame-pointer-x9",
                             FRAME_POINTER, FRAME_POINTER_USE, main_text,
                             FRAME_POINTER_S0, FRAME_POINTER_X9)
@@ -859,6 +886,12 @@ def main(argv):
              mmu_store_evidence, TIMEOUT, True),
             ("an S-mode fetch from kernel data faults", rom, mmu_jump,
              mmu_jump_evidence, TIMEOUT, True),
+            ("a stack slot with no leaf table prints its FAIL line", rom,
+             stacks_unlinked, STACKS_FAIL, TIMEOUT, False),
+            ("one stack slot too many prints its FAIL line", rom,
+             stacks_more, STACKS_FAIL, TIMEOUT, False),
+            ("a store below a mapped stack faults on its guard", rom,
+             stacks_guard, stacks_guard_evidence, TIMEOUT, True),
             ("S-mode ecall reaches the ROM's M-mode stop", rom, ecall,
              M_STOP, HANG_TIMEOUT, True),
             # entry.S's own check parks it silently: no fault, no line.
@@ -906,7 +939,9 @@ def main(argv):
                 "text and a fetch from kernel data, a writable and "
                 "executable kernel megapage, a wrong ASID in satp and an "
                 "ASID 0 satp write with no flush print "
-                "their mmu FAIL lines, an S-mode ecall prints "
+                "their mmu FAIL lines, a stack slot with no leaf table "
+                "and one slot too many print the stacks FAIL line, a store "
+                "just below a mapped stack faults, an S-mode ecall prints "
                 "the ROM's M-mode stop, a kernel entered in M-mode parks "
                 "silently, and a user load from a kernel page and a user "
                 "page without U fault at the expected stval, a load at a "
@@ -923,7 +958,7 @@ def main(argv):
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
-                cases=len(cases) + 20)
+                cases=len(cases) + 23)
     return 0
 
 

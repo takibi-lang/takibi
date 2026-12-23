@@ -853,11 +853,22 @@ def check_process_stack_retirement(insns):
     tail = list(frees.items())[-2:]
     if len(tail) == 2 and tail[0][1] == "ret" and tail[1][1] == "udf #0x0":
         del frees[tail[1][0]]
+    # The address slot (#1841 slice 20) is empty on arm64. A build without
+    # inlining still calls its release once; that must be a leaf with no
+    # branch, so it can release nothing.
+    slot_sites = linked_calls(frees, "stack_slot_free")
+    slot_body = [t for t in linked_function_body(insns, "stack_slot_free").values()
+                 if t != "udf #0x0"]
+    if slot_sites and (
+            len(slot_sites) != 1 or not slot_body or slot_body[-1] != "ret"
+            or any(linked_transfer(text) for text in slot_body[:-1])):
+        return ["process stack retirement: the address slot release is not one empty leaf"]
     if (len(free_sites) != 7
             or list(frees.values()).count("ret") != 1
             or not frees or list(frees.values())[-1] != "ret"
             or any(linked_transfer(text) for pc, text in frees.items()
-                   if text != "ret" and pc not in free_sites)):
+                   if text != "ret" and pc not in free_sites
+                   and pc not in slot_sites)):
         return ["process stack retirement: expected seven straight-line backing page releases"]
 
     def trace(name, prerequisite, checked_calls, zero_results=()):

@@ -30,7 +30,9 @@ fn kernel_boot_memory_apply() !{logs, unsafe} {
                     kernel_boot_log("memory: usable regions exclude bootstrap page tables; halting\n");
                     while (true) { }
                 }
-                PageAllocatorMemoryResult::Applied => {}
+                PageAllocatorMemoryResult::Applied => {
+                    mmu_process_stack_window_init();
+                }
             }
             let mem_base: usize = match fdt_memory_region_at(detected, 0) {
                 FdtMemoryRegionResult::Found(region) => { region.base }

@@ -143,6 +143,21 @@ def check_stack_retirement_controls():
         mutated = [(pc, change if pc == site else text, name) for pc, text, name in code]
         findings = checker.check_process_stack_retirement(mutated)
         assert any(reason in finding for finding in findings), (change, findings)
+    # The empty address slot's release, called where nothing is inlined
+    # (#1841 slice 20): one leaf passes, one that calls on or a second call
+    # does not.
+    slot = [(0x6fc, "bl 0xa00 <stack_slot_free>", "page_stack_backing_free"),
+            (0xa00, "nop", "stack_slot_free"), (0xa04, "ret", "stack_slot_free")]
+    CASES.note()
+    assert not checker.check_process_stack_retirement(slot[:1] + code + slot[1:])
+    again = (0x6f8, "bl 0xa00 <stack_slot_free>", "page_stack_backing_free")
+    calls = (0xa00, "bl 0x900 <page_free>", "stack_slot_free")
+    for planted in ([again] + slot[:1] + code + slot[1:],
+                    slot[:1] + code + [calls] + slot[2:],
+                    slot[:1] + code):
+        CASES.note()
+        findings = checker.check_process_stack_retirement(planted)
+        assert any("not one empty leaf" in f for f in findings), findings
 
 
 def check_crash_snapshot_output_controls():

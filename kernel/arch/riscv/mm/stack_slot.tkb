@@ -1,0 +1,218 @@
+use "kernel/arch/@/arch.tkb";
+use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/platform/soc_i9/mmu_layout.tkb";
+module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
+
+// GitHub issue #1841 slice 20 (decision D2): the address window of the
+// process kernel stacks. arm64 gives every physical page its own 32 KiB of
+// alias addresses, eight times the RAM, which a 32-bit address space does
+// not have. Here the window is compact: slots of 32 KiB, numbered from
+// KERNEL_STACK_ALIAS_BASE, and a stack holds the slot it is mapped in as a
+// linear owner inside its StackBacking, from allocation to release.
+//
+// A slot is eight pages: the lowest is the guard, which is never mapped,
+// and the seven above it are the stack's backing pages.
+//
+// The number of slots follows the RAM: with P allocator pages at most
+// P / 7 stacks can have their pages at once, so P / 7 rounded up is never
+// fewer than the stacks that can exist and the pages run out first. The
+// exception is a machine whose count exceeds the window's
+// STACK_SLOT_MAX (more than 448 MiB of RAM), or one that could not get
+// every leaf table; so NoneLeft is a real answer, and page.tkb gives the
+// seven pages back on it.
+//
+// The leaf tables are allocated once, at boot, by
+// mmu_process_stack_window_init (mm/mmu_space.tkb), and stay: 128 slots
+// each, 3 tables for 8 MiB of RAM and 19 for 64 MiB. Every root points at
+// the same ones, so mapping a stack touches no root.
+//
+// This file names no kernel/mm type: riscv32-kernel-qemu runs it without
+// the page allocator.
+//
+// Current limitations (2026-12-23):
+// - Every flush is THIS hart only, as in mm/mmu.tkb: a slot given back may
+//   still be cached by another hart until the remote fence exists.
+// - stack_slot_alloc looks through the bitmap from the start: at most 512
+//   words, each with one atomic load.
+
+private const STACK_SLOT_BYTES: usize = 0x8000;
+private const STACK_SLOT_PAGES: usize = 8;
+private const STACK_SLOT_MAPPED_PAGES: usize = 7;
+private const STACK_SLOTS_PER_LEAF: usize = 128;
+private const STACK_SLOT_MAX: usize = 16384;
+private const STACK_SLOT_WORDS: usize = 512;
+
+// One bit per slot, 1 while it is taken. Each word changes by
+// compare-exchange, with no lock: taking a slot is an acquire and giving it
+// back a release, so whoever takes it next sees its leaves cleared.
+private let mut stack_slots_taken: [AtomicWord; STACK_SLOT_WORDS];
+// How many slots are open. Written at boot, before a second hart runs.
+private let mut stack_slots_open: usize;
+
+linear struct StackSlot[slot: usize] {
+    private number: usize @ slot;
+}
+
+must_use variant StackSlotAlloc {
+    NoneLeft;
+    Allocated(exists slot: usize. StackSlot[slot]);
+}
+
+private fn stack_slot_mint(number: usize @ slot) -> StackSlot[slot] {
+    let mut owner: StackSlot[slot] = { number };
+    return owner;
+}
+
+// Take the lowest free slot of one word; STACK_SLOT_MAX when it has none.
+private fn stack_slot_take_in(word: {0..<STACK_SLOT_WORDS as usize}, open: usize) -> usize {
+    let mut taken: usize = atomic_word_load(&stack_slots_taken[word]);
+    while (taken != 0xFFFFFFFF) {
+        let mut free: {0..<32 as usize} = 0;
+        for bit: usize in 0..<32 {
+            if (((taken >> bit) & 1) == 0) { free = bit; break; }
+        }
+        let number: usize = word * 32 + free;
+        if (number >= open) { return STACK_SLOT_MAX; }
+        match atomic_word_compare_swap(&stack_slots_taken[word], taken,
+                                       taken | ((1 as usize) << free)) {
+            CasResult::Swapped => { return number; }
+            CasResult::Observed(now) => { taken = now; }
+        }
+    }
+    return STACK_SLOT_MAX;
+}
+
+// The lowest free slot.
+fn stack_slot_alloc() -> StackSlotAlloc {
+    let open: usize = stack_slots_open;
+    for word: usize in 0..<STACK_SLOT_WORDS {
+        if (word * 32 >= open) { break; }
+        let number: usize = stack_slot_take_in(word, open);
+        if (number != STACK_SLOT_MAX) {
+            return StackSlotAlloc::Allocated(stack_slot_mint(number));
+        }
+    }
+    return StackSlotAlloc::NoneLeft;
+}
+
+// The caller has cleared the slot's leaves and flushed them.
+fn stack_slot_free(slot: sink StackSlot[n]) {
+    let number: usize = slot.number;
+    let word: usize = (number / 32) % STACK_SLOT_WORDS;
+    let bit: usize = (1 as usize) << (number & 31);
+    let mut taken: usize = atomic_word_load(&stack_slots_taken[word]);
+    while (true) {
+        match atomic_word_compare_swap_acq_rel(&stack_slots_taken[word], taken,
+                                               taken & ~bit) {
+            CasResult::Swapped => { return; }
+            CasResult::Observed(now) => { taken = now; }
+        }
+    }
+}
+
+// The slot's lowest address, its guard page.
+fn stack_slot_va(slot: borrow StackSlot[n]) -> usize {
+    static_assert(STACK_SLOT_BYTES == STACK_SLOT_PAGES * 4096 &&
+                  STACK_SLOT_PAGES == STACK_SLOT_MAPPED_PAGES + 1 &&
+                  STACK_SLOTS_PER_LEAF * STACK_SLOT_PAGES == SV32_TABLE_ENTRY_COUNT &&
+                  STACK_SLOT_WORDS * 32 == STACK_SLOT_MAX &&
+                  STACK_SLOT_MAX * STACK_SLOT_BYTES == KERNEL_STACK_ALIAS_BYTES,
+                  "whole slots fill whole leaf tables and the whole window");
+    return KERNEL_STACK_ALIAS_BASE + slot.number * STACK_SLOT_BYTES;
+}
+
+// How many slots `pages` allocator pages need; the bound is argued at the
+// top of this file.
+fn stack_window_slots_for(pages: usize) -> usize {
+    let slots: usize = pages / STACK_SLOT_MAPPED_PAGES + 1;
+    if (slots > STACK_SLOT_MAX) { return STACK_SLOT_MAX; }
+    return slots;
+}
+
+fn stack_window_leaves_for(slots: usize) -> usize {
+    return (slots + STACK_SLOTS_PER_LEAF - 1) / STACK_SLOTS_PER_LEAF;
+}
+
+// Make the first `slots` slots available. Called once at boot, after the
+// leaf tables behind them are linked.
+fn stack_window_open(slots: usize) {
+    stack_slots_open = slots;
+}
+
+// The index of the leaf entry that maps `va`, in the table
+// mmu_stack_window_leaf names (0 where none is linked).
+private fn stack_window_index(va: usize) -> {0..<SV32_TABLE_ENTRY_COUNT as usize} {
+    return (va >> 12) % SV32_TABLE_ENTRY_COUNT;
+}
+
+// Page `page` of the slot's seven, counted from just above the guard.
+private fn stack_slot_page_va(slot: borrow StackSlot[n], page: usize) -> usize {
+    return stack_slot_va(slot) + (page + 1) * 4096;
+}
+
+fn stack_slot_entry_read(slot: borrow StackSlot[n],
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) -> usize {
+    let va: usize = stack_slot_page_va(slot, page);
+    let leaf: usize = mmu_stack_window_leaf(va);
+    if (leaf == 0) { return 0; }
+    return sv32_entry_read(leaf, stack_window_index(va));
+}
+
+// Global, supervisor, read-write, never executable.
+fn stack_slot_entry_expected(physical: usize) -> usize {
+    return (physical >> 2) | SV32_KERNEL_RW_FLAGS;
+}
+
+// Map one backing page. False when the slot has no leaf table or the entry
+// is in use; the caller then unmaps the pages it had mapped.
+fn stack_slot_map_page(slot: borrow StackSlot[n],
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}, physical: usize) -> bool {
+    let va: usize = stack_slot_page_va(slot, page);
+    let leaf: usize = mmu_stack_window_leaf(va);
+    if (leaf == 0 || physical % 4096 != 0) { return false; }
+    if (sv32_entry_read(leaf, stack_window_index(va)) != 0) { return false; }
+    sv32_entry_write(leaf, stack_window_index(va), stack_slot_entry_expected(physical));
+    sfence_vma_va(va);
+    return true;
+}
+
+fn stack_slot_unmap_page(slot: borrow StackSlot[n],
+        page: {0..<STACK_SLOT_MAPPED_PAGES as usize}) {
+    let va: usize = stack_slot_page_va(slot, page);
+    let leaf: usize = mmu_stack_window_leaf(va);
+    if (leaf != 0) {
+        sv32_entry_write(leaf, stack_window_index(va), 0);
+        sfence_vma_va(va);
+    }
+}
+
+// The slot's pages may be reused once this returns (on this hart).
+fn stack_slot_unmap(slot: borrow StackSlot[n]) {
+    for page: usize in 0..<STACK_SLOT_MAPPED_PAGES { stack_slot_unmap_page(slot, page); }
+}
+
+// Whether the guard page's entry is empty.
+fn stack_slot_guard_ok(slot: borrow StackSlot[n]) -> bool {
+    let va: usize = stack_slot_va(slot);
+    let leaf: usize = mmu_stack_window_leaf(va);
+    return leaf != 0 && sv32_entry_read(leaf, stack_window_index(va)) == 0;
+}
+
+// Whether every page of va ..< va + count is mapped in the window.
+fn stack_window_readable(va: usize, count: usize) -> bool {
+    if (count == 0 || va < KERNEL_STACK_ALIAS_BASE ||
+            va - KERNEL_STACK_ALIAS_BASE >= KERNEL_STACK_ALIAS_BYTES ||
+            count > KERNEL_STACK_ALIAS_BYTES - (va - KERNEL_STACK_ALIAS_BASE)) {
+        return false;
+    }
+    let offset: usize = va % 4096;
+    let pages: usize = (offset + count - 1) / 4096 + 1;
+    for page: usize in 0..<pages {
+        let address: usize = va - offset + page * 4096;
+        let leaf: usize = mmu_stack_window_leaf(address);
+        if (leaf == 0 || sv32_entry_read(leaf, stack_window_index(address)) == 0) {
+            return false;
+        }
+    }
+    return true;
+}

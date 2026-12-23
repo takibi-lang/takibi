@@ -1,0 +1,22 @@
+// GitHub issue #1841 slice 20 (decision D2): the address slot a process
+// kernel stack holds besides its pages (kernel/mm/page.tkb's StackBacking).
+// arm64 needs none: every backing page has its own 32 KiB of address space
+// (mmu_process_stack_va), so the slot is empty and can never run out. The
+// riscv32 file of the same name has a real one.
+linear struct StackSlot[slot: usize] { }
+
+must_use variant StackSlotAlloc {
+    NoneLeft;
+    Allocated(exists slot: usize. StackSlot[slot]);
+}
+
+inline fn stack_slot_alloc() -> StackSlotAlloc {
+    let mut slot: StackSlot[0] = { };
+    return StackSlotAlloc::Allocated(slot);
+}
+
+inline fn stack_slot_free(slot: sink StackSlot[n]) { }
+
+// Called once, when the memory map is applied (kernel/init/boot_memory.tkb).
+// Nothing to do here: the alias tables are made as stacks are mapped.
+inline fn mmu_process_stack_window_init() { }

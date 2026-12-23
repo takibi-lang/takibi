@@ -739,6 +739,9 @@ CORE_SET = [
     # names its TerminalIoAfter and terminal_io_edit without `use` (a `use`
     # back would be a cycle).
     "kernel/drivers/serial/terminal_io.tkb",
+    # #1841 slice 20: calls mmu_process_stack_window_init once the memory
+    # map is applied; it uncovers platform_memory_detect.
+    "kernel/init/boot_memory.tkb",
 ]
 CORE_FRONTIER = ("type-check", "Undefined function: platform_world_stop_notify")
 # The functions the core set's type-check reports undefined (#1841 slice
@@ -752,10 +755,7 @@ disk_read_sectors disk_status disk_write_sectors
 kernel_signal_return_deliver
 kernel_signal_return_deliver_selected
 kernel_syscall_uart_deliver kernel_syscall_wait4_deliver
-mmu_process_stack_cache_pages
-mmu_process_stack_layout_ok mmu_process_stack_map mmu_process_stack_readable
-mmu_process_stack_release mmu_process_stack_va
-platform_init platform_world_stop_notify
+platform_init platform_memory_detect platform_world_stop_notify
 virtio_blk_capacity_sectors
 """.split())
 UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
@@ -775,9 +775,6 @@ CORE_DIAGNOSTICS = frozenset([
     # The event wait has no riscv lowering yet (docs/EVENT_WAIT_PORTING.md).
     ("kernel/kernel/workload_profile.tkb", "interrupt_wait" + _NO_EVENT),
     ("kernel/kernel/process.tkb", "interrupt_notify" + _NO_EVENT),
-    # Bindings of undefined mmu_process_stack_* calls.
-    ("kernel/kernel/process.tkb", "Unbound variable: pages"),
-    ("kernel/kernel/process.tkb", "Unbound variable: valid"),
 ])
 CORE_SUMMARY_RE = re.compile(
     r"^Error: \d+ function\(s\) failed to type-check \(listed above\)$")

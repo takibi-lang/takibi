@@ -6,6 +6,7 @@
 module arch {
     "mm/mmu.tkb",
     "mm/mmu_space.tkb",
+    "mm/stack_slot.tkb",
     "mm/user_pte.tkb",
     "mm/user_fault.tkb",
     "../../platform/soc_i9/mmu_layout.tkb"

@@ -9,7 +9,7 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 // register, which the riscv32-kernel-qemu harness boots on.
 // The operations that take kernel/mm types or change a kernel/mm witness
 // are in mm/mmu_space.tkb, since the harness links this file without
-// kernel/mm; the process stack aliases are in neither yet.
+// kernel/mm; the process stack window's slots are in mm/stack_slot.tkb.
 //
 // Current limitations (2026-12-22):
 // - mmu_asid_bits may only run with translation on. The privileged spec
@@ -148,6 +148,33 @@ private const SV32_KERNEL_ROOT_END: usize = KERNEL_STACK_ALIAS_BASE / 0x400000;
 
 private let mut kernel_identity_text_leaf: [usize; 1024] align(4096);
 
+// The leaf tables of the process stack window (mm/stack_slot.tkb), one per
+// root entry from SV32_KERNEL_ROOT_END, 0 where none is linked. Written at
+// boot only, and shared by every root.
+private const SV32_STACK_ROOT_COUNT: usize = KERNEL_STACK_ALIAS_BYTES / 0x400000;
+private let mut stack_window_leaves: [usize; SV32_STACK_ROOT_COUNT];
+
+private fn mmu_stack_window_leaf(va: usize) -> usize {
+    let index: usize = (va - KERNEL_STACK_ALIAS_BASE) >> 22;
+    if (index >= SV32_STACK_ROOT_COUNT) { return 0; }
+    return stack_window_leaves[index];
+}
+
+// Link one zeroed leaf table, in the root this hart runs on and in every
+// root made later. Boot only, on one hart, while the running root is the
+// only one: the others would not get the entry.
+fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
+    if (index >= SV32_STACK_ROOT_COUNT) { return; }
+    stack_window_leaves[index] = leaf_physical;
+    let running: usize = csrr_satp();
+    if ((running & SV32_SATP_MODE_SV32) != 0) {
+        sv32_entry_write(mmu_root_table_of(running),
+                         (SV32_KERNEL_ROOT_END + index) % SV32_TABLE_ENTRY_COUNT,
+                         (leaf_physical >> 2) | SV32_ENTRY_VALID);
+        sfence_vma();
+    }
+}
+
 // Built once, translation off, before the first root.
 fn mmu_init_kernel_identity_tables() {
     let block: usize = (kernel_text_start >> 22) << 22;
@@ -163,14 +190,15 @@ fn mmu_init_kernel_identity_tables() {
 
 // Every entry of a new root: the kernel identity, the platform's device
 // megapages (identity, read-write, never executable; the PMA makes them
-// uncached, Sv32 has no Svpbmt), and the user window and the rest empty.
+// uncached, Sv32 has no Svpbmt), the process stack window's leaf tables, and
+// the user window and the rest empty.
 // The page may hold anything before. The flush orders the stores before
 // this hart's later walks, so mmu_activate_root needs none for them (another
 // hart: the limitation at the top of this file).
 fn mmu_init_root_physical(root_physical: usize) {
     static_assert(SV32_USER_ROOT_FIRST + USER_LEAF_TABLE_COUNT == SV32_KERNEL_ROOT_FIRST &&
-                  SV32_KERNEL_ROOT_END <= SV32_TABLE_ENTRY_COUNT,
-                  "the kernel identity follows the user window inside the root");
+                  SV32_KERNEL_ROOT_END + SV32_STACK_ROOT_COUNT <= SV32_TABLE_ENTRY_COUNT,
+                  "the kernel identity follows the user window, and the stack window it, inside the root");
     let text_index: usize = kernel_text_start >> 22;
     let text_leaf: usize = (kernel_identity_text_leaf as *usize) as usize;
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
@@ -181,6 +209,12 @@ fn mmu_init_root_physical(root_physical: usize) {
             sv32_entry_write(root_physical, i, (i << 20) | SV32_KERNEL_RW_FLAGS);
         } else {
             sv32_entry_write(root_physical, i, 0);
+        }
+    }
+    for i: usize in 0..<SV32_STACK_ROOT_COUNT {
+        if (stack_window_leaves[i] != 0) {
+            sv32_entry_write(root_physical, (SV32_KERNEL_ROOT_END + i) % SV32_TABLE_ENTRY_COUNT,
+                             (stack_window_leaves[i] >> 2) | SV32_ENTRY_VALID);
         }
     }
     sfence_vma();

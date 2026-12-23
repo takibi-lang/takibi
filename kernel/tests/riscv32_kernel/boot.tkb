@@ -16,7 +16,10 @@
 //      identity, a root and kernel_mmu_activate), checks that the live
 //      tables keep W^X and that activating a root under ASID 0 flushes,
 //      and prints PASS;
-//   7. copies a small user program into a user page and enters U through
+//   7. takes every address slot of the process stack window, finds the next
+//      one refused, maps two stacks through it and gives everything back
+//      (#1841 slice 20), and prints PASS;
+//   8. copies a small user program into a user page and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
 //      through the SiFive test finisher.
@@ -31,6 +34,7 @@ use "kernel/arch/@/kernel/plic.tkb";
 use "kernel/arch/@/mm/sv32.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
+use "kernel/arch/@/mm/stack_slot.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/frame_record.tkb";
@@ -743,6 +747,7 @@ fn sv32_setup() -> bool !{unsafe} {
     let code_physical: usize = (user_code_page as *u32) as usize;
     let stack_physical: usize = (user_stack_page as *u8) as usize;
     mmu_init_kernel_identity_tables();
+    mmu_stack_window_link(0, (stack_leaf_0 as *usize) as usize);
     mmu_init_root_physical(root_physical);
     if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], DEVICE_LOW_BASE,
                                       DEVICE_LOW_BASE,
@@ -819,6 +824,87 @@ fn mmu_check() {
     uart_puts(mmu_pass_line());
 }
 
+// GitHub issue #1841 slice 20: the process stack window. STACK_TEST_PAGES
+// stands for the allocator's page count: it needs 129 slots, one more than
+// a leaf table holds, so slot 128 is the first of the second table. Table 0
+// is linked before the root is made and table 1 into the running root, the
+// two ways an entry reaches a root.
+const STACK_TEST_PAGES: usize = 896;
+const STACK_TEST_SLOTS: usize = 129;
+const STACK_TEST_BACKING: usize = 7;
+let mut stack_leaf_0: [usize; 1024] align(4096);
+let mut stack_leaf_1: [usize; 1024] align(4096);
+let mut stack_test_pages: [usize; 7168] align(4096);
+
+fn stack_test_page(page: usize) -> usize {
+    return (stack_test_pages as *usize) as usize + page * USER_PAGE_BYTES;
+}
+
+fn stack_window_pass_line() -> []const u8 {
+    return bs"PASS riscv32 stacks: 129 slots, two mapped, guard empty, all given back\n";
+}
+
+fn stack_window_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 stacks: the window's slots or mappings are wrong\n";
+}
+
+// Every page of the slot shows its own physical page, and the guard below
+// it nothing. The marker is written at the page's identity address and read
+// at the slot's.
+fn stack_test_mapping_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
+    for page: usize in 0..<STACK_TEST_BACKING {
+        stack_test_pages[(page * 1024) % 7168] = 0x51A0 + page;
+        if (stack_slot_map_page(slot, page, stack_test_page(page)) == false) { return false; }
+        // A second mapping of the same entry is refused.
+        if (stack_slot_map_page(slot, page, stack_test_page(page))) { return false; }
+        if (stack_slot_entry_read(slot, page)
+                != stack_slot_entry_expected(stack_test_page(page))) { return false; }
+        let seen: *usize = unsafe {
+            (stack_slot_va(slot) + (page + 1) * USER_PAGE_BYTES) as *usize };
+        if (*seen != 0x51A0 + page) { return false; }
+    }
+    return stack_slot_guard_ok(slot)
+        && stack_window_readable(stack_slot_va(slot) + USER_PAGE_BYTES, 7 * USER_PAGE_BYTES)
+        && stack_window_readable(stack_slot_va(slot), 1) == false;
+}
+
+fn stack_test_slot(slot: borrow StackSlot[n], number: usize) -> bool !{unsafe} {
+    if (stack_slot_va(slot) != KERNEL_STACK_ALIAS_BASE + number * 0x8000) { return false; }
+    if (number != 0 && number != STACK_TEST_SLOTS - 1) { return true; }
+    let mapped: bool = stack_test_mapping_ok(slot);
+    stack_slot_unmap(slot);
+    return mapped && stack_window_readable(stack_slot_va(slot) + USER_PAGE_BYTES, 1) == false;
+}
+
+// Hold slot `number` while every later one is taken, so all are out at once
+// when the last call finds none left; each is given back on the way up.
+fn stack_test_exhaust(number: usize) -> bool !{unsafe} {
+    match stack_slot_alloc() {
+        StackSlotAlloc::NoneLeft => { return number == STACK_TEST_SLOTS; }
+        StackSlotAlloc::Allocated(slot) => {
+            let mut ok: bool = false;
+            if (number < STACK_TEST_SLOTS) {
+                ok = stack_test_slot(slot, number) && stack_test_exhaust(number + 1);
+            }
+            stack_slot_free(slot);
+            return ok;
+        }
+    }
+}
+
+// Twice: the second round finds every slot of the first one again.
+fn stack_window_check() !{unsafe} {
+    mmu_stack_window_link(1, (stack_leaf_1 as *usize) as usize);
+    let slots: usize = stack_window_slots_for(STACK_TEST_PAGES);
+    stack_window_open(slots);
+    if (slots != STACK_TEST_SLOTS || stack_window_leaves_for(slots) != 2
+            || stack_test_exhaust(0) == false || stack_test_exhaust(0) == false) {
+        uart_puts(stack_window_fail_line());
+        stop();
+    }
+    uart_puts(stack_window_pass_line());
+}
+
 // A free page of the user window, mapped for S only.
 const ASID0_PROBE_VA: usize = 0x40002000;
 
@@ -877,6 +963,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
         stop();
     }
     mmu_check();
+    stack_window_check();
     let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,
