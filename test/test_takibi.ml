@@ -31274,6 +31274,13 @@ fn check() {
            expect_type_error
              "constant expression folds to 4294967296, which does not fit the \
               32-bit usize" "fn f() -> usize { return (65536 * 65536) as usize; }" ();
+           (* #2399: an address is a usize *)
+           expect_type_error
+             "constant expression folds to 4294967296, which does not fit the \
+              32-bit usize" "fn f() -> *u8 { return (65536 * 65536) as *u8; }" ();
+           expect_type_error
+             "integer literal 0x100000000 does not fit the 32-bit usize"
+             "fn f() -> *u8 { return 0x100000000 as *u8; }" ();
            expect_type_error
              "shift count 40 is out of range for the 32-bit usize"
              "fn f() -> usize { return (1 << 40) as usize; }" ();
@@ -41323,6 +41330,25 @@ let pointer_width_fold_tests =
           expect (f "u32" body) ~has:["ret i32 " ^ value] ~lacks:[])
           [ "0 - 1", "-1"; "65536 * 65536", "0"; "4294967296 / 2", "-2147483648" ]);
     Alcotest.test_case
+      (Printf.sprintf "issues #1753, #2316: the source type decides the extension (%s)" triple)
+      `Quick (fun () ->
+        let signed = ["i8"; "i16"; "i32"] and unsigned = ["u8"; "u16"; "u32"] in
+        let row sources ~has ~lacks = List.iter (fun src ->
+          List.iter (fun dst ->
+            expect (fn_ir triple "f" (Printf.sprintf
+              "fn f(x: %s) -> %s { return x as %s; }" src dst dst))
+              ~has:[has; "to i64"] ~lacks:[lacks]) ["i64"; "u64"]) sources in
+        row signed ~has:"sext" ~lacks:"zext";
+        row unsigned ~has:"zext" ~lacks:"sext";
+        let implicit body = fn_ir triple "f" body in
+        expect (implicit "fn f(x: {0..<4294967296 as u32}) -> i64 { return x; }")
+          ~has:["zext i32"] ~lacks:["sext"];
+        expect (implicit "fn f(x: {0..<9 as i32}) -> u64 { return x; }")
+          ~has:["sext i32"] ~lacks:["zext"];
+        expect (implicit
+          "fn f(x: {0..<4294967296 as u32}) -> i64 { let mut a: i64 = 0; a = x; return a; }")
+          ~has:["zext i32"] ~lacks:["sext"]);
+    Alcotest.test_case
       (Printf.sprintf "issue #1752: + - * << of a narrow type wrap before a wider use (%s)" triple)
       `Quick (fun () ->
         List.iter (fun op ->
@@ -42366,6 +42392,12 @@ let ir_interp_tests =
        fn put(v: u8) { let i: {0..<8 as u64} = 65536 * 65536 - 4294967290;
          m.buf[i as {0..<8 as usize}] = v; }
        fn main() { put(42); linux_exit(m.buf[6] as i32); }";
+    exits "a signed value is sign-extended, an unsigned one is not (#1753)" 3
+      "let mut a: i8 = 0 - 1; let mut b: u32 = 4294967295;
+       fn main() { let mut n: i32 = 0;
+         if (a as u64 == 18446744073709551615) { n = n + 1; }
+         if (b as i64 == 4294967295) { n = n + 2; }
+         linux_exit(n); }";
     exits "a cast operand of literals is computed at the target (#1716)" 2
       "let mut n: u64 = 8589934592;
        fn main() { linux_exit((n / ((65536 * 65536) as u64)) as i32); }";

@@ -24,6 +24,7 @@
 //   0x0000000c   15 after -= 3
 //   0x00000000   no wrong result in the rows of test_literal_operands
 //   0x00000000   the same for test_narrow_results
+//   0x00000000   the same for test_extension
 
 fn test_bitops() -> i32 {
     // --- Flag manipulation: set / clear / toggle ---
@@ -135,8 +136,34 @@ fn test_narrow_results() {
     uart_println_hex(wrong);    // 0x00000000
 }
 
+// GitHub issues #1753, #2316, #2399: the source type decides how a value is
+// extended, and an address of literals is computed at usize.
+struct Extended { buf: [u8; 8]; }
+let mut extended: Extended;
+noinline fn high_index(x: {2147483648..<2147483656 as u32}, v: u8) {
+    extended.buf[((x as i64) - 2147483648) as usize] = v;
+}
+noinline fn last_divide(n: i64, x: {4294967295..<4294967296 as u32}) -> i64 { return n / ((x as i64) + 1); }
+noinline fn signed_wide(x: i8) -> u64 { return x as u64; }
+noinline fn signed_word(x: i32) -> usize { return x as usize; }
+noinline fn proven_wide(x: {0..<4294967296 as u32}) -> i64 { return x; }
+noinline fn literal_address() -> usize { return ((65536 * 65537) as *u8) as usize; }
+
+fn test_extension() {
+    let mut wrong: i32 = 0;
+    high_index(2147483651, 42);
+    if (extended.buf[3] != 42) { wrong |= 0x01; }
+    if (last_divide(8589934592, 4294967295) != 2) { wrong |= 0x02; }
+    if (signed_wide(-128) != 18446744073709551488) { wrong |= 0x04; }
+    if (signed_word(-1) + 1 != 0) { wrong |= 0x08; }
+    if (proven_wide(4000000000) != 4000000000) { wrong |= 0x10; }
+    if (literal_address() != 0x100010000) { wrong |= 0x20; }
+    uart_println_hex(wrong);    // 0x00000000
+}
+
 fn app_main() {
     test_bitops();
     test_literal_operands();
     test_narrow_results();
+    test_extension();
 }

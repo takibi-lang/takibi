@@ -4899,9 +4899,14 @@ let check_function_not_shadowed tyenv fenv (e : Ast.expr) =
    its own under a cast. It is computed at the target, as the range rules
    (value_facts_of_expr) already read it; a name keeps its own open type.
    At 32 bits a literal that does not fit leaves the operand as it is: the
-   cast may cut a number (#1565), and it is cut after the operator. *)
+   cast may cut a number (#1565), and it is cut after the operator.
+   An address is a usize (GitHub issue #2399): `N as *T` is
+   `N as usize as *T`. *)
 let type_literal_cast_operand (e : Ast.expr) src target =
-  let base t = match repr t with TRefinedInt (_, _, b) -> repr b | t -> t in
+  let base t = match repr t with
+    | TRefinedInt (_, _, b) -> repr b
+    | TPtr _ | TAlignedPtr _ -> TUsize
+    | t -> t in
   let limit = match base target with
     | TI32 -> 0x7FFFFFFFL | TU32 -> 0xFFFFFFFFL | _ -> -1L in
   let rec literals (x : Ast.expr) = match x.desc with
@@ -5463,9 +5468,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       (* GitHub issue #1558: `4294967296 as usize` is a usize literal too;
          the literal's own metavariable may stay unresolved behind a cast. *)
       (match target_ty, e.desc with
-       | (Ast.TypeUsize | Ast.TypeIsize), IntLit k ->
+       | (Ast.TypeUsize | Ast.TypeIsize | Ast.TypePtr _ | Ast.TypeAlignedPtr _),
+         IntLit k ->
            pending_pointer_width_checks :=
-             Width_literal (e, k, if target_ty = Ast.TypeUsize then TUsize else TIsize)
+             Width_literal (e, k, if target_ty = Ast.TypeIsize then TIsize else TUsize)
              :: !pending_pointer_width_checks
        | _ -> ());
       let src_ty = match target_ty, e.desc with

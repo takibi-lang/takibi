@@ -525,7 +525,14 @@ parameter value, or top-level declaration name.
   unary minus (`-x as T`) need no parentheses.
 - `expr as T` -- explicit cast: integer widths (including `isize`/
   `usize`), `*T -> usize`, `usize -> *T`, `*T -> *U`, refined-type
-  coercions (see below). A cast to a *bare* (non-refined-syntax) target
+  coercions (see below). Between host-order integers the result is the value modulo
+  2^N, N the width of `T`, read at `T`. So the source decides how a value is
+  extended: a signed one is sign-extended and an unsigned one zero-extended,
+  whatever `T` is. With `x: i8` = -1, `x as u64` is 2^64 - 1; with
+  `y: u32` = 2^32 - 1, `y as i64` is 2^32 - 1. The same holds where a value
+  with a proven range is used at a wider type without a cast (GitHub issues
+  #1753, #2316). An integer cast to a pointer is cast to `usize` first, also
+  an operand of literals (GitHub issue #2399). A cast to a *bare* (non-refined-syntax) target
   infers the tightest refined type on its own whenever the source
   expression's range is already known and fits `T`'s representable range
   -- e.g. `ihl as usize` behaves exactly like `ihl as {20..<21 as usize}`

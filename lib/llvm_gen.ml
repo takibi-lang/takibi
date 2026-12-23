@@ -2739,8 +2739,21 @@ let lower_array_holding_stores f =
 (* Coerce an llvalue to match a destination AST type.
    Invariant: arithmetic values arrive here at i32 (for <=32-bit types) or i64 (for 64-bit types).
    Handles truncation to narrow types, extension to i64, bool conversion,
-   and integer -> pointer conversion (inttoptr) for MMIO addresses. *)
-let rec coerce v (dst : Ast.type_expr) =
+   and integer -> pointer conversion (inttoptr) for MMIO addresses.
+   [src] is the type of [v]. It alone decides how an integer is extended:
+   the value is kept, so a signed source is sign-extended and an unsigned
+   one zero-extended, whatever [dst] is (GitHub issues #1753, #2316). *)
+let rec signed_source = function
+  | TypeI8 | TypeI16 | TypeI32 | TypeI64 | TypeIsize -> true
+  | TypeSingleton (t, _) | TypeRefined (_, _, t, _) | TypeMultiple (_, t)
+  | TypeIo t | TypeBorrow t | TypeSink t -> signed_source t
+  | TypeNamed name ->
+      (match Hashtbl.find_opt enum_underlying name with
+       | Some t -> signed_source t
+       | None -> false)
+  | _ -> false
+
+let rec coerce ~(src : Ast.type_expr) v (dst : Ast.type_expr) =
   if is_erased_view_type dst then v
   else
   let vty    = type_of v in
@@ -2756,20 +2769,28 @@ let rec coerce v (dst : Ast.type_expr) =
     raise (Error (Printf.sprintf
       "BUG: cannot coerce aggregate LLVM value %s to integer destination %s"
       (string_of_lltype vty) (string_of_lltype dst_ll)))
-  else match dst with
+  else
+  let extend ty =
+    if vty <> i1_type context && signed_source src then build_sext v ty "sext" builder
+    else build_zext v ty "zext" builder in
+  match dst with
   | TypeTuple ts ->
       (* Element-wise re-coercion: a tuple built from unhinted literals can
          carry narrower component widths than the destination expects. *)
+      let src_at i t = match src with
+        | TypeTuple us when List.length us = List.length ts -> List.nth us i
+        | _ -> t in
       let (agg, _) = List.fold_left (fun (agg, i) t ->
         let cv = build_extractvalue v i "tupc" builder in
-        (build_insertvalue agg (coerce cv t) i "tupc" builder, i + 1))
+        (build_insertvalue agg (coerce ~src:(src_at i t) cv t) i "tupc" builder, i + 1))
         (undef dst_ll, 0) ts in
       agg
   | TypePtr _ | TypeAlignedPtr _ | TypeRef _ | TypeRefMut _ ->
       (* inttoptr auto-truncates/zero-extends the source integer to the
          pointer width per the LLVM LangRef, so no manual width-matching
          step is needed -- this works whether the pointer is 32-bit
-         (Cortex-M7) or 64-bit (AArch64) without knowing which. *)
+         (Cortex-M7) or 64-bit (AArch64) without knowing which. A signed
+         source is extended first, as `x as usize as *T` does. *)
       (* GitHub issue #316: reaching this branch at all means an integer
          is being manufactured into a pointer (an already-pointer-typed
          source would have matched `vty = dst_ll` above and returned
@@ -2785,6 +2806,10 @@ let rec coerce v (dst : Ast.type_expr) =
       (match dst with
        | TypePtr (TypeIo _) | TypeAlignedPtr (_, TypeIo _) -> note_unsafe_use ()
        | _ -> ());
+      let v =
+        if vty <> i1_type context && signed_source src
+           && integer_bitwidth vty < integer_bitwidth (usize_lltype ())
+        then build_sext v (usize_lltype ()) "sext" builder else v in
       build_inttoptr v (pointer_type context) "inttoptr" builder
   | TypeU8 | TypeI8 ->
       if vty = i32_type context || vty = i64_type context
@@ -2800,21 +2825,16 @@ let rec coerce v (dst : Ast.type_expr) =
       else if vty = pointer_type context then
         let i64v = build_ptrtoint v (i64_type context) "ptrtoint" builder in
         build_trunc i64v (i32_type context) "trunc" builder
-      else build_zext v (i32_type context) "zext" builder
-  | TypeI64 ->
+      else extend (i32_type context)
+  | TypeI64 | TypeU64 ->
       if vty = pointer_type context then
         build_ptrtoint v (i64_type context) "ptrtoint" builder
-      else if vty = i32_type context then build_sext v (i64_type context) "sext" builder
-      else build_zext v (i64_type context) "zext" builder
-  | TypeU64 ->
-      if vty = pointer_type context then
-        build_ptrtoint v (i64_type context) "ptrtoint" builder
-      else build_zext v (i64_type context) "zext" builder
+      else extend (i64_type context)
   | TypeIsize ->
       let dst_ty = isize_lltype () in
       let src_bits = integer_bitwidth vty and dst_bits = integer_bitwidth dst_ty in
       if src_bits > dst_bits then build_trunc v dst_ty "trunc" builder
-      else if src_bits < dst_bits then build_sext v dst_ty "sext" builder
+      else if src_bits < dst_bits then extend dst_ty
       else v
   | TypeUsize ->
       let dst_ty = usize_lltype () in
@@ -2824,17 +2844,17 @@ let rec coerce v (dst : Ast.type_expr) =
       else
         let src_bits = integer_bitwidth vty and dst_bits = integer_bitwidth dst_ty in
         if src_bits > dst_bits then build_trunc v dst_ty "trunc" builder
-        else if src_bits < dst_bits then build_zext v dst_ty "zext" builder
+        else if src_bits < dst_bits then extend dst_ty
         else v
   | TypeBool ->
       if vty = i1_type context then v
       else build_icmp Icmp.Ne v (const_int vty 0) "tobool" builder
-  | TypeIo t    -> coerce v t
+  | TypeIo t    -> coerce ~src v t
   | TypeVoid    -> v
   | TypeArray _ -> v
   | TypeFn _    -> v
   | TypeVariant _ -> v
-  | TypeExists (_, _, body) -> coerce v body
+  | TypeExists (_, _, body) -> coerce ~src v body
   | TypeNamed _ ->
       (* A struct-typed value is always carried internally as a pointer
          to its alloca (see Var's TypeNamed case) -- field access, struct
@@ -2854,10 +2874,10 @@ let rec coerce v (dst : Ast.type_expr) =
       if vty = pointer_type context then build_load dst_ll v "structval" builder
       else v
   | TypeIndexed _ -> v
-  | TypeSingleton (base, _) -> coerce v base
-  | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> coerce v base
+  | TypeSingleton (base, _) -> coerce ~src v base
+  | TypeRefined (_, _, base, _) | TypeMultiple (_, base) -> coerce ~src v base
   | TypeSlice _ -> v   (* fat values are never numerically coerced *)
-  | TypeBorrow t | TypeSink t -> coerce v t
+  | TypeBorrow t | TypeSink t -> coerce ~src v t
   | TypeBorrowMut _ -> v
   | TypeView _ -> v
   | TypeKind | TypeGenericInst _ | TypeIntLit _ | TypeArraySym _ | TypeSliceSym _ ->
@@ -4158,7 +4178,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             vtype vname))
       in
       let payload_ty = runtime_payload_type schema in
-      let (_, payload_v) = gen_expr ~expected_ty:payload_ty locals payload in
+      let (src, payload_v) = gen_expr ~expected_ty:payload_ty locals payload in
       let llty = ltype_of_ast (TypeVariant (vtype, [], [])) in
       let value = build_insertvalue (undef llty)
         (const_int (i32_type context) layout.variant_tag) 0
@@ -4166,7 +4186,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let value = match layout.variant_payload_field with
         | None -> value
         | Some field ->
-            build_insertvalue value (coerce payload_v payload_ty) field
+            build_insertvalue value (coerce ~src payload_v payload_ty) field
               "variant.payload" builder
       in
       (TypeVariant (vtype, [], []), value)
@@ -4367,7 +4387,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (match wire_be_pair_width (src_base, tgt_base) with
        | Some width ->
            let bswap_ty = if width = 16 then i16_type context else i32_type context in
-           let narrowed = coerce v src_base in  (* real i16/i32, not widen_load's i32 *)
+           let narrowed = coerce ~src:src_base v src_base in  (* real i16/i32, not widen_load's i32 *)
            let bswap_ft = function_type bswap_ty [| bswap_ty |] in
            let bswap_name = if width = 16 then "llvm.bswap.i16" else "llvm.bswap.i32" in
            let bswap_fn = declare_function bswap_name bswap_ft !the_module in
@@ -4379,7 +4399,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
        | TypeNamed ename when Hashtbl.mem enum_underlying ename ->
            let ut    = Hashtbl.find enum_underlying ename in
            let is_ne = Hashtbl.find enum_nonexhaustive ename in
-           let v_coerced = coerce v ut in
+           let v_coerced = coerce ~src:src_ty v ut in
            let variants_proven () =
              (* A refined source whose entire range consists of variant
                 values proves the cast statically -- no switch, no trap.
@@ -4447,7 +4467,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              Hashtbl.mem Type_inf.refined_cast_proven_in_bounds_at src_e.loc in
            if not checker_proven then
              emit_refined_cast_check e.loc src_ty v lo hi;
-           (target_ty, to_arith_width target_ty (coerce v target_ty))
+           (target_ty, to_arith_width target_ty (coerce ~src:src_ty v target_ty))
        | TypeSlice (el, _, _) ->
            (* Slice creation cast. type_inf already proved the minimum-length
               requirement; here we only build the fat value. *)
@@ -4581,7 +4601,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               idx_expr is an i32-widened Index read of a u8 array/pointer
               -- returning a bare narrow i8 here would make the two sides
               of `==` disagree in LLVM type despite matching AST types). *)
-           (target_ty, to_arith_width target_ty (coerce v target_ty))))
+           (target_ty, to_arith_width target_ty (coerce ~src:src_ty v target_ty))))
 
   | FieldGet (base_expr, fname) ->
       field_access_value ~decay:true
@@ -4954,8 +4974,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let comps = List.map2 (fun x hint ->
         match hint with
         | Some t ->
-            let (_, v) = gen_expr ~expected_ty:t locals x in
-            (t, coerce v t)
+            let (src, v) = gen_expr ~expected_ty:t locals x in
+            (t, coerce ~src v t)
         | None -> gen_expr locals x
       ) exprs expected_comps in
       let comp_tys = List.map fst comps in
@@ -5284,10 +5304,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 const_int (i32_type context) field_index |]
              "dma.device.ptr" builder in
            let base = build_ptrtoint ptr (usize_lltype ()) "dma.device.addr" builder in
-           let (_, offset) = gen_expr locals offset_e in
-           let (_, length) = gen_expr locals length_e in
-           let offset = coerce offset TypeUsize in
-           let length = coerce length TypeUsize in
+           let (offset_ty, offset) = gen_expr locals offset_e in
+           let (length_ty, length) = gen_expr locals length_e in
+           let offset = coerce ~src:offset_ty offset TypeUsize in
+           let length = coerce ~src:length_ty length TypeUsize in
            let address = build_add base offset "dma.span.addr" builder in
            let span = Dma_fixed_registry.span_type in
            let span_llty = Hashtbl.find struct_lltypes span in
@@ -5383,13 +5403,13 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       else begin
         match rest with
         | [ first_e; count_e ] ->
-            let (_, base) = gen_expr locals (field "address") in
-            let base = coerce base TypeUsize in
-            let (_, first) = gen_expr locals first_e in
-            let (_, count) = gen_expr locals count_e in
+            let (base_ty, base) = gen_expr locals (field "address") in
+            let base = coerce ~src:base_ty base TypeUsize in
+            let (first_ty, first) = gen_expr locals first_e in
+            let (count_ty, count) = gen_expr locals count_e in
             let elem = const_int (usize_lltype ()) (size 1) in
-            let first = coerce first TypeUsize in
-            let count = coerce count TypeUsize in
+            let first = coerce ~src:first_ty first TypeUsize in
+            let count = coerce ~src:count_ty count TypeUsize in
             let address = build_add base (build_mul first elem "proto.span.off" builder)
               "proto.span.addr" builder in
             let length = build_mul count elem "proto.span.len" builder in
@@ -5704,14 +5724,14 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       in
       let field_ptr = place_ptr field_place in
       let value_ty = resolve_special_type field_ty in
-      let (_, replacement_v) =
+      let (src, replacement_v) =
         gen_expr ~expected_ty:value_ty locals replacement_e in
       (* Argument side effects complete before the exchange observes the
          slot, matching ordinary left-to-right call evaluation. *)
       let old_value = build_load (ltype_of_ast value_ty) field_ptr
         (fname ^ ".stable_old") builder in
       if is_volatile then set_volatile true old_value;
-      let store = build_store (coerce replacement_v value_ty) field_ptr builder in
+      let store = build_store (coerce ~src replacement_v value_ty) field_ptr builder in
       if is_volatile then set_volatile true store;
       (value_ty, old_value)
 
@@ -5743,8 +5763,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 ty, place_ptr p, io
             | _ -> raise (Error "BUG: invalid stopped_store place")) in
       let target = match ty with TypeIo t -> t | t -> t in
-      let _, v = gen_expr ~expected_ty:target locals value in
-      let store = build_store (coerce v target) ptr builder in
+      let src, v = gen_expr ~expected_ty:target locals value in
+      let store = build_store (coerce ~src v target) ptr builder in
       if volatile || (match ty with TypeIo _ -> true | _ -> false)
       then set_volatile true store;
       (TypeVoid, const_null (i1_type context))
@@ -6116,8 +6136,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                     | _ -> raise (Error
                         "BUG: borrow mut argument is not a bare variable"))
                | _ ->
-                   let (_, av) = gen_expr ~expected_ty:param_ast locals a in
-                   Some (param_ast, coerce av param_ast)
+                   let (src, av) = gen_expr ~expected_ty:param_ast locals a in
+                   Some (param_ast, coerce ~src av param_ast)
              ) args param_asts
              |> List.filter_map Fun.id
              |> Array.of_list
@@ -6175,8 +6195,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 let sret      = sret_slot_for_call ft ret_ast in
                 let arg_vals  =
                   List.mapi (fun i (a, param_ast) ->
-                    to_abi_arg param_ast
-                      (coerce (snd (gen_expr ~expected_ty:param_ast locals a)) param_ast)
+                    let (src, av) = gen_expr ~expected_ty:param_ast locals a in
+                    to_abi_arg param_ast (coerce ~src av param_ast)
                       param_lls.(i)
                   ) (List.combine args param_asts) |> Array.of_list
                 in
@@ -6218,10 +6238,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                   | Some (ast_ty, _) -> Some ast_ty
                   | None -> None)
            in
-           let (_, v) = gen_expr ?expected_ty:target_ty_opt locals rhs in
+           let (src, v) = gen_expr ?expected_ty:target_ty_opt locals rhs in
            (match local_find_opt locals name with
             | Some (Mut (ast_ty, ptr)) ->
-                let inst = build_store (coerce v ast_ty) ptr builder in
+                let inst = build_store (coerce ~src v ast_ty) ptr builder in
                 (match ast_ty with TypeIo _ -> set_volatile true inst | _ -> ())
             | Some (Imm (ast_ty, _)) when is_erased_view_type ast_ty ->
                 local_replace locals name (Imm (ast_ty, erased_view_value ()))
@@ -6230,7 +6250,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             | None ->
                 match Hashtbl.find_opt global_vars name with
                 | Some (ast_ty, gvar) ->
-                    let inst = build_store (coerce v ast_ty) gvar builder in
+                    let inst = build_store (coerce ~src v ast_ty) gvar builder in
                     (match ast_ty with TypeIo _ -> set_volatile true inst | _ -> ())
                 | None -> raise (Error (Printf.sprintf "Undefined variable: %s" name)));
            (TypeVoid, const_null (i1_type context))
@@ -6240,10 +6260,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              | TypePtr (TypeIo inner) | TypePtr inner | TypeRefMut inner -> Some inner
              | _ -> None
            in
-           let (_, val_v) = gen_expr ?expected_ty:pointee_ty locals rhs in
+           let (src, val_v) = gen_expr ?expected_ty:pointee_ty locals rhs in
            let (is_volatile, coerced) = match ptr_ty with
-             | TypePtr (TypeIo inner) -> (true,  coerce val_v inner)
-             | TypePtr inner | TypeRefMut inner -> (false, coerce val_v inner)
+             | TypePtr (TypeIo inner) -> (true,  coerce ~src val_v inner)
+             | TypePtr inner | TypeRefMut inner -> (false, coerce ~src val_v inner)
              | _                      -> (false, val_v)
            in
            let inst = build_store coerced ptr_v builder in
@@ -6271,7 +6291,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                        | _ -> idx_ty_raw))
            in
            let elem_ty_hint = peek_index_elem_ty locals base in
-           let (_, rhs_v) = gen_expr ?expected_ty:elem_ty_hint locals rhs in
+           let (src, rhs_v) = gen_expr ?expected_ty:elem_ty_hint locals rhs in
            let store_to_array ?(is_volatile = false) elem_ty n arr_ptr =
              let checker_proven =
                Hashtbl.mem Type_inf.array_index_proven_in_bounds_at idx.loc
@@ -6283,12 +6303,12 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              let arr_ll = array_type (ltype_of_ast elem_ty) n in
              let zero   = const_int (i32_type context) 0 in
              let ep = build_in_bounds_gep arr_ll arr_ptr [|zero; idx_v|] "idx_ptr" builder in
-             let inst = build_store (coerce rhs_v elem_ty) ep builder in
+             let inst = build_store (coerce ~src rhs_v elem_ty) ep builder in
              if is_volatile then set_volatile true inst
            in
            let store_through_ptr elem_ty ptr_v is_volatile =
              let ep = build_gep (ltype_of_ast elem_ty) ptr_v [|idx_v|] "idx_ptr" builder in
-             let inst = build_store (coerce rhs_v elem_ty) ep builder in
+             let inst = build_store (coerce ~src rhs_v elem_ty) ep builder in
              if is_volatile then set_volatile true inst
            in
            let store_to_slice elem_ty min_len fat =
@@ -6303,7 +6323,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                emit_bounds_check_dyn ~idx_loc:idx.loc idx.loc idx_ty idx_v min_len (slice_len fat)
              else if not proven then note_unsafe_use ();
              let ep = build_gep (ltype_of_ast elem_ty) (slice_ptr fat) [|idx_v|] "idx_ptr" builder in
-             ignore (build_store (coerce rhs_v elem_ty) ep builder)
+             ignore (build_store (coerce ~src rhs_v elem_ty) ep builder)
            in
            (match storage with
             | IdxArray (elem_ty, n, arr_place, is_volatile) ->
@@ -6321,8 +6341,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              | FieldValue _ -> raise (Error (Printf.sprintf
                  "BUG: field assignment '.%s' has no addressable place" fname))
            in
-           let (_, val_v) = gen_expr ~expected_ty:field_ty locals rhs in
-           let inst = build_store (coerce val_v field_ty) (place_ptr place) builder in
+           let (src, val_v) = gen_expr ~expected_ty:field_ty locals rhs in
+           let inst = build_store (coerce ~src val_v field_ty) (place_ptr place) builder in
            if through_io || (match field_ty with TypeIo _ -> true | _ -> false)
            then set_volatile true inst;
            (TypeVoid, const_null (i1_type context))
@@ -6952,8 +6972,8 @@ let gen_func ?prog_types fdef =
           init_memory ~preserve_for_debug ep elem_ty ei
         ) exprs
     | _ ->
-        let (_, v) = gen_expr ~expected_ty:ast_ty locals e in
-        let inst = build_store (coerce v ast_ty) ptr builder in
+        let (src, v) = gen_expr ~expected_ty:ast_ty locals e in
+        let inst = build_store (coerce ~src v ast_ty) ptr builder in
         if preserve_for_debug then set_volatile true inst
   in
 
@@ -6993,7 +7013,7 @@ let gen_func ?prog_types fdef =
         leave_regions (fun _ -> true);
         ignore (build_ret_void builder)
     | Return (Some e) ->
-        let (_, v) = gen_expr ~expected_ty:ret_ast locals e in
+        let (src, v) = gen_expr ~expected_ty:ret_ast locals e in
         (* The value is computed inside the region; the region ends after
            it and before the return. *)
         leave_regions (fun _ -> true);
@@ -7001,10 +7021,10 @@ let gen_func ?prog_types fdef =
           ignore (build_ret_void builder)
         else if sret then begin
           (* GitHub issue #962: the result goes to the caller's slot. *)
-          ignore (build_store (coerce v ret_ast) (Llvm.param f 0) builder);
+          ignore (build_store (coerce ~src v ret_ast) (Llvm.param f 0) builder);
           ignore (build_ret_void builder)
         end else
-          let rv = to_abi_slot ret_ast (coerce v ret_ast) (return_type f_ty) in
+          let rv = to_abi_slot ret_ast (coerce ~src v ret_ast) (return_type f_ty) in
           ignore (build_ret rv builder)
 
     | Expr e ->
@@ -7054,11 +7074,11 @@ let gen_func ?prog_types fdef =
          | Some e ->
              let binding_id = stmt_binding_id s 0 in
              let ast_ty = res_binding binding_id name ty_opt in
-             let (_, v) = gen_expr ~expected_ty:ast_ty locals e in
+             let (src, v) = gen_expr ~expected_ty:ast_ty locals e in
              if is_erased_view_type ast_ty then
                local_bind locals name binding_id (Imm (ast_ty, erased_view_value ()))
              else begin
-               let coerced = coerce v ast_ty in
+               let coerced = coerce ~src v ast_ty in
                (match Hashtbl.find_opt debug_immutable_allocas binding_id with
                 | Some (_, ptr) ->
                     let inst = build_store coerced ptr builder in
@@ -7076,8 +7096,8 @@ let gen_func ?prog_types fdef =
         let comp_tys = List.mapi (fun slot n ->
           res_binding (stmt_binding_id s slot) n None) names in
         let tuple_ty = TypeTuple comp_tys in
-        let (_, v) = gen_expr ~expected_ty:tuple_ty locals rhs in
-        let v = coerce v tuple_ty in
+        let (src, v) = gen_expr ~expected_ty:tuple_ty locals rhs in
+        let v = coerce ~src v tuple_ty in
         List.iteri (fun i n ->
           let cty = List.nth comp_tys i in
           let cv = build_extractvalue v i ("tup_" ^ n) builder in
@@ -7292,7 +7312,7 @@ let gen_func ?prog_types fdef =
           | Some (Mut (_, p)) -> p
           | _ -> raise (Error (Printf.sprintf "BUG: for counter '%s' not found" ctr_name))
         in
-        ignore (build_store (coerce lo_w counter_base) ctr_ptr builder);
+        ignore (build_store (coerce ~src:counter_base lo_w counter_base) ctr_ptr builder);
         let cond_bb = append_block context "for_cond" f in
         let body_bb = append_block context "for_body" f in
         let incr_bb = append_block context "for_incr" f in
@@ -7385,7 +7405,7 @@ let gen_func ?prog_types fdef =
              position_at_end step_bb builder
          | None -> ());
         let i_next = build_add i_val (const_int (type_of i_val) 1) "for_next" builder in
-        ignore (build_store (coerce i_next counter_base) ctr_ptr builder);
+        ignore (build_store (coerce ~src:counter_base i_next counter_base) ctr_ptr builder);
         ignore (build_br cond_bb builder);
 
         position_at_end exit_bb builder
@@ -7660,7 +7680,7 @@ let gen_func ?prog_types fdef =
                         | None -> raise (Error (Printf.sprintf
                             "BUG: mutable variant binder '%s' was not pre-allocated" name))
                       in
-                      ignore (build_store (coerce payload_v payload_ty) ptr builder);
+                      ignore (build_store (coerce ~src:payload_ty payload_v payload_ty) ptr builder);
                       local_bind locals name binding_id (Mut (payload_ty, ptr))
                     end else
                       local_bind locals name binding_id (Imm (payload_ty, payload_v));
