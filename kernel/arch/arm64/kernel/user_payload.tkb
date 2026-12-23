@@ -1108,7 +1108,7 @@ fn initial_user_payload() !{unsafe} {
             fail_if(src_loc(), trunc_content[byte] != (byte / 1024 + 0x61) as u8);
         }
         let mut trunc_stat: [u8; 128];
-        payload_stat(src_loc(), "/trunc-file" as *u8 as usize, trunc_stat as []u8);
+        payload_stat(src_loc(), 0xFFFFFFFFFFFFFF9C, "/trunc-file" as *u8 as usize, trunc_stat as []u8);
         let trunc_stat_base: *u8 = trunc_stat as *u8;
         fail_if(src_loc(), payload_read_u64(trunc_stat_base, 48) != 3072);
         let free_before: usize = free_blocks_by_mkdir();
@@ -1318,7 +1318,7 @@ fn initial_user_payload() !{unsafe} {
         }
         fail_if(src_loc(), svc5(57, indirect_fd, 0, 0, 0, 0) != 0);
         let mut indirect_stat: [u8; 128];
-        payload_stat(src_loc(), mutable_path as usize, indirect_stat as []u8);
+        payload_stat(src_loc(), 0xFFFFFFFFFFFFFF9C, mutable_path as usize, indirect_stat as []u8);
         let indirect_stat_base: *u8 = indirect_stat as *u8;
         fail_if(src_loc(), payload_read_u64(indirect_stat_base, 48) != 0);
         let restore_fd: usize = svc5(56, 0, mutable_path as usize, 1, 0, 0);
@@ -2341,12 +2341,12 @@ fn pipe_wrap_kernel_probe() !{unsafe} {
 }
 
 // Keep eight canary bytes on either side of the 128-byte AArch64 stat.
-private fn payload_stat_check_extent(path: usize, expected_mode: usize,
+private fn payload_stat_check_extent(directory: usize, path: usize, expected_mode: usize,
         expected_size: usize, expected_sectors: usize) !{unsafe} {
     let mut bytes: [u8; 144];
     for index: usize in 0..<144 { bytes[index] = 0xAD; }
     let output = bytes[8..<136];
-    payload_stat(src_loc(), path, output);
+    payload_stat(src_loc(), directory, path, output);
     let base: *u8 = bytes as *u8;
     fail_if(src_loc(), (payload_read_u64(base, 24) & 0xFFFFFFFF) != expected_mode);
     if ((expected_mode & 0xF000) == 0x8000) {
@@ -2408,8 +2408,25 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     let directory: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0, 0, 0);
     fail_if(src_loc(), directory >= 64);
     fail_if(src_loc(), svc5(34, directory, child_name, 0x1FF, 0, 0) != 0);
-    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C,
-                            "/umask-dir/child" as *u8 as usize, 0x200, 0, 0) != 0);
+    // A relative path starts at the directory's descriptor, an absolute one
+    // at the root: newfstatat, openat with and without O_CREAT, unlinkat.
+    let child_path: usize = "/umask-dir/child" as *u8 as usize;
+    payload_stat_check_extent(directory, child_name, 0x41C0, 0, 0);
+    payload_stat_check_extent(directory, child_path, 0x41C0, 0, 0);
+    let opened: usize = svc5(56, directory, child_name, 0, 0, 0);
+    fail_if(src_loc(), opened >= 64);
+    fail_if(src_loc(), svc5(57, opened, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(35, directory, child_path, 0x200, 0, 0) != 0);
+    let created: usize = svc5(56, directory, child_name, O_CREAT_EXCL_RDWR, 0x1B6, 0);
+    fail_if(src_loc(), created >= 64);
+    fail_if(src_loc(), svc5(57, created, 0, 0, 0, 0) != 0);
+    payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, child_path, 0x8180, 0, 0);
+    fail_if(src_loc(), svc5(35, directory, child_name, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(56, directory, child_path, 0, 0, 0) != ENOENT_RC);
+    let absolute_created: usize = svc5(56, directory, child_path, O_CREAT_EXCL_RDWR, 0x1B6, 0);
+    fail_if(src_loc(), absolute_created >= 64);
+    fail_if(src_loc(), svc5(57, absolute_created, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(35, directory, child_path, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, directory, 0, 0, 0, 0) != 0);
 
     // mkdirat distinguishes a regular intermediate component from an absent one.
@@ -2423,12 +2440,11 @@ fn statfs_umask_kernel_probe() !{unsafe} {
                             "//umask-missing/subdir/child" as *u8 as usize, 0x1FF, 0, 0) != ENOENT_RC);
     fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C,
                             "/umask-dir//child" as *u8 as usize, 0x1FF, 0, 0) != 0);
-    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C,
-                            "/umask-dir/child" as *u8 as usize, 0x200, 0, 0) != 0);
-    payload_stat_check_extent("/umask-file" as *u8 as usize, 0x8180, 0, 0);
-    payload_stat_check_extent("/read_indirect.txt" as *u8 as usize, 0x81A4, 13312, 28);
-    payload_stat_check_extent("/umask-dir" as *u8 as usize, 0x41C0, 0, 0);
-    payload_stat_check_extent("/proc" as *u8 as usize, 0x416D, 0, 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, child_path, 0x200, 0, 0) != 0);
+    payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize, 0x8180, 0, 0);
+    payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/read_indirect.txt" as *u8 as usize, 0x81A4, 13312, 28);
+    payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x41C0, 0, 0);
+    payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/proc" as *u8 as usize, 0x416D, 0, 0);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x200, 0, 0) != 0);
     fail_if(src_loc(), svc5(UMASK_SYSCALL, 0x12, 0, 0, 0, 0) != 0x3F);
@@ -3178,10 +3194,10 @@ fn payload_clock(loc: SrcLoc, clock: usize, output: borrow uninit [u8; 16..])
 
 // Audited stat output: each success path starts with a checked full zero
 // fill, then joins the field-write results before returning zero.
-fn payload_stat(loc: SrcLoc, path: usize, output: borrow uninit [u8; 128..])
+fn payload_stat(loc: SrcLoc, directory: usize, path: usize, output: borrow uninit [u8; 128..])
         !{unsafe} ensures init(output[0..<128]) {
     let raw: *u8 = unsafe { output as *u8 };
-    if (svc5(79, 0xFFFFFFFFFFFFFF9C, path, raw as usize, 0, 0) != 0) {
+    if (svc5(79, directory, path, raw as usize, 0, 0) != 0) {
         fail_halt_at(loc);
     }
     unsafe { assume_init(output[0..<128]); }

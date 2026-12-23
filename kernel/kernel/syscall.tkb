@@ -7474,9 +7474,8 @@ private fn syscall_mkdirat_under_with(slot: borrow SyscallSlot[0],
         SyscallPathResult::Name(path) => { path }
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-    let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let absolute: bool = path_view[0] == 0x2F;
     let parent: SyscallParent = match kernel_syscall_parent_of(&mount,
             x0, absolute, path_name) {
         SyscallParentResult::Errno(errno) => {
@@ -7665,9 +7664,8 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
         SyscallPathResult::Name(path) => { path }
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-    let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let absolute: bool = path_view[0] == 0x2F;
     let parent: SyscallParent = match kernel_syscall_parent_of(&mount,
             x0, absolute, path_name) {
         SyscallParentResult::Errno(errno) => {
@@ -9910,6 +9908,7 @@ private fn syscall_openat_with(slot: borrow SyscallSlot[0],
         SyscallPathResult::Name(path) => { path }
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     match path_name {
         bs"dev/zero" => {
@@ -9924,8 +9923,7 @@ private fn syscall_openat_with(slot: borrow SyscallSlot[0],
         }
         _ => {}
     }
-    let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let lookup_inode: usize = match kernel_syscall_path_start(x0, path_view[0] == 0x2F) {
+    let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
     };
@@ -9993,6 +9991,7 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
         SyscallPathResult::Name(path) => { path }
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     // GitHub issue #1846: the shell's `>/dev/null` comes here, with
     // O_CREAT|O_TRUNC; the device exists, so only O_EXCL refuses it.
@@ -10013,8 +10012,6 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
         }
         _ => {}
     }
-    let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let absolute: bool = path_view[0] == 0x2F;
     let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
@@ -10470,9 +10467,9 @@ private fn syscall_faccessat_with(slot: borrow SyscallSlot[0],
         SyscallPathResult::Name(path) => { path }
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-    let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let lookup_inode: usize = match kernel_syscall_path_start(dirfd, path_view[0] == 0x2F) {
+    let lookup_inode: usize = match kernel_syscall_path_start(dirfd, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
     };
@@ -10515,9 +10512,9 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
         SyscallPathResult::Name(path) => { path }
     };
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-    let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
-    let lookup_inode: usize = match kernel_syscall_path_start(x0, path_view[0] == 0x2F) {
+    let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
     };
@@ -13859,6 +13856,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                             let record_length: usize =
                                 ext2_slice_u16(entry, 4) as usize;
                             let name_length: usize = entry[6] as usize;
+                            let entry_type: u8 = entry[7];
                             if (record_length < 8 ||
                                 record_length > chunk - entry_start ||
                                 name_length > record_length - 8) {
@@ -13914,7 +13912,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                             record = user_write_join(record,
                                 user_write_u16(current_authority, range, written + 16, output_length));
                             record = user_write_join(record,
-                                user_write_byte(current_authority, range, written + 18, entry[7]));
+                                user_write_byte(current_authority, range, written + 18, entry_type));
                             let mut name_output: usize = written + 19;
                             for name_offset: usize in name_start..<name_limit {
                                 if (name_offset < KERNEL_BLOCK_SIZE) {

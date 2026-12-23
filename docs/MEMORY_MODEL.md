@@ -159,7 +159,10 @@ allowed, but writing through that pointer violates B2.
 
 **B9. Borrowing the inside of an authority uses the authority.** `region_at`,
 `guarded_ref` and the pool record functions follow B1 to B6 like any other
-borrow.
+borrow. So a guard may not be passed to a call, even as `borrow`, while a
+writable view of what it protects is live: the callee could make a second
+view. Two `region_at` calls with different constant keys give different places,
+as two constant indices do (B5). With any other keys they may overlap.
 
 The compiler does not give LLVM `noalias`. The rules protect the program's
 meaning and the compiler's own facts, not an optimization.
@@ -230,6 +233,11 @@ given to a user program or a device need their padding initialized too.
 **S4. An authority is never duplicated.** Copying, storing or re-making one
 that must be unique is a violation. Turning one authority into another by
 consuming it needs no mark when types check that they match.
+
+**S5. What protects a record's fields.** Each plain field of a process record
+is declared with what protects it. A pipe or a socket is split into one part
+that its lock's owner uses and one part that a pin may use. The compiler has no
+notation for the first yet.
 
 ## 6. Per-CPU data
 
@@ -500,7 +508,8 @@ Counts are from text searches at 27230cc5 and are approximate.
 | Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
 | `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
 | Packet headers, 14 functions | legal: the header view is made again after the slice below it was used, mostly for a checksum |
-| `syscall_scratch`, 10 functions | **not legal as written**: one buffer of the call's own slot is used or borrowed again while an earlier slice of it is live |
+| `syscall_scratch`, 3 functions | **not legal as written**: `syscall_exec_script_prefix`, `syscall_exec_argv_append_line` and `syscall_exec_elf_interpreter` use one buffer of the call's own slot again while an earlier slice of it is live. Seven more did |
+| A run-lock guard passed beside a writable view it protects, 23 calls | **not legal as written** (B9) |
 | Raw pointer parameters, 188 | legal; each access through one needs `unsafe` |
 
 ### Records reached through a pin or a witness
@@ -548,7 +557,7 @@ still let some programs through; they are in the issue tracker, not here.
 | B5, B6 conflicts in a call | not enforced for ordinary places | #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
 | B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
-| B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice` | #2135; notation open |
+| B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
 | E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected. A write or a second exclusive borrow is not: `put(&v, set(&v, 6))` compiles | #2135, #2136 |
 | S1 no plain globals | not enforced by the compiler. The kernel has a build check | #2138 |
@@ -587,6 +596,7 @@ Settled while writing:
 
 Open:
 
-- **How to state which lock or owner protects each plain field of a pooled
-  record** (section 9). It must be decided before #2135 checks borrows from
-  pool records. Until then such fields are the programmer's duty.
+- **The notation for S5**, and for a parameter that must be a view under a
+  given lock. That each field is declared, and that pipes and sockets are
+  split, is decided (#2135). Until the notation exists such fields are the
+  programmer's duty.
