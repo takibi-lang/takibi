@@ -71,3 +71,6 @@ linux_user/build/lz4/
 *.core
 # GitHub issue #1860: --facts output of compiled objects (linux_user writes it beside the object).
 *.o.facts/
+
+# Notes and pull request text of the contribute skill (#2404).
+/.contribute/
