@@ -9773,13 +9773,12 @@ let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
          narrowing, a latent gap the old mutability-only filter never
          covered either). *)
       let filter_by_future_writes env =
-        StringMap.mapi (fun name entry ->
-          if StringSet.mem name future_writes_here then
-            match StringMap.find_opt name tyenv with
-            | Some original when entry <> original -> original
-            | _ -> entry
-          else entry
-        ) env
+        StringSet.fold (fun name env ->
+          match StringMap.find_opt name env, StringMap.find_opt name tyenv with
+          | Some entry, Some original when entry <> original ->
+              StringMap.add name original env
+          | _ -> env
+        ) future_writes_here env
       in
       let continuation_tyenv =
         if stmt_list_always_returns then_s then begin
@@ -11267,6 +11266,12 @@ let reset_compilation_state () =
     "stable_owner_structs", Hashtbl.length stable_owner_structs;
     "guard_narrow_hints", Hashtbl.length guard_narrow_hints;
   ]
+
+(* Whether [callees] has a member of [reach]. [Set.inter] and [Set.disjoint]
+   split [reach], which allocates; the reachability loops ask this once per
+   function and round (#923). *)
+let calls_any callees reach =
+  StringSet.exists (fun callee -> StringSet.mem callee reach) callees
 
 let infer_program_once (prog : Ast.toplevel list) : program_types =
   Cas_load_rule.check prog;
@@ -15173,7 +15178,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       StringMap.iter (fun caller callees ->
         if not (StringSet.mem caller !reach)
            && (StringSet.mem "<indirect call>" callees
-               || not (StringSet.is_empty (StringSet.inter callees !reach)))
+               || calls_any callees !reach)
         then begin
           reach := StringSet.add caller !reach;
           changed := true
@@ -15331,7 +15336,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       StringMap.iter (fun caller callees ->
         if not (StringSet.mem caller !restores)
            && not (StringSet.mem caller irq_restore_discharged)
-           && not (StringSet.is_empty (StringSet.inter callees !restores))
+           && calls_any callees !restores
         then begin
           restores := StringSet.add caller !restores;
           changed := true
@@ -15361,7 +15366,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       changed := false;
       StringMap.iter (fun caller callees ->
         if not (StringSet.mem caller !reach)
-           && not (StringSet.is_empty (StringSet.inter callees !reach))
+           && calls_any callees !reach
         then begin
           reach := StringSet.add caller !reach;
           changed := true
@@ -15486,7 +15491,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       changed := false;
       StringMap.iter (fun caller callees ->
         if not (StringSet.mem caller !reach)
-           && not (StringSet.is_empty (StringSet.inter callees !reach)) then
+           && calls_any callees !reach then
           (reach := StringSet.add caller !reach; changed := true)) lock_callees
     done;
     !reach) record_mutation_seeds in
@@ -15497,7 +15502,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       changed := false;
       StringMap.iter (fun caller callees ->
         if not (StringSet.mem caller !reach)
-           && not (StringSet.is_empty (StringSet.inter callees !reach))
+           && calls_any callees !reach
         then begin
           reach := StringSet.add caller !reach;
           changed := true
@@ -15566,7 +15571,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       StringMap.iter (fun caller callees ->
         if not (StringSet.mem caller !reach)
            && not (preserved caller)
-           && not (StringSet.is_empty (StringSet.inter callees !reach)) then
+           && calls_any callees !reach then
           (reach := StringSet.add caller !reach; changed := true)) lock_callees
     done;
     !reach) witness_change_seeds in

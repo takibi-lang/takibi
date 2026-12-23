@@ -1199,5 +1199,7 @@ type program_types = {
 }
 
 let loc_key (loc : Ast.loc) =
-  Printf.sprintf "%s:%d:%d" loc.Lexing.pos_fname loc.Lexing.pos_lnum
-    (loc.Lexing.pos_cnum - loc.Lexing.pos_bol)
+  (* Called for every expression by several walks: concatenation allocates a
+     fraction of what [Printf] does (#923). *)
+  String.concat ":" [loc.Lexing.pos_fname; string_of_int loc.pos_lnum;
+    string_of_int (loc.pos_cnum - loc.pos_bol)]
