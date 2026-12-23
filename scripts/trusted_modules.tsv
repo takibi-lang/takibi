@@ -13,7 +13,7 @@ kernel/arch/arm64/kernel/cache_geometry_extern.tkb	0	0	3	present when the truste
 kernel/arch/arm64/kernel/caller_frame_extern.tkb	0	0	4	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/kernel/cloexec_probe.tkb	1	6	0	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/kernel/cpu_stop_extern.tkb	0	0	5	present when the trusted-module list was added (#1622)
-kernel/arch/arm64/kernel/syscall_fixture.tkb	9	18	0	EL0 syscall-result fixture: raw syscall buffers (rlimit, stack_t, wait4 status, timespec) and the bad pointers it hands the kernel (#1801); readonly paths and the argv vector for the raw *at and exec calls (#2007)
+kernel/arch/arm64/kernel/syscall_fixture.tkb	10	26	0	EL0 syscall-result fixture: raw syscall buffers (rlimit, stack_t, wait4 status, timespec) and the bad pointers it hands the kernel (#1801); readonly paths and the argv vector for the raw *at and exec calls (#2007); the pipe, ppoll, affinity and signal calls of the exit that wakes a sleeper (#1768)
 kernel/arch/riscv/kernel/cpu_stop_extern.tkb	0	0	5	the riscv32 cpu_authority helpers in cpu_stop.S (tp-based cpu offset, preempt words, the #1844 kernel_invariant_stop stub), the same names as the arm64 file (#1841)
 kernel/arch/arm64/kernel/el0_affinity.tkb	2	1	0	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/kernel/el0_clock.tkb	2	1	0	present when the trusted-module list was added (#1622)

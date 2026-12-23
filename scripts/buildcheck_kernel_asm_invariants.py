@@ -1318,7 +1318,6 @@ ORDINARY_EDGES = {
     "ordinary_resume_from_process": {
         "ordinary_depart_ordinary", "kernel_idle_loop",
         "kernel_syscall_block_return", "kernel_syscall_resume_tail",
-        "kernel_syscall_ordinary_exit_return",
     },
     "ordinary_resume_from_irq": {"irq_resume_frame"},
     ORDINARY_SAVE: set(ORDINARY_DEPARTURES),
@@ -1423,7 +1422,6 @@ def ordinary_context_predecessor_controls():
         (56, "b 0x1c <ordinary_resume_from_process>", "kernel_idle_loop"),
         (68, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_block_return"),
         (72, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_resume_tail"),
-        (76, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_ordinary_exit_return"),
         (60, "b 0x24 <ordinary_resume_from_irq>", "irq_resume_frame"),
     ]
     if check_ordinary_context_predecessors(valid):

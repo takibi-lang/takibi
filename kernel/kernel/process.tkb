@@ -13823,12 +13823,6 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
                     preempt_span_end(ended);
                     frame_ref_address(frame)
                 }
-                ExitSwitch::Ordinary(switched) => {
-                    let (target, ended) = switched;
-                    process_ordinary_probe_reject(target);
-                    preempt_span_end(ended);
-                    0
-                }
             };
             address
         }
@@ -14688,7 +14682,6 @@ private fn kernel_process_leave_parent_ready(
 must_use variant ExitSwitch {
     Idle(PreemptOff[0]);
     Resume(exists process: usize. exists level: ExceptionLevel. (FrameRef[process, level], PreemptOff[0]));
-    Ordinary(exists process: usize. (ProcessOrdinaryTarget[process], PreemptOff[0]));
 }
 
 // Report the reserved successor while ASID preparation runs with the
@@ -14703,6 +14696,18 @@ private fn kernel_process_exit_prepare_claimed(
         kernel_process_claim_end(cpu, claim);
         return result;
     }
+}
+
+// GitHub issue #1768: whether a Ready process resumes inside the kernel, in
+// the middle of a sleep. Read from its saved context and not from a wait
+// reason: a wake clears most reasons, and a reason added later would have to
+// be remembered. Such a sleeper may hold locks a reap needs, so its landing
+// refuses to run one, and an exit can owe one it does not know of yet: an
+// orphan's is recorded in the stack claim (kernel_process_orphan_defer).
+private fn scheduled_process_sleeps_in_kernel(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        process: ProcessHandle) -> bool {
+    return scheduled_process_record_live_locked(guard, process).ordinary_saved_sp != 0;
 }
 
 private fn kernel_process_exit_reserved(
@@ -14760,8 +14765,7 @@ private fn kernel_process_exit_reserved(
                 process_run_unlock(guard);
                 return ExitSwitch::Idle(span);
             }
-            let admitted: ProcessResumePrepared[process] =
-                    match process_resume_admit(guard, owner, running) {
+            match process_resume_admit(guard, owner, running) {
                 ProcessResumeAdmission::Refused => {
                     process_image_cancel_activation(prepared);
                     let ready = scheduled_process_yield(owner, running);
@@ -14769,22 +14773,21 @@ private fn kernel_process_exit_reserved(
                     process_run_unlock(guard);
                     return ExitSwitch::Idle(span);
                 }
-                ProcessResumeAdmission::Legacy => { ProcessResumePrepared::Legacy }
+                ProcessResumeAdmission::Legacy => {}
                 ProcessResumeAdmission::Ordinary(permit) => {
-                    if (deliver_wait4) {
-                        process_resume_permit_end(permit);
-                        process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(owner, running);
-                        scheduled_process_release(owner, ready);
-                        process_run_unlock(guard);
-                        return ExitSwitch::Idle(span);
-                    }
-                    ProcessResumePrepared::Ordinary(permit)
+                    // The caller reserves no process that sleeps in the
+                    // kernel (scheduled_process_sleeps_in_kernel, #1768).
+                    // None can become one after that check: a departing
+                    // sleeper publishes its save before its stack_owner_cpu
+                    // is cleared, and scheduled_process_ready_take answers
+                    // Missing until then.
+                    process_resume_permit_end(permit);
+                    process_run_unlock(guard);
+                    kernel_invariant_stop();
                 }
-            };
+            }
             match process_image_commit_activation(owner, running, prepared) {
                 AddressSpaceActivationCommitResult::Invalid => {
-                    process_resume_discard(admitted);
                     let ready = scheduled_process_yield(owner, running);
                     scheduled_process_release(owner, ready);
                     process_run_unlock(guard);
@@ -14821,17 +14824,6 @@ private fn kernel_process_exit_reserved(
             // child's exit, outside this lock, from whichever CPU it ran
             // on, so a sibling exiting meanwhile would have had the parent's
             // wait4 report the sibling and the reap collect this child.
-            match admitted {
-                ProcessResumePrepared::Legacy => {}
-                ProcessResumePrepared::Ordinary(permit) => {
-                    let selected = process_resume_commit(owner, permit);
-                    scheduled_process_release(owner, running);
-                    process_run_unlock(guard);
-                    workload_busy_note_selected(scheduled_process_pid_of_handle(successor));
-                    kernel_process_trace_handle(ProcessTraceResume, successor, child, 0);
-                    return ExitSwitch::Ordinary((selected, span));
-                }
-            }
             let successor_frame = scheduled_process_saved_frame(owner);
             let reaped_pid: usize = scheduled_process_pid_of_handle(child);
             process_run_unlock(guard);
@@ -15071,8 +15063,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                     ScheduledProcessReadyTakeResult::Missing => {}
                     ScheduledProcessReadyTakeResult::Ready(parent_resources) => {
                         let (parent_owner, parent_ready) = parent_resources;
-                        if (process_wait_uses_ext2_limited_resume(
-                                scheduled_process_wait_reason_of_locked(exit_guard, parent))) {
+                        if (scheduled_process_sleeps_in_kernel(exit_guard, parent)) {
                             scheduled_process_release(parent_owner, parent_ready);
                             idle_before_drain = true;
                         } else {
@@ -15089,8 +15080,10 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                     }
                 }
             }
-            // Leave the exiting stack and finish any deferred reap on the
-            // idle stack before selecting a drain continuation.
+            // GitHub issue #1768: a process asleep in the kernel is never an
+            // exit's successor. This CPU leaves the exiting stack, finishes
+            // any deferred reap on its idle stack, and the idle loop's first
+            // pass selects it.
             if (idle_before_drain == false) {
                 match kernel_process_next_ready(exit_guard, child, cpu_here_index(preempt_span_start_cpu(span))) {
                     ProcessNextReadyResult::Missing => {}
@@ -15099,8 +15092,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
                             ScheduledProcessReadyTakeResult::Missing => {}
                             ScheduledProcessReadyTakeResult::Ready(successor_resources) => {
                                 let (successor_owner, successor_ready) = successor_resources;
-                                if (process_wait_uses_ext2_limited_resume(
-                                        scheduled_process_wait_reason_of_locked(exit_guard, successor))) {
+                                if (scheduled_process_sleeps_in_kernel(exit_guard, successor)) {
                                     scheduled_process_release(successor_owner, successor_ready);
                                 } else {
                                     let successor_running = scheduled_process_start_observed(
