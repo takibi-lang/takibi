@@ -122,6 +122,12 @@ gh pr create --repo takibi-lang/takibi \
     --title "<title>" --body-file .contribute/pull-request.txt
 ```
 
+If `gh pr create` answers "Resource not accessible by personal access token",
+the push still worked: they open
+`https://github.com/takibi-lang/takibi/compare/main...<owner>:<branch>` in a
+browser and paste the text of `.contribute/pull-request.txt`. A wider token is
+not needed.
+
 Tell them what happens next: the hosted checks run, the receiving side tests
 the change on the board, may ask questions, and lands it as a commit that
 keeps them as the author. The pull request is then closed rather than merged

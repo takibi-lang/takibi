@@ -268,6 +268,8 @@ entrypoint under `.agents/skills/`; Claude Code has a matching entrypoint under
   instead of a land. It replaces `land` and `defect-followup` in that role:
   the contributor reports the defects met on the way, and the side that lands
   the change does the follow-up.
+- `receive-pull-request`: when the maintainer names a pull request to queue,
+  land or publish. Never merge one on GitHub.
 
 At the end of a session the maintainer asks for the wrap-up in plain
 language as a follow-up comment; answer that comment. There is no
