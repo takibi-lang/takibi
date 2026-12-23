@@ -2,11 +2,11 @@
   "date": "2026-12-23",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "14b4c872f00b97f803b9e0d0a59fe504fd1ce697ab4313cbd113e818d437091e",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto e61e2810: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). scripts/space_delta.py against origin/main 4103ae9e1: a log line that is retained and not sent to the console, used by the RPi5 fan's report (#2322)",
+  "source_sha256": "b1cda5aefa18e0582a3c2bf29171b4954a8a9bf93a1073d99bdcf8a9ebdd09bb",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto d008b898: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). scripts/space_delta.py against origin/main 198a0c58b: the ext2 fixture images grow from 6 to 8 MiB (#1998), measured together with the retained-only log line (#2322)",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Text grows by 424 bytes on QEMU and 456 on RPi5, production and test images alike. Data, BSS and usable_ram_start are unchanged; the new flag takes padding of KernelLogCoreState.",
+  "assessment": "Text grows by 432 bytes on QEMU and by 9,048 on RPi5, of which 8,624 are the packed ext2 image. No data or BSS symbol changes size and usable_ram_start is unchanged. The raw image grows by 2 MiB on the block device, not in kernel memory.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
