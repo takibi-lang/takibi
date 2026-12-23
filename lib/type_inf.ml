@@ -341,6 +341,11 @@ let fault_operand_order = ref false
 (* The same for the rule that a function whose contract its type cannot state
    is not a value (#2236). *)
 let fault_function_value = ref false
+
+(* Fault control only: the ownership pass (check_affine_func, which also has
+   the rules for locks, interrupts and loans) judges no function. The programs
+   that it refuses reach the common IR this way, for the comparison of #2136. *)
+let fault_ownership = ref false
 let address_taken name =
   not !fault_unnamed_writes && List.mem name !address_taken_names
 let address_taken_reason name = Printf.sprintf
@@ -14998,7 +15003,22 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               (Loan_inference.Bits.elements
                  (Loan_inference.Names.find key inferred_loans).returned) in
           Hashtbl.replace Expr_types.result_sources key
-            (if borrows then From { authorities; data } else No_borrow)
+            (if borrows then From { authorities; data } else No_borrow);
+          Hashtbl.replace Expr_types.written_sources key
+            (match f.borrow_contract, authorities with
+             | Some _, _ -> From { authorities = [];
+                 data = snd (StringMap.find key checked_loans) }
+             (* `c: &mut Box @ id` beside a guard of `id`: the result may be a
+                part of the object that the same name stands for. *)
+             | None, _ :: _ ->
+                 let name = Option.bind f.ret_type region_return_annotation in
+                 let same = List.filteri (fun i _ -> not (List.mem i authorities))
+                     (List.mapi (fun i (_, ty) -> (i, ty)) f.params)
+                   |> List.filter_map (fun (i, ty) -> match ty, name with
+                     | Some (Ast.TypeSingleton (_, id)), Some (_, id', _) when id = id' -> Some i
+                     | _ -> None) in
+                 From { authorities; data = same }
+             | None, [] -> Unknown)
       | Ast.ExternFuncDef (name, _, ret, _, _) ->
           let borrows = Option.fold ~none:false ~some:type_contains_region_alias ret in
           Hashtbl.replace Expr_types.result_sources name
@@ -18402,7 +18422,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      runs on a program that failed here. *)
   let affine_errors = ref [] in
   List.iter (function
-    | Ast.FuncDef f ->
+    | Ast.FuncDef f when not !fault_ownership ->
         (try check_affine_func f with Types.TypeError (loc, msg) ->
            affine_errors := (loc, msg) :: !affine_errors)
     | _ -> ()) prog;

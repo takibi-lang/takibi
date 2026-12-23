@@ -303,6 +303,9 @@ type func = {
   def_loc : Ast.loc;
   effects : string list;  (* as declared *)
   ret : Ast.type_expr;
+  tied_to : Expr_types.sources;
+      (* the parameters the signature says the result borrows from; Unknown:
+         it does not say *)
   locals : local list;
   scopes : scope list;
   blocks : block list;  (* the first one is the entry *)
@@ -916,7 +919,11 @@ let func_text (f : func) : string =
   let local n = Printf.sprintf "%s#%d"
       (Option.value (Hashtbl.find_opt names n) ~default:"?") n in
   let op = op_text f in
-  line "fn %s -> %s%s at %s:%s" f.key (type_text f.ret)
+  line "fn %s -> %s%s%s at %s:%s" f.key (type_text f.ret)
+    (match f.tied_to with
+     | From { authorities; data } -> Printf.sprintf " tied to (%s)" (String.concat ", "
+         (List.map string_of_int (authorities @ data)))
+     | No_borrow | Unknown -> "")
     (if f.effects = [] then ""
      else Printf.sprintf " !{%s}" (String.concat ", " f.effects))
     file (at f.def_loc);

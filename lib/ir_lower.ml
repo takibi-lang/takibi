@@ -1469,7 +1469,9 @@ let lower_func ctx (f : func) : (Ir.func, unsupported list) result =
             |> List.sort (fun (a : Ir.local) (b : Ir.local) ->
                  compare a.local_id b.local_id) in
           let func = { Ir.key; def_loc = f.def_loc;
-                       effects = Option.value f.effects ~default:[]; ret; locals;
+                       effects = Option.value f.effects ~default:[]; ret;
+                       tied_to = Option.value ~default:Expr_types.Unknown
+                         (Hashtbl.find_opt Expr_types.written_sources key); locals;
                        scopes = List.rev st.scopes; blocks } in
           let func = Ir_interrupts.annotate ctx.mask_effect func in
           match Ir.problems func with

@@ -1,5 +1,5 @@
 (* GitHub issue #2135, step 1: a list of what breaks the rules for borrows
-   (docs/MEMORY_MODEL.md, B1 to B9 and E4), computed on the common IR for all
+   (docs/MEMORY_MODEL.md, B1 to B9, E4 and F5), computed on the common IR for all
    paths. It reports and rejects nothing; docs/BORROW_LIST.md describes it.
 
    Each borrow an instruction makes is a loan of a place. A loan is live while
@@ -141,6 +141,11 @@ type loan = {
   at : Ast.loc;
   range : bool;                (* a subslice *)
   authority : bool;            (* the result of a call that takes an authority *)
+  view : bool;
+      (* A raw pointer that an authority gives, `*T @ owner`. It may alias
+         anything, so it conflicts with no access, but the record has to stay
+         for as long as it is used. *)
+  owners : Ast.type_expr list; (* the types of those authorities *)
   others : int list;           (* loans of the authorities on its path *)
 }
 
@@ -151,8 +156,12 @@ type access =
   | Lend       (* a new exclusive borrow *)
   | Reserve    (* the same as an argument, before its call *)
   | Give       (* an authority or owner is moved away *)
+  | End        (* the lent place ends *)
+  | Keep       (* the borrow is stored where it outlives the call *)
+  | Return_it  (* the borrow is the result *)
 
-let writes = function Write | Lend | Give -> true | Read | Share | Reserve -> false
+let writes = function Write | Lend | Give | End -> true
+                      | Read | Share | Reserve | Keep | Return_it -> false
 
 type finding = {
   through : string;            (* what the places are reached with *)
@@ -172,6 +181,12 @@ type summary = {
       (* Globals, and what an authority in a parameter gives. True: written or
          lent. *)
   returns : place list option;        (* over globals and parameters; None: not known *)
+  keeps : (int * int option) list;
+      (* What this parameter refers to is stored behind that one; None: in a
+         global, or where it is not known. *)
+  ends : string list;
+      (* The kinds of authority whose records it can end (record_mutates_KIND),
+         itself or in what it calls. *)
 }
 
 type program = {
@@ -180,15 +195,22 @@ type program = {
   variants : (string, string list * Ast.type_expr list) Hashtbl.t;
   holding : (Ast.type_expr, bool) Hashtbl.t;
   summaries : (string, summary) Hashtbl.t;
+  externs : (string, Ast.type_expr option list) Hashtbl.t;
+  kinds : string list;          (* every KIND of record_mutates_KIND *)
 }
 
+let ends_directly (f : func) = List.filter_map Effect_rules.record_mutation_annotation f.effects
+
 (* ---- Types -------------------------------------------------------------- *)
+
+(* These stand for memory they give no pointer to. *)
+let spans = ["IoReadSpan"; "IoWriteSpan"; "DmaDeviceSpan"]
 
 (* Whether a value of this type can hold a pointer, reference or slice. *)
 let rec holds p t = match Hashtbl.find_opt p.holding t with
   | Some known -> known
   | None ->
-      let named name = match Hashtbl.find_opt p.structs name with
+      let named name = List.mem name spans || match Hashtbl.find_opt p.structs name with
         | Some fields -> List.exists (holds p) fields
         | None ->
             match Hashtbl.find_opt p.variants name with
@@ -204,6 +226,23 @@ let rec holds p t = match Hashtbl.find_opt p.holding t with
         | _ -> false in
       Hashtbl.replace p.holding t known; known
 
+let is_raw t = match Ir_lower.shape t with
+  | TypePtr _ | TypeAlignedPtr _ -> true | _ -> false
+
+(* The same without `linear opaque` pointers and the like: such a pointer is
+   the authority itself, and storing it moves it. *)
+let rec borrows p t =
+  let parts = match Ir_lower.shape t with
+    | TypeArray (t, _) -> Some [t]
+    | TypeTuple ts -> Some ts
+    | TypeNamed name | TypeIndexed (name, _) | TypeVariant (name, _, []) when not (List.mem name spans) ->
+        (match Hashtbl.find_opt p.structs name, Hashtbl.find_opt p.variants name with
+         | Some fields, _ -> Some fields | None, Some (_, payloads) -> Some payloads | _ -> None)
+    | _ -> None in
+  holds p t && match parts with
+    | Some parts -> List.exists (borrows p) parts
+    | None -> not (is_raw t && Ir_lower.is_owning t)
+
 let rec lends_writable p t = match Ir_lower.shape t with
   | TypeRefMut _ | TypeSlice (_, _, SliceWritable) -> true
   | TypeRef _ | TypeSlice _ -> false
@@ -217,9 +256,6 @@ let rec lends_writable p t = match Ir_lower.shape t with
 let is_pointer t = match Ir_lower.shape t with
   | TypePtr _ | TypeAlignedPtr _ | TypeRef _ | TypeRefMut _ | TypeSlice _ -> true
   | _ -> false
-
-let is_raw t = match Ir_lower.shape t with
-  | TypePtr _ | TypeAlignedPtr _ -> true | _ -> false
 
 (* ---- One function ------------------------------------------------------- *)
 
@@ -290,6 +326,13 @@ let analyse p (f : func) ~report =
     | Const (_, t) -> t
     | Value id -> (match Hashtbl.find_opt defs id with
         | Some { ty = Some t; _ } -> t | _ -> TypeVoid) in
+  (* An authority as the caller names it: a lent one has its parameter's type. *)
+  let rec authority_type o = match o with
+    | Const _ -> type_of o
+    | Value id -> (match Hashtbl.find_opt defs id with
+        | Some { op = Borrow (_, _, place); _ } -> place.place_ty
+        | Some { op = Convert { operand; _ }; _ } -> authority_type operand
+        | _ -> type_of o) in
   let values : (int, Refs.t) Hashtbl.t = Hashtbl.create 64 in
   let loans : (int, loan) Hashtbl.t = Hashtbl.create 32 in
   let refs = function
@@ -456,6 +499,19 @@ let analyse p (f : func) ~report =
         Option.iter (fun n -> add { place with base = Of_param n }) (position id)
     | Of_local _ | Of_param _ | Of_result _ -> () in
   let returned = ref (Some []) and settled = ref false in
+  let keeps = ref [] and ends = ref (ends_directly f) in
+  (* An authority that was moved from one local to another is the same one. *)
+  let moved_from = Hashtbl.create 16 in
+  List.iter (fun b -> List.iter (fun (i : instr) -> match i.op with
+    | Store ({ root = Local target; path = []; _ }, _, Value v) ->
+        (match Hashtbl.find_opt defs v with
+         | Some { op = Load ({ root = Local source; path = []; _ }, _, Move); _ } ->
+             Hashtbl.add moved_from target source
+         | _ -> ())
+    | _ -> ()) b.instrs) f.blocks;
+  let rec same_authority seen id =
+    if List.mem id seen then seen
+    else List.fold_left same_authority (id :: seen) (Hashtbl.find_all moved_from id) in
 
   (* ---- Reports ---- *)
   let place_text (t : place) =
@@ -497,10 +553,11 @@ let analyse p (f : func) ~report =
         Ints.iter (fun id ->
           let l = Hashtbl.find loans id in
           let is_reserved = Ints.mem id state.reserved in
-          let hostile = match access with
+          let hostile = not l.view && match access with
             | Read | Share -> l.exclusive && not is_reserved
             | Reserve -> l.exclusive
-            | Write | Lend | Give -> true in
+            | Write | Lend | Give -> true
+            | End | Keep | Return_it -> false in
           if hostile && id <> instr.id && not (Ints.mem id through) then
             Refs.iter (fun lent ->
               match overlap r.target lent.target with
@@ -576,18 +633,171 @@ let analyse p (f : func) ~report =
               text = place_text owner.target ^ " / " ^ place_text lent.target }) report)
           owners) l.targets) (live_loans state live) in
 
-  let make_loan ?(authority = false) (i : instr) ~exclusive ~range ~holders targets =
+  (* ---- Borrows that outlive their place ---- *)
+  let mode id = match Hashtbl.find_opt locals id with
+    | Some { kind = Param mode; _ } -> Some mode | _ -> None in
+  let lent_by_caller id = match mode id with
+    | Some (Borrowed | Borrowed_mut) -> true | _ -> false in
+  (* In the function's own storage, which ends when it returns. *)
+  let own_storage (t : place) = match t.base with
+    | Of_local id ->
+        not (List.exists (function Deref _ | Inside _ -> true | _ -> false) t.steps)
+        && not (lent_by_caller id && not (is_pointer (Hashtbl.find locals id).local_ty))
+    | _ -> false in
+  (* What a pointer in memory refers to has nothing to do with the place that
+     holds the pointer. Only a slice in a place that the caller lends for the
+     call may not be used for longer than that place. *)
+  let loaded (t : place) =
+    let steps = match t.base, t.steps with
+      | (Of_param _ | Of_local _), Deref _ :: rest -> rest | _, steps -> steps in
+    let lent = match t.base with
+      | Of_param id | Of_local id -> lent_by_caller id | _ -> false in
+    List.exists (function Deref { slice } -> not (slice && lent) | _ -> false) steps in
+  let from_authority (t : place) =
+    let rec last_inside inside = function
+      | [] -> inside
+      | Inside _ :: rest -> last_inside true rest
+      | Deref _ :: rest -> last_inside false rest
+      | _ :: rest -> last_inside inside rest in
+    last_inside (t.under <> Plainly) t.steps
+    && (match t.base with Of_global _ -> t.under <> Plainly | _ -> true) in
+  let of_param (t : place) = match t.base with
+    | (Of_param id | Of_local id) when not (loaded t) && not (own_storage t) ->
+        Option.map (fun n -> (id, n)) (position id)
+    | _ -> None in
+  let made_at (r : reference) (instr : Ast.loc) =
+    match Option.bind r.loan (Hashtbl.find_opt loans), r.target.base with
+    | Some l, _ -> l.at
+    | None, (Of_param id | Of_local id) when is_param id -> (Hashtbl.find locals id).local_loc
+    | None, _ -> instr in
+  let through_of (t : place) =
+    if List.exists (function Inside { pool; _ } -> pool | _ -> false) t.steps then "pool"
+    else match t.under with
+      | Guard_held -> "guard" | Token_held -> "token"
+      | Plainly -> if reaches_in t then "authority" else "-" in
+  let outlives ~loc ~rule ~form ~certain access where (r : reference) =
+    if !settled then Option.iter (fun add -> add
+      { through = through_of r.target; func = f.key; loc; made = made_at r loc; rule; form;
+        certain; access;
+        against = (match Option.bind r.loan (Hashtbl.find_opt loans) with
+          | Some l -> l.exclusive | None -> false);
+        text = where ^ place_text r.target }) report in
+  (* These are stored at [target], or where nothing is known of it (None). *)
+  let leaves ~loc ty target rs = if borrows p ty then
+    let where = match target with Some t -> place_text t ^ " / " | None -> "" in
+    let behind = match target with
+      | Some ({ base = Of_param id | Of_local id; _ } : place) -> position id | _ -> None in
+    let certain = Refs.cardinal rs = 1 in
+    Refs.iter (fun r ->
+      if own_storage r.target then
+        outlives ~loc ~rule:"F5" ~form:"outlives its place" ~certain Keep where r
+      else if from_authority r.target then
+        outlives ~loc ~rule:"B3" ~form:"outlives its place" ~certain Keep where r
+      else match of_param r.target with
+        | Some (id, n) when Some n <> behind ->
+            if lent_by_caller id then
+              outlives ~loc ~rule:"B3" ~form:"outlives its place" ~certain Keep where r
+            else if not (List.mem (n, behind) !keeps) then keeps := (n, behind) :: !keeps
+        | _ -> ()) rs in
+  let returns ~loc rs =
+    (* The operation that a generated body belongs to says what it gives. *)
+    if not (Ir_lower.is_generated (Ast.source_file_of_loc f.def_loc)) then
+    let certain = Refs.cardinal rs = 1 in
+    let unnamed = outlives ~loc ~rule:"B3" ~form:"signature does not name it" in
+    Refs.iter (fun r ->
+      if own_storage r.target then
+        outlives ~loc ~rule:"F5" ~form:"outlives its place" ~certain Return_it "" r
+      else match of_param r.target with
+        | Some (id, n) ->
+            let named = match f.tied_to with
+              | From { authorities; data } -> List.mem n authorities || List.mem n data
+                  (* A raw pointer has no loan the signature could name. *)
+                  || authorities <> [] && is_raw (Hashtbl.find locals id).local_ty
+              | No_borrow | Unknown -> not (lent_by_caller id || from_authority r.target) in
+            if not (named || List.mem Effect_rules.loan_transfer_annotation f.effects) then
+              unnamed ~certain Return_it "" r
+        | None -> ()) rs;
+    (* The one function whose signature names another authority than its body
+       uses has to use the first one. *)
+    match f.tied_to with
+    | From { authorities; _ } when List.mem Effect_rules.loan_transfer_annotation f.effects
+        && not (Refs.exists (fun r -> match of_param r.target with
+             | Some (_, n) -> from_authority r.target && not (List.mem n authorities)
+             | None -> false) rs) ->
+        Refs.iter (unnamed ~certain Return_it "") rs
+    | _ -> () in
+  (* An authority is consumed, and what it gave is still used. *)
+  let check_end ~(instr : instr) ~state ~live authority =
+    let places = match authority with
+      | Value v ->
+          (match Hashtbl.find_opt defs v with
+           | Some { op = Load ({ root = Local id; path = []; _ }, _, Move); _ } ->
+               List.map (fun id -> { base = Of_local id; steps = []; exact = true;
+                                     under = Plainly }) (same_authority [] id)
+           | _ -> [])
+          @ List.map (fun r -> r.target) (Refs.elements (refs authority))
+      | Const _ -> [] in
+    if !settled then Ints.iter (fun id ->
+      let l = Hashtbl.find loans id in
+      Refs.iter (fun lent ->
+        (* Also what an authority in one of its fields gives. *)
+        let rec inside a b = match a, b with
+          | [], Inside _ :: _ -> true
+          | [], (At_field _ | At_payload _) :: rest -> inside [] rest
+          | x :: a, y :: b -> x = y && inside a b
+          | _ -> false in
+        if List.exists (fun (o : place) -> o.base = lent.target.base
+                                           && inside o.steps lent.target.steps) places
+        then outlives ~loc:instr.loc ~rule:"B3" ~form:"outlives its place" ~certain:true End ""
+            { target = lent.target; loan = Some id }) l.targets) (live_loans state live) in
+  (* A call can end records of these kinds. Which ones is known only when both
+     authorities have a constant index. *)
+  let check_records ~(instr : instr) ~state ~live kinds direct arguments =
+    if kinds <> [] then begin
+      List.iter (fun k -> if not (List.mem k !ends) then ends := k :: !ends) kinds;
+      let index kind t = match Ir_lower.shape t with
+        | TypeIndexed (name, ix) | TypeView (name, ix) when name = kind -> Some ix
+        | _ -> None in
+      let subject kind = if not direct then [] else
+        Option.value ~default:[] (List.find_map (fun o -> index kind (authority_type o)) arguments) in
+      let apart kind owner = match subject kind, index kind owner with
+        | Ast.StaticInt a :: _, Some (Ast.StaticInt b :: _) -> a <> b | _ -> false in
+      let report_one r = outlives ~loc:instr.loc ~rule:"B9" ~form:"callee ends the record"
+          ~certain:false End "" r in
+      if !settled then begin
+        let live_set = live_loans state live in
+        Ints.iter (fun id ->
+          let l = Hashtbl.find loans id in
+          if List.exists (fun owner -> List.exists (fun k -> not (apart k owner)) kinds) l.owners
+          then Refs.iter (fun lent -> report_one { lent with loan = Some id }) l.targets) live_set;
+        (* A pointer or slice the caller lent can be into such a record. *)
+        Ints.iter (fun key ->
+          if key land 1 = 1 then
+            let id = key / 2 in
+            match Hashtbl.find_opt locals id with
+            | Some { kind = Param (Borrowed | Borrowed_mut); local_ty; _ }
+              when is_raw local_ty || (match Ir_lower.shape local_ty with
+                | TypeSlice _ -> true | _ -> false) ->
+                report_one { loan = None; target = { base = Of_param id; exact = true;
+                  steps = [Deref { slice = not (is_raw local_ty) }]; under = Plainly } }
+            | _ -> ()) live
+      end
+    end in
+
+  let make_loan ?(authority = false) ?(view = false) ?(owners = []) (i : instr) ~exclusive ~range ~holders targets =
     (* The authority is lent for as long as what is reached with it. *)
     let others = List.mapi (fun n holder ->
       let id = -1000 * (i.id + 1) - n in
       Hashtbl.replace loans id { id; exclusive = false; targets = holder; at = i.loc;
-                                 range = false; authority = false; others = [] };
+                                 range = false; authority = false; view = false;
+                                 owners = []; others = [] };
       id) holders in
     (match Hashtbl.find_opt loans i.id with
      | Some l -> l.targets <- Refs.union l.targets targets
      | None ->
          Hashtbl.replace loans i.id
-           { id = i.id; exclusive; targets; at = i.loc; range; authority; others });
+           { id = i.id; exclusive; targets; at = i.loc; range; authority; view; owners;
+             others });
     Refs.map (fun r -> { r with loan = Some i.id }) targets in
 
   let limit rs =
@@ -648,8 +858,15 @@ let analyse p (f : func) ~report =
               List.fold_left (fun acc n -> Refs.union acc (Refs.map (fun r ->
                 { r with target = { r.target with exact = false } }) (arg n))) inside data in
         if Refs.is_empty targets then (Refs.empty, false)
-        else if is_raw ty then (targets, false)
-        else (make_loan ~authority:(authorities <> []) i ~exclusive:(lends_writable p ty)
+        else
+          let owners = if pool then [] else
+            List.filter_map (fun n ->
+              Option.map authority_type (List.nth_opt arguments n)) authorities in
+          if is_raw ty then
+            ((if authorities = [] then targets
+              else make_loan ~authority:true ~view:true ~owners i ~exclusive:false ~range:false
+                  ~holders:[] targets), false)
+        else (make_loan ~authority:(authorities <> []) ~owners i ~exclusive:(lends_writable p ty)
                 ~range:false ~holders:[] targets, true)
     | _ -> (Refs.empty, false) in
 
@@ -670,8 +887,13 @@ let analyse p (f : func) ~report =
       | { root = Local id; path = []; _ } -> { state with contents = update id rs state.contents }
       | _ ->
           Refs.fold (fun r state -> match r.target.base with
-            | Of_local id -> weak id rs state
-            | Of_param _ | Of_global _ | Of_result _ -> weak escaped rs state) places state in
+            | Of_local id when not (List.exists (function
+                | Deref _ | Inside _ -> true | _ -> false) r.target.steps) -> weak id rs state
+            | Of_local _ | Of_param _ | Of_global _ | Of_result _ ->
+                leaves ~loc:i.loc place.place_ty (Some r.target) rs;
+                (match r.target.base with
+                 | Of_local id -> weak id rs state
+                 | _ -> weak escaped rs state)) places state in
     let borrow kind phase holders places ~range = match (kind : borrow_kind) with
       | Raw -> access Read places; set places; state
       | Shared | Exclusive ->
@@ -707,7 +929,42 @@ let analyse p (f : func) ~report =
           || reaches_in r.target) l.targets in
         access (if l.exclusive then Lend else Share) fresh
       end;
-      set rs; state in
+      set rs;
+      (* What the callee stores. An extern keeps what it does not borrow. *)
+      let kept = match summary, i.op with
+        | Some { keeps; _ }, _ -> keeps
+        | None, Call { callee = Extern name; _ } ->
+            List.concat (List.mapi (fun n t -> match t with
+              | Some (Ast.TypeRef _ | TypeRefMut _) -> [(n, None)] | _ -> [])
+              (Option.value (Hashtbl.find_opt p.externs name) ~default:[]))
+        | _ -> [] in
+      List.fold_left (fun state (n, behind) ->
+        let stored = argument arguments n in
+        let ty = match List.nth_opt arguments n with Some o -> type_of o | None -> TypeVoid in
+        match behind with
+        | None -> leaves ~loc:i.loc ty None stored; state
+        | Some m -> Refs.fold (fun r state ->
+            if own_storage r.target then
+              (match r.target.base with Of_local id -> weak id stored state | _ -> state)
+            else (leaves ~loc:i.loc ty (Some r.target) stored; state))
+            (argument arguments m) state) state kept in
+    let ends_records () = match i.op with
+      | Call { callee = Direct key; arguments; _ } | Pool { body = key; arguments; _ }
+      | Protocol { body = key; arguments; _ } ->
+          let direct = match Hashtbl.find_opt p.functions key with
+            | Some callee -> ends_directly callee | None -> [] in
+          let reached = match Hashtbl.find_opt p.summaries key with
+            | Some s -> List.filter (fun k -> not (List.mem k direct)) s.ends | None -> [] in
+          check_records ~instr:i ~state ~live:live_now direct true arguments;
+          check_records ~instr:i ~state ~live:live_now reached false arguments
+      | Call { callee = Indirect _; arguments; _ } ->
+          check_records ~instr:i ~state ~live:live_now p.kinds false arguments
+      | _ -> () in
+    ends_records ();
+    let span token =
+      set (make_loan ~authority:true ~view:true i ~exclusive:false ~range:false ~holders:[]
+        (Refs.map (fun r -> { r with target = extend r.target
+          (Inside { pool = false; key = Any }) }) (refs token))); state in
     match i.op with
     | Storage_live id | Storage_dead id ->
         { state with contents = Int_map.remove id state.contents }
@@ -786,8 +1043,17 @@ let analyse p (f : func) ~report =
           | Element _, _ :: rest -> symbol (List.nth rest (List.length rest - 1))
           | _ -> Any in
         call ~pool:true ~selects (Some body) arguments sources
+    | Protocol { operation = Span; arguments = token :: _; _ } -> span token
     | Protocol { body; arguments; sources; _ } ->
         call (Some body) arguments sources
+    | Consume { authority; _ } ->
+        check_end ~instr:i ~state ~live:live_after authority; state
+    | Io_span (Io_read_span o | Io_write_span o) -> set (refs o); state
+    | Dma (Device_span { token; _ } | Region_span { region = token; _ }) ->
+        span token
+    | Dma (Dma_begin _ | Dma_finish _) ->
+        set (Refs.singleton { loan = None; target =
+          { base = Of_result i.id; steps = []; exact = true; under = Plainly } }); state
     | Dma (Cpu_slice { token; _ }) ->
         let rs = Refs.map (fun r -> { r with target = extend r.target
           (Inside { pool = false; key = Number (-1L) }) }) (refs token) in
@@ -857,6 +1123,7 @@ let analyse p (f : func) ~report =
       match b.term with
       | Return (Some o) when holds p (type_of o) ->
           let rs = refs o in
+          returns ~loc:b.term_loc rs;
           if Refs.is_empty rs then returned := None
           else Refs.iter (fun r ->
             let add place = let place = seen_outside place in
@@ -904,7 +1171,7 @@ let analyse p (f : func) ~report =
                       first.under
                   | _ -> Plainly) }, written))
         [false; true] @ acc) per_global [] in
-  { touches; returns = !returned }
+  { touches; returns = !returned; keeps = !keeps; ends = !ends }
 
 (* ---- The program -------------------------------------------------------- *)
 
@@ -917,7 +1184,11 @@ let callees (f : func) = List.concat_map (fun b -> List.filter_map (fun (i : ins
 let findings (program : Ir.program) =
   let table n = Hashtbl.create n in
   let p = { functions = table 1024; structs = table 256; variants = table 64;
-            holding = table 256; summaries = table 1024 } in
+            holding = table 256; summaries = table 1024; externs = table 64;
+            kinds = List.sort_uniq compare (List.concat_map ends_directly program.functions) } in
+  List.iter (function
+    | External_function { name; params; _ } -> Hashtbl.replace p.externs name params
+    | External_symbol _ -> ()) program.externals;
   List.iter (fun (f : func) -> Hashtbl.replace p.functions f.key f) program.functions;
   List.iter (function
     | Struct { name; fields; _ } -> Hashtbl.replace p.structs name (List.map snd fields)
@@ -949,6 +1220,7 @@ let findings (program : Ir.program) =
 let access_text = function
   | Read -> "read" | Write -> "write" | Share -> "shared borrow"
   | Lend -> "exclusive borrow" | Reserve -> "exclusive argument" | Give -> "move"
+  | End -> "end" | Keep -> "store" | Return_it -> "return"
 
 let write file program =
   let at (loc : Ast.loc) = Printf.sprintf "%s:%d:%d" (Ast.source_file_of_loc loc)

@@ -46,6 +46,10 @@ type sources =
 (* By definition key, or by an extern's name. *)
 let result_sources : (string, sources) Hashtbl.t = Hashtbl.create 16
 
+(* By definition key: what the signature itself says of the result. Unknown:
+   it says nothing, and [result_sources] has what the checker inferred. *)
+let written_sources : (string, sources) Hashtbl.t = Hashtbl.create 16
+
 (* The guard types whose acquire masked interrupts (irq_masking_guard). *)
 let irq_guards : (string, unit) Hashtbl.t = Hashtbl.create 16
 
@@ -57,6 +61,7 @@ let reset () =
   Hashtbl.reset arm;
   Table.reset proven_subslices;
   Hashtbl.reset result_sources;
+  Hashtbl.reset written_sources;
   Hashtbl.reset irq_guards
 
 let record table e ty = if !enabled then Table.replace table e ty

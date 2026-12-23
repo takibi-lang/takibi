@@ -43045,6 +43045,34 @@ let ir_borrow_tests =
     Type_inf.fault_operand_order := true;
     Fun.protect ~finally:(fun () -> Type_inf.fault_operand_order := false) (fun () ->
       Alcotest.(check (list string)) name ["B6 call conflict, certain"] (listed src))) in
+  (* The ownership pass refuses these. Show that, then list the program with
+     that pass turned off. *)
+  let refused name message expected src = Alcotest.test_case name `Quick (fun () ->
+    expect_type_error message src ();
+    Type_inf.fault_ownership := true;
+    Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
+      Alcotest.(check (list string)) name expected (listed src))) in
+  let row text = "struct Row { bytes: [u8; 2]; } let mut kept: []u8; let mut kept_row: *Row;
+    let mut still: Row; extern fn unknown(row: &mut Row); extern fn known(row: borrow &mut Row);
+    fn keep(row: &mut Row) { kept_row = row as *Row; }
+    fn pass_on(row: &mut Row) { keep(row); }
+    fn look(row: borrow &mut Row) -> u8 { return row.bytes[0]; }
+    " ^ text in
+  let record text = "linear struct Owner[p: usize] { private slot: {0..<2 as usize} @ p; }
+    struct Record { value: usize; }
+    private let mut records: [Record; 2]; let mut kept: *Record;
+    fn mint(slot: {0..<2 as usize} @ p) -> Owner[p] {
+      let mut owner: Owner[p] = { slot }; return owner; }
+    fn access(owner: borrow Owner[p]) -> *Record @ p { return &records[owner.slot]; }
+    fn release(owner: sink Owner[p]) { }
+    fn destroy(owner: sink Owner[p]) !{record_mutates_Owner} { records[owner.slot].value = 0; }
+    fn helper(owner: sink Owner[p]) { destroy(owner); }
+    " ^ text in
+  let transfer body = "struct Rec { v: usize; } private let mut rec: Rec;
+    linear view Live[g: usize]; linear view Running[g: usize];
+    private inline fn payload(l: borrow Live[g]) -> *Rec @ g { return &rec; }
+    private fn move_loan(l: borrow Live[g], r: borrow Running[g]) -> *Rec @ g !{loan_transfer} {
+      return " ^ body ^ "; }" in
   let guard name expected text = case name expected
       (guarded_ref_base ^ "fn write_row(a: borrow []u8, g: borrow G1159[&m1159]) {
          guarded_ref(g, st1159.rows)[1].bytes[0] = 1; if (a.len > 0) { a[0] = 1; } }
@@ -43210,6 +43238,99 @@ let ir_borrow_tests =
       (nested_slot_fixture ^ "fn f(s: borrow NestedSlot[0]) {
          let a = nested_rows[s.index].bytes as []u8;
          a[0] = 1; a[1] = 2; }");
+    (* A borrow that outlives its place *)
+    refused "F5: a slice of a local is returned" "cannot be returned"
+      ["F5 outlives its place, certain"]
+      (row "fn f() -> []u8 { let mut r: Row; zero_fill(&r); return r.bytes as []u8; }");
+    refused "F5: a slice of a parameter's own copy is returned" "cannot be returned"
+      ["F5 outlives its place, certain"]
+      (row "fn f(r: Row) -> []u8 { return r.bytes as []u8; }");
+    case "F5 control: a slice of what the caller lent is returned" []
+      (row "fn f(r: &mut Row) -> []u8 { return r.bytes as []u8; }");
+    refused "F5: a slice of a local is stored in a global" "cannot be stored"
+      ["F5 outlives its place, certain"]
+      (row "fn f() { let mut r: Row; zero_fill(&r); kept = r.bytes as []u8; }");
+    case "F5 control: a slice of a global is stored in a global" []
+      (row "fn f() { kept = still.bytes as []u8; }");
+    refused "F5: a callee's callee keeps a pointer to a local" "retaining parameter"
+      ["F5 outlives its place, certain"]
+      (row "fn f() { let mut r: Row; zero_fill(&r); pass_on(&r); }");
+    refused "F5: an extern can keep a pointer to a local" "retaining parameter"
+      ["F5 outlives its place, certain"]
+      (row "fn f() { let mut r: Row; zero_fill(&r); unknown(&r); }");
+    case "F5 control: a callee or an extern that only borrows" []
+      (row "fn f() -> u8 { let mut r: Row; zero_fill(&r); known(&r); return look(&r); }");
+    refused "B3: a borrow parameter is stored" "cannot be stored"
+      ["B3 outlives its place, certain"] (row "fn f(b: borrow []u8) { kept = b; }");
+    case "B3 control: a parameter that is not only lent is stored" []
+      (row "fn f(b: []u8) { kept = b; }");
+    refused "B3: a pointer from an owner is stored" "cannot be stored"
+      ["B3 outlives its place, unproven, authority"]
+      (record "fn f(o: borrow Owner[p]) { kept = access(o); }");
+    refused "B3: a pointer is used after its owner was consumed" "after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (record "fn f() -> usize { let o = mint(1); let p = access(o); release(o); return p.value; }");
+    refused "B3: the same after the owner was moved" "consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (record "fn f() -> usize { let o = mint(1); let p = access(o); let q = o; release(q);
+         return p.value; }");
+    refused "B3: the pointer came from an owner in a field of the consumed one" "consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (record "linear struct Outer[p: usize] { private inner: Owner[p]; }
+         fn give(o: sink Outer[p]) { release(o.inner); }
+         fn f(o: sink Outer[p]) -> usize { let r = access(o.inner); give(o); return r.value; }");
+    case "B3 control: the last use comes before the owner is consumed" []
+      (record "fn f() -> usize { let o = mint(1); let p = access(o); let n: usize = p.value;
+         release(o); return n; }");
+    refused "B3: a span is used after the memory's owner was consumed" "cannot end authority"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      "linear struct Owner[n: usize] { idx: usize @ n; } let mut backing: [u8; 8];
+       fn data(o: borrow Owner[n]) -> [u8; 8..] @ n { return backing as []u8; }
+       fn release(o: sink Owner[n]) {}
+       fn f(o: Owner[0]) { let s = io_read_span(data(o)); release(o); io_span_end(s); }";
+    (* A result that the signature does not explain *)
+    refused "B3: a borrow parameter is returned" "cannot be returned"
+      ["B3 signature does not name it, certain"]
+      (row "fn f(b: borrow []u8) -> []u8 { return b; }");
+    refused "B3: a pointer from an owner is returned without `@`" "cannot be returned"
+      ["B3 signature does not name it, unproven, authority"]
+      (record "fn f(o: borrow Owner[p]) -> *Record { return access(o); }");
+    case "B3 control: the signature names the owner" []
+      (record "fn f(o: borrow Owner[p]) -> *Record @ p { return access(o); }");
+    refused "B3: a `borrows` clause leaves the parameter out" "cannot be returned"
+      ["B3 signature does not name it, certain"]
+      "fn f(b: []u8) -> []u8 borrows(b) { return b; }";
+    case "B3 control: the clause names it" []
+      "fn f(b: []u8) -> []u8 borrows(b -> b) { return b; }";
+    case "B3 control: a part of the object the guard's name stands for" []
+      "struct Lock { word: usize; } struct Box { lock: Lock; v: usize; }
+       linear struct G[id: addr] { private flag: usize; }
+       fn part(g: borrow G[id], c: &mut Box @ id) -> *usize @ id { return &c.v; }";
+    refused "B3: a loan_transfer that does not use its source" "derived only from its source"
+      ["B3 signature does not name it, certain"] (transfer "&rec");
+    case "B3 control: a loan_transfer that does" [] (transfer "payload(l)");
+    (* A callee that ends records of a kind *)
+    refused "B9: another owner's record ends" "record mutation"
+      ["B9 callee ends the record, unproven, authority"]
+      (record "fn f(a: borrow Owner[x], b: sink Owner[y]) -> usize { let p = access(a); destroy(b);
+         return p.value; }");
+    refused "B9: the same in a callee's callee" "record mutation"
+      ["B9 callee ends the record, unproven, authority"]
+      (record "fn f(a: borrow Owner[x], b: sink Owner[y]) -> usize { let p = access(a); helper(b);
+         return p.value; }");
+    refused "B9: a call that is not known" "record mutation"
+      ["B9 callee ends the record, unproven, authority"]
+      (record "fn f(a: borrow Owner[x], b: fn() -> void) -> usize { let p = access(a); b();
+         return p.value; }");
+    case "B9 control: owners with different constant indices" []
+      (record "fn f() -> usize { let a = mint(0); let b = mint(1); let mut n: usize = 0;
+         { let p = access(a); destroy(b); n = p.value; } destroy(a); return n; }");
+    case "B9 control: the record ends after the last use" []
+      (record "fn f(a: borrow Owner[x], b: sink Owner[y]) -> usize { let n: usize = access(a).value;
+         destroy(b); return n; }");
+    case "B9 control: two raw pointers from one owner" []
+      (record "fn f(a: borrow Owner[x]) -> usize { let p = access(a); let q = access(a);
+         p.value = 1; q.value = 2; return p.value; }");
     case "control: a header and the slice after it" []
       "struct packed Hdr { a: u8; b: u8; c: u16; }
        fn f(s: borrow [u8; 8..]) { let h: &mut Hdr = s as &mut Hdr; h.a = 1;

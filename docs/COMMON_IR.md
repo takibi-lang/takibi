@@ -290,6 +290,11 @@ answer: the checker accepts a call of an `interrupt` function from another
 **Function effects.** A function carries its declared effects, so an analysis
 can find the interrupt functions.
 
+**Result.** `tied to (0, 2)` after the result type lists the parameters that
+the signature itself says the result borrows from: by `@`, or by a `borrows`
+clause. Nothing is written when the signature does not say, also when a call of
+the function has `sources` that the checker inferred.
+
 ## 5. Regions and pools
 
 A `Pool` instruction is one public operation of the region library. It has the

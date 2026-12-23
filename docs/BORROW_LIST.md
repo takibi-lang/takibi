@@ -2,7 +2,7 @@
 
 `lib/ir_borrow.ml` reads a program's common IR ([COMMON_IR.md](COMMON_IR.md))
 and lists the places that break the rules for borrows of
-[MEMORY_MODEL.md](MEMORY_MODEL.md), B1 to B9 and E4, on every path. It rejects
+[MEMORY_MODEL.md](MEMORY_MODEL.md), B1 to B9, E4 and F5, on every path. It rejects
 nothing and changes no generated code. It is step 1 of GitHub issue #2135: the
 list says what must change before the compiler can reject these places.
 
@@ -20,7 +20,7 @@ Each row is one conflict:
 | form | the shape of the conflict, below |
 | overlap | `certain`: the two places are the same or overlap. `unproven`: they may overlap, and none of the four forms of B5 shows that they do not |
 | through | `pool`: a record or element of a pool or region. `guard`: `guarded_ref`. `authority`: what another owner, guard or token gives. `token`: an `owned_by` element. `-`: an ordinary place |
-| at, access | the access that conflicts |
+| at, access | the access that conflicts. `end`: the lent place ends here. `store`, `return`: the borrow leaves here |
 | made, loan | the borrow it conflicts with, and its kind |
 | function, places | the accessed place and the lent one. `~` means some part of it |
 
@@ -36,6 +36,9 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 | callee uses the place | a call reads or writes the place while it is lent |
 | view plus owner | an owner is given to a call while a writable view of what it gives is live. The callee is not seen to use the place |
 | write through a shared borrow | B8 |
+| outlives its place | a borrow is returned, stored, or kept by a callee, and what it refers to ends first: a local of this function (F5), or what a `borrow` parameter or an authority lent (B3). Or an authority is consumed while something it gave is still used (B3) |
+| signature does not name it | the result refers to a `borrow` parameter or an authority that the signature does not name (B3). The caller cannot know how long it may use the result |
+| callee ends the record | a call can end records (`record_mutates_KIND`, in the callee, below it, or behind a function pointer) while a pointer into such a record is still used (B9) |
 
 ## What it follows
 
@@ -43,6 +46,14 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 - A call is seen through a summary of its callee: the globals and the insides
   of authorities it uses, and the places its result refers to. The signature
   decides which argument a result is tied to.
+- `*T @ owner` is a loan of what the owner gives, although it is a raw pointer.
+  It may alias anything, so it conflicts with no access. It conflicts only with
+  the end of its owner or of its record.
+- Records of two authorities are apart only when both have a constant index and
+  the indices differ. The record of a pool pin ends with the pin alone.
+- A callee keeps a parameter when it stores it in a global, behind a pointer,
+  or in a callee that keeps it. An extern keeps a `&T` or `&mut T` parameter
+  that is not `borrow`.
 - Places are compared by the four forms of B5 only. An index or a bound is
   known when it is a constant, when its type has one value, or when it is a
   local that is stored once or a field of one. An index into a constant range
@@ -52,17 +63,26 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 
 - An indirect or external callee has no summary. What it does with a global is
   not seen.
-- A raw pointer is an alias without a loan. A write through one is seen only
+- A raw pointer that no authority gives is an alias without a loan. A write through one is seen only
   while its origin is known.
 - A reference stored outside of the function's locals counts as live to the
-  end of the function.
+  end of the function. When a callee stores it, it is listed if it must not be
+  stored there, but it does not count as live.
 - Two uses of one name in different turns of a loop count as the same index,
   so a split at `k` in one turn and at another `k` in the next is not seen.
+- A function pointer is taken to keep nothing, and an extern is taken not to
+  keep a slice or a `*T`.
+- A pointer that was loaded from memory is not tied to the place it was loaded
+  from. A slice is, when a parameter lent that place.
+- A guard that outlives the authority it depends on is a matter of ownership,
+  and is not listed here.
+- An address that became an integer is no longer followed.
 - Two parameters are taken not to overlap. The caller is checked for that.
 - A summary with more than 24 parts of one global becomes the whole global.
 - Other cores and handlers are not looked at. A place without a conflict here
   can still have a data race.
 
 `test/test_takibi.ml`, group `ir-borrow`, has a program that breaks each rule
-and must be listed, and a correct one that must not be. A count of zero means
+and must be listed, and a correct one that must not be. A program that the
+ownership pass already refuses is listed with that pass turned off. A count of zero means
 something only for forms that are planted there.
