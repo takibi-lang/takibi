@@ -60,7 +60,8 @@ VERDICT = re.compile(rb"\n" + re.escape(VERDICT_PREFIX) +
 # the same terminal, and one can land inside a kernel line: on the RPi5's
 # 115200-baud UART the readiness notice split `interactive shell: uart
 # blocked` in two in five samples of five. Remove them before matching.
-HOST_NOTICE = re.compile(rb"\[kernel/[a-z0-9]+\][^\n]*\n")
+# One whose newline has not arrived yet goes too, as in normalized().
+HOST_NOTICE = re.compile(rb"\[kernel/[a-z0-9]+\][^\n]*(?:\n|\Z)")
 FAILURE_MARKERS = (b"oops: ", b"sched: STARVED", b"ddb> ")
 BOOT_TIMEOUT_SECONDS = {"qemu": 90, "rpi5": 120}
 # scripts/run_kernel_shell_qemu.sh prints this once the build is done and
@@ -120,9 +121,15 @@ class Session:
                 print(f"[churn] GDB stall dump unavailable: {error}", flush=True)
 
     def normalized(self):
-        return HOST_NOTICE.sub(
-            b"", bytes(self.transcript).replace(b"\r", b"").replace(
-                CURSOR_QUERY, b""))
+        text = bytes(self.transcript).replace(b"\r", b"").replace(CURSOR_QUERY, b"")
+        # The start of a query still arriving goes too. Left in, the text is
+        # longer now than once the query is complete, and an offset taken now
+        # lands inside the next prompt (GitHub issue #2322).
+        for size in range(len(CURSOR_QUERY) - 1, 0, -1):
+            if text.endswith(CURSOR_QUERY[:size]):
+                text = text[:-size]
+                break
+        return HOST_NOTICE.sub(b"", text)
 
 
 

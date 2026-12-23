@@ -443,6 +443,25 @@ def main():
     if (run_kernel_load.conditions_text(turning) !=
             "fan on (2460 rpm at start, unknown at end), temperature start 41.2 C, end 60.0 C"):
         sys.exit("FAIL run-kernel-load-controls: the fan speed went unsaid (#1851)")
+    # A resync may take its start at any byte of a prompt still arriving.
+    notice = run_kernel_load.churn.LAUNCH_NOTICE + b"\r\n"
+    for cut in range(notice.index(b"]") + 1, len(notice) + 1):
+        session = run_kernel_load.churn.Session(0, 0)
+        session.transcript += b"\r\n # " + notice[:cut]
+        start = len(session.normalized())
+        session.transcript += notice[cut:] + b"\r\n # "
+        if not run_kernel_load.churn.has_prompt(session.normalized()[start:]):
+            sys.exit(f"FAIL run-kernel-load-controls: the prompt after byte {cut} of "
+                     "an arriving host notice was missed (#2322)")
+    prompt = b"\r\n # " + run_kernel_load.churn.CURSOR_QUERY
+    for cut in range(len(prompt) + 1):
+        session = run_kernel_load.churn.Session(0, 0)
+        session.transcript += b"done" + prompt[:cut]
+        start = len(session.normalized())
+        session.transcript += prompt[cut:] + prompt
+        if not run_kernel_load.churn.has_prompt(session.normalized()[start:]):
+            sys.exit(f"FAIL run-kernel-load-controls: the prompt after byte {cut} of "
+                     "an arriving one was missed (#2322)")
     if "conditions" in text:
         sys.exit("FAIL run-kernel-load-controls: a QEMU table claims run conditions")
     report_pass("run-kernel-load-controls", "skips, Linux transcripts and series tables read as meant",
