@@ -96,6 +96,9 @@ def scan_file(code, path=None):
             ('crash_snapshot_reading_per_core', 'crash_snapshot_render', 'active'): 'read-write',
             ('crash_snapshot_reading_per_core', 'crash_snapshot_render_cached', 'active'): 'read-write',
         }
+    # A file that declares no per_cpu struct has no field and no store.
+    if "per_cpu" not in code:
+        return frozen_scan((), {}, ())
     fields = set()
     for name, body in STRUCT.findall(code):
         fields.update((name, field) for field in FIELD.findall(body))
@@ -164,7 +167,8 @@ def callers_of(texts, accessors):
     pattern = re.compile(r"\b(?:" + "|".join(sorted(accessors)) + r")\b")
     for text in texts.values():
         code = masked(text)
-        if not pattern.search(code):
+        # A plain substring test first: most files name no accessor.
+        if not any(name in code for name in accessors) or not pattern.search(code):
             continue
         starts = function_starts(code)
         for match in pattern.finditer(code):
