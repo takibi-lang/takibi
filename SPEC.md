@@ -3118,8 +3118,8 @@ The snapshot precedes argument ownership transfer: a guard passed to a release
 function is still listed at that call, and disappears at subsequent calls.
 Borrowed guard parameters and shadowed outer owners are included; `binding_id`
 distinguishes same-named bindings within the caller and is compilation-local.
-The report lists annotated bindings, with a guard that a variant or tuple may
-hold as not definite, but not guards stored in other aggregates or
+The report lists annotated bindings, with a guard that a variant may hold as
+`maybe-held`, but not guards stored in other aggregates or
 locks acquired without an annotated token. It does not propagate a caller's
 held guard into an unannotated callee's body. `held` means live on every incoming
 ownership path; `maybe-held` means some incoming path or repeated analysis
