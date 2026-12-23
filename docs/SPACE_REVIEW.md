@@ -2441,3 +2441,9 @@ Only `kernel/arch/riscv` and the riscv32 harness change; no file that an
 arm64 image links does. riscv32: two words per hart, 32 bytes of .bss
 (`event_pending`, `event_sleeping`), linked by the QEMU and SoC harnesses.
 Adopted.
+
+## #85 slice C the riscv32 lowering of interrupt_wait and interrupt_notify (reuse)
+
+A compiler pass that acts on riscv32 only, and adds no storage there: the
+calls it makes are of the functions measured above. On arm64 it returns the
+program unchanged. The measurement of #85 slices A and B is reused.
