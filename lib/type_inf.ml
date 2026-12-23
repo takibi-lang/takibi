@@ -5357,6 +5357,18 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   (* refined-range rules begin (#935): a result range here is built only
      through refined_or_base; scripts/check_refined_range_constructor.py *)
   | Cast (target_ty, e) ->
+      (* GitHub issue #2352: every rule below looks at the target's own
+         constructor, and none compares `@ n` with the value. *)
+      (match of_ast target_ty with
+       | TSingleton (_, index) as target ->
+           let index = static_to_string index in
+           raise (TypeError (e.loc, Printf.sprintf
+             "cannot cast to '%s': a cast does not compare the value with \
+              the static index; drop `@ %s` from the cast, and where the \
+              index is needed use a value that has it, such as a parameter \
+              or field declared with `@ %s`"
+             (to_string target) index index))
+       | _ -> ());
       (* GitHub issue #1558: `4294967296 as usize` is a usize literal too;
          the literal's own metavariable may stay unresolved behind a cast. *)
       (match target_ty, e.desc with

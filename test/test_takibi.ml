@@ -33845,6 +33845,19 @@ let settled_late_tests =
       List.iter (fun (ty, init) -> refused "field 'R.a' does not admit zero" (program ty init))
         [ "{4..<8 as usize}", "5"; "[E; 2]", "{E::A, E::B}"; "E", "E::A" ];
       accepted (program "{0..<4 as usize}" "3"));
+    t "a cast cannot state a static index (#2352)" `Quick (fun () ->
+      let decls = "linear opaque struct Tok;\nlet mut v: usize = 5;\n\
+        let mut buf: [u8; 16] align(8);\n" in
+      List.iter (fun (value, base, index) ->
+        refused (Printf.sprintf "drop `@ %s` from the cast" index)
+          (Printf.sprintf "%sfn f(x: usize @ k) { let i = %s as %s @ %s; }"
+             decls value base index))
+        [ "x", "{0..<4 as usize}", "1"; "x", "usize", "3"; "2", "usize", "5";
+          "x", "usize", "k"; "x", "*usize", "&v"; "x", "*Tok", "&v";
+          "x", "*io u32", "&v"; "x", "*align(8) u64", "&buf" ];
+      refused "drop `@ 3`" "let g: usize = 5 as usize @ 3;";
+      accepted "fn f(x: usize @ k) { let i = 2 as {0..<4 as usize}; \
+                let j = x as u32; }");
     t "a second check changes no answer" `Quick (fun () ->
       Type_inf.always_check_twice := true;
       Fun.protect ~finally:(fun () -> Type_inf.always_check_twice := false)

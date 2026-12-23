@@ -1321,6 +1321,10 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
   value is `n`". It has exactly the same LLVM representation as `T` and
   preserves any refinement range already carried by `T`; for example,
   `{0..<4 as usize} @ n` proves both identity and array bounds.
+- A cast cannot make a `T @ n` (GitHub issue #2352): `x as usize @ 3` is a
+  compile error, because a cast does not compare the value with the index.
+  Cast to `T`, and take the index from a value that has it, such as a
+  parameter or a field declared with `@ n`.
 - When `T` is a pointer or a reference (`&T`/`&mut T`, GitHub issue #347),
   `T @ place` instead relates that value to a static value of sort `addr`.
   It has the same representation as `T`; the address identity is
