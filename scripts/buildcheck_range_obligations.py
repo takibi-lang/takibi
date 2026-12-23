@@ -1175,8 +1175,16 @@ def control(takibi: str) -> int:
     return 0
 
 
+def budget_enforced() -> bool:
+    """`make allcheck`, which every land runs, sets this. The budgets are
+    seconds on the landing host, so any other build only reports them: a
+    slower machine must still be able to build a correct kernel."""
+    return os.environ.get("TAKIBI_PROOF_BUDGET", "report") == "enforce"
+
+
 def over_budget(quiet: bool = False) -> bool:
-    """Print a FAIL line and return True when a cold-time budget is spent."""
+    """Print a line and return True when a cold-time budget is spent."""
+    spent = False
     for name, what, stats, limit in (
             ("init-obligation-budget", "init", INIT_STATS, INIT_BUDGET_SECONDS),
             ("layout-obligation-budget", "layout-value", LAYOUT_STATS,
@@ -1184,13 +1192,14 @@ def over_budget(quiet: bool = False) -> bool:
         if stats["seconds"] > limit:
             if quiet:
                 return True
-            print(f"FAIL {name}: {stats['count']} {what} "
+            word = "FAIL" if budget_enforced() else "NOTE"
+            print(f"{word} {name}: {stats['count']} {what} "
                   f"obligation(s) took {stats['seconds']:.2f} s of cold z3 "
                   f"time, over the {limit:.1f} s budget "
                   f"({100.0 * stats['seconds'] / limit:.0f}%; "
                   f"docs/VERIFICATION_DESIGN.md)")
-            return True
-    return False
+            spent = True
+    return spent
 
 
 def budget_control() -> bool:
@@ -1251,13 +1260,13 @@ def main(argv: list[str]) -> int:
         print(f"FAIL range-obligations: {len(failures)} derived range(s) not "
               f"proved by z3 in {directory}")
         return 1
-    if over_budget():
+    if over_budget() and budget_enforced():
         return 1
     share = 100.0 * INIT_STATS["seconds"] / INIT_BUDGET_SECONDS
     report_pass("range-obligations",
                 f"z3 proves every derived refinement range in {directory}",
                 obligations=len(list(directory.glob('*.smt2'))))
-    if INIT_STATS["count"]:
+    if INIT_STATS["count"] and INIT_STATS["seconds"] <= INIT_BUDGET_SECONDS:
         report_pass("init-obligation-budget",
                     f"{INIT_STATS['seconds']:.2f} s cold z3 time, "
                     f"{share:.0f}% of the {INIT_BUDGET_SECONDS:.1f} s budget",
@@ -1270,7 +1279,7 @@ def main(argv: list[str]) -> int:
                     f"{INIT_BUDGET_SECONDS:.1f} s), slice indexes proved "
                     f"from path facts (#798)",
                     obligations=INDEX_STATS["count"])
-    if LAYOUT_STATS["count"]:
+    if LAYOUT_STATS["count"] and LAYOUT_STATS["seconds"] <= LAYOUT_BUDGET_SECONDS:
         report_pass("layout-obligation-budget",
                     f"{LAYOUT_STATS['seconds']:.2f} s cold z3 time, "
                     f"{100.0 * LAYOUT_STATS['seconds'] / LAYOUT_BUDGET_SECONDS:.0f}% "

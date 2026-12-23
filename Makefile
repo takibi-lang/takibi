@@ -3629,6 +3629,9 @@ SOURCE_COVERAGE_DIR := $(CURDIR)/_build/source-coverage
 # follow the runner's unset convention; explicit nonempty overrides survive.
 # Drain the model workers before starting the remaining lanes. Keep both
 # phases in the same suite lease, and run the remaining lanes if a model fails.
+# The z3 time budgets are judged here and only reported by other builds
+# (scripts/buildcheck_range_obligations.py, budget_enforced).
+allcheck: export TAKIBI_PROOF_BUDGET := enforce
 allcheck: override export MODELCHECK_JOBS := $(or $(strip $(MODELCHECK_JOBS)),$(shell nproc | awk '{print ($$1 < 8 ? $$1 : 8)}'))
 allcheck:
 	@status=0; . scripts/resource_lease.sh; \

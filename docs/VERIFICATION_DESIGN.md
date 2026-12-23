@@ -274,7 +274,10 @@ Compiler `zero_fill(...)` sites: 17 (the other 11 grep hits are
 
 The init obligations' cold z3 time is budgeted at 5 s on a kernel build.
 `scripts/buildcheck_range_obligations.py` prints the share used
-(`init-obligation-budget`). A cache entry keeps each obligation's cold
+(`init-obligation-budget`). `make allcheck`, and so every land, fails over
+the budget; any other build prints a NOTE and goes on, because the seconds
+are the landing host's and a first build on a slower machine has no cache.
+A cache entry keeps each obligation's cold
 time, so the share is reported on warm builds too. Measured on the QEMU kernel on
 2026-10-24: 7 obligations, 0.19 s cold (4%). After #975: 33 obligations,
 0.63 s cold (13%). After #974: unchanged, 0.64 s cold (13%). After #977
