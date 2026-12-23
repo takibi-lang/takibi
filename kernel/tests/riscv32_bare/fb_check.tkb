@@ -4,7 +4,14 @@
 // per line and a few single pixels, reads lines back into a checksum,
 // turns the output on, waits for two frames and prints one line the
 // runners compare byte for byte. The root `use`s hello.tkb (the UART)
-// and kernel/drivers/video/fb.tkb, and attaches both.
+// and kernel/drivers/video/fb.tkb, attaches both, and has `stop`.
+
+// kernel/lib/boot_once.tkb's hook: the driver read its geometry before
+// fb_attach recorded one.
+fn boot_once_unwritten_stop() {
+    uart_puts(bs"FAIL riscv32 fb: geometry read before attach\n");
+    stop();
+}
 
 fn put_hex(value: u32) {
     for k: u32 in 0..<8 {

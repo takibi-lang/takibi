@@ -1266,3 +1266,15 @@ targets. RPi5 evidence in this review is linked-image accounting.
 The measured cost is acceptable for the checked protection; repeat the
 measurement when an allowance migration changes the storage or lifetime
 of a fixture or diagnostic record.
+
+### The riscv32 harness kernels (2026-12-23)
+
+The check read no riscv32 table before #2418, so eleven production globals
+there were unprotected and unlisted. The four trap counters are
+`AtomicWord`: any hart may take a trap. The framebuffer's geometry is one
+`BootOnce(FbGeometry)`, and its size, which nothing read, is gone. Three
+rows join the allow-list, all written at boot by one hart:
+`kernel_identity_text_leaf` is a page table the hardware walks,
+`stack_window_leaves` holds the physical addresses of others, and
+`stack_slots_open` is a count. The list goes from 4 to 7 because the check
+sees more code, not because code lost its protection.

@@ -230,7 +230,8 @@ fn traps_check(dtb: usize) {
     while (riscv_trap_timer_count(0) == 0) {
         riscv_wait_then_take_interrupt();
     }
-    if (riscv_trap_breakpoints == 1 && riscv_trap_illegal_instructions == 1
+    if (atomic_word_load(&riscv_trap_breakpoints) == 1
+            && atomic_word_load(&riscv_trap_illegal_instructions) == 1
             && riscv_trap_timer_count(0) == 1) {
         uart_puts(traps_pass_line());
     } else {

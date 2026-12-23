@@ -453,7 +453,7 @@ const KERNEL_STACK_SHIFT: usize = 14;
 // double-breakpoint control traps again at the next word and must still
 // reach the trap-count FAIL line.
 fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
-    if (riscv_trap_breakpoints != 1) {
+    if (atomic_word_load(&riscv_trap_breakpoints) != 1) {
         return;
     }
     match frame_ref_from_entry(frame_sp, 0) {
@@ -501,7 +501,8 @@ fn traps_check(dtb: usize) {
     while (riscv_trap_timer_count(0) == 0) {
         riscv_wait_then_take_interrupt();
     }
-    if (riscv_trap_breakpoints == 1 && riscv_trap_illegal_instructions == 1
+    if (atomic_word_load(&riscv_trap_breakpoints) == 1
+            && atomic_word_load(&riscv_trap_illegal_instructions) == 1
             && riscv_trap_timer_count(0) == 1) {
         uart_puts(traps_pass_line());
     } else {
@@ -914,13 +915,13 @@ fn ring_check(dtb: usize) {
     riscv_software_interrupt_enable();
     riscv_timer_arm(ticks);
     riscv_ipi_send(1);
-    while (riscv_trap_software_interrupts == 0 &&
+    while (atomic_word_load(&riscv_trap_software_interrupts) == 0 &&
            riscv_trap_timer_count(0) == timer_before) {
         riscv_wait_then_take_interrupt();
     }
     riscv_timer_disarm();
     fence();
-    if (riscv_trap_software_interrupts == 1 && ring_count == 3 &&
+    if (atomic_word_load(&riscv_trap_software_interrupts) == 1 && ring_count == 3 &&
             ring_trace[0] == 1 && ring_trace[1] == 2 && ring_trace[2] == 3) {
         uart_puts(ipi_pass_line());
     } else {

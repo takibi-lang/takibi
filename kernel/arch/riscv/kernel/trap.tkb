@@ -28,6 +28,7 @@
 //   TrapFrame's own offsets, but they trust that the address is a frame.
 
 use "kernel/arch/riscv/kernel/trap_frame.tkb";
+use "kernel/lib/atomic_word.tkb";
 use "kernel/arch/@/kernel/csr_bits.tkb";
 use "kernel/arch/@/kernel/ipi_reason.tkb";
 use "kernel/arch/@/kernel/irq_ordinary.tkb";
@@ -60,17 +61,18 @@ enum TrapCause {
     UserEcall; PageFault; Other;
 }
 
-// What the trap path has seen, for the harness to check.
-let mut riscv_trap_breakpoints: usize;
-let mut riscv_trap_illegal_instructions: usize;
+// What the trap path has seen, for the harness to check. Any hart may take
+// a trap, so each count is one atomic add (#2418).
+let mut riscv_trap_breakpoints: AtomicWord;
+let mut riscv_trap_illegal_instructions: AtomicWord;
 // Per hart (#1675): each hart takes its own Sstc timer, and the handler
 // counts it on the hart read_tp() names.
-let mut riscv_trap_timer_ticks: [usize; 4];
-let mut riscv_trap_software_interrupts: usize;
+let mut riscv_trap_timer_ticks: [AtomicWord; 4];
+let mut riscv_trap_software_interrupts: AtomicWord;
 
 // How many timer interrupts `hart` has taken on its own timer.
 fn riscv_trap_timer_count(hart: {0..<RISCV_MAX_HARTS as usize}) -> usize {
-    return riscv_trap_timer_ticks[hart];
+    return atomic_word_load(&riscv_trap_timer_ticks[hart]);
 }
 
 fn trap_cause_decode(scause: usize) -> TrapCause {
@@ -149,18 +151,18 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
         (trap_frame_word(&frame, offsetof(TrapFrame, sstatus)) & SSTATUS_SPP) == 0;
     match trap_cause_decode(scause) {
         TrapCause::Breakpoint => {
-            riscv_trap_breakpoints = riscv_trap_breakpoints + 1;
+            atomic_word_fetch_add(&riscv_trap_breakpoints, 1);
             riscv_trap_breakpoint_frame(frame_sp);
             trap_frame_step_over(&frame);
         }
         TrapCause::IllegalInstruction => {
-            riscv_trap_illegal_instructions = riscv_trap_illegal_instructions + 1;
+            atomic_word_fetch_add(&riscv_trap_illegal_instructions, 1);
             trap_frame_step_over(&frame);
         }
         TrapCause::SupervisorTimer => {
             let hart: usize = read_tp();
             if (hart < RISCV_MAX_HARTS) {
-                riscv_trap_timer_ticks[hart] = riscv_trap_timer_ticks[hart] + 1;
+                atomic_word_fetch_add(&riscv_trap_timer_ticks[hart], 1);
             }
             riscv_timer_disarm();
         }
@@ -169,7 +171,7 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
             // interrupt is taken again on sret, and before it reads why
             // (ipi_reason.tkb, ORDER).
             riscv_ipi_acknowledge();
-            riscv_trap_software_interrupts = riscv_trap_software_interrupts + 1;
+            atomic_word_fetch_add(&riscv_trap_software_interrupts, 1);
             let hart: usize = read_tp();
             if (hart < RISCV_MAX_HARTS) {
                 let reasons: usize = riscv_ipi_reasons_take(

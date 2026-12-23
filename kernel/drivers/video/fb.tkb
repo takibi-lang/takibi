@@ -27,11 +27,14 @@ use "kernel/drivers/video/fb_contract.tkb";
 let mut fb_regs: IoHandle(FbRegs);
 let mut fb_mem: IoHandle(FbMem);
 
-// The geometry the device reported at attach time.
-let mut fb_width: u32 = 0;
-let mut fb_height: u32 = 0;
-let mut fb_stride: u32 = 0;
-let mut fb_size: u32 = 0;
+// The geometry the device reported at attach time (#2418). A read before
+// fb_attach has returned Attached stops the boot.
+struct FbGeometry {
+    width: u32;
+    height: u32;
+    stride: u32;
+}
+private let mut fb_geometry: BootOnce(FbGeometry);
 
 must_use variant FbAttach {
     Attached;
@@ -85,25 +88,24 @@ fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
         IoAttach::TooSmall => { return FbAttach::NoPixelMemory; }
         IoAttach::Attached => {}
     }
-    fb_width = width;
-    fb_height = height;
-    fb_stride = stride;
-    fb_size = size;
+    let mut geometry: FbGeometry = { width, height, stride };
+    boot_once_set(&fb_geometry, phase, geometry);
     return FbAttach::Attached;
 }
 
-fn fb_width_now() -> u32 { return fb_width; }
-fn fb_height_now() -> u32 { return fb_height; }
+fn fb_width_now() -> u32 { return boot_once_get(&fb_geometry).width; }
+fn fb_height_now() -> u32 { return boot_once_get(&fb_geometry).height; }
 // Bits a pixel. fb_attach refuses every format but FB_FORMAT_INDEXED4_LE.
 fn fb_depth_now() -> u32 { return 4; }
 
 // The byte holding (x, y) (contract: byte y * STRIDE + x / 2); fb_shift
 // gives the nibble's place in it (even x in bits 3..0).
 fn fb_point(x: u32, y: u32) -> FbPoint {
-    if (x >= fb_width || y >= fb_height) {
+    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    if (x >= geometry.width || y >= geometry.height) {
         return FbPoint::Outside;
     }
-    let offset: usize = (y as usize) * (fb_stride as usize) + ((x / 2) as usize);
+    let offset: usize = (y as usize) * (geometry.stride as usize) + ((x / 2) as usize);
     return FbPoint::Inside(offset);
 }
 
@@ -154,12 +156,13 @@ fn fb_get_pixel(x: u32, y: u32) -> u32 {
 
 // Line y, every pixel, in one colour; byte writes, two pixels each.
 fn fb_fill_line(y: u32, colour: {0..<16 as u32}) {
-    if (y >= fb_height) {
+    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    if (y >= geometry.height) {
         return;
     }
     let both: u8 = (colour | (colour << 4)) as u8;
-    let start: usize = (y as usize) * (fb_stride as usize);
-    let bytes: usize = ((fb_width + 1) / 2) as usize;
+    let start: usize = (y as usize) * (geometry.stride as usize);
+    let bytes: usize = ((geometry.width + 1) / 2) as usize;
     for k: usize in 0..<bytes {
         let offset: usize = start + k;
         if (offset < FB_MEM_WINDOW_BYTES) {
@@ -169,16 +172,17 @@ fn fb_fill_line(y: u32, colour: {0..<16 as u32}) {
 }
 
 private fn fb_line_bytes() -> usize {
-    return ((fb_width + 1) / 2) as usize;
+    return ((boot_once_get(&fb_geometry).width + 1) / 2) as usize;
 }
 
 // Line y from packed pixels in the device's own format, starting at
 // source[start]; bytes the source does not have are not written.
 fn fb_put_line(y: u32, source: borrow []const u8, start: usize) {
-    if (y >= fb_height || start >= source.len) {
+    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    if (y >= geometry.height || start >= source.len) {
         return;
     }
-    let line: usize = (y as usize) * (fb_stride as usize);
+    let line: usize = (y as usize) * (geometry.stride as usize);
     for k: usize in 0..<fb_line_bytes() {
         let offset: usize = line + k;
         let index: usize = start + k;
@@ -190,11 +194,12 @@ fn fb_put_line(y: u32, source: borrow []const u8, start: usize) {
 
 // `sum` carried over line y's bytes, read back from the device.
 fn fb_line_sum(y: u32, sum: u32) -> u32 {
-    if (y >= fb_height) {
+    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    if (y >= geometry.height) {
         return sum;
     }
     let mut total: u32 = sum;
-    let line: usize = (y as usize) * (fb_stride as usize);
+    let line: usize = (y as usize) * (geometry.stride as usize);
     for k: usize in 0..<fb_line_bytes() {
         let offset: usize = line + k;
         if (offset < FB_MEM_WINDOW_BYTES) {
