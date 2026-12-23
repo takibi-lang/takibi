@@ -741,6 +741,8 @@ linear struct Name[n: usize] { field: T; }   // indexed runtime obligation
   parameter, rather than `&global`.
 - **Inside an index list, an integer static argument may be a sum,
   difference or product** of names and integers: `Region[b + k * S, S]`.
+  `*` binds tighter than `+` and `-`, as in an expression, here and in a
+  `where` clause; there are no parentheses.
   Two such arguments are equal when their polynomial normal forms are equal
   (`b + k + (l - k)` is `b + l`), and an unknown static is solved for when
   it appears once, alone, with coefficient 1 or -1. A product of two

@@ -1660,10 +1660,15 @@ static_arg:
    static argument stays a single atom, so `usize @ a + b` keeps parsing as
    it always has. *)
 index_static_arg:
+  | a = index_static_term { a }
+  | a = index_static_arg PLUS b = index_static_term { StaticAdd (a, b) }
+  | a = index_static_arg MINUS b = index_static_term { StaticSub (a, b) }
+
+(* `*` binds tighter than `+` and `-`, as in an expression (GitHub issue
+   #2308). *)
+index_static_term:
   | a = static_arg { a }
-  | a = index_static_arg PLUS b = static_arg { StaticAdd (a, b) }
-  | a = index_static_arg MINUS b = static_arg { StaticSub (a, b) }
-  | a = index_static_arg TIMES b = static_arg { StaticMul (a, b) }
+  | a = index_static_term TIMES b = static_arg { StaticMul (a, b) }
 
 (* A variant named in a match arm. `Name(T)` names the instantiation of a
    built-in variant for element type T, e.g. `RegionSplit(Node)` (#672);

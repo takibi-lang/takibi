@@ -34233,6 +34233,29 @@ variant PS { N; J(S); }
       (expect_type_error "expects 1 type argument(s), got 2"
         (types ^ "fn f() -> usize { return sizeof(Maybe(u8, u8)); }")) ]
 
+(* GitHub issue #2308: each form is compared with a number, not with itself. *)
+let index_precedence_tests =
+  let where_clause clause args = Printf.sprintf
+    "fn g(c: usize @ c, r: usize @ r, i: usize @ i) where %s {}\nfn f() { g(%s); }" clause args in
+  let row index actual expected = Printf.sprintf
+    "linear view Row[at: usize];
+fn row(h: usize @ h, k: usize @ k) -> Row[%s] { return view Row[%s]; }
+fn want(r: sink Row[%s]) {}
+fn f() { want(row(%s)); }" index index expected actual in
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick (expect_ok src) in
+  let bad name message src = Alcotest.test_case (name ^ " is refused") `Quick
+    (expect_type_error message src) in
+  let false_here = "which is false here" and mismatch = "static value mismatch" in
+  [ bad "i < c - r * 2 with 7 < 8 - 6" false_here (where_clause "i < c - r * 2" "8, 3, 7");
+    ok "i < c - r * 2 with 1 < 8 - 6" (where_clause "i < c - r * 2" "8, 3, 1");
+    bad "c + r * 2 on the left" false_here (where_clause "c + r * 2 < i" "1, 3, 7");
+    ok "c + r * 2 on the left with 7 < 8" (where_clause "c + r * 2 < i" "1, 3, 8");
+    ok "h + k * 2 as 6" (row "h + k * 2" "4, 1" "6");
+    bad "h + k * 2 as 10" mismatch (row "h + k * 2" "4, 1" "10");
+    ok "k * 2 + h as 6" (row "k * 2 + h" "4, 1" "6");
+    ok "h - k - 1 as 2" (row "h - k - 1" "4, 1" "2");
+    ok "h * 2 * k - k as 7" (row "h * 2 * k - k" "4, 1" "7") ]
+
 (* GitHub issues #1776, #2317, #2226, #2041, #2265, #2246: which guard is held
    and what a function may reach. Each refused program has an accepted twin. *)
 let held_guard_tests =
@@ -45646,6 +45669,7 @@ let named_groups_unisolated = [
   "open-end", open_end_tests;
   "made-value", made_value_tests;
   "instance-layout", instance_layout_tests;
+  "index-precedence", index_precedence_tests;
   "held-guard", held_guard_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
