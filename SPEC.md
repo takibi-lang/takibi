@@ -2312,6 +2312,11 @@ fn or_zero(m: Maybe(usize)) -> usize {
   identity at each call. A value whose identity is hidden cannot be used
   under a name: `Maybe(exists l: addr. Guard[l])` is not a
   `Maybe(Guard[m])`, while the other direction only forgets an identity.
+- A type argument is checked as the same type written anywhere else: the
+  number and the sorts of its static arguments, names in scope, no
+  incomplete struct. What an instance holds (a guard, a witness, a lock's
+  owner, a pointer) is read from its type arguments too, so the rules for
+  that thing hold inside the variant.
 - An instance is linear (or affine) if any type argument is, as well as
   when the declaration's own payloads make it so; `must_use` comes from the
   declaration.

@@ -247,6 +247,7 @@ let rec lends_writable p t = match Ir_lower.shape t with
   | TypeRefMut _ | TypeSlice (_, _, SliceWritable) -> true
   | TypeRef _ | TypeSlice _ -> false
   | TypeTuple ts -> List.exists (lends_writable p) ts
+  | TypeVariant (_, _, args) when List.exists (lends_writable p) args -> true
   | TypeNamed name | TypeIndexed (name, _) | TypeVariant (name, _, _) ->
       let parts = match Hashtbl.find_opt p.structs name, Hashtbl.find_opt p.variants name with
         | Some fields, _ -> fields | None, Some (_, payloads) -> payloads | _ -> [] in

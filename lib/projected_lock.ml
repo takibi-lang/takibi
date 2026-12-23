@@ -233,7 +233,7 @@ let verify_transition ~definition ~target ~word ~transition (f : Ast.func) info 
   if results = [] || not (List.for_all (fun (held, _) -> held = finish) results) then
     fail f.def_loc "primitive does not make the declared transition on every returning path"
 
-let check ~program ~functions ~definition ~target ~function_values ~fields ~variants ~constructors ~addresses =
+let check ~program ~functions ~definition ~target ~function_values ~fields ~variants ~constructors ~addresses ~arm_payload =
   let declarations = Projected_lock_decl.fields () in
   let field record name = Option.bind (fields record) (List.assoc_opt name) in
   let words = List.fold_left (fun words (record, decl, loc) ->
@@ -275,6 +275,7 @@ let check ~program ~functions ~definition ~target ~function_values ~fields ~vari
     Option.bind (nominal ty) (fun name -> List.find_opt (fun owner -> owner.owner_name = name) owners) in
   let rec contains_protected seen ty =
     match unwrap ty with
+    | Ast.TypeVariant (_, _, targs) when List.exists (contains_protected seen) targs -> true
     | Ast.TypeNamed name | Ast.TypeIndexed (name, _) | Ast.TypeVariant (name, _, _) ->
         if List.mem name seen then false else
         (match List.find_opt (fun owner ->
@@ -471,7 +472,8 @@ let check ~program ~functions ~definition ~target ~function_values ~fields ~vari
                | Ast.ArmVariant (variant, case, Some (Ast.PayloadBind _), _), Some binding ->
                    Option.iter (Hashtbl.replace arm_types binding)
                      (Option.bind (variants variant) (fun cases ->
-                       Option.join (List.assoc_opt case cases)))
+                       Option.map (arm_payload s.loc variant)
+                         (Option.join (List.assoc_opt case cases))))
                | _ -> ());
               body held (Control_flow.arm_body arm)) arms)
         | Ast.While (e, loop) | Ast.ForEach (_, e, loop) ->

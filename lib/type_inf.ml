@@ -3281,7 +3281,8 @@ let rec no_copy_in_ast_type (senv : senv) (t : Ast.type_expr) = match t with
             | Some cases -> List.find_map (fun (_, payload) ->
                 Option.bind payload (no_copy_in_ast_type senv)) cases
             | None -> None))
-  | Ast.TypeVariant (name, _, _) -> no_copy_in_ast_type senv (Ast.TypeNamed name)
+  | Ast.TypeVariant (name, _, targs) ->
+      List.find_map (no_copy_in_ast_type senv) (Ast.TypeNamed name :: targs)
   | Ast.TypeArray (t, _) | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeIo t
   | Ast.TypeSingleton (t, _) | Ast.TypeExists (_, _, t) ->
       no_copy_in_ast_type senv t
@@ -3291,7 +3292,10 @@ let rec no_copy_in_ast_type (senv : senv) (t : Ast.type_expr) = match t with
 let rec no_copy_in_value_ty (senv : senv) t = match repr t with
   | TStruct name -> no_copy_in_ast_type senv (Ast.TypeNamed name)
   | TIndexedStruct (name, _) -> no_copy_in_ast_type senv (Ast.TypeNamed name)
-  | TVariant (name, _, _) -> no_copy_in_ast_type senv (Ast.TypeNamed name)
+  | TVariant (name, _, targs) ->
+      (match no_copy_in_ast_type senv (Ast.TypeNamed name) with
+       | Some _ as found -> found
+       | None -> List.find_map (no_copy_in_value_ty senv) targs)
   | TIo t | TArray (t, _) | TSingleton (t, _) | TExists (_, _, _, t) ->
       no_copy_in_value_ty senv t
   | TTuple ts -> List.find_map (no_copy_in_value_ty senv) ts
@@ -3301,8 +3305,10 @@ let rec no_copy_in_value_ty (senv : senv) t = match repr t with
    an aggregate. Follow inline storage only: addresses do not copy pointees.
    This also covers protected fields inside arrays, tuples and variants. *)
 let rec guarded_storage_in_ast senv seen = function
+  | Ast.TypeVariant (name, _, (_ :: _ as targs)) ->
+      List.find_map (guarded_storage_in_ast senv seen) (Ast.TypeNamed name :: targs)
   | Ast.TypeNamed name | Ast.TypeIndexed (name, _)
-  | Ast.TypeVariant (name, _, _) ->
+  | Ast.TypeVariant (name, _, []) ->
       if List.mem name seen then None else
       let seen = name :: seen in
       (match StringMap.find_opt name senv with
@@ -11684,9 +11690,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.TypeView (name, _) ->
         Option.value (Hashtbl.find_opt view_kinds name)
           ~default:Ast.KindPlain
-    | Ast.TypeVariant (name, _, _) ->
-        Option.value (Hashtbl.find_opt variant_kinds name)
-          ~default:Ast.KindPlain
+    | Ast.TypeVariant (name, _, targs) ->
+        List.fold_left (fun kind t -> join_kind kind (payload_kind t))
+          (Option.value (Hashtbl.find_opt variant_kinds name)
+             ~default:Ast.KindPlain) targs
     | Ast.TypeIndexed (name, _) ->
         Option.value (Hashtbl.find_opt indexed_struct_kinds name)
           ~default:Ast.KindPlain
@@ -11918,6 +11925,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let validation_static_scope : (string, Ast.type_expr) Hashtbl.t option ref =
     ref None in
   let allow_implicit_static = ref false in
+  let holder_named_self = ref false in
   let is_integer_static_sort = function
     | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
     | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64
@@ -12027,6 +12035,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   raise (TypeError (loc, Printf.sprintf
                     "static name '%s' is used with inconsistent static sorts" name))
               | Some _ -> ()
+              | None when name = "self" && !holder_named_self -> Hashtbl.add scope name sort
               | None when !allow_implicit_static
                           && sort = Ast.TypeNamed "addr"
                           && StringSet.mem name !global_address_names ->
@@ -12115,12 +12124,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                name (List.length formals) name))
          | Some formals ->
              validate_static_application loc "view" name formals args)
-    | Ast.TypeVariant (name, args, _) ->
+    | Ast.TypeVariant (name, args, targs) ->
         (match Hashtbl.find_opt variant_params name with
          | None -> raise (TypeError (loc, Printf.sprintf
              "unknown variant '%s'" name))
          | Some formals ->
-             validate_static_application loc "variant" name formals args)
+             validate_static_application loc "variant" name formals args);
+        List.iter (validate_type_argument loc) targs
     | Ast.TypeIndexed (name, args) ->
         (match Hashtbl.find_opt indexed_struct_params name with
          | None -> raise (TypeError (loc, Printf.sprintf
@@ -12155,6 +12165,24 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         validate_static_type loc ret
     | Ast.TypeTuple ts -> List.iter (validate_static_type loc) ts
     | _ -> ()
+  (* A type argument stands for a payload, so `exists` may be outermost in
+     it. Its binder is known in its body only. *)
+  and validate_type_argument loc = function
+    | Ast.TypeExists (name, sort, body) ->
+        validate_static_sort loc sort;
+        let saved = !validation_static_scope in
+        let scope = match saved with
+          | Some scope -> scope | None -> Hashtbl.create 4 in
+        let outer = Hashtbl.find_opt scope name in
+        Hashtbl.replace scope name sort;
+        validation_static_scope := Some scope;
+        Fun.protect (fun () -> validate_type_argument loc body)
+          ~finally:(fun () ->
+            (match outer with
+             | Some sort -> Hashtbl.replace scope name sort
+             | None -> Hashtbl.remove scope name);
+            validation_static_scope := saved)
+    | ty -> validate_static_type loc ty
   in
   let rec validate_complete_type loc behind_ptr = function
     | Ast.TypeNamed "addr" ->
@@ -12176,6 +12204,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.TypeRef inner | Ast.TypeRefMut inner -> validate_complete_type loc true inner
     | Ast.TypeExists (_, _, inner) -> validate_complete_type loc behind_ptr inner
     | Ast.TypeIndexed _ -> ()
+    | Ast.TypeVariant (_, _, targs) ->
+        List.iter (validate_complete_type loc false) targs
     | _ -> ()
   in
   let rec contains_borrow = function
@@ -12187,6 +12217,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         List.exists contains_borrow args || contains_borrow ret
     | Ast.TypeRefined (_, _, base, _) | Ast.TypeMultiple (_, base) | Ast.TypeSingleton (base, _) -> contains_borrow base
     | Ast.TypeExists (_, _, body) -> contains_borrow body
+    | Ast.TypeVariant (_, _, targs) -> List.exists contains_borrow targs
     | _ -> false
   in
   (* GitHub issue #314/#319: &T/&mut T is, in v1, legal only as a function
@@ -13003,6 +13034,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                  raise (TypeError (sloc, Printf.sprintf
                    "'self' in '%s.%s' names the holder of a guarded_by place; \
                     declare the field guarded_by(lock)" sname fname)));
+          (* `self` stands for the holder's index, whose sort only an
+             accessor's return type says: any one sort, the same in all of
+             the field. *)
+          holder_named_self := Ast.type_mentions_static "self" ty;
+          validation_static_scope :=
+            (if !holder_named_self then Some (Hashtbl.create 1) else None);
           if type_mentions_view ty then
             raise (TypeError (sloc, Printf.sprintf
               "struct field '%s.%s' cannot hold an erased view" sname fname));
@@ -13062,7 +13099,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "struct field '%s.%s' cannot hold a tuple: tuples are values, \
                not storage (OWNERSHIP_KERNEL.md 5.9)" sname fname));
           check_struct_field_pointer sname fname sloc ty;
-          validate_nonparam_type sloc ty) fields
+          validate_nonparam_type sloc ty;
+          holder_named_self := false) fields
     | Ast.OwnedStructDef (sname, okind, params, fields, _, _, private_fields, _, sloc) ->
         Option.iter (fun (prefix : Init_state.owner_prefix) ->
           if okind <> Ast.KindLinear || not (List.mem prefix.owner private_fields)
@@ -14099,7 +14137,14 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   if Projected_lock_decl.enabled () then
     Projected_lock.check ~program:prog ~functions ~definition:init_definition ~target:init_call_target
       ~function_values:!resolved_function_values ~fields:init_struct_fields
-      ~variants:(Hashtbl.find_opt variant_defs) ~constructors:projected_lock_constructors ~addresses:projected_lock_addresses;
+      ~variants:(Hashtbl.find_opt variant_defs) ~constructors:projected_lock_constructors ~addresses:projected_lock_addresses
+      ~arm_payload:(fun loc variant payload ->
+        match generic_variant_site_instance loc,
+              Hashtbl.find_opt generic_variant_params variant with
+        | Some (name, targs), Some params
+          when name = variant && List.compare_lengths params targs = 0 ->
+            Generic_variant.substitute (List.combine params targs) payload
+        | _ -> payload);
   let owner_summaries = ref StringMap.empty in
   let owner_scope = ref None in
   let discovering_owner_facts = ref false in
@@ -14900,6 +14945,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                         Option.fold ~none:false ~some:(visit seen) payload)
                         cases
                   | None -> false))
+      | Ast.TypeVariant (_, _, targs) when List.exists (visit seen) targs -> true
       | Ast.TypeVariant (name, _, _) ->
           if StringSet.mem name seen then false
           else
@@ -15098,11 +15144,16 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            | Some cases -> List.fold_left (fun acc (_, payload) ->
                Option.fold ~none:acc ~some:(visit seen acc) payload) guards cases
            | None -> guards)
-      | Ast.TypeVariant (name, _, _) -> visit seen guards (Ast.TypeNamed name)
+      | Ast.TypeVariant (name, _, targs) ->
+          List.fold_left (visit seen) guards (Ast.TypeNamed name :: targs)
       | Ast.TypeTuple parts -> List.fold_left (visit seen) guards parts
       | Ast.TypeExists (_, _, body) -> visit seen guards body
       | _ -> guards
     in
+    if StringMap.is_empty (visit StringSet.empty StringMap.empty ret) then
+      raise (TypeError (loc,
+        "a guard annotation needs a returned linear struct or view, or a \
+         variant or tuple with one"));
     visit StringSet.empty guards ret
   in
   let declared_lock_acquires, lock_guard_types =
@@ -15692,8 +15743,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           (Hashtbl.find_opt variant_defs name) in
     match ty with
     | Ast.TypeView (name, _) -> name = kind
-    | Ast.TypeNamed name | Ast.TypeIndexed (name, _)
-    | Ast.TypeVariant (name, _, _) -> name = kind || nested name
+    | Ast.TypeNamed name | Ast.TypeIndexed (name, _) -> name = kind || nested name
+    | Ast.TypeVariant (name, _, targs) ->
+        name = kind || nested name || List.exists (contains_witness kind seen) targs
     | Ast.TypeBorrow ty | Ast.TypeBorrowMut ty | Ast.TypeSink ty
     | Ast.TypeExists (_, _, ty) | Ast.TypeArray (ty, _)
     | Ast.TypeArraySym (ty, _) -> contains_witness kind seen ty

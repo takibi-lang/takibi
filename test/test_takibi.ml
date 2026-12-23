@@ -33796,6 +33796,103 @@ fn f() { let mut r: Ref[7, 3] = { 7, 3 }; let mut q: Ref[7, 4] = { 7, 4 };
     bad "two parameters with hidden parts and two identities"
       (call (hidden "x" ^ ", " ^ hidden "y") "Maybe::Just(r), Maybe::Just(o)") ]
 
+(* GitHub issues #2105, #2098, #2244, #2089: what a type holds is read from
+   a generic variant's type arguments too, not only from its declaration. *)
+let type_argument_walk_tests =
+  let generic = "generic variant Maybe(T: type) { Nothing; Just(T); }\n" in
+  let bad ?(prefix = generic) name message src =
+    Alcotest.test_case (name ^ " is refused") `Quick
+      (expect_type_error message (prefix ^ src)) in
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick
+    (expect_ok (generic ^ src)) in
+  let witness ty value arm = Printf.sprintf
+    {|linear view Current[g: usize];
+let mut epoch: usize = 1;
+fn begin(e: usize @ g) -> Current[g] { return view Current[g]; }
+fn end(c: sink Current[g]) {}
+fn replace() !{changes_witness_Current} { epoch = epoch + 1; }
+fn f() { let m: %s = %s; replace(); %s }|} ty value arm in
+  let live = "witness change 'replace' cannot run while 'm' contains a live Current witness" in
+  let one = "match m { Maybe::Just(c) => { end(c); } Maybe::Nothing => {} }" in
+  let locks result ret call = Printf.sprintf
+    {|linear struct Outer[n: usize] { w: usize @ n; }
+linear struct Inner[n: usize] { w: usize @ n; }
+fn low() -> Inner[1] !{acquires_lock_10_low, lock_guard_10_low} {
+  let mut g: Inner[1] = { 1 }; return g; }
+fn low_release(g: sink Inner[n]) {}
+fn high_release(g: sink Outer[n]) {}
+fn try_high() -> %s !{acquires_lock_30_high, lock_guard_30_high} {
+  let mut g: Outer[1] = { 1 }; return %s; }
+fn f() { %s }|} result ret call in
+  let order = "lock order violation: cannot acquire 'low' (rank 10) while holding 'high' (rank 30)" in
+  let stack result body = Printf.sprintf
+    {|let mut other: [u8; 8];
+let mut byte: u8;
+fn id(s: [u8; 8..]) -> [u8; 8..] { return s; }
+fn wrap(p: *u8) -> Maybe(*u8) { return Maybe::Just(p); }
+fn leak() -> %s { %s }|} result body in
+  let local = "let mut b: [u8; 8]; zero_fill(b as []u8); let s: [u8; 8..] = id(b as []u8); " in
+  let lease = "linear struct Lease[n: usize] { slot: usize @ n; }\n" in
+  let arity = "indexed struct 'Lease' expects 1 static argument(s), got 2" in
+  let owner arm = projected_lock_fixture ^ generic ^ Printf.sprintf {|
+fn drop_pin(pin: sink RegionPin(ProofRecord)[p,k]) !{unsafe} {
+    match region_unpin(pin) {
+        RegionUnpin(ProofRecord)::Unpinned => {}
+        RegionUnpin(ProofRecord)::Last(slot) => { region_slot_abandon(slot); }
+    }
+}
+fn f(o: sink ProofOwner[p,k]) !{locks, unsafe} {
+    match Maybe::Just(o) {
+        Maybe::Nothing => {}
+        Maybe::Just(owner) => { let pin = owner.pin; %s drop_pin(pin); }
+    }
+}
+|} arm in
+  [ bad "a witness in a variant over its change (#2105)" live
+      (witness "Maybe(Current[1])" "Maybe::Just(begin(1))" one);
+    bad "a witness two variants deep" live
+      (witness "Maybe(Maybe(Current[1]))" "Maybe::Just(Maybe::Just(begin(1)))"
+         ("match m { Maybe::Just(m2) => { match m2 { Maybe::Just(c) => { end(c); } Maybe::Nothing => {} } } Maybe::Nothing => {} }"));
+    ok "a change after the witness has ended"
+      (witness "Maybe(usize)" "Maybe::Just(1)" "");
+    bad "a lower lock under a guard from a try-lock (#2098)" order
+      (locks "Maybe(Outer[1])" "Maybe::Just(g)"
+         "match try_high() { Maybe::Just(g) => { let l = low(); low_release(l); high_release(g); } Maybe::Nothing => {} }");
+    ok "a lower lock after that guard has ended"
+      (locks "Maybe(Outer[1])" "Maybe::Just(g)"
+         "match try_high() { Maybe::Just(g) => { high_release(g); let l = low(); low_release(l); } Maybe::Nothing => {} }");
+    bad "a guard annotation without a guard type" "a guard annotation needs a returned linear struct or view"
+      "linear opaque struct Q;\nextern fn lock() -> *Q !{lock_guard_10_low};";
+    bad "a stack slice out of two variants (#2089)" "cannot be returned from this function"
+      (stack "[u8; 8..]" (local ^ "let m = Maybe::Just(Maybe::Just(s)); match m { Maybe::Just(z) => { match z { Maybe::Just(q) => { return q; } Maybe::Nothing => {} } } Maybe::Nothing => {} } return other as []u8;"));
+    bad "a stack pointer inside a returned variant" "cannot be returned from this function"
+      (stack "Maybe(*u8)" "let mut b: u8 = 0; return wrap(&b);");
+    ok "a global's pointer inside a returned variant"
+      (stack "Maybe(*u8)" "return wrap(&byte);");
+    bad "a type argument with an index too many" arity
+      (lease ^ "fn f() -> Maybe(Lease[1, 2]) { return Maybe::Nothing; }");
+    bad "the same under exists" arity
+      (lease ^ "fn f() -> Maybe(exists n: usize. Lease[n, 2]) { return Maybe::Nothing; }");
+    bad "a type argument without its index" "requires 1 static argument(s)"
+      (lease ^ "fn f() -> Maybe(Lease) { return Maybe::Nothing; }");
+    bad "a type argument with an unknown index" "static name 'zz' is not bound"
+      (lease ^ "fn f() { let x: Maybe(Lease[zz]) = Maybe::Nothing; }");
+    bad "an address as a number" "a global address static argument requires sort addr"
+      (lease ^ "let mut a: u8;\nfn f() -> Maybe(Lease[&a]) { return Maybe::Nothing; }");
+    bad "an incomplete struct as a type argument" "is incomplete and may only be used behind a pointer"
+      "opaque struct Op;\nfn f(p: Maybe(Op)) {}";
+    Alcotest.test_case "a held lock dropped out of a variant is refused (#2244)" `Quick
+      (expect_region_error "a bare held pin must be released" (owner ""));
+    Alcotest.test_case "a held lock released out of a variant is accepted" `Quick
+      (fun () -> ignore (infer_regions
+         (owner "unlock_cell(&region_pin_record(pin).mutex);")));
+    Alcotest.test_case "an external with an owner in a variant is refused" `Quick
+      (expect_region_error "external declaration cannot carry a protected owner"
+         (projected_lock_fixture ^ generic
+          ^ "extern fn give() -> Maybe(exists p: addr. exists k: usize. ProofOwner[p,k]);"));
+    ok "a type argument that names a signature's index"
+      "struct Ref[n: usize, k: usize] { m: usize @ n; id: usize @ k; }\nfn f(x: Maybe(exists k: usize. Ref[n, k]), m: usize @ n) {}" ]
+
 (* GitHub issues #2145, #2144, #2146: a number whose type is still open is
    judged by the type that the rest of the program gives it. *)
 let open_number_tests =
@@ -44873,6 +44970,7 @@ let named_groups_unisolated = [
   "stored-type", stored_type_tests;
   "shared-instance", shared_instance_tests;
   "hidden-identity", hidden_identity_tests;
+  "type-argument-walk", type_argument_walk_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
   "function-names", function_name_tests;
