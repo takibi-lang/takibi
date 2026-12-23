@@ -2434,3 +2434,10 @@ A checker rule; code generation is not touched. The compiler with it compiles
 the 31 kernel commands of a build to the same objects as the compiler of the
 stack below it. No kernel source changes. The pool workload is not repeated.
 Adopted.
+
+## #85 the riscv32 event wait (measured)
+
+Only `kernel/arch/riscv` and the riscv32 harness change; no file that an
+arm64 image links does. riscv32: two words per hart, 32 bytes of .bss
+(`event_pending`, `event_sleeping`), linked by the QEMU and SoC harnesses.
+Adopted.

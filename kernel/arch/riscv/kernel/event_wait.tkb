@@ -1,0 +1,84 @@
+// The retained event behind interrupt_wait and interrupt_notify on riscv32
+// (GitHub issue #85, decisions D15 and D61; docs/EVENT_WAIT_PORTING.md 2.2).
+// arm64 has a one-bit event register per core that SEV and every exception
+// return set and WFE consumes. RISC-V has none, so each hart has two words:
+//   event     set by a notify and by every trap return, cleared by a wait;
+//   sleeping  1 from before the look at `event` until after the wfi, so that
+//             a notify knows which harts need an interrupt.
+//
+// ORDER. No wake is lost (kernel/models/EventWait.tla, one control for each
+// fence and step named here):
+//   notify: fence; event = 1 for every hart; fence; ring the sleeping ones
+//   wait:   clear SIE; sleeping = 1; fence; wfi unless event is 1;
+//           sleeping = 0; event = 0; fence; put SIE back
+// - Of a notify and a wait, one sees the other: the wait sees `event`, or
+//   the notify sees `sleeping` and its SSWI stays pending until SIE is back.
+// - With SIE clear no handler runs between the look and the wfi. An
+//   interrupt that comes then stays pending and ends the wfi; one that came
+//   before set `event` when its trap returned.
+// - The notify's first fence and the wait's last one belong to the caller's
+//   predicate: who consumes an event must then see what it announced.
+//
+// ONE SSWI, TWO USES. A notify rings with riscv_ipi_send and sets no reason
+// bit (kernel/arch/riscv/kernel/ipi_reason.tkb); its news is `event`, stored
+// before it rings. A stop's news is its reason bit, also stored first. So
+// the two can share one pending SSIP:
+// - The wfi ends for either ring. The wait never clears SSIP: the handler
+//   does, once SIE is back, and it always reads the reason word. A stop is
+//   therefore served even if the only ring was a notify's.
+// - No handler runs while `sleeping` is 1, so none can clear a notify's
+//   ring before it has ended the wfi.
+// - A stop alone ends a wait early, and its trap return leaves `event` set
+//   for the next one. Callers look at their predicate again after each wait.
+//
+// Current limitations (2026-12-23):
+// - The compiler does not call these yet; interrupt_wait and
+//   interrupt_notify are still refused on riscv32.
+// - A caller that waits in a loop with SIE clear spins while an enabled
+//   interrupt is pending, since nothing takes it.
+// - On the takibi-hardware SoC wfi is a no-op: a wait there is a poll.
+use "kernel/lib/atomic_word.tkb";
+use "kernel/arch/@/kernel/csr_bits.tkb";
+use "kernel/arch/@/kernel/ipi.tkb";
+
+private let mut event_pending: [AtomicWord; RISCV_MAX_HARTS];
+private let mut event_sleeping: [AtomicWord; RISCV_MAX_HARTS];
+
+fn arch_event_notify() {
+    fence();
+    for hart: usize in 0..<RISCV_MAX_HARTS {
+        atomic_word_store(&event_pending[hart], 1);
+    }
+    fence();
+    for hart: usize in 0..<RISCV_MAX_HARTS {
+        if (atomic_word_load(&event_sleeping[hart]) != 0) {
+            riscv_ipi_send(hart);
+        }
+    }
+}
+
+// May return early; the caller looks at its predicate again. The hart is
+// read after SIE is clear, when nothing can move the caller to another one.
+fn arch_event_wait() {
+    let found: usize = csrr_sstatus() & RISCV_SSTATUS_SIE;
+    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
+    let hart: usize = read_tp() & 3;
+    atomic_word_store(&event_sleeping[hart], 1);
+    fence();
+    if (atomic_word_load(&event_pending[hart]) == 0) { wfi(); }
+    atomic_word_store(&event_sleeping[hart], 0);
+    atomic_word_store(&event_pending[hart], 0);
+    fence();
+    csrw_sstatus(csrr_sstatus() | found);
+}
+
+// Every trap return on this hart, as arm64's ERET does
+// (kernel/arch/riscv/kernel/trap.tkb).
+inline fn riscv_event_trap_return() {
+    atomic_word_store(&event_pending[read_tp() & 3], 1);
+}
+
+// Whether `hart` is between the two stores of `sleeping`.
+inline fn riscv_event_is_sleeping(hart: {0..<RISCV_MAX_HARTS as usize}) -> bool {
+    return atomic_word_load(&event_sleeping[hart]) != 0;
+}

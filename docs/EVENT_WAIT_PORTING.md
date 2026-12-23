@@ -1,6 +1,6 @@
 # Event waiting on RISC-V and AMD64 (GitHub issue #85)
 
-Design note only; no kernel or compiler code changes. It states the
+Design note. It states the
 contract the kernel gets from `interrupt_wait()` / `interrupt_notify()` on
 arm64, maps it to RISC-V and AMD64 with a lost-wakeup argument for each,
 and lists what a RISC-V arch layer must provide.
@@ -96,6 +96,10 @@ version of this note (2026-12-23):
   interrupts masked (the park loops).
 
 The IPI is the ACLINT SSWI (D58).
+
+`kernel/arch/riscv/kernel/event_wait.tkb` implements it as `arch_event_wait`
+and `arch_event_notify`; its header says how one SSWI serves both a notify
+and a stop. The compiler does not lower the two builtins to them yet.
 
 Lost-wakeup argument: (a) a local ISR before the mask sets `event[self]`
 on its return, so the check skips `wfi`; (b) a local interrupt after the

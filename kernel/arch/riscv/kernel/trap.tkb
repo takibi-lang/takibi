@@ -31,6 +31,7 @@ use "kernel/arch/riscv/kernel/trap_frame.tkb";
 use "kernel/arch/@/kernel/csr_bits.tkb";
 use "kernel/arch/@/kernel/ipi_reason.tkb";
 use "kernel/arch/@/kernel/irq_ordinary.tkb";
+use "kernel/arch/@/kernel/event_wait.tkb";
 
 exception_entry riscv_trap_entry {
     frame: TrapFrame;
@@ -194,5 +195,6 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
                 trap_frame_word(&frame, offsetof(TrapFrame, stval)));
         }
     }
+    riscv_event_trap_return();
     return frame_sp;
 }

@@ -117,7 +117,8 @@ TRAP_ENTRY = "riscv_trap_entry"
 ASM_ENTRIES = "main secondary_main " + TRAP_ENTRY
 # GitHub issue #1881: the only symbols that may hold a wfi -- entry.S's two
 # parks (SIE clear since reset) and the #1875 helpers in timer.tkb.
-WFI_SYMBOLS = "secondary park riscv_park_wait riscv_wait_then_take_interrupt"
+WFI_SYMBOLS = ("secondary park riscv_park_wait riscv_wait_then_take_interrupt "
+               "arch_event_wait")
 TRIPLE = "riscv32-unknown-none-elf"
 BOOT = b"takibi riscv32 kernel: S-mode entry\n"
 EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
@@ -125,6 +126,8 @@ EXPECTED = (BOOT + b"PASS riscv32 traps: breakpoint illegal-instruction timer\n"
             + b"PASS riscv32 timers: every hart ticked on its own timer\n"
             + b"PASS riscv32 stops: debug while masked, quiescent at the "
             + b"unmask\n"
+            + b"PASS riscv32 events: before, asleep, with a stop, after an "
+            + b"interrupt\n"
             + b"PASS riscv32 spin: registers survived a tick inside the loop\n"
             + b"PASS riscv32 dma: zicbom clean\n"
             + b"PASS riscv32 plic: claim uart complete\n"
@@ -186,14 +189,43 @@ TRAP_MASKED = "irq_ordinary_masked());"
 TRAP_ACK = "            riscv_ipi_acknowledge();\n"
 TRAP_SERVE = ("                if (reasons != 0) { "
               "riscv_trap_stop_requested(reasons); }\n")
+# GitHub issue #85: arch_event_wait and arch_event_notify
+# (kernel/arch/riscv/kernel/event_wait.tkb). QEMU runs every store in order,
+# so the fences are the model's to check (kernel/models/EventWait.tla).
+EVENT_PASS = STOPS_PASS + (b"PASS riscv32 events: before, asleep, with a "
+                           b"stop, after an interrupt\n")
+EVENT_FAIL = STOPS_PASS + b"FAIL riscv32 events: "
+EVENT_BEFORE = EVENT_FAIL + b"a notify before the wait was lost\n"
+EVENT_ASLEEP = EVENT_FAIL + b"a notify did not wake a sleeping hart\n"
+EVENT_STOP = EVENT_FAIL + b"a stop on a notify's SSWI was not served once\n"
+EVENT_TRAP = EVENT_FAIL + b"an interrupt before the wait was lost\n"
+EVENT_SIE = EVENT_FAIL + b"the wait changed sstatus.SIE\n"
+EVENT_WAIT = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                          "event_wait.tkb")
+EVENT_USE = 'use "kernel/arch/@/kernel/event_wait.tkb";\n'
+EVENT_RESTORE = "    csrw_sstatus(csrr_sstatus() | found);\n"
+# name, what, the text in event_wait.tkb, its plant, the expected line.
+EVENT_PLANTS = [
+    ("event-not-set", "a notify that sets no event",
+     "        atomic_word_store(&event_pending[hart], 1);\n", "",
+     EVENT_BEFORE),
+    ("event-no-ring", "a notify that rings no sleeping hart",
+     "            riscv_ipi_send(hart);\n", "", EVENT_ASLEEP),
+    ("event-eats-ssip", "a wait that clears SSIP itself", EVENT_RESTORE,
+     "    csrw_sip(csrr_sip() & (RISCV_WORD_ONES ^ RISCV_SIP_SSIP));\n"
+     + EVENT_RESTORE, EVENT_STOP),
+    ("event-sets-sie", "a wait that always ends with SIE set",
+     "csrr_sstatus() & RISCV_SSTATUS_SIE;", "RISCV_SSTATUS_SIE;", EVENT_SIE)]
+# trap.tkb plant: a trap return that sets no event.
+TRAP_EVENT = "    riscv_event_trap_return();\n"
 # GitHub issue #1841 slice 19: one tick inside el1_preempt_spin's loop.
-SPIN_PASS = STOPS_PASS + (b"PASS riscv32 spin: registers survived a tick "
+SPIN_PASS = EVENT_PASS + (b"PASS riscv32 spin: registers survived a tick "
                            b"inside the loop\n")
-SPIN_NO_TICK = STOPS_PASS + (b"FAIL riscv32 spin: no single tick during the "
+SPIN_NO_TICK = EVENT_PASS + (b"FAIL riscv32 spin: no single tick during the "
                               b"spin\n")
-SPIN_OUTSIDE = STOPS_PASS + (b"FAIL riscv32 spin: the tick's sepc is not "
+SPIN_OUTSIDE = EVENT_PASS + (b"FAIL riscv32 spin: the tick's sepc is not "
                               b"inside the loop\n")
-SPIN_REGISTER = STOPS_PASS + (b"FAIL riscv32 spin: a register did not "
+SPIN_REGISTER = EVENT_PASS + (b"FAIL riscv32 spin: a register did not "
                                b"survive the tick\n")
 # boot.tkb plant: the timer is never armed for the spin. el1_preempt_spin.S
 # plants: the loop changes t4, as a trap path that lost it would; the begin
@@ -497,6 +529,26 @@ def slides_expected(deck):
             number, count, draw,
             slides.shown_sum(deck.shape, deck.slides[number - 1]))
     return out
+
+
+def build_planted_event(takibi, lane, out, name, main_text, needle, plant):
+    """A kernel with a planted copy of event_wait.tkb, which boot.tkb and
+    trap.tkb both use, so trap.tkb is copied too, to name the plant (#85)."""
+    with open(EVENT_WAIT) as f:
+        text = f.read()
+    if text.count(needle) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, needle, EVENT_WAIT))
+    plant_dir = os.path.join(out, name)
+    os.makedirs(plant_dir, exist_ok=True)
+    plant_file = os.path.join(plant_dir, "event_wait.tkb")
+    with open(plant_file, "w") as f:
+        f.write(text.replace(needle, plant))
+    plant_use = 'use "%s";\n' % os.path.relpath(plant_file, ROOT).replace(
+        os.sep, "/")
+    return build_planted_arch(takibi, lane, out, name, TRAP, TRAP_USE,
+                              main_text.replace(EVENT_USE, plant_use),
+                              EVENT_USE, plant_use)
 
 
 def compile_main(takibi, main, obj, platform):
@@ -945,6 +997,18 @@ def main(argv):
                       main_text=main_text.replace(STOPS_UNMASK_CALL,
                                                   STOPS_UNMASK_BARE)),
          STOPS_UNMASK, MACHINE, SMP))
+    if main_text.count(EVENT_USE) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, EVENT_USE, MAIN))
+    event_cases = [
+        (what, build_planted_event(takibi, lane, out, name, main_text,
+                                   needle, plant), expected, MACHINE, SMP)
+        for name, what, needle, plant, expected in EVENT_PLANTS]
+    event_cases.append(
+        ("a trap return that sets no event",
+         build_planted_arch(takibi, lane, out, "event-no-trap", TRAP,
+                            TRAP_USE, main_text, TRAP_EVENT, ""),
+         EVENT_TRAP, MACHINE, SMP))
     with open(os.path.join(ARCH_BOOT, "entry.S")) as f:
         entry_text = f.read()
     if entry_text.count(START_DTB) != 1:
@@ -952,7 +1016,7 @@ def main(argv):
                          % (lane, START_DTB))
     no_dtb = build_kernel(takibi, os.path.join(out, "no-dtb"),
                           entry_text.replace(START_DTB, ""))
-    for name, k, expected, machine, smp in stops_cases + [
+    for name, k, expected, machine, smp in stops_cases + event_cases + [
             ("an entry that does not keep the DTB address", no_dtb,
              MEMORY_FAIL, MACHINE, SMP),
             ("a hart that does not pass the ring on", ring_drop, RING_BROKEN,
@@ -1065,7 +1129,9 @@ def main(argv):
                 "with a changed register, "
                 "an unmask that ignores deferred stops, a quiescent stop "
                 "taken while masked, SSIP cleared after serving, an entry "
-                "that loses the DTB address, "
+                "that loses the DTB address, a notify that sets no event or "
+                "rings no sleeping hart, a wait that clears SSIP or always "
+                "sets SIE, a trap return that sets no event, "
                 "aclint=off and -smp 2 print their FAIL lines; a wrong "
                 "expected line, a hung kernel "
                 "start and the double breakpoint "
@@ -1074,7 +1140,7 @@ def main(argv):
                 "image check refuses "
                 "SIE set around a flag loop and riscv_wait_for_interrupt "
                 "brought back",
-                cases=len(cases) + 27)
+                cases=len(cases) + 32)
     return 0
 
 

@@ -14,18 +14,21 @@
 //      debug stop is served at once, also when it arrives during the
 //      handler, the quiescent one only at the unmask (#1841 slice 21);
 //      prints PASS;
-//   6. takes one timer interrupt inside el1_preempt_spin's loop (#1841
+//   6. waits with arch_event_wait for arch_event_notify (#85): notified
+//      before the wait and in its sleep, by its own hart and by another,
+//      with a stop on the same SSWI, and after an interrupt; prints PASS;
+//   7. takes one timer interrupt inside el1_preempt_spin's loop (#1841
 //      slice 19) and prints PASS when its registers survived;
-//   7. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
+//   8. turns Sv32 on through the arch mmu API (#1841 slice 15: the kernel
 //      identity, a root and kernel_mmu_activate), checks that the live
 //      tables keep W^X and that activating a root under ASID 0 flushes,
 //      and prints PASS;
-//   8. takes every address slot of the process stack window, finds the next
+//   9. takes every address slot of the process stack window, finds the next
 //      one refused, maps two stacks through it and gives everything back
 //      (#1841 slice 20), and prints PASS;
-//   9. reads the RAM region from the DTB as the kernel's boot does
+//  10. reads the RAM region from the DTB as the kernel's boot does
 //      (platform_memory_detect, #1841 slice 21) and prints PASS;
-//  10. copies a small user program into a user page and enters U through
+//  11. copies a small user program into a user page and enters U through
 //      riscv_trap_resume. The program writes one line with the rv32 Linux
 //      write call and exits; exit prints the user PASS line and stops
 //      through the SiFive test finisher.
@@ -38,6 +41,7 @@ use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/kernel/ipi.tkb";
 use "kernel/arch/@/kernel/ipi_reason.tkb";
 use "kernel/arch/@/kernel/irq_ordinary.tkb";
+use "kernel/arch/@/kernel/event_wait.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/platform/soc_i9/memory.tkb";
 use "kernel/arch/@/kernel/plic.tkb";
@@ -224,6 +228,30 @@ fn stops_debug_fail_line() -> []const u8 {
 
 fn stops_unmask_fail_line() -> []const u8 {
     return bs"FAIL riscv32 stops: the deferred stop was not served at the unmask\n";
+}
+
+fn event_pass_line() -> []const u8 {
+    return bs"PASS riscv32 events: before, asleep, with a stop, after an interrupt\n";
+}
+
+fn event_before_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 events: a notify before the wait was lost\n";
+}
+
+fn event_asleep_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 events: a notify did not wake a sleeping hart\n";
+}
+
+fn event_stop_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 events: a stop on a notify's SSWI was not served once\n";
+}
+
+fn event_trap_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 events: an interrupt before the wait was lost\n";
+}
+
+fn event_sie_fail_line() -> []const u8 {
+    return bs"FAIL riscv32 events: the wait changed sstatus.SIE\n";
 }
 
 fn memory_pass_line() -> []const u8 {
@@ -685,6 +713,130 @@ fn stops_check() {
     uart_puts(stops_pass_line());
 }
 
+// GitHub issue #85: arch_event_wait on hart 1, notified by hart 0. Every
+// wait has the hart's own timer as a watchdog, so a lost wake ends in a
+// FAIL line: a wait that took longer than half of it slept through its
+// notify. Each case starts with no event left over.
+const EVENT_WATCHDOG_TICKS: usize = 10;
+const EVENT_READY: usize = 1;
+const EVENT_SENT: usize = 2;
+const EVENT_SLEEPS: usize = 3;
+const EVENT_SLEEPS_OPEN: usize = 4;
+const EVENT_DONE: usize = 5;
+let mut event_phase: AtomicWord;
+// Written by hart 1 before it stores EVENT_DONE.
+let mut event_before_ok: bool;
+let mut event_asleep_ok: bool;
+let mut event_stop_ok: bool;
+let mut event_trap_ok: bool;
+let mut event_sie_ok: bool;
+
+// Leaves this hart with no event: sets its own, and a wait consumes it.
+// Call with sstatus.SIE clear, or a trap may set another.
+fn event_drain() {
+    riscv_event_trap_return();
+    arch_event_wait();
+}
+
+fn event_wait_was_short() -> bool {
+    let limit: usize = tick_interval * EVENT_WATCHDOG_TICKS;
+    riscv_timer_arm(limit);
+    let (start, start_hi) = riscv_time_now_lo_hi();
+    arch_event_wait();
+    let (end, end_hi) = riscv_time_now_lo_hi();
+    riscv_timer_disarm();
+    return end - start < limit / 2;
+}
+
+fn event_sie_is(on: bool) -> bool {
+    return ((csrr_sstatus() & RISCV_SSTATUS_SIE) != 0) == on;
+}
+
+// Hart 1's part. The timer interrupt is enabled since its own ticks, the
+// software interrupt since stop_target.
+fn event_target() {
+    riscv_interrupts_off();
+    event_drain();
+    atomic_word_store(&event_phase, EVENT_READY);
+    stop_await(&event_phase, EVENT_SENT);
+    event_before_ok = event_wait_was_short();
+    event_sie_ok = event_sie_is(false);
+
+    event_drain();
+    atomic_word_store(&event_phase, EVENT_SLEEPS);
+    event_asleep_ok = event_wait_was_short();
+    event_sie_ok = event_sie_ok && event_sie_is(false);
+    // Take the notify's SSWI, still pending.
+    riscv_interrupts_on();
+    riscv_interrupts_off();
+
+    // Hart 0 sets a stop's reason bit and rings only for its notify.
+    let stops: usize = atomic_word_load(&stop_debug_served);
+    event_drain();
+    riscv_interrupts_on();
+    atomic_word_store(&event_phase, EVENT_SLEEPS_OPEN);
+    event_stop_ok = event_wait_was_short();
+    event_sie_ok = event_sie_ok && event_sie_is(true);
+    riscv_interrupts_off();
+    event_stop_ok = event_stop_ok &&
+        atomic_word_load(&stop_debug_served) == stops + 1;
+
+    // One timer interrupt, taken before the wait. Its handler disarms.
+    event_drain();
+    let ticks: usize = riscv_trap_timer_count(1);
+    riscv_timer_arm(1);
+    riscv_interrupts_on();
+    let (start, start_hi) = riscv_time_now_lo_hi();
+    while (riscv_trap_timer_count(1) == ticks) {
+        let (now, now_hi) = riscv_time_now_lo_hi();
+        if (now - start > tick_interval) { break; }
+    }
+    riscv_interrupts_off();
+    event_trap_ok = event_wait_was_short();
+    atomic_word_store(&event_phase, EVENT_DONE);
+}
+
+// Hart 0: until hart 1 has reported `phase` and is in its wfi. `sleeping`
+// comes a few instructions before the wfi, so give it a tenth of a tick.
+fn event_await_asleep(phase: usize) {
+    stop_await(&event_phase, phase);
+    let (start, start_hi) = riscv_time_now_lo_hi();
+    while (riscv_event_is_sleeping(1) == false) {
+        let (now, now_hi) = riscv_time_now_lo_hi();
+        if (now - start > tick_interval) { return; }
+    }
+    let (seen, seen_hi) = riscv_time_now_lo_hi();
+    while (true) {
+        let (now, now_hi) = riscv_time_now_lo_hi();
+        if (now - seen > tick_interval / 10) { return; }
+    }
+}
+
+fn event_check() {
+    if (stop_await(&event_phase, EVENT_READY)) { arch_event_notify(); }
+    atomic_word_store(&event_phase, EVENT_SENT);
+    event_await_asleep(EVENT_SLEEPS);
+    arch_event_notify();
+    event_await_asleep(EVENT_SLEEPS_OPEN);
+    riscv_ipi_reason_set(1, IPI_REASON_DEBUG_STOP);
+    arch_event_notify();
+    let done: bool = stop_await(&event_phase, EVENT_DONE);
+    // The same hart notifies, then waits.
+    event_drain();
+    arch_event_notify();
+    let own_ok: bool = event_wait_was_short();
+    if (done == false || event_before_ok == false || own_ok == false) {
+        stops_fail(event_before_fail_line());
+    }
+    if (event_asleep_ok == false) { stops_fail(event_asleep_fail_line()); }
+    if (event_stop_ok == false) { stops_fail(event_stop_fail_line()); }
+    if (event_trap_ok == false) { stops_fail(event_trap_fail_line()); }
+    if (event_sie_ok == false || event_sie_is(false) == false) {
+        stops_fail(event_sie_fail_line());
+    }
+    uart_puts(event_pass_line());
+}
+
 // GitHub issue #1841 slice 21: the kernel's boot reads its RAM through this
 // same function; entry.S kept the DTB address for it.
 fn memory_check(dtb: usize) !{unsafe} {
@@ -780,7 +932,10 @@ fn secondary_main(hartid: usize) !{unsafe} {
     riscv_ipi_send(next);
     // #1675: this hart's own timer, armed here, never by another hart.
     own_ticks(hartid);
-    if (hartid == 1) { stop_target(); }
+    if (hartid == 1) {
+        stop_target();
+        event_target();
+    }
 }
 
 fn sv32_mapped(result: Sv32MapResult) -> bool {
@@ -1106,6 +1261,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     ring_check(dtb);
     timers_check();
     stops_check();
+    event_check();
     preempt_spin_check();
     dma_check();
     plic_check();
