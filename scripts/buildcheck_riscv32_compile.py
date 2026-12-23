@@ -686,6 +686,9 @@ ARCH_ROOTS = [
     # evidence that uses them is linked by riscv32-kernel-qemu.
     (["kernel/kernel/ddb_output.tkb"],
      "kernel/arch/riscv/kernel/debug_uart.tkb"),
+    # Slice 24: the rv32 numbers onto the dispatcher's.
+    (["kernel/arch/riscv/kernel/syscall_number.tkb"],
+     "kernel/arch/riscv/kernel/syscall_number.tkb"),
 ]
 # Roots whose closure uses region built-ins (IoHandle), compiled with
 # --regions and the harness's +m,+a as the kernel images are (the region
@@ -750,18 +753,37 @@ CORE_SET = [
     "kernel/arch/riscv/kernel/event_wait.tkb",
     # #1841 slice 22: no block device yet, behind memory.tkb's interface.
     "kernel/platform/soc_i9/block_absent.tkb",
+    # #1841 slice 24: the syscall layer, over riscv syscall_entry,
+    # signal_frame and syscall_number, with the network and the fan absent.
+    # It defines the four deliveries process.tkb calls and uncovers the
+    # names below.
+    "kernel/platform/soc_i9/net_absent.tkb",
+    "kernel/platform/soc_i9/fan_absent.tkb",
+    "kernel/kernel/syscall.tkb",
 ]
-CORE_FRONTIER = ("type-check", "Undefined function: kernel_signal_return_deliver")
+CORE_FRONTIER = ("type-check", "Undefined function: "
+                 "syscall_test_lifecycle_persistent_shell_clear")
 # The functions the core set's type-check reports undefined (#1841 slice
 # 7). The first diagnostic alone does not move when a slice defines a name
 # reported later, so the whole set is pinned: a new name is a regression,
 # and a name gone without its removal here is an unrecorded advance. A
 # function whose body already failed may hide further names, so a slice
 # can also add names it uncovers; it records them here.
+# #1841 slice 24: the first group is a riscv user_entry.S and its resumes
+# (slice 25); the second is what kernel/init/production.tkb and exec.tkb
+# define; the third is the platform's shutdown and the hang report.
 CORE_UNDEFINED = frozenset("""
-kernel_signal_return_deliver
-kernel_signal_return_deliver_selected
-kernel_syscall_uart_deliver kernel_syscall_wait4_deliver
+el0_selected_context_resume frame_any_resume kernel_idle_block_enter
+
+kernel_ext2_reclaim_drained_note kernel_init_boot_fixture_poll
+kernel_process_child_exec_prepare kernel_process_child_exec_reap
+kernel_syscall_persistent_shell_active
+kernel_syscall_persistent_shell_checkpoint_selected
+kernel_syscall_private
+syscall_test_lifecycle_listener_ready_label
+syscall_test_lifecycle_persistent_shell_clear
+
+platform_shutdown uart_irq_hang_active_cpu
 """.split())
 UNDEFINED_RE = re.compile(r"Undefined function: ([A-Za-z_][A-Za-z_0-9]*)")
 # The core set's other diagnostics, (file, message) (#1841 slice 16). Until

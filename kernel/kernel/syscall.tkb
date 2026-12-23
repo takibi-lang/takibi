@@ -9436,7 +9436,7 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
     kernel_activity_note_syscall(raw_number);
     workload_ordinary_placement_note_syscall(number);
     let mut ext2_reader: SyscallExt2Reader = { false };
-    let is_syscall: bool = syndrome_class(esr) == SYNDROME_CLASS_SYSCALL;
+    let is_syscall: bool = syndrome_class(esr) == SYSCALL_SYNDROME_CLASS;
     let frame: MaybeFrame = match frame_sp {
         0 => {
             if (is_syscall) {
@@ -11592,7 +11592,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
     };
-    if (syndrome_class(esr) != SYNDROME_CLASS_SYSCALL) { return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority); }
+    if (syndrome_class(esr) != SYSCALL_SYNDROME_CLASS) { return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority); }
     // GitHub issue #1953: a listener whose last reference went with
     // connections queued (an exit's reap, exec's close-on-exec, dup3 over
     // it) is reset and freed by the next syscall; one load when none is.

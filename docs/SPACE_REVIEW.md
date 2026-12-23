@@ -2454,3 +2454,15 @@ programs it refused before, and generates nothing.
 One new kernel source, `kernel/platform/soc_i9/block_absent.tkb`: six functions
 that answer "no device", no data. No image links it yet and no file an arm64
 image links changes, so the measurement of the previous review is reused.
+
+## #1841 slice 24 the syscall layer on riscv32 (object comparison)
+
+arm64: the copy of received bytes to the user moves from `kernel/net/tcp.tkb`
+into both network drivers. In the four kernel objects `tcp_retained_rx_read`
+shrinks from 388 to 380 bytes, some read-only constants change places, and
+nothing else that is linked changes. No data, storage or pool changes, so the
+pool measurement of the previous review is reused.
+
+riscv32: the absent network, the absent fan and three arch files. No image
+links them. The absent network's only storage is one word, whose address names
+the capability.

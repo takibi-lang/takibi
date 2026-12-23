@@ -1,0 +1,70 @@
+// GitHub issue #1841 slice 24: the machine context of a signal frame, under
+// the names kernel/arch/arm64/kernel/signal_frame.tkb gives neutral code. This
+// version refuses: no handler runs on riscv32 yet, so it writes no context and
+// accepts none.
+//
+// A riscv32 handler returns through a page the kernel maps, which Linux keeps
+// in its vDSO (struct sigaction has no sa_restorer there). GitHub issue #1563
+// decides that page and has yet to add it. Until then rt_sigaction answers
+// EINVAL for a handler (kernel/kernel/syscall.tkb), so no signal is delivered
+// to one, and rt_sigreturn is absent from the rv32 syscall table (ENOSYS).
+//
+// The sizes and offsets are Linux's struct rt_sigframe for rv32: siginfo at 0
+// (128 bytes), ucontext after it (arch/riscv/kernel/signal.c,
+// include/uapi/asm/ucontext.h and sigcontext.h, v6.12).
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - No signal handler: rt_sigaction refuses one with EINVAL (#1563). Ignoring
+//   a signal and its default action do not need this file.
+// - Whoever adds the page also owes syscall.tkb's rv32 layouts: siginfo's
+//   si_pid, si_uid and si_status at 12, 16 and 20 (16, 20 and 24 on arm64),
+//   which waitid (#1824) shares, and uc_stack's words of 4 bytes, not 8.
+use "kernel/arch/riscv/kernel/frame_ref.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/mm/user_memory.tkb";
+
+const SIGFRAME_SIZE: usize = 944;
+const SIGFRAME_UC_STACK: usize = 136;
+const SIGFRAME_UC_SIGMASK: usize = 148;
+// MINSIGSTKSZ (uapi asm-generic/signal.h), the smallest alternate stack
+// accepted.
+const LINUX_MINSIGSTKSZ: usize = 2048;
+
+// Nothing is written: the frame is a Fault, so the signal's delivery fails.
+inline fn signal_context_write(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        range: borrow UserWriteRange[current_process],
+        frame: borrow FrameRef[process, ExceptionLevel::El0],
+        value: usize, user_sp: usize, sofar: UserWriteResult)
+        -> UserWriteResult !{unsafe} {
+    return user_write_join(sofar, UserWriteResult::Fault);
+}
+
+struct SignalContext {
+    refused: bool;
+}
+
+inline fn signal_context_read(range: borrow UserReadRange[process]) -> SignalContext {
+    let mut context: SignalContext = { true };
+    return context;
+}
+
+inline fn signal_context_valid(context: SignalContext) -> bool {
+    return false;
+}
+
+inline fn signal_context_stack(context: SignalContext) -> usize {
+    return 0;
+}
+
+// Never reached: signal_context_valid accepts no context.
+inline fn signal_context_restore(range: borrow UserReadRange[current_process],
+                                 here: borrow FrameRef[process, ExceptionLevel::El0],
+                                 context: SignalContext) -> usize {
+    return 0;
+}
+
+// Never reached: signal_context_write refuses every frame.
+inline fn signal_handler_arguments_set(here: borrow FrameRef[process, ExceptionLevel::El0],
+                                       base: usize, restorer: usize) {}

@@ -1,0 +1,214 @@
+// The network of a machine that has none yet: the takibi-hardware SoC
+// (GitHub issue #1841).
+//
+// The driver interface is the set of names kernel/net/ and the kernel take
+// from virtio_net.tkb or rp1_gem.tkb; this file answers the same names.
+// net_init is the only way to a NetRxCanAcquire and it always fails, so
+// ip_core.tkb stores no capability, no packet can be acquired, and no owner
+// type below ever has a value. The functions that take one exist for the type
+// checker: each passes on or drops what it is given, and the two that would
+// have to show a packet's bytes stop the kernel.
+//
+// Room for a device: a driver for an Ethernet port or a serial link replaces
+// this file and answers the same names.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Type-checked only (CORE_SET in scripts/buildcheck_riscv32_compile.py): no
+//   image links it until the riscv32 kernel links its process core.
+// - The protocol code above it is still linked. A kernel without it needs a
+//   socket layer that can be absent, which nothing here provides.
+use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
+use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/mm/user_memory.tkb";
+use "kernel/net/netconfig.tkb";
+
+// Only its address is used, as the static index of the capability.
+let mut net_absent: AtomicWord;
+
+private linear struct NetRxCanAcquire[net: addr] {
+    private unused: usize;
+}
+
+private linear struct NetPacket[pb: addr, po: usize, net: addr] {
+    private unused: usize;
+}
+
+private linear struct NetRxReplyReady[pb: addr, po: usize, net: addr] {
+    private unused: usize;
+}
+
+private linear struct NetPacketKept[pb: addr, po: usize] {
+    private unused: usize;
+}
+
+private linear struct NetRxRetained[pb: addr, po: usize] {
+    private unused: usize;
+}
+
+private linear struct NetRxTicket[id: usize] {
+    private unused: u16;
+}
+
+private linear struct NetRxReading[pb: addr, po: usize] {
+    private unused: usize;
+}
+
+must_use variant NetInitResult {
+    Failed;
+    Ready(NetRxCanAcquire[&net_absent]);
+}
+
+variant NetRxAcquire[net: addr] {
+    None(NetRxCanAcquire[net]);
+    Acquired(exists pb: addr. exists po: usize. NetPacket[pb, po, net]);
+}
+
+must_use variant NetTxKeep[net: addr] {
+    Kept(NetRxCanAcquire[net]);
+    Sent(NetRxCanAcquire[net]);
+}
+
+variant NetKeptClaim {
+    None;
+    Claimed(exists pb: addr. exists po: usize. NetPacketKept[pb, po]);
+}
+
+must_use variant NetRxRetain[pb: addr, po: usize, net: addr] {
+    Copy(NetPacket[pb, po, net]);
+    Retained((NetRxRetained[pb, po], NetRxCanAcquire[net]));
+}
+
+must_use variant NetRxTicketResult[pb: addr, po: usize] {
+    Unparked(NetRxRetained[pb, po]);
+    Parked(NetRxTicket[0]);
+}
+
+must_use variant NetRxOpened {
+    Missing;
+    Opened(exists pb: addr. exists po: usize. NetRxReading[pb, po]);
+}
+
+const NET_KEPT_NONE: usize = 0;
+
+fn net_init() -> NetInitResult {
+    return NetInitResult::Failed;
+}
+
+fn net_shutdown(ready: sink NetRxCanAcquire[net]) {
+    let unused: usize = ready.unused;
+}
+
+fn net_read_mac(mac_out: borrow [u8; 6..]) {
+    for i: usize in 0..<6 { mac_out[i] = 0; }
+}
+
+// No frame arrives, so there is nothing to wait for.
+fn net_rx_wait() !{may_block} {}
+
+fn net_rx_acquire(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] {
+    return NetRxAcquire::None(ready);
+}
+
+fn net_rx_len(packet: borrow NetPacket[pb, po, net]) -> {0..<1515 as i32} {
+    return 0;
+}
+
+fn net_rx_frame(packet: borrow NetPacket[pb, po, net]) -> [u8; 1514..] @ pb {
+    kernel_invariant_stop();
+}
+
+fn net_rx_release(packet: sink NetPacket[pb, po, net]) -> NetRxCanAcquire[net] {
+    let mut ready: NetRxCanAcquire[net] = { packet.unused };
+    return ready;
+}
+
+fn net_rx_reply_ready(packet: sink NetPacket[pb, po, net], len: i32)
+        -> NetRxReplyReady[pb, po, net] {
+    let mut reply: NetRxReplyReady[pb, po, net] = { packet.unused };
+    return reply;
+}
+
+fn net_rx_send_reply(reply: sink NetRxReplyReady[pb, po, net]) -> NetRxCanAcquire[net] {
+    let mut ready: NetRxCanAcquire[net] = { reply.unused };
+    return ready;
+}
+
+fn net_rx_retain(packet: sink NetPacket[pb, po, net]) -> NetRxRetain[pb, po, net] {
+    return NetRxRetain::Copy(packet);
+}
+
+// No promise that the bytes are initialized, unlike the drivers': the promise
+// belongs to a DMA receive owner. The user copy, which needs it, is
+// net_rx_copy_to_user.
+fn net_rx_retained_bytes(held: borrow NetRxRetained[pb, po]) -> [const u8; 0..] @ pb {
+    kernel_invariant_stop();
+}
+
+fn net_rx_retained_free(held: sink NetRxRetained[pb, po]) {
+    let unused: usize = held.unused;
+}
+
+fn net_rx_park(held: sink NetRxRetained[pb, po]) -> NetRxTicketResult[pb, po] {
+    return NetRxTicketResult::Unparked(held);
+}
+
+fn net_rx_begin_read(ticket: sink NetRxTicket[0]) -> NetRxOpened {
+    let unused: u16 = ticket.unused;
+    return NetRxOpened::Missing;
+}
+
+fn net_rx_copy_to_user(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        reading: borrow NetRxReading[pb, po], range: borrow UserWriteRange[process],
+        payload_start: usize, payload_length: usize, offset: usize, count: usize)
+        -> UserWriteResult !{unsafe} {
+    return UserWriteResult::Fault;
+}
+
+fn net_rx_restore(reading: sink NetRxReading[pb, po]) -> NetRxTicketResult[pb, po] {
+    let mut held: NetRxRetained[pb, po] = { reading.unused };
+    return NetRxTicketResult::Unparked(held);
+}
+
+fn net_rx_finish_read(reading: sink NetRxReading[pb, po]) {
+    let unused: usize = reading.unused;
+}
+
+fn net_transmit_ready(ready: sink NetRxCanAcquire[net], bytes: borrow [u8; 1514..], len: i32)
+        -> NetRxCanAcquire[net] {
+    return ready;
+}
+
+fn net_transmit_keep(ready: sink NetRxCanAcquire[net], slot: usize,
+                     bytes: borrow [u8; 1514..], len: i32) -> NetTxKeep[net] {
+    return NetTxKeep::Sent(ready);
+}
+
+fn net_tx_keep_slot() -> usize {
+    return NET_KEPT_NONE;
+}
+
+fn net_packet_kept_claim(slot: usize) -> NetKeptClaim {
+    return NetKeptClaim::None;
+}
+
+fn net_packet_kept_resend(ready: sink NetRxCanAcquire[net], kept: sink NetPacketKept[pb, po])
+        -> NetRxCanAcquire[net] {
+    net_packet_free(kept);
+    return ready;
+}
+
+fn net_packet_free(kept: sink NetPacketKept[pb, po]) {
+    let unused: usize = kept.unused;
+}
+
+fn net_tx_submission_count() -> usize {
+    return 0;
+}
+
+fn net_tx_timeout_count() -> usize {
+    return 0;
+}

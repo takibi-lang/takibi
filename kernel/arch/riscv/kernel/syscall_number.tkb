@@ -1,0 +1,16 @@
+// GitHub issues #1563, #1663 and #1841 slice 24: the syscall number a U-mode
+// caller passes, mapped to the canonical number kernel/kernel/syscall.tkb
+// dispatches on; the counterpart of
+// kernel/arch/arm64/kernel/syscall_number.tkb. The table and its rule are
+// kernel/lib/syscall_number_rv32.tkb's.
+use "kernel/lib/syscall_number_rv32.tkb";
+
+// No canonical number: the dispatcher matches nothing and answers ENOSYS.
+const SYSCALL_NUMBER_ABSENT: usize = 0xFFFFFFFF;
+
+inline fn syscall_number_canonical(raw: usize) -> usize {
+    match syscall_number_rv32(raw) {
+        SyscallNumber::Canonical(number) => { return number; }
+        SyscallNumber::Absent => { return SYSCALL_NUMBER_ABSENT; }
+    }
+}

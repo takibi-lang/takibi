@@ -1,0 +1,34 @@
+use "kernel/fs/procfs.tkb";
+// The takibi-hardware SoC has no fan, no tachometer, no temperature sensor
+// and no firmware that sets its clock (GitHub issues #1666, #1827, #2322,
+// #1841). kernel/fs/procfs.tkb names these for /proc/takibi/fan and
+// /proc/takibi/thermal; here they answer that the devices are absent.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Type-checked only (CORE_SET in scripts/buildcheck_riscv32_compile.py): no
+//   image links it until the riscv32 kernel links its process core.
+// - The clock's rate is a constant of the board and is not reported.
+
+fn platform_clock_read() -> PlatformClockResult !{unsafe} {
+    return PlatformClockResult::NoClock;
+}
+
+fn platform_thermal_read() -> PlatformThermalResult {
+    return PlatformThermalResult::NoSensor;
+}
+
+fn platform_fan_status() -> PlatformFanStatus {
+    return PlatformFanStatus::NoFan;
+}
+
+fn platform_fan_command(mode: PlatformFanMode) -> PlatformFanResult {
+    return PlatformFanResult::NoFan;
+}
+
+// Nothing switches here, so an idle core has nothing to print.
+inline fn platform_fan_report_pass() {}
+
+fn platform_fan_rpm() -> PlatformFanRpmResult {
+    return PlatformFanRpmResult::NoTach;
+}

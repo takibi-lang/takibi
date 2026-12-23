@@ -19,7 +19,7 @@ private const SYNDROME_CLASS_MASK: usize = 0x3F;
 
 // The cause of an exception, and its value for a syscall (EC of an SVC from
 // AArch64 state).
-const SYNDROME_CLASS_SYSCALL: usize = 0x15;
+const SYSCALL_SYNDROME_CLASS: usize = 0x15;
 inline fn syndrome_class(esr: usize) -> usize {
     return (esr >> SYNDROME_CLASS_SHIFT) & SYNDROME_CLASS_MASK;
 }

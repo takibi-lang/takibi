@@ -10,14 +10,12 @@
 // DECISIONS.md 2026-10-29). As on arm64, every writer takes an El0 frame
 // and keeps SPP clear, so no write moves a frame between levels.
 //
-// Current limitations (2026-12-18):
-// - Only what the mm/process core names (#1841 slice 6). The syscall
-//   paths' accessors (registers by number, the user thread pointer,
-//   frame_copy, MaybeFrame, AnyFrame) arrive with syscall.tkb (slice 7).
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
 // - As on arm64, the mints trust the address they are given; nothing checks
 //   that it is a live frame.
-// - Nothing links this yet: the core it serves does not compile until
-//   atomic_u64.tkb exists (scripts/buildcheck_riscv32_compile.py CORE_FRONTIER).
+// - Nothing links this yet: the core it serves waits for a riscv
+//   user_entry.S (scripts/buildcheck_riscv32_compile.py CORE_FRONTIER).
 use "kernel/arch/riscv/kernel/trap_frame.tkb";
 
 enum ExceptionLevel { El0; El1; }
@@ -91,6 +89,43 @@ fn frame_ref_address(frame: borrow FrameRef[process, level]) -> usize {
     return frame.sp;
 }
 
+// Sometimes there is none: the boot-time probes call the syscall dispatcher
+// without a saved frame, and a frame-writing step then has nothing to write.
+variant MaybeFrame {
+    NoFrame;
+    Frame(exists process: usize. FrameRef[process, ExceptionLevel::El0]);
+}
+
+// The dispatcher's entry hands over the address, 0 when there is no frame.
+fn maybe_frame_from_entry(sp: usize, generation: usize @ process) -> MaybeFrame {
+    if (sp == 0) { return MaybeFrame::NoFrame; }
+    return MaybeFrame::Frame(frame_ref_from_el0_entry(sp, generation));
+}
+
+// A frame whose process and level are not named: what the scheduler hands back
+// when it has chosen where the hart goes next.
+variant AnyFrame {
+    Frame(exists process: usize. exists level: ExceptionLevel. FrameRef[process, level]);
+}
+
+fn frame_any(frame: sink FrameRef[process, level]) -> AnyFrame {
+    return AnyFrame::Frame(frame);
+}
+
+fn frame_leveled_any(frame: sink LeveledFrame[process]) -> AnyFrame {
+    match frame {
+        LeveledFrame::El0(low) => { return frame_any(low); }
+        LeveledFrame::El1(high) => { return frame_any(high); }
+    }
+}
+
+// To the assembly's ABI, which names a frame by its address.
+fn frame_any_address(any: sink AnyFrame) -> usize {
+    match any {
+        AnyFrame::Frame(frame) => { return frame_ref_address(frame); }
+    }
+}
+
 private fn frame_word(frame: borrow FrameRef[process, level], offset: usize) -> usize !{unsafe} {
     let word: *usize = unsafe { (frame.sp + offset) as *usize };
     return *word;
@@ -134,6 +169,17 @@ fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsaf
     return FrameStackWord::Word(*word);
 }
 
+// Clone's copy of the whole frame. kernel_tp goes with it and is not used: the
+// return to U stores the resuming hart's (trap_frame.tkb).
+fn frame_copy(destination: borrow FrameRef[to, ExceptionLevel::El0], source: borrow FrameRef[from, ExceptionLevel::El0]) !{unsafe} {
+    static_assert(sizeof(TrapFrame) == EXC_CONTEXT_SIZE,
+                  "a frame with an alignment tail needs it cleared here");
+    for word: usize in 0..<EXC_CONTEXT_SIZE / sizeof(usize) {
+        frame_word_set(destination, word * sizeof(usize),
+                       frame_word(source, word * sizeof(usize)));
+    }
+}
+
 // The first frame of a process that has never run: every register zero,
 // sret to U (SPP clear) with interrupts enabled after it (SPIE), at the
 // image's entry, on its stack (x2).
@@ -154,6 +200,11 @@ fn frame_general(frame: borrow FrameRef[process, level], index: {1..<32 as usize
     static_assert(offsetof(TrapFrame, x31) == 30 * sizeof(usize),
                   "TrapFrame holds x1..x31 in order from its first word");
     return frame_word(frame, (index - 1) * sizeof(usize));
+}
+
+fn frame_general_set(frame: borrow FrameRef[process, ExceptionLevel::El0], index: {1..<32 as usize}, value: usize)
+        !{unsafe} {
+    frame_word_set(frame, (index - 1) * sizeof(usize), value);
 }
 
 fn frame_sepc(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {

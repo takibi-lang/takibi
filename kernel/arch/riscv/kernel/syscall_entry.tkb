@@ -1,0 +1,73 @@
+// GitHub issue #1841 slice 24: what kernel/kernel/syscall.tkb asks about the
+// way into the kernel and the saved registers of a syscall, over scause, ecall
+// and a0-a7; the counterpart of kernel/arch/arm64/kernel/syscall_entry.tkb.
+//
+// Current limitations (2026-12-23). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Type-checked only: nothing enters the kernel through it until a riscv
+//   user_entry.S exists. That entry owes the saved sepc past the ecall (plus
+//   4), which a retried syscall takes back, as on arm64.
+// - The word passed as the syndrome is taken as it is: nothing here checks
+//   that it is this trap's scause.
+use "kernel/arch/riscv/kernel/frame_ref.tkb";
+
+// The cause of an exception is scause itself; 8 is an ecall from U. An
+// interrupt's scause has bit 31 set and equals none of the causes here.
+const SYSCALL_SYNDROME_CLASS: usize = 8;
+inline fn syndrome_class(scause: usize) -> usize {
+    return scause;
+}
+
+// The signal a U-mode exception that is not a syscall, and that the kernel
+// did not resolve, ends the process with: Linux riscv's choice
+// (arch/riscv/kernel/traps.c and mm/fault.c, v6.12). A misaligned address (0,
+// 4, 6) is SIGBUS; an access fault (1, 5, 7) or a page fault (12, 13, 15) is
+// SIGSEGV; a breakpoint (3) is SIGTRAP; everything else, the illegal
+// instruction (2) first, is SIGILL.
+private const USER_FAULT_SIGILL: usize = 4;
+private const USER_FAULT_SIGTRAP: usize = 5;
+private const USER_FAULT_SIGBUS: usize = 7;
+private const USER_FAULT_SIGSEGV: usize = 11;
+
+fn user_fault_signal(scause: usize) -> usize {
+    if (scause == 0 || scause == 4 || scause == 6) { return USER_FAULT_SIGBUS; }
+    if (scause == 1 || scause == 5 || scause == 7 ||
+        scause == 12 || scause == 13 || scause == 15) {
+        return USER_FAULT_SIGSEGV;
+    }
+    if (scause == 3) { return USER_FAULT_SIGTRAP; }
+    return USER_FAULT_SIGILL;
+}
+
+// The syscall instruction: (word & MASK) == INSTRUCTION. ecall has no operand.
+const SYSCALL_INSTRUCTION_MASK: u32 = 0xFFFFFFFF;
+const SYSCALL_INSTRUCTION: u32 = 0x00000073;
+
+// The saved syscall registers: the number in a7 (x17), the arguments from a0
+// (x10) on.
+inline fn frame_syscall_number(frame: borrow FrameRef[process, level]) -> usize {
+    return frame_general(frame, 17);
+}
+
+inline fn frame_syscall_argument(frame: borrow FrameRef[process, level],
+                                 index: {0..<6 as usize}) -> usize {
+    return frame_general(frame, 10 + index);
+}
+
+// The result register, a0.
+inline fn frame_syscall_result_set(frame: borrow FrameRef[process, ExceptionLevel::El0],
+                                   value: usize) {
+    frame_general_set(frame, 10, value);
+}
+
+// The musl loader's PT_INTERP string, NUL included: soft float, as the
+// hardware has no F extension (DECISIONS.md D11).
+const EXEC_MUSL_INTERPRETER_LENGTH: usize = 29;
+inline fn exec_musl_interpreter() -> [const u8; EXEC_MUSL_INTERPRETER_LENGTH..] {
+    return bs"/lib/ld-musl-riscv32-sf.so.1\0" as [const u8; EXEC_MUSL_INTERPRETER_LENGTH..];
+}
+
+// uname(2)'s machine field.
+inline fn uname_machine() -> []const u8 {
+    return bs"riscv32";
+}

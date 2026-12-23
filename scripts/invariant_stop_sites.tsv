@@ -129,6 +129,8 @@ kernel/platform/rpi5/usb_xhci_rings.tkb	xhci_table_lost	ladder	1	-	#720	a displa
 kernel/platform/rpi5/usb_xhci_rings.tkb	xhci_live_lost	ladder	1	-	#720	a displaced live events/output owner
 kernel/platform/soc_i9/uart.tkb	platform_init	ladder	1	-	#1049	the fixed UART window is refused: constant size against sizeof
 kernel/platform/soc_i9/uart.tkb	platform_init	unmodelled	1	-	#1031	the DTB names no usable riscv,aclint-sswi window: a boot ROM answer, and without it no hart can be stopped or woken
+kernel/platform/soc_i9/net_absent.tkb	net_rx_frame	ladder	1	-	#1841	bytes of a packet on a platform without a network: net_rx_acquire is the only source of a NetPacket and answers None, a private struct no file mints
+kernel/platform/soc_i9/net_absent.tkb	net_rx_retained_bytes	ladder	1	-	#1841	as net_rx_frame, for a retained packet: net_rx_retain never retains
 kernel/init/boot_prologue.tkb	boot_once_unwritten_stop	ladder	1	-	#732	a BootOnce cell read before its boot write (#1013): a Sealed index on the cell would make it a compile error
 kernel/mm/process_image.tkb	process_image_record_lost	ladder	1	-	#1308	an image-record read or set under ProcessImageRecordExists found no record: process ownership should keep it until reap
 kernel/mm/process_image.tkb	process_image_record_read	ladder	1	-	#1308	as process_image_record_lost, for a read

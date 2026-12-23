@@ -26,11 +26,11 @@
 // per user_abi_seek_arguments; execve waits for the ELF32
 // mapper, clone and rt_sigreturn for an rv32 kernel (#1671).
 //
-// Current limitations (2026-12-11):
-// - No rv32 kernel calls syscall_number_rv32 yet; linux_user/syscall_rv32
-//   checks the table, and a RISC-V tree's syscall_number_canonical will
-//   call it. AArch64's is the identity (kernel/arch/arm64/kernel/
-//   syscall_number.tkb).
+// Current limitations (2026-12-23):
+// - No rv32 kernel runs a syscall yet: kernel/arch/riscv/kernel/
+//   syscall_number.tkb calls syscall_number_rv32 and no image links it.
+//   linux_user/syscall_rv32 checks the table. AArch64's map is the identity
+//   (kernel/arch/arm64/kernel/syscall_number.tkb).
 // - The list is hand-maintained against asm-generic/unistd.h; the test
 //   checks that no rv32 or canonical number appears twice and that the
 //   colliding and time32 numbers are Absent, not that the list is complete.
