@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2520 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2522 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,11 +79,11 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 421 |
+| compiler | 422 |
 | kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
-| test | 522 |
+| test | 523 |
 | tooling | 607 |
 | docs | 102 |
 | hardware | 13 |
@@ -98,21 +98,21 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 21 |
 | runtime-check | 11 |
-| test | 771 |
+| test | 772 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1465 |
+| review | 1466 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 396 |
+| type system | 397 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 796 |
-| test | 549 |
+| test | 550 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 168 | 134 | 6 | 10 | 121 | 233 | 26 | 5 | 9 | 0 | 0 | 712 |
+| 2026-12 | 169 | 134 | 6 | 10 | 122 | 233 | 26 | 5 | 9 | 0 | 0 | 714 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 158 | 7 | 21 | 510 | 1 | 712 |
+| 2026-12 | 8 | 5 | 2 | 159 | 7 | 21 | 511 | 1 | 714 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 130 | 9 | 12 | 246 | 170 | 145 | 712 |
+| 2026-12 | 131 | 9 | 12 | 246 | 171 | 145 | 714 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -568,3 +568,5 @@ every total and trend below leaves them out.
 | D3304 | 2026-12-23 | compiler | a range in an ensures over the bytes of a struct made the whole struct initialized at the caller | type system | #2283 |
 | D3305 | 2026-12-23 | compiler | an array name passed to zero_fill or as an out pointer made the whole array initialized though one element is written | type system | #2342 |
 | D3306 | 2026-12-23 | compiler | zero_fill of a pointee or of a slice of structs stored the zero value of the type, which writes the fields only, while init flow counted the padding as initialized | test | #2282 |
+| D3307 | 2026-12-23 | compiler | a function value was an operand of every operator, and two data pointers of the bitwise ones, * / % and shifts: internal errors without a location, and < compared code addresses | type system | #2211 |
+| D3330 | 2026-12-23 | test | two common-ir rows parsed without resetting the compilation state, so a declaration of the row before made them fail in a shuffled run | test | #2417 |
