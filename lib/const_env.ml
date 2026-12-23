@@ -230,3 +230,9 @@ let folded_value_unresolved (e : Ast.expr) =
   | Some m when m >= 0 && m < 0x8000_0000 ->
       folded_value_within 0 (max 128 (m + 1)) e
   | _ -> None
+
+(* A global whose first value names something that is not one yet. Code
+   generation refuses it, and so does the common IR, which is built first. *)
+let not_constant name = Printf.sprintf
+  "'%s' is not a compile-time constant (must reference an earlier \
+   immutable global with a constant initializer)" name

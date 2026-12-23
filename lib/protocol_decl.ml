@@ -1164,6 +1164,7 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
     if o.o_args <> [] then begin
       add "private linear view %s_%s[%s];" pn o.o_name
         (String.concat ", " (List.map (fun a -> a ^ ": usize") o.o_args));
+      means (o.o_name ^ "_spend") Witness_drop;
       add "inline fn %s_%s_spend(w: sink %s) {}" pn o.o_name (view o.o_name o.o_args)
     end) p.outcomes;
   (* Observations, grouped by declaration order of their outcomes. *)

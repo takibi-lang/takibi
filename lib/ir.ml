@@ -692,6 +692,7 @@ let protocol_text (operation : Device_protocol_registry.operation) =
   | Span -> "span"
   | Observe { snapshot } -> if snapshot then "observe snapshot" else "observe"
   | Snapshot_value -> "snapshot_value" | Snapshot_release -> "snapshot_release"
+  | Witness_drop -> "witness_drop"
   | Transition { from; targets; witness } ->
       Printf.sprintf "transition %s -> %s%s" from
         (String.concat " | " (List.map (fun (target, hand_over) ->

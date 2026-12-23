@@ -8505,9 +8505,7 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
     | Var name, _ ->
         (match Hashtbl.find_opt global_const_defs name with
          | Some (_, ge) -> eval_const ft ge
-         | None -> raise (Error (Printf.sprintf
-             "'%s' is not a compile-time constant (must reference an earlier \
-              immutable global with a constant initializer)" name)))
+         | None -> raise (Error (Const_env.not_constant name)))
     | EmbedFile path, TypeArray (TypeU8, n) ->
         (* GitHub issue #230: re-reads the same file type_inf.ml's global-
            initializer pass already read once to determine `n` (this

@@ -40106,7 +40106,7 @@ fn main() -> i32 {
 }
 |}
 
-let infer_sealed ?(codegen = false) ?(proto = sealed_protocol) ?(use = sealed_consumer) () =
+let sealed_program ?(proto = sealed_protocol) ?(use = sealed_consumer) () =
   Compilation_state.reset ();
   ignore (Llvm_gen.setup_target ~triple:"x86_64-pc-linux-gnu" ());
   let program = List.concat_map (fun (filename, src) ->
@@ -40114,9 +40114,12 @@ let infer_sealed ?(codegen = false) ?(proto = sealed_protocol) ?(use = sealed_co
     Lexing.set_filename lexbuf filename;
     Parser.program Lexer.read lexbuf) ["ring.tkb", proto; "use.tkb", use] in
   let prog = Region_builtin.run ~enabled:true (Protocol_decl.lower program) in
-  let prog = Declared_type_resolver.run
-      (Region_builtin.lower
-         (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog)))) in
+  Declared_type_resolver.run
+    (Region_builtin.lower
+       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))))
+
+let infer_sealed ?(codegen = false) ?proto ?use () =
+  let prog = sealed_program ?proto ?use () in
   let inferred = Type_inf.infer_program prog in
   if codegen then ignore (Llvm_gen.gen_program ~prog_types:inferred prog);
   inferred
@@ -44253,10 +44256,7 @@ let ir_interp_tests =
    be. [refused] first shows that today's checker stops the program, then lists
    it with that checker turned off. *)
 let ir_ownership_tests =
-  let lower src =
-    Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
-    let prog = Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
-        (Publish_record.run (Region_builtin.run ~enabled:false (parse src))))) in
+  let lower_program prog =
     Expr_types.enabled := true;
     Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
       (fun () ->
@@ -44265,9 +44265,16 @@ let ir_ownership_tests =
         List.iter (fun (what, u) ->
           Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
         program) in
-  let listed src = List.sort_uniq compare (List.map (fun (x : Ir_ownership.finding) ->
+  let lower src =
+    Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
+    lower_program (Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
+        (Publish_record.run (Region_builtin.run ~enabled:false (parse src)))))) in
+  let rows program = List.sort_uniq compare (List.map (fun (x : Ir_ownership.finding) ->
       Printf.sprintf "%s: %s, %s paths" (Ir_ownership.form_text x.form) x.name
-        (if x.certain then "all" else "some")) (Ir_ownership.findings (lower src))) in
+        (if x.certain then "all" else "some")) (Ir_ownership.findings program)) in
+  let listed src = rows (lower src) in
+  let sealed by = lower_program (sealed_program ~use:(replace_once
+      ~sub:"let h = Ring_halt(u, c);" ~by sealed_consumer) ()) in
   let base = "linear struct Tok[n: usize] { private id: usize @ n; }
     fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
     fn done(t: sink Tok[n]) { }
@@ -44314,7 +44321,19 @@ let ir_ownership_tests =
   let stale_on_some v = Printf.sprintf "handle used after its object may be gone: %s, some paths" v in
   let lost_in_loop v = [Printf.sprintf "lost: overwritten: %s, some paths" v;
                         Printf.sprintf "lost: return: %s, some paths" v] in
-  [ (* #1744 *)
+  [ Alcotest.test_case "a protocol's witness is discarded, then used" `Quick (fun () ->
+      Type_inf.fault_ownership := true;
+      Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
+        Alcotest.(check (list string)) "rows" ["used after move: c, all paths"]
+          (rows (sealed "Ring_Confirmed_spend(c); let h = Ring_halt(u, c);"))));
+    Alcotest.test_case "control: a witness is discarded and another one is used" `Quick (fun () ->
+      let program = sealed "Ring_Confirmed_spend(c); let h = match Ring_reset(u) {
+        Ring_reset_Outcome::Confirmed(d) => { Ring_halt(u, d) } };" in
+      Alcotest.(check (list string)) "rows" [] (rows program);
+      Alcotest.(check bool) "the operation has its name" true
+        (List.exists (fun f -> contains_substring (Ir.func_text f) "witness_drop")
+           program.Ir.functions));
+    (* #1744 *)
     refused "#1744: a condition consumes an indexed owner" "already consumed"
       ["used after move: t, some paths"] "fn f(t: sink Tok[n]) { while (again(t)) { } }";
     refused "#1744: a condition consumes a view" "already consumed"
@@ -45398,6 +45417,14 @@ fn push(h: &mut H, n: usize) { h.len = n; }
                 "global @low: i32 = -(5 i32)"; "global @many: usize = 3 usize";
                 "extern fn outside(*u8) -> usize !{unsafe}";
                 "extern symbol image_end"; "entry main" ])));
+    Alcotest.test_case "a global that names a mutable or a later one is the program's error" `Quick (fun () ->
+      List.iter (fun src -> with_ir src (fun types prog ->
+        match Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog with
+        | _ -> Alcotest.fail "expected an error"
+        | exception Types.TypeError (loc, msg) ->
+            Alcotest.(check int) "line" 2 loc.Lexing.pos_lnum;
+            Alcotest.(check string) "message" (Const_env.not_constant "A") msg))
+        [ "let mut A: i32 = 1;\nlet B: i32 = A;"; "\nlet B: i32 = A; let A: i32 = 1;" ]);
     Alcotest.test_case "a global without a form for its value is a gap" `Quick (fun () ->
       with_ir "let mut a: usize = 1;" (fun types prog ->
         let prog = List.map (function

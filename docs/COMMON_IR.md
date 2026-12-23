@@ -369,6 +369,7 @@ two cannot differ:
 | `transition` | consumes a state's owner, and the outcome that it needs. Each target says whether the memory passes to the device (D2), comes back (D3) or stays |
 | `observe` | asks the device, and gives an outcome. With `snapshot` it also copies one element that the device still owns (D4) |
 | `snapshot_value`, `snapshot_release` | the copy; and telling the device that it was read |
+| `witness_drop` | an outcome with arguments is discarded; nothing else happens |
 | `field_read`, `field_write` | data that the state's owner carries |
 
 As in section 5, the action gives the permission. `P_S_write` and a writable

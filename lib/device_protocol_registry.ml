@@ -63,6 +63,7 @@ type operation =
          snapshot also copies one element that the device still owns. *)
   | Snapshot_value
   | Snapshot_release
+  | Witness_drop                  (* discards an outcome, with no effect *)
   | Transition of {
       from : string;
       targets : (string * hand_over) list;

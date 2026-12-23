@@ -1517,7 +1517,8 @@ let rec initial_of ctx named ty (e : expr) : Ir.initial =
   | Var name ->
       (match Hashtbl.find_opt named name with
        | Some (ty, init) -> again ty init
-       | None -> unsupported e.loc "global initializer '%s'" name)
+       (* The program is wrong; no lowering is missing. *)
+       | None -> raise (Types.TypeError (e.loc, Const_env.not_constant name)))
   | StructLit parts ->
       (match shape ty with
        | TypeArray (element, _) ->
