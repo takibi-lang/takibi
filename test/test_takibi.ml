@@ -31619,8 +31619,8 @@ fn check() {
            Alcotest.(check bool) what true (contains_substring asm text)) [
            "entry: dispatch, mask, switch, hook, restore",
            "\tcall\td\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tmv\ta0, sp\n\tcall\thook\n\tcsrci\tsstatus, 2\n\tlw\tt0, ";
-           "entry without the hook: dispatch, switch, restore",
-           "\tcall\td\n\tmv\tsp, a0\n\tlw\tt0, ";
+           "entry without the hook: dispatch, mask, switch, restore",
+           "\tcall\td\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tlw\tt0, ";
            "restore: mask, switch, hook, restore",
            "r:\n\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n\tmv\ta0, sp\n\tcall\thook\n\tcsrci\tsstatus, 2\n\tlw\tt0, " ];
          expect_type_error "after_switch"

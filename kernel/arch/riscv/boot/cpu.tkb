@@ -134,7 +134,10 @@ inline fn irq_mask_reset_user() {
     irq_ordinary_unmask();
 }
 
-// Waits for an interrupt (`wfi`); callers loop.
-inline fn cpu_wait_for_interrupt() {
+// A park: neutral code's `while (true)` after a terminal report. It waits for
+// nothing, since a wait that tests a flag around it could miss its wake
+// (kernel/arch/riscv/AGENTS.md). Not inline: the image check knows the
+// functions that may hold a wfi by name.
+fn cpu_wait_for_interrupt() {
     wfi();
 }

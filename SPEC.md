@@ -6540,13 +6540,13 @@ moved across functions.
   zero), `sepc`, `sstatus`, `scause`, `stval`, `kernel_tp`, in any order; the
   allocation is rounded to 16 bytes. The entry saves every field, `x2` as
   the interrupted `sp`, clears `s0`, calls `dispatch` with the frame
-  address in `a0`, moves `sp` to the returned frame, writes `sepc` and
+  address in `a0`, clears `sstatus.SIE`, which `dispatch` may have set
+  (#1844), moves `sp` to the returned frame, writes `sepc` and
   `sstatus` back, reloads the registers with `x2` last, and executes
   `sret`. The trap already cleared `sstatus.SIE`, and the saved `sstatus`
-  carries SIE = 0, so the sequence runs masked. With `after_switch`, the
-  entry clears `sstatus.SIE` again after `dispatch`, moves `sp`, and calls
-  the hook with the new `sp`, clears SIE once more and restores (#1841);
-  without it, `dispatch` must return with SIE clear. `exception_restore` takes
+  carries SIE = 0, so the save and the restore run masked. With
+  `after_switch`, the entry calls the hook with the new `sp`, clears SIE
+  once more and restores (#1841). `exception_restore` takes
   the frame address in `a0`, clears `sstatus.SIE` before moving `sp`, calls
   its `after_switch` in the same way, and runs the same restore. Both
   follow the RISC-V `sscratch` convention: it holds the kernel stack top while the hart runs in U and 0 while it runs

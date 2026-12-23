@@ -9207,8 +9207,8 @@ let gen_aarch64_exception_restore name frame after_switch =
 
 (* GitHub issue #1671: the riscv32 lowering, frame, dispatch and after_switch
    (the type checker refuses every other key on riscv32). The trap has already
-   cleared sstatus.SIE, and nothing here sets it, so the whole sequence
-   runs masked. x2 (sp) is saved as the interrupted value (sp + total) and
+   cleared sstatus.SIE; dispatch may set it (a syscall runs with interrupts
+   open), so the entry clears it again before it leaves dispatch's stack. x2 (sp) is saved as the interrupted value (sp + total) and
    restored last, since every other load is sp-relative; t0 (x5) is the
    CSR shuffle scratch and is reloaded from the frame afterwards.
 
@@ -9274,10 +9274,10 @@ let gen_riscv32_exception_entry name frame dispatch after_switch =
   (* Dispatch is a new call-chain root: clear the frame pointer (s0) as
      the AArch64 entry clears x29. *)
   a "\tmv\ts0, zero\n\tmv\ta0, sp\n\tcall\t%s\n" dispatch;
-  (* GitHub issue #1841: the hook gives the departed stack to other harts and
-     must run masked on the selected one, whatever dispatch left in SIE. *)
-  if after_switch <> None then a "\tcsrci\tsstatus, 2\n";
-  a "\tmv\tsp, a0\n";
+  (* GitHub issues #1841, #1844: the restore, and the hook before it, run
+     masked whatever dispatch left in SIE, as the AArch64 entry masks DAIF.I
+     here. An interrupt after the csrw of sepc would overwrite it. *)
+  a "\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n";
   emit_riscv32_after_switch after_switch;
   emit_riscv32_exception_restore name off total
 
