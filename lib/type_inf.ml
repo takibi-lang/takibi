@@ -79,6 +79,8 @@ let offsetof_decisions : int option Local_bindings.Expr_table.t ref =
   ref (Local_bindings.Expr_table.create 16)
 let operand_bases : ty Local_bindings.Expr_table.t ref =
   ref (Local_bindings.Expr_table.create 16)
+let open_operands : unit Local_bindings.Expr_table.t ref =
+  ref (Local_bindings.Expr_table.create 16)
 
 (* Diagnostic-only inventory for the overflow survey.  The source-position
    key deduplicates an expression if generic expansion or inference visits it
@@ -3800,12 +3802,13 @@ let record_open_number (e : Ast.expr) ty =
       pending_pointer_width_checks :=
         Open_number (e, base) :: !pending_pointer_width_checks
   | (Ast.IntLit _ | Ast.BinOp _ | Ast.Bnot _), TVar { contents = Unbound _ } ->
-      (match e.desc with
-       | Ast.BinOp (_, a, b) ->
-           Local_bindings.Expr_table.replace open_number_operands a ();
-           Local_bindings.Expr_table.replace open_number_operands b ()
-       | Ast.Bnot a -> Local_bindings.Expr_table.replace open_number_operands a ()
-       | _ -> ());
+      List.iter (fun operand ->
+          Local_bindings.Expr_table.replace open_number_operands operand ();
+          Local_bindings.Expr_table.replace !open_operands operand ())
+        (match e.desc with
+         | Ast.BinOp (_, a, b) -> [a; b]
+         | Ast.Bnot a -> [a]
+         | _ -> []);
       pending_pointer_width_checks :=
         Open_number (e, ty) :: !pending_pointer_width_checks
   | _ -> ()
@@ -4969,9 +4972,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   | BinOp (op, e1, e2) ->
       let t1 = infer_expr senv eenv tyenv fenv e1 in
       (match op with
-       | Lt | Gt | Le | Ge | Eq | Ne | Div | Mod | Shr ->
-           Local_bindings.Expr_table.replace !operand_bases e t1
-       | _ -> ());
+       | And | Or -> ()
+       | _ -> Local_bindings.Expr_table.replace !operand_bases e t1);
       (match op with
        | Shl | Shr ->
            pending_pointer_width_checks :=
@@ -11082,6 +11084,7 @@ let reset_compilation_state () =
   sizeof_decisions := Local_bindings.Expr_table.create 16;
   offsetof_decisions := Local_bindings.Expr_table.create 16;
   operand_bases := Local_bindings.Expr_table.create 16;
+  open_operands := Local_bindings.Expr_table.create 16;
   Hashtbl.clear projected_lock_constructors;
   Hashtbl.clear dma_prefix_constructors;
   dma_prefix_owner_candidates := StringSet.empty;
@@ -19447,6 +19450,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     sizeof_decisions = !sizeof_decisions;
     offsetof_decisions = !offsetof_decisions;
     operand_bases = !operand_bases;
+    open_operands = !open_operands;
   }
 
 (* Test control: check every program twice, although nothing settled late. *)

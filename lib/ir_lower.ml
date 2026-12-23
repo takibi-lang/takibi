@@ -189,6 +189,8 @@ let recorded st table e =
   Option.map (fun t -> clean st (Types.to_ast t)) (Expr_types.Table.find_opt table e)
 
 let actual st (e : expr) = match recorded st Expr_types.actual e with
+  | Some t when Local_bindings.Expr_table.mem st.ctx.types.open_operands e ->
+      bare t (* the range is the one of the whole expression (#2314) *)
   | Some t -> t
   | None -> unsupported e.loc "internal: the checker recorded no type here"
 

@@ -89,9 +89,10 @@ the two functions before any rule sees its type. State that one check leaves
 for the next must be cleared in `reset_compilation_state`.
 
 Code generation does not guess the type of an operand made of literals.
-Inference records the type that `~`, a comparison, `/`, `%`, `>>`, `min` and
-`max` compute at in `operand_bases`, and `operand_base` in `llvm_gen.ml` reads
-it (#2350).
+Inference records the type that an operator, `min` or `max` computes at in
+`operand_bases`, and `operand_base` in `llvm_gen.ml` reads it (#2350, #1175).
+The operands of an operator whose type is still open are in `open_operands`:
+they get the base type of the result later, but not its range (#2314).
 
 What a type claims beyond its bytes is decided in one place,
 `byte_claim.ml`: whether every byte pattern is a value, whether zero bytes

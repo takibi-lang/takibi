@@ -211,10 +211,12 @@ parameter value, or top-level declaration name.
   integer. Otherwise the literal defaults to `i32` if it fits in
   `0..0x7FFFFFFF`, `i64` otherwise.
 - An operand made of literals only, also with `~`, `min` or `max`, has the
-  type of the other operand. A comparison, `/`, `%`, `>>`, `min`, `max` and
-  `~` compute at that type, so `min(min(7, 9), i)` with `i: usize` compares
-  as unsigned and `x & ~(1 << 3)` with `x: u64` keeps bits 63:32 (GitHub
-  issue #2350).
+  type of the other operand. Every operator, `min` and `max` compute at that
+  type, so `min(min(7, 9), i)` with `i: usize` compares as unsigned and
+  `x & ~(1 << 3)` with `x: u64` keeps bits 63:32. An expression of literals
+  only, used where a refined type is expected, is computed at the base of
+  that type; the range is asked of its result, not of its steps (GitHub
+  issues #1175, #2314, #2350).
 - A number under a name without an annotation (`let g = 7;`), and an
   operator over such numbers (`g + 1`), take their type from a later use.
   That type is checked when it is known (GitHub issues #2145, #2144,

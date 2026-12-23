@@ -75,6 +75,14 @@ noinline fn clear_bit(i: u64) -> u64 { return i & ~(1 << 3); }
 noinline fn byte_not(i: u8) -> bool { return ~i > 32; }
 noinline fn half_not(i: u16) -> u32 { return (~i) as u32; }
 
+// GitHub issue #2314: the same at a refined type. The 32-bit product is 0.
+noinline fn refined_product() -> {4294967296..<4294967297 as u64} { return 65536 * 65536; }
+noinline fn refined_divide(n: u64) -> u64 { return n / refined_product(); }
+noinline fn refined_index(v: u8) {
+    let i: {0..<8 as u64} = 65536 * 65536 - 4294967290;
+    clamped.st[i as {0..<8 as usize}] = v;
+}
+
 fn test_literal_operands() {
     let mut wrong: i32 = 0;
     let far: usize = 0 - 9;
@@ -88,6 +96,9 @@ fn test_literal_operands() {
     if (clear_bit(0xF00000000000000F) != 0xF000000000000007) { wrong |= 0x40; }
     if (byte_not(247)) { wrong |= 0x80; }
     if (half_not(0xFFF0) != 15) { wrong |= 0x100; }
+    if (refined_divide(0x500000000) != 5) { wrong |= 0x200; }
+    refined_index(42);
+    if (clamped.st[6] != 42) { wrong |= 0x400; }
     uart_println_hex(wrong);    // 0x00000000
 }
 

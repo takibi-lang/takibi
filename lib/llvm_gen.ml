@@ -3777,47 +3777,18 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
        build_phi [(skipped, left_end); (right, rhs_end)] "logical.result" builder)
 
   | BinOp (op, e1, e2) ->
-      (* GitHub issue #232: IntLit's own codegen (see its case above) already
-         picks the exact right width when it is given a concrete scalar
-         ?expected_ty hint -- but this recursive call used to drop the
-         current node's own hint entirely, so a literal buried inside a
-         BinOp (e.g. `2 << 32` inside `let tcr: usize = 0x351b | (1 << 23)
-         | (2 << 32);`) fell back to IntLit's no-hint guess, which is i32
-         when the literal's own magnitude fits there. For a `Shl` whose
-         shift amount is itself >= 32, that guess made the shift's BASE
-         operand i32 too (both operands freshly int32-legged with nothing
-         to widen yet), so LLVM built a shift by an amount >= the operand's
-         own bit width -- undefined, and silently `poison`. Forwarding a
-         scalar hint here closes that: type_inf.ml's own Shl/Shr/Bor/Bxor/
-         Band/Add/Sub/Mul/Div/Mod cases already unify both operands' types
-         with each other (and transitively with whatever this whole BinOp
-         must ultimately be), so by the time codegen runs -- after
-         type-checking has already accepted the program -- any concrete
-         scalar hint reaching this node is known-consistent with what both
-         operands actually are, and safe to hand to each side's own
-         gen_expr the same way a direct call-argument or let-binding
-         already does.
-
-         Restricted to i32-or-wider plain integer types only (never a
-         pointer or TypeBool, matching IntLit's own hint-matching -- a
-         pointer-typed hint reaching pointer arithmetic's offset operand,
-         or a TypeBool hint reaching a comparison's numeric operands, would
-         not describe what that operand itself must be). i8/u8/i16/u16 are
-         deliberately excluded even though IntLit's own hint-matching
-         handles them too: a narrow-typed operand that is NOT a literal
-         (e.g. a loaded byte) still gets widened to i32 for the actual
-         arithmetic elsewhere in this same BinOp lowering, but a narrow
-         ?expected_ty hint here would make a LITERAL sibling materialize
-         directly at i8/i16 instead -- exactly the mismatch this fix exists
-         to prevent, just at the opposite width (found by an internal
-         LLVM-IR-verifier failure in kernel/fs/ext2/ext2.tkb's ext2_u16
-         while testing this fix: `shl i32 %x, i16 8` is itself invalid IR,
-         two different-width operands to one shift). *)
-      let operand_hint = match expected_ty with
-        | Some ((TypeI32 | TypeI64
+      (* A literal operand is generated at the type that inference settled
+         for the operands, not at a guess, and not at the expected type of
+         the result, which may be a range or, for a comparison, `bool`
+         (GitHub issues #232, #1175, #2314). The hint is a plain integer of
+         32 bits or more only: a u8 or u16 operand is held in 32 bits, and a
+         literal at i8 beside it would be invalid IR. *)
+      let operand_hint = match wide_operand_base e, expected_ty with
+        | (Some _ as base), _ -> base
+        | None, Some ((TypeI32 | TypeI64
                 | TypeU32 | TypeU64
                 | TypeIsize | TypeUsize) as t) -> Some t
-        | _ -> wide_operand_base e
+        | None, _ -> None
       in
       let (ty1, v1, ty2, v2) = gen_operand_pair ?hint:operand_hint locals e1 e2 in
       (* IntLit always emits i32 in codegen, but the type inferencer may have unified it
@@ -6352,40 +6323,13 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
    writes, address-of, stable replacement, and indexing require
    [FieldPlace]. Keeping the struct-layout GEP here makes those consumers
    share both layout and place/value classification. *)
-(* GitHub issue #1568: an operand with no width hint (a comparison's,
-   whose own hint is bool, or a min/max argument) used to lower an untyped
-   constant expression such as `0 - 4` at IntLit's i32 guess, and a later
-   widening step decided its 64-bit value (#1567: zero-extending -4 beside
-   a usize compared with 0xFFFFFFFC on aarch64). type_inf.ml unifies both
-   operands' types, so the sibling's type IS the type inference chose for
-   the literal expression: generate the sibling first and lower the
-   literal side directly at that type (usize is the target's pointer width
-   there). The literal side emits no instructions and has no effects, so
-   the reordering is invisible. *)
+(* Both operands of an operator, min or max, at the type that inference
+   settled for them (operand_base): an operand made of literals has no type
+   of its own to generate (GitHub issues #1568, #2350, #1175). *)
 and gen_operand_pair ?hint locals (e1 : Ast.expr) (e2 : Ast.expr) =
-  let rec untyped_literal (x : Ast.expr) = match x.desc with
-    | IntLit _ -> true
-    | BinOp ((Add | Sub | Mul | Div | Mod | Band | Bor | Bxor | Shl | Shr), a, b) ->
-        untyped_literal a && untyped_literal b
-    | _ -> false in
-  let sibling_hint ty = match hint, ty with
-    | Some _, _ -> hint
-    | None, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
-             | TypeIsize | TypeUsize) as t)
-    | None, TypeRefined (_, _, ((TypeI32 | TypeI64 | TypeU32 | TypeU64
-                                | TypeIsize | TypeUsize) as t), _) -> Some t
-    | None, _ -> None in
-  if hint = None && untyped_literal e1 && not (untyped_literal e2) then
-    let (ty2, v2) = gen_expr locals e2 in
-    let (ty1, v1) = gen_expr ?expected_ty:(sibling_hint ty2) locals e1 in
-    (ty1, v1, ty2, v2)
-  else
-    let (ty1, v1) = gen_expr ?expected_ty:hint locals e1 in
-    let (ty2, v2) =
-      if hint = None && untyped_literal e2 && not (untyped_literal e1)
-      then gen_expr ?expected_ty:(sibling_hint ty1) locals e2
-      else gen_expr ?expected_ty:hint locals e2 in
-    (ty1, v1, ty2, v2)
+  let (ty1, v1) = gen_expr ?expected_ty:hint locals e1 in
+  let (ty2, v2) = gen_expr ?expected_ty:hint locals e2 in
+  (ty1, v1, ty2, v2)
 
 and gen_field_access locals (base_expr : Ast.expr) (fname : string)
     : field_access =

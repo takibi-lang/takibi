@@ -41229,6 +41229,25 @@ let pointer_width_fold_tests =
             (Printf.sprintf "fn f(v: %s) -> bool { return ~v > 32; }" ty))
             ~has:[Printf.sprintf "and i32 %%bnottmp, %d" mask] ~lacks:["slt"; "sgt"])
           [ "u8", 255; "u16", 65535 ]);
+    (* GitHub issue #2314: a refined expected type is not a hint for the
+       operands; they are computed at its base. *)
+    Alcotest.test_case
+      (Printf.sprintf "issue #2314: literals at a refined type compute at its base (%s)" triple)
+      `Quick (fun () ->
+        List.iter (fun (ty, (body, value)) ->
+          let r = Printf.sprintf "{0..<9000000000000 as %s}" ty in
+          let has = ["i64 " ^ value] in
+          let lacks = ["i32 "; "sext"; "zext"] in
+          expect (fn_ir triple "f" (Printf.sprintf
+            "fn f() -> %s { return %s; }" r body)) ~has ~lacks;
+          expect (fn_ir triple "f" (Printf.sprintf
+            "fn f() { let mut a: %s = 1; a = %s; }" r body)) ~has ~lacks;
+          expect (fn_ir triple "f" (Printf.sprintf
+            "fn g(a: %s) {}\nfn f() { g(%s); }" r body)) ~has ~lacks)
+          (List.concat_map (fun ty -> List.map (fun row -> (ty, row))
+            [ "65536 * 65536", "4294967296";
+              "65536 * 65536 - 4294967290", "6";
+              "2147483647 + 1", "2147483648" ]) ["u64"; "i64"]));
   ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
   rows @ wide_rows
 
@@ -42237,6 +42256,11 @@ let ir_interp_tests =
       "fn op(a: u32, b: u32) -> u32 { return a + b; }
        fn main() { let min = op; let mut max: u32 = 2; max = max(max, 7);
          linux_exit((builtin::min(3, 7) + max) as i32); }";
+    exits "literals at a refined type: the range is of the result, not the steps (#2314)" 42
+      "struct M { buf: [u8; 8]; after: u8; } let mut m: M;
+       fn put(v: u8) { let i: {0..<8 as u64} = 65536 * 65536 - 4294967290;
+         m.buf[i as {0..<8 as usize}] = v; }
+       fn main() { put(42); linux_exit(m.buf[6] as i32); }";
     exits "control: the last element" 4 (pointer "n = p[3];");
     violates "a pointer that leaves the element it borrows" "outside what was borrowed"
       "struct V { a: u32; b: u32; } let mut two: [V; 2];

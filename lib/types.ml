@@ -1186,10 +1186,14 @@ type program_types = {
   (* Same shape for OffsetOf nodes: the frontend offset, or None when
      the layout is deferred to codegen (issue #1545). *)
   offsetof_decisions : int option Local_bindings.Expr_table.t;
-  (* The type that `~`, an ordering or equality operator, `/`, `%`, `>>`,
-     min or max computes at (GitHub issue #2350). A variable in it is
-     settled when inference is done, so it is read after that. *)
+  (* The type that an operator except `&&` and `||`, min or max computes at
+     (GitHub issues #2350, #1175). A variable in it is settled when
+     inference is done, so it is read after that. *)
   operand_bases : ty Local_bindings.Expr_table.t;
+  (* The operands of an operator over numbers without a type of their own.
+     They take the base type of the result, but not its range
+     (GitHub issue #2314). *)
+  open_operands : unit Local_bindings.Expr_table.t;
   (* struct name -> ordered field list [(field_name, field_type)] *)
   (* enum name  -> underlying type + variant list                 *)
 }
