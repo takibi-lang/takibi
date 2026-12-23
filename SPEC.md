@@ -108,7 +108,9 @@ a hard keyword is tokenized as an ordinary identifier.
 - **Compiler builtins** use call syntax but have compiler-defined typing and
   lowering. Existing bare calls remain supported. The explicit
   `builtin::name(...)` spelling selects this namespace regardless of local,
-  parameter, global, type, or function names. An unknown name after
+  parameter, global, type, or function names, with one exception: while a
+  function value has the builtin's name, both spellings are refused, and the
+  way out is to rename that binding (GitHub issue #2340). An unknown name after
   `builtin::` is a compile error identifying the builtin namespace. New
   callable compiler facilities use this namespace unless they genuinely need
   a new grammar boundary.
@@ -583,7 +585,8 @@ parameter value, or top-level declaration name.
   unproven address; use the raw pointer directly.
 - The name of a compiler builtin cannot name a function, and a call of that
   name is a compile error while a function value of that name is in scope: a
-  parameter, a local, a match payload or a global (GitHub issue #2340). A
+  parameter, a local, a match payload or a global (GitHub issue #2340).
+  `builtin::name(...)` is refused there as well. Rename the binding. A
   variable that is not a function may have the name, since it cannot be
   called: `max = max(max, x)` calls the builtin.
 - `min(a, b)` / `max(a, b)` -- compiler builtins (reserved names; defining
