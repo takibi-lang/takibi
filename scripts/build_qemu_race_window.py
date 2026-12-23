@@ -415,17 +415,9 @@ WINDOWS["651-resume-old"] = {
   '        peer, world_stop_resume_control_before);\n'),
  ('kernel/signal_contention_evidence.tkb',
   '        if (missed == false) {\n'
-  '            match signal_probe_round(index + 1, locked == 1) {\n'
-  '                0 => {}\n'
-  '                1 => { lost = lost + 1; }\n'
-  '                _ => { missed = true; }\n'
-  '            }\n'
-  '        }\n',
-  '        match signal_probe_round(index + 1, locked == 1) {\n'
-  '            0 => {}\n'
-  '            1 => { lost = lost + 1; }\n'
-  '            _ => { missed = true; }\n'
-  '        }\n')],
+  '            let mut verdict: usize = 0;\n',
+  '        if (missed == false || true) {\n'
+  '            let mut verdict: usize = 0;\n')],
 }
 
 

@@ -18,10 +18,10 @@
 // Invariant, for every signal: caught has its bit exactly when the table's
 // handler is above 1, ignored exactly when it is 1. A zeroed record holds it.
 // The functions that write the table write the masks too, in a hold of the
-// run lock (for a fork, see the writers below). A sender (GitHub issue #2402) holds that lock and reads only the
-// masks, so it sees the old action or the new one, never a part of each: the
-// signal is sent before the change or after it, as Linux's siglock orders
-// them. The process itself may read the table without the lock, because
+// run lock (for a fork, see the writers below). A sender (GitHub issue
+// #2402) holds that lock and reads only the masks, so it sees the old action
+// or the new one, never a part of each: the signal is sent before the change
+// or after it, as Linux's siglock orders them. The process itself may read the table without the lock, because
 // nobody else writes it.
 //
 // Current limitations, which nothing here enforces:
