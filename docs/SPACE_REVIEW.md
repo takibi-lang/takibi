@@ -2302,3 +2302,12 @@ log prints "none" where no network device exists.
 only longer function. Data, BSS, every symbol size in them and
 `usable_ram_start` are unchanged. No storage, allocator, pool or stack size
 changes, so the pool workload is not repeated. Adopted.
+
+## #2013, #2014 copies of by-value aggregates (measured)
+
+The compiler makes a fresh copy where a by-value aggregate was read from a
+slot that a later write or call can change.
+`scripts/space_delta.py` against c95d81321 (issue #1753): text, data, BSS,
+every data symbol and `usable_ram_start` are unchanged on both targets, and
+both production images are byte-identical. No kernel function had the shape.
+The pool workload is not repeated. Adopted.
