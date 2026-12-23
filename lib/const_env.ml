@@ -160,7 +160,12 @@ let rec folded_value (e : Ast.expr) =
    the expression's base holds: then native and machine arithmetic agree
    exactly (Div truncates toward zero on both). z3 found the difference:
    on u64, `0xFFFFFFFFFFFFFFFF / 64` folded to 0, and an index proved by it
-   wrote 2^58 - 1 words past an array (scripts/buildcheck_range_obligations.py). *)
+   wrote 2^58 - 1 words past an array (scripts/buildcheck_range_obligations.py).
+
+   GitHub issue #2395: the operators whose result depends on the base (`~`,
+   and `>>` of a negative number) or that only make sense at one (`<<`, `|`)
+   fold here and not in folded_value, which knows no base. lo < 0 says that
+   the base is signed. *)
 let folded_value_within lo hi (e : Ast.expr) =
   let inside = function
     | Some v when v >= lo && v < hi -> Some v
@@ -175,6 +180,32 @@ let folded_value_within lo hi (e : Ast.expr) =
                | Ast.Sub -> checked_sub x y
                | Ast.Mul -> checked_mul x y
                | _ -> checked_div x y)
+         | _ -> None)
+    | Ast.BinOp ((Ast.Mod | Ast.Band | Ast.Bor | Ast.Bxor | Ast.Shl | Ast.Shr)
+                 as op, a, b) ->
+        (match go a, go b with
+         | Some x, Some y ->
+             Option.bind (match op with
+               (* The smallest value over -1 overflows the machine's division. *)
+               | Ast.Mod -> if y = 0 || (y = -1 && x = lo) then None else Some (x mod y)
+               | Ast.Band -> Some (x land y)
+               | Ast.Bor -> Some (x lor y)
+               | Ast.Bxor -> Some (x lxor y)
+               (* An amount outside the width has its own error (#1927). *)
+               | _ when y < 0 || y >= Sys.int_size - 1 -> None
+               | Ast.Shl -> checked_mul x (1 lsl y)
+               | _ -> Some (x asr y)) (fun v -> inside (Some v))
+         | _ -> None)
+    | Ast.Bnot a ->
+        Option.bind (go a) (fun x ->
+          if lo < 0 then inside (Some (lnot x))
+          (* The base's largest value is hi - 1 only when hi is a power of
+             two; for a 64-bit base hi is the limit of the native int. *)
+          else if hi land (hi - 1) = 0 then inside (Some (hi - 1 - x))
+          else None)
+    | Ast.Call (("min" | "max") as name, [a; b]) ->
+        (match go a, go b with
+         | Some x, Some y -> Some (if name = "min" then min x y else max x y)
          | _ -> None)
     | _ -> inside (folded_value e) in
   go e

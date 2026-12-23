@@ -92,7 +92,7 @@ let in_range ~signed name w lo hi =
    native int reads); a const name is its declared literal
    (Const_env.raw_literal, the pattern, not the checker's reading); each
    step is the machine operation at w, by the operand's signedness. The
-   shapes are exactly Const_env.folded_value's, which every fold the
+   shapes are exactly Const_env.folded_value_within's, which every fold the
    checker turns into a Const goes through; anything else is a compiler
    bug, refused loudly. *)
 let bv64 (n : Int64.t) w =
@@ -114,6 +114,20 @@ let rec const_expr ~signed w (e : Ast.expr) =
   | Ast.BinOp (Ast.Mul, a, b) -> Printf.sprintf "(bvmul %s %s)" (go a) (go b)
   | Ast.BinOp (Ast.Div, a, b) ->
       Printf.sprintf "(%s %s %s)" (if signed then "bvsdiv" else "bvudiv") (go a) (go b)
+  | Ast.BinOp (Ast.Mod, a, b) ->
+      Printf.sprintf "(%s %s %s)" (if signed then "bvsrem" else "bvurem") (go a) (go b)
+  | Ast.BinOp (Ast.Band, a, b) -> Printf.sprintf "(bvand %s %s)" (go a) (go b)
+  | Ast.BinOp (Ast.Bor, a, b) -> Printf.sprintf "(bvor %s %s)" (go a) (go b)
+  | Ast.BinOp (Ast.Bxor, a, b) -> Printf.sprintf "(bvxor %s %s)" (go a) (go b)
+  | Ast.BinOp (Ast.Shl, a, b) -> Printf.sprintf "(bvshl %s %s)" (go a) (go b)
+  | Ast.BinOp (Ast.Shr, a, b) ->
+      Printf.sprintf "(%s %s %s)" (if signed then "bvashr" else "bvlshr") (go a) (go b)
+  | Ast.Bnot a -> Printf.sprintf "(bvnot %s)" (go a)
+  | Ast.Call (("min" | "max") as name, [a; b]) ->
+      let less = if signed then "bvslt" else "bvult" in
+      let a = go a and b = go b in
+      if name = "min" then Printf.sprintf "(ite (%s %s %s) %s %s)" less a b a b
+      else Printf.sprintf "(ite (%s %s %s) %s %s)" less a b b a
   | _ -> failwith "range obligation: a constant operand outside the constant fold's shapes"
 
 let rule_name = function

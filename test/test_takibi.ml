@@ -42345,12 +42345,17 @@ let pointer_width_fold_tests =
           (List.concat_map (fun ty -> List.map (fun row -> (ty, row))
             [ "65536 * 65536", "4294967296";
               "65536 * 65536 - 4294967290", "6";
-              "2147483647 + 1", "2147483648" ]) ["u64"; "i64"]));
+              "2147483647 + 1", "2147483648";
+              (* GitHub issue #2395: every integer operator folds there. *)
+              "1 << 32", "4294967296"; "(1 << 40) >> 38", "4";
+              "(1 << 33) | 1", "8589934593";
+              "(1 << 33) ^ 3", "8589934595"; "(3 << 32) & (1 << 33)", "8589934592";
+              "max(1 << 34, 7)", "17179869184"; "min(1 << 34, 7)", "7" ]) ["u64"; "i64"]));
   ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
   rows @ wide_rows
 
 (* One value for a constant, in the checker, in a global initializer, in a
-   static_assert and at run time (GitHub issues #2043, #2079). *)
+   static_assert and at run time (GitHub issues #2043, #2079, #2395). *)
 let constant_value_tests =
   let codegen_mod src = ignore (gen_codegen src); !Llvm_gen.the_module in
   let compiles src () = expect_trap_sites 0 src () in
@@ -42363,6 +42368,7 @@ let constant_value_tests =
         if not (Text_search.contains m fragment) then
           Alcotest.failf "%s: message lacks %S: %s" src fragment m
     | _ -> Alcotest.failf "accepted: %s" src in
+  let at ty e = Printf.sprintf "fn f() -> %s { return %s; }" ty e in
   let asserted e = Printf.sprintf "fn f() { static_assert(%s); }" e in
   let failed = "static assertion failed" in
   let rows name check list =
@@ -42400,6 +42406,21 @@ let constant_value_tests =
         "const K: i16 = 0 - 32769; fn f() -> i16 { return K; }";
         "const K: u32 = 0 - 3; fn f() -> u32 { return K; }";
         "fn f() -> i32 { return 0xfffffffffffffffd; }" ];
+    rows "issue #2395: a fold at the base of a refined type" compiles
+      [ at "{0..<33 as u32}" "1 << 5"; at "{0..<10 as u32}" "100 >> 4";
+        at "{0..<10 as i32}" "7 % 4"; at "{0..<10 as i32}" "7 / 4";
+        at "{0 - 9..<0 as i32}" "-64 >> 3"; at "{0 - 9..<0 as i32}" "~5";
+        at "{0 - 4..<0 as i32}" "-7 % 4"; at "{250..<251 as u8}" "~5";
+        at "{8..<9 as u32}" "~7 & 15"; at "{0..<8 as u32}" "min(1 << 2, 7)";
+        "fn f(a: [u8; 16]) -> u8 { return a[1 << 3]; }" ];
+    rows "issue #2395: a value outside the range is refused" (refused "does not fit the refined type")
+      [ at "{0..<32 as u32}" "1 << 5"; at "{0..<6 as u32}" "100 >> 4";
+        at "{0..<3 as i32}" "7 % 4"; at "{0..<9 as i32}" "-64 >> 3";
+        at "{0..<9 as i32}" "~5"; at "{0..<250 as u8}" "~5";
+        at "{0..<7 as u32}" "max(3, 1) | 4" ];
+    rows "issue #2395: a step that leaves the base is refused" (refused "")
+      [ at "{0..<10 as u32}" "(1 << 40) >> 38"; at "{0..<10 as i32}" "(1 << 31) >> 31";
+        at "{0..<10 as u8}" "(1 << 8) & 1" ];
   ]
 
 (* #1596: the startup refusal compares the stub's header major with the

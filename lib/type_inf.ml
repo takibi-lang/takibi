@@ -2394,6 +2394,12 @@ let retry_pending_value_proofs () =
         if site.pending_attempt () then proved + 1 else proved) 0 pending)
 
 let try_divisor_nonzero_proof ty (expr : Ast.expr) =
+  (* A literal has its value also where its type was settled as the refined
+     type of the whole expression (`let r: {0..<10 as i32} = 7 % 4;`). *)
+  match fold_at_base (canon_ty ty) expr with
+  | Some k when k <> 0 ->
+      Hashtbl.replace divisor_proven_nonzero_at expr.loc (); true
+  | _ ->
   match value_facts_of_expr ty expr with
   | Some facts when Value_facts.excludes facts Value_facts.zero ->
       Hashtbl.replace divisor_proven_nonzero_at expr.loc (); true
@@ -9487,6 +9493,14 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
                  (match fold_at_ty base e with
                   | Some k when k >= lo && k < hi -> TRefinedInt (k, k + 1, base)
                   | _ -> te))
+        (* GitHub issue #2395: `~7 & 15` has the range of its mask by
+           itself, and the value 8 here. The unification below settles an
+           open base as the one of the target. *)
+        | TRefinedInt (lo, hi, target), TRefinedInt (l, h, own)
+          when l < lo || h > hi ->
+            (match fold_at_base target e with
+             | Some k when k >= lo && k < hi -> TRefinedInt (k, k + 1, own)
+             | _ -> te)
         | _ -> te
       in
       (* If expected type is io T: check compatibility with T (strip the storage qualifier) *)
