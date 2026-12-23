@@ -2386,3 +2386,12 @@ The compiler with this branch and the two next to it (#2017, #2285, #2283)
 compiles the 31 kernel commands of a build to the same objects as the
 compiler of issue #1749. No kernel source changes. The pool workload is not
 repeated. Adopted.
+
+## #2282: zero_fill clears padding (measured)
+
+A type with padding is cleared by integer stores over its whole size instead
+of one store per field. `scripts/space_delta.py` against issue #1749:
+kernel text is 208 bytes smaller on QEMU and 192 on RPi5, in the test and in
+the production image. Data, BSS, every data symbol and `usable_ram_start`
+are unchanged. The compiler repairs in between (#2017, #2285, #2283) change
+no kernel object. The pool workload is not repeated. Adopted.
