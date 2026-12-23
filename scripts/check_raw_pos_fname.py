@@ -23,7 +23,7 @@ ALLOWED = {
     ("lib/monomorphize.ml",
      "{ loc with Lexing.pos_fname = loc.Lexing.pos_fname ^ \"#\" ^ mangled }"),
     ("lib/types.ml",
-     "Printf.sprintf \"%s:%d:%d\" loc.Lexing.pos_fname loc.Lexing.pos_lnum"),
+     "String.concat \":\" [loc.Lexing.pos_fname; string_of_int loc.pos_lnum;"),
 }
 
 
