@@ -134,6 +134,31 @@ fn report(l: Lookup) {
     }
 }
 
+// GitHub issue #2013: a result bound to a local that is written later is a
+// copy source like any other local, and an earlier write of the local does
+// not reach the result.
+noinline fn saved_copy(out: &mut Named) -> usize {
+    let mut x: Named = named(1, 'a');
+    let mut old: Named = x;
+    x.id = 9;
+    x.name[0] = 'Z';
+    *out = old;
+    return x.id;
+}
+noinline fn saved_result() -> Lookup {
+    let mut x: Lookup = lookup(1);
+    let first: Lookup = x;
+    x = lookup(2);
+    report(x);
+    return first;
+}
+noinline fn set_after_call() -> Lookup {
+    let found: Lookup = lookup(1);
+    let mut x: Lookup = Lookup::Missing;
+    x = found;
+    return x;
+}
+
 fn test_struct_array_result() {
     uart_puts("=== struct array result ===\r\n");
     let mut a: Named = named(1, 'a');
@@ -177,6 +202,11 @@ fn test_struct_array_result() {
     name_table[0] = named(5, 'a');
     name_table[1] = named(6, 'c');
     if (table_pick(1) == 9 && name_table[1].name[5] == 'h') { uart_puts("short copy ok\r\n"); }
+
+    let mut kept: Named = named(0, 'q');
+    if (saved_copy(&kept) == 9 && kept.id == 1 && kept.name[0] == 'a') { uart_puts("saved copy ok\r\n"); }
+    report(saved_result());
+    report(set_after_call());
 
     show_wide(4);
     show_wide(0);

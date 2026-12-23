@@ -2209,8 +2209,14 @@ let rec lltype_holds_array ty =
 
 (* GitHub issue #962: result slots of the current function. Only the call
    that owns a slot writes it, so a value loaded from one may be re-read
-   from the slot at any later point the load dominates. *)
+   from the slot at any later point the load dominates. A slot that became
+   a written local (#964) is not unchanging any more, and is taken out
+   (GitHub issue #2013). *)
 let result_slots : (llvalue, unit) Hashtbl.t = Hashtbl.create 16
+
+(* GitHub issue #2014: argument copies made in another block than the call,
+   with the block of the load each copy sits at. *)
+let distant_arg_copies : (llvalue * llbasicblock) list ref = ref []
 
 (* Storage no other name reaches: result slots, the sret parameter, and the
    caller's copy behind a #943 parameter or argument. *)
@@ -2270,7 +2276,9 @@ let to_abi_arg ty v slot_ty =
          (* The copy reads the source at the load's position, so a later
             argument's side effects cannot reach it. *)
          copy_aggregate_inline ~at:(builder_before context v)
-           ~src_align:(alignment v) tmp src llty
+           ~src_align:(alignment v) tmp src llty;
+         if instr_parent v != insertion_block builder then
+           distant_arg_copies := (tmp, instr_parent v) :: !distant_arg_copies
      | _ -> ignore (build_store v tmp builder));
     tmp
   end
@@ -2436,6 +2444,39 @@ let shorten_copies_into_locals dl f =
     if instr_opcode i = Opcode.Alloca then allocas := i :: !allocas) (entry_block f);
   List.iter shorten !allocas
 
+(* GitHub issue #2014: the callee owns its argument copy and may write it, so
+   a call that can run again without the load that filled the copy (an
+   immutable value bound before a loop) needs a new copy each time. The copy
+   at the load then becomes a snapshot, and each run of the call copies it. *)
+let refresh_arg_copies () =
+  let is_memcpy i =
+    value_name (operand i (num_operands i - 1)) = "llvm.memcpy.inline.p0.p0.i64" in
+  let runs_again bb ~without =
+    let seen = Hashtbl.create 16 in
+    let rec from b = match block_terminator b with
+      | None -> false
+      | Some t -> Array.exists (fun s ->
+          s != without
+          && (s == bb
+              || (not (Hashtbl.mem seen s) && (Hashtbl.replace seen s (); from s))))
+          (successors t) in
+    from bb in
+  List.iter (fun (tmp, load_block) ->
+    let (fills, calls) = List.partition is_memcpy
+        (fold_left_uses (fun l u -> user u :: l) [] tmp) in
+    match fills, calls with
+    | [fill], [call] when runs_again (instr_parent call) ~without:load_block ->
+        let llty = Llvm_ext.allocated_type tmp in
+        let snapshot = build_alloca llty "arg.snapshot" (builder_before context tmp) in
+        set_alignment (alignment tmp) snapshot;
+        Hashtbl.replace private_storage snapshot ();
+        set_operand fill 0 snapshot;
+        copy_aggregate_inline ~at:(builder_before context call)
+          ~src_align:(alignment snapshot) tmp snapshot llty
+    | [_], [_] -> ()
+    | _ -> raise (Error "BUG: #2014 an argument copy without one fill and one call"))
+    !distant_arg_copies
+
 (* GitHub issues #962/#963: a store of a value whose type holds an array is
    rewritten, after the function is generated, into stores of its parts.
 
@@ -2571,7 +2612,9 @@ let lower_array_holding_stores f =
        allocas and such addresses, so it dominates every use of the alloca;
      - the part in the slot is at least as aligned as the alloca.
      A local the slot only initializes (`let mut fresh = f()`, the slot read
-     by nothing else) may be written too: it becomes the slot.
+     by nothing else) may be written too: it becomes the slot, which is then
+     an ordinary written local and no source for a later copy (#2013). No
+     such write may lie between the call and the store.
      A local forwarded so is itself a part of the slot: a payload bound out
      of it (`let Held::Ready(r) = held else`) is forwarded in turn. A -g
      build keeps the alloca, so the debugger finds the local where its
@@ -2580,7 +2623,8 @@ let lower_array_holding_stores f =
   let slot_part p =
     if Hashtbl.mem result_slots p then Some (p, 0L)
     else Hashtbl.find_opt slot_parts p in
-  (* The reads of `p`, or None if anything else uses it. *)
+  (* The reads of `p`, and its writes other than `store` when [writes]
+     allows them; None if anything else uses it. *)
   let rec reads ~writes ~store p acc =
     fold_left_uses (fun acc u ->
       match acc with
@@ -2591,7 +2635,8 @@ let lower_array_holding_stores f =
           | ValueKind.Instruction Opcode.Load -> Some (i :: l)
           | ValueKind.Instruction Opcode.Store
             when operand i 1 == p && operand i 0 != p
-                 && (i == store || writes) -> acc
+                 && (i == store || writes) ->
+              if i == store then acc else Some (i :: l)
           | ValueKind.Instruction Opcode.GetElementPtr when operand i 0 == p ->
               reads ~writes ~store i acc
           | ValueKind.Instruction Opcode.Call ->
@@ -2601,10 +2646,10 @@ let lower_array_holding_stores f =
               if memcpy && operand i 0 != p && operand i 1 == p
               then Some (i :: l)
               else if memcpy && writes && operand i 0 == p && operand i 1 != p
-              then acc
+              then Some (i :: l)
               else None
           | _ -> None) acc p in
-  (* Whether a read in `rd` is reachable from just after `call` on a path
+  (* Whether an access in `rd` is reachable from just after `call` on a path
      that does not pass `store`. *)
   let read_after_call ~store rd call =
     let seen : (llbasicblock, unit) Hashtbl.t = Hashtbl.create 16 in
@@ -2665,6 +2710,8 @@ let lower_array_holding_stores f =
                  false
                end else begin
                  if part != src then Hashtbl.replace slot_parts part (slot, off);
+                 if Option.is_none (reads ~writes:false ~store dst (Some [])) then
+                   Hashtbl.remove result_slots slot;
                  replace_all_uses_with dst part;
                  delete_instruction dst;
                  true
@@ -6732,6 +6779,7 @@ let gen_func ?prog_types fdef =
   position_at_end entry_bb builder;
   Hashtbl.reset result_slots;
   Hashtbl.reset private_storage;
+  distant_arg_copies := [];
   (* GitHub issue #962: with a result slot, LLVM parameter 0 is the slot and
      the declared parameters follow it. *)
   let sret = fn_type_has_sret f_ty ret_ast in
@@ -7840,6 +7888,7 @@ let gen_func ?prog_types fdef =
      already doesn't catch Error specially, same as every other internal
      Error in this file) and the test suite report a normal, attributable
      failure. *)
+  refresh_arg_copies ();
   lower_array_holding_stores f;
   if not (Llvm_analysis.verify_function f) then begin
     (* verify_function answers yes/no and nothing else, which leaves the

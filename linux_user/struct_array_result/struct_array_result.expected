@@ -17,6 +17,10 @@ bound read ok
 loop bound ok
 written slot ok
 short copy ok
+saved copy ok
+cdefgh
+bcdefg
+bcdefg
 wide id ok
 AZR
 busy

@@ -28,6 +28,35 @@ fn scribble(n: Named) -> usize {
     return n.id;
 }
 
+// GitHub issue #2014: an immutable value bound before a loop is copied for
+// every call, so a callee that writes its parameter does not change it.
+variant Slot { Empty; Full(Named); }
+noinline fn full(id: usize) -> Slot {
+    let mut n: Named;
+    n.id = id;
+    for i: usize in 0..<6 { n.name[i] = 'a'; }
+    return Slot::Full(n);
+}
+noinline fn slot_id(s: Slot) -> usize {
+    match s { Slot::Empty => { return 100; } Slot::Full(n) => { return n.id; } }
+}
+noinline fn take_slot(s: Slot) -> usize {
+    let id: usize = slot_id(s);
+    s = Slot::Empty;
+    return id;
+}
+noinline fn take_in_loops() -> usize {
+    let outer: Slot = full(1);
+    let mut sum: usize = 0;
+    for i: usize in 0..<2 {
+        let inner: Slot = full(2);
+        for j: usize in 0..<2 { sum = sum * 10 + take_slot(outer) + take_slot(inner); }
+    }
+    let mut n: usize = 0;
+    while (take_slot(outer) == 1 && n < 3) { n = n + 1; }
+    return sum * 10 + n;
+}
+
 fn test_struct_array_arg() {
     uart_puts("=== struct array arg ===\r\n");
     let mut a: Named;
@@ -49,6 +78,7 @@ fn test_struct_array_arg() {
     h.inner = a;
     h.inner.name[2] = '#';
     put_name(h.inner);
+    if (take_in_loops() == 33333) { uart_puts("loop copies ok\r\n"); }
     uart_puts("done\r\n");
 }
 
