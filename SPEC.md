@@ -492,7 +492,9 @@ parameter value, or top-level declaration name.
 
 - Arithmetic: `+` `-` `*` `/` `%`. Comparison: `<` `>` `<=` `>=` `==`
   `!=`, defined on scalar operands only: integers (wire-endian ones take
-  only `==`/`!=`), `bool`, enums, and pointers. Comparing a struct,
+  only `==`/`!=`), `bool`, enums, and pointers. A data pointer
+  takes `+`, `-` and the comparisons only, a function value `==` and `!=`
+  only, and a reference no operator (GitHub issue #2211). Comparing a struct,
   variant, array, slice, tuple, or other aggregate is a compile error;
   compare a field or element, or call an equality function (GitHub issues
   #884, #941). An array operand is classified before it decays to its

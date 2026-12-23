@@ -10343,14 +10343,14 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     (expect_ok "fn f(n: i32) i32 { return n >> 4; }");
 
   Alcotest.test_case "bitwise AND type error: non-i32 operand" `Quick
-    (expect_type_error "cannot unify"
+    (expect_type_error "operator & is not defined on pointer values"
        "fn f(n: i32, p: *i32) i32 { return n & p; }");
 
   Alcotest.test_case "bitwise XOR type-checks" `Quick
     (expect_ok "fn f(a: i32, b: i32) i32 { return a ^ b; }");
 
   Alcotest.test_case "bitwise XOR type error: non-i32 operand" `Quick
-    (expect_type_error "cannot unify"
+    (expect_type_error "operator ^ is not defined on pointer values"
        "fn f(n: i32, p: *i32) i32 { return n ^ p; }");
 
   (* -- Arrays ------------------------------------------------------ *)
@@ -40578,6 +40578,32 @@ let operator_kind_tests =
       (expect_type_error "operator ~ is not defined on struct values"
          "struct S { w: usize; }
           fn f(a: S) -> S { return ~a; }");
+    Alcotest.test_case "an address takes only the operators of an address (issue #2211)" `Quick (fun () ->
+      let decl = "fn inc(x: i32) -> i32 { return x + 1; }\n\
+                  struct S { w: usize; }\n" in
+      let refused fragment body =
+        expect_type_error fragment (decl ^ body) () in
+      let fn2 = Printf.sprintf
+        "fn f(p: fn(i32) -> i32, q: fn(i32) -> i32) { let r = p %s q; }"
+      and ptr2 = Printf.sprintf "fn f(p: *u8, q: *u8) { let r = p %s q; }" in
+      let on kind op = Printf.sprintf "operator %s is not defined on %s values" op kind in
+      let bits = [ "*"; "/"; "%"; "&"; "|"; "^"; "<<"; ">>" ] in
+      List.iter (fun op -> refused (on "function" op) (fn2 op))
+        ([ "+"; "-"; "<"; "<="; ">"; ">=" ] @ bits);
+      List.iter (fun op -> refused (on "pointer" op) (ptr2 op)) bits;
+      List.iter (fun (op, body) -> refused (on "function" op) body)
+        [ "+", "fn f() { let r = inc + 1; }";
+          "+", "fn f() { let r = 1 + inc; }";
+          "-", "fn f() { let r = inc - 1; }";
+          "+", "fn f() { let p: fn(i32) -> i32 = inc; let q: fn(i32) -> i32 = p + 1; }";
+          "+", "fn f(p: fn(i32) -> i32) { let mut r = p; r += p; }";
+          "~", "fn f(p: fn(i32) -> i32) { let r = ~p; }" ];
+      refused (on "pointer" "~") "fn f(p: *u8) { let r = ~p; }";
+      refused (on "reference" "~") "fn f(p: &S) { let r = ~p; }";
+      List.iter (fun body -> ignore (gen_codegen (decl ^ body)))
+        [ fn2 "=="; fn2 "!="; ptr2 "-"; ptr2 "<"; ptr2 "<="; ptr2 ">"; ptr2 ">=";
+          ptr2 "=="; ptr2 "!="; "fn f(p: *u8, n: isize) { let r = p + n; }";
+          "fn f(p: *u8) { let r = p - 1; }" ]);
     Alcotest.test_case "a struct compared with the literal 0 is a type error, not an ICE (issue #884)" `Quick
       (expect_type_error_at 2 33 "not defined on struct values"
          "struct Slot { word: usize; }

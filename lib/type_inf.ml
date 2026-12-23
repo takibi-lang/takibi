@@ -4149,6 +4149,30 @@ let binop_symbol : Ast.binop -> string = function
   | Or -> "||" | And -> "&&" | Bor -> "|" | Bxor -> "^" | Band -> "&"
   | Shr -> ">>" | Shl -> "<<"
 
+(* GitHub issue #2211: an address is one machine word, but not every operator
+   on a word is an operator on an address. A function value has identity only;
+   a data pointer also has an offset and an order; a reference takes no
+   operator (its binary ones are refused before this). The rest had
+   no type rule and ended in an LLVM verification error. [None] is `~`. *)
+let address_operator_refused op t =
+  match repr t, op with
+  | TFun _, Some (Ast.Eq | Ast.Ne) -> None
+  | TFun _, _ -> Some "function"
+  | (TPtr _ | TAlignedPtr _), Some Ast.(Add | Sub | Eq | Ne | Lt | Gt | Le | Ge) -> None
+  | (TPtr _ | TAlignedPtr _), _ -> Some "pointer"
+  | (TRef _ | TRefMut _), _ -> Some "reference"
+  | _ -> None
+
+let refuse_address_operator loc op t =
+  match address_operator_refused op t with
+  | None -> ()
+  | Some kind ->
+      raise (TypeError (loc, Printf.sprintf
+        "operator %s is not defined on %s values; %s (GitHub issue #2211)"
+        (match op with Some op -> binop_symbol op | None -> "~") kind
+        (if kind = "function" then "they can only be compared with == and !="
+         else "convert the address with `as usize` first")))
+
 let null_pointer_advice =
   "use a closed variant whose case carries &T, or return a sentinel object \
    by reference (GitHub issue #659)"
@@ -5134,7 +5158,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                    "operator %s is not defined on %s values; operate on a \
                     field or element, or call a function (GitHub issues \
                     #884, #941, #942)" (binop_symbol op) kind))
-             | None -> ()) [ (e1, t1); (e2, t2) ]);
+             | None -> refuse_address_operator e.loc (Some op) t)
+             [ (e1, t1); (e2, t2) ]);
       (match op with
        | Eq | Ne | Band | Bor | Bxor -> ()
        | _ ->
@@ -5429,7 +5454,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
        | Some kind ->
            raise (TypeError (e.loc, Printf.sprintf
              "operator ~ is not defined on %s values (GitHub issue #942)" kind))
-       | None -> ());
+       | None -> refuse_address_operator e.loc None t1);
       Local_bindings.Expr_table.replace !operand_bases e t1;
       canon_ty t1
   | Deref e1 ->
