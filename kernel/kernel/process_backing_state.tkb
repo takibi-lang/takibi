@@ -1,0 +1,134 @@
+// The handle of a process's address-space backing, kept twice in its
+// ProcessRecord (GitHub issue #2135; process_signal_state.tkb has the rule).
+//
+// - ProcessBackingSharedCell is what the run lock protects: whoever has only
+//   a slot or a pid reads it under that lock.
+// - ProcessBackingOwnCell is the process's own: it reads its root on every
+//   page fault and system call that touches user memory, without the lock,
+//   and whoever creates or reaps the process reads it through its owner.
+//
+// Both are written in one hold of the run lock, by a function that has the
+// owner too. So neither copy has an access without what protects it, and the
+// two agree for whoever holds the lock and the owner. No part leaves this
+// file: the functions below return an AddressSpaceRoot or a copy.
+//
+// Current limitations, which nothing here enforces:
+//
+// - Inside this file a function could still name either cell through a record
+//   it reached with another authority; that is checked by reading.
+// - An owner does not say that its process runs nowhere. The two writers with
+//   an owner run before the process is published and after its last run.
+// - scheduled_process_clear_address_space_backing_unowned leaves the own copy.
+//   Its callers remove the record next, and the handle's generation makes any
+//   use of the old copy stale.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/mm/address_space.tkb";
+
+// The backing's pool address (0: none) and generation (#672). A handle and
+// not an embedded field, because address_space.tkb needs a pointer to work
+// through (#385).
+struct ProcessBackingSharedCell {
+    private words: ProcessPoolHandleWords;
+}
+
+struct ProcessBackingOwnCell {
+    private words: ProcessPoolHandleWords;
+}
+
+// GitHub issue #693 step 5: a process's address-space root, with its
+// backing handle read under an authority over the record. These,
+// address_space_boot_root and the running and stopped readers in process.tkb
+// are the makers scripts/allowed_callers.tsv allows.
+fn scheduled_process_address_space_root_owned(
+        owner: borrow ScheduledProcessOwner[process]) -> AddressSpaceRoot !{unsafe} {
+    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+    // The boot thread runs on the kernel's own root (#831).
+    if (record.kernel_thread) { return address_space_boot_root(); }
+    let mut words: ProcessPoolHandleWords = record.backing_own.words;
+    return address_space_root_mint(scheduled_process_owner_slot(owner), words);
+}
+
+// A caller already holding the run guard derives the root from that guard.
+// A slot with no record answers a root whose backing handle names nothing, so
+// each operation on it answers Missing or not-live. It must never answer the
+// boot root (#1308): that root is real and shared, and a stale slot's writes
+// would land in it, the #270 hazard.
+fn scheduled_process_address_space_root_locked(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        slot: ProcessSlot) -> AddressSpaceRoot !{unsafe} {
+    let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
+        ProcessRecordLookup::Absent => {
+            let mut none: ProcessPoolHandleWords = { 0, 0 };
+            return address_space_root_mint(slot, none);
+        }
+    };
+    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    if (record.kernel_thread) { return address_space_boot_root(); }
+    let mut words: ProcessPoolHandleWords = record.backing_shared.words;
+    return address_space_root_mint(slot, words);
+}
+
+// For scheduled_process_address_space_root_current, which stays in
+// process.tkb with the private function that names the running process.
+inline fn process_backing_current(running: borrow ProcessCurrent[process, phase])
+        -> ProcessPoolHandleWords !{unsafe} {
+    let mut words: ProcessPoolHandleWords =
+        scheduled_process_record_current(running).backing_own.words;
+    return words;
+}
+
+// For the debugger: no CPU runs, so none is in a hold of the run lock.
+fn process_backing_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                           cell: borrow &ProcessBackingSharedCell) -> ProcessPoolHandleWords {
+    let mut words: ProcessPoolHandleWords = cell.words;
+    return words;
+}
+
+// The owner determines the record and the root derived from it.
+fn scheduled_process_set_address_space_backing_owned(
+        owner: borrow ScheduledProcessOwner[process],
+        backing: ProcessPoolHandleWords) -> AddressSpaceRoot !{unsafe} {
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+    record.backing_shared.words = backing;
+    record.backing_own.words = backing;
+    let mut root = address_space_root_mint(scheduled_process_owner_slot(owner), backing);
+    process_run_unlock(guard);
+    return root;
+}
+
+// A retiring root already names the exact backing it will retire. Clear
+// the association only if it still names that backing.
+fn scheduled_process_clear_address_space_backing(
+        owner: borrow ScheduledProcessOwner[process],
+        backing: ProcessPoolHandleWords) !{unsafe} {
+    let mut none: ProcessPoolHandleWords = { 0, 0 };
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+    if (record.backing_own.words.address == backing.address &&
+        record.backing_own.words.generation == backing.generation) {
+        record.backing_shared.words = none;
+        record.backing_own.words = none;
+    }
+    process_run_unlock(guard);
+}
+
+// The same without an owner: only the copy that the run lock protects. The
+// caller removes the record next, and the other copy with it.
+fn scheduled_process_clear_address_space_backing_unowned(
+        slot: ProcessSlot, backing: ProcessPoolHandleWords) !{unsafe} {
+    let mut none: ProcessPoolHandleWords = { 0, 0 };
+    let guard = process_run_lock();
+    match scheduled_process_record_locked(guard, slot) {
+        ProcessRecordLookup::Absent => {}
+        ProcessRecordLookup::Found(found) => {
+            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+            if (record.backing_shared.words.address == backing.address &&
+                record.backing_shared.words.generation == backing.generation) {
+                record.backing_shared.words = none;
+            }
+        }
+    }
+    process_run_unlock(guard);
+}

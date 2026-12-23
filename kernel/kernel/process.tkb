@@ -28,6 +28,7 @@ use "kernel/kernel/el1_preempt_scenario.tkb";
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process_signal_state.tkb";
 use "kernel/kernel/process_exec_state.tkb";
+use "kernel/kernel/process_backing_state.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
 // A process slot remains the temporary address-space key, but process.tkb
 // owns no table details. scheduled_process_alloc/reap are the lifecycle
@@ -364,6 +365,11 @@ struct ProcessRecord {
     // (kernel/kernel/process_exec_state.tkb).
     exec: ProcessExecCell;
     identity: ProcessIdentityCell;
+    // GitHub issues #392, #2135: the handle of this process's address-space
+    // backing, twice: one copy for the run lock, one for the process itself
+    // (kernel/kernel/process_backing_state.tkb).
+    backing_shared: ProcessBackingSharedCell;
+    backing_own: ProcessBackingOwnCell;
     saved_sp: usize;
     ordinary_saved_sp: usize;
     // Physical SP_EL1 ownership, separate from logical Ready/Running state.
@@ -550,15 +556,6 @@ struct ProcessRecord {
     // The image record's pool address (0: none) and generation (#672).
     image_record: usize;
     image_record_generation: usize;
-    // GitHub issue #392: and this process's address-space backing. Unlike
-    // the two above, kernel/mm/address_space.tkb is parsed BEFORE this
-    // file, so AddressSpaceBacking IS nameable here -- but it is still a
-    // handle rather than an embedded field, because taking the address of
-    // a field of an array element is not expressible (issue #385) and
-    // that file needs a pointer to work through.
-    // The backing's pool address (0: none) and generation (#672).
-    address_space_backing: usize;
-    address_space_backing_generation: usize;
 }
 
 // GitHub issue #392: THE PARKING LOT IS GONE, as issue #257's went.
@@ -2170,6 +2167,15 @@ private inline fn scheduled_process_stopped_transfer(
     return region_inspection_record(source.live);
 }
 
+// The same for a reader that writes nothing, so that it may name the stop
+// again while it holds the record.
+private inline fn scheduled_process_stopped_transfer_read(
+        source: borrow ProcessRecordStoppedView[stop, &scheduled_process_pool],
+        destination: borrow MachineStopped[stop])
+        -> &ProcessRecord @ stop !{unsafe, loan_transfer} {
+    return region_inspection_record(source.live);
+}
+
 private inline fn scheduled_process_stopped_view_drop(
         source: sink ProcessRecordStoppedView[stop, &scheduled_process_pool]) {
     region_inspection_drop(source.live);
@@ -2210,9 +2216,10 @@ fn scheduled_process_address_space_root_stopped(
             return address_space_root_mint(slot, words);
         }
         ProcessRecordStopped::Present(inspected) => {
-            let record = scheduled_process_stopped_transfer(inspected, stopped);
+            let record = scheduled_process_stopped_transfer_read(inspected, stopped);
             let kernel_thread: bool = record.kernel_thread;
-            let mut words: ProcessPoolHandleWords = process_backing_words(record);
+            let mut words: ProcessPoolHandleWords =
+                process_backing_stopped(stopped, &record.backing_shared);
             scheduled_process_stopped_view_drop(inspected);
             if (kernel_thread) { return address_space_boot_root(); }
             return address_space_root_mint(slot, words);
@@ -3188,49 +3195,6 @@ fn scheduled_process_slot_valid(slot: ProcessSlot) -> bool !{unsafe} {
     return region_held_address(process_pool_held_at(slot.word)) != 0;
 }
 
-// The backing handle's two words, read from a record reached under an
-// authority by one of the makers below.
-private fn process_backing_words(record: borrow &mut ProcessRecord)
-        -> ProcessPoolHandleWords !{unsafe} {
-    let mut words: ProcessPoolHandleWords = {
-        record.address_space_backing, record.address_space_backing_generation };
-    return words;
-}
-
-// GitHub issue #693 step 5: a process's address-space root, with its
-// backing handle read under an authority over the record. These,
-// address_space_boot_root and the backing's publisher are the makers
-// scripts/allowed_callers.tsv allows.
-fn scheduled_process_address_space_root_owned(
-        owner: borrow ScheduledProcessOwner[process]) -> AddressSpaceRoot !{unsafe} {
-    // The boot thread runs on the kernel's own root (#831).
-    if (scheduled_process_record_owned(owner).kernel_thread) {
-        return address_space_boot_root();
-    }
-    return address_space_root_mint(process_slot_of(owner.pool_index),
-        process_backing_words(scheduled_process_record_owned(owner)));
-}
-
-// A caller already holding the run guard derives the root from that guard.
-// A slot with no record answers a root whose backing handle names nothing, so
-// each operation on it answers Missing or not-live. It must never answer the
-// boot root (#1308): that root is real and shared, and a stale slot's writes
-// would land in it, the #270 hazard.
-fn scheduled_process_address_space_root_locked(
-        guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> AddressSpaceRoot !{unsafe} {
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
-        ProcessRecordLookup::Absent => {
-            let mut words: ProcessPoolHandleWords = { 0, 0 };
-            return address_space_root_mint(slot, words);
-        }
-    };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    if (record.kernel_thread) {
-        return address_space_boot_root();
-    }
-    return address_space_root_mint(slot, process_backing_words(record));
-}
-
 // A root for a caller that has only a slot: the handle is read under the
 // run lock, which keeps the record alive against reap for the read, and a
 // caller already holding the run guard is rejected at compile time (#694).
@@ -3266,60 +3230,7 @@ fn scheduled_process_address_space_root_current(
         return address_space_boot_root();
     }
     return address_space_root_mint(process_slot_of(handle.pool_index),
-        process_backing_words(scheduled_process_record_current(running)));
-}
-
-// The owner determines the record and the root derived from it. Keep the
-// same short run-lock hold used by publication through a slot.
-fn scheduled_process_set_address_space_backing_owned(
-        owner: borrow ScheduledProcessOwner[process],
-        backing: ProcessPoolHandleWords) -> AddressSpaceRoot !{unsafe} {
-    let guard = process_run_lock();
-    let record = scheduled_process_record_owned(owner);
-    record.address_space_backing = backing.address;
-    record.address_space_backing_generation = backing.generation;
-    let mut root = address_space_root_mint(process_slot_of(owner.pool_index), backing);
-    process_run_unlock(guard);
-    return root;
-}
-
-#[test_only]
-fn scheduled_process_set_address_space_backing(
-        slot: ProcessSlot, backing: ProcessPoolHandleWords)
-        -> ProcessHandleStore !{unsafe} {
-    let guard = process_run_lock();
-    let mut stored: bool = false;
-    match scheduled_process_record_locked(guard, slot) {
-        ProcessRecordLookup::Absent => {}
-        ProcessRecordLookup::Found(found) => {
-            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-            record.address_space_backing = backing.address;
-            record.address_space_backing_generation = backing.generation;
-            stored = true;
-        }
-    }
-    process_run_unlock(guard);
-    if (stored) { return ProcessHandleStore::Stored; }
-    return ProcessHandleStore::Absent;
-}
-
-// A retiring root already names the exact backing it will retire. Clear
-// the association only if it still names that backing.
-fn scheduled_process_clear_address_space_backing(
-        slot: ProcessSlot, backing: ProcessPoolHandleWords) !{unsafe} {
-    let guard = process_run_lock();
-    match scheduled_process_record_locked(guard, slot) {
-        ProcessRecordLookup::Absent => {}
-        ProcessRecordLookup::Found(found) => {
-            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-            if (record.address_space_backing == backing.address &&
-                record.address_space_backing_generation == backing.generation) {
-                record.address_space_backing = 0;
-                record.address_space_backing_generation = 0;
-            }
-        }
-    }
-    process_run_unlock(guard);
+                                   process_backing_current(running));
 }
 
 // The status pointer a blocked wait4 left, read through the parent's owner.
@@ -3770,7 +3681,9 @@ private fn scheduled_process_release_slot_resources(slot: ProcessSlot) !{unsafe}
     address_space_release_root(scheduled_process_address_space_root_lookup(slot));
     // GitHub issue #414: the ROOT's pages and the RECORD that named them
     // are two things, and only the first was being given back.
-    address_space_backing_release(scheduled_process_address_space_root_lookup(slot));
+    // No owner of this process exists; its own copy of the handle goes with
+    // the record, which every caller removes next.
+    address_space_backing_release_unowned(scheduled_process_address_space_root_lookup(slot));
     process_image_record_release(process_slot_address(slot));
 }
 
@@ -4216,7 +4129,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     match address_space_ensure_root_owned(creating) {
         AddressSpaceEnsureResult::Ok => {}
         AddressSpaceEnsureResult::InvalidRoot => {
-            address_space_backing_release(scheduled_process_address_space_root_owned(creating));
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);
             process_run_unlock(rollback_guard);
@@ -4233,7 +4146,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
             // refused allocation that costs nothing and one that costs a
             // pool slot per attempt. It must come before the process
             // record goes, because the handle naming it lives there.
-            address_space_backing_release(scheduled_process_address_space_root_owned(creating));
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);
             process_run_unlock(rollback_guard);

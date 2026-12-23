@@ -61,6 +61,13 @@ def main() -> int:
         "public owner accessor": replace_once(
             parts, "private inline fn scheduled_process_identity_owned(",
             "inline fn scheduled_process_identity_owned("),
+        "public shared backing": replace_in_function(
+            parts, "struct ProcessBackingSharedCell {", "private words:", "words:"),
+        "public own backing": replace_in_function(
+            parts, "struct ProcessBackingOwnCell {", "private words:", "words:"),
+        "backing accessor": parts +
+            "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
+            "        -> &mut ProcessBackingOwnCell @ record { return &record.backing_own; }\n",
         "unreviewed accessor": parts +
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessRunPart @ record { return &record.run.part; }\n",

@@ -604,6 +604,12 @@ umask, ids, alternate signal stack) in `ProcessIdentityPart`, which only the
 process itself reaches, or fork before the child is published
 (`kernel/kernel/process_exec_state.tkb`).
 
+The handle of a process's address-space backing is in its record twice
+(`kernel/kernel/process_backing_state.tkb`). One copy is read under the run
+lock, by whoever has a slot or a pid. The other is read by the process
+itself, as on a page fault, and through an owner, without the lock. Both are
+written in one hold by a function that also has the owner.
+
 Fork takes effect in one hold of the run lock (GitHub issue #2401). Before
 it, no lookup finds the child. In it, the child gets its pid, state,
 session, command line, mask and actions, unless the parent has a signal it

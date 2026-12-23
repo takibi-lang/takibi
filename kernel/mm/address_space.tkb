@@ -7,6 +7,7 @@ use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/mm/asid.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
 use "kernel/printk/number.tkb";
+use "kernel/kernel/process_backing_state.tkb";
 
 // The shape of the user window's walk -- how many leaf tables a root's
 // fixed branch table holds and how many PTEs each leaf table holds -- is an
@@ -32,9 +33,8 @@ use "kernel/printk/number.tkb";
 
 // A per-process pool record's handle as it is stored in the process record:
 // its pool address and generation, read as one pair under an authority
-// (GitHub issue #693 step 5). Defined here rather than in
-// kernel/kernel/process.tkb because AddressSpaceRoot holds one and this
-// file is parsed first.
+// (GitHub issue #693 step 5). Defined here because
+// AddressSpaceRoot holds one.
 struct ProcessPoolHandleWords {
     address: usize;
     generation: usize;
@@ -290,15 +290,31 @@ private fn address_space_backing_pin(
 //
 // Root 0 is exempt: its backing is a static, not a pool allocation, for
 // the MMU-off reason stated below.
-fn address_space_backing_release(root: AddressSpaceRoot) !{unsafe, changes_witness_CowMappingLoan} {
+fn address_space_backing_release(owner: borrow ScheduledProcessOwner[process],
+                                 root: AddressSpaceRoot)
+        !{unsafe, changes_witness_CowMappingLoan} {
+    match scheduled_process_slot_of_root(address_space_root_slot(root)) {
+        RootOwner::Kernel => { return; }
+        RootOwner::Process(named) => {}
+    }
+    if (root.backing.address == 0) { return; }
+    let pinned = address_space_backing_pin(&address_space_backing_pool, root);
+    scheduled_process_clear_address_space_backing(owner, root.backing);
+    address_space_backing_retire_pinned(pinned);
+}
+
+// The same where the process has no owner: a whole-world reset, the boot
+// thread's end, and a probe's slot. The caller removes the record next.
+fn address_space_backing_release_unowned(root: AddressSpaceRoot)
+        !{unsafe, changes_witness_CowMappingLoan} {
     let mut process: ProcessSlot = match scheduled_process_slot_of_root(
             address_space_root_slot(root)) {
         RootOwner::Kernel => { return; }
-        RootOwner::Process(owner) => { owner }
+        RootOwner::Process(named) => { named }
     };
     if (root.backing.address == 0) { return; }
     let pinned = address_space_backing_pin(&address_space_backing_pool, root);
-    scheduled_process_clear_address_space_backing(process, root.backing);
+    scheduled_process_clear_address_space_backing_unowned(process, root.backing);
     address_space_backing_retire_pinned(pinned);
 }
 
@@ -393,30 +409,6 @@ private fn address_space_backing_make_live(
     let mut handle: RegionHandle(AddressSpaceBacking) = region_give(guard, fresh);
     address_space_backing_pool_unlock(guard);
     return handle;
-}
-
-// Slot-only fixtures cannot retain a process record. If the store refuses,
-// the still-unpublished handle is the only handle this path may retire.
-#[test_only]
-private fn address_space_backing_publish(
-        process: ProcessSlot,
-        fresh: sink RegionSlot(AddressSpaceBacking)[&address_space_backing_pool, k])
-        -> AddressSpaceBackingReady !{unsafe} {
-    let mut handle: RegionHandle(AddressSpaceBacking) = address_space_backing_make_live(fresh);
-    let mut words: ProcessPoolHandleWords = {
-        region_handle_address(handle), region_handle_generation(handle) };
-    match scheduled_process_set_address_space_backing(process, words) {
-        ProcessHandleStore::Stored => {
-            return address_space_backing_empty(address_space_root_mint(process, words));
-        }
-        ProcessHandleStore::Absent => {
-            let guard = address_space_backing_pool_lock(&address_space_backing_pool);
-            let pinned = region_pin(guard, handle);
-            address_space_backing_pool_unlock(guard);
-            address_space_backing_retire_pinned(pinned);
-            return AddressSpaceBackingReady::Missing;
-        }
-    }
 }
 
 private fn address_space_backing_publish_owned(
@@ -870,13 +862,8 @@ fn address_space_ensure_root(slot: ProcessSlot) -> AddressSpaceEnsureResult {
         AddressSpaceBackingReady::Ready(evidence) => {
             return address_space_ensure_tables(evidence);
         }
-        AddressSpaceBackingReady::Missing => {}
-    }
-    match address_space_backing_allocate() {
-        AddressSpaceFreshBacking::Fresh(fresh) => {
-            return address_space_ensure_published(address_space_backing_publish(slot, fresh));
-        }
-        AddressSpaceFreshBacking::Unavailable => { return AddressSpaceEnsureResult::OutOfMemory; }
+        // Allocation gave the process its backing, through its owner.
+        AddressSpaceBackingReady::Missing => { return AddressSpaceEnsureResult::InvalidRoot; }
     }
 }
 
@@ -2177,7 +2164,7 @@ private inline fn address_space_end_retired_tables(retired: sink OrdinaryRootTab
 fn address_space_finish_reapable_root(
         owner: borrow ScheduledProcessOwner[process],
         retired: sink OrdinaryRootTablesGone[process]) -> OrdinaryReapComplete[process] !{unsafe} {
-    address_space_backing_release(retired.root);
+    address_space_backing_release(owner, retired.root);
     address_space_end_retired_tables(retired);
     return view OrdinaryReapComplete[process];
 }
@@ -2185,7 +2172,7 @@ fn address_space_finish_reapable_root(
 fn address_space_finish_legacy_reap(
         owner: borrow ScheduledProcessOwner[process],
         reaping: borrow ScheduledProcessState[process, ProcessState::Reapable]) !{unsafe} {
-    address_space_backing_release(scheduled_process_address_space_root_owned(owner));
+    address_space_backing_release(owner, scheduled_process_address_space_root_owned(owner));
 }
 
 // Only the synthetic root acquisition uses a Running reservation without
@@ -2203,7 +2190,7 @@ inline fn address_space_release_allocating_root(
         owner: borrow ScheduledProcessOwner[process]) !{unsafe, changes_witness_CowMappingLoan} {
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
     address_space_release_root(root);
-    address_space_backing_release(root);
+    address_space_backing_release(owner, root);
 }
 
 fn address_space_release_root(root: AddressSpaceRoot) {

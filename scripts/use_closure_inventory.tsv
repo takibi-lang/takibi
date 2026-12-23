@@ -5,7 +5,7 @@
 # fix a `ref` row by adding the `use` it lacks, then delete the row.
 # ref<TAB>file<TAB>name<TAB>kind<TAB>declared_in | cycle<TAB>files
 cycle	kernel/arch/arm64/kernel/console.tkb,kernel/drivers/serial/pl011.tkb,kernel/printk/log.tkb
-cycle	kernel/kernel/process.tkb,kernel/kernel/process_exec_state.tkb,kernel/kernel/process_signal_state.tkb
+cycle	kernel/kernel/process.tkb,kernel/kernel/process_backing_state.tkb,kernel/kernel/process_exec_state.tkb,kernel/kernel/process_signal_state.tkb,kernel/mm/address_space.tkb
 cycle	kernel/mm/memory_map.tkb,kernel/mm/page.tkb
 ref	kernel/arch/arm64/kernel/arch_frame.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
@@ -637,41 +637,9 @@ ref	kernel/lib/pool_lock.tkb	irqsoff_close	fn	kernel/kernel/profile_session.tkb
 ref	kernel/lib/pool_lock.tkb	irqsoff_open	fn	kernel/kernel/profile_session.tkb
 ref	kernel/lib/set_once.tkb	set_once_unset_stop	fn	kernel/init/boot_prologue.tkb
 ref	kernel/lib/task_mutex.tkb	task_mutex_wake	fn	kernel/kernel/task_mutex_wait.tkb
-ref	kernel/mm/address_space.tkb	ProcessCurrent	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	ProcessHandleStore	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	ProcessRunningHere	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	ProcessSlot	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	ProcessState	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	RootOwner	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	ScheduledProcessOwner	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	ScheduledProcessRunningTakeResult	type	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	ScheduledProcessState	type	kernel/kernel/process.tkb
 ref	kernel/mm/address_space.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/mm/address_space.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
 ref	kernel/mm/address_space.tkb	UserWriteResult	type	kernel/mm/user_memory.tkb
-ref	kernel/mm/address_space.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
-ref	kernel/mm/address_space.tkb	kernel_process_activate_root_here	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	kernel_process_current_root	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	process_current_end	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	process_run_lock	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	process_run_unlock	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	process_running_here	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	process_slot_address	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	process_slot_is_none	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_address_space_root_lookup	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_address_space_root_of	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_address_space_root_owned	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_clear_address_space_backing	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_probe_root_acquire	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_probe_root_release	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_probe_slot_acquire	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_probe_slot_of_word	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_probe_slot_release	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_set_address_space_backing	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_set_address_space_backing_owned	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_slot_of_root	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_slot_valid	fn	kernel/kernel/process.tkb
-ref	kernel/mm/address_space.tkb	scheduled_process_state_drop	fn	kernel/kernel/process.tkb
 ref	kernel/mm/address_space.tkb	user_probe_root_read_byte	fn	kernel/mm/user_memory.tkb
 ref	kernel/mm/address_space.tkb	user_probe_root_write_byte	fn	kernel/mm/user_memory.tkb
 ref	kernel/mm/address_space.tkb	user_range_leaf_table_span	fn	kernel/mm/user_memory.tkb
@@ -694,20 +662,9 @@ ref	kernel/mm/process_image.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layo
 ref	kernel/mm/process_image.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
 ref	kernel/mm/process_image.tkb	user_range_leaf_table_span	fn	kernel/mm/user_memory.tkb
 ref	kernel/mm/user_memory.tkb	MmapRegionPopulation	type	kernel/mm/process_image.tkb
-ref	kernel/mm/user_memory.tkb	ProcessCurrent	type	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	ProcessSlot	type	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	ProcessState	type	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	ScheduledProcessOwner	type	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	ScheduledProcessState	type	kernel/kernel/process.tkb
 ref	kernel/mm/user_memory.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/mm/user_memory.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
-ref	kernel/mm/user_memory.tkb	kernel_process_current_root	fn	kernel/kernel/process.tkb
 ref	kernel/mm/user_memory.tkb	mmap_region_populate_current	fn	kernel/mm/process_image.tkb
-ref	kernel/mm/user_memory.tkb	process_slot_address	fn	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	scheduled_process_address_space_root_lookup	fn	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	scheduled_process_address_space_root_owned	fn	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	scheduled_process_probe_slot_acquire	fn	kernel/kernel/process.tkb
-ref	kernel/mm/user_memory.tkb	scheduled_process_probe_slot_release	fn	kernel/kernel/process.tkb
 ref	kernel/net/arp.tkb	NetRxAcquire	type	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/arp.tkb	NetRxAcquire	type	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/arp.tkb	NetRxCanAcquire	type	kernel/drivers/net/rp1_gem.tkb

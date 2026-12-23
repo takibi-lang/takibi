@@ -48,6 +48,8 @@ from source_scan import code_only, function_header, kernel_tree
 
 KERNEL = pathlib.Path("kernel")
 PROCESS = KERNEL / "kernel" / "process.tkb"
+# GitHub issue #2135: a root maker lives with the handle it reads.
+PLACEMENT_FILES = (PROCESS, KERNEL / "kernel" / "process_backing_state.tkb")
 
 GONE = re.compile(
     r"\b(scheduled_process_boot_record|scheduled_process_boot_live|"
@@ -114,7 +116,7 @@ def problems(root: pathlib.Path):
                     found.append(f"{where}: {hit.group(1)} is given process "
                                  "slot 0, which names no process since #831; "
                                  "use the process the call is about")
-            if relative == PROCESS and enclosing in PLACEMENT:
+            if relative in PLACEMENT_FILES and enclosing in PLACEMENT:
                 placement_seen.add(enclosing)
                 if SLOT_ZERO.search(line):
                     found.append(f"{where}: {enclosing} branches on slot 0; "
