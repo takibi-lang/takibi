@@ -8260,25 +8260,55 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               | TFun _, TFun _ -> to_ast actual = to_ast expected
               | a, b -> a = b
             in
-            let matches ~loose (_, ft) = match repr ft with
+            (* GitHub issue #2301: the type arguments of a variant tell its
+               instances apart. One that is still open fits every instance. *)
+            let rec same_instance actual expected =
+              match strip_singleton actual, strip_singleton expected with
+              | TVar { contents = Unbound _ }, _ | _, TVar { contents = Unbound _ } -> true
+              | TVariant (a, _, xs), TVariant (b, _, ys) ->
+                  a = b && List.length xs = List.length ys
+                  && List.for_all2 same_instance xs ys
+              | TPtr a, TPtr b -> same_instance a b
+              | a, b -> same_shape a b
+            in
+            (* A test or a literal raises the length known of a slice. The
+               slice still fits a parameter that asks for less. *)
+            let fits_longer actual expected =
+              match strip_singleton actual, strip_singleton expected with
+              | TSlice (a, known, access), TSlice (b, least, access') ->
+                  known >= least && access = access' && same_shape a b
+              | _ -> false
+            in
+            let matches ?(longer=false) ?(shape=same_shape) ~loose (_, ft) = match repr ft with
               | TFun (ps, _, _, _) when List.length ps = List.length arg_tys ->
                   List.for_all2 (fun at pt ->
                     match repr at with
                     | TVar { contents = Unbound _ } -> loose
                     | TRefinedInt (_, _, base) -> repr base = repr pt
-                    | actual -> same_shape actual (repr pt)
+                    | actual -> shape actual (repr pt)
+                        || (longer && fits_longer actual (repr pt))
                   ) arg_tys ps
               | _ -> false
             in
+            let select ?longer ~loose () =
+              match List.filter (matches ?longer ~loose) candidates with
+              | _ :: _ :: _ as several ->
+                  (match List.filter (matches ?longer ~shape:same_instance ~loose) several with
+                   | [ one ] -> [ one ]
+                   | _ -> several)
+              | found -> found in
+            let or_longer ~loose = match select ~loose () with
+              | [] -> select ~longer:true ~loose ()
+              | found -> found in
             (* An argument whose type is not yet determined (an integer
                literal) does not decide the overload; when the others decide
                it alone, that candidate is taken (#672: region_split(r, 3)). *)
-            let chosen = match List.filter (matches ~loose:false) candidates with
+            let chosen = match or_longer ~loose:false with
               | [] when List.exists (fun t -> match repr t with
                     | TVar { contents = Unbound _ } -> true | _ -> false) arg_tys
                     && List.exists (fun t -> match repr t with
                     | TVar { contents = Unbound _ } -> false | _ -> true) arg_tys ->
-                  (match List.filter (matches ~loose:true) candidates with
+                  (match or_longer ~loose:true with
                    | [ one ] -> [ one ]
                    | _ -> [])
               | found -> found in
@@ -14050,6 +14080,37 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             "duplicate definition of '%s': already defined in %s" name previous))
     | None -> Hashtbl.replace definition_files key file
   in
+  (* GitHub issue #2301: a condition that narrows an argument must not choose
+     the function. So two overloads may not differ only in the range of an
+     integer (one plain, one refined) or in the minimum length of a slice. *)
+  let earlier_overloads = Hashtbl.create 32 in
+  let check_overload_pair loc name params =
+    if Option.value (StringMap.find_opt name fn_counts) ~default:0 > 1 then begin
+      let types = List.map (fun (_, t) ->
+        Types.of_ast (erase_static_for_abi (Option.get t))) params in
+      let difference a b = match a, b with
+        | _ when a = b -> Some None
+        | TRefinedInt (_, _, base), plain when base = plain ->
+            Some (Some "the range of an integer")
+        | plain, TRefinedInt (_, _, base) when base = plain ->
+            Some (Some "the range of an integer")
+        | TSlice (x, _, access), TSlice (y, _, access')
+          when x = y && access = access' ->
+            Some (Some "the minimum length of a slice")
+        | _ -> None in
+      let refuse earlier =
+        if List.length earlier = List.length types then
+          let differences = List.map2 difference earlier types in
+          if List.for_all Option.is_some differences then
+            match List.find_map Option.join differences with
+            | Some what -> raise (TypeError (loc, Printf.sprintf
+                "overloads of '%s' differ only in %s; a test of the argument \
+                 would choose the function. Use another name" name what))
+            | None -> () in
+      List.iter refuse (Hashtbl.find_all earlier_overloads name);
+      Hashtbl.add earlier_overloads name types
+    end
+  in
   let fenv = List.fold_left (fun m -> function
     | Ast.FuncDef fdef ->
         check_reserved_fn fdef.def_loc fdef.name;
@@ -14066,6 +14127,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let rt  = ret_of_ast_opt_in_decl_scope scope fdef.ret_type in
         let key = overload_key fdef.name fdef.params in
         register_definition fdef.def_loc key fdef.name;
+        check_overload_pair fdef.def_loc fdef.name fdef.params;
         (match Option.bind fdef.ret_type region_return_annotation with
          | Some (_, holder, _) ->
              Hashtbl.replace function_holder key

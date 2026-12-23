@@ -6253,11 +6253,21 @@ moved across functions.
   collected into an overload set and compiled under mangled linkage names
   (`_TK_<name>__<type-codes>`); DWARF still records the original,
   unmangled source name for debuggers. Overload resolution uses **exact
-  parameter types only** -- no implicit conversion or ranking, so an
+  parameter types only**, except for the length of a slice (below) -- no
+  implicit conversion or ranking, so an
   unconstrained integer literal argument to an overloaded call is a
-  compile error (annotate it, or use `as T`). Taking a bare function
-  pointer to an overloaded name is rejected today (no
-  expected-type-based selector yet).
+  compile error (annotate it, or use `as T`). The type arguments of a
+  generic variant are part of its type. A slice whose known minimum length
+  is greater than a parameter asks for fits that parameter, whether its
+  declared type, a test, a literal or a subslice gives the length; it is
+  used if no overload has exactly the slice's type and only one fits.
+  Two overloads that differ only in the range of an integer parameter, plain
+  in one and refined in the other, or only in the minimum length of a slice
+  parameter are a compile error at the later definition: a test of the
+  argument would choose the function (GitHub issue #2301). A refined integer
+  argument selects by its base type, so no call selects an overload by a
+  refined integer parameter. Taking a bare function pointer to an overloaded
+  name is rejected today (no expected-type-based selector yet).
 - `uart_print`/`uart_println` (in `linux_user/common/print.tkb`) are the
   standard example of this: overloaded for `bool` and every
   signed/unsigned integer width including `isize`/`usize`. Narrow types

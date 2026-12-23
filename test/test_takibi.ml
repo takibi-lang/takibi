@@ -12926,6 +12926,74 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
         fn overload_no_default(v: u32) -> u32 { return v; }
         fn overload_no_default_use() -> i32 { return overload_no_default(0); }");
 
+  Alcotest.test_case "issue #2301: a variant selects the overload of its instance" `Quick (fun () ->
+    List.iter (fun (src, chosen) ->
+      ignore (gen_codegen src);
+      let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+      let hex = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c))
+        (List.of_seq (String.to_seq chosen))) in
+      if not (contains_substring ir ("call i32 @_TK_ov__x" ^ hex ^ "(")) then
+        Alcotest.failf "%s: does not call the one for %s" src chosen)
+      [ "generic variant OvMaybe(T: type) { Nothing; Just(T); }\nfn ov(x: OvMaybe(u8)) -> i32 { return 1; }\nfn ov(x: OvMaybe(u16)) -> i32 { return 2; }\nfn pick(x: OvMaybe(u8)) -> i32 { return ov(x); }",
+        "variant OvMaybe(u8)";
+        "generic variant OvMaybe(T: type) { Nothing; Just(T); }\nfn ov(x: OvMaybe(u8)) -> i32 { return 1; }\nfn ov(x: OvMaybe(u16)) -> i32 { return 2; }\nfn pick(x: OvMaybe(u16)) -> i32 { return ov(x); }",
+        "variant OvMaybe(u16)";
+        "generic variant OvMaybe(T: type) { Nothing; Just(T); }\nfn ov(x: OvMaybe(OvMaybe(u8))) -> i32 { return 1; }\nfn ov(x: OvMaybe(OvMaybe(u16))) -> i32 { return 2; }\nfn pick(x: OvMaybe(OvMaybe(u16))) -> i32 { return ov(x); }",
+        "variant OvMaybe(variant OvMaybe(u16))" ]);
+
+  Alcotest.test_case "issue #2301: a variant that fits no overload or several is refused" `Quick (fun () ->
+    List.iter (fun src -> expect_type_error "ambiguous overload" src ())
+      [ "generic variant OvMaybe(T: type) { Nothing; Just(T); }\nfn ov(x: OvMaybe(u8)) -> i32 { return 1; }\nfn ov(x: OvMaybe(u16)) -> i32 { return 2; }\nfn pick(x: OvMaybe(u32)) -> i32 { return ov(x); }";
+        "generic variant OvMaybe(T: type) { Nothing; Just(T); }\nfn ov(x: OvMaybe(u8)) -> i32 { return 1; }\nfn ov(x: OvMaybe(u16)) -> i32 { return 2; }\nfn pick() -> i32 { return ov(OvMaybe::Nothing); }" ]);
+
+  Alcotest.test_case "issue #2301: a slice of a greater known length selects its overload" `Quick (fun () ->
+    List.iter (fun (src, chosen) ->
+      ignore (gen_codegen src);
+      let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+      let hex = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c))
+        (List.of_seq (String.to_seq chosen))) in
+      if not (contains_substring ir ("call i32 @_TK_ov__x" ^ hex ^ "(")) then
+        Alcotest.failf "%s: does not call the one for %s" src chosen)
+      [ "fn ov(x: []u8) -> i32 { return 1; }\nfn ov(x: u32) -> i32 { return 2; }\nfn pick(s: []u8) -> i32 { if (s.len >= 8) { return ov(s); } return 0; }",
+        "[]u8";
+        "fn ov(x: u32) -> i32 { return 1; }\nfn ov(x: [u8; 2..]) -> i32 { return 2; }\nfn pick(s: []u8) -> i32 { if (s.len >= 8) { return ov(s); } return 0; }",
+        "[u8; 2..]";
+        "fn ov(x: []const u8) -> i32 { return 1; }\nfn ov(x: u32) -> i32 { return 2; }\nfn pick() -> i32 { return ov(bs\"abcd\"); }",
+        "[]const u8";
+        "fn ov(x: []u8) -> i32 { return 1; }\nfn ov(x: u32) -> i32 { return 2; }\nfn pick(s: [u8; 4..]) -> i32 { return ov(s); }",
+        "[]u8" ]);
+
+  Alcotest.test_case "issue #2301: a slice that may be too short or is read-only is refused" `Quick (fun () ->
+    List.iter (fun src -> expect_type_error "no overload has exactly matching" src ())
+      [ "fn ov(x: [u8; 9..]) -> i32 { return 1; }\nfn ov(x: u32) -> i32 { return 2; }\nfn pick(s: []u8) -> i32 { if (s.len >= 8) { return ov(s); } return 0; }";
+        "fn ov(x: [u8; 2..]) -> i32 { return 1; }\nfn ov(x: u32) -> i32 { return 2; }\nfn pick(s: []u8) -> i32 { return ov(s); }";
+        "fn ov(x: []u8) -> i32 { return 1; }\nfn ov(x: u32) -> i32 { return 2; }\nfn pick() -> i32 { return ov(bs\"abcd\"); }";
+        "fn ov(x: []u16) -> i32 { return 1; }\nfn ov(x: u32) -> i32 { return 2; }\nfn pick(s: []u8) -> i32 { if (s.len >= 8) { return ov(s); } return 0; }" ]);
+
+  Alcotest.test_case "issue #2301: overloads that a test of the argument would choose are refused" `Quick (fun () ->
+    List.iter (fun (what, one, other) ->
+      let define result params = Printf.sprintf "fn ov(%s) -> i32 { return %d; }\n" params result in
+      List.iter (fun (a, b) ->
+        expect_type_error ("overloads of 'ov' differ only in " ^ what) (define 1 a ^ define 2 b) ())
+        [ (one, other); (other, one) ])
+      [ "the range of an integer", "x: usize", "x: {0..<4 as usize}";
+        "the range of an integer", "x: u16be", "x: {0..<4 as u16be}";
+        "the range of an integer", "x: u8, y: usize", "x: u8, y: {0..<4 as usize}";
+        "the minimum length of a slice", "x: []u8", "x: [u8; 8..]";
+        "the minimum length of a slice", "x: [const u8; 2..]", "x: [const u8; 8..]";
+        "the minimum length of a slice", "x: borrow []u8", "x: [u8; 8..]";
+        "the range of an integer", "x: usize, y: []u8", "x: {0..<4 as usize}, y: [u8; 8..]" ]);
+
+  Alcotest.test_case "issue #2301: overloads with another difference stay legal" `Quick (fun () ->
+    List.iter (fun (one, other) ->
+      ignore (gen_codegen (Printf.sprintf
+        "fn ov(%s) -> i32 { return 1; }\nfn ov(%s) -> i32 { return 2; }" one other)))
+      [ "x: u16", "x: {0..<4 as usize}";
+        "x: usize, y: u8", "x: {0..<4 as usize}, y: u16";
+        "x: usize", "x: {0..<4 as usize}, y: u16";
+        "x: []u8", "x: [const u8; 8..]";
+        "x: []u8", "x: [u16; 8..]" ]);
+
   Alcotest.test_case "duplicate overload signatures are rejected" `Quick
     (expect_type_error "duplicate overload"
        "fn overload_duplicate(v: i32) {}
