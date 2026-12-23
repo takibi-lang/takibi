@@ -121,6 +121,18 @@ does both; a new operation uses it and does not walk its operands by hand.
 adds a program to the `operand-order` tests whose later operand releases or
 initializes what an earlier one uses (GitHub issue #2256).
 
+## Function values
+
+A rule that finds the callee by name does not see a call through a value.
+`Function_value` classifies every part of a declaration, and
+`Effect_rules.as_value` every effect word: a caller must obey it (the function
+is refused as a value), the function type carries it, or it asks nothing of a
+caller. A new field of `Ast.func`, a new `type_expr` and a new effect do not
+compile until they are classified. A contract kept outside the record, in a
+side table or inferred from the body, is not covered by that: add it to
+`Function_value.demands`, or refuse its functions at
+`Type_inf.function_value_sites`, in the same change (GitHub issue #2236).
+
 ## Diagnostics
 
 A construct the compiler can establish is invalid, dangerously ambiguous,

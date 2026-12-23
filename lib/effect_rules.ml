@@ -1,10 +1,21 @@
 type declaration = Inferred | Required | Local_required | Checked_noreturn
 
+(* GitHub issue #2236: what becomes of an effect word when the function that
+   declares it is used as a value and called through a function type. Every
+   rule states it, so a new effect cannot be lost there without a decision.
+   [Carried]: the function-pointer row holds it. [Body_only reason]: it
+   restricts the function's own body and asks nothing of a caller. [Refused
+   reason]: a caller must obey it and a function type cannot say so. *)
+type as_value =
+  | Carried
+  | Body_only of string
+  | Refused of string
+
 type rule = {
   name : string;
   declaration : declaration;
   declaration_role : bool;
-  function_pointer : bool;
+  as_value : as_value;
   propagates : bool;
   effect_free_forbidden : bool;
   excludes_declared : string list;
@@ -202,15 +213,15 @@ let dynamic_rule name =
   let checker_only = List.exists (fun w -> w.matches name) checker_words in
   if not checker_only then None else Some {
       name; declaration = Required; declaration_role = false;
-      function_pointer = false; propagates = false;
-      effect_free_forbidden = false; excludes_declared = [];
-      excludes_reachable = []; rejects_unknown_indirect = false;
+      as_value = Refused "only a direct call is checked against this word";
+      propagates = false; effect_free_forbidden = false;
+      excludes_declared = []; excludes_reachable = []; rejects_unknown_indirect = false;
       forbids_reentry = false;
     }
 
 let rules = [
   { name = "may_block"; declaration = Inferred; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = true;
+    as_value = Carried; propagates = true; effect_free_forbidden = true;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   (* GitHub issue #1350: an unmasked lock whose holder holds the preempt count.
@@ -218,31 +229,31 @@ let rules = [
      the holder's core would spin forever, so every root that excludes
      may_block excludes this too. #789 derives it from lock rank later. *)
   { name = "no_handler_lock"; declaration = Inferred; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = true;
+    as_value = Carried; propagates = true; effect_free_forbidden = true;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "allocates"; declaration = Inferred; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = true;
+    as_value = Carried; propagates = true; effect_free_forbidden = true;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "locks"; declaration = Inferred; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = true;
+    as_value = Carried; propagates = true; effect_free_forbidden = true;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "logs"; declaration = Inferred; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = true;
+    as_value = Carried; propagates = true; effect_free_forbidden = true;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "requires_mmu"; declaration = Inferred; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = false;
+    as_value = Carried; propagates = true; effect_free_forbidden = false;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "unsafe"; declaration = Local_required; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = false;
+    as_value = Carried; propagates = true; effect_free_forbidden = false;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "interrupt"; declaration = Required; declaration_role = true;
-    function_pointer = false; propagates = false; effect_free_forbidden = false;
+    as_value = Refused "it may run only while IRQs are masked"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "exception"; "mmu_off"];
     excludes_reachable = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "requires_irq_unmasked"];
     rejects_unknown_indirect = true; forbids_reentry = false };
@@ -253,7 +264,7 @@ let rules = [
      besides what an `interrupt` root may not reach, an `nmi` root may not
      reach `locks`. *)
   { name = "nmi"; declaration = Required; declaration_role = true;
-    function_pointer = false; propagates = false; effect_free_forbidden = false;
+    as_value = Body_only "restricts what the handler reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "locks"; "interrupt";
                          "exception"; "mmu_off"];
     excludes_reachable = ["locks"; "may_block"; "no_handler_lock"; "allocates"; "logs";
@@ -267,18 +278,18 @@ let rules = [
      the crash path run in both). It may not return a linear value or a
      variant carrying one, so the stop token cannot leave the checked root. *)
   { name = "debug_stopped"; declaration = Required; declaration_role = true;
-    function_pointer = false; propagates = false; effect_free_forbidden = false;
+    as_value = Body_only "restricts what the stopping side reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "locks"; "mmu_off"];
     excludes_reachable = ["locks"; "may_block"; "no_handler_lock"; "allocates";
                           "requires_irq_unmasked"];
     rejects_unknown_indirect = true; forbids_reentry = false };
   { name = "exception"; declaration = Required; declaration_role = true;
-    function_pointer = false; propagates = false; effect_free_forbidden = false;
+    as_value = Body_only "restricts what the handler reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "interrupt"; "mmu_off"];
     excludes_reachable = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "requires_irq_unmasked"];
     rejects_unknown_indirect = true; forbids_reentry = true };
   { name = "mmu_off"; declaration = Required; declaration_role = true;
-    function_pointer = false; propagates = false; effect_free_forbidden = false;
+    as_value = Body_only "restricts what early boot code reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["interrupt"; "exception"; "requires_mmu"];
     excludes_reachable = ["requires_mmu"; "requires_devices"];
     rejects_unknown_indirect = true; forbids_reentry = false };
@@ -286,11 +297,11 @@ let rules = [
      the device map built; boot code that runs before it says so and
      cannot reach one. *)
   { name = "requires_devices"; declaration = Inferred; declaration_role = false;
-    function_pointer = true; propagates = true; effect_free_forbidden = false;
+    as_value = Carried; propagates = true; effect_free_forbidden = false;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
   { name = "devices_unmapped"; declaration = Required; declaration_role = true;
-    function_pointer = false; propagates = false; effect_free_forbidden = false;
+    as_value = Body_only "restricts what early boot code reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["requires_devices"];
     excludes_reachable = ["requires_devices"];
     rejects_unknown_indirect = true; forbids_reentry = false };
@@ -304,12 +315,12 @@ let rules = [
      and called after a bare msr_daifset_irq in the same flow (the last two
      in type_inf.ml). #850 reviews the effect set. *)
   { name = "requires_irq_unmasked"; declaration = Inferred;
-    declaration_role = false; function_pointer = true; propagates = true;
+    declaration_role = false; as_value = Carried; propagates = true;
     effect_free_forbidden = false; excludes_declared = [];
     excludes_reachable = []; rejects_unknown_indirect = false;
     forbids_reentry = false };
   { name = "noreturn"; declaration = Checked_noreturn; declaration_role = false;
-    function_pointer = false; propagates = false; effect_free_forbidden = false;
+    as_value = Body_only "a caller through a value assumes that it returns"; propagates = false; effect_free_forbidden = false;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
 ]
@@ -317,6 +328,9 @@ let rules = [
 let find name = match List.find_opt (fun rule -> rule.name = name) rules with
   | Some _ as rule -> rule
   | None -> dynamic_rule name
+let in_function_type rule = match rule.as_value with
+  | Carried -> true
+  | Body_only _ | Refused _ -> false
 let names = List.map (fun rule -> rule.name) rules
 let propagating = List.filter_map (fun rule ->
   if rule.propagates then Some rule.name else None) rules
@@ -342,7 +356,7 @@ let markdown () =
   List.iter (fun rule ->
     Printf.bprintf b "| `%s` | %s | %s | %s | %s | %s | %s | %s | %s |\n"
       rule.name (declaration_text rule.declaration)
-      (yes_no rule.declaration_role) (yes_no rule.function_pointer)
+      (yes_no rule.declaration_role) (yes_no (in_function_type rule))
       (yes_no rule.propagates) (list_text rule.excludes_declared)
       (list_text rule.excludes_reachable)
       (if rule.rejects_unknown_indirect then "rejected" else "allowed")
@@ -356,6 +370,16 @@ let markdown () =
     "\nA direct call to an `!{interrupt}` function requires the caller to declare `interrupt`, `exception`, or `nmi`, or to hold a live IRQ-masking guard at that call site. A borrowed parameter of a guard type returned by an `irq_masking_guard` function also counts. The checker rejects a direct call without one of these premises. The `interrupt` role cannot appear in a function-pointer effect row.\n";
   Buffer.add_string b
     "\nA function value with `no_handler_lock` may fill a `fn !{may_block}` slot (a subeffect only there, #1350); the reverse is an error, and every other rule checks each effect by itself.\n";
+  Buffer.add_string b
+    "\nA function used as a value loses the words that its function type cannot hold. For each word outside the row:\n\n";
+  List.iter (fun rule -> match rule.as_value with
+    | Carried -> ()
+    | Body_only reason ->
+        Printf.bprintf b "- `%s`: allowed as a value; %s.\n" rule.name reason
+    | Refused reason ->
+        Printf.bprintf b "- `%s`: refused as a value; %s.\n" rule.name reason) rules;
+  Buffer.add_string b
+    "- every checker-only word below: refused as a value; only a direct call is checked against it.\n";
   Buffer.add_string b
     "\n# Checker-only words\n\nAccepted in an explicit `!{...}` row only; never in a function-pointer row, never propagated. No new word is added (DECISIONS.md, 2026-10-24); each row migrates to the replacing type.\n\n| Word | Marks | Read by | Replaced by |\n| --- | --- | --- | --- |\n";
   List.iter (fun w ->

@@ -27,6 +27,17 @@ A direct call to an `!{interrupt}` function requires the caller to declare `inte
 
 A function value with `no_handler_lock` may fill a `fn !{may_block}` slot (a subeffect only there, #1350); the reverse is an error, and every other rule checks each effect by itself.
 
+A function used as a value loses the words that its function type cannot hold. For each word outside the row:
+
+- `interrupt`: refused as a value; it may run only while IRQs are masked.
+- `nmi`: allowed as a value; restricts what the handler reaches.
+- `debug_stopped`: allowed as a value; restricts what the stopping side reaches.
+- `exception`: allowed as a value; restricts what the handler reaches.
+- `mmu_off`: allowed as a value; restricts what early boot code reaches.
+- `devices_unmapped`: allowed as a value; restricts what early boot code reaches.
+- `noreturn`: allowed as a value; a caller through a value assumes that it returns.
+- every checker-only word below: refused as a value; only a direct call is checked against it.
+
 # Checker-only words
 
 Accepted in an explicit `!{...}` row only; never in a function-pointer row, never propagated. No new word is added (DECISIONS.md, 2026-10-24); each row migrates to the replacing type.

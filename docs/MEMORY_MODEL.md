@@ -402,7 +402,7 @@ and "goal" is the rule.
 | **Calls** | | | |
 | direct call; `borrow mut` argument | what the signature says | F1, F2 | no |
 | call of an `unsafe fn` | what its comment says | F1, F2 | not in the language yet; goal yes |
-| call through a function pointer | as the pointer type says | every fact about places reachable by arguments or authorities; all moves of its arguments | no; an `unsafe fn` cannot become an ordinary pointer |
+| call through a function pointer | as the pointer type says; a function that asks more is not a value (#2236) | every fact about places reachable by arguments or authorities; all moves of its arguments | no; an `unsafe fn` cannot become an ordinary pointer |
 | `extern fn` | what its declaration says | as an indirect call | now no, goal yes |
 | `return`, `break`, `continue` | no borrow of a local leaves its scope | facts about ended places | no |
 | **Authorities** | | | |

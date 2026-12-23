@@ -3045,7 +3045,11 @@ row may carry it. Reaching it is a compile error in three places:
   acquire and a restore with no visible save leave the state alone; the
   guard rule above covers that span. A callee's effect on the mask is
   summarized from its body; an indirect call or a callee with no body
-  leaves the state alone.
+  leaves the state alone. In the masked state a call that may reach a
+  function value with an unknown effect row is an error as well, since the
+  value may be such a function (GitHub issue #2264): give the function type a
+  row, or unmask first. A function that may return with IRQs masked is not a
+  value.
 The effect set is reviewed in GitHub issue #850.
 
 Effect-indexed invalidation (GitHub issue #493) covers plain handles: the
@@ -3181,6 +3185,37 @@ initial rows when a pointee type is inferred; equal declaration rows alone
 are insufficient. Effects still erase completely:
 they add no LLVM parameter, field, instruction, or metadata.
 
+### Which functions can be values
+
+A function type holds the parameter types, the result type and an effect row.
+A declaration can ask more of its caller, and only a direct call is checked
+against that. A function that asks more cannot be used as a value (GitHub
+issue #2236). It is a compile error to name one as a local value, an argument,
+a field, an element or an assigned global when its declaration has:
+
+- a `where`, `requires` or `borrows` clause;
+- a static argument that relates its parameters: a name written in two
+  places (`a: usize @ k, b: usize @ k`), a constant, `&global` or an
+  expression. A name written once accepts any argument and is allowed;
+- a parameter or a result of an affine, linear or must-use type (GitHub issue
+  #1745), a result that borrows from an argument, or an erased view;
+- the word `interrupt`, or any checker-only word of
+  [`EFFECTS.md`](EFFECTS.md) (GitHub issue #2195);
+- a body that may return with IRQs masked, in a program that has a
+  `requires_irq_unmasked` function (GitHub issue #2264).
+
+Call such a function by name, or name a wrapper that establishes the contract
+itself. What a declaration only promises, such as an `ensures` clause or
+`noreturn`, does not stop it from being a value; a caller through the value
+does not get the promise. `mmu_off`, `exception`, `nmi`, `debug_stopped` and
+`devices_unmapped` restrict the function's own body and are allowed.
+
+`--external-entry`, a `vector_table` slot and a function named by
+`exception_entry` or `exception_restore` are entered by code that the compiler
+does not check. There a `where` or `requires` clause and a relation between
+static arguments are errors too. Ownership, effects and the IRQ mask are the
+responsibility of the code outside, as they are for an `extern fn`.
+
 ### Named synchronous borrowed callbacks
 
 A Takibi function parameter may have an explicit-effect function type whose
@@ -3199,6 +3234,8 @@ fn with_guard(phase: borrow BootPhase[ended],
 This is a synchronous scoped parameter, not a closure. Each actual argument
 must be an ordinary named Takibi function body with matching borrowed-owner
 modes and compatible effects. A consuming target cannot impersonate a borrow.
+The indices of a borrowed owner are compared with the parameter's type. Any
+other contract that a function value may not have is refused here as well.
 The parameter may only be invoked directly: alias, cast, storage, return,
 forwarding to another entrance and capture are rejected. Rebinding or
 shadowing it is rejected too. The entrance itself cannot escape as a function

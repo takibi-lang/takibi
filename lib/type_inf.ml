@@ -334,6 +334,9 @@ let fault_unnamed_writes = ref false
 (* The same for the rule that an operand is held until its operation runs and
    used then (#2254, #2257): each operand is checked only at its own turn. *)
 let fault_operand_order = ref false
+(* The same for the rule that a function whose contract its type cannot state
+   is not a value (#2236). *)
+let fault_function_value = ref false
 let address_taken name =
   not !fault_unnamed_writes && List.mem name !address_taken_names
 let address_taken_reason name = Printf.sprintf
@@ -3006,7 +3009,16 @@ let defer_affine_call_where call params args cmp a b diagnostic =
       Local_bindings.Expr_table.replace table call (Init_flow.{constant; operands; diagnostic} :: old);
       true
   | _ -> false
+(* What a call asks of the IRQ mask (GitHub issues #809, #2264). *)
+type mask_demand =
+  | Mask_free
+  | Mask_requires of string         (* the callee that reaches the back-off *)
+  | Mask_unknown of string option   (* the callee that reaches an unknown call *)
 let resolved_function_values = ref StringMap.empty
+(* The same uses with their locations, for diagnostics (GitHub issue #2236). *)
+let function_value_sites : (Ast.loc * string) list ref = ref []
+(* Definition key -> what an --external-entry of it would leave unchecked. *)
+let unexportable : (string, string) Hashtbl.t = Hashtbl.create 16
 let resolved_indirect_call_effects : string list option StringMap.t ref =
   ref StringMap.empty
 
@@ -4703,6 +4715,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            | Some [(target, ft)] ->
                resolved_function_values :=
                  StringMap.add (loc_key e.loc) target !resolved_function_values;
+               function_value_sites := (e.loc, target) :: !function_value_sites;
                Line_owner.record_value target e.loc;
                let ft = instantiate_static_params ft in
                if contains_view_ty ft then
@@ -10824,6 +10837,8 @@ let reset_compilation_state () =
   enclosing_future_writes := StringSet.empty;  (* fresh per compilation / per unit test *)
   resolved_call_targets := StringMap.empty;
   resolved_function_values := StringMap.empty;
+  function_value_sites := [];
+  Hashtbl.reset unexportable;
   function_effect_obligations := [];
   resolved_indirect_call_effects := StringMap.empty;
   resolved_indirect_effect_targets := StringMap.empty;
@@ -11587,7 +11602,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
       if rule.declaration = Effect_rules.Checked_noreturn && not allow_noreturn then
         raise (TypeError (loc,
           "'noreturn' requires a concrete function declaration"));
-      if not rule.function_pointer && not allow_declaration_only then
+      if not (Effect_rules.in_function_type rule) && not allow_declaration_only then
         raise (TypeError (loc,
           Printf.sprintf "'%s' is a function declaration role, not a function-pointer call effect" eff));
       if StringSet.mem eff !seen then
@@ -13241,7 +13256,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         let old = List.filter (fun (k, _) -> k <> key) old in
         let call_effects = Option.map (fun effects ->
           List.filter (fun eff -> match Effect_rules.find eff with
-            | Some rule -> rule.function_pointer | None -> false) effects)
+            | Some rule -> Effect_rules.in_function_type rule | None -> false) effects)
           fdef.effects in
         StringMap.add fdef.name ((key, TFun (pts, rt, call_effects, Some key)) :: old) m
     | Ast.ExternFuncDef (name, params, ret_ty, effects_for_extern, eloc) ->
@@ -13260,7 +13275,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           | None -> Some []
           | Some effects ->
               Some (List.filter (fun eff -> match Effect_rules.find eff with
-                | Some rule -> rule.function_pointer | None -> false) effects)
+                | Some rule -> Effect_rules.in_function_type rule | None -> false) effects)
         in
         StringMap.add name ((key, TFun (pts, rt, call_effects, Some key)) :: old) m
     | Ast.ConstDef _ -> m
@@ -18514,6 +18529,60 @@ let infer_program (prog : Ast.toplevel list) : program_types =
        let summary = if rest = [] then "" else
          Printf.sprintf "\n  (%d rejected span calls in all)" (List.length rest + 1) in
        raise (TypeError (first_loc, first ^ String.concat "" others ^ summary)));
+  (* GitHub issue #2236: the rest of a declaration's contract. The rules above
+     name their own reason; Function_value classifies every part of the
+     declaration, and a part it does not know does not compile. *)
+  let declared_demands = List.fold_left (fun found -> function
+    | Ast.FuncDef f ->
+        StringMap.add (overload_key f.name f.params)
+          (f.name, Function_value.demands ~tracked:is_tracked_type f) found
+    | Ast.ExternFuncDef (name, params, ret, effects, _) ->
+        StringMap.add (overload_key name params)
+          (name, Function_value.extern_demands ~tracked:is_tracked_type
+                   params ret effects) found
+    | _ -> found) StringMap.empty prog in
+  let scoped_callback_arguments = List.fold_left (fun found (_, (e : Ast.expr)) ->
+    match e.desc with
+    | Ast.Call (name, args) ->
+        let target = Option.value
+          (StringMap.find_opt (loc_key e.loc) !resolved_call_targets) ~default:name in
+        List.fold_left (fun found (index, _, _) ->
+          match List.nth_opt args index with
+          | Some (arg : Ast.expr) -> StringSet.add (loc_key arg.loc) found
+          | None -> found) found
+          (Option.value (StringMap.find_opt target callback_slots) ~default:[])
+    | _ -> found) StringSet.empty !call_sites in
+  if not !fault_function_value then List.iter (fun (loc, target) ->
+    match StringMap.find_opt target declared_demands with
+    | None -> ()
+    | Some (name, demands) ->
+        let use = if StringSet.mem (loc_key loc) scoped_callback_arguments
+          then Function_value.Scoped_callback else Function_value.Function_value in
+        Option.iter (fun demand -> raise (TypeError (loc, Printf.sprintf
+          "function '%s' cannot be used as a value: a function type cannot state %s; call it by name, or wrap it in a function that needs no such contract"
+          name (Function_value.describe demand))))
+          (Function_value.first_lost use demands)) (List.rev !function_value_sites);
+  StringMap.iter (fun key (_, demands) ->
+    Option.iter (fun demand ->
+      Hashtbl.replace unexportable key (Function_value.describe demand))
+      (Function_value.first_lost Function_value.External_entry demands))
+    declared_demands;
+  let check_entry_hook loc what target =
+    StringMap.iter (fun _ (name, demands) ->
+      if name = target then
+        Option.iter (fun demand -> raise (TypeError (loc, Printf.sprintf
+          "%s target '%s' is entered by hardware, which cannot establish %s"
+          what target (Function_value.describe demand))))
+          (Function_value.first_lost Function_value.Entry_hook demands))
+      declared_demands in
+  List.iter (function
+    | Ast.VectorTableDef (entries, loc) ->
+        List.iter (fun (_, target) -> check_entry_hook loc "vector_table" target) entries
+    | Ast.ExceptionEntryDef (_, fields, loc) ->
+        List.iter (fun (_, target) -> check_entry_hook loc "exception_entry" target) fields
+    | Ast.ExceptionRestoreDef (_, fields, loc) ->
+        List.iter (fun (_, target) -> check_entry_hook loc "exception_restore" target) fields
+    | _ -> ()) prog;
   (* GitHub issue #809: a bare mask. `msr_daifset_irq` reached with no
      IRQ-masking guard live (a plain disable_irq, or a mutex_irq_save whose
      flags are not yet restored) leaves IRQs masked for the rest of the
@@ -18537,8 +18606,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
      a flow summary could not tell apart. Branches join by maximum, and a
      loop body runs until stable.
      Every other function is summarized from its body for each entry state.
-     An indirect call or a callee with no body leaves the state alone: this
-     rule follows only the masks it can see. *)
+     An indirect call or a callee with no body leaves the state alone; a
+     function that may return with IRQs masked is therefore not a value. *)
   let requires_unmasked = closed_effect "requires_irq_unmasked" in
   let mask_guards, mask_restorers, mask_noreturn, mask_primitives =
     List.fold_left (fun (guards, restorers, noreturn, primitives) -> function
@@ -18620,12 +18689,23 @@ let infer_program (prog : Ast.toplevel list) : program_types =
         let key = loc_key e.loc in
         let target = Option.value
           (StringMap.find_opt key !resolved_call_targets) ~default:name in
-        let indirect_requires = match StringMap.find_opt key
-            !resolved_indirect_call_effects with
-          | Some (Some effects) -> List.mem "requires_irq_unmasked" effects
-          | _ -> false in
-        Hashtbl.add mask_call_cache (e.loc, name) (target, indirect_requires);
-        (target, indirect_requires) in
+        (* GitHub issue #2264: a call that reaches an unknown function value
+           may reach the back-off. An inferred alias of a named function is
+           judged by that function. *)
+        let judge callee =
+          if StringSet.mem callee requires_unmasked then Mask_requires callee
+          else if StringSet.mem callee may_reach_unknown then Mask_unknown (Some callee)
+          else Mask_free in
+        let demand = match StringMap.find_opt key !resolved_indirect_effect_targets,
+                           StringMap.find_opt key !resolved_indirect_call_effects with
+          | Some source, _ -> judge source
+          | None, Some (Some effects) ->
+              if List.mem "requires_irq_unmasked" effects then Mask_requires target
+              else Mask_free
+          | None, Some None -> Mask_unknown None
+          | None, None -> judge target in
+        Hashtbl.add mask_call_cache (e.loc, name) (target, demand);
+        (target, demand) in
   let mask_walk body entry on_masked_call =
     let returned = ref mask_dead in
     let jumps = ref (mask_dead, mask_dead) in
@@ -18633,11 +18713,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     let rec expr state (e : Ast.expr) = match e.desc with
       | Ast.Call (name, args) ->
           let state = List.fold_left expr state args in
-          let target, indirect_requires = mask_call_info e name in
+          let target, demand = mask_call_info e name in
           mask_deps := StringSet.add target !mask_deps;
-          if current_of state = 2
-             && (StringSet.mem target requires_unmasked || indirect_requires) then
-            on_masked_call e name target !masker;
+          if current_of state = 2 && demand <> Mask_free then
+            on_masked_call e name demand !masker;
           let after = mask_transfer target state in
           if current_of after = 2 && current_of state <> 2 then masker := name;
           after
@@ -18739,19 +18818,38 @@ let infer_program (prog : Ast.toplevel list) : program_types =
   if not (StringSet.is_empty requires_unmasked) then
     List.iter (function
       | Ast.FuncDef f ->
-          ignore (mask_walk f.body (1, 0, 1) (fun (e : Ast.expr) name target masker ->
-            let path = Option.value
-              (find_effect_path "requires_irq_unmasked" StringSet.empty target)
-              ~default:[display_effect_key target] in
+          ignore (mask_walk f.body (1, 0, 1) (fun (e : Ast.expr) name demand masker ->
+            let what = match demand with
+              | Mask_requires target ->
+                  let path = Option.value
+                    (find_effect_path "requires_irq_unmasked" StringSet.empty target)
+                    ~default:[display_effect_key target] in
+                  Printf.sprintf "requires IRQs unmasked (via %s)"
+                    (String.concat " -> " path)
+              | Mask_unknown callee ->
+                  let path = Option.bind callee (find_unknown_path StringSet.empty)
+                    |> Option.value ~default:["<indirect call>"] in
+                  Printf.sprintf "may require IRQs unmasked (via %s, whose \
+                    function type has no effect row)" (String.concat " -> " path)
+              | Mask_free -> "requires nothing" in
             raise (TypeError (e.loc, Printf.sprintf
-              "'%s' requires IRQs unmasked (via %s), but function '%s' may \
+              "'%s' %s, but function '%s' may \
                have masked them with no guard earlier on this path (at the \
                call to '%s'); two cores retrying a world stop with IRQs \
                masked time each other out forever (#809). Unmask first, or \
                mask through an irq_masking_guard and release it before the \
                call"
-              name (String.concat " -> " path) f.name masker))))
+              name what f.name masker))))
       | _ -> ()) prog;
+  (* A function that returns with IRQs masked is read as a mask at a direct
+     call; a function type cannot say so (GitHub issue #2264). *)
+  if not (StringSet.is_empty requires_unmasked) then
+    List.iter (fun (loc, target) ->
+      if current_of (mask_transfer target (1, 0, 1)) = 2 then
+        raise (TypeError (loc, Printf.sprintf
+          "function '%s' cannot be used as a value: it may return with IRQs \
+           masked, which a function type cannot state (#2264)"
+          (display_effect_key target)))) (List.rev !function_value_sites);
   StringMap.iter (fun key effects_opt ->
     let effects = Option.value effects_opt ~default:[] in
     (match StringMap.find_opt key effect_summaries with

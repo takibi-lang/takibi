@@ -595,6 +595,9 @@ let () =
           if Types.StringMap.mem key prog_types.Types.projected_init_requirements then
             raise (Types.TypeError (f.def_loc, Printf.sprintf
               "--external-entry '%s' would erase projected initialization requirements" f.name));
+          Option.iter (fun lost -> raise (Types.TypeError (f.def_loc, Printf.sprintf
+            "--external-entry '%s' would leave %s unchecked: its caller is outside Takibi; export a wrapper that checks it"
+            f.name lost))) (Hashtbl.find_opt Type_inf.unexportable key);
           (match Types.StringMap.find_opt key prog_types.Types.separation_conditions with
            | Some cs when not (Init_separation_domain.Conditions.is_empty cs) ->
                raise (Types.TypeError (f.def_loc, Printf.sprintf

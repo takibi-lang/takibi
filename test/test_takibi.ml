@@ -40941,6 +40941,163 @@ let wait_queue_tests = [
          let done: bool = poll_table_end(after);"));
 ]
 
+(* GitHub issues #2236, #2259, #2264, #2195, #1745: a function type holds
+   parameter types, a result type and an effect row. A function whose
+   declaration asks more of its caller is not a value; each program has the
+   direct call that is accepted beside it, and the direct call that is not. *)
+let function_value_tests =
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick (fun () ->
+    Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+    Fun.protect ~finally:Target_info.reset (fun () -> ignore (infer src))) in
+  let bad name fragment src = Alcotest.test_case (name ^ " is refused") `Quick (fun () ->
+    Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+    Fun.protect ~finally:Target_info.reset (expect_type_error fragment src)) in
+  let not_a_value what = "cannot be used as a value: a function type cannot state " ^ what in
+  (* [uses]: how the same function leaves its name. *)
+  let table name what prelude ~wrong ~right uses =
+    [ ok (name ^ ": the right direct call") (prelude ^ right);
+      bad (name ^ ": the wrong direct call") "" (prelude ^ wrong) ]
+    @ List.map (fun (how, src) -> bad (name ^ " " ^ how) (not_a_value what) (prelude ^ src)) uses in
+  let where = {|let mut tab: [u8; 4] = {1, 2, 3, 4};
+let mut saved: fn([]u8, usize, usize) -> u8;
+struct Op { h: fn([]u8, usize, usize) -> u8; }
+fn read(s: []u8, i: usize @ k, n: usize @ m) -> u8 where k < m {
+  if (n <= s.len) { return s[i]; } return 0; }
+fn run(h: fn([]u8, usize, usize) -> u8, x: usize) -> u8 { return h(tab as []u8, x, 4); }
+|} in
+  let init = {|linear struct Slot[u: usize] { private index: {0..<2 as usize}; }
+struct Row { path: [u8; 16]; len: usize; }
+private scratch let mut rows: [Row; 2];
+fn take(i: {0..<2 as usize}) -> Slot[0] { let mut s: Slot[0] = { i }; return s; }
+fn free(s: sink Slot[u]) {}
+fn get_len(s: borrow Slot[0]) -> usize requires init(rows[s.index].len) { return rows[s.index].len; }
+|} in
+  let token kind = kind ^ {| opaque struct Token; let mut byte: u8;
+fn make() -> *Token { return &byte as *Token; }
+fn release(t: sink *Token) {}
+|} in
+  let owner = {|linear struct Own[n: usize] { private i: usize; }
+fn own() -> Own[1] { let mut o: Own[1] = { 1 }; return o; }
+fn give(o: sink Own[n]) {}
+fn look(o: borrow Own[1]) {}
+fn copy(x: borrow mut Own[1], y: borrow Own[1]) { x.i = y.i; }
+variant May { None; Some(Own[1]); }
+fn may() -> May { return May::Some(own()); }
+fn drop_(v: May) { match v { May::None => {} May::Some(o) => { give(o); } } }
+fn pair() -> (Own[1], usize) { return (own(), 1); }
+|} in
+  let scoped = {|linear struct Own[n: usize] { private i: usize @ n; }
+fn own(i: usize @ n) -> Own[n] { let mut o: Own[n] = { i }; return o; }
+fn give(o: sink Own[n]) {}
+fn enter(o: borrow Own[n], h: fn !{}(borrow Own[n], usize) -> usize) -> usize { return h(o, 7); }
+fn any(o: borrow Own[n], i: usize @ k) -> usize !{} { return 1; }
+fn one(o: borrow Own[1], i: usize) -> usize !{} { return 1; }
+fn same(o: borrow Own[n], i: usize @ n) -> usize !{} { return 1; }
+fn below(o: borrow Own[n], i: usize @ k) -> usize !{} where k < 3 { return 1; }
+|} in
+  let enter i cb = Printf.sprintf
+    "fn f() { let o = own(%d); let r = enter(o, %s); give(o); }" i cb in
+  let mask = {|let mut n: usize = 0;
+fn backoff() !{requires_irq_unmasked} { n = n + 1; }
+fn mid() { backoff(); }
+fn quiet() !{} { n = n + 1; }
+fn hide() { msr_daifset_irq(); }
+fn ap(f: fn() -> void) { f(); }
+fn known(f: fn !{}() -> void) { f(); }
+|} in
+  let unknown = "may require IRQs unmasked (via " in
+  table "where (#2236)" "its 'where' clause" where
+    ~right:"fn f() -> u8 { return read(tab as []u8, 3, 4); }"
+    ~wrong:"fn f(x: usize) -> u8 { return read(tab as []u8, x, 4); }"
+    [ "through a local", "fn f(x: usize) -> u8 { let p = read; return p(tab as []u8, x, 4); }";
+      "through an argument", "fn f(x: usize) -> u8 { return run(read, x); }";
+      "through a global", "fn f(x: usize) -> u8 { saved = read; return saved(tab as []u8, x, 4); }";
+      "through a field", "fn f(x: usize) { let mut o: Op = { read }; }" ]
+  @ table "requires init (#2259)" "its 'requires' clause" init
+    ~right:"fn f() -> usize { let s = take(0); rows[s.index].len = 1; let r = get_len(s); free(s); return r; }"
+    ~wrong:"fn f() -> usize { let s = take(0); let r = get_len(s); free(s); return r; }"
+    [ "through a local", "fn f() -> usize { let s = take(0); let g = get_len; let r = g(s); free(s); return r; }" ]
+  @ table "one static name on two parameters" "the relation that '@ k' states"
+    {|fn eq(a: usize @ k, b: usize @ k) -> usize { return a - b; }
+fn run(h: fn(usize, usize) -> usize) -> usize { return h(1, 2); }
+|}
+    ~right:"fn f() -> usize { return eq(2, 2); }" ~wrong:"fn f() -> usize { return eq(1, 2); }"
+    [ "through an argument", "fn f() -> usize { return run(eq); }" ]
+  @ table "a constant static argument" "the relation that '@ 2' states"
+    {|fn two(a: usize @ 2) -> usize { return a; }
+fn run(h: fn(usize) -> usize) -> usize { return h(3); }
+|}
+    ~right:"fn f() -> usize { return two(2); }" ~wrong:"fn f() -> usize { return two(3); }"
+    [ "through an argument", "fn f() -> usize { return run(two); }" ]
+  @ List.concat_map (fun kind ->
+      table (kind ^ " handle (#1745)") "whether parameter 't' consumes" (token kind)
+        ~right:"fn f() { let t: *Token = make(); release(t); }"
+        ~wrong:"fn f() { let t: *Token = make(); release(t); release(t); }"
+        [ "through a typed local",
+          "fn f() { let t: *Token = make(); let g: fn(*Token) = release; g(t); g(t); release(t); }" ])
+      ["linear"; "affine"]
+  @ [ bad "a linear handle result" (not_a_value "that its result must be handled")
+        (token "linear" ^ "fn f() { let g = make; g(); }");
+      bad "an extern consumer" (not_a_value "whether parameter 't' consumes")
+        "linear opaque struct Token; extern fn rel(t: sink *Token); fn f() { let g = rel; }";
+      bad "a must-use result" (not_a_value "that its result must be handled")
+        "must_use variant M { Ok; Err(usize); } fn m() -> M { return M::Ok; } fn f() { let g = m; g(); }" ]
+  @ List.map (fun (name, what) -> bad ("indexed owner: " ^ name) (not_a_value what)
+      (owner ^ "fn f() { let g = " ^ name ^ "; }"))
+      [ "own", "that its result must be handled"; "pair", "that its result must be handled";
+        "may", "that its result must be handled"; "drop_", "whether parameter 'v' consumes";
+        "copy", "the relation that '@ 1' states" ]
+  @ [ ok "a scoped callback with a borrowed owner" (scoped ^ enter 1 "any");
+      ok "a scoped callback for one owner" (scoped ^ enter 1 "one");
+      bad "a scoped callback for another owner" "static value mismatch" (scoped ^ enter 2 "one");
+      bad "a scoped callback that relates a plain argument"
+        (not_a_value "the relation that '@ n' states") (scoped ^ enter 1 "same");
+      bad "a scoped callback with a where clause" (not_a_value "its 'where' clause")
+        (scoped ^ enter 1 "below") ]
+  @ [ bad "an interrupt function (#2195)" (not_a_value "the word 'interrupt'")
+        "fn tick() !{interrupt} {} fn f() { let p = tick; p(); }";
+      bad "the start of a debug stop (#2195)" (not_a_value "the word 'starts_debug_stop'")
+        "fn stop() !{starts_debug_stop} {} fn run(h: fn() -> void) { h(); } fn f() { run(stop); }";
+      ok "a role that restricts only its own body, as a value,"
+        "fn boot() !{mmu_off} {} fn die() !{noreturn} { while (true) {} } fn f() { let p = boot; p(); let q = die; q(); }";
+      ok "a function without further contract, as a value,"
+        "struct V { a: usize; } fn set(v: borrow uninit &mut V, x: usize @ k) -> usize ensures init(v) { v.a = x; return x; } fn f() -> usize { let mut v: V = {1}; let g = set; return g(&v, 2); }" ]
+  @ List.map (fun (name, body) -> bad ("bare mask, " ^ name ^ " (#2264),") unknown (mask ^ body))
+      [ "unknown local", "fn t() { let f = mid; msr_daifset_irq(); f(); }";
+        "unknown value in a branch", "fn t(c: bool) { let f = mid; if (c) { msr_daifset_irq(); } f(); }";
+        "callee that calls a parameter", "fn t() { msr_daifset_irq(); ap(mid); }" ]
+  @ [ bad "bare mask: the direct call" "requires IRQs unmasked (via mid -> backoff)"
+        (mask ^ "fn t() { msr_daifset_irq(); mid(); }");
+      bad "a function that returns with IRQs masked" "it may return with IRQs masked"
+        (mask ^ "fn t() { let g = hide; g(); backoff(); }");
+      ok "an unknown call after the unmask"
+        (mask ^ "fn t() { let f = mid; msr_daifset_irq(); msr_daifclr_irq(); f(); }");
+      ok "a masked call through a known row"
+        (mask ^ "fn t() { msr_daifset_irq(); known(quiet); }");
+      bad "a vector target with a where clause" "entered by hardware, which cannot establish its 'where' clause"
+        ("fn h(a: usize @ k, b: usize @ m) where k < m { while (true) { interrupt_wait(); } } vector_table {"
+         ^ String.concat "" (List.init 16 (Printf.sprintf "%d=>h;")) ^ "}");
+      bad "an exception_entry target that must run unshared" "" 
+        (exc_frame_src ^ "fn d(sp: usize @ 4096) -> usize { return sp; } exception_entry e { frame: ExcFrame; dispatch: d; }");
+      Alcotest.test_case "--external-entry learns which contracts it would lose" `Quick (fun () ->
+        ignore (infer (init ^ "fn plain(x: usize) {} fn rel(a: usize @ k, b: usize @ m) where k < m {} fn tick() !{interrupt} {}"));
+        let lost name = Hashtbl.fold (fun key what found ->
+          if String.starts_with ~prefix:name key then Some what else found)
+          Type_inf.unexportable None in
+        Alcotest.(check (option string)) "requires" (Some "its 'requires' clause") (lost "get_len");
+        Alcotest.(check (option string)) "where" (Some "its 'where' clause") (lost "rel");
+        Alcotest.(check (option string)) "plain" None (lost "plain");
+        Alcotest.(check (option string)) "interrupt" None (lost "tick"));
+      Alcotest.test_case "every effect word says what becomes of it as a value" `Quick (fun () ->
+        List.iter (fun rule ->
+          let refused = Function_value.effect_demands (Some [rule.Effect_rules.name]) <> [] in
+          Alcotest.(check bool) rule.Effect_rules.name (rule.Effect_rules.name = "interrupt") refused)
+          Effect_rules.rules;
+        List.iter (fun word -> Alcotest.(check bool) word true
+          (Function_value.effect_demands (Some [word]) <> []))
+          [ "masks_irq"; "starts_debug_stop"; "irq_masking_guard"; "acquires_lock_1_a";
+            "invalidates_T"; "handle_of_witness"; "loan_transfer"; "no_such_word" ]) ]
+
 (* Rules E1, E2 and E4 of docs/MEMORY_MODEL.md: the checker walks the operands
    of every operation in the order they run, and judges each when the operation
    uses it (#2256, #2257, #2254, #2248, #2184, #1747, #1778, #2200). Each
@@ -41328,6 +41485,7 @@ let ir_interp_tests =
     let break_checker on =
       Type_inf.fault_unnamed_writes := on;
       Type_inf.fault_operand_order := on;
+      Type_inf.fault_function_value := on;
       Init_flow.fault_silent := on in
     break_checker broken_checker;
     Fun.protect ~finally:(fun () -> break_checker false;
@@ -41487,7 +41645,16 @@ let ir_interp_tests =
       "struct S { a: u8; b: u32; }
        fn main() !{unsafe} { let mut s: S; s.a = 1; s.b = 6; let mut t: S = s;
          linux_exit(t.b as i32); }";
-    violates "a value given away twice (#1745)" "after it was moved out"
+    (* The checker refuses these functions as values since #2236. *)
+    checker_misses (expect_type_error "cannot be used as a value")
+      "a where clause lost through a function value (#2236)" "index"
+      "let mut tab: [u8; 4] = {1, 2, 3, 4};
+       fn read(s: []u8, i: usize @ k, n: usize @ m) -> u8 where k < m {
+         if (n <= s.len) { return s[i]; } return 0; }
+       fn run(h: fn([]u8, usize, usize) -> u8, x: usize) -> u8 { return h(tab as []u8, x, 4); }
+       fn main() !{unsafe} { linux_exit(run(read, 100) as i32); }";
+    checker_misses (expect_type_error "cannot be used as a value")
+      "a value given away twice (#1745)" "after it was moved out"
       "linear opaque struct Token; let mut byte: u8;
        fn make() -> *Token { return &byte as *Token; }
        fn release(t: sink *Token) { }
@@ -42474,6 +42641,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
 let named_groups_unisolated = [
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;
+  "function-value", function_value_tests;
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;
   "dma-module", dma_module_tests;
