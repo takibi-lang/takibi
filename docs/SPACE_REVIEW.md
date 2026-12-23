@@ -2416,3 +2416,14 @@ Code generation reads a match payload's type from the checked instance. The
 compiler with it compiles the 31 kernel commands of a build to the same
 objects as the compiler of issue #1718. No kernel source changes. The pool
 workload is not repeated. Adopted.
+
+## #2023 and the checker rules of its stack: 8 to 12 bytes less text (measured)
+
+Six branches of compiler rules (#2304, #2105, #2309, #2023, #2147, #1776 and
+the issues with them) and two kernel edits for #2023: virtio_blk_submit says
+`return false` where the compiler returned 0 for it, and
+kernel_current_sync_fail_stop_leveled is noreturn. The edits take 8 bytes of
+text from each of the two QEMU kernel objects and 12 from each of the three
+RPi5 ones; data and bss are unchanged. With the same source, the compiler
+rules change no object of the 31 kernel commands. The pool workload is not
+repeated. Adopted.
