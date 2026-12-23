@@ -2402,3 +2402,10 @@ A type rule for operators, and less allocation inside the compiler; no code
 generation changes. The compiler with both compiles the 31 kernel commands
 of a build to the same objects as the compiler of issue #2282. No kernel
 source changes. The pool workload is not repeated. Adopted.
+
+## #1718: a stored type fits only as it is stored (measured)
+
+A type rule for addresses, slices and function values; no code generation
+changes. The compiler with it compiles the 31 kernel commands of a build to
+the same objects as the compiler of issue #2211. No kernel source changes.
+The pool workload is not repeated. Adopted.
