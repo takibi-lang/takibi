@@ -5080,6 +5080,10 @@ let type_literal_cast_operand (e : Ast.expr) src target =
       unify_at e.loc open_ty t
   | _ -> ()
 
+(* Code generation defines the instances of a generic variant that the
+   checker met. sizeof and alignof may be the only place that names one. *)
+let record_layout_instances ty = ignore (of_ast ty)
+
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
   (match e.desc, repr (strip_singleton ty) with
@@ -6637,6 +6641,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       TVariant (vtype, variant_args, variant_targs)
 
   | SizeOf ty ->
+      record_layout_instances ty;
       (* sizeof(T) is a compile-time constant of type usize. Validate named
          struct/enum types exist so unknown names are caught here rather than
          surfacing as an internal error during codegen. *)
@@ -6692,6 +6697,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       TUsize
 
   | AlignOf ty ->
+      record_layout_instances ty;
       (* Same existence check as SizeOf, so an unknown name is a source
          error rather than an internal codegen one. *)
       (match ty with
@@ -12298,6 +12304,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
              "unknown variant '%s'" name))
          | Some formals ->
              validate_static_application loc "variant" name formals args);
+        (match Hashtbl.find_opt generic_variant_params name with
+         | Some params when List.length params <> List.length targs ->
+             raise (TypeError (loc, Printf.sprintf
+               "variant '%s' expects %d type argument(s), got %d"
+               name (List.length params) (List.length targs)))
+         | _ -> ());
         List.iter (validate_type_argument loc) targs
     | Ast.TypeIndexed (name, args) ->
         (match Hashtbl.find_opt indexed_struct_params name with

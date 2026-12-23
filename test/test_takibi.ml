@@ -34214,6 +34214,25 @@ fn permit_give(p: sink *Permit) {}" in
       "linear struct S[n: usize] { a: usize @ n; a: u8; }";
     bad "a repeated enum case" "duplicate case 'E::A'" "enum E: u8 { A = 0; A = 1; }" ]
 
+(* GitHub issue #2422: sizeof and alignof may be the only place that names an
+   instance of a generic variant. *)
+let instance_layout_tests =
+  let types = "generic variant Maybe(T: type) { Nothing; Just(T); }
+struct S { a: u8; b: u64; }
+variant P8 { N; J(u8); }
+variant PS { N; J(S); }
+" in
+  let ok name src = Alcotest.test_case name `Quick (expect_ok (types ^ src)) in
+  let same a b = Printf.sprintf "fn f() { static_assert(%s == %s); }" a b in
+  [ ok "sizeof is the size of the plain variant" (same "sizeof(Maybe(u8))" "sizeof(P8)");
+    ok "with a struct argument" (same "sizeof(Maybe(S))" "sizeof(PS)");
+    ok "alignof is the alignment of the plain variant" (same "alignof(Maybe(S))" "alignof(PS)");
+    ok "a nested instance" "fn f() -> usize { return sizeof(Maybe(Maybe(u8))); }";
+    ok "an instance in a tuple" "fn f() -> usize { return sizeof((Maybe(u8), u8)); }";
+    Alcotest.test_case "a wrong argument count is named" `Quick
+      (expect_type_error "expects 1 type argument(s), got 2"
+        (types ^ "fn f() -> usize { return sizeof(Maybe(u8, u8)); }")) ]
+
 (* GitHub issues #1776, #2317, #2226, #2041, #2265, #2246: which guard is held
    and what a function may reach. Each refused program has an accepted twin. *)
 let held_guard_tests =
@@ -45626,6 +45645,7 @@ let named_groups_unisolated = [
   "proved-value", proved_value_tests;
   "open-end", open_end_tests;
   "made-value", made_value_tests;
+  "instance-layout", instance_layout_tests;
   "held-guard", held_guard_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
