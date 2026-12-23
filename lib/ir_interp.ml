@@ -1185,22 +1185,27 @@ let bind_indices m indices (l : Ir.local) v =
 
 (* ---- Handles ------------------------------------------------------------ *)
 
-(* After a function that declares `invalidates_T` a local of type T is dead,
-   unless the witness it came from is still held. *)
+(* After a function that declares `invalidates_T` a value of type T is dead,
+   unless the witness it came from is still held. It may be in a local, or
+   loaded and waiting for its operation: `read(h, reap())`. *)
 let invalidate m effects =
   let kinds = List.filter_map (fun e ->
     if String.starts_with ~prefix:"invalidates_" e then
       Some (String.sub e 12 (String.length e - 12)) else None) effects in
+  let kill t content = match shape t with
+    | TypeNamed name | TypeIndexed (name, _) when List.mem name kinds ->
+        let vouched = match content.vouched with
+          | Some loan -> ended loan = None | None -> false in
+        if not vouched then
+          Bytes.iteri (fun i c ->
+            if c = '\001' then Bytes.set content.init i '\003') content.init
+    | _ -> () in
   if kinds <> [] then List.iter (fun frame ->
     Hashtbl.iter (fun id a ->
-      match shape (Hashtbl.find frame.code.locals id).local_ty with
-      | TypeNamed name | TypeIndexed (name, _) when List.mem name kinds ->
-          let vouched = match a.content.vouched with
-            | Some loan -> ended loan = None | None -> false in
-          if not vouched then
-            Bytes.iteri (fun i c ->
-              if c = '\001' then Bytes.set a.content.init i '\003') a.content.init
-      | _ -> ()) frame.storage) m.frames
+      kill (Hashtbl.find frame.code.locals id).local_ty a.content) frame.storage;
+    Array.iteri (fun id v -> match v, Hashtbl.find_opt frame.code.types id with
+      | Some (Whole b), Some t -> kill t b
+      | _ -> ()) frame.results) m.frames
 
 let effects m key = match Hashtbl.find_opt m.functions key with
   | Some f -> f.effects | None -> []

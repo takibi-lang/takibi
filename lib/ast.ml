@@ -891,6 +891,35 @@ let int_of_intlit (k : Int64.t) : int option =
   let i = Int64.to_int k in
   if Int64.of_int i = k then Some i else None
 
+(* The operands of one operation in the order they run: rules E1 to E3 of
+   docs/MEMORY_MODEL.md, the order code generation has (llvm_gen.ml) and the
+   common IR states (ir_lower.ml). The operation itself runs after the last
+   one, and only then uses their values. The ownership pass of type_inf.ml
+   walks this list; init_flow.ml follows the same order. `&&` and `||` skip
+   the right operand, so a caller that must know it looks at them itself. *)
+type operand =
+  | Value of expr   (* evaluated to a value *)
+  | Place of expr   (* a base: its address, or the pointer or slice it holds *)
+  | Target of expr  (* the place an assignment or an exchange writes *)
+
+let operands (e : expr) : operand list =
+  let values = List.map (fun x -> Value x) in
+  match e.desc with
+  | Assign ({ desc = Var _; _ }, rhs) -> [Value rhs]
+  | Assign (target, rhs) -> [Target target; Value rhs]
+  | Index (base, index) -> [Place base; Value index]
+  | SliceOf (base, lo, hi) -> [Place base; Value lo; Value hi]
+  | BinOp (_, a, b) -> values [a; b]
+  | StructLit xs | TupleLit xs -> values xs
+  | Call (("%place_take" | "%place_put"), [guard; lock; field; value]) ->
+      [Value guard; Value lock; Target field; Value value]
+  | Call (("%gplace_take" | "%gplace_put"), [guard; field; value]) ->
+      [Value guard; Target field; Value value]
+  | Call (_, args) -> values args
+  | VariantCtor (_, _, x) | Bnot x | Deref x | AddrOf x | Cast (_, x)
+  | FieldGet (x, _) | Unsafe x -> [Value x]
+  | _ -> []
+
 (* Names a statement list may write to or rebind:
    - direct assignment targets (x = e, x[i] = e; compound assignments are
      already desugared to these in the parser)

@@ -175,6 +175,10 @@ type call_where_goal = {
   diagnostic : string;
 }
 
+(* Fault control only, as Type_inf.fault_unnamed_writes: [check] rejects
+   nothing. The ir-interp tests set it to run the programs of #2256. *)
+let fault_silent = ref false
+
 let check
     ?refined_field_store
     ?affine_call_where
@@ -220,7 +224,8 @@ let check
     Option.is_some affine_call_where ||
     Types.IntMap.exists (fun _ ty -> owner_prefix_fields ty <> None)
       finfo.Types.binding_types in
-  let error loc msg = errors := (loc, msg) :: !errors in
+  let error loc msg =
+    if not !fault_silent then errors := (loc, msg) :: !errors in
   let size_of t = !layout_size t in
   (* Unknown layout counts as padded: viewing it as bytes then needs a
      zero fill, which is the sound direction. *)
@@ -1158,6 +1163,19 @@ let check
     if descriptor_leaf p then check_read st { p with inside = false } ~bytes:false loc
     else st
   in
+  (* What the evaluation of [e] as the base of a larger place loads (rule E1
+     of docs/MEMORY_MODEL.md): a slice descriptor or a pointer is read before
+     a later index, bound or assigned value runs. An inline array or struct
+     gives only its address; its memory is read by the access itself. *)
+  let load_base st (e : Ast.expr) = match place e with
+    | Some p when descriptor_leaf p
+        || (not p.inside && match Option.map strip (leaf_type p.root p.path) with
+            | Some (Ast.TypePtr _ | Ast.TypeAlignedPtr _
+                   | Ast.TypeRef _ | Ast.TypeRefMut _) -> true
+            | _ -> false) ->
+        check_read st { p with inside = false } ~bytes:false e.loc
+    | _ -> st
+  in
   (* `.len` of a slice or array place reads metadata, not the elements. *)
   let is_len_of f (e : Ast.expr) = match e.desc with
     | Ast.FieldGet (base, "len") ->
@@ -1976,8 +1994,8 @@ let check
       when view_of st b <> None -> expr st element
     | Ast.Index (b, j) when view_of st b <> None ->
         let v = Option.get (view_of st b) in
-        let st = expr st j in
         let st = place_subexprs_view st b in
+        let st = expr st j in
         if (linked_contract || not (Init_link.Values.is_empty st.extras.links)) &&
            Leaves.mem (link_storage v.vp) st.u && (Lazy.force link_ops).view_ready st v j then st else
         (match lin st j with
@@ -2043,13 +2061,15 @@ let check
              check_read st { p with inside = false } ~bytes:false e.loc
          | None -> expr st inner)
     | Ast.SliceOf (base, lo, hi) ->
-        let st = expr st lo in
-        let st = expr st hi in
+        let bounds st = expr (expr st lo) hi in
         (match place base with
          | Some p ->
              let st = place_subexprs st base in
-             check_read st { p with inside = false } ~bytes:true e.loc
-         | None -> expr st base)
+             let view st = check_read st { p with inside = false } ~bytes:true e.loc in
+             (* A stored slice is loaded before the bounds run; the elements
+                of an inline array are viewed after them. *)
+             if descriptor_leaf p then bounds (view st) else view (bounds st)
+         | None -> bounds (expr st base))
     | Ast.Call ("io_read_span", [a]) -> place_subexprs_view st a
     | Ast.Call ("zero_fill", [a]) ->
         let st = if Init_link.Values.is_empty st.extras.links then st else set_links st Init_link.empty in
@@ -2066,33 +2086,38 @@ let check
     | Ast.Assign ({ desc = Ast.Index (b, j); _ }, rhs) when view_of st b <> None ->
         (* An element store writes element j of the view. *)
         let v = Option.get (view_of st b) in
+        let st = place_subexprs_view st b in
+        let st = expr st j in
+        let index = lin st j in
         let st = expr st rhs in
         (* Aggregate stores may copy undefined padding from the source.
            A prior clear of the destination cannot justify those bytes. *)
         let st = forget_array_padding st v.vp in
-        let st = expr st j in
-        let st = place_subexprs_view st b in
-        (match lin st j with
+        (match index with
          | Some j ->
              let k = Init_pred.add v.off j in
              add_iv st v.vp (k, Init_pred.add k (Init_pred.const 1))
          | None -> st)
     | Ast.Assign (lhs, rhs) ->
+        (* Rule E2: the address of the target, the value, the store. *)
+        let target = place lhs in
+        let st = match target with
+          | Some p ->
+              let st = place_subexprs st lhs in
+              (* An element store into an array or slice leaf writes
+                 without reading; through any other leaf (a pointer) it
+                 reads the leaf. *)
+              (match leaf_type p.root p.path with
+               | _ when not p.inside -> st
+               | Some t when (match strip t with
+                   | Ast.TypeArray _ | Ast.TypeSlice _ -> true | _ -> false) -> st
+               | _ -> check_read st { p with inside = false } ~bytes:false lhs.loc)
+          | None -> expr st lhs in
         let st = expr st rhs in
         check_field_store st e rhs;
-        (match place lhs with
-         | Some p ->
-             let st = place_subexprs st lhs in
-             if p.inside then begin
-               (* An element store into an array or slice leaf writes
-                  without reading; through any other leaf (a pointer) it
-                  reads the leaf. *)
-               (match leaf_type p.root p.path with
-                | Some t when (match strip t with
-                    | Ast.TypeArray _ | Ast.TypeSlice _ -> true | _ -> false) -> st
-                | _ -> check_read st { p with inside = false } ~bytes:false lhs.loc)
-             end else assign st p rhs
-         | None -> expr st lhs)
+        (match target with
+         | Some p when not p.inside -> assign st p rhs
+         | _ -> st)
     | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.FieldGet (x, _) ->
         expr st x
     | Ast.Unsafe x ->
@@ -2110,13 +2135,21 @@ let check
      (with its padding semantics); views only refine element ranges. *)
   and is_plain_place (e : Ast.expr) =
     match place e with Some p -> not p.inside | None -> false
-  (* The index expressions inside a place chain are ordinary reads. *)
+  (* The index expressions inside a place chain are ordinary reads. They run
+     from the root outwards, each after the bases before it were loaded. *)
   and place_subexprs st (e : Ast.expr) = match e.desc with
     | Ast.FieldGet (b, _) | Ast.Deref b -> place_subexprs st b
-    | Ast.Index (b, i) -> array_index st b i; place_subexprs (expr st i) b
+    | Ast.Index (b, i) ->
+        array_index st b i;
+        expr (load_bases (place_subexprs st b) b) i
     | _ -> st
+  and load_bases st (e : Ast.expr) =
+    let st = match e.desc with
+      | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.Deref b -> load_bases st b
+      | _ -> st in
+    load_base st e
   and place_subexprs_view st (e : Ast.expr) = match e.desc with
-    | Ast.SliceOf (b, lo, hi) -> place_subexprs_view (expr (expr st lo) hi) b
+    | Ast.SliceOf (b, lo, hi) -> expr (expr (place_subexprs_view st b) lo) hi
     | Ast.Cast (_, b) -> place_subexprs_view st b
     | _ -> place_subexprs st e
   and view_subexprs st e = place_subexprs_view st e
@@ -2126,7 +2159,7 @@ let check
     | Ast.SliceOf (b, _, _) | Ast.Cast (_, b) -> view_of f b <> None || has_view_base f b
     | _ -> false
   and place_subexprs_any st (e : Ast.expr) = match e.desc with
-    | Ast.SliceOf (b, lo, hi) -> place_subexprs (expr (expr st lo) hi) b
+    | Ast.SliceOf (b, lo, hi) -> expr (expr (place_subexprs st b) lo) hi
     | Ast.AddrOf b | Ast.Cast (_, b) -> place_subexprs_any st b
     | _ -> place_subexprs st e
   and fill_target (a : Ast.expr) =
@@ -2218,8 +2251,8 @@ let check
     | Ast.Call ("slice_copy", [d; s]) when view_of st d <> None ->
         (* Builtin contract: init(dst[0..<result]). *)
         let v = Option.get (view_of st d) in
-        let st = expr st s in
         let st = place_subexprs_view st d in
+        let st = expr st s in
         let st = forget_array_padding st v.vp in
         let source_len = match s.desc with
           | Ast.SliceOf (_, lo, hi) -> (match lin st lo, lin st hi with

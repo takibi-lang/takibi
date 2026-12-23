@@ -763,6 +763,27 @@ When `i` or `e` replaces a slice or pointer `base`, the access still goes
 through the one `base` held at the start. `linux_user/index_base_order` runs
 each form; `docs/MEMORY_MODEL.md` rules E1 to E3 are normative.
 
+**The checks follow the same order.** The operands of a call, an operator, a
+place, a literal or an assignment are checked from left to right, and an
+operand counts as an immutable `let` made at its turn and used when the
+operation runs, after the last operand (#2256). So these are compile errors:
+
+- `g[p.n] = fill(&p)` when only `fill` initializes `p.n`: the index is read
+  first.
+- `use(q[give(o)..<8])` and `r.key = give(o)` when `q` and `r` depend on the
+  owner `o`: it is gone when the slice is used or the store runs. The same
+  holds for `f(o, give(o))` and `f(o, o)` with a `borrow` and then a `sink`
+  parameter, and for a slice of a `guarded_ref` place whose guard a later
+  argument gives up.
+- `read(h, reap())` when `reap` invalidates the handle `h` and no live witness
+  vouches for it.
+- `finish(guard, f())` when `f` may not run under `guard`: a guard argument is
+  held until the call starts, so the lock order, single-instance and IRQ rules
+  apply to `f`.
+
+A scalar that was copied out is not affected: `f(q.len, give(o))` is accepted.
+Compute the later value in a `let` before the expression to have it run first.
+
 The refinement checker uses the left operand's established condition while
 checking a right operand that can run. For example, `i < 4 && arr[i] == 7`
 proves the index is in range on the right-hand path, as does

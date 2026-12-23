@@ -331,6 +331,9 @@ let address_taken_names : string list ref = ref []
    rejects (docs/IR_INTERPRETER.md). No flag sets it, and code generation keeps
    its own copy of the rule. *)
 let fault_unnamed_writes = ref false
+(* The same for the rule that an operand is held until its operation runs and
+   used then (#2254, #2257): each operand is checked only at its own turn. *)
+let fault_operand_order = ref false
 let address_taken name =
   not !fault_unnamed_writes && List.mem name !address_taken_names
 let address_taken_reason name = Printf.sprintf
@@ -2683,6 +2686,17 @@ module ResourceFlow = Takibi_core.Delta.Legacy_flow(struct
 end)
 
 module PathSet = ResourceFlow.Places
+
+(* An operand that is evaluated and waits for its operation; see
+   [pending_operands] in the ownership pass. *)
+type pending_operand = {
+  op_name : string;              (* for diagnostics *)
+  op_path : path option;         (* the binding it names, if it is one *)
+  op_type : Ast.type_expr option;
+  op_origins : PathSet.t;        (* the owners its address depends on *)
+  op_region_guard : bool;        (* a guard derived from those owners *)
+  op_witness : path option;      (* what vouches for it, if it is a handle *)
+}
 
 (* The current dual consumption lattice now lives behind Takibi Core's
    explicitly transitional Delta.Legacy_flow boundary. Stage 3a widened its
@@ -15634,47 +15648,55 @@ let infer_program (prog : Ast.toplevel list) : program_types =
     let handle_witness : (path, path) Hashtbl.t = Hashtbl.create 8 in
     let handle_killer : (path, string * string * Ast.loc) Hashtbl.t =
       Hashtbl.create 8 in
+    let dead_handle loc handle kind (killer, target, at) =
+      let via = match StringMap.find_opt kind invalidation_seeds with
+        | Some seeds when target <> "" ->
+            chain_text (call_chain target
+              (fun callee -> StringSet.mem callee seeds) (fun _ -> false))
+        | _ -> "" in
+      let cause = if target = "<indirect call>"
+          || StringSet.mem target may_call_indirect
+        then "may reach an unknown indirect call"
+        else "reaches a function marked invalidates_" ^ kind in
+      TypeError (loc, Printf.sprintf
+        "'%s' (%s) may name a destroyed object: '%s' at line %d%s \
+         %s, and no live witness vouches for this handle. Re-derive it \
+         after that call, or take it from a handle_of_witness accessor \
+         and keep the witness live across the call"
+        handle kind killer at.Lexing.pos_lnum via cause)
+    in
     let require_handle_live loc moved p =
       match path_handle_kind p with
       | Some kind when ResourceFlow.may_be_consumed p moved ->
-          let (killer, target, at) =
-            Option.value (Hashtbl.find_opt handle_killer p)
-              ~default:("an earlier call", "", loc) in
-          let via = match StringMap.find_opt kind invalidation_seeds with
-            | Some seeds when target <> "" ->
-                chain_text (call_chain target
-                  (fun callee -> StringSet.mem callee seeds) (fun _ -> false))
-            | _ -> "" in
-          let cause = if target = "<indirect call>"
-              || StringSet.mem target may_call_indirect
-            then "may reach an unknown indirect call"
-            else "reaches a function marked invalidates_" ^ kind in
-          raise (TypeError (loc, Printf.sprintf
-            "'%s' (%s) may name a destroyed object: '%s' at line %d%s \
-             %s, and no live witness vouches for this handle. Re-derive it \
-             after that call, or take it from a handle_of_witness accessor \
-             and keep the witness live across the call"
-            (path_to_string p) kind killer at.Lexing.pos_lnum via cause))
+          raise (dead_handle loc (path_to_string p) kind
+            (Option.value (Hashtbl.find_opt handle_killer p)
+               ~default:("an earlier call", "", loc)))
       | _ -> ()
     in
-    let invalidate_handles loc name target moved =
+    let invalidate_handles ~pending loc name target moved =
       let kinds = StringMap.fold (fun kind reach acc ->
         if StringSet.mem target reach
            || StringSet.mem target may_call_indirect
            || target = "<indirect call>"
         then kind :: acc else acc)
         invalidators [] in
+      let killed kind = List.mem kind kinds in
+      let vouched = function
+        | Some w -> not (ResourceFlow.may_be_consumed w moved)
+        | None -> false in
+      (* The copy an earlier operand holds is read when its operation runs. *)
+      List.iter (fun held -> match Option.bind held.op_type handle_kind with
+        | Some kind when killed kind && not (vouched held.op_witness) ->
+            raise (dead_handle loc held.op_name kind (name, target, loc))
+        | _ -> ()) pending;
       if kinds = [] then moved
       else PathSet.fold (fun path moved -> match path with
         | PField _ -> moved
         | PVar (id, visible_name) ->
         match handle_kind (binding_type id visible_name) with
-        | Some kind when List.mem kind kinds
+        | Some kind when killed kind
                          && not (ResourceFlow.may_be_consumed path moved) ->
-            let witnessed = match Hashtbl.find_opt handle_witness path with
-              | Some w -> not (ResourceFlow.may_be_consumed w moved)
-              | None -> false in
-            if witnessed then moved
+            if vouched (Hashtbl.find_opt handle_witness path) then moved
             else begin
               Hashtbl.replace handle_killer path (name, target, loc);
               mv_consume path moved
@@ -16099,6 +16121,22 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                Hashtbl.mem variant_defs variant
            | _ -> false)
       | PField _ -> false in
+    (* GitHub issue #493: what vouches for a handle taken from a witness
+       accessor, or copied from one that was. *)
+    let witness_of (e : Ast.expr) = match e.desc with
+      | Ast.Call (callee, args) ->
+          let target = Option.value
+            (StringMap.find_opt (loc_key e.loc) !resolved_call_targets)
+            ~default:callee in
+          (match StringMap.find_opt target witness_accessors with
+           | Some (_, index) ->
+               (match List.nth_opt args index with
+                | Some ({ desc = Ast.Var w; _ } as witness_e) ->
+                    Some (pvar_expr witness_e w)
+                | _ -> None)
+           | None -> None)
+      | Ast.Var source -> Hashtbl.find_opt handle_witness (pvar_expr e source)
+      | _ -> None in
     let require_origins_live loc moved name origins =
       PathSet.iter (fun origin ->
         let p = loan_authority origin in
@@ -16259,12 +16297,19 @@ let infer_program (prog : Ast.toplevel list) : program_types =
            tracked local binding"
           derived_kind (taint_source_name e)))
     in
-    (* Earlier call arguments remain live temporaries while later arguments
-       execute. Keep their authority paths across recursive argument checking;
-       a nested destructive call must not overlook these unnamed loans. *)
-    let pending_guard_arguments = ref [] in
-    let pending_region_arguments = ref [] in
-    let pending_witness_arguments = ref [] in
+    (* Rules E1, E2 and E4 of docs/MEMORY_MODEL.md. An operand is evaluated
+       when its turn comes (Ast.operands gives the order) and used when the
+       operation runs, after the last operand. So it counts as an immutable
+       `let` made at its turn and used at the operation:
+       - while later operands run it is held: its owners, its lock or IRQ
+         guard, its handle and its witness stay live temporaries, although
+         the binding they came from may already be consumed. This list has
+         them, across nested calls.
+       - after the last operand it is used: [use_operand]. *)
+    let pending_operands : pending_operand list ref = ref [] in
+    let pending_origins () = List.filter_map (fun held ->
+      if PathSet.is_empty held.op_origins then None
+      else Some (held.op_name, held.op_origins)) !pending_operands in
     let rec alias_free_slice (e : Ast.expr) =
       match e.desc with
       | Ast.SliceOf (base, _, _) -> alias_free_slice base
@@ -16341,15 +16386,15 @@ let infer_program (prog : Ast.toplevel list) : program_types =
               "cannot move borrowed value '%s'; borrow permits non-consuming access only"
               name));
           if consume && is_tracked_path p then begin
-            if List.exists (fun sources ->
-                 PathSet.exists (fun origin -> loan_authority origin = p) sources)
-                 !pending_guard_arguments then
+            if List.exists (fun held -> held.op_region_guard
+                 && PathSet.exists (fun origin -> loan_authority origin = p)
+                      held.op_origins) !pending_operands then
               raise (TypeError (e.loc,
                 "cannot consume an authority while its derived guard is another argument of the same call"));
             if List.exists (fun (_, paths) ->
                  has_loan_origin paths &&
                  PathSet.exists (fun origin -> loan_authority origin = p) paths)
-                 !pending_region_arguments then
+                 (pending_origins ()) then
               raise (TypeError (e.loc,
                 "cannot consume a provenance loan owner during argument evaluation"));
             mv_consume p moved
@@ -16419,9 +16464,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
          has not is a live obligation, so every path out of the function
          has to either publish it or abandon it. Forgetting is a compile
          error rather than a slot that reads as torn forever. *)
-      | Ast.Call (("publish_commit" | "publish_abandon"), (token :: rest)) ->
-          let moved = check_expr taints moved true token in
-          List.fold_left (fun m a -> check_expr taints m false a) moved rest
+      | Ast.Call (("publish_commit" | "publish_abandon"), (token :: _)) ->
+          check_operands taints moved ~consume:(fun x -> x == token)
+            (Ast.operands e)
       | Ast.Call ("field_take",
                   [{ desc = Ast.FieldGet (({ desc = Ast.Var holder; _ } as base), fld); _ }]) ->
           let hp = pvar_expr base holder in
@@ -16502,29 +16547,20 @@ let infer_program (prog : Ast.toplevel list) : program_types =
             raise (TypeError (e.loc,
               (Printf.sprintf "linear result of '%s' must be moved into an owning binding, returned, or matched"
                 (if exchange = "%gplace_take" then "place_take" else "place_put"))));
-          let moved = check_expr taints moved false guard in
-          let moved = match field.desc with
-            | Ast.FieldGet (base, _) -> check_expr taints moved false base
-            | _ -> moved
-          in
-          let moved = check_expr taints moved true replacement in
+          let moved = check_operands taints moved
+            ~consume:(fun x -> x == replacement) (Ast.operands e) in
           (match place_fact guard field with
            | Some fact when exchange = "%gplace_take" -> mv_consume fact moved
            | Some fact -> mv_clear fact moved
            | None -> moved)
       | Ast.Call (("%place_take" | "%place_put") as exchange,
-                  [guard; lock; field; replacement]) ->
+                  [guard; _; field; replacement]) ->
           if not consume then
             raise (TypeError (e.loc,
               (Printf.sprintf "linear result of '%s' must be moved into an owning binding, returned, or matched"
                 (Generic_variant.surface_name exchange))));
-          let moved = check_expr taints moved false guard in
-          let moved = check_expr taints moved false lock in
-          let moved = match field.desc with
-            | Ast.FieldGet (base, _) -> check_expr taints moved false base
-            | _ -> moved
-          in
-          let moved = check_expr taints moved true replacement in
+          let moved = check_operands taints moved
+            ~consume:(fun x -> x == replacement) (Ast.operands e) in
           (match place_fact guard field with
            | Some fact when exchange = "%place_take" -> mv_consume fact moved
            | Some fact -> mv_clear fact moved
@@ -16560,14 +16596,28 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           let guard_bindings = List.filter_map (function
             | PVar (id, name) -> Some (name, id)
             | PField _ -> None) (PathSet.elements !active_declared) in
-          let live_guards bindings = List.filter_map (fun (visible_name, id) ->
-            let path = PVar (id, visible_name) in
-            match guard_annotation (binding_type id visible_name) with
-            | Some (guard_name, held)
-              when not (ResourceFlow.is_consumed_on_all_paths path moved) ->
-                Some (visible_name, id, guard_name, held,
-                      not (ResourceFlow.may_be_consumed path moved))
-            | _ -> None) bindings in
+          (* An earlier operand that took a guard holds its lock until its
+             operation runs, although the binding is consumed (E1). *)
+          let held_operands = List.filter_map (fun held ->
+            match held.op_path, held.op_type with
+            | Some path, _
+              when not (ResourceFlow.is_consumed_on_all_paths path moved) -> None
+            | Some (PVar (id, _)), Some ty -> Some (held.op_name, id, ty)
+            | _, Some ty -> Some (held.op_name, -1, ty)
+            | _, None -> None) !pending_operands in
+          let live_guards bindings =
+            List.filter_map (fun (visible_name, id) ->
+              let path = PVar (id, visible_name) in
+              match guard_annotation (binding_type id visible_name) with
+              | Some (guard_name, held)
+                when not (ResourceFlow.is_consumed_on_all_paths path moved) ->
+                  Some (visible_name, id, guard_name, held,
+                        not (ResourceFlow.may_be_consumed path moved))
+              | _ -> None) bindings
+            @ List.filter_map (fun (name, id, ty) ->
+                Option.map (fun (guard_name, held) ->
+                  name, id, guard_name, held, true) (guard_annotation ty))
+                held_operands in
           if !held_guard_audit_enabled then
             record_held_guard_site {
               held_loc = e.loc; held_caller = fdef.name; held_callee = target;
@@ -16588,7 +16638,12 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                 span_call_table := (e.loc, Ast.source_file_of_loc e.loc, e.loc.Lexing.pos_lnum,
                                     fdef.name, target, visible_name,
                                     not (ResourceFlow.may_be_consumed path moved), name)
-                                   :: !span_call_table) guard_bindings
+                                   :: !span_call_table) guard_bindings;
+            List.iter (fun (visible_name, _, ty) ->
+              if carries_span_token ty then
+                span_call_table := (e.loc, Ast.source_file_of_loc e.loc, e.loc.Lexing.pos_lnum,
+                                    fdef.name, target, visible_name, true, name)
+                                   :: !span_call_table) held_operands
           end;
           (match StringMap.find_opt target !lock_acquire_summaries with
            | None -> ()
@@ -16632,28 +16687,29 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                     target directly"
                    what visible_name held.Effect_rules.label))
              | [] -> ());
-          (* GitHub issue #638 stage 4; see interrupt_fns. *)
-          if StringSet.mem target interrupt_fns
-             && not (has_annotation fdef.Ast.effects "interrupt"
-                     || has_annotation fdef.Ast.effects "exception"
-                     || has_annotation fdef.Ast.effects "nmi") then begin
-            let masked_by = List.find_opt (fun (visible_name, id) ->
-              let rec irq_guard ty = match strip_borrow ty with
-                | Ast.TypeIndexed (guard_name, _) | Ast.TypeView (guard_name, _)
-                | Ast.TypeNamed guard_name -> StringMap.mem guard_name irq_guard_types
-                | Ast.TypeExists (_, _, body) -> irq_guard body
-                | _ -> false in
-              irq_guard (binding_type id visible_name)
-              && not (ResourceFlow.is_consumed_on_all_paths
-                        (PVar (id, visible_name)) moved)) guard_bindings in
-            if masked_by = None then
-              raise (TypeError (e.loc, Printf.sprintf
-                "'%s' is an interrupt function, which runs with IRQs masked, \
-                 but function '%s' declares neither interrupt nor exception \
-                 and holds no irq_masking_guard guard here; call it only \
-                 from a masked context (#638)"
-                name fdef.Ast.name))
-          end;
+          let rec irq_guard ?(locks = false) ty = match strip_borrow ty with
+            | Ast.TypeIndexed (guard_name, _) | Ast.TypeView (guard_name, _)
+            | Ast.TypeNamed guard_name ->
+                if StringMap.mem guard_name irq_guard_types
+                   || (locks && StringMap.mem guard_name lock_guard_types)
+                then Some guard_name else None
+            | Ast.TypeExists (_, _, body) -> irq_guard ~locks body
+            | _ -> None in
+          let passed = List.fold_left (fun paths (a : Ast.expr) -> match a.desc with
+            | Ast.Var v -> PathSet.add (pvar_expr a v) paths
+            | _ -> paths) PathSet.empty args in
+          (* The guards that stay live across this call: bindings it is not
+             given, and earlier operands of an operation around it. *)
+          let irq_guards_across ?locks () =
+            List.filter_map (fun (visible_name, id) ->
+              let path = PVar (id, visible_name) in
+              if PathSet.mem path passed
+                 || ResourceFlow.is_consumed_on_all_paths path moved then None
+              else Option.map (fun guard_name -> visible_name, guard_name)
+                (irq_guard ?locks (binding_type id visible_name))) guard_bindings
+            @ List.filter_map (fun (name, _, ty) ->
+                Option.map (fun guard_name -> name, guard_name)
+                  (irq_guard ?locks ty)) held_operands in
           (* GitHub issue #528; see irq_restorers. A guard passed to this
              call is being handed over -- released, usually -- rather than
              held across it. *)
@@ -16662,38 +16718,23 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                  && not (StringSet.mem target irq_restore_discharged))
              || opaque_indirect_call e
           then begin
-            let passed = List.fold_left (fun paths (a : Ast.expr) -> match a.desc with
-              | Ast.Var v -> PathSet.add (pvar_expr a v) paths
-              | _ -> paths) PathSet.empty args in
-            List.iter (fun (visible_name, id) ->
-              let rec irq_guard ty = match strip_borrow ty with
-                | Ast.TypeIndexed (guard_name, _) | Ast.TypeView (guard_name, _)
-                | Ast.TypeNamed guard_name ->
-                    if StringMap.mem guard_name irq_guard_types
-                    then Some guard_name else None
-                | Ast.TypeExists (_, _, body) -> irq_guard body
-                | _ -> None
-              in
-              let path = PVar (id, visible_name) in
-              match irq_guard (binding_type id visible_name) with
-              | Some guard_name
-                when not (PathSet.mem path passed)
-                     && not (ResourceFlow.is_consumed_on_all_paths path moved) ->
-                  let cause = if StringSet.mem target may_call_indirect
-                      || opaque_indirect_call e
-                    then " may reach an unknown indirect call"
-                    else " reaches msr_daifclr_irq" ^
-                      chain_text (call_chain target
-                        (fun callee -> callee = Instr_spec.irq_unmask)
-                        (fun callee ->
-                           StringSet.mem callee irq_restore_discharged)) in
-                  raise (TypeError (e.loc, Printf.sprintf
-                    "cannot restore IRQs while '%s' (%s) is live: its acquire \
-                     masked IRQs and it still owns the interrupt state it \
-                     saved, and '%s'%s. Release the guard first, or restore \
-                     through a function marked restores_saved_irq"
-                    visible_name guard_name name cause))
-              | _ -> ()) guard_bindings
+            match irq_guards_across () with
+            | [] -> ()
+            | (visible_name, guard_name) :: _ ->
+                let cause = if StringSet.mem target may_call_indirect
+                    || opaque_indirect_call e
+                  then " may reach an unknown indirect call"
+                  else " reaches msr_daifclr_irq" ^
+                    chain_text (call_chain target
+                      (fun callee -> callee = Instr_spec.irq_unmask)
+                      (fun callee ->
+                         StringSet.mem callee irq_restore_discharged)) in
+                raise (TypeError (e.loc, Printf.sprintf
+                  "cannot restore IRQs while '%s' (%s) is live: its acquire \
+                   masked IRQs and it still owns the interrupt state it \
+                   saved, and '%s'%s. Release the guard first, or restore \
+                   through a function marked restores_saved_irq"
+                  visible_name guard_name name cause))
           end;
           (* GitHub issue #809; see irq_unmasked_requirers. A lock guard
              counts as well as an IRQ-masking one: every kernel lock masks
@@ -16702,36 +16743,20 @@ let infer_program (prog : Ast.toplevel list) : program_types =
              to the call is skipped, as above: the callee holds it as a
              parameter, and its own body is checked the same way. *)
           if StringSet.mem target irq_unmasked_requirers then begin
-            let passed =List.fold_left (fun paths (a : Ast.expr) -> match a.desc with
-              | Ast.Var v -> PathSet.add (pvar_expr a v) paths
-              | _ -> paths) PathSet.empty args in
-            List.iter (fun (visible_name, id) ->
-              let rec irq_guard ty = match strip_borrow ty with
-                | Ast.TypeIndexed (guard_name, _) | Ast.TypeView (guard_name, _)
-                | Ast.TypeNamed guard_name ->
-                    if StringMap.mem guard_name irq_guard_types
-                       || StringMap.mem guard_name lock_guard_types
-                    then Some guard_name else None
-                | Ast.TypeExists (_, _, body) -> irq_guard body
-                | _ -> None
-              in
-              let path = PVar (id, visible_name) in
-              match irq_guard (binding_type id visible_name) with
-              | Some guard_name
-                when not (PathSet.mem path passed)
-                     && not (ResourceFlow.is_consumed_on_all_paths path moved) ->
-                  raise (TypeError (e.loc, Printf.sprintf
-                    "'%s' requires IRQs unmasked: it reaches a world-stop \
-                     back-off%s, and '%s' (%s) is live, so IRQs are masked \
-                     or a lock is held here, and two cores retrying this way \
-                     time each other out forever (#809). Release the guard \
-                     first"
-                    name
-                    (chain_text (call_chain target
-                       (fun callee -> StringSet.mem callee irq_unmasked_seeds)
-                       (fun _ -> false)))
-                    visible_name guard_name))
-              | _ -> ()) guard_bindings
+            match irq_guards_across ~locks:true () with
+            | [] -> ()
+            | (visible_name, guard_name) :: _ ->
+                raise (TypeError (e.loc, Printf.sprintf
+                  "'%s' requires IRQs unmasked: it reaches a world-stop \
+                   back-off%s, and '%s' (%s) is live, so IRQs are masked \
+                   or a lock is held here, and two cores retrying this way \
+                   time each other out forever (#809). Release the guard \
+                   first"
+                  name
+                  (chain_text (call_chain target
+                     (fun callee -> StringSet.mem callee irq_unmasked_seeds)
+                     (fun _ -> false)))
+                  visible_name guard_name))
           end;
           let loan_parameters =
             if opaque_indirect_call e then []
@@ -16849,37 +16874,10 @@ let infer_program (prog : Ast.toplevel list) : program_types =
             in
             let moved = check_expr ~call_borrow:shared_record_borrow
                 taints moved consume_arg arg in
-            let saved_arguments = !pending_region_arguments in
-            let saved_guards = !pending_guard_arguments in
-            let saved_witnesses = !pending_witness_arguments in
-            let argument_type = match arg.desc with
-              | Ast.Var binding -> (match pvar_expr arg binding with
-                  | PVar (id, _) -> Some (binding_type id binding)
-                  | _ -> expr_ast_type arg)
-              | Ast.Call (callee, _) ->
-                  let callee = Option.value (StringMap.find_opt (loc_key arg.loc)
-                    !resolved_call_targets) ~default:callee in
-                  StringMap.find_opt callee call_returns
-              | Ast.ViewLit (kind, indices) -> Some (Ast.TypeView (kind, indices))
-              | Ast.VariantCtor (kind, _, _) -> Some (Ast.TypeVariant (kind, [], []))
-              | _ -> expr_ast_type arg in
-            Option.iter (fun ty ->
-              pending_witness_arguments :=
-                (taint_source_name arg, ty) :: saved_witnesses)
-              (match argument_type with Some _ -> argument_type | None -> param);
-            if not (PathSet.is_empty arg_taint) then
-              pending_region_arguments :=
-                (taint_source_name arg, arg_taint) :: saved_arguments;
-            if expr_region_kind arg = Some RegionGuard
-               && not (PathSet.is_empty arg_taint) then
-              pending_guard_arguments := arg_taint :: saved_guards;
-            Fun.protect
-              ~finally:(fun () ->
-                pending_guard_arguments := saved_guards;
-                pending_region_arguments := saved_arguments;
-                pending_witness_arguments := saved_witnesses)
-              (fun () -> check_args (index + 1) moved rest
-                (match params with _ :: ps -> ps | [] -> []))
+            hold_operand ?param ~origins:arg_taint moved (Ast.Value arg)
+              ~only:(rest = []) (fun () ->
+                check_args (index + 1) moved rest
+                  (match params with _ :: ps -> ps | [] -> []))
           in
           (* A destructive call cannot overlap a lexical or argument-temporary
              loan of a possibly identical authority. Other authority kinds may
@@ -16940,15 +16938,41 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                       check_loan dependent (TaintEnv.get dependent taints))
                 !active_declared;
               List.iter (fun (dependent, sources) -> check_loan dependent sources)
-                !pending_region_arguments;
+                (pending_origins ());
               List.iter (fun arg ->
                 check_loan (taint_source_name arg) (expr_taint taints arg)) args)
             record_kinds;
           let invalidation_target =
             if opaque_indirect_call e
             then "<indirect call>" else target in
-          let moved = invalidate_handles e.loc name invalidation_target
-            (check_args 0 moved args params) in
+          let before_arguments = moved in
+          let moved = check_args 0 moved args params in
+          (* An argument may fill a place under this guard, too. *)
+          let moved = forget_guard_facts args moved in
+          (* GitHub issue #638 stage 4; see interrupt_fns. The callee runs
+             after its arguments, so the guard must still be held then, by
+             this function or by the callee (#2200). *)
+          if StringSet.mem target interrupt_fns
+             && not (has_annotation fdef.Ast.effects "interrupt"
+                     || has_annotation fdef.Ast.effects "exception"
+                     || has_annotation fdef.Ast.effects "nmi")
+             && not (List.exists (fun (visible_name, id) ->
+                  let path = PVar (id, visible_name) in
+                  irq_guard (binding_type id visible_name) <> None
+                  && not (ResourceFlow.is_consumed_on_all_paths path before_arguments)
+                  && (PathSet.mem path passed
+                      || not (ResourceFlow.is_consumed_on_all_paths path moved)))
+                  guard_bindings)
+             && not (List.exists (fun (_, _, ty) -> irq_guard ty <> None)
+                       held_operands) then
+            raise (TypeError (e.loc, Printf.sprintf
+              "'%s' is an interrupt function, which runs with IRQs masked, \
+               but function '%s' declares neither interrupt nor exception \
+               and holds no irq_masking_guard guard here; call it only \
+               from a masked context (#638)"
+              name fdef.Ast.name));
+          let moved = invalidate_handles ~pending:!pending_operands e.loc name
+            invalidation_target moved in
           StringMap.iter (fun kind targets ->
             if StringSet.mem target targets then begin
               let reject binding ty = if contains_witness kind ty then
@@ -16960,11 +16984,11 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                   when not (ResourceFlow.is_consumed_on_all_paths path moved) ->
                     reject binding (binding_type id binding)
                 | _ -> ()) !active_declared;
-              List.iter (fun (binding, ty) -> reject binding ty)
-                !pending_witness_arguments;
+              List.iter (fun held -> Option.iter (reject held.op_name) held.op_type)
+                !pending_operands;
               List.iter (fun (binding, sources) -> PathSet.iter (function
                 | PVar (id, source) -> reject binding (binding_type id source)
-                | _ -> ()) (PathSet.map loan_authority sources)) !pending_region_arguments;
+                | _ -> ()) (PathSet.map loan_authority sources)) (pending_origins ());
               (* Consuming a witness at this call does not end a lexical
                  loan's scope. Check its original authority even when the
                  argument move has consumed that authority. Unrelated owners
@@ -17018,8 +17042,8 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           let after_left = check_expr taints moved false a in
           let after_right = check_expr taints after_left false b in
           mv_merge after_left after_right
-      | Ast.BinOp (_, a, b) ->
-          check_expr taints (check_expr taints moved false a) false b
+      | Ast.BinOp _ ->
+          check_operands taints moved (Ast.operands e)
       | Ast.AddrOf a ->
           (* Reborrow the referent, never the local slot holding a loan.
              Pointer-to-slot aliases would let a write bypass local taints. *)
@@ -17058,23 +17082,19 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           (* Construction transfers a stored owner just as a consumed
              tuple transfers its components; it never creates a second
              obligation while leaving the original binding available. *)
-          List.fold_left (fun m x -> check_expr taints m consume x) moved xs
+          check_operands taints moved ~consume:(fun _ -> consume) (Ast.operands e)
       | Ast.TupleLit xs ->
           require_no_taint_aggregate e.loc taints "tuple" xs;
           (* A tracked component moves into the tuple exactly when the
              tuple itself is being consumed (bound/passed/returned); a
              discarded literal consumes nothing, so obligations never
              vanish into a dropped temporary (OWNERSHIP_KERNEL.md 5.9). *)
-          List.fold_left (fun m x -> check_expr taints m consume x) moved xs
-      | Ast.Index (base, i) ->
+          check_operands taints moved ~consume:(fun _ -> consume) (Ast.operands e)
+      | Ast.Index (base, _) ->
           if not as_place then
             require_no_region_aggregate_load e.loc e (base_taint taints base);
-          let moved = check_expr taints moved false i in
-          check_expr ~as_place:true taints moved false base
-      | Ast.SliceOf (base, lo, hi) ->
-          let moved = check_expr ~as_place:true taints moved false base in
-          let moved = check_expr taints moved false lo in
-          check_expr taints moved false hi
+          check_operands taints moved (Ast.operands e)
+      | Ast.SliceOf _ -> check_operands taints moved (Ast.operands e)
       | Ast.SizeOf _ | Ast.AlignOf _ | Ast.ContainsStableOwner _ | Ast.OffsetOf _ | Ast.IntLit _
       | Ast.BoolLit _ | Ast.StringLit _ | Ast.ByteSliceLit _ | Ast.EmbedFile _ -> moved
       | Ast.EnumVariant (vtype, _) ->
@@ -17133,29 +17153,102 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                   tracked to begin with), so evaluating the RHS for
                   move-safety is sufficient. *)
                check_expr taints moved false rhs
-           | Ast.Deref a ->
-               check_expr taints (check_expr taints moved false a) false rhs
-           | Ast.FieldGet (base_expr, _) ->
-               check_expr taints (check_expr taints moved false base_expr) false rhs
-           | Ast.Index (base, i) ->
-               check_index_store taints moved base i rhs
+           | Ast.Deref _ | Ast.FieldGet _ | Ast.Index _ ->
+               check_operands taints moved (Ast.operands e)
            | Ast.Call ("guarded_ref", _) ->
                (* GitHub issue #1777, as check_stmt's guarded store. *)
                require_no_taint_escape e.loc taints `Store rhs;
-               guarded_store_check taints moved lhs rhs
+               check_operands taints moved (Ast.operands e)
            | _ ->
                raise (TypeError (e.loc,
                  "internal error: the ownership pass has no rule for this assignment target")))
-    and guarded_store_check taints moved place rhs =
-      let moved = check_expr taints moved false rhs in
-      check_expr ~as_place:true taints moved false place
-    and check_index_store taints moved base index rhs =
-      (* Match LLVM evaluation order: index, RHS, then the destination
-         storage. Finding a place evaluates its selectors without moving
-         the base or copying intermediate aggregates. *)
-      let moved = check_expr taints moved false index in
-      let moved = check_expr taints moved false rhs in
-      check_expr ~as_place:true taints moved false base
+    (* Walks the operands of one operation in the order of [Ast.operands],
+       then uses them. [consume] says which are moved into the operation. *)
+    and check_operands ?(consume = fun _ -> false) taints moved = function
+      | [] -> moved
+      | operand :: rest ->
+          let moved = match operand with
+            | Ast.Value a -> check_expr taints moved (consume a) a
+            | Ast.Target place -> check_target taints moved place
+            | Ast.Place place -> check_expr ~as_place:true taints moved false place in
+          let origins = match operand with
+            | Ast.Value a -> active_origins (expr_taint taints a)
+            | Ast.Target place | Ast.Place place ->
+                active_origins (base_taint taints place) in
+          hold_operand ~origins ~only:(rest = []) moved operand
+            (fun () -> check_operands ~consume taints moved rest)
+    (* What the address of a store target evaluates. The place itself is
+       neither read nor copied. *)
+    and check_target taints moved (place : Ast.expr) = match place.desc with
+      | Ast.Deref a | Ast.FieldGet (a, _) -> check_expr taints moved false a
+      | Ast.Index _ -> check_operands taints moved (Ast.operands place)
+      | _ -> check_expr ~as_place:true taints moved false place
+    (* [own] is the state after [operand] was evaluated and [later] checks the
+       operands after it. The operand is held during those and used after
+       them, when what it depends on must still be live. *)
+    and hold_operand ?param ~origins ~only own operand later =
+      if only || !fault_operand_order then later () else begin
+      let saved = !pending_operands in
+      let held = match operand with
+        | Ast.Target place | Ast.Place place ->
+            { op_name = taint_source_name place; op_path = None; op_type = None;
+              op_origins = origins; op_region_guard = false; op_witness = None }
+        | Ast.Value arg ->
+            let op_path = match arg.desc with
+              | Ast.Var binding -> Some (pvar_expr arg binding) | _ -> None in
+            let op_type = match op_path, arg.desc with
+              | Some (PVar (id, binding)), _ -> Some (binding_type id binding)
+              | _, Ast.Call (callee, _) ->
+                  let callee = Option.value (StringMap.find_opt (loc_key arg.loc)
+                    !resolved_call_targets) ~default:callee in
+                  StringMap.find_opt callee call_returns
+              | _, Ast.ViewLit (kind, indices) -> Some (Ast.TypeView (kind, indices))
+              | _, Ast.VariantCtor (kind, _, _) -> Some (Ast.TypeVariant (kind, [], []))
+              | _ -> expr_ast_type arg in
+            { op_name = taint_source_name arg; op_path;
+              op_type = (match op_type with Some _ -> op_type | None -> param);
+              op_origins = origins; op_witness = witness_of arg;
+              op_region_guard = expr_region_kind arg = Some RegionGuard } in
+      pending_operands := held :: saved;
+      let moved = Fun.protect ~finally:(fun () -> pending_operands := saved) later in
+      use_operand ~own ~origins moved operand;
+      moved end
+    and use_operand ~own ~origins moved operand =
+      let ended p = ResourceFlow.may_be_consumed p moved
+        && not (ResourceFlow.may_be_consumed p own) in
+      let origins_live (e : Ast.expr) origins =
+        require_origins_live e.loc moved (taint_source_name e)
+          (PathSet.filter (fun p -> ended (loan_authority p)) origins) in
+      (* The variable a place starts at, through its fields and pointers. *)
+      let rec root_live (place : Ast.expr) = match place.desc with
+        | Ast.Var name ->
+            let p = pvar_expr place name in
+            if ended p then begin
+              require_available place.loc moved p;
+              require_handle_live place.loc moved p
+            end
+        | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.Deref b
+        | Ast.Cast (_, b) | Ast.Unsafe b -> root_live b
+        | Ast.Call ("guarded_ref", [guard; _]) -> root_live guard
+        | _ -> () in
+      match operand with
+      | Ast.Target place | Ast.Place place ->
+          root_live place; origins_live place origins
+      | Ast.Value ({ desc = Ast.Var name; _ } as arg) ->
+          let p = pvar_expr arg name in
+          if ended p then require_available arg.loc moved p;
+          origins_live arg origins
+      | Ast.Value arg ->
+          (* An address keeps the authority its place goes through (#1778); a
+             value that was copied out needs nothing more. *)
+          let rec address (e : Ast.expr) = match e.desc with
+            | Ast.AddrOf place | Ast.SliceOf (place, _, _) -> root_live place
+            | Ast.Cast (_, x) | Ast.Unsafe x -> address x
+            | _ -> (match Option.map strip_borrow (expr_ast_type e) with
+                | Some (Ast.TypeArray _) -> root_live e
+                | _ -> ()) in
+          address arg;
+          origins_live arg origins
     in
     (* Scope-end checks apply to LINEAR and MUST_USE obligations. Affine
        permits weakening by definition; maybe-consumed still rejects double
@@ -17294,7 +17387,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           let moved = check_expr taints moved consumes e in
           require_no_pending_linear s.loc "return" moved declared;
           (moved, declared, taints)
-      | Ast.Expr { desc = Ast.Assign (lhs, rhs); loc } ->
+      | Ast.Expr ({ desc = Ast.Assign (lhs, rhs); loc } as assignment) ->
           (* GitHub issue #184: relocated verbatim from the 4 old dedicated
              stmt cases (Assign/AssignDeref/AssignField/AssignIndex),
              dispatched on the unified expr's LHS shape. Handled as its
@@ -17348,9 +17441,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                  else taints
                in
                (mv_clear p moved, PathSet.add p declared, taints)
-           | Ast.Deref a ->
+           | Ast.Deref _ ->
                require_no_taint_escape loc taints `Store rhs;
-               (check_expr taints (check_expr taints moved false a) false rhs,
+               (check_operands taints moved (Ast.operands assignment),
                 declared, taints)
            | Ast.FieldGet (base_expr, fname) ->
                require_no_taint_escape loc taints `Store rhs;
@@ -17371,20 +17464,20 @@ let infer_program (prog : Ast.toplevel list) : program_types =
                     let moved = check_expr taints moved true rhs in
                     (mv_clear p moved, PathSet.add p declared, taints)
                 | _ ->
-                    (check_expr taints (check_expr taints moved false base_expr)
-                       false rhs,
+                    (check_operands taints moved (Ast.operands assignment),
                      declared, taints))
-           | Ast.Index (base, i) ->
+           | Ast.Index _ ->
                require_no_taint_escape loc taints `Store rhs;
-               (check_index_store taints moved base i rhs, declared, taints)
+               (check_operands taints moved (Ast.operands assignment),
+                declared, taints)
            | Ast.Call ("guarded_ref", _) ->
-               (* GitHub issue #1777: the bare guarded store. The stored
-                  value is walked under the store rule, then the place,
-                  in the order the store runs: the guard must still be live
-                  when the field is written, so a value that releases it
-                  (`guarded_ref(g, r.f) = give(g);`) is rejected. *)
+               (* GitHub issue #1777: the bare guarded store. The guard must
+                  still be live when the field is written, so a value that
+                  releases it (`guarded_ref(g, r.f) = give(g);`) is
+                  rejected. *)
                require_no_taint_escape loc taints `Store rhs;
-               (guarded_store_check taints moved lhs rhs, declared, taints)
+               (check_operands taints moved (Ast.operands assignment),
+                declared, taints)
            | _ ->
                (* Type inference accepts no other assignment target; a new
                   one must be walked here rather than pass unchecked. *)
@@ -17443,25 +17536,7 @@ let infer_program (prog : Ast.toplevel list) : program_types =
           (match init with
            | Some init_e when path_handle_kind p <> None
                               && not (StringSet.mem name reassigned_names) ->
-               (match init_e.desc with
-                | Ast.Call (callee, args) ->
-                    let target = Option.value
-                      (StringMap.find_opt (loc_key init_e.loc) !resolved_call_targets)
-                      ~default:callee in
-                    (match StringMap.find_opt target witness_accessors with
-                     | Some (_, index) ->
-                         (match List.nth_opt args index with
-                          | Some ({ desc = Ast.Var w; _ } as witness_e) ->
-                              Hashtbl.replace handle_witness p
-                                (pvar_expr witness_e w)
-                          | _ -> ())
-                     | None -> ())
-                | Ast.Var source ->
-                    (match Hashtbl.find_opt handle_witness
-                             (pvar_expr init_e source) with
-                     | Some w -> Hashtbl.replace handle_witness p w
-                     | None -> ())
-                | _ -> ())
+               Option.iter (Hashtbl.replace handle_witness p) (witness_of init_e)
            | _ -> ());
           let taints = TaintEnv.set name
             (match (match p with

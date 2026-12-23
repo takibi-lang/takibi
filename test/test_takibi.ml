@@ -25383,10 +25383,18 @@ fn entry() {
   Alcotest.test_case "indexed place checks follow LLVM evaluation order" `Quick
     (fun () ->
       expect_ok (nested_span_fixture ^ {|fn order() {
-  let read_guard = begin_nested();
-  let byte = frames[blocking_index()].bytes[release_index(read_guard)];
-  let write_guard = begin_nested();
-  frames[blocking_index()].bytes[0] = release_byte(write_guard);
+  let guard = begin_nested();
+  let byte = frames[release_index(guard)].bytes[blocking_index()];
+}|}) ();
+      expect_type_error "calls 'blocking_index' while PreemptOff 'guard' is held"
+        (nested_span_fixture ^ {|fn read_order() {
+  let guard = begin_nested();
+  let byte = frames[blocking_index()].bytes[release_index(guard)];
+}|}) ();
+      expect_type_error "calls 'blocking_index' while PreemptOff 'guard' is held"
+        (nested_span_fixture ^ {|fn store_order() {
+  let guard = begin_nested();
+  frames[blocking_index()].bytes[0] = release_byte(guard);
 }|}) ();
       expect_type_error "calls 'blocking_index' while PreemptOff 'guard' is held"
         (nested_span_fixture ^ {|fn slice_order() {
@@ -40933,6 +40941,380 @@ let wait_queue_tests = [
          let done: bool = poll_table_end(after);"));
 ]
 
+(* Rules E1, E2 and E4 of docs/MEMORY_MODEL.md: the checker walks the operands
+   of every operation in the order they run, and judges each when the operation
+   uses it (#2256, #2257, #2254, #2248, #2184, #1747, #1778, #2200). Each
+   program has its operands in one expression. *)
+let operand_order_tests =
+  let owned = {|let mut pool: [u8; 8]; let mut zeros: [u8; 8]; let mut tab: [usize; 8];
+struct Rec { k: usize; b: [u8; 8]; arr: [Rec2; 4]; } struct Rec2 { k: usize; q: [u8; 8]; }
+let mut rec: Rec;
+linear struct Own[n: usize] { private i: usize @ n; }
+fn own(i: usize @ n) -> Own[n] { let mut o: Own[n] = { i }; return o; }
+fn data(o: borrow Own[n]) -> [u8; 8..] @ n { return pool[0..<8]; }
+fn node(o: borrow Own[n]) -> &mut Rec @ n { return &rec; }
+fn give(o: sink Own[n]) -> {0..<4 as usize} { pool[0] = 0xab; return 2; }
+fn peek(o: borrow Own[n]) -> {0..<4 as usize} { return 1; }
+fn first(s: borrow [u8; 1..]) -> usize { return s[0] as usize; }
+fn two(s: borrow []u8, n: usize) -> usize { return s.len + n; }
+fn owntwo(o: borrow Own[n], x: usize) -> usize { return x; }
+fn sinktwo(s: borrow []u8, o: sink Own[n]) -> usize { let x = give(o); return s.len; }
+fn both(a: borrow Own[n], b: sink Own[n]) -> usize { let x = give(b); return 0; }
+variant Opt { None; Some(usize); }
+|} in
+  let unset = {|struct Rec { x: usize; y: usize; }
+struct Pos { n: {0..<8 as usize}; r: [u8; 8..]; k: usize; inl: [u8; 8]; }
+struct Two { a: usize; b: usize; }
+private let mut g: [u8; 8] = {10, 11, 12, 13, 14, 15, 16, 17};
+private let mut rec: Rec;
+private let mut h: [Rec; 8]; private let mut nest: [[u8; 8]; 8];
+fn fill(p: borrow uninit &mut Pos) -> {0..<8 as usize} { p.n = 3; p.r = g[0..<8]; p.k = 1;
+  for i: usize in 0..<8 { p.inl[i] = 1; } return 5; }
+fn two(a: usize, b: usize) -> usize { return a + b; }
+fn len2(a: borrow []const u8, b: usize) -> usize { return a.len + b; }
+variant Opt { None; Some(usize); }
+|} in
+  let held = {|struct Lk { private word: usize; } let mut lk: Lk;
+linear struct Gd[l: addr] { private cpu: usize; }
+struct St { private batch: [u8; 8] guarded_by(lk); private n: usize guarded_by(lk); }
+private let mut st: St;
+fn take() -> Gd[&lk] { let mut g: Gd[&lk] = { 0 }; return g; }
+fn give(g: sink Gd[&lk]) -> {0..<4 as usize} { let c = g.cpu; return 2; }
+fn poke(out: borrow [u8; 4..], v: usize) { out[1] = v as u8; }
+fn poke_all(out: borrow []u8, v: usize) { }
+fn poke_sink(out: borrow [u8; 4..], g: sink Gd[&lk]) { give(g); out[1] = 1; }
+fn two(a: usize, b: usize) -> usize { return a + b; }
+linear view VG[l: addr];
+linear struct Pg[n: usize] { private i: usize @ n; }
+struct Cell { private mutex: i32; private value: Place(exists n: usize. Pg[n]); }
+private let mut cell: Cell;
+fn vlock(m: *i32 @ l) -> VG[l] { return view VG[l]; }
+fn vunlock(g: sink VG[l]) -> usize { return 1; }
+fn page(x: usize) -> Pg[0] { let mut o: Pg[0] = { 0 }; return o; }
+fn pdrop(p: sink Pg[n]) { let i = p.i; }
+struct Handle { slot: {0..<2 as usize}; }
+private let mut alive: [usize; 2] = {1, 1};
+linear view Cur[id: usize];
+fn current(c: borrow Cur[id]) -> Handle !{handle_of_witness} { let mut h: Handle = { 0 }; return h; }
+fn enter() -> Cur[1] { return view Cur[1]; } fn leave(c: sink Cur[id]) -> usize { return 1; }
+private fn destroy(i: {0..<2 as usize}) !{invalidates_Handle} { alive[i] = 0; }
+fn reap() -> usize { destroy(0); return 1; }
+fn read(h: Handle, n: usize) -> usize { return alive[h.slot]; }
+fn lookup() -> Handle { let mut h: Handle = {0}; return h; }
+fn same(a: Handle, b: Handle) -> bool { return a.slot == b.slot; }
+fn idx(h: Handle) -> usize { return h.slot; }
+linear struct Slot[u: usize] { private index: {0..<2 as usize}; }
+private let mut table: [usize; 2] owned_by(Slot.index, 1);
+fn tk(i: {0..<2 as usize}) -> Slot[0] { let mut s: Slot[0] = { i }; return s; }
+fn free(s: sink Slot[u]) -> usize { let i = s.index; return 0; }
+linear struct Irq[k: usize] { private flags: usize; }
+fn mask() -> Irq[0] !{irq_masking_guard} { let mut g: Irq[0] = { 0 }; return g; }
+fn unmask(g: sink Irq[k]) -> usize !{restores_saved_irq} { return 1; }
+fn tick(x: usize) -> usize !{interrupt} { return x; }
+fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
+|} in
+  let accepted base name src =
+    Alcotest.test_case ("accepted: " ^ name) `Quick (expect_ok (base ^ src)) in
+  let refused base name reason src =
+    Alcotest.test_case name `Quick (expect_type_error reason (base ^ src)) in
+  [
+    refused owned "an owner, subslice arg"
+      "after 'o' is consumed"
+      {|fn f() -> usize { let o = own(1); let q = data(o); return first(q[give(o)..<8]); }|};
+    refused owned "an owner, borrow then release"
+      "already consumed"
+      {|fn f() -> usize { let o = own(1); return owntwo(o, give(o)); }|};
+    refused owned "an owner, loan and owner same call"
+      "during argument evaluation"
+      {|fn f() -> usize { let o = own(1); let q = data(o); return sinktwo(q, o); }|};
+    refused owned "an owner, borrow sink same call"
+      "already consumed"
+      {|fn f() -> usize { let o = own(1); return both(o, o); }|};
+    refused owned "an owner, slice copy dst"
+      "after 'o' is consumed"
+      {|fn f() -> usize { let o = own(1); let q = data(o); return slice_copy(q[0..<8], zeros[0..<give(o)]); }|};
+    refused owned "an owner, slice copy src"
+      "after 'o' is consumed"
+      {|fn f() -> usize { let o = own(1); let q = data(o); return slice_copy(zeros[0..<give(o)], q[0..<8]); }|};
+    refused owned "an owner, slice eq"
+      "after 'o' is consumed"
+      {|fn f() -> bool { let o = own(1); let q = data(o); return slice_eq(q, zeros[0..<give(o)]); }|};
+    refused owned "an owner, zero fill"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let q = data(o); zero_fill(q[give(o)..<8]); }|};
+    refused owned "an owner, let subslice"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let q = data(o); let z = q[give(o)..<8]; }|};
+    refused owned "an owner, for in"
+      "after 'o' is consumed"
+      {|fn f() -> usize { let o = own(1); let q = data(o); let mut c: usize = 0; for x in q[give(o)..<8] { c = x as usize; } return c; }|};
+    refused owned "an owner, index read"
+      "after 'o' is consumed"
+      {|fn f() -> u8 { let o = own(1); let q = data(o); return q[give(o)]; }|};
+    refused owned "an owner, index store value"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let q = data(o); q[0] = give(o) as u8; }|};
+    refused owned "an owner, index store index"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let q = data(o); q[give(o)] = 1; }|};
+    refused owned "an owner, field store"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let r = node(o); r.k = give(o); }|};
+    refused owned "an owner, field compound"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let r = node(o); r.k += give(o); }|};
+    refused owned "an owner, nested store"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let r = node(o); r.arr[give(o)].k = 1; }|};
+    refused owned "an owner, nested field elem"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let r = node(o); r.arr[0].q[1] = give(o) as u8; }|};
+    refused owned "an owner, deref store"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); let p = node(o) as *Rec as *usize; *p = give(o); }|};
+    refused owned "an owner, accessor store"
+      "after 'o' is consumed"
+      {|fn f() { let o = own(1); node(o).k = give(o); }|};
+    refused owned "an owner, match scrutinee"
+      "during argument evaluation"
+      {|fn f() -> usize { let o = own(1); let q = data(o); match two(q, give(o)) { 0 => { return 0; } _ => { return 1; } } }|};
+    refused owned "an owner, if cond"
+      "during argument evaluation"
+      {|fn f() -> usize { let o = own(1); let q = data(o); if (two(q, give(o)) > 1) { return 1; } return 0; }|};
+    accepted owned "an owner, binop calls"
+      {|fn f() -> usize { let o = own(1); let q = data(o); return first(q) + (give(o) as usize); }|};
+    refused owned "an owner, binop rev"
+      "after 'o' is consumed"
+      {|fn f() -> usize { let o = own(1); let q = data(o); return (give(o) as usize) + first(q); }|};
+    accepted owned "an owner, tuple"
+      {|fn g() -> (usize, usize) { let o = own(1); let q = data(o); return (first(q), give(o)); }|};
+    accepted owned "an owner, struct lit"
+      {|struct W { a: usize; b: usize; } fn f() -> usize { let o = own(1); let q = data(o); let mut w: W = { first(q), give(o) }; return w.a; }|};
+    refused owned "an owner, base then index"
+      "already consumed"
+      {|fn f() -> usize { let o = own(1); return rec.arr[give(o)].q[peek(o)] as usize; }|};
+    accepted owned "an owner, index then base"
+      {|fn f() -> usize { let o = own(1); return rec.arr[peek(o)].q[give(o)] as usize; }|};
+    accepted owned "an owner, len first"
+      {|fn h(n: usize, m: usize) -> usize { return n + m; } fn f() -> usize { let o = own(1); let q = data(o); return h(q.len, give(o)); }|};
+    refused owned "an owner, variant payload"
+      "during argument evaluation"
+      {|fn f() -> usize { let o = own(1); let q = data(o); let v: Opt = Opt::Some(two(q, give(o))); return 1; }|};
+    accepted owned "an owner, ok let"
+      {|fn f() -> usize { let o = own(1); let q = data(o); let n = first(q[1..<8]); return n + (give(o) as usize); }|};
+    accepted owned "an owner, ok peek args"
+      {|fn f() -> usize { let o = own(1); let q = data(o); let n = two(q[peek(o)..<8], peek(o)); let r = node(o); r.arr[peek(o)].k = peek(o); let x = give(o); return n; }|};
+    refused owned "an owner, slice reassign"
+      "after 'o' is consumed"
+      {|fn f() -> usize { let o = own(1); let mut q: []u8 = zeros as []u8; q = data(o); q = q[give(o)..<8]; return q.len; }|};
+    refused owned "an owner, cast sub"
+      "after 'o' is consumed"
+      {|fn h(s: []const u8) -> usize { return s.len; } fn f() -> usize { let o = own(1); let q = data(o); return first((q[give(o)..<8]) as [u8; 1..]); }|};
+    refused unset "an uninitialized field, elem store index"
+      "'p.n' is uninitialized"
+      {|fn f() { let mut p: Pos; g[p.n] = fill(&p) as u8; }|};
+    refused unset "an uninitialized field, field store index"
+      "'p.n' is uninitialized"
+      {|fn f() { let mut p: Pos; h[p.n].x = fill(&p); }|};
+    refused unset "an uninitialized field, slice base"
+      "'p.r' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; let q = p.r[0..<fill(&p)]; return q.len; }|};
+    refused unset "an uninitialized field, index base"
+      "'p.r' is uninitialized"
+      {|fn f() -> u8 { let mut p: Pos; return p.r[fill(&p)]; }|};
+    refused unset "an uninitialized field, store base"
+      "'p.r' is uninitialized"
+      {|fn f() { let mut p: Pos; p.r[0] = fill(&p) as u8; }|};
+    refused unset "an uninitialized field, store base index"
+      "'p.r' is uninitialized"
+      {|fn f() { let mut p: Pos; p.r[fill(&p)] = 1; }|};
+    refused unset "an uninitialized field, compound elem"
+      "'p.n' is uninitialized"
+      {|fn f() { let mut p: Pos; g[p.n] += fill(&p) as u8; }|};
+    refused unset "an uninitialized field, compound field"
+      "'p.k' is uninitialized"
+      {|fn f() { let mut p: Pos; p.k += fill(&p); }|};
+    refused unset "an uninitialized field, copy dst"
+      "'p.r' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; return slice_copy(p.r[0..<8], g[0..<fill(&p)]); }|};
+    accepted unset "an uninitialized field, copy src"
+      {|fn f() -> usize { let mut p: Pos; return slice_copy(g[0..<fill(&p)], p.r[0..<8]); }|};
+    refused unset "an uninitialized field, eq"
+      "'p.r' is uninitialized"
+      {|fn f() -> bool { let mut p: Pos; return slice_eq(p.r, g[0..<fill(&p)]); }|};
+    refused unset "an uninitialized field, zero"
+      "'p.r' is uninitialized"
+      {|fn f() { let mut p: Pos; zero_fill(p.r[0..<fill(&p)]); }|};
+    refused unset "an uninitialized field, call args"
+      "'p.k' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; return two(p.k, fill(&p)); }|};
+    refused unset "an uninitialized field, call slice"
+      "'p.r' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; return len2(p.r, fill(&p)); }|};
+    refused unset "an uninitialized field, struct lit"
+      "'p.k' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; let mut t: Two = { p.k, fill(&p) }; return t.a; }|};
+    refused unset "an uninitialized field, tuple"
+      "'p.k' is uninitialized"
+      {|fn f() -> (usize, usize) { let mut p: Pos; return (p.k, fill(&p)); }|};
+    refused unset "an uninitialized field, for in"
+      "'p.r' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; let mut c: usize = 0; for x in p.r[0..<fill(&p)] { c = x as usize; } return c; }|};
+    refused unset "an uninitialized field, for range"
+      "'p.k' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; let mut c: usize = 0; for i: usize in p.k..<fill(&p) { c = i; } return c; }|};
+    refused unset "an uninitialized field, match"
+      "'p.k' is uninitialized"
+      {|fn f() -> usize { let mut p: Pos; match two(p.k, fill(&p)) { 0 => { return 0; } _ => { return 1; } } }|};
+    accepted unset "an uninitialized field, inline view"
+      {|fn f() -> usize { let mut p: Pos; let q = p.inl[0..<fill(&p)]; return q.len; }|};
+    accepted unset "an uninitialized field, inline index"
+      {|fn f() -> u8 { let mut p: Pos; return p.inl[fill(&p)]; }|};
+    accepted unset "an uninitialized field, index rhs"
+      {|fn f() { let mut p: Pos; g[fill(&p)] = p.n as u8; }|};
+    accepted unset "an uninitialized field, field rhs"
+      {|fn f() { let mut p: Pos; h[fill(&p)].x = p.k; }|};
+    accepted unset "an uninitialized field, args"
+      {|fn f() -> usize { let mut p: Pos; return two(fill(&p), p.k); }|};
+    accepted unset "an uninitialized field, copy"
+      {|fn f() -> usize { let mut p: Pos; return slice_copy(g[0..<fill(&p)], p.r[0..<p.n]); }|};
+    accepted unset "an uninitialized field, own store"
+      {|fn f() -> usize { let mut a: [usize; 4]; a[0] = 1; a[1] = a[0]; let mut t: Two; t.a = 1; t.b = t.a; return a[1] + t.b; }|};
+    refused held "a guard or a handle, guarded slice release"
+      "already consumed"
+      {|fn f() { let g = take(); poke(guarded_ref(g, st.batch)[4..<8], give(g)); }|};
+    refused held "a guard or a handle, guarded slice sink"
+      "already consumed"
+      {|fn f() { let g = take(); poke_sink(guarded_ref(g, st.batch)[4..<8], g); }|};
+    accepted held "a guard or a handle, guarded scalar"
+      {|fn f() -> usize { let g = take(); return two(guarded_ref(g, st.n), give(g)); }|};
+    refused held "a guard or a handle, guarded store"
+      "already consumed"
+      {|fn f() { let g = take(); guarded_ref(g, st.n) = give(g); }|};
+    refused held "a guard or a handle, guarded elem store"
+      "already consumed"
+      {|fn f() { let g = take(); guarded_ref(g, st.batch)[0] = give(g) as u8; }|};
+    refused held "a guard or a handle, guarded elem index"
+      "already consumed"
+      {|fn f() { let g = take(); guarded_ref(g, st.batch)[give(g)] = 1; }|};
+    refused held "a guard or a handle, guarded elem read"
+      "already consumed"
+      {|fn f() -> u8 { let g = take(); return guarded_ref(g, st.batch)[give(g)]; }|};
+    refused held "a guard or a handle, guarded compound"
+      "already consumed"
+      {|fn f() { let g = take(); guarded_ref(g, st.n) += give(g); }|};
+    refused held "a guard or a handle, guarded for"
+      "already consumed"
+      {|fn f() { let g = take(); for x in guarded_ref(g, st.batch)[give(g)..<8] { } }|};
+    refused held "a guard or a handle, guarded copy"
+      "already consumed"
+      {|fn f() { let g = take(); let mut z: [u8; 8] = {0,0,0,0,0,0,0,0}; let n = slice_copy(guarded_ref(g, st.batch)[0..<8], z[0..<give(g)]); }|};
+    accepted held "a guard or a handle, guarded"
+      {|fn f() { let g = take(); poke(guarded_ref(g, st.batch)[4..<8], guarded_ref(g, st.n)); let x = give(g); }|};
+    refused held "a guard or a handle, place put release"
+      "already consumed"
+      {|fn f() { let g = vlock(&cell.mutex); match place_put(g, &cell.mutex, cell.value, page(vunlock(g))) { Place::Empty => {} Place::Full(p) => { pdrop(p); } } }|};
+    accepted held "a guard or a handle, place put"
+      {|fn f() { let g = vlock(&cell.mutex); match place_put(g, &cell.mutex, cell.value, page(1)) { Place::Empty => {} Place::Full(p) => { pdrop(p); } } let x = vunlock(g); }|};
+    refused held "a guard or a handle, handle arg"
+      "may name a destroyed object"
+      {|fn f() -> usize { let mut h: Handle = lookup(); return read(h, reap()); }|};
+    refused held "a guard or a handle, handle temp"
+      "may name a destroyed object"
+      {|fn f() -> usize { return read(lookup(), reap()); }|};
+    accepted held "a guard or a handle, handle binop"
+      {|fn f() -> usize { let mut h: Handle = lookup(); return idx(h) + reap(); }|};
+    accepted held "a guard or a handle, handle field"
+      {|fn f() -> usize { let mut h: Handle = lookup(); return two(h.slot, reap()); }|};
+    accepted held "a guard or a handle, handle witness"
+      {|fn f() -> usize { let c = enter(); let mut h: Handle = current(c); let n = read(h, reap()); let z = leave(c); return n; }|};
+    accepted held "a guard or a handle, handle witness temp"
+      {|fn f() -> usize { let c = enter(); let n = read(current(c), reap()); let z = leave(c); return n; }|};
+    refused held "a guard or a handle, handle witness gone"
+      "may name a destroyed object"
+      {|fn f() -> usize { let c = enter(); let mut h: Handle = current(c); return read(h, leave(c) + reap()); }|};
+    refused held "a guard or a handle, handle outer nested"
+      "may name a destroyed object"
+      {|fn f() -> usize { let mut h: Handle = lookup(); return read(h, two(1, reap())); }|};
+    accepted held "a guard or a handle, handle before"
+      {|fn g(n: usize, h: Handle) -> usize { return n; } fn f() -> usize { return g(reap(), lookup()); }|};
+    refused held "a guard or a handle, owned store"
+      "during argument evaluation"
+      {|fn f() { let s = tk(0); table[s.index] = free(s); }|};
+    accepted held "a guard or a handle, owned read"
+      {|fn f() -> usize { let s = tk(0); return two(table[s.index], free(s)); }|};
+    refused held "a guard or a handle, owned compound"
+      "during argument evaluation"
+      {|fn f() { let s = tk(0); table[s.index] += free(s); }|};
+    refused held "a guard or a handle, irq released by arg"
+      "is an interrupt function"
+      {|fn f() -> usize { let g = mask(); return tick(unmask(g)); }|};
+    accepted held "a guard or a handle, irq held"
+      {|fn f() -> usize { let g = mask(); let a = tick(1); return unmask(g); }|};
+    accepted held "a guard or a handle, irq sink"
+      {|fn f() { let g = mask(); wants(1, g); }|};
+    accepted held "a guard or a handle, irq pending"
+      {|fn end_(g: sink Irq[k], x: usize) { let r = unmask(g); } fn f() { let g = mask(); end_(g, tick(1)); }|};
+    refused held "a place taken by an argument may be filled by the callee"
+      "needs the place known empty"
+      {|fn eat(g: borrow VG[lock], p: Place(exists n: usize. Pg[n])) { match p { Place::Empty => {} Place::Full(x) => { pdrop(x); } } }
+fn f() { let g = vlock(&cell.mutex); eat(g, place_take(g, &cell.mutex, cell.value)); let Place::Empty = place_put(g, &cell.mutex, cell.value, page(2)); let x = vunlock(g); }|};
+  ] @
+  let locks = {|linear view GA[l: addr];
+linear view GB[l: addr];
+private let mut la: usize = 0;
+private let mut lb: usize = 0;
+private let mut bad: usize = 0;
+fn take_a() -> GA[&la] !{locks, acquires_lock_30_a, lock_guard_30_a, single_instance_lock} {
+    if (la == 1) { bad = bad + 100; }   // a real lock would spin here for ever
+    la = 1; return view GA[&la];
+}
+fn take_b() -> GB[&lb] !{locks, acquires_lock_10_b, lock_guard_10_b} {
+    if (la == 1) { bad = bad + 1; }     // rank 10 taken while rank 30 is held
+    lb = 1; return view GB[&lb];
+}
+fn give_a(g: sink GA[l]) { la = 0; }
+fn give_b(g: sink GB[l]) { lb = 0; }
+fn use_b() -> usize !{locks} { let b = take_b(); give_b(b); return 1; }
+fn use_a() -> usize !{locks} { let a = take_a(); give_a(a); return 1; }
+fn finish(a: sink GA[l], n: usize) { give_a(a); }
+|} in
+  [
+    refused locks "a lock taken by an argument while a guard argument waits"
+      "lock order violation: cannot acquire 'b'"
+      {|fn rank() -> usize !{locks} { bad = 0; let a = take_a(); finish(a, use_b()); return bad; }|};
+    refused locks "the same with a guard that has no name"
+      "lock order violation: cannot acquire 'b'"
+      {|fn direct() -> usize !{locks} { bad = 0; finish(take_a(), use_b()); return bad; }|};
+    refused locks "the same lock again"
+      "re-acquires single-instance lock 'a'"
+      {|fn again() -> usize !{locks} { bad = 0; let a = take_a(); finish(a, use_a()); return bad; }|};
+    refused locks "a function pointer called while a guard argument waits"
+      "a call through a function pointer while 'a' holds"
+      {|fn pointer(f: fn !{locks}() -> usize) -> usize !{locks} { bad = 0; let a = take_a(); finish(a, f()); return bad; }|};
+    accepted locks "the other lock is taken first"
+      {|fn f() -> usize !{locks} { let n = use_b(); finish(take_a(), n); return bad; }|};
+    accepted locks "an argument before the guard argument takes the other lock"
+      {|fn last(n: usize, a: sink GA[l]) { give_a(a); } fn f() !{locks} { last(use_b(), take_a()); }|};
+  ] @
+  let irqs = {|linear view Irq[l: addr];
+private let mut word: usize;
+fn mask() -> Irq[&word] !{irq_masking_guard} { return view Irq[&word]; }
+extern fn finish(g: sink Irq[l], n: usize) !{restores_saved_irq};
+fn sleepy() -> usize !{requires_irq_unmasked} { return 1; }
+|} in
+  [
+    refused irqs "an argument that needs IRQs unmasked while an IRQ guard waits"
+      "requires IRQs unmasked"
+      {|fn one() { let g = mask(); finish(g, sleepy()); }|};
+    refused irqs "an argument that unmasks IRQs while an IRQ guard waits"
+      "cannot restore IRQs while"
+      {|fn unmask() -> usize { msr_daifclr_irq(); return 1; }
+fn two() { let g = mask(); finish(g, unmask()); }|};
+    accepted irqs "it runs before the guard is taken"
+      {|fn three() { let n = sleepy(); finish(mask(), n); }|};
+  ]
+
 (* GitHub issue #2134: the reference interpreter of the common IR. Each planted
    program breaks one rule of docs/MEMORY_MODEL.md and must be reported with
    its reason; its control is correct and must run to the end. *)
@@ -40943,8 +41325,12 @@ let ir_interp_tests =
         (Region_builtin.run ~enabled:false (parse src)))) in
     let prog = Declared_type_resolver.run prog in
     Expr_types.enabled := true;
-    Type_inf.fault_unnamed_writes := broken_checker;
-    Fun.protect ~finally:(fun () -> Type_inf.fault_unnamed_writes := false;
+    let break_checker on =
+      Type_inf.fault_unnamed_writes := on;
+      Type_inf.fault_operand_order := on;
+      Init_flow.fault_silent := on in
+    break_checker broken_checker;
+    Fun.protect ~finally:(fun () -> break_checker false;
         Expr_types.enabled := false; Expr_types.reset ())
       (fun () ->
         let types = Type_inf.infer_program prog in
@@ -40978,7 +41364,7 @@ let ir_interp_tests =
           if r.kind <> kind || not (contains_substring r.reason reason) then
             Alcotest.failf "expected '%s', got %s" reason text) in
   let violates name = stops Ir_interp.Violation name in
-  (* The checker rejects these programs since #1714: [first] shows that. With
+  (* The checker rejects these programs (#1714, #2256): [first] shows that. With
      the rule turned off it accepts them, and the interpreter must object. The
      controls run under the same broken checker. *)
   let checker_misses first name =
@@ -41052,9 +41438,21 @@ let ir_interp_tests =
       rx[0] = 17; let mut f: Frame[d] = { idx }; return f; }
     fn bytes(f: borrow Frame[d]) -> [u8; 16..] @ d { return rx[0..<16]; }
     fn end_(f: sink Frame[d]) { rx[0] = 0xEE as u8; }
+    fn finish(f: sink Frame[d]) -> {0..<4 as usize} { end_(f); return 0; }
+    fn first(s: borrow [u8; 1..]) -> u8 { return s[0]; }
     fn main() !{unsafe} { let mut s: [u8; 16..] = idle[0..<16]; let mut n: u8 = 0;
       for i: usize in 0..<2 { let f = new_(1); " ^ turn ^ "
       linux_exit(" ^ result ^ " as i32); }" in
+  let position use = "struct Pos { n: {0..<8 as usize}; r: [u8; 8..]; }
+    let mut g: [u8; 8];
+    fn fill(p: borrow uninit &mut Pos) -> {0..<8 as usize} { p.n = 3; p.r = g[0..<8]; return 5; }
+    fn main() !{unsafe} { let mut p: Pos; " ^ use ^ " linux_exit(g[3] as i32); }" in
+  let handle_argument use = "struct Handle { slot: usize; }
+    fn reap() -> usize !{invalidates_Handle} { return 7; }
+    fn read(h: Handle, n: usize) -> usize { return h.slot; }
+    fn find() -> Handle { let mut h: Handle = { 0 }; return h; }
+    fn read_last(n: usize, h: Handle) -> usize { return h.slot; }
+    fn main() !{unsafe} { let mut me: Handle = { 5 }; linux_exit(" ^ use ^ " as i32); }" in
   let condition body = "let mut buf: [u8; 8];
     fn bump(p: *usize) -> bool { *p = 100; return true; }
     fn same(p: *usize) -> bool { return true; }
@@ -41094,7 +41492,8 @@ let ir_interp_tests =
        fn make() -> *Token { return &byte as *Token; }
        fn release(t: sink *Token) { }
        fn main() { let t: *Token = make(); let g: fn(*Token) = release; g(t); release(t); }";
-    violates "a value lent and given away in one call (#1747)" "which had ended: a move"
+    checker_misses (expect_type_error "already consumed")
+      "a value lent and given away in one call (#1747)" "which had ended: a move"
       (token "linux_exit(both(t, t) as i32);");
     exits "control: a value given away once" 3 (token "linux_exit(done(t) as i32);");
     (* The values of a type, and the checker's facts *)
@@ -41202,7 +41601,8 @@ let ir_interp_tests =
        fn apart(p: sink Pair[n]) -> usize { let q = p; return done(q.tok); }
        fn main() !{unsafe} { let mut p: Pair[7] = { make(7), 1 };
          linux_exit(apart(p) as i32); }";
-    violates "a guarded place used after the guard is given up (#1778)"
+    checker_misses (expect_type_error "already consumed")
+      "a guarded place used after the guard is given up (#1778)"
       "a shared borrow of 'g'" (guarded "poke(guarded_ref(g, state.batch)[4..<8], give(g));");
     exits "control: the guard is given up after the call" 9
       (guarded "poke(guarded_ref(g, state.batch)[4..<8], 9); give(g);");
@@ -41213,6 +41613,29 @@ let ir_interp_tests =
       "two arguments that do not belong together (#2087)" "is of index"
       (lock_of "set(&i);");
     exits ~broken_checker:true "control: the index did not change" 0 (lock_of "");
+    (* An operand that runs earlier than the checker once thought *)
+    checker_misses (expect_type_error "'p.n' is uninitialized")
+      "an index read before the assigned value sets it (#2256)" "before it was written"
+      (position "g[p.n] = fill(&p) as u8;");
+    checker_misses (expect_type_error "'p.r' is uninitialized")
+      "a slice taken from before its bound sets it (#2256)" "before it was written"
+      (position "let q = p.r[0..<fill(&p)]; g[3] = q[0];");
+    exits ~broken_checker:true "control: the value is computed first" 5
+      (position "let v = fill(&p) as u8; g[p.n] = v;");
+    checker_misses (expect_type_error "after 'f' is consumed")
+      "a slice whose bound releases its owner (#2257)" "had ended"
+      (frame "let q = bytes(f); n = first(q[finish(f)..<16]); }" "n");
+    checker_misses (expect_type_error "after 'f' is consumed")
+      "a store whose value releases the owner (#2184)" "had ended"
+      (frame "let q = bytes(f); q[0] = finish(f) as u8; }" "n");
+    exits ~broken_checker:true "control: the bound is computed first" 17
+      (frame "let q = bytes(f); n = first(q[0..<16]); end_(f); }" "n");
+    checker_misses (expect_type_error "may name a destroyed object")
+      "a handle argument whose object a later argument destroys (#2254)"
+      "may have destroyed what it names"
+      (handle_argument "read(me, reap())");
+    exits ~broken_checker:true "control: the object is destroyed first" 0
+      (handle_argument "read_last(reap(), find())");
     (* A failed check of the program is not a violation. *)
     stops Trap "an index that the program checks" "out of the bounds of 4 elements"
       "fn get(i: usize) -> u8 { let mut a: [u8; 4] = { 1, 2, 3, 4 }; return a[i]; }
@@ -42043,6 +42466,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
 
 let named_groups_unisolated = [
   "common-ir", common_ir_tests;
+  "operand-order", operand_order_tests;
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;
   "dma-module", dma_module_tests;

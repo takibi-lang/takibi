@@ -111,6 +111,16 @@ held in `address_taken_names` by `type_inf.ml` and by `llvm_gen.ml`, and
 adds a rejection test for a pointer made before the condition (GitHub issue
 #1714; `docs/MEMORY_MODEL.md`, F1, F2 and F4).
 
+## Evaluation order
+
+`Ast.operands` lists the operands of an operation in the order they run. An
+analysis walks them in that order and judges an operand again when the
+operation uses it, after the last one. In the ownership pass `check_operands`
+does both; a new operation uses it and does not walk its operands by hand.
+`init_flow.ml` has its own walk and must follow the same order. A new form
+adds a program to the `operand-order` tests whose later operand releases or
+initializes what an earlier one uses (GitHub issue #2256).
+
 ## Diagnostics
 
 A construct the compiler can establish is invalid, dangerously ambiguous,

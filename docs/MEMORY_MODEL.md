@@ -549,8 +549,8 @@ still let some programs through; they are in the issue tracker, not here.
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
 | B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
 | B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice` | #2135; notation open |
-| E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated | code generation; `linux_user/index_base_order` |
-| E4 reserved arguments | partly: consuming the owner of an earlier argument's borrow is rejected for indexed references. `put(&v, set(&v, 6))` compiles | #2135, #2136 |
+| E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
+| E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected. A write or a second exclusive borrow is not: `put(&v, set(&v, 6))` compiles | #2135, #2136 |
 | S1 no plain globals | not enforced by the compiler. The kernel has a build check | #2138 |
 | S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
 | S3 reused slots | not enforced: reading a fresh slot compiles | #2139 |
