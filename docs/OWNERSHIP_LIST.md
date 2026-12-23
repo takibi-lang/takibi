@@ -33,6 +33,7 @@ main.exe FILES ... --internal-ir-ownership list.tsv -o out.o
 | lost: scope ends, lost: return | its storage ends while it is still there |
 | lost: result not used | a call's result that nothing takes |
 | held at a call that does not return | undecided, see below |
+| held in a loop without an exit | undecided, see below |
 
 Only linear and `must_use` values can be lost. An affine value may be dropped.
 
@@ -79,12 +80,46 @@ only its ownership rules are compared.
 | a linear `let` without a value, an assignment to a `sink` parameter, a missing `return` | refuses | no row | a rule of form, which stays in the type checker |
 | code after a call that does not return | checks it | does not: it is never reached | undecided |
 
+In the maintained tree (both kernels, their production images, the riscv32
+kernels, the EL0 programs and `linux_user`) the list has rows only for the
+undecided forms below. A planted #1746 is listed in both kernels.
+
 ## Undecided
 
-| Program | The compiler today | This list |
-| --- | --- | --- |
-| an owner from outside of a loop is consumed and the loop is left | refused, as `SPEC.md` says | no row |
-| an owner is held at a call that does not return, or in a loop without an exit | refused when it was declared in the same block, or is a parameter and the function ends there. Accepted when it comes from an outer block | a row for the call, none for the loop |
+| Program | The compiler today | This list | In the maintained tree |
+| --- | --- | --- | --- |
+| an owner from outside of a loop is consumed and the loop is left | refused, as `SPEC.md` says | no row | cannot be there |
+| a loop is left by `break` while an owner from outside is held | refused, as `SPEC.md` says | no row | cannot be there |
+| an owner is held at a call that does not return | accepted when it comes from an outer block; refused when it was declared in the same block, or is a parameter and the function ends there | a row | every one calls `kernel_invariant_stop` or `kernel_invariant_stop_with_frame` |
+| an owner is held in a loop without an exit | the same | a row | the framebuffer in the main of a riscv32 test kernel, when there is no console |
+| code after a call that does not return, or after a loop without an exit | checked | no row, it is never reached | returns, and values made only for them, after a stop or after such a loop |
+
+## The content of a place
+
+`let Place::Empty = place_put(g, p, v)` says that `p` was empty. The compiler
+proves it with a fact for the guard `g` and the place `p`. The IR has the put,
+but neither the claim nor the fact, so this list accepts every such put. A
+proposal for both:
+
+- **The claim** is an instruction: `expect_case %r Place::Empty`, for the
+  result of the exchange. It takes the value. The list then reports a put into
+  a place that may be full, and the reference interpreter can check the claim
+  at run time.
+- **The fact** needs no instruction. An `Exchange` that stores `Place::Empty`
+  makes the place empty while its guard is held, and one that stores
+  `Place::Full` ends that. The state of a place is one more part, named by the
+  local that holds the guard and by the path of the place.
+- **It ends** when the guard is given away, stored over or lent to another
+  call, which could fill the place. Paths join as they do for owners, so a
+  fact holds only if it holds on every path, and a loop needs no special rule.
+- **Two places are the same** when they have the same global root, the same
+  fields, and indices that are the same IR value or loads of a local that is
+  not written between them. A place behind an accessor call is the hard case:
+  two calls give two values. The compiler accepts them when the function and
+  its unwritten arguments are the same, so the IR has to say that about a call.
+
+A handle and its witness have the same shape: a fact about a value that lasts
+while a local is held, and that some calls end.
 
 `test/test_takibi.ml`, group `ir-ownership`, has a program for each form, with
 a correct one beside it. `Type_inf.fault_ownership` lets the programs that the

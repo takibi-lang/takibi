@@ -44417,6 +44417,12 @@ let ir_ownership_tests =
     accepted "undecided: held at a call that does not return"
       ["held at a call that does not return: t, all paths"]
       "fn f(c: bool) { let t = tok(); if (c) { stop(); } done(t); }";
+    accepted "undecided: held in a loop without an exit"
+      ["held in a loop without an exit: t, all paths"]
+      "fn f(c: bool) { let t = tok(); if (c) { while (true) { } } done(t); }";
+    refused "undecided: a loop is left while an outer owner is held"
+      "still pending at this break" []
+      "fn f(c: bool) { let t = tok(); while (true) { if (c) { break; } } done(t); }";
     (* A slice that outlives its owner is a matter of borrows; the list of
        #2135 has it. *)
     Alcotest.test_case "#1748: a slice of an earlier turn's owner" `Quick (fun () ->

@@ -98,6 +98,7 @@ type form =
   | Lost_at_return
   | Lost_result               (* a value that nothing takes *)
   | Held_without_return       (* at a call that does not return *)
+  | Held_in_endless_loop      (* no path leads from there to a return *)
 
 let form_text = function
   | Used_after_move -> "used after move"
@@ -107,6 +108,7 @@ let form_text = function
   | Lost_at_return -> "lost: return"
   | Lost_result -> "lost: result not used"
   | Held_without_return -> "held at a call that does not return"
+  | Held_in_endless_loop -> "held in a loop without an exit"
 
 type finding = {
   func : string;
@@ -322,6 +324,30 @@ let unused reached (f : func) add =
           add Lost_result ~certain:true ?moved_at:None i.loc (Ir.type_text t)
       | _ -> ()) b.instrs) f.blocks
 
+(* The blocks where a path comes into a loop that no path leaves. *)
+let endless_entries (f : func) reached =
+  let blocks = Hashtbl.create 16 in
+  List.iter (fun (b : block) -> Hashtbl.replace blocks b.label b) f.blocks;
+  let after label =
+    let seen = Hashtbl.create 16 in
+    let rec visit label = List.iter (fun next ->
+      if not (Hashtbl.mem seen next) then begin
+        Hashtbl.replace seen next (); visit next end)
+      (successors (Hashtbl.find blocks label).term) in
+    visit label; seen in
+  let endless = List.filter_map (fun (b : block) ->
+    let seen = after b.label in
+    let leaves label = match (Hashtbl.find blocks label).term with
+      | Return _ | Unreachable -> true | _ -> false in
+    if Hashtbl.mem reached b.label && Hashtbl.mem seen b.label
+       && not (Hashtbl.fold (fun label () acc -> acc || leaves label) seen false)
+    then Some (b, seen) else None) f.blocks in
+  List.filter_map (fun ((b : block), seen) ->
+    let from_outside = List.exists (fun (a : block) ->
+      Hashtbl.mem reached a.label && List.mem b.label (successors a.term)
+      && not (Hashtbl.mem seen a.label)) f.blocks in
+    if from_outside || b == List.hd f.blocks then Some b else None) endless
+
 (* ---- The program -------------------------------------------------------- *)
 
 (* The bodies that the compiler writes for regions, pools and protocols are
@@ -350,6 +376,9 @@ let findings (program : Ir.program) =
           | Return _ -> lose Lost_at_return b.term_loc state owed
           | Unreachable -> lose Held_without_return b.term_loc state owed
           | Goto _ | Branch _ | Switch _ -> ()) f.blocks;
+    List.iter (fun (b : block) ->
+      lose Held_in_endless_loop b.term_loc (Hashtbl.find incoming b.label) owed)
+      (endless_entries f incoming);
     unused incoming f add end) program.functions;
   List.sort compare (Hashtbl.fold (fun x () acc -> x :: acc) found [])
 
