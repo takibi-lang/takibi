@@ -1,12 +1,12 @@
 {
   "date": "2026-12-23",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "3397875ae3146a021fe324724463ed5edec1e2edc22b9868d5e91d42827f0c83",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto aeb56137: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 4103ae9e: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 2498b3c4: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1628 stage a: a slide-file reader, a slide view and a harness root for the riscv32 SoC, and new functions in the riscv32 framebuffer driver. No arm64 image links any of them. Previous review: issue #2135 slice 5.",
+  "decision": "measured",
+  "source_sha256": "a3b1d41403c585c917da392a7f343ce2207f939b27fb292d4cc3709dd0cc8902",
+  "workload": "Issues #1749, #1750, #2082, #2083, #2108, #2157, #2161, #2293, #2330, #2331 and #2335: each binding of a name has a name of its own in the compiler. Accounting boundary: scripts/space_delta.py against main at 198a0c58b, both linked arm64 kernels and production images. Previous review: issues #2013 and #2014.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The arm64 measurement is reused: no linked arm64 source, kernel flag or layout changes. The riscv32 slide harness image holds the slide file as read-only data and draws from it in place.",
+  "assessment": "Both production images are byte-identical to the base. No storage, allocator or pool changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }

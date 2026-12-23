@@ -2321,3 +2321,12 @@ alone; no arm64 image names them. The Makefile adds lanes and host checks, no
 kernel flag. The slide file is read-only data in the image (461 KB for three
 640x480 slides of 16 colours) and is drawn in place, so no slide is held in RAM.
 The arm64 measurement is reused.
+
+## #1749 and ten more: one name per binding (measured)
+
+The compiler gives each later binding of a name in a function a name of its
+own before checking and code generation.
+`scripts/space_delta.py` against main at 198a0c58b: text, data, BSS,
+every data symbol and `usable_ram_start` are unchanged on both targets, and
+both production images are byte-identical. No kernel function had one of the
+shapes. The pool workload is not repeated. Adopted.
