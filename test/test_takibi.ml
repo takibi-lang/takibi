@@ -41746,6 +41746,13 @@ let ir_borrow_tests =
          let mut v: V = { 1, 2 }; let mut u: V = { 1, 2 };
          " ^ text ^ "
          return v.len + u.len; }") in
+  (* The checker refuses one owner as borrow and as sink since #2256. Show
+     that, then list the program with the rule turned off. *)
+  let owner_twice name src = Alcotest.test_case name `Quick (fun () ->
+    expect_type_error "already consumed" src ();
+    Type_inf.fault_operand_order := true;
+    Fun.protect ~finally:(fun () -> Type_inf.fault_operand_order := false) (fun () ->
+      Alcotest.(check (list string)) name ["B6 call conflict, certain"] (listed src))) in
   let guard name expected text = case name expected
       (guarded_ref_base ^ "fn write_row(a: borrow []u8, g: borrow G1159[&m1159]) {
          guarded_ref(g, st1159.rows)[1].bytes[0] = 1; if (a.len > 0) { a[0] = 1; } }
@@ -41817,15 +41824,15 @@ let ir_borrow_tests =
     body "B6 control: two places" [] "both(&v, &u); mix(&v, &u);";
     body "B6 control: one place shared twice" [] "u.len = read_two(&v, &v);";
     (* GitHub issue #1747. *)
-    body "B6: one owner as borrow and as sink" ["B6 call conflict, certain"]
-      "let o = make(1); keep_and_end(o, o);";
+    owner_twice "B6: one owner as borrow and as sink"
+      (base ^ "fn f() { let o = make(1); keep_and_end(o, o); }");
     body "B6 control: two owners" []
       "let o = make(1); let q = make(2); keep_and_end(o, q); done(o);";
-    case "B6: one view as borrow and as sink" ["B6 call conflict, certain"]
+    owner_twice "B6: one view as borrow and as sink"
       "linear view Perm; fn give(p: sink Perm) { }
        fn two(keep: borrow Perm, last: sink Perm) { give(last); }
        fn f() { let p: Perm = view Perm; two(p, p); }";
-    case "B6: one handle as borrow and as sink" ["B6 call conflict, certain"]
+    owner_twice "B6: one handle as borrow and as sink"
       "linear opaque struct Token; extern fn give(t: sink *Token);
        fn two(keep: borrow *Token, last: sink *Token) { give(last); }
        fn f(t: sink *Token) { two(t, t); }";
