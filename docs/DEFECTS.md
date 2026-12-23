@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2447 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2454 | 2026-10-12 .. 2026-12-23 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 285 |
+| class `worker-slip` (a slip in a worker's own procedure) | 288 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -80,12 +80,12 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 362 |
-| kernel | 678 |
+| kernel | 680 |
 | linux_user | 24 |
 | model | 53 |
 | test | 521 |
-| tooling | 603 |
-| docs | 101 |
+| tooling | 604 |
+| docs | 102 |
 | hardware | 13 |
 | other | 34 |
 | worker-slip | 0 |
@@ -100,19 +100,19 @@ every total and trend below leaves them out.
 | runtime-check | 11 |
 | test | 768 |
 | qemu | 52 |
-| hardware | 53 |
-| review | 1402 |
+| hardware | 56 |
+| review | 1403 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 340 |
+| type system | 341 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 795 |
-| test | 536 |
+| test | 539 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 109 | 129 | 6 | 10 | 120 | 229 | 25 | 5 | 9 | 0 | 0 | 642 |
+| 2026-12 | 109 | 131 | 6 | 10 | 120 | 230 | 26 | 5 | 9 | 0 | 0 | 646 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 155 | 7 | 17 | 447 | 1 | 642 |
+| 2026-12 | 8 | 5 | 2 | 155 | 7 | 20 | 448 | 1 | 646 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 74 | 9 | 12 | 245 | 157 | 145 | 642 |
+| 2026-12 | 75 | 9 | 12 | 245 | 160 | 145 | 646 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -495,3 +495,10 @@ every total and trend below leaves them out.
 | D3149 | 2026-12-23 | tooling | the kernelsh-qemu HTTP bridge took one connection at a time and waited for its request without a limit, so a speculative connection a browser never used kept the page from loading | test | #2359 |
 | D3230 | 2026-12-23 | tooling | every build judged the z3 proof time against a wall budget set on the development host, so a correct tree failed to build on a slower machine: the first build of a new user, and a CI runner on f4bf6949e | build check | #2389 |
 | D3231 | 2026-12-23 | tooling | check_per_cpu_carried_fields.py matched its patterns over every kernel file although only a file with a per_cpu struct can declare a field, and so used 1.8 s of its 2 s CPU budget; a loaded host turned a land red | build check | #2397 |
+| D3232 | 2026-12-23 | worker-slip | the first form of the RPi5 firmware request did not write the CPU's request back to memory before dma_begin_rx invalidated its lines, while the file header said that it did | build check | #2322 |
+| D3233 | 2026-12-23 | worker-slip | the first form of the RPi5 firmware request cut the buffer's address to 32 bits without a check | type system | #2322 |
+| D3234 | 2026-12-23 | worker-slip | the load runner treated a clock node that answers `failed` as a kernel without the node, so a load at an unknown clock passed without a word | test | #2322 |
+| D3235 | 2026-12-23 | docs | docs/perf and docs/LOAD_SERIES.md gave 1.5 GHz as the clock of the 2026-12-23 load, although xargs and fork ran at 2.4 GHz | test | #2322 |
+| D3236 | 2026-12-23 | tooling | the load and churn runners took a text offset while a cursor query or a host notice was still arriving; both are removed from the text once complete, so the offset was too large and a shell that had answered was reported as silent | test | #2322,#655 |
+| D3237 | 2026-12-23 | kernel | the RPi5 kernel never asked for a CPU clock, so it ran in the firmware's boot turbo at 2.4 GHz for its first minute and at 1.5 GHz afterwards, and comments and measurements assumed one clock | test | #2322 |
+| D3238 | 2026-12-23 | kernel | /proc/takibi/thermal, and on the branch /proc/takibi/clock, stopped the kernel when the boot check had refused the device, although both promise to read as absent | type system | #2322,#1666 |
