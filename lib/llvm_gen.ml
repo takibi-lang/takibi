@@ -8008,9 +8008,39 @@ let rec int_bits_of_ast (ty : Ast.type_expr) =
        refinements preserve the operand's primitive integer base. *)
   | _                  -> 64  (* not reached: eval_const only calls this for the cases above *)
 
-let mask_to_bits bits (n : Int64.t) : Int64.t =
-  if bits >= 64 then n  (* nothing narrower than Int64.t's own 64 bits to mask against *)
-  else Int64.logand n (Int64.sub (Int64.shift_left 1L bits) 1L)
+(* The value a register of type [ty] holds after [n] is put into it, as 64
+   bits: zero-extended from an unsigned type and sign-extended from a signed
+   one (GitHub issue #2043), because the next layer reads all 64 bits. *)
+let wrap_to_ast_ty ty (n : Int64.t) : Int64.t =
+  match ty with
+  | Ast.TypePtr _ | Ast.TypeAlignedPtr _ -> n
+  | _ ->
+      let unused = 64 - int_bits_of_ast ty in
+      if unused <= 0 then n
+      else
+        let top = Int64.shift_left n unused in
+        if ty = Ast.TypeBool || is_unsigned ty
+        then Int64.shift_right_logical top unused
+        else Int64.shift_right top unused
+
+(* The type a constant expression names for itself; None for literals only,
+   which are evaluated as signed 64-bit numbers. *)
+let rec const_expr_ty (e : Ast.expr) =
+  match e.desc with
+  | Cast (ty, _) -> Some ty
+  | Unsafe inner -> const_expr_ty inner
+  | Var name -> Option.map fst (Hashtbl.find_opt global_const_defs name)
+  | SizeOf _ | AlignOf _ | OffsetOf _ -> Some Ast.TypeUsize
+  | Index ({ desc = Var name; _ }, _) ->
+      (match Hashtbl.find_opt global_const_defs name with
+       | Some (Ast.TypeArray (ty, _), _) -> Some ty
+       | _ -> None)
+  | BinOp ((Shl | Shr), a, _) -> const_expr_ty a
+  | BinOp ((Add | Sub | Mul | Div | Mod | Band | Bor | Bxor), a, b) ->
+      (match const_expr_ty a with
+       | Some ty -> Some ty
+       | None -> const_expr_ty b)
+  | _ -> None
 
 let static_query_ltype in_static_assert loc ty =
   (* Follow the actual layout traversal only for an evaluated query. *)
@@ -8028,12 +8058,10 @@ exception Static_sizeof_decision_error of string
    so a widening step has no direct constant-folding primitive to call.
    const_of_int64's own width-based wraparound already produces the
    correct final bit pattern once a value is embedded at its true
-   destination width, so the only place that actually needs to happen
-   mid-chain is a NARROWING cast -- hence the explicit mask on every Cast
-   layer here, using that layer's own target width (not the outer
-   caller's), so e.g. `(300 as u8) as i32` truncates to 44 before widening
-   back to i32, instead of the outer i32 cast silently seeing the original
-   untruncated 300. *)
+   destination width, so mid-chain it has to happen at every Cast layer:
+   wrap_to_ast_ty with that layer's own target type (not the outer
+   caller's), so `(300 as u8) as i32` is 44 and `((0 - 5) as i32) as i64`
+   stays -5. *)
 let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false)
     (e : Ast.expr) : Int64.t =
   match e.desc with
@@ -8057,15 +8085,16 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
          at. Not needed for this session's prototype scope; runtime casts
          (the Cast case in gen_expr) are unaffected. *)
       let v = eval_const_int ~in_static_assert ~check_global_sizeof inner in
-      (match target_ty with
-       | TypePtr _ | TypeAlignedPtr _ -> v  (* address value; no integer width to mask against *)
-       | _ -> mask_to_bits (int_bits_of_ast target_ty) v)
+      wrap_to_ast_ty target_ty v
   | BinOp (Sub, { desc = IntLit 0L; _ }, inner) ->
       (* Unary minus is desugared to this exact shape in the parser (see
          parser.mly's MINUS rule) -- recognized here so a plain negative
          global constant like `let X: i32 = -5;` folds, without taking on
          general compile-time arithmetic folding beyond this one shape. *)
-      Int64.neg (eval_const_int ~in_static_assert ~check_global_sizeof inner)
+      let v = Int64.neg (eval_const_int ~in_static_assert ~check_global_sizeof inner) in
+      (match const_expr_ty inner with
+       | Some ty -> wrap_to_ast_ty ty v
+       | None -> v)
   | Var name ->
       (match Hashtbl.find_opt global_const_defs name with
        | Some (_, ge) -> eval_const_int ~in_static_assert ~check_global_sizeof ge
@@ -8207,7 +8236,14 @@ let rec eval_static_int (e : Ast.expr) : Int64.t =
        | Bor  -> Int64.logor x y
        | Bxor -> Int64.logxor x y
        | Shl  -> Int64.shift_left x (Int64.to_int y)
-       | Shr  -> Int64.shift_right_logical x (Int64.to_int y))
+       | Shr  ->
+           (* GitHub issue #2043: as at run time, only an unsigned operand
+              takes zeros in from the top. *)
+           let unsigned = match const_expr_ty a with
+             | Some ty -> is_unsigned ty
+             | None -> false in
+           (if unsigned then Int64.shift_right_logical else Int64.shift_right)
+             x (Int64.to_int y))
   | _ -> eval_const_int ~in_static_assert:true e
 
 (* Every static_assert in one function body, including nested blocks. The

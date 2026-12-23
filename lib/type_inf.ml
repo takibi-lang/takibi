@@ -4093,6 +4093,11 @@ let check_pointer_width_constants () =
                                         || List.memq lit !exclusive_end_literals) -> ()
               | Some (false, w) when Int64.equal k (Int64.shift_left 1L w)
                                      && List.memq lit !exclusive_end_literals -> ()
+              (* GitHub issue #2079: `const K: i32 = 0 - 3;` is -3. *)
+              | Some (true, w) when Const_env.is_wrapped_literal lit k
+                                    && Int64.compare k 0L < 0
+                                    && Int64.compare k
+                                         (Int64.neg (Int64.shift_left 1L (w - 1))) >= 0 -> ()
               | Some (signed, w) when not (width_literal_fits ~signed w k) ->
                   err lit.loc (Printf.sprintf
                     "integer literal 0x%Lx does not fit %s (GitHub issue #1565)"

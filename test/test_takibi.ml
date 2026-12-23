@@ -42349,6 +42349,59 @@ let pointer_width_fold_tests =
   ]) ["aarch64-none-elf"; "riscv32-unknown-none-elf"] in
   rows @ wide_rows
 
+(* One value for a constant, in the checker, in a global initializer, in a
+   static_assert and at run time (GitHub issues #2043, #2079). *)
+let constant_value_tests =
+  let codegen_mod src = ignore (gen_codegen src); !Llvm_gen.the_module in
+  let compiles src () = expect_trap_sites 0 src () in
+  let refused fragment src () =
+    match codegen_mod src with
+    | exception (Types.TypeError (_, m) | Llvm_gen.Error m) ->
+        if not (Text_search.contains m fragment) then
+          Alcotest.failf "%s: message lacks %S: %s" src fragment m
+    | exception Types.MultiTypeError ((_, m) :: _) ->
+        if not (Text_search.contains m fragment) then
+          Alcotest.failf "%s: message lacks %S: %s" src fragment m
+    | _ -> Alcotest.failf "accepted: %s" src in
+  let asserted e = Printf.sprintf "fn f() { static_assert(%s); }" e in
+  let failed = "static assertion failed" in
+  let rows name check list =
+    Alcotest.test_case name `Quick (fun () ->
+      List.iter (fun src -> check src ()) list) in
+  [ Alcotest.test_case "issue #2043: a global initializer keeps the sign of a cast" `Quick
+      (fun () ->
+        List.iter (fun (decl, value) ->
+          let ir = Llvm.string_of_llmodule (codegen_mod ("let g: " ^ decl ^ ";")) in
+          if not (Text_search.contains ir ("global " ^ value ^ "\n")
+                  || Text_search.contains ir ("constant " ^ value ^ "\n")
+                  || Text_search.contains ir (" " ^ value ^ ",")) then
+            Alcotest.failf "%s is not %s:\n%s" decl value ir)
+          [ "i64 = ((0 - 5) as i32) as i64", "i64 -5";
+            "i32 = ((0 - 5) as i8) as i32", "i32 -5";
+            "isize = (-5 as i16) as isize", "i64 -5";
+            (* `-` of an unsigned value wraps at its own type. *)
+            "i64 = (-(5 as u32)) as i64", "i64 4294967291";
+            "i32 = (300 as u8) as i32", "i32 44" ]);
+    rows "issue #2043: static_assert reads a signed value as signed" compiles
+      (List.map asserted
+        [ "((0 - 1) as i32) < 0"; "(-8 >> 1) == -4"; "((-8 as i16) >> 1) == -4";
+          "((-(8 as u32)) >> 28) == 15"; "((0 - 1) as u32) > 0" ]);
+    rows "issue #2043: static_assert refuses what is false at run time" (refused failed)
+      (List.map asserted
+        [ "(-5 as i32) > 0"; "(-8 >> 1) > 0"; "((0 - 1) as u32) < 0" ]);
+    rows "issue #2079: a constant of a narrow signed type may be negative" compiles
+      [ "const K: i32 = 0 - 3; fn f() -> i32 { return K; }";
+        "const K: i32 = 0 - 3; fn f() -> i64 { return K as i64; }";
+        "const K: i16 = 0 - 32768; fn f() -> i16 { return K; }";
+        "const K: i8 = 0 - 128; fn f() -> i8 { return K; }";
+        "const K: i8 = 0 - 5; fn g(x: {0 - 5..<5 as i8}) {} fn f() { g(K); }" ];
+    rows "issue #2079: a constant outside the type is refused" (refused "does not fit")
+      [ "const K: i8 = 0 - 129; fn f() -> i8 { return K; }";
+        "const K: i16 = 0 - 32769; fn f() -> i16 { return K; }";
+        "const K: u32 = 0 - 3; fn f() -> u32 { return K; }";
+        "fn f() -> i32 { return 0xfffffffffffffffd; }" ];
+  ]
+
 (* #1596: the startup refusal compares the stub's header major with the
    linked LLVM major.  These cover the decision without needing either
    environment; the live mismatch is shown by running main.exe. *)
@@ -45601,6 +45654,7 @@ let named_groups_unisolated = [
   "caller-policy", caller_policy_tests;
   "process-run-guard-callers", process_run_guard_policy_tests;
   "modules", module_tests;
+  "constant-value", constant_value_tests;
   "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;
   "uart-registration", production_uart_registration_tests;

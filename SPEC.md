@@ -476,6 +476,8 @@ parameter value, or top-level declaration name.
   literals, `sizeof`/`offsetof`, `const` globals and immutable global
   constants, enum variants, `as` casts, and arithmetic, bitwise,
   comparison and `&&`/`||` operators over those; comparisons are signed.
+  A cast gives the value it has at run time, so `(-5 as i32) < 0` holds, and
+  `>>` takes in zeros only for an unsigned operand (GitHub issue #2043).
   A literal or `const` index may also read an element of an immutable global
   array initialized directly with an integer-literal list. Mutable arrays and
   general computed array initializers are not compile-time constants.
@@ -4432,6 +4434,8 @@ field-race exclusion or that an arbitrary remote free honors the protocol.
   let mut ring: [T; QUEUE_SIZE];
   let mut pair: [T; QUEUE_SIZE * 2];
   ```
+  A negative constant of a signed type is written `const K: i32 = 0 - 3;`;
+  its value must fit the type (GitHub issue #2079).
   Resolved entirely in the parser; no forward references. This arithmetic
   folding applies only to the `[T; N]` grammar position -- an ordinary
   global `let`'s own initializer cannot fold arithmetic between two
