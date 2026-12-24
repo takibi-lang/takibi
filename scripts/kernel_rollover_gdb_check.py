@@ -214,7 +214,9 @@ class RolledOverCommit(gdb.Breakpoint):
             # AsidState's second word; the lock follows the state.
             cell = int(gdb.parse_and_eval("(unsigned long)&asid_cell")) + 8
             inferior = gdb.selected_inferior()
-            generation = int.from_bytes(inferior.read_memory(cell, 8).tobytes(), "little")
+            # The commit runs in the kernel, which every root maps at its own address.
+            word = inferior.read_memory(cell, 8)  # gdb-memory-read: kernel data, CPU stopped at EL1
+            generation = int.from_bytes(word.tobytes(), "little")
             inferior.write_memory(cell, (generation + 1).to_bytes(8, "little"))
             self.rolls[where] += 1
             print(f"generation {generation} -> {generation + 1} at {where}'s commit",

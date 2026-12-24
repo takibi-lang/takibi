@@ -260,6 +260,7 @@ def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
         namespace["BATCH_CEILING"] = 28.0
         # The staged holds need a guest; the boot wait after them is what runs here.
         namespace["hold_core0_in_waits"] = lambda: None
+        namespace["roll_over_in_commits"] = lambda: None
         sent = []
         namespace["connect"] = lambda *_: SimpleNamespace(sendall=sent.append)
         namespace["threading"] = SimpleNamespace(
@@ -277,7 +278,8 @@ def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
         rows = [json.loads(line) for line in
                 (root / f"uart.await-{phase}.jsonl").read_text().splitlines()]
         assert all(row["timeout_seconds"] == 28.0 for row in rows), rows
-        assert len(rows) == 4, rows
+        # The rollover stage also records the commits it rolls over (#2026).
+        assert len(rows) == (4 if phase == "starve" else 5), rows
         if text.startswith("PASS "):
             assert clock.now > 8.0, clock.now
             assert sent == ([b"exit\n", b"irqtest\n"] if phase == "starve" else []), sent
