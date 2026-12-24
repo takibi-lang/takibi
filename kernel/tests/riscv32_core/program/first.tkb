@@ -1,0 +1,76 @@
+// GitHub issue #1563: the first program that riscv32 runs in U, built into
+// the kernel image of riscv32-core-qemu and started as PID 1. It says its
+// name, which it has from argv[0], asks the terminal for single keys without
+// echo, reads two and says which, and leaves with a status that is counted in
+// its own data.
+//
+// Current limitations (2026-12-24):
+// - A test program: it checks no more than its lines and its status show.
+// - No global and no string here: start.S says why, and holds them.
+extern fn user_syscall(number: usize, a: usize, b: usize, c: usize) -> usize;
+extern fn program_up() -> *u8;
+extern fn program_key_text() -> *u8;
+extern fn program_newline() -> *u8;
+// In the data segment (40 at the start), and in the bss.
+extern fn program_status() -> *usize;
+extern fn program_termios() -> *u32;
+extern fn program_key() -> *u8;
+
+const SYS_IOCTL: usize = 29;
+const SYS_READ: usize = 63;
+const SYS_WRITE: usize = 64;
+const TCGETS: usize = 0x5401;
+const TCSETS: usize = 0x5402;
+const TEXT_MAX: usize = 32;
+const TERMIOS_BYTES: usize = 36;
+const DEEP_BYTES: usize = 9000;
+// 0 to 8999, each modulo 256, less the first 36.
+const DEEP_SUM: usize = 1142550;
+
+// At most 32 bytes of a string that ends in a NUL.
+private fn put(text: *u8) !{unsafe} {
+    let mut length: usize = 0;
+    while (length < TEXT_MAX && text[length as isize] != 0) { length = length + 1; }
+    let written: usize = user_syscall(SYS_WRITE, 1, text as usize, length);
+}
+
+// The stack's one page is there from the start; the pages below it come with
+// the first fault on each.
+// The system call in the middle has the array's address, so the compiler
+// keeps the array.
+private fn deep_stack() -> usize !{unsafe} {
+    let mut deep: [u8; DEEP_BYTES];
+    for i: usize in 0..<DEEP_BYTES { deep[i] = (i & 0xFF) as u8; }
+    if (user_syscall(SYS_IOCTL, 0, TCGETS, (deep as *u8) as usize) != 0) { return 0; }
+    let mut sum: usize = 0;
+    for i: usize in TERMIOS_BYTES..<DEEP_BYTES { sum = sum + (deep[i] as usize); }
+    return sum;
+}
+
+// ICANON (2) and ECHO (8) of c_lflag off.
+private fn single_keys() -> bool !{unsafe} {
+    let settings: *u32 = program_termios();
+    if (user_syscall(SYS_IOCTL, 0, TCGETS, settings as usize) != 0) { return false; }
+    settings[3] = settings[3] & 0xFFFFFFF5;
+    return user_syscall(SYS_IOCTL, 0, TCSETS, settings as usize) == 0;
+}
+
+private fn read_key(name: *u8) !{unsafe} {
+    if (user_syscall(SYS_READ, 0, program_key() as usize, 1) != 1) { return; }
+    put(name);
+    put(program_key_text());
+    let written: usize = user_syscall(SYS_WRITE, 1, program_key() as usize, 1);
+    put(program_newline());
+    let status: *usize = program_status();
+    status[0] = status[0] + 1;
+}
+
+fn program_main(argc: usize, name: *u8) -> usize !{unsafe} {
+    if (argc != 1 || deep_stack() != DEEP_SUM || single_keys() == false) { return 1; }
+    put(name);
+    put(program_up());
+    read_key(name);
+    read_key(name);
+    let status: *usize = program_status();
+    return status[0];
+}

@@ -23,13 +23,12 @@
 // pair (kernel_syscall_dispatch combines it); mmap2 differs from mmap only
 // in its offset unit, which an anonymous-only mmap never reads. llseek (62)
 // shares lseek's handler, which takes its arguments and writes the result
-// per user_abi_seek_arguments; execve waits for the ELF32
-// mapper, clone and rt_sigreturn for an rv32 kernel (#1671).
+// per user_abi_seek_arguments; execve, clone and
+// rt_sigreturn are not listed yet (#1563).
 //
-// Current limitations (2026-12-23):
-// - No rv32 kernel runs a syscall yet: kernel/arch/riscv/kernel/
-//   syscall_number.tkb calls syscall_number_rv32 and no image links it.
-//   linux_user/syscall_rv32 checks the table. AArch64's map is the identity
+// Current limitations (2026-12-24):
+// - riscv32-core-qemu's program uses four of the numbers: ioctl, read, write
+//   and exit_group. linux_user/syscall_rv32 checks the table. AArch64's map is the identity
 //   (kernel/arch/arm64/kernel/syscall_number.tkb).
 // - The list is hand-maintained against asm-generic/unistd.h; the test
 //   checks that no rv32 or canonical number appears twice and that the

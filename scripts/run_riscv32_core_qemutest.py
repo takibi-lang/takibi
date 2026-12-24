@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The first riscv32 image that links the memory and process core, on QEMU
-virt with 8 MiB and one hart (GitHub issue #1841 slice 26, #1844 slice 27).
+virt with 8 MiB and one hart (GitHub issue #1841 slice 26, #1844 slice 27),
+and the first program it runs (#1563 slice 29).
 
 run_riscv32_core_qemutest.py [--soc] [--controls] <takibi> <build-dir>
     Compile buildcheck_riscv32_compile.py's CORE_SET with
@@ -8,13 +9,16 @@ run_riscv32_core_qemutest.py [--soc] [--controls] <takibi> <build-dir>
     boot it. The kernel fills the machine with processes until none can be
     had, once for lack of pages and once for lack of stack slots, resets the
     process table each time and compares the page, slot and record counts.
-    Then the hart idles. Two bytes are sent to its UART, each a second after
-    the kernel says that it waits; each must come through the PLIC and wake
-    it, and it must have slept in between. Before that it reads a DTB of the
+    Then it starts kernel/tests/riscv32_core/program/ as PID 1, a static ELF32
+    file built here and embedded in the kernel, and idles. The program says
+    its name, and two bytes are sent to the UART, each a second after the
+    program's last line; each must come through the PLIC, wake the hart, which
+    must have slept in between, and reach the program, which says which key it
+    read and leaves with status 42. Before that the kernel reads a DTB of the
     takibi-hardware SoC's shape (soc_dtb), which QEMU's loader device puts at
     the SoC's address in the flash window: the UART there is PLIC source 1,
-    not 10. Requires "core: boot thread ready", the three PASS lines and no
-    FAIL line before "core: end".
+    not 10. Requires "core: boot thread ready", the three PASS lines, the
+    program's lines and no FAIL line.
 
 --soc runs another root of the same core, soc_i9_slides.tkb, in the
 takibi-hardware SoC's simulation with its framebuffer (#1628): three slides,
@@ -23,9 +27,11 @@ are a wrong sum and a UART receive interrupt left off.
 
 --controls also plants, in core_boot.tkb, a round that does not reset the
 table, a slot count left low, an event at every idle pass so that the hart
-never sleeps, and a UART receive interrupt left off. The first three must
-print their FAIL line, and none may print the PASS line it breaks. The same
-for the unplanted kernel with a DTB that names source 10, and with none."""
+never sleeps, a UART receive interrupt left off, and a received byte that the
+terminal is not given. The first three must print their FAIL line, and none
+may print the line it breaks. The same for the unplanted kernel with a DTB
+that names source 10, and with none; and with the program's ELF type changed
+to ET_EXEC in the linked image, which must be refused before it runs."""
 import os
 import select
 import subprocess
@@ -58,12 +64,20 @@ PASS_KEY = b"PASS riscv32 core: a key wakes the sleeping hart"
 PASS_DTB = b"PASS riscv32 core: the SoC's DTB is read from the flash window"
 MISREAD = b"the SoC's DTB is misread: source "
 SOC_DTB_ADDRESS = 0x20200000  # Soc_map's flash_base + flash_dtb_offset
-# What the kernel prints when it is about to wait for a key.
-WAITS = (b"core: idle\n", b"core: first key\n")
+# What the program prints before it waits for a key, and the keys.
+PROGRAM_UP = b"first: up\n"
+PROGRAM_KEYS = (b"first: key a\n", b"first: key z\n")
+WAITS = (PROGRAM_UP, PROGRAM_KEYS[0])
+KEYS = (b"a", b"z")
 KEY_AFTER = 1.0
 KEY_ANSWER = 10.0
 FAIL = b"FAIL riscv32 core: "
-END = b"core: end"
+# The program's exit, which is PID 1's and so ends the run: 40 and one for each
+# key it read.
+END = b"init: PID 1 exited unexpectedly status=42"
+NOT_STARTED = b"the program was not started"
+PROGRAM_DIR = CORE + "program/"
+PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 TIMEOUT = 60.0
 # The SoC (--soc): the slides root in takibi-hardware's Verilator simulation.
 SOC_LANE = "riscv32-core-soc-slides"
@@ -86,7 +100,53 @@ PLANTS = [
      b"the idle hart did not sleep", PASS_KEY),
     ("deaf", "a UART receive interrupt left off",
      "    irq_uart_rx_unmask();\n", "", None, PASS_KEY),
+    ("lost-key", "a received byte that the terminal is not given",
+     "    kernel_uart_rx_isr(received);\n", "", None, PROGRAM_KEYS[0]),
 ]
+
+
+def program_build(takibi, out):
+    """The program, a static ELF32 file, where the kernel's source embeds it."""
+    os.makedirs(out, exist_ok=True)
+    obj, start = os.path.join(out, "first.o"), os.path.join(out, "start.o")
+    source = PROGRAM_DIR + "first.tkb"
+    harness.run([takibi, source, "--target", harness.TRIPLE, "--features",
+                 "+m,+a", "--check-unused-file", source,
+                 "--external-entry", "program_main", "-o", obj])
+    harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "start.S"), start)
+    elf = os.path.join(out, "first.elf")
+    # -z text: no relocation is left for a loader, since there is none.
+    harness.run(["ld.lld-20", "-pie", "--no-dynamic-linker", "-z", "text",
+                 "-z", "norelro", "-z", "separate-code",
+                 "-z", "max-page-size=4096", "--strip-all", start, obj, "-o", elf])
+    relocations = subprocess.run(
+        ["llvm-readelf-20", "--relocations", elf], check=True,
+        capture_output=True, text=True).stdout
+    if "R_RISCV" in relocations:
+        raise SystemExit("FAIL %s: the program needs a loader:\n%s"
+                         % (LANE, relocations))
+    with open(elf, "rb") as f:
+        data = f.read()
+    # Two lanes of one tree may build at once: write aside, then rename.
+    aside = "%s.%d" % (PROGRAM_FILE, os.getpid())
+    with open(aside, "wb") as f:
+        f.write(data)
+    os.replace(aside, PROGRAM_FILE)
+    return data
+
+
+def fixed_address_image(elf, program):
+    """The linked kernel with the embedded program's e_type made ET_EXEC."""
+    with open(elf, "rb") as f:
+        image = f.read()
+    if image.count(program) != 1:
+        raise SystemExit("FAIL %s-controls: the program is not once in %s"
+                         % (LANE, elf))
+    at = image.index(program) + 16
+    path = elf + ".fixed-address"
+    with open(path, "wb") as f:
+        f.write(image[:at] + b"\2\0" + image[at + 2:])
+    return path
 
 
 def build(takibi, out, main_text=None, main=MAIN, soc=False):
@@ -301,7 +361,7 @@ def boot(rom, elf, dtb):
                 now = time.monotonic()
                 waits_since = waits_since or now
                 if now - waits_since >= KEY_AFTER:
-                    process.stdin.write(b"k")
+                    process.stdin.write(KEYS[sent])
                     process.stdin.flush()
                     sent, waits_since, limit = sent + 1, None, now + KEY_ANSWER
     finally:
@@ -321,6 +381,7 @@ def main(argv):
         return main_soc(takibi, out, controls)
     # Every image first: the vCPU lease is for the boots alone.
     rom = harness.build_rom(os.path.join(out, "rom"))
+    program = program_build(takibi, os.path.join(out, "program"))
     kernel = build(takibi, os.path.join(out, "kernel"))
     planted = []
     if controls:
@@ -339,21 +400,24 @@ def main(argv):
     text, seconds = boot(rom, kernel, good)
     sys.stdout.write(text.decode(errors="replace"))
     if FAIL in text or not all(
-            line in text for line in (READY, PASS_DTB, PASS, PASS_KEY, END)):
-        print("FAIL %s: a PASS line is missing or a FAIL line is there" % LANE,
+            line in text.replace(b"\r", b"")
+            for line in (READY, PASS_DTB, PASS, PASS_KEY, PROGRAM_UP)
+            + PROGRAM_KEYS + (END,)):
+        print("FAIL %s: a required line is missing or a FAIL line is there" % LANE,
               file=sys.stderr)
         return 1
     if not controls:
         report_pass(LANE, "the riscv32 core booted, ran out of pages and of "
-                    "stack slots, got every stack back, slept and was "
-                    "woken by two keys, in %.2fs"
+                    "stack slots, got every stack back, slept, was "
+                    "woken by two keys and gave them to a program in U, in "
+                    "%.2fs"
                     % seconds, boots=1)
         return 0
     for what, reason, broken, image in planted:
         text, _ = boot(rom, image, good)
         # Every plant but the first two boots as far as the wait for a key.
-        reached = READY if broken == PASS else WAITS[0].strip()
-        if (reached not in text or broken in text
+        reached = READY if broken == PASS else PROGRAM_UP.strip()
+        if (reached not in text or broken in text.replace(b"\r", b"")
                 or (reason is not None and FAIL + reason not in text)):
             print("FAIL %s-controls: %s was not refused: %r"
                   % (LANE, what, text[-1500:]), file=sys.stderr)
@@ -368,8 +432,14 @@ def main(argv):
                   % (LANE, what, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
+    text, _ = boot(rom, fixed_address_image(kernel, program), good)
+    if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
+        print("FAIL %s-controls: an ET_EXEC program was not refused: %r"
+              % (LANE, text[-1500:]), file=sys.stderr)
+        return 1
+    print("control: an ET_EXEC program: refused")
     report_pass(LANE + "-controls", "%d planted faults are refused"
-                % (len(PLANTS) + 2), boots=3 + len(PLANTS))
+                % (len(PLANTS) + 3), boots=4 + len(PLANTS))
     return 0
 
 

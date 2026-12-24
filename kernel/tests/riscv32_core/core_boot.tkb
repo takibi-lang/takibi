@@ -1,15 +1,21 @@
 // GitHub issue #1841 slice 26: the first riscv32 image that links the memory
-// and process core. Hart 0 boots it as far as the core can go without a
-// program: it fills the process table, then idles and is woken by keys
-// through the PLIC (#1844 slice 27).
+// and process core. Hart 0 fills the process table, starts the program that
+// lies in this image as PID 1 (#1563, program/first.tkb) and idles; keys wake
+// it through the PLIC (#1844 slice 27), and the program reads them.
 use "kernel/tests/riscv32_core/core_start.tkb";
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/test_driver_phase.tkb";
+use "kernel/init/init_process.tkb";
+use "kernel/init/init_program.tkb";
 use "kernel/kernel/syscall.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/drivers/serial/ns16550.tkb";
 use "kernel/drivers/serial/platform_uart_common.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
+
+// Written by the runner before every compile.
+private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
 
 // A key must wake the sleeping hart, twice. An idle pass is one look for
 // work and one wait, so a hart that sleeps makes a few passes between two
@@ -23,6 +29,7 @@ let mut core_keys_seen: usize;
 
 fn core_key(received: u8) !{unsafe} {
     let before: usize = atomic_word_fetch_add(&core_keys, 1);
+    kernel_uart_rx_isr(received);
 }
 
 fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
@@ -40,7 +47,6 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} {
     } else {
         kernel_boot_log("FAIL riscv32 core: the idle hart did not sleep\n");
     }
-    kernel_boot_log("core: end\n");
 }
 
 // The takibi-hardware SoC's DTB, as data: the runner puts one of its shape
@@ -204,6 +210,23 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     }
     uart_set_rx_handler(core_key);
     irq_uart_rx_unmask();
+    let mut driver_phase =
+        test_driver_phase_begin(kernel_test_driver_phase_premise());
+    let mut started: bool = false;
+    match kernel_process_init_create() {
+        InitProcessCreateResult::Full => {}
+        InitProcessCreateResult::Created(init) => {
+            match kernel_init_program_start(
+                    init, program_file as []const u8, bs"first\0", 1) {
+                KernelInitStartResult::NotStarted => {}
+                KernelInitStartResult::Published => { started = true; }
+            }
+        }
+    }
+    if (started == false) {
+        kernel_boot_log("FAIL riscv32 core: the program was not started\n");
+    }
+    kernel_process_boot_handoff(driver_phase);
     kernel_boot_log("core: idle\n");
     kernel_idle_boot_enter();
 }
