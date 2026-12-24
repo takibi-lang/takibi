@@ -552,6 +552,9 @@ let () =
        Before monomorphization so that everything downstream sees only
        ordinary StructDef/OpaqueStructDef declarations. *)
     let source_prog = prog in
+    (* GitHub issue #2209: each implementation states the interface that a
+       declaration without a body states for it. *)
+    Interface_decl.check source_prog;
     (* GitHub issue #988: every file with a mutable global states its
        execution model (Execution_model_policy). Parsed source only, so it
        runs before type checking and fails fast. *)

@@ -1,5 +1,9 @@
 # Maintainer decisions
 
+- 2026-12-24 #2209: the interface of an arch operation is stated once on the
+  neutral side, as a declaration without a body, and the compiler refuses an
+  implementation with a weaker signature. Only the operations that neutral
+  code calls are declared. [active] #2209
 - 2026-12-22 #2131: a normative memory model, docs/MEMORY_MODEL.md, defines a
   correct access. Claim: if every `unsafe` site upholds its obligations, an
   accepted program has no out-of-bounds access, use after free, uninitialized

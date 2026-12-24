@@ -116,10 +116,11 @@ let parse src =
    declared-type spellings before type inference. All three passes are
    no-ops when the program does not use their feature. *)
 let infer src =
+  let prog = fst (Protocol_decl.extract (parse src)) in
+  Interface_decl.check prog;
   Type_inf.infer_program
     (Declared_type_resolver.run
-       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run
-          (fst (Protocol_decl.extract (parse src)))))))
+       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))))
 
 let unused_errors ?(external_entries = ["main"]) src =
   let prog = Declared_type_resolver.run
@@ -46654,7 +46655,106 @@ noinline fn f() -> i32 {
 fn main() -> i32 { dirty(); return f(); }|};
   ]
 
+(* GitHub issue #2209: a declaration without a body states the interface that
+   every implementation must state (Interface_decl). *)
+let interface_decl_tests =
+  let fixture = {|
+linear struct Owner[k: usize] { private at: usize; }
+affine view Permit[a: usize, b: usize];
+linear view Loan[k: usize];
+fn owner_bytes(o: borrow Owner[k]) -> *u8 !{unsafe} { return unsafe { o.at as *u8 }; }
+|} in
+  let declared = fixture ^ {|
+fn op_clear(table: usize, index: {0..<8 as usize}) !{changes_witness_Loan, unsafe};
+fn op_update(at: usize @ place, value: usize @ word, permit: sink Permit[place, word]);
+fn op_order(low: usize @ i, high: usize @ j) where i < j;
+fn op_find(at: usize) -> bool;
+|} in
+  let clear = "fn op_clear(t: usize, i: {0..<8 as usize}) !{unsafe, changes_witness_Loan} {}\n" in
+  let update = "inline fn op_update(a: usize @ x, v: usize @ y, p: sink Permit[x, y]) {}\n" in
+  let order = "fn op_order(a: usize @ m, b: usize @ n) where m < n {}\n" in
+  let find = "fn op_find(a: usize) -> bool { return a == 0; }\n" in
+  let program ?(clear = clear) ?(update = update) ?(order = order) ?(find = find) () =
+    declared ^ clear ^ update ^ order ^ find in
+  let accepted name src =
+    Alcotest.test_case name `Quick (fun () -> ignore (infer src)) in
+  let refused name fragment src =
+    Alcotest.test_case name `Quick (expect_type_error fragment src) in
+  let region = "scratch let mut cells: [u8; 8];\n" in
+  let init_decl = region
+    ^ "fn op_fill(bytes: borrow uninit [u8; 8..]) ensures init(bytes[0..<8]);\n\
+       fn op_sum(bytes: []const u8, n: usize) -> u8 requires init(bytes[0..<n]);\n" in
+  [ accepted "implementations that state the declared interface under other names"
+      (program ());
+    accepted "a declaration may follow its implementation"
+      ("fn op(a: usize) -> usize { return a; }\nfn op(b: usize) -> usize;\n");
+    accepted "a bound counts, not the constant that spells it"
+      "const A: usize = 8;\nconst B: usize = 8;\n\
+       fn op(i: {0..<A as usize});\nfn op(i: {0..<B as usize}) {}\n";
+    accepted "an extern function implements a declaration"
+      "fn op(a: usize) -> usize !{unsafe};\nextern fn op(b: usize) -> usize !{unsafe};\n";
+    refused "a dropped changes_witness is refused"
+      "it does not state the effect 'changes_witness_Loan'"
+      (program ~clear:"fn op_clear(t: usize, i: {0..<8 as usize}) !{unsafe} {}\n" ());
+    refused "a dropped effect list is refused" "it does not state the effect"
+      (program ~clear:"fn op_clear(t: usize, i: {0..<8 as usize}) {}\n" ());
+    refused "an effect that the declaration does not state is refused"
+      "it states the effect 'may_block', which the declaration does not"
+      (program ~find:"fn op_find(a: usize) -> bool !{may_block} { return a == 0; }\n" ());
+    refused "an empty effect list is not no effect list"
+      "only one of the two has an effect list"
+      "fn op() !{};\nfn op() {}\n";
+    refused "a borrowed permit is not a consumed one"
+      "the type, mode or index of parameter 'permit' differs"
+      (program ~update:"fn op_update(a: usize @ x, v: usize @ y, p: borrow Permit[x, y]) {}\n" ());
+    refused "swapped permit indices are refused"
+      "the type, mode or index of parameter 'permit' differs"
+      (program ~update:"fn op_update(a: usize @ x, v: usize @ y, p: sink Permit[y, x]) {}\n" ());
+    refused "a permit that is not tied to the arguments is refused"
+      "the type, mode or index of parameter 'value' differs"
+      (program ~update:"fn op_update(a: usize @ x, v: usize, p: sink Permit[x, y]) {}\n" ());
+    refused "a dropped where clause is refused" "its 'where' clause differs"
+      (program ~order:"fn op_order(a: usize @ m, b: usize @ n) {}\n" ());
+    refused "a turned where clause is refused" "its 'where' clause differs"
+      (program ~order:"fn op_order(a: usize @ m, b: usize @ n) where n < m {}\n" ());
+    refused "another result type is refused" "its result type differs"
+      (program ~find:"fn op_find(a: usize) -> usize { return a; }\n" ());
+    refused "another parameter count is refused"
+      "it has 2 parameter(s), the declaration has 1"
+      (program ~find:"fn op_find(a: usize, b: usize) -> bool { return a == b; }\n" ());
+    refused "a declaration that nothing implements is refused"
+      "function 'op_find' is declared here, but nothing in the program implements it"
+      (program ~find:"" ());
+    refused "a second declaration is refused" "is already declared at"
+      "fn op();\nfn op();\nfn op() {}\n";
+    refused "every overload must state the interface"
+      "the type, mode or index of parameter 'a' differs"
+      "fn op(a: u32);\nfn op(a: u32) {}\nfn op(a: u64) {}\n";
+    refused "a declaration has parameter types" "needs a type"
+      "fn op(a);\nfn op(a: u32) {}\n";
+    refused "a generic declaration is refused" "cannot be generic"
+      "fn op(T: type, a: T);\n";
+    Alcotest.test_case "initialization clauses and qualifiers are compared" `Quick (fun () ->
+      let fill = "fn op_fill(b: borrow uninit [u8; 8..]) ensures init(b[0..<8]) {\n\
+                  for i: usize in 0..<8 { b[i] = 0; } }\n" in
+      let sum = "fn op_sum(b: []const u8, count: usize) -> u8 requires init(b[0..<count]) { return 0; }\n" in
+      let check src = Interface_decl.check (parse (init_decl ^ src)) in
+      check (fill ^ sum);
+      let refuse fragment src =
+        match check src with
+        | () -> Alcotest.failf "accepted, expected %S" fragment
+        | exception Types.TypeError (_, msg) ->
+            Alcotest.(check bool) msg true (contains_substring msg fragment) in
+      refuse "'requires' and 'ensures' clauses differ"
+        (fill ^ "fn op_sum(b: []const u8, count: usize) -> u8 { return 0; }\n");
+      refuse "'requires' and 'ensures' clauses differ"
+        (fill ^ "fn op_sum(b: []const u8, count: usize) -> u8 requires init(b[0..<8]) { return 0; }\n");
+      refuse "parameter 'bytes' differs"
+        ("fn op_fill(b: borrow [u8; 8..]) ensures init(b[0..<8]) {}\n" ^ sum));
+  ]
+
 let named_groups_unisolated = [
+  "interface-decl", interface_decl_tests;
   "partial-fill", partial_fill_tests;
   "padding-loss", padding_loss_tests;
   "value-padding", value_padding_tests;

@@ -71,5 +71,9 @@ Neutral code names arch files as `kernel/arch/@/...`. A riscv file under
 an arm64 interface name declares the same functions and types, and its
 slice appends a root to `ARCH_ROOTS` in
 `scripts/buildcheck_riscv32_compile.py` (`arch-riscv`, inside
-riscv32-compile-check). `arch.tkb` is reserved for the `module arch` root;
+riscv32-compile-check). An operation of `kernel/arch/@/mm` that neutral code
+calls is declared without a body at the end of `kernel/mm/address_space.tkb`
+(one in `kernel/kernel/process.tkb`), and the compiler refuses an
+implementation that states another signature (#2209): add the declaration
+with the first neutral call. `arch.tkb` is reserved for the `module arch` root;
 the device-tree module root is `boot/fdt_module.tkb`.

@@ -6121,6 +6121,9 @@ moved across functions.
   overloaded, an `extern` and another file's `private` function too. A
   function value of that name may still be passed on, and a variable that is
   not a function may have the name.
+- `fn name(params) -> ret;`, a function without a body, declares an
+  interface that is implemented elsewhere in the program; see "Declarations
+  Without a Body" below.
 - `extern symbol name;` declares a symbol defined elsewhere (hand-written
   assembly or the linker script) with no Takibi type at all -- there is
   nothing to read or write through it, only an address. Referencing the
@@ -6329,6 +6332,43 @@ moved across functions.
   avoid overflow. The old non-overloaded helper names (`uart_print_int`,
   `uart_print_uint`, and their `println` variants) have been removed --
   use the overloaded entry points instead.
+
+### Declarations Without a Body
+
+A `fn` that ends in `;` instead of a body states an interface once, apart
+from its implementations (GitHub issue #2209). The kernel's neutral code
+declares the architecture operations that it calls, and the file of each
+architecture implements them:
+
+```takibi
+fn mmu_pte_clear(leaf: usize, index: {0..<512 as usize})
+        !{changes_witness_CowMappingLoan};
+
+// Refused: it does not state the effect.
+fn mmu_pte_clear(l3: usize, i: {0..<512 as usize}) { ... }
+```
+
+Every function of that name in the program, each overload and an `extern fn`
+included, must state the same interface: the parameter types with their modes
+(`borrow`, `sink`, `borrow uninit`, ...) and static indices, the result type,
+the written effects in any order, and the `where`, `borrows`, `requires` and
+`ensures` clauses. Any difference is an error, in either direction. An added
+effect asks more of a caller and a dropped one tells it less, so a stronger
+implementation means that the declaration must change.
+
+Parameter names and static names may differ, a refined bound counts by its
+value and not by the constant that spells it, and `inline`, `noinline`,
+`private` and `#[test_only]` are not compared. The comparison is of what is
+written: an effect that the compiler infers, such as `may_block`, is still
+checked at each call against the implementation, and a clause must have the
+same form, not only the same meaning.
+
+A declaration takes no `private`, `inline` or attribute, gives every
+parameter a type and is not generic. It is an error to declare a name twice,
+or to declare one that nothing in the program implements. It makes no
+function: calls resolve to the implementations, and it generates no code.
+Which functions must be declared is not checked, nor is it that a body does
+what its signature states.
 
 ## Refined Integer Types
 

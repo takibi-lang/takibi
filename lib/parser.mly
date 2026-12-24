@@ -409,6 +409,8 @@ entry:
         | Ast.LetDef (n, _, _, _, _, _, _) | Ast.ConstDef (n, _, _, _) -> Some n
         | _ -> None);
       [it] }
+  | fn_declaration
+    { Module_scope.note_item $symbolstartpos; Interface_decl.record $1; [] }
   | kw = IDENT name = IDENT SEMI
     { if kw <> "module" then raise (Types.TypeError ($symbolstartpos, "Syntax error"));
       Module_scope.declare name $symbolstartpos; [] }
@@ -971,6 +973,19 @@ func_def:
       Def_extent.record $symbolstartpos $endpos;
       Ast.{ name = $4; params = $6; ret_type = $8; effects;
             body = body_stmts; is_inline = false; is_noinline = true; is_private = p;
+            where_clauses = w; borrow_contract = bc; def_loc = $symbolstartpos }
+    }
+
+(* GitHub issue #2209: a function without a body states the interface that
+   its implementations must state (Interface_decl). *)
+fn_declaration:
+  | FN name = IDENT LPAREN ps = params RPAREN ret = ret_type_opt effs = effects_opt w = where_opt bc = borrow_contract_opt cs = contracts_opt SEMI
+    {
+      let effects = Projected_lock_decl.finish_function $symbolstartpos effs in
+      Init_state.set_contracts $symbolstartpos cs;
+      Init_state.finish_func $symbolstartpos ps;
+      Ast.{ name; params = ps; ret_type = ret; effects;
+            body = []; is_inline = false; is_noinline = false; is_private = false;
             where_clauses = w; borrow_contract = bc; def_loc = $symbolstartpos }
     }
 

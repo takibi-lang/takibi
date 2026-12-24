@@ -2712,3 +2712,72 @@ fn address_space_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     address_space_backing_pool_unlock(guard);
     return sample;
 }
+
+// The architecture operations of kernel/arch/@/mm that neutral code calls
+// (GitHub issue #2209). Each is stated once here, and the compiler refuses
+// an implementation that states anything else: a dropped changes_witness_,
+// `requires` or `sink` would weaken what the callers rely on, and nothing
+// else reports it (SPEC.md, "Declarations Without a Body"). An operation is
+// declared when neutral code starts to call it, not before;
+// user_fault_kind_of_syndrome is declared by its caller, process.tkb. They
+// stand at the end of the file so that no src_loc() line above moves.
+
+// Roots, address-space numbers and the TLB.
+fn mmu_init_kernel_identity_tables();
+fn kernel_mmu_activate(root_physical: usize, asid: usize);
+fn mmu_activate_root(root_physical: usize, asid: usize);
+fn mmu_init_root(run: borrow PageRunOwner[root_run]);
+fn mmu_root_table_of(root_value: usize) -> usize;
+fn mmu_root_branch_table_of(root_physical: usize) -> usize;
+fn mmu_asid_bits() -> usize;
+fn mmu_tlb_invalidate_all();
+fn mmu_tlb_invalidate_asid(asid: usize);
+
+// The user window's leaf tables and entries.
+fn mmu_user_leaf_physical(branch_physical: usize,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize;
+fn mmu_user_leaf_install(branch_physical: usize,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize},
+        leaf: borrow PageOwner[page]) -> usize !{unsafe}
+        requires init(page_bytes(leaf)[0..<PAGE_SIZE]);
+fn mmu_user_leaf_remove(branch_physical: usize,
+        branch: {0..<USER_LEAF_TABLE_COUNT as usize})
+        !{changes_witness_CowMappingLoan};
+fn mmu_clear_user_table(leaf_physical: usize) !{changes_witness_CowMappingLoan};
+fn mmu_pte_read(leaf_physical: usize,
+        index: {0..<USER_LEAF_ENTRY_COUNT as usize}) -> usize;
+fn mmu_pte_update(leaf_physical: usize,
+        root: borrow &AddressSpaceRoot @ root_storage,
+        address: usize @ root_address, generation: usize @ root_generation,
+        virtual_page: usize @ page,
+        value: usize @ descriptor, asid: usize,
+        permit: sink LeafInstall[root_storage, root_address, root_generation, page, descriptor])
+        !{changes_witness_CowMappingLoan};
+fn mmu_pte_clear(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        asid: usize, va: usize) !{changes_witness_CowMappingLoan};
+fn mmu_pte_reprotect(leaf_physical: usize, index: {0..<USER_LEAF_ENTRY_COUNT as usize},
+        flags: usize, asid: usize, va: usize)
+        -> MmuPteReprotectResult !{changes_witness_CowMappingLoan};
+
+// The process kernel stacks.
+fn stack_slot_alloc() -> StackSlotAlloc;
+fn stack_slot_free(slot: sink StackSlot[n]);
+fn mmu_process_stack_window_init() !{unsafe};
+fn mmu_process_stack_va(run: borrow StackBacking[run_id]) -> usize;
+fn mmu_process_stack_map(run: borrow StackBacking[run_id])
+        -> ProcessStackMapResult !{unsafe};
+fn mmu_process_stack_release(run: sink StackBacking[run_id]) !{unsafe};
+fn mmu_process_stack_readable(stopped: borrow MachineStopped[&kernel_world_stop],
+        va: usize, count: usize) -> bool;
+fn mmu_process_stack_cache_pages(run: borrow StackBacking[run_id]) -> usize;
+fn mmu_process_stack_layout_ok(run: borrow StackBacking[run_id]) -> bool;
+
+// The leaf entry encodings.
+fn user_protection_pte_flags(protection: UserProtection) -> usize;
+fn user_pte_compose(physical: usize, flags: usize) -> usize;
+fn user_pte_physical(pte: usize) -> usize;
+fn user_pte_protection(pte: usize) -> UserPteProtection;
+fn user_pte_is_cow(pte: usize) -> bool;
+fn user_pte_make_cow(pte: usize) -> usize;
+fn user_pte_is_shared(pte: usize) -> bool;
+fn user_pte_make_shared(pte: usize) -> usize;

@@ -18,6 +18,7 @@ let reset () =
   Atomic_enum_registry.reset ();
   Init_state.reset ();
   Projected_lock_decl.reset ();
+  Interface_decl.reset ();
   Region_backing.reset ();
   Guarded_registry.reset ();
   Owned_by_registry.reset ();

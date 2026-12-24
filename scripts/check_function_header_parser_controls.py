@@ -34,6 +34,20 @@ def main():
                  "refn name()\n"):
         cases += 1
         expect(f"{text!r} is no header", function_header().search(text) is None)
+    # GitHub issue #2209: a declaration has no body, so the next function's is
+    # not its own.
+    for text in ("fn op(a: usize) -> usize;\n",
+                 "fn op(i: {0..<8 as usize}, t: [u8; 4])\n    !{unsafe, logs};\n",
+                 "fn op(b: PageOwner[p])\n    requires init(bytes(b)[0..<N]);\n"):
+        cases += 1
+        found = [m[1] for m in function_header().finditer(text + "fn next() { }\n")]
+        expect(f"{text!r} is no header", found == ["next"])
+    for text in ("fn op(t: [u8; 4]) { }\n", "fn op() {}\n",
+                 "fn op(i: {0..<8 as usize}) !{unsafe} { return; }\n",
+                 "fn op() !{}\n{ x[0..<4]; }\n"):
+        cases += 1
+        found = [m[1] for m in function_header().finditer(text + "fn last();\n")]
+        expect(f"{text!r} is a header", found == ["op"])
     narrowed = function_header(r"\w+_run", r"\((\w+)").search("fn a_run(b) {}\nfn other(c) {}\n")
     expect("name and suffix groups", narrowed and narrowed[1] == "a_run" and narrowed[2] == "b")
 

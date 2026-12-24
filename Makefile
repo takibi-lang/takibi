@@ -261,6 +261,11 @@ wont-compile-control: build
 asid-boot-config-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_asid_boot_config.py api $(TAKIBI)
 
+# GitHub issue #2209: an arch operation states what neutral code declares.
+.PHONY: arch-interface-control
+arch-interface-control: build
+	@$(NICE_HEAVY) python3 scripts/buildcheck_arch_interface.py $(TAKIBI)
+
 .PHONY: regions-flag-control
 regions-flag-control: build
 	@$(NICE_HEAVY) python3 scripts/buildcheck_regions_flag.py $(TAKIBI)
@@ -331,7 +336,7 @@ defects-md:
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.

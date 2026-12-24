@@ -16965,3 +16965,7 @@ fn kernel_process_ext2_wait_complete(original: ProcessWaitIdentity) -> ProcessRu
     }
     return process_running_here();
 }
+
+// The architecture operation of kernel/arch/@/mm that only this file calls;
+// kernel/mm/address_space.tkb declares the others (GitHub issue #2209).
+fn user_fault_kind_of_syndrome(syndrome: usize) -> UserFaultKind;

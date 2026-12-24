@@ -19,4 +19,4 @@ inline fn stack_slot_free(slot: sink StackSlot[n]) { }
 
 // Called once, when the memory map is applied (kernel/init/boot_memory.tkb).
 // Nothing to do here: the alias tables are made as stacks are mapped.
-inline fn mmu_process_stack_window_init() { }
+inline fn mmu_process_stack_window_init() !{unsafe} { }

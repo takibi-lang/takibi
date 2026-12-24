@@ -41,6 +41,12 @@ so an edit to a root is a review in the same way as an edit to a raw-mint
 list. The `arch` module keeps the AArch64 descriptor and syndrome
 encodings `private const` (#1649).
 
+A declaration without a body states an interface that every implementation
+must state too (#2209). It holds the effects, clauses and ownership modes of
+the `kernel/arch/@/mm` operations equal on both architectures. Which
+operations are declared, and that a body does what its signature states,
+remain trusted.
+
 Guarded field declarations bind each protected field to a lock identity.
 Direct field operations require the matching guard; aggregate value transfers,
 whole-value stores, typed bulk operations and byte views cannot bypass that

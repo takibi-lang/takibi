@@ -72,6 +72,14 @@ def per_file(function):
 # it. scripts/check_function_header_parser.py refuses a second spelling.
 _HEADER_PRIVATE = r"(?:private\s+)?"
 _HEADER_REST = r"(?:(?:inline|noinline)\s+)?fn\s+"
+# GitHub issue #2209: `fn NAME(...) ...;` declares an interface and has no
+# body, so a scan that goes on to the next `{` would read another function's.
+# After the name: anything up to a `;` outside brackets, where a brace may
+# only be an effect list or a refined bound. A body's brace is neither.
+_NOT_A_DECLARATION = (
+    r"(?!\w*(?:[^{}\[\];!]|!\s*\{[^{}]*\}|!(?!\s*\{)"
+    r"|\{[^{};]*\.\.<[^{};]*\}"
+    r"|\[(?:[^\[\]]|\[[^\[\]]*\])*\])*;)")
 
 
 def function_header(name=r"\w+", suffix="", public_only=False):
@@ -79,12 +87,14 @@ def function_header(name=r"\w+", suffix="", public_only=False):
 
     `name` narrows the names matched, `suffix` continues the pattern after the
     name (its own groups number from 2), and `public_only` refuses a `private`
-    header written on the same line as `fn`. `extern fn` has no body and is not matched. Leading indentation is
+    header written on the same line as `fn`. `extern fn` and a declaration
+    `fn NAME(...);` have no body and are not matched. Leading indentation is
     accepted: the grammar does not care, and a relayout must not change what a
     check sees.
     """
     prefix = "" if public_only else _HEADER_PRIVATE
-    return re.compile(rf"^[ \t]*{prefix}{_HEADER_REST}({name}){suffix}", re.M)
+    return re.compile(rf"^[ \t]*{prefix}{_HEADER_REST}({name})"
+                      rf"{_NOT_A_DECLARATION}{suffix}", re.M)
 
 
 def header_is_private(match) -> bool:

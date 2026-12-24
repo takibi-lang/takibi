@@ -23,11 +23,10 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 //   compiled only in CORE_SET (scripts/buildcheck_riscv32_compile.py), whose
 //   compile stops after type-checking, so no code is generated for it
 //   either. The first image that links the process core runs it first.
-// - Type-checking compares the parameter and result types, the argument
-//   count and the indices with address_space.tkb's calls. It does not
-//   refuse a dropped changes_witness_CowMappingLoan or `requires init`, or a
-//   borrowed permit; the arm64 kernel compile accepts those too. They are
-//   the arm64 file's, kept by review.
+// - The signatures are those that kernel/mm/address_space.tkb declares
+//   (GitHub issue #2209), and the compiler refuses any other. That a body
+//   does what its signature says is still trusted: nothing derives
+//   changes_witness_CowMappingLoan from a raw entry store.
 // - Every flush is THIS hart only, as in mm/mmu.tkb: another hart may keep a
 //   translation of a page released after mmu_pte_clear until the remote
 //   fence exists.
