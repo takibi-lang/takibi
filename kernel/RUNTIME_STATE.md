@@ -131,10 +131,7 @@ scheduler; the maximum-core count reserves the storage they will use.
 `kernel_process_trace_probe_parent_frame`/`_child_frame`,
 `kernel_process_trace_boot_enabled`/`_fail_after_exec`/`_enabled`,
 `kernel_process_trace_omit_events`/`_omit_pid_set`/`_omit_pid` (DDB-owned
-filters, GitHub issue #652),
-`kernel_process_rollover_busy_injections` and
-`kernel_process_clone_rollover_busy_injections` (debugger-owned, zero in
-normal boot).
+filters, GitHub issue #652).
 
 **Why global:** this allocation-free process trace maintains a machine-wide
 chronology for crash reports. A writer masks IRQs from CPU selection through
@@ -196,7 +193,7 @@ section's entries stopped being plain unsynchronized globals:
 | what | what changed |
 |---|---|
 | `page.tkb`'s `boot_page_pool` | one acquire of `page_allocator_lock` covers each allocator entry point; `page_alloc_boot`/`page_free_boot` are the MMU-off window's lock-free path, because AArch64 has no exclusives on Device memory |
-| `asid.tkb`'s `asid_next`/`asid_generation` | minted under `asid_lock`; the file's execution-model assertion was deleted, since nothing there is left to assert |
+| `asid.tkb`'s `asid_cell` (next number, generation, each core's running number and the numbers kept back since the last rollover) | one hold takes, records and installs a number, and no rollover needs another core to stop (#1738); the file's execution-model assertion was deleted, since nothing there is left to assert |
 | `address_space.tkb`'s `address_space_active` | a per-CPU store (`struct per_cpu`, #704), reached only with the CPU authority a `preempt_off` block mints -- it was never shared state, it was PER-CORE state stored as one global |
 | `process_image.tkb`'s `process_image_contexts` | removed (#981): every image reader takes its root as a parameter -- a map operation its target, a fault the current process's root, an install or unmap the root its `ProcessImagePages` were mapped into. The ext2 exec staging (source, pair source, block buffer) is a `ProcessImageSlot` pool slot (#638), not per-CPU |
 

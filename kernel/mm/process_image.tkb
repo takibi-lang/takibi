@@ -1414,8 +1414,8 @@ fn process_image_prepare_current_activation(
 private fn process_image_activation_committed(result: AddressSpaceActivationCommitResult)
         -> AddressSpaceActivationCommitResult {
     match result {
-        AddressSpaceActivationCommitResult::Refused(reason) => {
-            return AddressSpaceActivationCommitResult::Refused(reason);
+        AddressSpaceActivationCommitResult::Invalid => {
+            return AddressSpaceActivationCommitResult::Invalid;
         }
         AddressSpaceActivationCommitResult::Activated(target) => {
             kernel_process_trace_address_space_activate(

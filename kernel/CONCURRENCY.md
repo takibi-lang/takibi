@@ -1495,7 +1495,8 @@ A prepared activation carries both its root-slot identity and the retaining
 process generation. Commit re-borrows the actual current authority or the
 same owner and Running state and checks the saved root's slot and backing
 address/generation against that authority's root before installation. It
-still validates backing liveness and the ASID generation. Image commit
+still validates backing liveness, and takes a new ASID if a rollover made the
+root's old one void (#1738). Image commit
 wrappers preserve the must-use Invalid/Activated result; only Activated emits
 the activation trace, and every scheduler caller matches both outcomes. The returned token
 or a returned erased view alone is not a retained borrow. Borrowed reap
@@ -1517,8 +1518,8 @@ and the common release helper still relies on its caller to exclude them.
 
 Synthetic root probes retain real owners with Running reservations while
 using their roots; they do not mint a current witness from a slot word.
-These probes allocate before ordinary dispatch opens. The image probe keeps
-the stopped-ASID retry path; the low-level root probe keeps its existing
+These probes allocate before ordinary dispatch opens. The image probe takes
+the scheduler's activation path; the low-level root probe keeps its existing
 direct early-boot path and activation/access preemption spans. Reaper and
 exec-return restoration derive current authority anew rather than turning
 a saved root snapshot into permission.

@@ -1,34 +1,23 @@
-"""GitHub issue #632: an exec that needs an ASID rollover and cannot stop the world.
+"""GitHub issues #1738, #1737, #2026, #632: ASID rollovers while other cores run.
 
 Runs inside gdb-multiarch (`gdb -batch -x`), started by
 scripts/run_kernel_affinity_gdb_qemutest.sh with
 KERNEL_QEMU_AFFINITY_GDB_MODE=rollover, which launches QEMU and the network
 peer and passes the ports and paths in the environment.
 
-kernel_process_activate_stable_root is where exec (and the boot fixtures)
-switch to a new address space. When the ASID counter is exhausted, it has to
-stop every other core to roll it over. If another core already holds the
-stop, `world_stop_begin` answers Busy, and it answered Partial when a core
-did not acknowledge in time. Both used to fail-stop the whole kernel. #584's
-long churn run hit that on RPi5, 2 runs in 2, at the counter's first wrap
-under a real workload -- and not in a run of the same length without a
-debugger stop, which is why a rate is no regression test here.
+A real boot assigns a few hundred address-space numbers and never rolls over.
+So gdb makes it happen: in up to ROLLS commits of each caller that installs a
+process's address space, it voids every number (the generation moves on) and
+exhausts the counter, which is what the 65,535th assignment of a generation
+finds. Two things are judged, until the boot's shell is there:
 
-This makes the answer happen on purpose. gdb sets the debugger-owned
-`kernel_process_rollover_busy_injections` to BUSY_STOPS and detaches. The
-next stable activation then finds the counter exhausted and meets that many
-Busy answers before it stops the world for real, which is exactly what it
-would meet while another core's rollover held the stop. The repaired kernel
-retries, rolls over, prints how many Busy answers it waited out, and the boot
-goes on to finish. The kernel that fail-stopped prints an oops instead.
-
-GitHub issue #2026, the third answer: the prepare succeeded, and another core
-finished a rollover before the commit. In up to COMMIT_ROLLS commits of each
-caller, until the boot's shell is there, gdb advances the generation at the commit's entry, which is all that the commit
-can see of such a rollover; no number is given out twice, because the
-counter is left alone. Every caller has to prepare again, or give the process
-back with the outgoing one still Running. The kernel that took the answer for
-an error stopped in the first one that keeps its process.
+- #1738: at every install, the number is not the one that another core has in
+  TTBR0_EL1 for another address space. A rollover restarts the numbers at 2
+  while the other cores keep running under theirs; the kernel that did not
+  keep those numbers back gave them out again within a few commits.
+- #1737, #632, #2026: no caller stops the kernel. An exit has no later try, so
+  its rollover happens while the world stop is held, as by another core: the
+  kernel that needed the stop for a rollover stopped for good there.
 
 GitHub issue #1946, staged first in the same boot because gdb is attached
 before the secondaries start: core 0 waits up to one second of wall time for
@@ -64,15 +53,7 @@ BOOT_TIMEOUT = float(os.environ.get("AFFINITY_GDB_BOOT_TIMEOUT", "120"))
 BATCH_CEILING = float(os.environ.get("GDB_BATCH_TIMEOUT", "600")) - 10.0
 
 LABEL = "kernel/qemu affinity-rollover"
-BUSY_STOPS = 2
-RETRIED = (b"asid rollover: activation retried %d busy world stops, "
-           b"then rolled over\n" % BUSY_STOPS)
-# The fork child's first activation, kernel_process_activate_current_root:
-# the path #584's run met next, once the exec path retried.
-CLONE_RETRIED = (b"asid rollover: clone activation retried %d busy world "
-                 b"stops, then rolled over\n" % BUSY_STOPS)
-# The boot reached the persistent shell after the injection was spent:
-# every later exec activated too.
+# The boot reached the persistent shell.
 BOOT_DONE = b"interactive shell: uart blocked\n"
 FAILED = b"oops: "
 CORE1 = b"smp bringup: core1 "
@@ -93,11 +74,13 @@ WAITS = (
      "secondary_ticks_independent_for", "disable_irq", 2),
 )
 
-# Who commits an activation, and through which function. Each one meets a
-# generation that moved after its prepare, up to COMMIT_ROLLS times and at least
-# once: the first ones come from the boot's fixtures, and the scheduler's and
-# the blocking switch are rare once the machine is idle.
-COMMIT_ROLLS = 8
+# Who commits an activation, and through which function. Each one rolls over up
+# to ROLLS times and at least once: the first ones come from the boot's
+# fixtures, and the scheduler's and the blocking switch are rare once the
+# machine is idle.
+ROLLS = 8
+EXIT = "kernel_process_exit_reserved"
+TTBR_TABLE = 0x0000_FFFF_FFFF_FFFE
 COMMITS = {
     "process_image_commit_current_activation": (
         "kernel_process_activate_stable_root",
@@ -106,7 +89,7 @@ COMMITS = {
         "kernel_process_secondary_start_reserved",
         "kernel_process_schedule_reserved",
         "kernel_process_block_reserved",
-        "kernel_process_exit_reserved"),
+        EXIT),
 }
 
 output = bytearray()
@@ -198,8 +181,29 @@ class ReturnTo(gdb.Breakpoint):
         return self.reached
 
 
-class RolledOverCommit(gdb.Breakpoint):
-    """Advances the ASID generation at the first commits of each caller."""
+def kernel_word(expression: str) -> int:
+    """The address of a kernel word, which every root maps at its own address."""
+    return int(gdb.parse_and_eval(f"(unsigned long)&{expression}"))
+
+
+def read_word(address: int) -> int:
+    word = gdb.selected_inferior().read_memory(address, 8)  # gdb-memory-read: kernel data, CPU stopped at EL1
+    return int.from_bytes(word.tobytes(), "little")
+
+
+def write_word(address: int, value: int) -> None:
+    gdb.selected_inferior().write_memory(address, value.to_bytes(8, "little"))
+
+
+def need_rollover() -> None:
+    """Void every number and exhaust the counter (AsidState's first two words)."""
+    cell = kernel_word("asid_cell")
+    write_word(cell, read_word(kernel_word("asid_last")) + 1)
+    write_word(cell + 8, read_word(cell + 8) + 1)
+
+
+class RollingCommit(gdb.Breakpoint):
+    """Makes the first commits of each caller need a rollover."""
 
     rolls: dict[str, int] = {name: 0 for callers in COMMITS.values()
                              for name in callers}
@@ -210,17 +214,78 @@ class RolledOverCommit(gdb.Breakpoint):
     def stop(self) -> bool:
         where = gdb.execute(f"info symbol {int(gdb.parse_and_eval('$x30')):#x}",
                             to_string=True).split(" ")[0]
-        if self.rolls.get(where, COMMIT_ROLLS) < COMMIT_ROLLS:
-            # AsidState's second word; the lock follows the state.
-            cell = int(gdb.parse_and_eval("(unsigned long)&asid_cell")) + 8
-            inferior = gdb.selected_inferior()
-            # The commit runs in the kernel, which every root maps at its own address.
-            word = inferior.read_memory(cell, 8)  # gdb-memory-read: kernel data, CPU stopped at EL1
-            generation = int.from_bytes(word.tobytes(), "little")
-            inferior.write_memory(cell, (generation + 1).to_bytes(8, "little"))
+        if where == EXIT:
+            ExitUnderStop.release()
+        if self.rolls.get(where, ROLLS) < ROLLS:
+            need_rollover()
             self.rolls[where] += 1
-            print(f"generation {generation} -> {generation + 1} at {where}'s commit",
-                  flush=True)
+        return False
+
+
+class ExitUnderStop(gdb.Breakpoint):
+    """Holds the world stop from an exit's start to its commit."""
+
+    held = 0
+    exits = 0
+
+    def __init__(self):
+        super().__init__(EXIT, internal=True)
+
+    @classmethod
+    def release(cls) -> None:
+        if cls.held:
+            write_word(cls.held, 0)
+            cls.held = 0
+
+    def stop(self) -> bool:
+        claimed = kernel_word("kernel_world_stop")
+        if self.exits < ROLLS and not self.held and read_word(claimed) == 0:
+            write_word(claimed, 1)
+            type(self).held = claimed
+            type(self).exits += 1
+            need_rollover()
+        return False
+
+
+class InvariantStop(gdb.Breakpoint):
+    """The kernel gave up. Its report would wait for the held world stop."""
+
+    chain: str | None = None
+
+    def stop(self) -> bool:
+        type(self).chain = gdb.execute("bt 6", to_string=True)
+        return True
+
+
+class Install(gdb.Breakpoint):
+    """Compares each installed number with the ones the other cores run under."""
+
+    installs = 0
+    shared: str | None = None
+
+    def __init__(self):
+        super().__init__("mmu_activate_root", internal=True)
+
+    def stop(self) -> bool:
+        type(self).installs += 1
+        here = gdb.selected_thread()
+        root, number = (int(gdb.parse_and_eval(f"(unsigned long)${name}"))
+                        for name in ("x0", "x1"))
+        try:
+            for thread in gdb.selected_inferior().threads():
+                if thread.num == here.num:
+                    continue
+                thread.switch()
+                ttbr = int(gdb.parse_and_eval("(unsigned long)$TTBR0_EL1"))
+                other = ttbr & TTBR_TABLE
+                if ttbr >> 48 == number and other != root:
+                    type(self).shared = (
+                        f"core {here.num - 1} installs root {root:#x} under number "
+                        f"{number} while core {thread.num - 1} runs root "
+                        f"{other:#x} under it")
+                    return True
+        finally:
+            here.switch()
         return False
 
 
@@ -229,7 +294,11 @@ class FalseReport(Exception):
 
 
 class FailStop(Exception):
-    """The kernel stopped after a commit that met a new generation."""
+    """The kernel stopped at an activation that needed a rollover."""
+
+
+class SharedNumber(Exception):
+    """Two cores have one number for two address spaces."""
 
 
 def refuse_false_report() -> None:
@@ -283,12 +352,16 @@ def hold_core0_in_waits() -> None:
 
 
 def roll_over_in_commits() -> None:
-    """Run to the shell while commits meet new generations."""
-    breakpoints = [RolledOverCommit(commit) for commit in COMMITS]
+    """Run to the shell while commits roll over."""
+    breakpoints = [RollingCommit(commit) for commit in COMMITS]
+    breakpoints += [ExitUnderStop(), Install(),
+                    InvariantStop("kernel_invariant_stop", internal=True),
+                    InvariantStop("kernel_invariant_stop_with_frame", internal=True)]
 
     def booted() -> bool:
         with output_lock:
-            return BOOT_DONE in bytes(output).replace(b"\r", b"")
+            return (Install.shared is not None or InvariantStop.chain is not None or
+                    BOOT_DONE in bytes(output).replace(b"\r", b""))
 
     while True:
         with output_lock:
@@ -297,15 +370,24 @@ def roll_over_in_commits() -> None:
         outcome, _ = continue_by_ticks(booted, (CORE0_THREAD,), STEP_TICKS)
         with output_lock:
             text, advanced = bytes(output), len(output) > written
-        if FAILED in text:
+        if Install.shared is not None:
+            raise SharedNumber(Install.shared)
+        if InvariantStop.chain is not None or FAILED in text:
             raise FailStop
         if outcome == DONE:
             break
         if not advanced or capture_timeout.expired(time.monotonic()):
-            raise RuntimeError("the boot stalled while commits met new generations")
+            cell = kernel_word("asid_cell")
+            gdb.execute("thread apply all bt 8")
+            raise RuntimeError(
+                "the boot stalled while commits rolled over: "
+                f"{RollingCommit.rolls}, exits under a held stop: "
+                f"{ExitUnderStop.exits}, held now: {bool(ExitUnderStop.held)}, "
+                f"next number {read_word(cell)}, generation {read_word(cell + 8)}")
     for breakpoint_ in breakpoints:
         breakpoint_.delete()
-    missing = [name for name, rolls in RolledOverCommit.rolls.items() if rolls == 0]
+    ExitUnderStop.release()
+    missing = [name for name, rolls in RollingCommit.rolls.items() if rolls == 0]
     if missing:
         raise RuntimeError(f"no commit from {', '.join(missing)}")
 
@@ -317,7 +399,7 @@ def main() -> None:
     timing = AwaitTiming(
         f"{UART_LOG}.await-rollover.jsonl", started, BATCH_CEILING, (), (),
         label=LABEL, origin=f"GDB batch start (UART inactivity {BOOT_TIMEOUT:g}s)",
-        milestones=("bring-up holds", "rolled-over commits", "exec retry", "clone retry", "shell after retries"))
+        milestones=("bring-up holds", "rolled-over commits"))
     try:
         run(timing)
     finally:
@@ -332,43 +414,23 @@ def run(timing) -> None:
     threading.Thread(target=reader, args=(connect(capture_timeout.deadline),),
                      daemon=True).start()
     gdb.execute(f"target remote :{os.environ['AFFINITY_GDB_GDB_PORT']}")
-    gdb.execute(f"set *(unsigned long *)&kernel_process_rollover_busy_injections = {BUSY_STOPS}")
-    gdb.execute(f"set *(unsigned long *)&kernel_process_clone_rollover_busy_injections = {BUSY_STOPS}")
     hold_core0_in_waits()
     timing.record("bring-up holds", True, time.monotonic())
     roll_over_in_commits()
     timing.record("rolled-over commits", True, time.monotonic())
     gdb.execute("detach")
-    while not capture_timeout.expired(time.monotonic()):
-        with output_lock:
-            text = bytes(output).replace(b"\r", b"")
-        for name, marker in (("exec retry", RETRIED), ("clone retry", CLONE_RETRIED)):
-            if marker in text:
-                timing.record(name, True, time.monotonic())
-        refuse_false_report()
-        if FAILED in text:
-            verdict(False, "an activation that met a Busy world stop or a rollover "
-                           "fail-stopped the kernel instead of retrying")
-            return
-        if (CORE1_OK in text and RETRIED in text and CLONE_RETRIED in text and
-                BOOT_DONE in text.split(RETRIED, 1)[1] and
-                BOOT_DONE in text.split(CLONE_RETRIED, 1)[1]):
-            timing.record("shell after retries", True, time.monotonic())
-            verdict(True, f"an exec and a fork child activation each met "
-                          f"{BUSY_STOPS} Busy world stops, retried, rolled "
-                          "the ASID counter over, and the boot finished; "
-                          f"so did {sum(map(len, COMMITS.values()))} callers whose "
-                          "commit met a rollover finished after its prepare; "
-                          f"core 0 held for {HOLD_TICKS} ticks in each of "
-                          f"{len(WAITS)} bring-up waits still reported core 1")
-            return
-        time.sleep(0.1)
-    if RETRIED not in bytes(output):
-        verdict(False, "no exec activation reported the injected Busy world stops")
-    elif CLONE_RETRIED not in bytes(output):
-        verdict(False, "no fork child activation reported the injected Busy world stops")
-    else:
-        verdict(False, "the boot did not reach the shell after the retry")
+    refuse_false_report()
+    with output_lock:
+        reported = CORE1_OK in bytes(output).replace(b"\r", b"")
+    if not reported:
+        raise RuntimeError("core 0 did not report core 1")
+    verdict(True, f"{sum(RollingCommit.rolls.values())} rollovers in "
+                  f"{len(RollingCommit.rolls)} callers, "
+                  f"{ExitUnderStop.exits} of them in an exit while the world stop "
+                  f"was held; in {Install.installs} installs no number was in use "
+                  "on another core for another address space; the boot finished; "
+                  f"core 0 held for {HOLD_TICKS} ticks in each of "
+                  f"{len(WAITS)} bring-up waits still reported core 1")
 
 
 try:
@@ -376,8 +438,12 @@ try:
 except FalseReport as report:
     verdict(False, "core 0 lost a second inside a bring-up wait and reported "
                    f"a core 1 that started and ticks as `{report}`")
+except SharedNumber as shared:
+    verdict(False, f"after a rollover {shared}")
 except FailStop:
-    verdict(False, "a commit that met a rollover finished after its prepare "
-                   f"fail-stopped the kernel: {RolledOverCommit.rolls}")
+    print(InvariantStop.chain, flush=True)
+    verdict(False, "an activation that needed an ASID rollover "
+                   f"stopped the kernel: {RollingCommit.rolls}, "
+                   f"exits under a held stop: {ExitUnderStop.exits}")
 except Exception as error:  # pylint: disable=broad-except
     verdict(False, f"check error: {error}")

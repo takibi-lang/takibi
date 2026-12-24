@@ -204,8 +204,6 @@ DRAIN_FORBIDDEN = {
     "kernel_process_reap_zombie",
     "ordinary_depart_exception",
     "ordinary_depart_ordinary",
-    "kernel_process_rollover_backoff",
-    "asid_rollover_stopped",
     "world_stop_machine_begin",
     "world_stop_machine_begin_holding_probe",
     "world_stop_machine_begin_kind",

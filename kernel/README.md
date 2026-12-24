@@ -348,8 +348,9 @@ make kernelcheck-affinity-gdb-qemu  # force exec argv ENOMEM on both CPUs and ve
                                    # see a syscall dispatch and its handler stay on CPU 1,
                                    # hold core 0 between wait4's two child-list walks
                                    # while a peer child exits in between
-                                   # and make an exec's ASID rollover meet Busy
-                                   # world stops, which it must retry
+                                   # and roll the ASIDs over in every kind of switch
+                                   # while other cores run, and in exits while the
+                                   # world stop is held (#1738, #1737)
 make kernelbuild       # build every maintained kernel target
 make kernelcheck       # build and test every maintained kernel target
 make kernelsh-qemu     # boot QEMU and use the current terminal as the ash UART console
@@ -1525,8 +1526,7 @@ none on CPU 0. `sched` reports the frozen
 scheduler enable/pending bits and process-state counts from the same bounded
 snapshot as `ps`, including its truncation flag. It adds three lines only
 when they are nonzero: `start-refused` (Ready processes a CPU took and gave
-back unstarted -- activation refused, or an ASID rollover's world stop Busy or
-Partial -- and the in-place retries of a stable activation), `virtio-blk
+back unstarted because its address space was refused), `virtio-blk
 completions` (the boot's completion count, slowest and total wait in ticks),
 and `virtio-blk timeouts` (the queue indices, STATUS and INTERRUPT_STATUS at
 the first and latest 20 s request timeout). `current`, `vm`, and `fds`
@@ -1745,8 +1745,7 @@ takes 120 ticks, and requires core 1 to be reported started and ticking.
 Dispatch and reap record
 shell readiness against the remaining batch time; dispatch records its final
 answer against the separate fixed response budget. Rollover and STARVED
-record their required reports against the shared batch ceiling, preserving
-retry ordering and the injected failure verdicts.
+record their required reports against the shared batch ceiling.
 The churn finder records each finite readiness, prompt, DDB and
 heartbeat/verdict wait in `churn-transcript.log.await-<sequence>.jsonl`.
 Each observation uses that wait's existing deadline; deliberate settling

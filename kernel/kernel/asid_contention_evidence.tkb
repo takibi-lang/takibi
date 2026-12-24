@@ -10,12 +10,15 @@
 // to the address space asking; two address spaces holding one number is
 // silent cross-process memory access, with no fault to point at.
 //
-// The detector: asid_assign advances asid_next by exactly one per call, so
+// The detector: asid_assign advances asid_next by one per call, plus one for
+// each number that the last rollover kept back and this run passes over
+// (GitHub issue #1738), at most one per core. So
 //
 //     (asid_next after) - (asid_next before)  <  (calls made)
 //
 // means some call did not advance it -- two cores read the same value and
-// both wrote value+1. Exact, not statistical.
+// both wrote value+1. Exact but for those few kept numbers, against the tens
+// or hundreds that the unlocked counter lost.
 //
 // "Calls made" is this probe's OWN pair of atomic counters and NOT
 // the assign counter asid.tkb used to keep, which was the first version
@@ -108,8 +111,7 @@ private fn asid_contention_report(stage: *u8, advanced: usize,
 }
 
 fn asid_contention_probe() -> bool !{unsafe} {
-    let next_before: usize = asid_next_value();
-    let rollovers_before: usize = asid_rollover_count_value();
+    let (generation_before, next_before, rollovers_before) = asid_counters();
     atomic_word_store(&asid_probe_overlap, 0);
     peer_tally_reset(&asid_probe_tally, kernel_online_core_count());
     atomic_word_store(&asid_probe_armed, 1);
@@ -151,7 +153,8 @@ fn asid_contention_probe() -> bool !{unsafe} {
     let settled: bool = peer_tally_peers_left(&asid_probe_tally,
                                               PeerTickPolicy::Entry);
 
-    let advanced: usize = asid_next_value() - next_before;
+    let (generation_after, next_after, rollovers_after) = asid_counters();
+    let advanced: usize = next_after - next_before;
     let calls: usize = peer_tally_count(&asid_probe_tally, 0) +
                        peer_tally_peers_sum(&asid_probe_tally);
     if (finished == false) {
@@ -164,11 +167,12 @@ fn asid_contention_probe() -> bool !{unsafe} {
                                  calls);
         return false;
     }
-    if (asid_rollover_count_value() != rollovers_before) {
+    if (rollovers_after != rollovers_before) {
         asid_contention_report("rolled-over", advanced, calls);
         return false;
     }
     asid_contention_report("complete", advanced, calls);
     let overlap: usize = atomic_word_load(&asid_probe_overlap);
-    return advanced == calls && overlap > 0;
+    return advanced >= calls && advanced <= calls + KERNEL_MAX_CORES &&
+           overlap > 0;
 }

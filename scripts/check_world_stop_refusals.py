@@ -3,9 +3,9 @@
 
 GitHub issue #632. `world_stop_begin` answers Busy when another core holds
 the stop and Partial when a core did not acknowledge in time. Both are
-ordinary under load: another core may be rolling the same ASID counter over.
-Two activation paths (exec's, and a fork child's first return) answered
-either one with kernel_syscall_fail_stop. #584's four-core churn run then
+ordinary under load: another core may hold the stop.
+Until #1738 an ASID rollover needed one, and two activation paths (exec's, and
+a fork child's first return) answered either one with kernel_syscall_fail_stop. #584's four-core churn run then
 fail-stopped the whole kernel at the ASID counter's first wrap.
 
 The rule: in every WorldStopResult or MachineStopResult Busy/Partial arm

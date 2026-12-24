@@ -20,9 +20,16 @@
 // invalidates every TLB entry, and starts again at 2. ASID 1 remains reserved
 // for the bootstrap/fallback root for the kernel's lifetime. An address space
 // whose recorded generation is not the current one no longer owns its
-// number -- the fallible preparation boundary gives it a fresh one before
-// that root reaches TTBR0_EL1. Assignment itself does not refuse a process;
-// rollover is completed only while every active peer is stopped.
+// number -- its next activation takes a fresh one, in the same hold that
+// writes TTBR0_EL1. Assignment never refuses a process.
+//
+// **A rollover stops no other core (GitHub issue #1738).** The other cores go
+// on running under their numbers, and their TLBs fill again right after the
+// flush. So each core's running number is recorded, and a rollover copies the
+// records: the new generation passes over the copied numbers until the next
+// rollover flushes again, even when the core has left its number, because the
+// entries it made stay behind. Linux's arm64 active_asids and reserved_asids
+// are the same scheme. kernel/models/AsidRollover.tla checks it.
 //
 // Why there is no free list any more, and no linear AsidOwner: a freed
 // ASID used to be returned to a SlotMap so it could be handed out again.
@@ -52,18 +59,19 @@
 //   asid_boot_config.tkb, written once by asid_init's call;
 //   the existing getters remain plain loads. Mint uniqueness and boot order
 //   remain the reviewed source/caller boundary, not a whole-epoch proof.
-// - Every production dynamic-root activation is split into preparation and
-//   commit. Scheduler handoffs reserve their Running target before dropping
-//   ProcessRunGuard; teardown/exec restores run in non-preemptible EL1 with a
-//   fixed logical current process. Both obtain a complete WorldStopped token
-//   before rollover. The unsplit asid_assign() entry remains only in focused
-//   evidence/probe code; root 0 keeps its permanent pre-SMP assignment.
+// - ONLY asid_install_begin RECORDS A RUNNING NUMBER. That every write of
+//   TTBR0_EL1 with a process's root stands between it and asid_install_end is
+//   the reviewed boundary (one function, address_space_install_here):
+//   mmu_activate_root takes plain numbers.
+// - THE FLUSH HAS TO REACH EVERY CORE. mmu_tlb_invalidate_all does on arm64.
+//   On riscv it is this hart's only; an SMP riscv kernel that runs this file
+//   needs a remote fence there (no riscv image runs it yet).
 // - A number is not reused until the next rollover even if the address
 //   space holding it dies immediately. Linux keeps a bitmap and reuses
 //   freed numbers within a generation; here 65534 dynamic assignments
 //   between two whole-TLB invalidations is cheap enough that the bitmap is
 //   not worth its own state. What this costs is measured by
-//   asid_rollover_count(), which the boot suite prints.
+//   rollover_count, which DDB's `vm` prints.
 // - Nothing here ever invalidates by ASID on its own behalf. A rollover
 //   invalidates everything; a page-table change invalidates through
 //   kernel/mm/address_space.tkb, which still knows the number it recorded.
@@ -107,10 +115,13 @@ struct AsidState {
     // Which round of the counter this is. An address space whose recorded
     // stamp is not this value has lost its number.
     generation: usize;
-    // How many times the counter has wrapped. The cost of the scheme, and
-    // the boot suite prints it.
+    // How many times the counter has wrapped. The cost of the scheme.
     rollover_count: usize;
-    // How many numbers have been handed out, for the contention probe.
+    // Per core: the number of its last process root. A core that went on to
+    // root 0 keeps its record, which only costs a number.
+    running: [usize; KERNEL_MAX_CORES];
+    // running as it was at this generation's rollover: not handed out now.
+    kept: [usize; KERNEL_MAX_CORES];
 }
 
 // Zeroed from .bss like every global, which is NOT the starting state
@@ -144,76 +155,54 @@ fn asid_reporter_state() -> (usize, usize, usize) !{unsafe} {
     return (state.generation, state.next, state.rollover_count);
 }
 
-// The four readers below take the lock, which the bare globals they
-// replace did not. Two reasons, and the second is the one that bit: a
-// reader racing a rollover can see the new generation with the old
-// counter, and a probe built on an unlocked read of the counter it is
-// measuring is how the first ASID detector reported handing out more
-// numbers than it asked for (issue #479).
-fn asid_current_generation() -> usize {
-    let guard = locked_cell_take(&asid_cell);
-    let mut state: AsidState = locked_cell_load(guard, &asid_cell);
-    let generation: usize = state.generation;
-    locked_cell_give(&asid_cell, guard);
-    return generation;
-}
-
+// (generation, next number, rollover count) in one hold, for the probes. Two
+// reasons for the lock, and the second is the one that bit: a reader racing a
+// rollover can see the new generation with the old counter, and a probe built
+// on an unlocked read of the counter it is measuring is how the first ASID
+// detector reported handing out more numbers than it asked for (issue #479).
 #[test_only]
-fn asid_rollover_count_value() -> usize {
+fn asid_counters() -> (usize, usize, usize) {
     let guard = locked_cell_take(&asid_cell);
     let mut state: AsidState = locked_cell_load(guard, &asid_cell);
-    let count: usize = state.rollover_count;
+    let counters: (usize, usize, usize) =
+        (state.generation, state.next, state.rollover_count);
     locked_cell_give(&asid_cell, guard);
-    return count;
+    return counters;
 }
 
-// GitHub issue #479: the counter a contention probe compares against. Each
-// successful assign advances asid_next by exactly one, so a delta smaller
-// than the number of calls IS a lost race -- two cores that read the same
-// value both write value+1, and one number gets handed out twice.
-#[test_only]
-fn asid_next_value() -> usize {
+// Starts an install of a process's root on this core: the number that the
+// address space with this stamp runs under from now on, its own while the
+// stamp is current and else a new one, and that number's generation. The
+// caller writes TTBR0_EL1 before it ends the hold, so no rollover falls in
+// between (GitHub issue #2026).
+fn asid_install_begin(cpu: CpuHere, number: usize, stamp: usize)
+        -> (LockedCellGuard[&asid_cell], usize, usize) {
     let guard = locked_cell_take(&asid_cell);
     let mut state: AsidState = locked_cell_load(guard, &asid_cell);
-    let next: usize = state.next;
-    locked_cell_give(&asid_cell, guard);
-    return next;
-}
-
-// GitHub issue #2026: a number is current, and stays so until the hold ends.
-// A rollover runs under the world stop and this cell's lock, so none falls
-// between the comparison and what the caller does with the number.
-must_use variant AsidCurrentHold {
-    RolledOver;
-    Current(LockedCellGuard[&asid_cell]);
-}
-
-fn asid_hold_current(generation: usize) -> AsidCurrentHold {
-    let guard = locked_cell_take(&asid_cell);
-    let mut state: AsidState = locked_cell_load(guard, &asid_cell);
+    let mut value: usize = number;
     // A stamp of 0 is "never assigned"; the generation starts at 1.
-    if (state.generation != generation) {
-        locked_cell_give(&asid_cell, guard);
-        return AsidCurrentHold::RolledOver;
+    if (state.generation != stamp) {
+        let (fresh, _generation) = asid_assign_locked(&state);
+        value = fresh;
     }
-    return AsidCurrentHold::Current(guard);
+    state.running[cpu_here_index(cpu)] = value;
+    locked_cell_store(guard, &asid_cell, state);
+    return (guard, value, state.generation);
 }
 
-fn asid_hold_end(guard: sink LockedCellGuard[&asid_cell]) {
+fn asid_install_end(guard: sink LockedCellGuard[&asid_cell]) {
     locked_cell_give(&asid_cell, guard);
-}
-
-// Does this recorded stamp still name the generation the hardware's TLB is
-// tagged for? A stamp of 0 is "never assigned" and is never current.
-fn asid_generation_is_current(generation: usize) -> bool {
-    if (generation == 0) { return false; }
-    return generation == asid_current_generation();
 }
 
 // The whole cost of the scheme, in one place. Every number is about to be
 // handed out again, so every entry tagged with one has to go.
 private fn asid_rollover(state: borrow &mut AsidState) {
     state.generation = state.generation + 1;
+    // With interrupts masked: these copies and one broadcast flush. Nothing
+    // here waits for another core's software.
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        state.kept[cpu] = state.running[cpu];
+    }
     // Root 0 is shared by every core and never released. Keeping its ASID
     // permanently reserved makes its backing immutable after MMU-off boot;
     // handing out 1 here would force competing cores to refresh that shared
@@ -223,69 +212,9 @@ private fn asid_rollover(state: borrow &mut AsidState) {
     mmu_tlb_invalidate_all();
 }
 
-// The non-blocking half needed by a scheduler that must leave its run lock
-// before stopping peers. RolloverNeeded carries no partial assignment: the
-// counter and generation are unchanged, so the caller can reserve its target,
-// obtain WorldStopped, perform the rollover below, and retry this exact call.
-must_use variant AsidAssignAttempt {
-    Assigned((usize, usize));
-    RolloverNeeded;
-}
-
-fn asid_assign_attempt() -> AsidAssignAttempt {
-    let guard = locked_cell_take(&asid_cell);
-    let mut state: AsidState = locked_cell_load(guard, &asid_cell);
-    if (state.next > asid_highest_value()) {
-        locked_cell_give(&asid_cell, guard);
-        return AsidAssignAttempt::RolloverNeeded;
-    }
-    let value: usize = state.next;
-    state.next = state.next + 1;
-    let generation: usize = state.generation;
-    locked_cell_store(guard, &asid_cell, state);
-    locked_cell_give(&asid_cell, guard);
-    return AsidAssignAttempt::Assigned((value, generation));
-}
-
-// Test support for GitHub issue #632's lane: make the next assignment find
-// the counter exhausted, as the 65533rd assignment of a generation does.
-fn asid_force_rollover_needed() {
-    let guard = locked_cell_take(&asid_cell);
-    let mut state: AsidState = locked_cell_load(guard, &asid_cell);
-    state.next = asid_highest_value() + 1;
-    locked_cell_store(guard, &asid_cell, state);
-    locked_cell_give(&asid_cell, guard);
-}
-
-// Re-check under the ASID lock after the machine has stopped. Another caller
-// may have completed rollover while this caller was obtaining its token, so
-// false means the requested work is already done rather than failure.
-fn asid_rollover_stopped(stopped: borrow MachineStopped[&kernel_world_stop]) -> bool {
-    let guard = locked_cell_take(&asid_cell);
-    let mut state: AsidState = locked_cell_load(guard, &asid_cell);
-    let mut rolled: bool = false;
-    if (state.next > asid_highest_value()) {
-        asid_rollover(&state);
-        locked_cell_store(guard, &asid_cell, state);
-        rolled = true;
-    }
-    locked_cell_give(&asid_cell, guard);
-    return rolled;
-}
-
-// (asid, generation). Cannot fail: the caller that used to have to handle
-// AsidAllocResult::Full has nothing left to handle, which is the point of
-// issue #402.
+// (asid, generation). Cannot fail (issue #402). Evidence only: a number
+// without an install is not recorded as running.
 //
-// **Call this only when switching to the address space that will hold the
-// result.** With one active core, a rollover hands the numbers of every live
-// address space to somebody else while none of them is executing: the one
-// that was is the one being switched away from, and the one that will be is
-// the one taking the number this returns. Assigning at
-// CREATION time instead would roll over underneath a running address
-// space and alias its TLB entries with the new one's -- which is why a
-// new root is created with no ASID at all and gets one at its first
-// activation, the same lifetime Linux gives an mm.
 // GitHub issue #479. Everything below reads and writes asid_next, and two
 // cores that read it together both write value + 1 -- so one number goes to
 // two address spaces, which is what the hardware compares to decide whether
@@ -293,10 +222,10 @@ fn asid_rollover_stopped(stopped: borrow MachineStopped[&kernel_world_stop]) -> 
 // memory access, with no fault to point at. Measured before the lock:
 // 4096 assignments advanced the counter 3974 times.
 //
-// The lock is Mutex rather than TaskMutex for the same reason page.tkb's
-// is: asid_assign is reached from address_space_activate, which pool_lock
-// callers can be inside, and taking a may_block lock under an interrupt
-// mask is the shape that hangs.
+// The lock is Mutex rather than TaskMutex: an install runs inside a switch,
+// under the run lock, and taking a may_block lock under an interrupt mask is
+// the shape that hangs.
+#[test_only]
 fn asid_assign() -> (usize, usize) {
     let guard = locked_cell_take(&asid_cell);
     let mut state: AsidState = locked_cell_load(guard, &asid_cell);
@@ -324,8 +253,20 @@ fn asid_assign_boot() -> (usize, usize) !{mmu_off, unsafe} {
 // asid_width_bits() and asid_highest_value() stay lock-free for the
 // callers that only want to print the width.
 private fn asid_assign_locked(state: borrow &mut AsidState) -> (usize, usize) {
-    if (state.next > asid_highest_value()) { asid_rollover(state); }
-    let value: usize = state.next;
-    state.next = state.next + 1;
+    // A rollover keeps back at most KERNEL_MAX_CORES numbers, of the 254 or
+    // more there are, so the search after one ends.
+    let mut value: usize = 0;
+    while (value == 0) {
+        if (state.next > asid_highest_value()) { asid_rollover(state); }
+        if (asid_is_kept(state, state.next) == false) { value = state.next; }
+        state.next = state.next + 1;
+    }
     return (value, state.generation);
+}
+
+private fn asid_is_kept(state: borrow &mut AsidState, number: usize) -> bool {
+    for cpu: usize in 0..<KERNEL_MAX_CORES {
+        if (state.kept[cpu] == number) { return true; }
+    }
+    return false;
 }

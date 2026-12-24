@@ -3347,8 +3347,8 @@ it, handing the mask from `DAIF.I` to the priority mask, is not a restore.
 The word is checker-only.
 
 A function that must run with IRQs unmasked declares
-`requires_irq_unmasked` (GitHub issue #809). The kernel's world-stop
-back-off does: it waits for the other cores to take the stop's interrupt,
+`requires_irq_unmasked` (GitHub issue #809). A world-stop
+back-off needs it: it waits for the other cores to take the stop's interrupt,
 and two cores retrying with IRQs masked time each other out forever
 (`kernel/models/WorldStopRetry.tla`, variant `maskedbackoff`). The effect
 propagates to every caller, like `requires_devices`, and a function-pointer

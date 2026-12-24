@@ -166,10 +166,9 @@ private fn root_entry_control(
         other_running: borrow ScheduledProcessState[another, ProcessState::Running]) -> bool {
     match process_image_prepare_activation(owner, running) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match process_image_commit_activation(other, other_running, prepared) {
-                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
+                AddressSpaceActivationCommitResult::Invalid => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
         }
@@ -182,10 +181,9 @@ private fn root_entry_control(
         running: borrow ScheduledProcessState[process, ProcessState::Running]) -> bool {
     match process_image_prepare_activation(owner, running) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match process_image_commit_activation(owner, running, prepared) {
-                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
+                AddressSpaceActivationCommitResult::Invalid => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
         }
@@ -199,7 +197,6 @@ private fn root_entry_control(
     let mut handle: ProcessHandle = { owner.pool_index, owner.generation };
     match process_image_prepare_activation(owner, running) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             let guard = process_run_lock();
             let exited = scheduled_process_exit(owner, running);
@@ -217,7 +214,7 @@ private fn root_entry_control(
                     process_run_unlock(removal);
                     let committed: AddressSpaceActivationCommitResult = process_image_commit_activation(reaper, reaping, prepared);
                     match committed {
-                        AddressSpaceActivationCommitResult::Refused(_) => { return false; }
+                        AddressSpaceActivationCommitResult::Invalid => { return false; }
                         AddressSpaceActivationCommitResult::Activated(_) => { return true; }
                     }
                 }
@@ -232,10 +229,9 @@ private fn root_entry_control(
 private fn root_boot_control() -> bool {
     match address_space_prepare_boot_activation() {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match address_space_commit_boot_activation(prepared) {
-                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
+                AddressSpaceActivationCommitResult::Invalid => { return false; }
                 AddressSpaceActivationCommitResult::Activated(root) => {
                     return root_slot_word(address_space_root_slot(root)) == 0;
                 }
@@ -250,10 +246,9 @@ private fn root_boot_control(
         running: borrow ScheduledProcessState[process, ProcessState::Running]) -> bool {
     match process_image_prepare_activation(owner, running) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match address_space_commit_boot_activation(prepared) {
-                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
+                AddressSpaceActivationCommitResult::Invalid => { return false; }
                 AddressSpaceActivationCommitResult::Activated(root) => { return true; }
             }
         }
@@ -267,10 +262,9 @@ private fn root_current_commit_control(
         current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool {
     match process_image_prepare_current_activation(current) {
         AddressSpaceActivationPrepareResult::Invalid => { return false; }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match process_image_commit_current_activation(current, prepared) {
-                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
+                AddressSpaceActivationCommitResult::Invalid => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
         }
@@ -282,7 +276,6 @@ private fn root_current_commit_control(
         current: borrow ProcessCurrent[process, ProcessState::Running]) {
     match process_image_prepare_current_activation(current) {
         AddressSpaceActivationPrepareResult::Invalid => {}
-        AddressSpaceActivationPrepareResult::RolloverNeeded => {}
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             process_image_commit_current_activation(current, prepared);
         }

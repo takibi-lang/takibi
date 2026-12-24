@@ -429,6 +429,16 @@ check_model WorldStop NoUnstoppedRead 8 \
     subset:CInitSubset:NoUnstoppedRead:violated \
     ungatedstart:CInitUngatedStart:NoUnstoppedRead:violated:10
 
+# GitHub issue #2458: ASIDs across a rollover with no core stopped. The
+# violations of nokeep, livekeep and twoholds lie deeper than this length.
+check_model AsidRollover Safety 4 \
+    fixed:CInitFixed:pass:ok \
+    ends:CInitEnds:pass:ok \
+    nokeep:CInitNoKeep:OwnNumbers:ok \
+    livekeep:CInitLiveKeep:OwnTranslations:ok \
+    atprepare:CInitAtPrepare:NoStop:violated \
+    twoholds:CInitTwoHolds:OwnTranslations:ok
+
 # GitHub issue #641: the Busy/Partial retry, any initiator. Liveness is
 # TLC's; Apalache's shallow run checks Safety, which only failstop breaks.
 check_model WorldStopRetry Safety 4 \
