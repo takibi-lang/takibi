@@ -2730,3 +2730,10 @@ from 216 to 280 bytes for its second refresh. No record, pool or lifetime
 changes, so there is nothing to measure at run time. An empty poll loads one
 field instead of an element. A found GEM descriptor costs one more invalidate;
 that cost was not timed. Adopted.
+
+## #2485: a wider RISC-V publish fence (linked images)
+
+One fence of the RISC-V lowering names more accesses: `fence ow, ow` for
+`fence w, ow`, four bytes as before. No riscv32 image has a DMA driver, so none
+contains it. The linked QEMU and RPi5 kernels are byte-identical to those of
+`b615412b7`, whose measurement stands. Adopted.
