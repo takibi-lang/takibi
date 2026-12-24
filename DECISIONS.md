@@ -1014,3 +1014,14 @@ condition below applies, and reports the land afterwards.
   earlier rule that no worker runs on Sonnet. The trial on issue-2308 reported
   every result as the logs have it. [active] #2308
 - 2026-12-24 #2288 #1754 #2336 #2416 padding and byte views (maintainer): the padding of a struct is undefined after a whole-struct assignment, in a call result and in a by-value parameter; the gap and the unused payload bytes of a variant are padding; a byte view of a struct with padding through a reference (`borrow &S`, also `borrow init &S`) is refused. A struct is still sent as bytes after it is cleared, filled field by field and viewed in one function, or when its padding is a named field or it is packed. [active] #2288 #1754 #2336 #2416
+- 2026-12-24 #2493 spelling of a snapshot's read order (agent, on the
+  maintainer's rule of the same day): the outcome says `snapshot first <field>`
+  or `snapshot unordered`; neither is an error. For `first` the lowering is
+  given that field alone, not the element, and the wrapper invalidates the
+  element's lines again after the barrier, because a line fetched before the
+  field was read stays stale where DMA is not coherent. Rejected: an attribute
+  on the struct's field, since one struct can serve two rings and the order
+  belongs to the observation; a separate observation for the flag, which is the
+  two-copy form that authors got wrong; a load-acquire, which orders loads but
+  leaves the stale line; and a rule that `unordered` needs a snapshot with no
+  other outcome, which is stricter than what was decided. [active] #2493
