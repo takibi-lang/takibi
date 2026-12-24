@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "520db7556e3dfae5bbac74f9722520b42068cd9020fa11fd69e45ca7a65a28bc",
-  "workload": "Issue #2227: the compiler refuses to give interrupt-mask guards back out of order, and 15 kernel functions declare irq_masking_guard, a checker-only word.",
+  "source_sha256": "45e43c0634b90a0fcccc7e1a36aebd48ca7b9da77843b27b8fbcc331006270d5",
+  "workload": "Issue #2227: the compiler refuses to give interrupt-mask guards back out of order, 15 kernel functions declare irq_masking_guard, a checker-only word, and the guard taken without a cell's lock has a type of its own.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The pool measurement is reused. The four arm64 kernel objects (QEMU and RPi5, test and production roots) are byte-equal between the compiler of eccdbe430 and this one. No storage, code or allocation is added.",
+  "assessment": "The pool measurement is reused. The four arm64 kernel objects (QEMU and RPi5, test and production roots) are byte-equal between the compiler of eccdbe430 and this one. The new guard type adds one 24-byte accessor and its unwind entry to each object; no other function and no data changes. No storage or allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
