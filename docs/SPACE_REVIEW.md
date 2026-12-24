@@ -2903,3 +2903,15 @@ they are in, and its place in the Ready order. A 16 KiB chunk holds five
 records as before, so no process costs a page more. No pool, no lifetime and
 no allocation is added: a queue is made of links in records that exist, and a
 record leaves its queues before it leaves the pool. Adopted.
+
+## stack-kernel-6: the kernel line on the compiler line, and slices of io storage (object comparison)
+
+The join has the kernel sources of #2151, #2212, #2026, #2154 and #2513 and
+the compiler and the two zeroed evidence slots of the Issue 945 group. Their
+reviews above were measured on either line and are reused: the changes touch
+different functions, and the test-only text on the joined tree is the sum of
+both (955 symbols and 172316 bytes on QEMU, 953 and 171816 on the RPi5). The
+repairs of #2522 and #2499 are verdicts of the compiler: main.o of the QEMU
+kernel and of the RPi5 is byte-identical with the compiler before and after
+them. The compiler allocates 903.5 M words for the QEMU kernel, 903.4 M before
+the repairs, and 999.3 M for the RPi5, 999.2 M before. Adopted.
