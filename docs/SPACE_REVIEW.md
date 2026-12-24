@@ -2621,3 +2621,13 @@ earlier. No allocation changes. On the RPi5, five runs each: fork +0.05 %,
 pipe +0.8 % throughput, hackbench +0.8 % time, all inside the spread. The time
 from a waker's write and exit to its sleeper's return on the same CPU goes
 from 127.7 to 128.4 us (300 rounds in each of two boots). Adopted.
+
+## #2138 debugger words, ASID words and published records (linked images)
+
+Against the branch of #1768, by comparing the linked images: test text grows
+by 96 bytes on QEMU and 128 on the RPi5, production text by 96 and 64. The
+growth is boot code: the ASID words are set by one small function each, and
+the readers of those words keep their instructions. Eight debugger words grow
+from 1 to 8 bytes in BSS (six of them in a production image); the size of the
+BSS span and `usable_ram_start` are the same in every image. No allocation
+changes. Adopted.
