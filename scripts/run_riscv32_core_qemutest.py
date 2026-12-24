@@ -23,10 +23,11 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     the program's end this script stops the guest and has QEMU itself write out
     the registers and the pixels, and compares every pixel, the palette and the
     output enable with fb_picture's own formulas: nothing the kernel or the
-    program says about the picture counts. Requires "core: boot
-    thread ready", the three PASS lines, the program's lines and no FAIL line.
+    program says about the picture counts. Requires the boot line
+    that names S-mode (#2434), "core: boot thread ready", the three PASS lines,
+    the program's lines and no FAIL line.
 
---compile-only compiles the program and both roots and boots nothing: langcheck
+--compile-only compiles the program and each root and boots nothing: langcheck
 runs it, so that a gate that skips riscvcheck compiles them too (#1973).
 
 --soc runs another root of the same core, soc_i9_slides.tkb, in the
@@ -79,6 +80,7 @@ ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
 ASM_ENTRIES = (harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
                + " riscv_trap_exception riscv_trap_interrupt")
 WFI_SYMBOLS = (harness.WFI_SYMBOLS + " cpu_wait_for_interrupt")
+MODE = b"takibi kernel: S-mode\n"
 READY = b"core: boot thread ready"
 PASS = b"PASS riscv32 core: stacks run out and come back"
 PASS_KEY = b"PASS riscv32 core: a key wakes the sleeping hart"
@@ -495,7 +497,7 @@ def soc_program(takibi, out, controls):
         sys.stdout.write(text.decode(errors="replace") + "\n")
         seen = None if bad else frame_fault(frame)
         if not bad and (FAIL in text or not all(
-                want in text for want in (PROGRAM_UP, line) + PROGRAM_KEYS + (END,))):
+                want in text for want in (MODE, PROGRAM_UP, line) + PROGRAM_KEYS + (END,))):
             bad = "a required line is missing or a FAIL line is there"
         if bad or (seen or "").startswith(fault) != (plant is not None) or (
                 plant is None and seen):
@@ -748,7 +750,7 @@ def main(argv):
     sys.stdout.write(text.decode(errors="replace"))
     if FAIL in text or not all(
             line in text.replace(b"\r", b"")
-            for line in (READY, PASS_DTB, PASS, PASS_KEY, PROGRAM_UP, FB_LINE_SEEN)
+            for line in (MODE, READY, PASS_DTB, PASS, PASS_KEY, PROGRAM_UP, FB_LINE_SEEN)
             + PROGRAM_KEYS + (END,)):
         print("FAIL %s: a required line is missing or a FAIL line is there" % LANE,
               file=sys.stderr)
