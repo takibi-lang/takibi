@@ -4570,7 +4570,8 @@ the call out: the parameters are replaced by the arguments, which are
 themselves initializers. The function has no run-time code. A call at run
 time, its use as a function value and as an `--external-entry` are errors, so
 it can return a `no_copy` struct without copying one, and cannot store a fresh
-lock over a live one. Each part of the literal is a literal, a parameter, an
+lock over a live one. One that nothing calls is no unused function, as an
+unused constant is none. Each part of the literal is a literal, a parameter, an
 immutable global, a function's name, or a call of another initializer
 function. The function has no effect, no `where` or `requires` clause and one
 definition, and its result cannot be or hold a permission: an affine or linear

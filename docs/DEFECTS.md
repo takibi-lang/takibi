@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2609 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2610 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 292 |
+| class `worker-slip` (a slip in a worker's own procedure) | 293 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -645,6 +645,7 @@ every total and trend below leaves them out.
 | D3560 | 2026-12-24 | compiler | a mutable global or struct field of a function pointer type started as null, and a call of it jumped to address 0 without unsafe | type system | #2272 |
 | D3561 | 2026-12-24 | compiler | a function's name in a global's struct literal, or a call of an ordinary function there, passed the type check and stopped code generation with a message without a place | type system | #2272 |
 | D3562 | 2026-12-24 | worker-slip | the first version of initializer functions still sent their bodies to code generation, which stopped | test | #2272 |
+| D3563 | 2026-12-24 | worker-slip | a kernel library with an initializer function reported it as an unused function in every program that does not call it | test | #2272 |
 | D3580 | 2026-12-24 | compiler | two guards that restore the interrupt mask could be given back oldest first, which can unmask interrupts under the newer one while it still counts as proof of masking | type system | #2227 |
 | D3581 | 2026-12-24 | kernel | 15 functions that take a masking guard did not declare irq_masking_guard, so the interrupt rules did not see LockedCell, the masked pools and the attempts on a lock | type system | #2227 |
 | D3582 | 2026-12-24 | compiler | a struct that holds a guard lost its lock order and interrupt rules when it was declared before the inner holder, or stored the guard under exists | type system | #2227 |

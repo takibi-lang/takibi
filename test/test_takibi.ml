@@ -34005,6 +34005,11 @@ let hook_initial: Hook = { one, 5 };
       ignore (infer_files (user {|let mut c: Cell(Hook) = cell_initial(hook_initial);
 let mut table: [Cell(Hook); 2] = { cell_initial(hook_initial), cell_initial(hook_initial) };
 let mut w: Word = word_initial(3);|})));
+    t "an unused one is no unused function, like an unused constant" `Quick (fun () ->
+      Alcotest.(check (list string)) "unused" []
+        (List.filter_map (function
+           | Unused_functions.Unused f -> Some f.Ast.name | _ -> None)
+           (unused_errors (owner ^ "fn main() { let n = at_run_time(); }"))));
     t "the value reaches the image and the function does not" `Quick (fun () ->
       expect_codegen_ok (owner ^ hook ^
         "let mut c: Cell(Hook) = cell_initial(hook_initial);") ();

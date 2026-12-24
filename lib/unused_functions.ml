@@ -107,6 +107,9 @@ let check ~external_entries ~check_files (prog : toplevel list) (types : program
        check on by default and no --check-unused-file, they must not be
        candidates. *)
     not (String.starts_with ~prefix:"<builtin" (Ast.source_file_of_loc f.def_loc)) &&
+    (* GitHub issue #2272: an initializer function is a constant with
+       parameters. It has no code, and an unused constant is not reported. *)
+    not (Initializer_function.is f) &&
     (check_files = [] || StringSet.mem (def_file f) check_set) in
   (* GitHub issue #1638 (D65): outside a test program a #[test_only]
      function is dropped, so it is no unused candidate, and one the roots
