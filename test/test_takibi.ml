@@ -46516,7 +46516,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       with_ir "let mut a: usize = 1;" (fun types prog ->
         let prog = List.map (function
           | Ast.LetDef (n, t, Some e, al, m, p, loc) ->
-              Ast.LetDef (n, t, Some { e with desc = Ast.Deref e }, al, m, p, loc)
+              Ast.LetDef (n, t, Some { e with desc = Ast.StructLit [] }, al, m, p, loc)
           | item -> item) prog in
         Alcotest.(check (list string)) "names" ["a"]
           (List.map fst (snd (Ir_lower.program_of (Ir_lower.context types prog) prog ~entries:[] [])))));
