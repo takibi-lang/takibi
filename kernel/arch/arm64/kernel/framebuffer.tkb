@@ -1,0 +1,7 @@
+// The framebuffer that kernel/kernel/syscall.tkb serves as /dev/fb0 (GitHub
+// issue #1563): none on arm64 (decision D69 on #1628).
+//
+// Current limitations (2026-12-24):
+// - One answer for every arm64 platform. A platform that gets a framebuffer
+//   needs a choice of its own here, and user_device_pte_flags an encoding.
+use "kernel/drivers/video/framebuffer_absent.tkb";

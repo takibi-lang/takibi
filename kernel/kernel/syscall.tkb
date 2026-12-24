@@ -20,6 +20,9 @@ use "kernel/kernel/ext2_inode_cache.tkb";
 use "kernel/fs/ext2/ext2_syscall.tkb";
 use "kernel/fs/procfs.tkb";
 use "kernel/drivers/serial/uart_rx_ring.tkb";
+use "kernel/arch/@/kernel/framebuffer.tkb";
+use "kernel/drivers/video/framebuffer_answer.tkb";
+use "kernel/mm/device_window.tkb";
 use "kernel/drivers/serial/terminal.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
 use "kernel/net/socket_capability.tkb";
@@ -1633,6 +1636,15 @@ private fn syscall_mmap_file(reader: borrow &SyscallExt2Reader,
     return SyscallAction::Resume(address);
 }
 
+// The byte offset of a file mapping's page `count`. The offset of mmap2 (ilp32)
+// is in pages and can name one that no usize reaches. That page is past the end
+// of every file here, and so is the last page a usize reaches.
+private inline fn syscall_mmap_file_offset(count: usize) -> usize {
+    let last: usize = ~(0 as usize) / PAGE_SIZE;
+    if (count > last) { return last * PAGE_SIZE; }
+    return count * PAGE_SIZE;
+}
+
 // The descriptor and the mode of a file mapping, in Linux's order (mm/mmap.c
 // ksys_mmap_pgoff and do_mmap): a closed descriptor is EBADF, a zero length
 // EINVAL, one not open for reading EACCES, and a kind with nothing to map
@@ -1654,6 +1666,8 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
         UnifiedFdKind::PipeWrite => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::ZeroDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
         UnifiedFdKind::NullDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
+        // syscall_mmap_framebuffer maps it, on a machine that has one.
+        UnifiedFdKind::Framebuffer => { return SyscallAction::Resume(LINUX_ENODEV); }
     }
     let write_execute: usize = LINUX_PROT_WRITE | LINUX_PROT_EXEC;
     if (len == 0 || len > ~(0xFFF as usize) ||
@@ -1672,6 +1686,75 @@ private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
     return syscall_mmap_file(reader, current_authority, addr,
         (len + PAGE_SIZE - 1) & ~(0xFFF as usize),
         (flags & LINUX_MAP_FIXED) != 0, protection, inode, off);
+}
+
+private fn syscall_framebuffer_ioctl(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        request: usize, address: usize) -> SyscallAction !{unsafe} {
+    match framebuffer_ioctl(current_authority, request, address) {
+        FramebufferIoctl::Done => { return SyscallAction::Resume(0); }
+        FramebufferIoctl::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        FramebufferIoctl::Invalid => { return SyscallAction::Resume(LINUX_EINVAL); }
+        FramebufferIoctl::Unknown => { return SyscallAction::Resume(LINUX_ENOTTY); }
+    }
+}
+
+// GitHub issue #1563: mmap of /dev/fb0. The pages are the device's own, all
+// mapped here, so no fault maps one later. As Linux's vm_iomap_memory
+// (mm/memory.c), a range that leaves the buffer is EINVAL. A private or fixed
+// mapping is EINVAL too, where Linux has both.
+private fn syscall_mmap_framebuffer(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, length: usize, prot: usize, flags: usize, raw_offset: usize)
+        -> SyscallAction !{unsafe} {
+    if ((flags & LINUX_MAP_TYPE) != LINUX_MAP_SHARED || (flags & LINUX_MAP_FIXED) != 0 ||
+        (prot & LINUX_PROT_EXEC) != 0 || length == 0 || length > ~(0xFFF as usize)) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    // Linux's do_mmap: a shared mapping needs a descriptor open for reading,
+    // and for writing when it asks to write.
+    let process: usize = kernel_syscall_process_key();
+    let writable: bool = (prot & LINUX_PROT_WRITE) != 0;
+    if (unified_device_allows(process, fd, false) == false ||
+        (writable && unified_device_allows(process, fd, true) == false)) {
+        return SyscallAction::Resume(LINUX_EACCES);
+    }
+    let skipped: usize = match user_abi_mmap_offset(user_abi_current(), raw_offset) {
+        UserAbiMmapOffset::Misaligned => { return SyscallAction::Resume(LINUX_EINVAL); }
+        UserAbiMmapOffset::Pages(count) => { count }
+    };
+    let pages: usize = (length + PAGE_SIZE - 1) / PAGE_SIZE;
+    let whole: usize = framebuffer_pages();
+    if (skipped > whole || pages > whole - skipped) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
+    let root: usize = root_slot_word(address_space_root_slot(root_space));
+    // Marked as a file's pages are: none of them is anonymous memory, so no
+    // fault and no madvise may put a zeroed page there (#2371).
+    match mmap_region_take(root, pages, true) {
+        MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
+        MmapRegionTake::Taken(first) => {
+            for k: usize in 0..<pages {
+                let mut mapped: bool = false;
+                match framebuffer_frame(skipped + k) {
+                    UserDeviceFrameResult::Outside => {}
+                    UserDeviceFrameResult::Frame(page) => {
+                        match address_space_map_device(root_space, first + k, page, writable) {
+                            AddressSpacePteWriteResult::Invalid => {}
+                            AddressSpacePteWriteResult::OutOfMemory => {}
+                            AddressSpacePteWriteResult::Written => { mapped = true; }
+                        }
+                    }
+                }
+                if (mapped == false) {
+                    mmap_region_unmap(root_space, first, first + pages - 1);
+                    return SyscallAction::Resume(LINUX_ENOMEM);
+                }
+            }
+            return SyscallAction::Resume(USER_TEXT_VA + first * PAGE_SIZE);
+        }
+    }
 }
 
 // GitHub issue #1151: madvise(2) advice values (include/uapi/asm-generic/
@@ -2583,6 +2666,7 @@ private fn kernel_dup_target_close(new_fd: usize) -> KernelDupTarget !{unsafe} {
         UnifiedFdKind::PipeWrite => { return kernel_dup_target_drop(new_fd); }
         UnifiedFdKind::ZeroDevice => { return kernel_dup_target_drop(new_fd); }
         UnifiedFdKind::NullDevice => { return kernel_dup_target_drop(new_fd); }
+        UnifiedFdKind::Framebuffer => { return kernel_dup_target_drop(new_fd); }
     }
 }
 
@@ -3961,7 +4045,8 @@ private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeek
 // accepts a rewind or a current-position query, both with displacement 0;
 // a pipe, socket or terminal is ESPIPE (their files are not FMODE_LSEEK);
 // /dev/null and /dev/zero answer 0 for any offset and whence, as
-// null_lseek (drivers/char/mem.c). An unused descriptor is EBADF.
+// null_lseek (drivers/char/mem.c); /dev/fb0, which has no position here, is
+// ESPIPE. An unused descriptor is EBADF.
 fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
     match unified_fd_kind(kernel_syscall_process_key(), fd) {
         UnifiedFdKind::Empty => { return LINUX_EBADF; }
@@ -3974,6 +4059,7 @@ fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, wh
         UnifiedFdKind::PipeWrite => { return LINUX_ESPIPE; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
+        UnifiedFdKind::Framebuffer => { return LINUX_ESPIPE; }
     }
 }
 
@@ -4362,6 +4448,8 @@ fn syscall_write_segment_with(slot: borrow SyscallSlot[0],
                 }
                 return SyscallIoResult::Transferred(length);
             }
+            // GitHub issue #1563: the pixels are reached through mmap alone.
+            UnifiedFdKind::Framebuffer => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             UnifiedFdKind::ZeroDevice => {
                 if (unified_device_allows(process, fd, true) == false) {
                     return SyscallIoResult::Errno(LINUX_EBADF);
@@ -5194,6 +5282,8 @@ fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow Sys
                 }
                 return SyscallIoResult::Transferred(0);
             }
+            // GitHub issue #1563: the pixels are reached through mmap alone.
+            UnifiedFdKind::Framebuffer => { return SyscallIoResult::Errno(LINUX_EINVAL); }
             // GitHub issue #1978: a write-only /dev/zero is EBADF to read,
             // vfs_read's FMODE_READ check.
             UnifiedFdKind::ZeroDevice => {
@@ -5484,6 +5574,7 @@ fn syscall_poll_fd_ready(fd: usize) -> (bool, usize) {
         // DEFAULT_POLLMASK whatever the access mode.
         UnifiedFdKind::ZeroDevice => { return (true, POLLIN | POLLOUT); }
         UnifiedFdKind::NullDevice => { return (true, POLLIN | POLLOUT); }
+        UnifiedFdKind::Framebuffer => { return (true, POLLIN | POLLOUT); }
         UnifiedFdKind::PipeRead => { return syscall_poll_pipe(process, fd); }
         UnifiedFdKind::PipeWrite => { return syscall_poll_pipe(process, fd); }
     }
@@ -8816,6 +8907,7 @@ fn syscall_fcntl_admits(fd: usize, cmd: usize) -> usize {
         UnifiedFdKind::PipeWrite => { return 0; }
         UnifiedFdKind::ZeroDevice => { return 0; }
         UnifiedFdKind::NullDevice => { return 0; }
+        UnifiedFdKind::Framebuffer => { return 0; }
     }
 }
 
@@ -10358,12 +10450,13 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
     }
 }
 
-// The zero device needs no inode or file position. Its object participates
-// in the same descriptor reference lifecycle as other stateless objects.
-// GitHub issue #1978: any of the three access modes opens it, as Linux's
-// zero_fops (drivers/char/mem.c), whose writes are write_null's; it was
-// EACCES for O_WRONLY and O_RDWR.
-private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
+// Opens a device that has no inode and no file position: /dev/zero, /dev/null
+// (GitHub issue #1846) and /dev/fb0 (#1563). Its object takes part in the same
+// descriptor reference lifecycle as other stateless objects. Any of the three
+// access modes opens it, as Linux's zero_fops (drivers/char/mem.c; #1978), and
+// O_CREAT and O_TRUNC change nothing.
+private fn syscall_open_device(kind: UnifiedFdKind, flags: usize)
+        -> SyscallAction !{unsafe} {
     let access_mode: usize = flags & 3;
     if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
     let process: usize = kernel_syscall_process_key();
@@ -10371,11 +10464,12 @@ private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
         UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
         UnifiedFdAllocResult::Allocated(allocated) => { allocated }
     };
-    match unified_zero_device_open(process, fd, access_mode as u32) {
+    match unified_device_open(process, fd, kind, access_mode as u32) {
         UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
         UnifiedOpenResult::Ok => {}
     }
+    if (framebuffer_present() && kind == UnifiedFdKind::Framebuffer) { framebuffer_opened(); }
     if ((flags & LINUX_O_CLOEXEC) != 0) {
         match unified_fd_set_close_on_exec(process, fd, true) {
             UnifiedFdResult::Ok => {}
@@ -10385,28 +10479,24 @@ private fn syscall_open_zero_device(flags: usize) -> SyscallAction !{unsafe} {
     return SyscallAction::Resume(fd);
 }
 
-// GitHub issue #1846: /dev/null, like the zero device, has no inode. Any
-// of the three access modes opens it; O_CREAT and O_TRUNC change nothing.
-private fn syscall_open_null_device(flags: usize) -> SyscallAction !{unsafe} {
-    let access_mode: usize = flags & 3;
-    if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
-    let process: usize = kernel_syscall_process_key();
-    let fd: usize = match unified_fd_alloc(process, 0) {
-        UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
-        UnifiedFdAllocResult::Allocated(allocated) => { allocated }
-    };
-    match unified_null_device_open(process, fd, access_mode as u32) {
-        UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
-        UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
-        UnifiedOpenResult::Ok => {}
-    }
-    if ((flags & LINUX_O_CLOEXEC) != 0) {
-        match unified_fd_set_close_on_exec(process, fd, true) {
-            UnifiedFdResult::Ok => {}
-            UnifiedFdResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
+must_use variant SyscallDeviceName { None; Device(UnifiedFdKind); }
+
+// The devices that openat knows by their absolute path. Their names need no
+// file system, so they are looked at before one is asked for: a machine
+// without a block device has them too.
+private fn syscall_device_name(start: usize, path_name: borrow []u8) -> SyscallDeviceName {
+    if (start != 1) { return SyscallDeviceName::None; }
+    match path_name[0..<path_name.len] {
+        bs"dev/zero" => { return SyscallDeviceName::Device(UnifiedFdKind::ZeroDevice); }
+        bs"dev/null" => { return SyscallDeviceName::Device(UnifiedFdKind::NullDevice); }
+        bs"dev/fb0" => {
+            if (framebuffer_present()) {
+                return SyscallDeviceName::Device(UnifiedFdKind::Framebuffer);
+            }
         }
+        _ => {}
     }
-    return SyscallAction::Resume(fd);
+    return SyscallDeviceName::None;
 }
 
 private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
@@ -10416,10 +10506,6 @@ private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow S
     // openat(dirfd, pathname, flags) without O_CREAT: absolute paths start
     // at the ext2 root; relative paths use an open directory fd (or
     // AT_FDCWD, whose unsigned value lies outside the descriptor namespace).
-    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
-        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
-        SyscallFilesystemReady::Configured(found) => { found }
-    };
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
         SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
@@ -10428,19 +10514,14 @@ private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow S
     let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
-    match path_name {
-        bs"dev/zero" => {
-            if (path_name_span.start == 1) {
-                return syscall_open_zero_device(x2);
-            }
-        }
-        bs"dev/null" => {
-            if (path_name_span.start == 1) {
-                return syscall_open_null_device(x2);
-            }
-        }
-        _ => {}
+    match syscall_device_name(path_name_span.start, path_name) {
+        SyscallDeviceName::None => {}
+        SyscallDeviceName::Device(kind) => { return syscall_open_device(kind, x2); }
     }
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
+        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
     let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
@@ -10499,10 +10580,6 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     let create: bool = (x2 & LINUX_O_CREAT) != 0;
     let exclusive: bool = create && (x2 & LINUX_O_EXCL) != 0;
     let truncate: bool = (x2 & LINUX_O_TRUNC) != 0;
-    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
-        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
-        SyscallFilesystemReady::Configured(found) => { found }
-    };
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
         SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
@@ -10515,21 +10592,17 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     // O_CREAT|O_TRUNC; the device exists, so only O_EXCL refuses it.
     // #1978: `>/dev/zero` and `<>/dev/zero` likewise; they fell through
     // to the ext2 lookup.
-    match path_name {
-        bs"dev/null" => {
-            if (path_name_span.start == 1) {
-                if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
-                return syscall_open_null_device(x2);
-            }
+    match syscall_device_name(path_name_span.start, path_name) {
+        SyscallDeviceName::None => {}
+        SyscallDeviceName::Device(kind) => {
+            if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
+            return syscall_open_device(kind, x2);
         }
-        bs"dev/zero" => {
-            if (path_name_span.start == 1) {
-                if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
-                return syscall_open_zero_device(x2);
-            }
-        }
-        _ => {}
     }
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
+        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
     let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
         SyscallPathStart::Inode(inode) => { inode }
@@ -11208,6 +11281,10 @@ private fn syscall_fstat(reader: borrow &SyscallExt2Reader, current_authority: b
         }
         UnifiedFdKind::NullDevice => {
             return syscall_stat_write_special(current_authority, address, 0x21B6, 0x103);
+        }
+        // Char 29:0, as Linux's fb0 (Documentation/admin-guide/devices.txt).
+        UnifiedFdKind::Framebuffer => {
+            return syscall_stat_write_special(current_authority, address, 0x2180, 0x1D00);
         }
     }
 }
@@ -13035,6 +13112,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_ext2_reader(ext2_reader, frame, syscall_fstat(ext2_reader, current_authority, fd, statbuf), current_authority);
     }
 
+    if (number == AARCH64_NR_IOCTL && framebuffer_present() &&
+        unified_fd_kind(kernel_syscall_process_key(), x0) == UnifiedFdKind::Framebuffer) {
+        return syscall_finish_current(frame,
+            syscall_framebuffer_ioctl(current_authority, x1, x2), current_authority);
+    }
     if (number == AARCH64_NR_IOCTL) {
         // GitHub issue #2368: do_vfs_ioctl (fs/ioctl.c) answers these two
         // for every kind of descriptor before the file's own ioctl.
@@ -13353,6 +13435,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
             UnifiedFdKind::NullDevice => {
+                return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
+            }
+            UnifiedFdKind::Framebuffer => {
                 return syscall_close_plain_with_slot(ext2_reader, frame, x0, current_authority);
             }
         }
@@ -14124,18 +14209,27 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let fd: usize = x4;
         // GitHub issue #2371: the sixth argument is in the entry frame; an
         // in-kernel probe has none and maps from 0.
-        let mut off: usize = 0;
+        let mut raw_offset: usize = 0;
         let entered: MaybeFrame = match frame {
             MaybeFrame::NoFrame => { MaybeFrame::NoFrame }
             MaybeFrame::Frame(entry) => {
-                off = frame_syscall_argument_five(entry);
+                raw_offset = frame_syscall_argument_five(entry);
                 MaybeFrame::Frame(entry)
             }
         };
         if ((flags & LINUX_MAP_ANONYMOUS) == 0) {
-            if (off % PAGE_SIZE != 0) {
-                return syscall_finish_ext2_reader(ext2_reader, entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            if (framebuffer_present() &&
+                unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Framebuffer) {
+                return syscall_finish_current(entered,
+                    syscall_mmap_framebuffer(current_authority, fd, len, prot, flags, raw_offset),
+                    current_authority);
             }
+            let off: usize = match user_abi_mmap_offset(user_abi_current(), raw_offset) {
+                UserAbiMmapOffset::Misaligned => {
+                    return syscall_finish_ext2_reader(ext2_reader, entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+                }
+                UserAbiMmapOffset::Pages(count) => { syscall_mmap_file_offset(count) }
+            };
             return syscall_finish_ext2_reader(ext2_reader, entered, syscall_mmap_descriptor(
                 ext2_reader, current_authority, addr, len, prot, flags, fd, off), current_authority);
         }

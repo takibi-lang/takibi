@@ -6,3 +6,7 @@
 // without the whole of kernel/mm/address_space.tkb.
 enum UserProtection { Rx; R; RwXn; }
 enum UserPteProtection { Rx; R; RwXn; Invalid; }
+
+// GitHub issue #1563: the attributes of a user leaf for device memory, or
+// none, where the arch has no encoding with the right memory type.
+must_use variant UserDevicePteFlags { NoMemoryType; Flags(usize); }

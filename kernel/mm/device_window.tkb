@@ -1,0 +1,60 @@
+// Device memory a process may map (GitHub issues #1563, #1628): a window of
+// whole pages that a driver names once at boot, and one page of it. mmap of
+// /dev/fb0 is the use. kernel/mm/address_space.tkb maps a UserDeviceFrame and
+// nothing else as a device leaf, and only this file makes one, from a window
+// and a page number it has checked. So a process cannot reach a page that no
+// window holds, whatever offset and length it asks for.
+//
+// Current limitations (2026-12-24). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - The driver is trusted that the pages it names are its device's, to the
+//   last byte of the last page: a process gets whole pages. The one caller is
+//   kernel/drivers/video/fbdev.tkb.
+// - That no page belongs to the page allocator is not checked here but when a
+//   page is mapped (address_space_map_device).
+// - A window is never taken back, so a device cannot go away.
+use "kernel/lib/boot_once.tkb";
+use "kernel/mm/page.tkb";
+
+struct UserDeviceWindow {
+    private base: usize;
+    private pages: usize;
+}
+
+struct UserDeviceFrame { private physical: usize; }
+
+must_use variant UserDeviceWindowResult {
+    // Not a whole number of pages from a page boundary, empty, or past the
+    // end of the address space.
+    Refused;
+    Window(UserDeviceWindow);
+}
+
+must_use variant UserDeviceFrameResult {
+    Outside;
+    Frame(UserDeviceFrame);
+}
+
+fn user_device_window(phase: borrow BootPhase[boot], base: usize, bytes: usize)
+        -> UserDeviceWindowResult {
+    if (base % PAGE_SIZE != 0 || bytes % PAGE_SIZE != 0 || bytes == 0
+        || base > ~(0 as usize) - bytes) {
+        return UserDeviceWindowResult::Refused;
+    }
+    let mut window: UserDeviceWindow = { base, bytes / PAGE_SIZE };
+    return UserDeviceWindowResult::Window(window);
+}
+
+fn user_device_window_pages(window: UserDeviceWindow) -> usize {
+    return window.pages;
+}
+
+fn user_device_frame(window: UserDeviceWindow, page: usize) -> UserDeviceFrameResult {
+    if (page >= window.pages) { return UserDeviceFrameResult::Outside; }
+    let mut frame: UserDeviceFrame = { window.base + page * PAGE_SIZE };
+    return UserDeviceFrameResult::Frame(frame);
+}
+
+inline fn user_device_frame_physical(frame: UserDeviceFrame) -> usize {
+    return frame.physical;
+}

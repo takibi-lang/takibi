@@ -82,8 +82,8 @@ let SYSCALL_RV32_TABLE: [u16; 102] = {
     178, 178,    // gettid
     214, 214,    // brk
     215, 215,    // munmap
-    222, 222,    // mmap2: only anonymous mappings, so its page-unit
-                 // offset is never read
+    222, 222,    // mmap2: its offset is in pages, not bytes
+                 // (user_abi_mmap_offset)
     226, 226,    // mprotect
     261, 261,    // prlimit64 (rlimit64: same layout)
     278, 278,    // getrandom

@@ -148,12 +148,14 @@ fn user_page_allows(pte: usize, mode: UserAccessMode) -> bool {
     return user_page_readable(pte);
 }
 
-// 0 = not present, 1 = text (RX), 2 = rodata (R), 3 = data/heap/stack (RW+XN).
+// 0 = not present, 1 = text (RX), 2 = rodata (R), 3 = data/heap/stack (RW+XN),
+// 4 = a device frame (#1563), whose protection stays what mmap gave it.
 // `root` is the address-space slot to check against -- GitHub issue #263:
 // this used to always read root 0 via user_pte_read regardless of which
 // process's buffer was actually being validated.
 private fn user_page_class_at(root: AddressSpaceRoot, index: usize) -> usize {
     let pte: usize = address_space_pte_read(root, index);
+    if (user_pte_is_device(pte)) { return 4; }
     match user_pte_protection(pte) {
         UserPteProtection::Rx => { return 1; }
         UserPteProtection::R => { return 2; }

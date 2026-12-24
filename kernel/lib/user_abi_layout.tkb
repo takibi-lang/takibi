@@ -96,6 +96,21 @@ inline fn user_abi_u64_argument(abi: UserAbi, low: usize, high: usize) -> u64 {
     }
 }
 
+// mmap's offset in pages. lp64 passes it in bytes, and one that is not whole
+// pages is EINVAL; ilp32 has only mmap2, which passes it in 4096-byte units
+// whatever the page size.
+must_use variant UserAbiMmapOffset { Misaligned; Pages(usize); }
+
+inline fn user_abi_mmap_offset(abi: UserAbi, raw: usize) -> UserAbiMmapOffset {
+    match abi {
+        UserAbi::Lp64 => {
+            if (raw % 4096 != 0) { return UserAbiMmapOffset::Misaligned; }
+            return UserAbiMmapOffset::Pages(raw / 4096);
+        }
+        UserAbi::Ilp32 => { return UserAbiMmapOffset::Pages(raw); }
+    }
+}
+
 // lseek's arguments as the ABI passes them. lp64: lseek(fd, offset, whence)
 // returns the position. ilp32 has only llseek(fd, offset_high, offset_low,
 // result, whence) at the same number: the loff_t comes high word first and

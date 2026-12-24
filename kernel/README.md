@@ -255,6 +255,26 @@ both targets, as was QEMU BSS.
 The bounded QEMU boot exercised duplicate, fork, close and read. All 22
 pool accounting rows matched that base.
 
+## Framebuffer device
+
+`/dev/fb0` (GitHub issue #1563) is Linux's fbdev interface to a framebuffer of
+the takibi-hardware contract: `kernel/drivers/video/fb.tkb` is the device,
+`kernel/drivers/video/fbdev.tkb` the ioctls, and `kernel/kernel/syscall.tkb`
+the descriptor and `mmap` (`kernel/SYSCALLS.md`, rows 29 and 222). It exists
+where a platform calls `fbdev_attach` at boot, which today is the riscv32 image
+of `riscv32-core-qemu`; arm64 links
+`kernel/drivers/video/framebuffer_absent.tkb` (`kernel/arch/@/kernel/framebuffer.tkb`
+chooses) and has no such name.
+
+A process can map the whole pages that hold the picture and no other:
+`kernel/mm/device_window.tkb` makes every device frame from a page number it
+has checked against the window, and `address_space_map_device` maps nothing
+else and refuses a frame the page allocator manages. Such a leaf holds no
+mapping reference. Its memory type is the architecture's business
+(`user_device_pte_flags`): an Sv32 leaf has none, the physical address decides,
+and the takibi-hardware SoC has no cache in front of the framebuffer window;
+arm64 has no encoding for it yet and refuses.
+
 ## procfs and /proc/takibi
 
 `kernel/fs/procfs.tkb` serves a small, Linux-shaped `/proc`: the root,

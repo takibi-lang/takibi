@@ -1,20 +1,32 @@
 // GitHub issue #1563: the first program that riscv32 runs in U, built into
 // the kernel image of riscv32-core-qemu and started as PID 1. It says its
-// name, which it has from argv[0], asks the terminal for single keys without
-// echo, reads two and says which, and leaves with a status that is counted in
-// its own data.
+// name, which it has from argv[0], draws a picture through a mapping of
+// /dev/fb0 (slice 30), asks the terminal for single keys without echo, reads
+// two and says which, and leaves with a status that is counted in its own data.
+//
+// The picture is for the lane, which reads the device's memory and compares
+// every pixel: scripts/run_riscv32_core_qemutest.py has the same formulas for
+// the pixels and the palette.
 //
 // Current limitations (2026-12-24):
 // - A test program: it checks no more than its lines and its status show.
 // - No global and no string here: start.S says why, and holds them.
 extern fn user_syscall(number: usize, a: usize, b: usize, c: usize) -> usize;
+extern fn user_syscall6(number: usize, a: usize, b: usize, c: usize, d: usize,
+                        e: usize, f: usize) -> usize;
 extern fn program_up() -> *u8;
+extern fn program_fb_path() -> *u8;
+extern fn program_fb_text() -> *u8;
+extern fn program_fb_failed() -> *u8;
+extern fn program_space() -> *u8;
 extern fn program_key_text() -> *u8;
 extern fn program_newline() -> *u8;
 // In the data segment (40 at the start), and in the bss.
 extern fn program_status() -> *usize;
 extern fn program_termios() -> *u32;
 extern fn program_key() -> *u8;
+// 512 bytes for the framebuffer's records and the palette.
+extern fn program_fb_buffer() -> *u8;
 
 const SYS_IOCTL: usize = 29;
 const SYS_READ: usize = 63;
@@ -24,6 +36,23 @@ const TCSETS: usize = 0x5402;
 const TEXT_MAX: usize = 32;
 const TERMIOS_BYTES: usize = 36;
 const DEEP_BYTES: usize = 9000;
+const SYS_OPENAT: usize = 56;
+const SYS_CLOSE: usize = 57;
+const SYS_MMAP2: usize = 222;
+const SYS_MPROTECT: usize = 226;
+const AT_FDCWD: usize = 0xFFFFFF9C;
+const O_RDWR: usize = 2;
+const PROT_READ: usize = 1;
+const PROT_READ_WRITE: usize = 3;
+const MAP_SHARED: usize = 1;
+const EINVAL: usize = 0xFFFFFFEA;
+const EACCES: usize = 0xFFFFFFF3;
+const PAGE_BYTES: usize = 4096;
+const FBIOGET_VSCREENINFO: usize = 0x4600;
+const FBIOGET_FSCREENINFO: usize = 0x4602;
+const FBIOPUTCMAP: usize = 0x4605;
+// struct fb_cmap, then its three channels of 16 values of 16 bits.
+const CMAP_CHANNELS: usize = 32;
 // 0 to 8999, each modulo 256, less the first 36.
 const DEEP_SUM: usize = 1142550;
 
@@ -65,10 +94,130 @@ private fn read_key(name: *u8) !{unsafe} {
     status[0] = status[0] + 1;
 }
 
+// The program's own memory: fb_buffer or its mapping of the framebuffer.
+private fn bytes_at(address: usize) -> *u8 !{unsafe} { return unsafe { address as *u8 }; }
+
+private fn words_at(address: usize) -> *u32 !{unsafe} { return unsafe { address as *u32 }; }
+
+private fn put_number(value: usize) !{unsafe} {
+    let mut digits: [u8; 12];
+    let mut at: usize = 11;
+    let mut rest: usize = value;
+    for k: usize in 0..<12 { digits[k] = 0; }
+    while (at > 0 && at < 12) {
+        at = at - 1;
+        if (at < 12) { digits[at] = (0x30 + rest % 10) as u8; }
+        rest = rest / 10;
+        if (rest == 0) {
+            put(program_space());
+            put(bytes_at((digits as *u8) as usize + at));
+            return;
+        }
+    }
+}
+
+private fn fb_word(offset: usize) -> usize !{unsafe} {
+    let word: *u32 = words_at(program_fb_buffer() as usize + offset);
+    return word[0] as usize;
+}
+
+// Entry k is red 17 k, green 17 (15 - k), blue 17 (5 k modulo 16), each in the
+// upper byte of 16 bits. The lower byte is 0x55, which must not be shown.
+private fn fb_colours(fd: usize) -> usize !{unsafe} {
+    let base: usize = program_fb_buffer() as usize;
+    let map: *u32 = words_at(base);
+    map[0] = 0;
+    map[1] = 16;
+    for channel: usize in 0..<3 {
+        let values: usize = base + CMAP_CHANNELS + 32 * channel;
+        map[(2 + channel) as isize] = values as u32;
+        for k: usize in 0..<16 {
+            let mut value: usize = k;
+            if (channel == 1) { value = 15 - k; }
+            if (channel == 2) { value = (5 * k) & 15; }
+            let bytes: *u8 = bytes_at(values + 2 * k);
+            bytes[0] = 0x55;
+            bytes[1] = (17 * value) as u8;
+        }
+    }
+    map[5] = 0;
+    return user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, base);
+}
+
+private fn fb_map(fd: usize, bytes: usize, prot: usize, offset_pages: usize) -> usize !{unsafe} {
+    return user_syscall6(SYS_MMAP2, 0, bytes, prot, MAP_SHARED, fd, offset_pages);
+}
+
+private fn fb_colour(x: usize, y: usize) -> usize {
+    return (x + 3 * y + ((x * y) >> 6)) & 15;
+}
+
+// The left pixel of a byte is its low half.
+private fn fb_draw(pixels: usize, width: usize, height: usize, line: usize) !{unsafe} {
+    let mut y: usize = 0;
+    while (y < height) {
+        let row: *u8 = bytes_at(pixels + y * line);
+        let mut x: usize = 0;
+        while (x < width) {
+            row[(x / 2) as isize] = (fb_colour(x, y) | (fb_colour(x + 1, y) << 4)) as u8;
+            x = x + 2;
+        }
+        y = y + 1;
+    }
+}
+
+// 0, or the step that failed.
+private fn fb_picture(name: *u8) -> usize !{unsafe} {
+    let fd: usize = user_syscall(SYS_OPENAT, AT_FDCWD, program_fb_path() as usize, O_RDWR);
+    if (fd > 100) { return 1; }
+    let buffer: usize = program_fb_buffer() as usize;
+    if (user_syscall(SYS_IOCTL, fd, FBIOGET_VSCREENINFO, buffer) != 0) { return 2; }
+    let width: usize = fb_word(0);
+    let height: usize = fb_word(4);
+    let depth: usize = fb_word(24);
+    if (user_syscall(SYS_IOCTL, fd, FBIOGET_FSCREENINFO, buffer) != 0) { return 3; }
+    let bytes: usize = fb_word(20);
+    let line: usize = fb_word(44);
+    put(name);
+    put(program_fb_text());
+    put_number(width);
+    put_number(height);
+    put_number(depth);
+    put_number(line);
+    put_number(bytes);
+    put(program_newline());
+    if (depth != 4) { return 4; }
+    // Nothing past the last page of the buffer, in length or in offset.
+    let pages: usize = (bytes + PAGE_BYTES - 1) / PAGE_BYTES;
+    if (fb_map(fd, (pages + 1) * PAGE_BYTES, PROT_READ_WRITE, 0) != EINVAL) { return 5; }
+    if (fb_map(fd, bytes, PROT_READ_WRITE, 1) != EINVAL) { return 6; }
+    if (fb_map(fd, PAGE_BYTES, PROT_READ, pages) != EINVAL) { return 7; }
+    if (fb_map(fd, PAGE_BYTES, PROT_READ, 0xFFFFFFFF) != EINVAL) { return 8; }
+    if (fb_colours(fd) != 0) { return 9; }
+    let pixels: usize = fb_map(fd, bytes, PROT_READ_WRITE, 0);
+    if (pixels % PAGE_BYTES != 0) { return 10; }
+    // The mapping stays when the descriptor goes.
+    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 11; }
+    if (user_syscall(SYS_MPROTECT, pixels, PAGE_BYTES, PROT_READ) != EACCES) { return 12; }
+    fb_draw(pixels, width, height, line);
+    // The program's own view, which says nothing about the device's.
+    let last: *u8 = bytes_at(pixels + (height - 1) * line + (width - 1) / 2);
+    if ((last[0] as usize) >> 4 != fb_colour(width - 1, height - 1)) { return 13; }
+    return 0;
+}
+
 fn program_main(argc: usize, name: *u8) -> usize !{unsafe} {
     if (argc != 1 || deep_stack() != DEEP_SUM || single_keys() == false) { return 1; }
     put(name);
     put(program_up());
+    let failed: usize = fb_picture(name);
+    if (failed != 0) {
+        put(name);
+        put(program_fb_failed());
+        put_number(failed);
+        put(program_newline());
+        return 100 + failed;
+    }
     read_key(name);
     read_key(name);
     let status: *usize = program_status();

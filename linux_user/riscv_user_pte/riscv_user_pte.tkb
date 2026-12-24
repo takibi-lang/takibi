@@ -33,6 +33,22 @@ fn show_bool(value: bool) {
     if (value) { uart_puts("true\n"); } else { uart_puts("false\n"); }
 }
 
+// A leaf for a device frame (GitHub issue #1563): its protection, then
+// whether it is device, copy-on-write, shared, and still on its frame.
+fn show_device(writable: bool) {
+    match user_device_pte_flags(writable) {
+        UserDevicePteFlags::NoMemoryType => { uart_puts("NoMemoryType\n"); }
+        UserDevicePteFlags::Flags(flags) => {
+            let pte: usize = user_pte_compose(0x30025000, flags);
+            show_protection(user_pte_protection(pte));
+            show_bool(user_pte_is_device(pte));
+            show_bool(user_pte_is_cow(pte));
+            show_bool(user_pte_is_shared(pte));
+            show_bool(user_pte_physical(pte) == 0x30025000);
+        }
+    }
+}
+
 fn app_main() {
     // A frame at physical 0x80123000: PPN 0x80123 at bit 10.
     let frame: usize = 0x80123000 >> 2;
@@ -68,4 +84,9 @@ fn app_main() {
     show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(15, true, false)));
     show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(15, true, true)));
     show_kind(user_fault_kind_of_syndrome(riscv_user_fault_syndrome(8, true, true)));
+    show_device(true);
+    show_device(false);
+    // An allocator's page, whatever its state, is not device.
+    show_bool(user_pte_is_device(rw) || user_pte_is_device(cow) ||
+              user_pte_is_device(shared));
 }

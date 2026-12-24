@@ -1,0 +1,27 @@
+// The framebuffer of a machine that has none for its processes: both arm64
+// platforms (maintainer decision D69 on GitHub issue #1628). The names are
+// those kernel/kernel/syscall.tkb takes from kernel/drivers/video/fbdev.tkb.
+// framebuffer_present is false, so /dev/fb0 is an ordinary name there, no
+// descriptor is ever a framebuffer's and nothing else here is reached.
+//
+// Current limitations (2026-12-24). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - kernel/arch/arm64/kernel/framebuffer.tkb chooses it for all of arm64.
+use "kernel/drivers/video/framebuffer_answer.tkb";
+use "kernel/mm/device_window.tkb";
+use "kernel/kernel/process.tkb";
+
+inline fn framebuffer_present() -> bool { return false; }
+
+fn framebuffer_opened() {}
+
+fn framebuffer_pages() -> usize { return 0; }
+
+fn framebuffer_frame(page: usize) -> UserDeviceFrameResult {
+    return UserDeviceFrameResult::Outside;
+}
+
+fn framebuffer_ioctl(current: borrow ProcessCurrent[process, ProcessState::Running],
+                     request: usize, address: usize) -> FramebufferIoctl {
+    return FramebufferIoctl::Unknown;
+}

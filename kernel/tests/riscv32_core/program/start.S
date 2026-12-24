@@ -29,6 +29,21 @@ user_syscall:
     ret
     .size user_syscall, . - user_syscall
 
+/* user_syscall6(number, a, b, c, d, e, f) */
+    .global user_syscall6
+    .type user_syscall6, %function
+user_syscall6:
+    mv      a7, a0
+    mv      a0, a1
+    mv      a1, a2
+    mv      a2, a3
+    mv      a3, a4
+    mv      a4, a5
+    mv      a5, a6
+    ecall
+    ret
+    .size user_syscall6, . - user_syscall6
+
     .macro ADDRESS name, symbol
     .global \name
     .type \name, %function
@@ -43,11 +58,20 @@ user_syscall:
     ADDRESS program_status, status
     ADDRESS program_termios, termios
     ADDRESS program_key, key
+    ADDRESS program_fb_path, fb_path
+    ADDRESS program_fb_text, fb_text
+    ADDRESS program_fb_failed, fb_failed
+    ADDRESS program_space, space
+    ADDRESS program_fb_buffer, fb_buffer
 
     .section .rodata, "a"
 up:         .asciz ": up\n"
 key_text:   .asciz ": key "
 newline:    .asciz "\n"
+fb_path:    .asciz "/dev/fb0"
+fb_text:    .asciz ": fb"
+fb_failed:  .asciz ": fb failed at"
+space:      .asciz " "
 
     .data
     .balign 4
@@ -57,3 +81,4 @@ status:     .word 40
     .balign 4
 termios:    .skip 36
 key:        .skip 4
+fb_buffer:  .skip 512

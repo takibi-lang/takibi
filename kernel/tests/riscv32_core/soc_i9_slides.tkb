@@ -11,7 +11,7 @@
 //
 // Current limitations (2026-12-23):
 // - No program runs: the viewer is the idle hook. A viewer in U through
-//   /dev/fb0 is #1628's next stages.
+//   /dev/fb0 (#1563, riscv32-core-qemu has it) is #1628's next stages.
 // - Sixteen keys wait at most while a slide is drawn; more are dropped.
 use "kernel/tests/riscv32_core/core_start.tkb";
 use "kernel/drivers/video/slide_view.tkb";

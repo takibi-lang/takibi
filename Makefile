@@ -466,8 +466,11 @@ KERNEL_GC_LIST = --print-gc-sections > $@.gc-sections
 # #1630) are compiled only into the production images, which run no unused
 # check: production files keep functions only the test root calls.
 # kernel/lib/private_syscall.tkb (#1726) holds constants only, which the
-# unused check does not read.
+# unused check does not read. kernel/mm/device_window.tkb (#1563): no arm64
+# platform has a device window; kernel/drivers/video/fbdev.tkb, on riscv32,
+# makes the one there is.
 KERNEL_UNUSED_EXEMPT := \
+	kernel/mm/device_window.tkb \
 	kernel/lib/private_syscall.tkb \
 	kernel/init/production.tkb \
 	kernel/init/production_workload.tkb \
@@ -508,8 +511,11 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/lib/slotmap.tkb \
 	kernel/mm/user_fault_kind.tkb \
 	kernel/mm/user_protection.tkb \
+	kernel/drivers/video/framebuffer_answer.tkb \
+	kernel/arch/arm64/kernel/framebuffer.tkb \
 	kernel/net/netconfig.tkb
 KERNEL_UNUSED_CHECKED := \
+	kernel/drivers/video/framebuffer_absent.tkb \
 	kernel/arch/arm64/boot/cpu.tkb \
 	kernel/arch/arm64/kernel/user_abi_current.tkb \
 	kernel/arch/arm64/kernel/syscall_number.tkb \

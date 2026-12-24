@@ -495,8 +495,8 @@ ROM_MRET = "    mret\n"
 ROM_STAY_M = "    csrr  t0, mepc\n    jr    t0\n"
 
 
-def run(cmd):
-    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT)
+def run(cmd, cwd=ROOT):
+    proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if proc.returncode != 0:
         sys.stderr.write(proc.stdout + proc.stderr)
         raise SystemExit("FAIL riscv32-kernel-qemu: exit %d: %s"

@@ -11,6 +11,9 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 //   on a clear A or D (the privileged spec allows either behaviour) never
 //   does for a user page; D only on a writable leaf.
 // - COW and SHARED are the two RSW bits (9:8), which the hardware ignores.
+//   Both together mark a device frame (#1563), which is not a page of the
+//   allocator's: it is never copy-on-write, and a fork, which would have to
+//   retain it, is refused (ENOMEM).
 //
 // Current limitations (2026-12-17):
 // - Nothing checks that these words agree with mm/sv32.tkb's SV32_PTE_*
@@ -25,6 +28,7 @@ private const SV32_USER_PERMISSION_MASK: usize = 0xFF;
 private const SV32_PTE_PPN_MASK: usize = 0xFFFFFC00;
 private const SV32_USER_COW_BIT: usize = 0x100;
 private const SV32_USER_SHARED_BIT: usize = 0x200;
+private const SV32_USER_DEVICE_BITS: usize = 0x300;
 
 inline fn user_protection_pte_flags(protection: UserProtection) -> usize {
     match protection {
@@ -44,7 +48,7 @@ inline fn user_pte_protection(pte: usize) -> UserPteProtection {
 }
 
 inline fn user_pte_is_cow(pte: usize) -> bool {
-    return (pte & SV32_USER_COW_BIT) != 0;
+    return (pte & SV32_USER_DEVICE_BITS) == SV32_USER_COW_BIT;
 }
 
 // The read-only COW view of a writable leaf: same frame, R plus COW.
@@ -58,6 +62,23 @@ inline fn user_pte_is_shared(pte: usize) -> bool {
 
 inline fn user_pte_make_shared(pte: usize) -> usize {
     return pte | SV32_USER_SHARED_BIT;
+}
+
+// GitHub issue #1563: the attributes of a user leaf for a device frame, never
+// executable. An Sv32 leaf has no memory type: the physical address decides
+// how an access is made. On the takibi-hardware SoC the cache lies in front of
+// the SDRAM alone (its ip/soc/src/cache.ml), so an access to the framebuffer
+// window goes to the device; under QEMU the frames are ordinary memory, which
+// every reader sees alike.
+inline fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags {
+    if (writable) {
+        return UserDevicePteFlags::Flags(SV32_USER_RW_FLAGS | SV32_USER_DEVICE_BITS);
+    }
+    return UserDevicePteFlags::Flags(SV32_USER_R_FLAGS | SV32_USER_DEVICE_BITS);
+}
+
+inline fn user_pte_is_device(pte: usize) -> bool {
+    return (pte & SV32_USER_DEVICE_BITS) == SV32_USER_DEVICE_BITS;
 }
 
 // GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for

@@ -54,6 +54,13 @@ fn position_is(position: UserAbiFilePosition, at: usize) -> bool {
     }
 }
 
+fn offset_pages(offset: UserAbiMmapOffset, want: usize) -> bool {
+    match offset {
+        UserAbiMmapOffset::Misaligned => { return false; }
+        UserAbiMmapOffset::Pages(count) => { return count == want; }
+    }
+}
+
 fn app_main() {
     let mut buffer: Buffer;
     zero_fill(&buffer);
@@ -120,6 +127,16 @@ fn app_main() {
     expect("ilp32 llseek negative offset: ",
            seek_is(user_abi_seek_arguments(ilp, 0xFFFFFFFF, 0xFFFFFFFF, 8, 1),
                    ~(0 as usize), 1, 8));
+    // mmap's offset: bytes on lp64, 4096-byte units on ilp32 (#1563).
+    expect("lp64 mmap offset: ",
+           offset_pages(user_abi_mmap_offset(lp, 0x3000), 3) &&
+           offset_pages(user_abi_mmap_offset(lp, 0), 0));
+    // Controls: a byte offset inside a page is refused, not rounded; the same
+    // number on ilp32 is that many pages.
+    expect("lp64 mmap offset inside a page refused: ",
+           offset_pages(user_abi_mmap_offset(lp, 0x3001), 3) == false);
+    expect("ilp32 mmap2 offset: ",
+           offset_pages(user_abi_mmap_offset(ilp, 0x3001), 0x3001));
 
     // pread64 and pwrite64: x3, or x3 low and x4 high. A negative one is refused.
     expect("lp64 file position: ",

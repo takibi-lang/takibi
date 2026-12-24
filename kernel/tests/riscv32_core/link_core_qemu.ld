@@ -53,6 +53,16 @@ SECTIONS {
         . += 3 * 0x10000;
         percpu_stack_end = .;
     }
+    /* The stand-in framebuffer (fb_standin.tkb): a page of registers, then the
+     * 153600 bytes of pixels in whole pages. A process maps those pages, so
+     * nothing else may lie in them. */
+    .framebuffer (NOLOAD) : ALIGN(4096) {
+        fb_standin_registers = .;
+        . += 0x1000;
+        fb_standin_pixels = .;
+        . += 0x26000;
+        fb_standin_end = .;
+    }
     /* Harts 1-3 are never released in this image. */
     secondary_stacks = secondary_stack_base;
     . = ALIGN(4096);

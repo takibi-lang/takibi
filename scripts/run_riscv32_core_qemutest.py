@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The first riscv32 image that links the memory and process core, on QEMU
 virt with 8 MiB and one hart (GitHub issue #1841 slice 26, #1844 slice 27),
-and the first program it runs (#1563 slice 29).
+and the first program it runs (#1563 slice 29), which draws through /dev/fb0
+(slice 30).
 
 run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <build-dir>
     Compile buildcheck_riscv32_compile.py's CORE_SET with
@@ -17,8 +18,13 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     read and leaves with status 42. Before that the kernel reads a DTB of the
     takibi-hardware SoC's shape (soc_dtb), which QEMU's loader device puts at
     the SoC's address in the flash window: the UART there is PLIC source 1,
-    not 10. Requires "core: boot thread ready", the three PASS lines, the
-    program's lines and no FAIL line.
+    not 10. The program also draws a picture through a mapping of /dev/fb0, on
+    a framebuffer that the kernel image makes of memory (fb_standin.tkb). After
+    the program's end this script stops the guest and has QEMU itself write out
+    the registers and the pixels, and compares every pixel, the palette and the
+    output enable with fb_picture's own formulas: nothing the kernel or the
+    program says about the picture counts. Requires "core: boot
+    thread ready", the three PASS lines, the program's lines and no FAIL line.
 
 --compile-only compiles the program and both roots and boots nothing: langcheck
 runs it, so that a gate that skips riscvcheck compiles them too (#1973).
@@ -33,12 +39,18 @@ table, a slot count left low, an event at every idle pass so that the hart
 never sleeps, a UART receive interrupt left off, and a received byte that the
 terminal is not given. The first three must print their FAIL line, and none
 may print the line it breaks. The same for the unplanted kernel with a DTB
-that names source 10, and with none; and with the program's ELF type changed
-to ET_EXEC in the linked image, which must be refused before it runs."""
+that names source 10, and with none; with three faults in the kernel's own
+sources (FB_PLANTS): a wrong line length reported, no bound on a mapping, and a
+mapping whose every page is the buffer's last one, which only the comparison of
+the pixels can see; and with the program's ELF type changed to ET_EXEC in the
+linked image, which must be refused before it runs."""
+import json
 import os
 import select
+import socket
 import subprocess
 import sys
+import tempfile
 import time
 
 import buildcheck_riscv32_compile as compile_check
@@ -74,11 +86,41 @@ WAITS = (PROGRAM_UP, PROGRAM_KEYS[0])
 KEYS = (b"a", b"z")
 KEY_AFTER = 1.0
 KEY_ANSWER = 10.0
+QMP_TIMEOUT = 30.0
 FAIL = b"FAIL riscv32 core: "
+# The geometry of the stand-in framebuffer, as the program must see it: width,
+# height, bits a pixel, bytes a line, bytes in all.
+FB_WIDTH, FB_HEIGHT, FB_LINE = 640, 480, 320
+FB_BYTES = FB_LINE * FB_HEIGHT
+FB_WINDOW = 0x26000  # whole pages; the bytes past FB_BYTES stay as they were
+FB_CTRL, FB_PALETTE, FB_REGISTERS = 0x04, 0x40, 0x80
+FB_LINE_SEEN = b"first: fb 640 480 4 320 153600\n"
 # The program's exit, which is PID 1's and so ends the run: 40 and one for each
 # key it read.
 END = b"init: PID 1 exited unexpectedly status=42"
 NOT_STARTED = b"the program was not started"
+# Faults in the kernel's sources: name, what, {file: (text, replacement)}, a
+# line that must be there, and what fb_fault must say (None: the program never
+# draws, and END must be missing).
+FB_PLANTS = [
+    ("fb-geometry", "a wrong line length reported",
+     {"kernel/drivers/video/fbdev.tkb": (
+         "fb_stride);         // line_length",
+         "fb_stride - 2);")},
+     b"first: fb 640 480 4 318 153600\n", "a wrong pixel"),
+    ("fb-past-end", "a mapping past the end of the buffer",
+     {"kernel/kernel/syscall.tkb": (
+         "if (skipped > whole || pages > whole - skipped) {",
+         "if (skipped > whole + 1) {"),
+      "kernel/mm/device_window.tkb": (
+         "if (page >= window.pages) {", "if (page > window.pages + 1) {")},
+     b"first: fb failed at 5\n", None),
+    ("fb-lost", "writes that never reach their pixels",
+     {"kernel/kernel/syscall.tkb": (
+         "match framebuffer_frame(skipped + k) {",
+         "match framebuffer_frame(whole - 1) {")},
+     FB_LINE_SEEN, "a wrong pixel"),
+]
 PROGRAM_DIR = CORE + "program/"
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 TIMEOUT = 60.0
@@ -152,7 +194,74 @@ def fixed_address_image(elf, program):
     return path
 
 
-def compile_core(takibi, out, main):
+def fb_picture():
+    """The pixels and the palette that program/first.tkb draws."""
+    def colour(x, y):
+        return (x + 3 * y + ((x * y) >> 6)) & 15
+    pixels = bytes(colour(x, y) | colour(x + 1, y) << 4
+                   for y in range(FB_HEIGHT) for x in range(0, FB_WIDTH, 2))
+    palette = [17 * k << 16 | 17 * (15 - k) << 8 | 17 * (5 * k & 15)
+               for k in range(16)]
+    return pixels, palette
+
+
+def fb_fault(registers, window):
+    """What is wrong with the device's memory, or None."""
+    pixels, palette = fb_picture()
+
+    def word(offset):
+        return int.from_bytes(registers[offset:offset + 4], "little")
+    if len(registers) != FB_REGISTERS or len(window) != FB_WINDOW:
+        return "short memory"
+    if word(FB_CTRL) != 1:
+        return "the output is not on: CTRL %#x" % word(FB_CTRL)
+    for k, want in enumerate(palette):
+        if word(FB_PALETTE + 4 * k) != want:
+            return "a wrong palette entry %d: %06x, not %06x" % (
+                k, word(FB_PALETTE + 4 * k), want)
+    if window[:FB_BYTES] != pixels:
+        at = next(i for i in range(FB_BYTES) if window[i] != pixels[i])
+        return ("a wrong pixel: the first of %d bytes is that of (%d, %d), "
+                "%02x, not %02x" % (
+                    sum(a != b for a, b in zip(window, pixels)),
+                    at % FB_LINE * 2, at // FB_LINE, window[at], pixels[at]))
+    if any(window[FB_BYTES:]):
+        return "a write past the picture"
+    return None
+
+
+def fb_image(path, registers, window):
+    """The device's memory as a display would show it, for a person."""
+    palette = [registers[at:at + 3][::-1] for at in range(
+        FB_PALETTE, FB_PALETTE + 64, 4)]
+    with open(path, "wb") as f:
+        f.write(b"P6 %d %d 255\n" % (FB_WIDTH, FB_HEIGHT))
+        f.write(b"".join(palette[byte & 15] + palette[byte >> 4]
+                         for byte in window[:FB_BYTES]))
+
+
+def planted_tree(tmp, planted):
+    """This checkout as symlinks, but the files of planted, {path: text}. tmp
+    is outside the checkout: dune refuses a kernel/build that leads back to
+    itself."""
+    tree = os.path.join(tmp, "tree")
+    real = {""}
+    for path in planted:
+        parts = path.split("/")
+        real.update("/".join(parts[:n]) for n in range(1, len(parts)))
+    for here in sorted(real):
+        os.mkdir(os.path.join(tree, here))
+        for name in os.listdir(os.path.join(ROOT, here)):
+            path = os.path.join(here, name)
+            if path not in real and path not in planted:
+                os.symlink(os.path.join(ROOT, path), os.path.join(tree, path))
+    for path, text in planted.items():
+        with open(os.path.join(tree, path), "w") as f:
+            f.write(text)
+    return tree
+
+
+def compile_core(takibi, out, main, cwd=ROOT):
     """The takibi step of an image: the core with the root main."""
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, "core.o")
@@ -163,18 +272,18 @@ def compile_core(takibi, out, main):
         "-o", obj]
     for entry in ENTRIES:
         command += ["--external-entry", entry]
-    harness.run(command)
+    harness.run(command, cwd)
     return obj
 
 
-def build(takibi, out, main_text=None, main=MAIN, soc=False):
+def build(takibi, out, main_text=None, main=MAIN, soc=False, cwd=ROOT):
     """The linked ELF; for the SoC the flat image its boot ROM copies."""
     os.makedirs(out, exist_ok=True)
     if main_text is not None:
         main = os.path.relpath(os.path.join(out, "planted_main.tkb"), ROOT)
         with open(os.path.join(ROOT, main), "w") as f:
             f.write(main_text)
-    obj = compile_core(takibi, out, main)
+    obj = compile_core(takibi, out, main, cwd)
     objects = []
     for source in (["kernel/arch/riscv/boot/entry.S"] + compile_check.ARCH_ASM
                    + ["kernel/arch/riscv/kernel/kernel_trap.S",
@@ -357,9 +466,48 @@ def write_dtb(out, name, uart_source):
 # -icount it did. The harness kernel always has a timer when it sleeps.
 # qemu-tick-window: host-ceiling one hart and no guest timer; the verdict is
 # the printed lines, and a count of idle passes that does not depend on time.
+def device_memory(path, elf):
+    """The stand-in's registers and pixels, written out by QEMU, which is
+    stopped first, over its QMP socket at path."""
+    out = path + ".memory"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
+        qmp.settimeout(QMP_TIMEOUT)
+        qmp.connect(path)
+        stream = qmp.makefile("rw")
+        stream.readline()  # the greeting
+
+        def ask(command, **arguments):
+            stream.write(json.dumps({"execute": command,
+                                     "arguments": arguments}) + "\n")
+            stream.flush()
+            while True:
+                answer = json.loads(stream.readline())
+                if "error" in answer:
+                    raise SystemExit("FAIL %s: QEMU refused %s: %s"
+                                     % (LANE, command, answer["error"]))
+                if "return" in answer:
+                    return
+
+        def memory(symbol, size):
+            ask("pmemsave", val=harness.symbol_address(elf, symbol), size=size,
+                filename=out)
+            with open(out, "rb") as f:
+                return f.read()
+        ask("qmp_capabilities")
+        ask("stop")
+        return (memory("fb_standin_registers", FB_REGISTERS),
+                memory("fb_standin_pixels", FB_WINDOW))
+
+
 def boot(rom, elf, dtb):
-    """The transcript up to END, or until the kernel is silent too long.
+    """The transcript up to END, or until the kernel is silent too long, and
+    the framebuffer's registers and pixels, None before END.
     dtb: the blob in the flash window, or None for an erased one."""
+    with tempfile.TemporaryDirectory(prefix="riscv32-core-") as own:
+        return boot_with(rom, elf, dtb, os.path.join(own, "qmp"))
+
+
+def boot_with(rom, elf, dtb, qmp):
     loader = [] if dtb is None else [
         "-device", "loader,file=%s,addr=%#x,force-raw=on"
         % (dtb, SOC_DTB_ADDRESS)]
@@ -367,12 +515,13 @@ def boot(rom, elf, dtb):
         [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
          "-m", "8M", "-smp", "1"]
         + loader + ["-bios", rom, "-kernel", elf, "-nographic", "-monitor", "none",
-           "-serial", "stdio"],
+           "-qmp", "unix:%s,server=on,wait=off" % qmp, "-serial", "stdio"],
         env=dict(os.environ, TAKIBI_QEMU_ARCH="riscv32"),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT)
     text, start, sent, waits_since = b"", time.monotonic(), 0, None
     limit = start + TIMEOUT
+    screen = None
     try:
         while END not in text and time.monotonic() < limit:
             ready, _, _ = select.select([process.stdout], [], [], 0.1)
@@ -388,10 +537,12 @@ def boot(rom, elf, dtb):
                     process.stdin.write(KEYS[sent])
                     process.stdin.flush()
                     sent, waits_since, limit = sent + 1, None, now + KEY_ANSWER
+        if END in text:
+            screen = device_memory(qmp, elf)
     finally:
         process.kill()
         process.wait()
-    return text, time.monotonic() - start
+    return text, time.monotonic() - start, screen
 
 
 def main(argv):
@@ -409,7 +560,7 @@ def main(argv):
     rom = harness.build_rom(os.path.join(out, "rom"))
     program = program_build(takibi, os.path.join(out, "program"))
     kernel = build(takibi, os.path.join(out, "kernel"))
-    planted = []
+    planted, fb_planted = [], []
     if controls:
         with open(os.path.join(ROOT, MAIN)) as f:
             source = f.read()
@@ -420,27 +571,45 @@ def main(argv):
             image = build(takibi, os.path.join(out, name),
                           source.replace(needle, plant))
             planted.append((what, reason, broken, image))
+        for name, what, files, line, fault in FB_PLANTS:
+            texts = {}
+            for path, (needle, plant) in files.items():
+                with open(os.path.join(ROOT, path)) as f:
+                    source = f.read()
+                if source.count(needle) != 1:
+                    raise SystemExit("FAIL %s-controls: %r not once in %s"
+                                     % (LANE, needle, path))
+                texts[path] = source.replace(needle, plant)
+            with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+                fb_planted.append((what, line, fault, build(
+                    takibi, os.path.join(out, name), cwd=planted_tree(tmp, texts))))
     good = write_dtb(out, "soc.dtb", 1)
     wrong = write_dtb(out, "source10.dtb", 10)
     harness.lease(1)
-    text, seconds = boot(rom, kernel, good)
+    text, seconds, screen = boot(rom, kernel, good)
     sys.stdout.write(text.decode(errors="replace"))
     if FAIL in text or not all(
             line in text.replace(b"\r", b"")
-            for line in (READY, PASS_DTB, PASS, PASS_KEY, PROGRAM_UP)
+            for line in (READY, PASS_DTB, PASS, PASS_KEY, PROGRAM_UP, FB_LINE_SEEN)
             + PROGRAM_KEYS + (END,)):
         print("FAIL %s: a required line is missing or a FAIL line is there" % LANE,
               file=sys.stderr)
         return 1
+    fb_image(os.path.join(out, "fb0.ppm"), *screen)
+    fault = fb_fault(*screen)
+    if fault:
+        print("FAIL %s: the framebuffer holds %s" % (LANE, fault), file=sys.stderr)
+        return 1
     if not controls:
         report_pass(LANE, "the riscv32 core booted, ran out of pages and of "
                     "stack slots, got every stack back, slept, was "
-                    "woken by two keys and gave them to a program in U, in "
+                    "woken by two keys and gave them to a program in U, whose "
+                    "picture is in the framebuffer to the pixel, in "
                     "%.2fs"
                     % seconds, boots=1)
         return 0
     for what, reason, broken, image in planted:
-        text, _ = boot(rom, image, good)
+        text, _, _ = boot(rom, image, good)
         # Every plant but the first two boots as far as the wait for a key.
         reached = READY if broken == PASS else PROGRAM_UP.strip()
         if (reached not in text or broken in text.replace(b"\r", b"")
@@ -452,20 +621,31 @@ def main(argv):
     for what, dtb, seen in (
             ("a DTB whose UART is on source 10", wrong, b"10 context 1 harts 1"),
             ("an erased flash", None, b"0 context 0 harts 0")):
-        text, _ = boot(rom, kernel, dtb)
+        text, _, _ = boot(rom, kernel, dtb)
         if FAIL + MISREAD + seen not in text or PASS_DTB in text:
             print("FAIL %s-controls: %s was not refused: %r"
                   % (LANE, what, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
-    text, _ = boot(rom, fixed_address_image(kernel, program), good)
+    for what, line, fault, image in fb_planted:
+        text, _, screen = boot(rom, image, good)
+        seen = None if screen is None else fb_fault(*screen)
+        if (line not in text.replace(b"\r", b"") or (seen is None) != (fault is None)
+                or (fault is None and END in text)
+                or (fault is not None and not seen.startswith(fault))):
+            print("FAIL %s-controls: %s was not refused (%s): %r"
+                  % (LANE, what, seen, text[-1500:]), file=sys.stderr)
+            return 1
+        print("control: %s: refused%s" % (what, ": " + seen if seen else ""))
+    text, _, _ = boot(rom, fixed_address_image(kernel, program), good)
     if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
         print("FAIL %s-controls: an ET_EXEC program was not refused: %r"
               % (LANE, text[-1500:]), file=sys.stderr)
         return 1
     print("control: an ET_EXEC program: refused")
     report_pass(LANE + "-controls", "%d planted faults are refused"
-                % (len(PLANTS) + 3), boots=4 + len(PLANTS))
+                % (len(PLANTS) + len(FB_PLANTS) + 3),
+                boots=4 + len(PLANTS) + len(FB_PLANTS))
     return 0
 
 

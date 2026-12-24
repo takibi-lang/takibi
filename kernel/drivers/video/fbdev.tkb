@@ -1,0 +1,196 @@
+// /dev/fb0: Linux's fbdev interface (include/uapi/linux/fb.h) to the
+// framebuffer kernel/drivers/video/fb.tkb has attached (GitHub issues #1563,
+// #1628). A program reads the geometry, sets the palette and maps the pixels;
+// kernel/kernel/syscall.tkb has the descriptor and the mapping, and asks here
+// for the ioctls and for the pages.
+//
+// Served: FBIOGET_VSCREENINFO, FBIOGET_FSCREENINFO, FBIOPUTCMAP. The first
+// open turns the output on, as a Linux driver has it on by then.
+//
+// Current limitations (2026-12-24). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - fbdev_attach runs once, at boot (the BootPhase token). After that the
+//   window and the geometry are only read. Palette entries are single device
+//   words that any process holding a descriptor may write; two that write at
+//   once mix their palettes, as two programs drawing at once mix their pixels.
+// - Every request that would change the picture's shape, and every one not
+//   named above, is ENOTTY. Linux answers FBIOPUT_VSCREENINFO.
+// - The picture is the device's one: indexed colour, 4 bits a pixel, the left
+//   pixel of a byte in its low half. The interface says so with
+//   FB_VISUAL_PSEUDOCOLOR and bits_per_pixel 4.
+// - The lp64 layout of struct fb_fix_screeninfo follows from the word size
+//   here, but no lp64 kernel links this file and nothing tests it.
+use "kernel/lib/boot_once.tkb";
+use "kernel/lib/execution_model.tkb";
+use "kernel/lib/user_abi.tkb";
+use "kernel/arch/@/kernel/user_abi_current.tkb";
+use "kernel/mm/device_window.tkb";
+use "kernel/mm/user_memory.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/drivers/video/fb.tkb";
+use "kernel/drivers/video/framebuffer_answer.tkb";
+
+const FBIOGET_VSCREENINFO: usize = 0x4600;
+const FBIOGET_FSCREENINFO: usize = 0x4602;
+const FBIOPUTCMAP: usize = 0x4605;
+const FB_VAR_BYTES: usize = 160;
+// 80 on lp64, 68 on ilp32.
+const FB_FIX_BYTES_MAX: usize = 80;
+const FB_VISUAL_PSEUDOCOLOR: u32 = 3;
+
+// Written once the pixels are offered; until then there is no /dev/fb0.
+private let mut fbdev_window: BootOnce(UserDeviceWindow);
+
+// Offers the attached framebuffer to processes. False when its pixels are not
+// whole pages from a page boundary; there is then no /dev/fb0.
+fn fbdev_attach(phase: borrow BootPhase[boot]) -> bool {
+    match user_device_window(phase, fb_base_now(), fb_mapped_now()) {
+        UserDeviceWindowResult::Refused => { return false; }
+        UserDeviceWindowResult::Window(window) => {
+            boot_once_set(&fbdev_window, phase, window);
+            return true;
+        }
+    }
+}
+
+inline fn framebuffer_present() -> bool { return boot_once_is_written(&fbdev_window); }
+
+fn framebuffer_opened() { fb_enable(true); }
+
+fn framebuffer_pages() -> usize { return user_device_window_pages(boot_once_get(&fbdev_window)); }
+
+fn framebuffer_frame(page: usize) -> UserDeviceFrameResult {
+    return user_device_frame(boot_once_get(&fbdev_window), page);
+}
+
+private fn fbdev_put(record: borrow [u8; FB_VAR_BYTES..], offset: usize, value: u32) {
+    for k: usize in 0..<4 {
+        let at: usize = offset + k;
+        if (at < FB_VAR_BYTES) {
+            record[at] = ((value >> ((8 * k) as u32)) & 0xFF) as u8;
+        }
+    }
+}
+
+private fn fbdev_answer(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, record: borrow [u8; FB_VAR_BYTES..], bytes: usize)
+        -> FramebufferIoctl !{unsafe} {
+    match user_range_check_write(current, address, bytes) {
+        UserWriteRangeResult::Fault => { return FramebufferIoctl::Fault; }
+        UserWriteRangeResult::Ok(range) => {
+            let mut written: UserWriteResult = UserWriteResult::Written;
+            for k: usize in 0..<FB_VAR_BYTES {
+                if (k < bytes) {
+                    written = user_write_join(written,
+                        user_write_byte(current, range, k, record[k]));
+                }
+            }
+            match written {
+                UserWriteResult::Fault => { return FramebufferIoctl::Fault; }
+                UserWriteResult::Written => { return FramebufferIoctl::Done; }
+            }
+        }
+    }
+}
+
+// struct fb_var_screeninfo: 40 words, the same on every ABI.
+private fn fbdev_variable(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize) -> FramebufferIoctl !{unsafe} {
+    let mut record: [u8; FB_VAR_BYTES];
+    zero_fill(record as []u8);
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 0, fb_width_now());          // xres
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 4, fb_height_now());         // yres
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 8, fb_width_now());          // xres_virtual
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 12, fb_height_now());        // yres_virtual
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 24, fb_depth_now());         // bits_per_pixel
+    // red, green, blue: { offset, length, msb_right }. For indexed colour
+    // each is the index's place in the pixel.
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 36, fb_depth_now());
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 48, fb_depth_now());
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 60, fb_depth_now());
+    // height and width of the picture in mm: unknown.
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 88, 0xFFFFFFFF);
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 92, 0xFFFFFFFF);
+    return fbdev_answer(current, address, record as [u8; FB_VAR_BYTES..], FB_VAR_BYTES);
+}
+
+// struct fb_fix_screeninfo: char id[16], then smem_start, a user word, which
+// moves what follows it.
+private fn fbdev_fixed(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize) -> FramebufferIoctl !{unsafe} {
+    static_assert(FB_FIX_BYTES_MAX <= FB_VAR_BYTES, "one buffer serves both records");
+    let word: usize = user_abi_word_bytes(user_abi_current());
+    let mut record: [u8; FB_VAR_BYTES];
+    zero_fill(record as []u8);
+    let name: [const u8; 9..] = bs"takibi fb";
+    for k: usize in 0..<9 { record[k] = name[k]; }
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 16, fb_base_now() as u32);     // smem_start
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 16 + word, fb_size_now());     // smem_len
+    // type and type_aux stay 0: FB_TYPE_PACKED_PIXELS.
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 28 + word, FB_VISUAL_PSEUDOCOLOR);
+    fbdev_put(record as [u8; FB_VAR_BYTES..], 40 + word, fb_stride_now());   // line_length
+    return fbdev_answer(current, address, record as [u8; FB_VAR_BYTES..], 56 + 3 * word);
+}
+
+// struct fb_cmap { u32 start, len; u16 *red, *green, *blue, *transp }: 16 bits
+// a channel, of which the device shows the upper eight. Nothing is written
+// unless every value could be read.
+private fn fbdev_palette(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize) -> FramebufferIoctl !{unsafe} {
+    let word: usize = user_abi_word_bytes(user_abi_current());
+    let mut start: usize = 0;
+    let mut count: usize = 0;
+    let mut channels: [usize; 3];
+    match user_range_check_read(current, address, 8 + 4 * word) {
+        UserReadRangeResult::Fault => { return FramebufferIoctl::Fault; }
+        UserReadRangeResult::Ok(range) => {
+            let (start_ok, first) = user_read_u32(range, 0);
+            let (count_ok, length) = user_read_u32(range, 4);
+            if (start_ok == false || count_ok == false) { return FramebufferIoctl::Fault; }
+            start = first as usize;
+            count = length as usize;
+            for channel: usize in 0..<3 { channels[channel] = 0; }
+            for channel: usize in 0..<3 {
+                let (ok, pointer) = user_read_word(range, 8 + channel * word);
+                if (ok == false) { return FramebufferIoctl::Fault; }
+                channels[channel] = pointer;
+            }
+        }
+    }
+    if (count > FB_PALETTE_ENTRIES || start > FB_PALETTE_ENTRIES - count) {
+        return FramebufferIoctl::Invalid;
+    }
+    let mut colours: [u32; FB_PALETTE_ENTRIES];
+    for entry: usize in 0..<FB_PALETTE_ENTRIES { colours[entry] = 0; }
+    for channel: usize in 0..<3 {
+        match user_range_check_read(current, channels[channel], 2 * count) {
+            UserReadRangeResult::Fault => { return FramebufferIoctl::Fault; }
+            UserReadRangeResult::Ok(range) => {
+                for entry: usize in 0..<FB_PALETTE_ENTRIES {
+                    if (entry < count) {
+                        colours[entry] = (colours[entry] << 8)
+                            | (user_read_byte(range, 2 * entry + 1) as u32);
+                    }
+                }
+            }
+        }
+    }
+    static_assert(FB_PALETTE_RED_SHIFT == 16 && FB_PALETTE_GREEN_SHIFT == 8 &&
+                  FB_PALETTE_BLUE_SHIFT == 0, "red, green, blue from the top down");
+    for entry: usize in 0..<FB_PALETTE_ENTRIES {
+        if (entry >= start && entry - start < count) {
+            let from: usize = entry - start;
+            if (from < FB_PALETTE_ENTRIES) { fb_set_palette(entry, colours[from]); }
+        }
+    }
+    return FramebufferIoctl::Done;
+}
+
+fn framebuffer_ioctl(current: borrow ProcessCurrent[process, ProcessState::Running],
+                     request: usize, address: usize) -> FramebufferIoctl !{unsafe} {
+    let command: usize = request & 0xFFFFFFFF;
+    if (command == FBIOGET_VSCREENINFO) { return fbdev_variable(current, address); }
+    if (command == FBIOGET_FSCREENINFO) { return fbdev_fixed(current, address); }
+    if (command == FBIOPUTCMAP) { return fbdev_palette(current, address); }
+    return FramebufferIoctl::Unknown;
+}
