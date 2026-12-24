@@ -3,7 +3,7 @@
 virt with 8 MiB and one hart (GitHub issue #1841 slice 26, #1844 slice 27),
 and the first program it runs (#1563 slice 29).
 
-run_riscv32_core_qemutest.py [--soc] [--controls] <takibi> <build-dir>
+run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <build-dir>
     Compile buildcheck_riscv32_compile.py's CORE_SET with
     kernel/tests/riscv32_core/core_boot.tkb, link it at the RAM's start and
     boot it. The kernel fills the machine with processes until none can be
@@ -19,6 +19,9 @@ run_riscv32_core_qemutest.py [--soc] [--controls] <takibi> <build-dir>
     the SoC's address in the flash window: the UART there is PLIC source 1,
     not 10. Requires "core: boot thread ready", the three PASS lines, the
     program's lines and no FAIL line.
+
+--compile-only compiles the program and both roots and boots nothing: langcheck
+runs it, so that a gate that skips riscvcheck compiles them too (#1973).
 
 --soc runs another root of the same core, soc_i9_slides.tkb, in the
 takibi-hardware SoC's simulation with its framebuffer (#1628): three slides,
@@ -149,13 +152,9 @@ def fixed_address_image(elf, program):
     return path
 
 
-def build(takibi, out, main_text=None, main=MAIN, soc=False):
-    """The linked ELF; for the SoC the flat image its boot ROM copies."""
+def compile_core(takibi, out, main):
+    """The takibi step of an image: the core with the root main."""
     os.makedirs(out, exist_ok=True)
-    if main_text is not None:
-        main = os.path.relpath(os.path.join(out, "planted_main.tkb"), ROOT)
-        with open(os.path.join(ROOT, main), "w") as f:
-            f.write(main_text)
     obj = os.path.join(out, "core.o")
     command = [takibi] + compile_check.CORE_SET + [
         CORE + "standin.tkb", "kernel/arch/riscv/lib/int64.tkb", main,
@@ -165,6 +164,17 @@ def build(takibi, out, main_text=None, main=MAIN, soc=False):
     for entry in ENTRIES:
         command += ["--external-entry", entry]
     harness.run(command)
+    return obj
+
+
+def build(takibi, out, main_text=None, main=MAIN, soc=False):
+    """The linked ELF; for the SoC the flat image its boot ROM copies."""
+    os.makedirs(out, exist_ok=True)
+    if main_text is not None:
+        main = os.path.relpath(os.path.join(out, "planted_main.tkb"), ROOT)
+        with open(os.path.join(ROOT, main), "w") as f:
+            f.write(main_text)
+    obj = compile_core(takibi, out, main)
     objects = []
     for source in (["kernel/arch/riscv/boot/entry.S"] + compile_check.ARCH_ASM
                    + ["kernel/arch/riscv/kernel/kernel_trap.S",
@@ -198,8 +208,22 @@ def slides_deck():
         return slides.read_deck(f.read(), given)
 
 
-def slides_build(takibi, out, main_text=None):
+def slides_write():
     slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
+
+
+def compile_only(takibi, out):
+    program_build(takibi, os.path.join(out, "program"))
+    compile_core(takibi, os.path.join(out, "kernel"), MAIN)
+    slides_write()
+    compile_core(takibi, os.path.join(out, "slides"), SLIDES_MAIN)
+    report_pass("riscv32-core-compile", "the riscv32 core compiles with both "
+                "of its roots, and so does its program", compiles=3)
+    return 0
+
+
+def slides_build(takibi, out, main_text=None):
+    slides_write()
     return build(takibi, out, main_text, main=SLIDES_MAIN, soc=True)
 
 
@@ -372,11 +396,13 @@ def boot(rom, elf, dtb):
 
 def main(argv):
     controls = "--controls" in argv[1:]
-    args = [a for a in argv[1:] if a not in ("--controls", "--soc")]
+    args = [a for a in argv[1:] if a not in ("--controls", "--soc", "--compile-only")]
     if len(args) != 2:
         print(__doc__, file=sys.stderr)
         return 2
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
+    if "--compile-only" in argv[1:]:
+        return compile_only(takibi, out)
     if "--soc" in argv[1:]:
         return main_soc(takibi, out, controls)
     # Every image first: the vCPU lease is for the boots alone.

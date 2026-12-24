@@ -4641,3 +4641,4 @@ riscv32-roots-compile: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/qemu-compile
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-compile
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform soc-slides $(TAKIBI) $(RISCV32_KERNEL_BUILD_DIR)/soc-slides-compile
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --compile-only $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/compile
