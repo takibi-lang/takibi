@@ -1,6 +1,5 @@
 ok     initial registration discards input
-ok     boot reinitialisation restores discard
-ok     a replaced snapshot can finish after boot
+ok     a replaced snapshot can finish
 ok     delivery selects the replacement
 ok     a callback registers after guard release
 ok     callback registration selects its successor

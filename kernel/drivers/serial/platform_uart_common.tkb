@@ -4,12 +4,14 @@
 // MMIO-specific uart_rx_ready() and uart_isr_getc() primitives.
 
 use "kernel/lib/locked_cell.tkb";
-use "kernel/lib/boot_once.tkb";
 
 // The record is copied under its IRQ-safe guard; calling it never retains
 // the guard or an alias into the cell.
 struct UartRxHandler { call: fn !{locks, requires_mmu, requires_devices, unsafe}(u8) -> void; }
-private let mut uart_rx_handler: LockedCell(UartRxHandler);
+// Input is discarded until the console registers. The value is in the image,
+// so no core sees a null handler, however early it reads the cell.
+private let uart_rx_initial: UartRxHandler = { uart_rx_discard };
+private let mut uart_rx_handler: LockedCell(UartRxHandler) = locked_cell_initial(uart_rx_initial);
 
 // Terminal fail-stop diagnostics run with IRQ delivery masked, so they must
 // consume the platform FIFO by polling rather than through uart_rx_handler.
@@ -24,16 +26,6 @@ fn uart_set_rx_handler(handler: fn !{locks, requires_mmu, requires_devices, unsa
     let mut registration: UartRxHandler = { handler };
     locked_cell_store(guard, &uart_rx_handler, registration);
     locked_cell_give(&uart_rx_handler, guard);
-}
-
-// Initialisation precedes secondary startup and peripheral RX unmasking.
-// Only the value is reset: the global lock word is never re-initialised.
-// This path is MMU-off compatible; both normal entries currently enable the
-// MMU before main reaches platform_init. BootPhase retains the existing
-// trusted boot-order premise without acquiring an exclusive-access lock.
-fn uart_rx_handler_reset_boot(phase: borrow BootPhase[boot]) !{unsafe} {
-    let mut registration: UartRxHandler = { uart_rx_discard };
-    locked_cell_store_boot(&uart_rx_handler, registration);
 }
 
 fn uart_rx_handler_snapshot() -> UartRxHandler {

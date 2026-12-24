@@ -10415,7 +10415,8 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
                 fn f() { let h: fn() -> void = foo; h(); }");
 
   Alcotest.test_case "fn pointer stored in global array type-checks" `Quick
-    (expect_ok "let mut handlers: [fn() -> void; 4];
+    (expect_ok "fn none() {}
+                let mut handlers: [fn() -> void; 2] = { none, none };
                 fn f(h: fn() -> void) { handlers[0] = h; }");
 
   Alcotest.test_case "fn pointer argument count mismatch is a type error" `Quick
@@ -32797,9 +32798,10 @@ fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
         }");
   Alcotest.test_case
     "a returned struct literal is rejected (issue #722)" `Quick
-    (expect_type_error "a struct literal is accepted only as"
+    (expect_type_error "'s722_make' has no run-time code"
        "struct S722c { a: usize; b: usize; }
-        fn s722_make() -> S722c { return { 1, 2 }; }");
+        fn s722_make() -> S722c { return { 1, 2 }; }
+        fn s722_use() { let mut s: S722c = s722_make(); }");
   Alcotest.test_case
     "a nested struct literal initializer still compiles (issue #722)" `Quick
     (expect_ok
@@ -33790,7 +33792,7 @@ struct publish Pub { seq: usize; c: usize; }
     "open enum", "Open", true, true, false;
     "slice", "[]u8", false, true, false;
     "slice with a minimum", "[u8; 4..]", false, false, false;
-    "function pointer", "fn(usize) -> usize", false, true, false;
+    "function pointer", "fn(usize) -> usize", false, false, false;
     "SrcLoc", "SrcLoc", false, true, false;
     "array", "[bool; 2]", false, true, false;
     "nested struct", "Rf", false, true, false;
@@ -33957,6 +33959,20 @@ fn later() -> u32 { return a() + b() + c(); }|}));
       "let mut a: fn(usize) -> void = bounded;";
     refused "an unknown name" "Unbound variable: nothing"
       "let mut a: fn() -> u32 = nothing;";
+    t "a zeroed one is refused wherever the function pointer lies" `Quick (fun () ->
+      let kinds = {|struct Hook { a: u32; f: fn() -> u32; }
+struct Outer { h: Hook; }
+variant First { A((u32, fn() -> u32)); N; }
+variant Second { N; A(fn() -> u32); }
+generic struct Once(T: type) { private value: T; private written: bool; }
+|} in
+      List.iter (fun ty ->
+        expect_type_error "a function pointer (zero is null)"
+          (decls ^ kinds ^ "let mut g: " ^ ty ^ ";") ())
+        [ "fn() -> u32"; "Hook"; "Outer"; "[fn() -> u32; 2]"; "[Outer; 2]"; "First";
+          "Once(Hook)" ];
+      List.iter (fun ty -> ignore (infer (decls ^ kinds ^ "let mut g: " ^ ty ^ ";")))
+        [ "Second"; "*Hook"; "[]Hook" ]);
     t "a private function of another file is refused" `Quick
       (expect_type_error_files "'hook' is a private function"
         [ ("a.tkb", "private fn hook() {}");
@@ -35177,7 +35193,7 @@ let builtin_name_tests =
         List.iter (fun src -> shadowed name (op ^ src))
           [ Printf.sprintf "fn f(%s: fn(usize, usize) -> usize) -> usize { return %s(3, 7); }" name name;
             Printf.sprintf "fn f() -> usize { let %s = op; return %s(3, 7); }" name name;
-            Printf.sprintf "let mut %s: fn(usize, usize) -> usize;\n\
+            Printf.sprintf "let mut %s: fn(usize, usize) -> usize = op;\n\
                             fn f() -> usize { return %s(3, 7); }" name name;
             Printf.sprintf "generic variant Maybe(T: type) { Nothing; Just(T); }\n\
               fn f() { let mut o = Maybe::Nothing; for i: i32 in 0..<2 {\n\
@@ -35253,7 +35269,8 @@ let function_name_tests =
         (bindings call))) functions
   @ [
     t "a global beside a generic function (#2400)" `Quick (fun () ->
-      refused (p "fn g(T: type, x: T) -> u32 { return 5; }\nlet mut g: %s;\n\
+      refused (p "fn g(T: type, x: T) -> u32 { return 5; }\n\
+                  let mut g: %s = h;\n\
                   fn f(q: u32) -> u32 { return g(q); }" ty));
     t "a private function of another file (#2400)" `Quick (fun () ->
       match infer_files
@@ -35304,7 +35321,7 @@ let builtin_prefix_tests =
     let p = Printf.sprintf in
     inline (p "fn f(%s: %s, x: usize) -> usize { return %s; }" name ty body) wanted;
     inline (p "fn f(x: usize) -> usize { let %s = %s; return %s; }" name value body) wanted;
-    inline (p "let mut %s: %s;\nfn f(x: usize) -> usize { return %s; }" name ty body) wanted in
+    inline (p "let mut %s: %s = %s;\nfn f(x: usize) -> usize { return %s; }" name ty value body) wanted in
   [ t "min" `Quick (fun () ->
       in_every_scope "min" min_ty "op" "builtin::min(x, 7)" "icmp ult");
     t "an atomic builtin" `Quick (fun () ->
@@ -35314,7 +35331,8 @@ let builtin_prefix_tests =
       inline "fn f(atomic_word_load: fn !{may_block, locks}(*AtomicWord) -> usize) -> usize\
                 !{interrupt} { return builtin::atomic_word_load(&w); }" "asm sideeffect");
     t "in an instance of a generic function" `Quick (fun () ->
-      ignore (gen_codegen (ops ^ "let mut min: fn(usize, usize) -> usize;\n\
+      ignore (gen_codegen (ops ^ "fn sum(a: usize, b: usize) -> usize { return a + b; }\n\
+        let mut min: fn(usize, usize) -> usize = sum;\n\
         fn least(T: type, a: T, b: T) -> T { return builtin::min(a, b); }\n\
         fn f(x: usize) -> usize { return least(x, 7); }"))) ]
 
@@ -42112,7 +42130,7 @@ let function_value_effect_tests =
       (prefix ^ "fn probe1493(cb: fn !{may_block, unsafe}(u8) -> void) {
          let mut alias = hidden1493; alias = cb; }");
     accept "unknown reachable inferred initial row stays unknown in ordinary code"
-      "let mut opaque1493: fn() -> void;
+      "fn first1493() {} let mut opaque1493: fn() -> void = first1493;
        fn hidden1493() !{unsafe} { opaque1493(); }
        fn probe1493() { let mut alias = hidden1493; alias = hidden1493; alias(); }";
     reject "branch assignment cannot exceed the actual initial row"
@@ -42208,10 +42226,12 @@ let function_value_effect_tests =
       "struct GlobalSlot1493 { callback: fn !{unsafe}(u8) -> void; }
        let mut slot1493: GlobalSlot1493 = { hidden1493 };";
     reject "global storage through inferred alias"
-      "let mut callback1493: fn !{unsafe}(u8) -> void;
+      "fn first1493(c: u8) !{unsafe} {}
+       let mut callback1493: fn !{unsafe}(u8) -> void = first1493;
        fn probe1493() { let alias = hidden1493; callback1493 = alias; }";
     reject "global assignment"
-      "let mut callback1493: fn !{unsafe}(u8) -> void;
+      "fn first1493(c: u8) !{unsafe} {}
+       let mut callback1493: fn !{unsafe}(u8) -> void = first1493;
        fn probe1493() { callback1493 = hidden1493; }";
     reject "explicit return contract"
       "fn probe1493() -> fn !{unsafe}(u8) -> void { return hidden1493; }";
@@ -42235,7 +42255,7 @@ let function_value_effect_tests =
        fn probe1493() { let callback: fn !{unsafe}(u8) -> void = recursive1493; }";
     Alcotest.test_case "unknown indirect hidden by annotated helper" `Quick
       (expect_type_error "cannot verify the explicit destination contract"
-        "let mut unknown1493: fn() -> void;
+        "fn first1493() {} let mut unknown1493: fn() -> void = first1493;
          fn hidden1493() !{unsafe} { unknown1493(); }
          fn probe1493() { let callback: fn !{unsafe}() -> void = hidden1493; }");
     Alcotest.test_case "transitive inferred unsafe is a real effect" `Quick
@@ -42711,9 +42731,7 @@ let production_uart_registration_tests =
       fn reentrant(c: u8) !{unsafe} { uart_set_rx_handler(successor); }
       fn irq_probe() !{interrupt, unsafe} { uart_rx_deliver(0); }
       fn probe() !{unsafe} {
-        let mut phase = boot_phase_mint();
-        uart_rx_handler_reset_boot(phase);
-        boot_phase_end(phase);
+        uart_rx_deliver(0);
         uart_set_rx_handler(reentrant);
         let mut old: UartRxHandler = uart_rx_handler_snapshot();
         uart_set_rx_handler(successor);
@@ -42721,11 +42739,6 @@ let production_uart_registration_tests =
         callback(0);
         uart_rx_deliver(0);
         uart_set_rx_handler(uart_rx_discard);
-      }
-    |};
-    good "boot reset needs no MMU-dependent lock" {|
-      fn probe(phase: borrow BootPhase[boot]) !{mmu_off, unsafe} {
-        uart_rx_handler_reset_boot(phase);
       }
     |};
     bad "a blocking callback cannot be registered" "may have effect may_block" {|
@@ -42738,7 +42751,7 @@ let production_uart_registration_tests =
       fn probe() { uart_set_rx_handler(blocking); }
     |};
     bad "a different cell guard cannot update the registration" "static value mismatch" {|
-      let mut other: LockedCell(UartRxHandler);
+      let mut other: LockedCell(UartRxHandler) = locked_cell_initial(uart_rx_initial);
       fn probe() {
         let guard = locked_cell_take(&other);
         let mut value: UartRxHandler = { uart_rx_discard };
@@ -42762,12 +42775,8 @@ let production_uart_registration_tests =
         locked_cell_give(&uart_rx_handler, guard);
       }
     |};
-    bad "boot reset cannot follow phase consumption" "already consumed" {|
-      fn probe() !{unsafe} {
-        let mut phase = boot_phase_mint();
-        boot_phase_end(phase);
-        uart_rx_handler_reset_boot(phase);
-      }
+    bad "a second registration cell without a first value" "a function pointer (zero is null)" {|
+      let mut other: LockedCell(UartRxHandler);
     |};
   ]
 
@@ -43534,7 +43543,8 @@ let function_value_tests =
       bad (name ^ ": the wrong direct call") "" (prelude ^ wrong) ]
     @ List.map (fun (how, src) -> bad (name ^ " " ^ how) (not_a_value what) (prelude ^ src)) uses in
   let where = {|let mut tab: [u8; 4] = {1, 2, 3, 4};
-let mut saved: fn([]u8, usize, usize) -> u8;
+fn none(s: []u8, i: usize, n: usize) -> u8 { return 0; }
+let mut saved: fn([]u8, usize, usize) -> u8 = none;
 struct Op { h: fn([]u8, usize, usize) -> u8; }
 fn read(s: []u8, i: usize @ k, n: usize @ m) -> u8 where k < m {
   if (n <= s.len) { return s[i]; } return 0; }

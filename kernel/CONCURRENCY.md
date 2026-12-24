@@ -1028,10 +1028,10 @@ copied function after releasing it. A callback can therefore register a
 successor. Replacement does not wait for a previously selected callback to
 finish: its code and referenced resources must remain live. Current callbacks
 use permanent code and kernel storage; no dynamic reclamation or code unload
-is provided. Initial discard resets borrow `BootPhase`, before secondary
-startup and RX unmasking, and change only the value, never the lock word.
-The boot accessor needs no exclusives and remains MMU-off compatible; normal
-platform entry currently enables the MMU before calling `main`.
+is provided. The cell starts with `uart_rx_discard`, a value the compiler puts
+in the image (`locked_cell_initial`), so no boot code writes it and no core can
+read a null handler. Value and lock word are in `.data`, which every loader
+copies in with the image; only `.bss` is cleared at entry.
 
 ## Liveness proofs for pooled objects
 

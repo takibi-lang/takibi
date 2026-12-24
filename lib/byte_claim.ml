@@ -87,9 +87,8 @@ let of_type ?(zero_variant = true) (names : names) (ty : Ast.type_expr) : t =
          | _ -> none) [@warning "-4"]
     | TypeRef _ | TypeRefMut _ ->
         claim ~zero:"a reference (zero is null)" "a reference field"
-    (* A zeroed function pointer is accepted: a global one has no other
-       initial value to be given, since no initializer can name a function. *)
-    | TypeFn _ -> claim "a function pointer field"
+    | TypeFn _ ->
+        claim ~zero:"a function pointer (zero is null)" "a function pointer field"
     | TypeSlice (_, least, _) ->
         let zero =
           if least = 0 then None

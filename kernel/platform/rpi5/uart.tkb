@@ -72,7 +72,6 @@ use "kernel/platform/rpi5/device_map.tkb";
 let mut rpi5_uart_base: BootOnce(usize);
 let mut rpi5_uart_dtb_status: BootOnce(usize);
 fn uart_init(phase: borrow BootPhase[boot]) {
-    uart_rx_handler_reset_boot(phase);
     uart.cr = 0; // disable UART before reconfiguring it
 
     // 115200 baud from the bare-metal 50MHz XOSC-backed uartclk:

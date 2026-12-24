@@ -321,7 +321,10 @@ parameter value, or top-level declaration name.
   global (reassignment and `&NAME` are compile errors, and it must have
   an initializer); `let mut NAME: T = e;` is a mutable global variable.
   `let mut x: T;` (no initializer) is allowed at global scope, relying on
-  BSS zero-clearing. A global without an initializer needs its type written,
+  BSS zero-clearing. The type must have a zero value: a global that holds a
+  function pointer needs an initializer, since zero would be a null function
+  (GitHub issue #2272; "Plain variants in storage" has the whole list).
+  A global without an initializer needs its type written,
   and a global with an initializer may omit it only if its type is known
   from the initializer or is a native integer type (GitHub issue #2354).
   An immutable global array's elements are readonly:
@@ -1018,8 +1021,8 @@ Rules:
   pointer's pointee, padding included, and makes what it cleared `init`. The
   target's type must accept all-zero bytes (GitHub issue #794): a refined
   range or singleton without 0, an exhaustive enum without a 0 case, a
-  slice with a minimum length, a variant, a reference or an affine or
-  linear handle anywhere in it is an error, with no `unsafe`
+  slice with a minimum length, a variant, a reference, a function pointer or
+  an affine or linear handle anywhere in it is an error, with no `unsafe`
   escape -- initialize such a place with a value of its type.
   `assume_init(dst)` emits nothing and asserts the same inside `unsafe`; an
   `unsafe` region holding only `assume_init` calls is not a raw-authority
@@ -2315,9 +2318,9 @@ it is stored like an integer or a plain struct:
   variant initializer is rejected. Like every global without an
   initializer, its type must admit the zeroed value: a refined integer
   whose range excludes zero, an exhaustive enum without a 0 case, a slice
-  with a minimum length (`[T; N..]`), or a reference, reached through a
-  struct field, an array element or case zero's payload is rejected
-  (GitHub issue #1719). A shared global still needs the ordinary synchronization
+  with a minimum length (`[T; N..]`), a reference, or a function pointer
+  (GitHub issue #2272), reached through a struct field, an array element, a
+  tuple or case zero's payload is rejected (GitHub issue #1719). A shared global still needs the ordinary synchronization
   rules; a tag and payload read without them can tear like any multi-word
   struct.
 
@@ -3326,7 +3329,8 @@ it cannot manufacture a resume outcome or reach a normal Takibi return.
 Slice 5 adds explicit call-effect contracts to first-class function types:
 
 ```takibi
-let mut uart_rx_handler: fn !{}() -> void;
+fn discard() !{} {}
+let mut uart_rx_handler: fn !{}() -> void = discard;
 
 fn uart_set_rx_handler(handler: fn !{}() -> void) !{} {
     uart_rx_handler = handler;

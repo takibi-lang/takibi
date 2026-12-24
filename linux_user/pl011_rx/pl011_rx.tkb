@@ -72,23 +72,14 @@ fn reregister_received(c: u8) !{unsafe} {
 }
 
 fn registration_checks() !{unsafe} {
-    let mut phase = boot_phase_mint();
-    uart_rx_handler_reset_boot(phase);
     uart_rx_deliver(0);
     check("initial registration discards input", old_callback_calls == 0 && new_callback_calls == 0);
-    uart_set_rx_handler(replacement_received);
-    uart_rx_handler_reset_boot(phase);
-    uart_rx_deliver(0);
-    check("boot reinitialisation restores discard", new_callback_calls == 0);
-    boot_phase_end(phase);
-
-    // All following exchanges occur after the boot authority was consumed.
     uart_set_rx_handler(reregister_received);
     let mut old: UartRxHandler = uart_rx_handler_snapshot();
     uart_set_rx_handler(replacement_received);
     let old_handler = old.call;
     old_handler(0);
-    check("a replaced snapshot can finish after boot", old_callback_calls == 1);
+    check("a replaced snapshot can finish", old_callback_calls == 1);
     uart_rx_deliver(0);
     check("delivery selects the replacement", new_callback_calls == 1);
 

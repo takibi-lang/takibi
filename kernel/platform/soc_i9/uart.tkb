@@ -25,7 +25,6 @@ fn platform_init(phase: borrow BootPhase[boot]) !{unsafe} {
         IoAttach::TooSmall => { kernel_invariant_stop(); }
         IoAttach::Attached => {}
     }
-    uart_rx_handler_reset_boot(phase);
     // Every UART interrupt off, whatever the boot ROM left; receive stays
     // masked until irq_uart_rx_unmask().
     uart.ier = 0;

@@ -25,7 +25,6 @@ let mut uart_base: BootOnce(usize);
 // Attached by kernel/platform/qemu/device_map.tkb: first the fixed platform
 // window, then the one the DTB names.
 fn uart_init(phase: borrow BootPhase[boot]) {
-    uart_rx_handler_reset_boot(phase);
     uart.cr = 0; // disable UART before reconfiguring it
 
     // QEMU's PL011 model is pre-clocked; IBRD/FBRD values are irrelevant to
