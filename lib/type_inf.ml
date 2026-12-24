@@ -10021,14 +10021,15 @@ let check_loop_identities tyenv ~before loc =
     | _ -> ids) in
   let lasting = lasting !value_static_identities
     (lasting !place_static_identities []) in
-  StringMap.iter (fun name (ty, _) ->
-    List.iter (fun (id, what) ->
+  StringMap.iter (fun name (ty, _) -> match free_static_params ty with
+    | [] -> ()
+    | params -> List.iter (fun (id, what) ->
       if id > before && not (List.mem id lasting) then
         raise (TypeError (loc, Printf.sprintf
           "'%s' is declared outside this loop, but its type names a value made \
            in the loop body: %s; every iteration makes a new one, and '%s' \
            may hold the one before (GitHub issue #2084)" name what name)))
-      (free_static_params ty)) tyenv
+      params) tyenv
 
 let rec infer_stmt senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.stmt)
     : tyenv * ty StringMap.t =
@@ -11456,8 +11457,9 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
           site.owned_selector site.owned_decl.field site.owned_stride
           site.owned_stride)) (List.rev !owned_pending);
     owned_pending := [];
+    let own_key = owned_function_key fdef in
     Hashtbl.iter (fun _ sites -> List.iter (fun site ->
-      if site.owned_function = owned_function_key fdef && not site.owned_checked
+      if not site.owned_checked && site.owned_function = own_key
          && not !statement_abandoned then
         owned_site_error site site.owned_index.loc
           "internal: this index was not reached by the checker") sites)
@@ -11896,11 +11898,25 @@ let reset_compilation_state () =
     "guard_narrow_hints", Hashtbl.length guard_narrow_hints;
   ]
 
-(* Whether [callees] has a member of [reach]. [Set.inter] and [Set.disjoint]
-   split [reach], which allocates; the reachability loops ask this once per
-   function and round (#923). *)
-let calls_any callees reach =
-  StringSet.exists (fun callee -> StringSet.mem callee reach) callees
+(* The functions from which a member of [seeds] is reached, [seeds] included.
+   No path goes through a caller that [skip] names. The callers of each
+   function are collected once for all questions about one call graph. *)
+let callers_reaching callees =
+  let callers = lazy (
+    let table = Hashtbl.create 1024 in
+    StringMap.iter (fun caller -> StringSet.iter (fun callee ->
+      let known = Option.value (Hashtbl.find_opt table callee) ~default:[] in
+      Hashtbl.replace table callee (caller :: known))) callees;
+    table) in
+  fun ?(skip = fun _ -> false) seeds ->
+    let reach = ref seeds in
+    let rec visit callee =
+      List.iter (fun caller ->
+        if not (StringSet.mem caller !reach || skip caller) then begin
+          reach := StringSet.add caller !reach; visit caller end)
+        (Option.value (Hashtbl.find_opt (Lazy.force callers) callee) ~default:[]) in
+    StringSet.iter visit seeds;
+    !reach
 
 let infer_program_once (prog : Ast.toplevel list) : program_types =
   Cas_load_rule.check prog;
@@ -15927,22 +15943,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         ~default:(StringSet.singleton "<indirect call>")) graph) graph slots)
       callback_slots functions
   in
+  let callers_reaching = callers_reaching lock_callees in
   let may_call_indirect =
-    let reach = ref StringSet.empty in
-    let changed = ref true in
-    while !changed do
-      changed := false;
-      StringMap.iter (fun caller callees ->
-        if not (StringSet.mem caller !reach)
-           && (StringSet.mem "<indirect call>" callees
-               || calls_any callees !reach)
-        then begin
-          reach := StringSet.add caller !reach;
-          changed := true
-        end) lock_callees
-    done;
-    !reach
-  in
+    let node = "<indirect call>" in
+    StringSet.remove node (callers_reaching (StringSet.singleton node)) in
   (* On equal ranks retain the caller's own annotation.  It names the API
      class (for example pool) more precisely than its raw Mutex callee. *)
   let lower_lock a b = if a.Effect_rules.rank < b.Effect_rules.rank then a else b in
@@ -16117,20 +16121,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         if StringSet.mem Instr_spec.irq_unmask callees
            && not (StringSet.mem caller irq_restore_discharged)
         then StringSet.add caller acc else acc) lock_callees StringSet.empty) in
-    let changed = ref true in
-    while !changed do
-      changed := false;
-      StringMap.iter (fun caller callees ->
-        if not (StringSet.mem caller !restores)
-           && not (StringSet.mem caller irq_restore_discharged)
-           && calls_any callees !restores
-        then begin
-          restores := StringSet.add caller !restores;
-          changed := true
-        end) lock_callees
-    done;
-    !restores
-  in
+    callers_reaching !restores
+      ~skip:(fun caller -> StringSet.mem caller irq_restore_discharged) in
   (* GitHub issue #809: every function from which a `requires_irq_unmasked`
      declaration is reachable through resolved direct calls. Calling one
      while an IRQ-masking guard is live is rejected in check_affine_func; an
@@ -16147,20 +16139,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       | _ -> acc) StringSet.empty prog
   in
   let irq_unmasked_requirers =
-    let reach = ref irq_unmasked_seeds in
-    let changed = ref true in
-    while !changed do
-      changed := false;
-      StringMap.iter (fun caller callees ->
-        if not (StringSet.mem caller !reach)
-           && calls_any callees !reach
-        then begin
-          reach := StringSet.add caller !reach;
-          changed := true
-        end) lock_callees
-    done;
-    !reach
-  in
+    callers_reaching irq_unmasked_seeds in
   (* GitHub issue #493: effect-indexed invalidation.
 
      A plain handle -- a copyable struct naming a pooled object by slot and
@@ -16245,17 +16224,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       ~default:StringSet.empty in
     StringMap.add kind (StringSet.add key seeds) by_kind
   ) record_mutators StringMap.empty in
-  let record_mutation_reach = StringMap.map (fun seeds ->
-    let reach = ref seeds in
-    let changed = ref true in
-    while !changed do
-      changed := false;
-      StringMap.iter (fun caller callees ->
-        if not (StringSet.mem caller !reach)
-           && calls_any callees !reach then
-          (reach := StringSet.add caller !reach; changed := true)) lock_callees
-    done;
-    !reach) record_mutation_seeds in
+  let record_mutation_reach = StringMap.map (fun seeds -> callers_reaching seeds)
+    record_mutation_seeds in
   (* Logical-context witnesses are valid only until a marked replacement.
      Summaries are inferred through resolved calls; runtime function types do
      not carry this relation, so changing functions cannot escape as values.
@@ -16309,18 +16279,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         (Option.value f.effects ~default:[])
     | _ -> acc) [] prog in
   let witness_changes = StringMap.mapi (fun kind seeds ->
-    let preserved key = List.mem (kind, key) witness_preserves in
-    let reach = ref seeds in
-    let changed = ref true in
-    while !changed do
-      changed := false;
-      StringMap.iter (fun caller callees ->
-        if not (StringSet.mem caller !reach)
-           && not (preserved caller)
-           && calls_any callees !reach then
-          (reach := StringSet.add caller !reach; changed := true)) lock_callees
-    done;
-    !reach) witness_change_seeds in
+    callers_reaching seeds ~skip:(fun caller ->
+      List.exists (fun (k, key) -> k = kind && key = caller) witness_preserves))
+    witness_change_seeds in
   StringMap.iter (fun _ targets ->
     StringMap.iter (fun _ target ->
       if StringSet.mem target targets then
@@ -19479,6 +19440,21 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       | None -> if StringMap.mem target mask_bodies then mask_dead else state
   in
   let current_of (current, _, _) = current in
+  (* Nearly every body gives each entry state back, or no state at all. These
+     two results are shared, so that [mask_uniform] knows them by identity. *)
+  let outs_same = List.map (fun entry -> (entry, entry)) mask_entries in
+  let outs_dead = List.map (fun entry -> (entry, mask_dead)) mask_entries in
+  (* Whether [mask_transfer target] keeps every state or drops every state. *)
+  let mask_uniform target =
+    StringSet.mem target mask_noreturn
+    || not (target = Instr_spec.irq_save || target = Instr_spec.irq_mask
+            || target = Instr_spec.irq_unmask
+            || StringSet.mem target mask_primitives
+            || StringSet.mem target mask_restorers)
+       && (StringSet.mem target mask_guards
+           || match StringMap.find_opt target !mask_summaries with
+              | Some outs -> outs == outs_same || outs == outs_dead
+              | None -> true) in
   let rec has_break stmts = List.exists (fun (s : Ast.stmt) -> match s.desc with
     | Ast.Break -> true
     | Ast.Block xs | Ast.UnsafeBlock xs -> has_break xs
@@ -19616,8 +19592,19 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       incr clock;
       Hashtbl.replace walked_at key !clock;
       mask_deps := StringSet.empty;
-      let next = List.map (fun entry ->
-        (entry, mask_walk body entry ignore_call)) mask_entries in
+      let walked entry = mask_walk body entry ignore_call in
+      let first = List.hd mask_entries in
+      let out = walked first in
+      (* Which paths run does not depend on the entry state. When no call on
+         them changes a state, one walk answers for all entries. *)
+      let next =
+        if StringSet.for_all mask_uniform !mask_deps then
+          if out = mask_dead then outs_dead else outs_same
+        else
+          let outs = (first, out) :: List.map (fun entry -> (entry, walked entry))
+              (List.tl mask_entries) in
+          if outs = outs_same then outs_same
+          else if outs = outs_dead then outs_dead else outs in
       Hashtbl.replace walk_deps key !mask_deps;
       if StringMap.find_opt key !mask_summaries <> Some next then begin
         mask_summaries := StringMap.add key next !mask_summaries;
