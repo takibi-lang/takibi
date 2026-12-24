@@ -18,7 +18,7 @@ converted are on its shrink-only `UNBOUND_ARMS` list (#1925).
 The BusyBox observations in this matrix come from tracing Alpine
 `busybox-static`/`busybox-extras` 1.37.0-r31 (ash and
 `httpd -f -p 8080 -h /`, with the latter dynamically linked against
-`musl` 1.2.6-r2). The fixture pins BusyBox 1.37.0-r32 and musl 1.2.6-r3
+`musl` 1.2.6-r2). The fixture pins BusyBox 1.37.0-r35 and musl 1.2.6-r3
 (see `Makefile`).
 
 | # | name | status | notes |

@@ -1267,6 +1267,15 @@ The RPi5 link shrinks by 32 bytes in the `llvm-size` text category, which
 includes the compressed fixture. Initialized data and BSS are unchanged.
 Usable RAM starts remain `0x40238000` on QEMU and `0x7e8000` on RPi5.
 
+### BusyBox r35 fixture package refresh
+
+Alpine r33 to r35 patch ash, awk and wget. The static executable stays at
+1,116,408 bytes (its text segment uses 568 bytes more of the page padding) and
+the dynamic extras executable at 132,840 bytes. Both ext2 fixtures keep their
+8,388,608 raw bytes and 143 free blocks. Each LZ4 container grows by 335
+bytes, from 3,378,483 to 3,378,818. The linked memory-map check passes with
+unchanged rows. No kernel source, storage or pool changes.
+
 ### Borrowed preemption span for clone teardown
 
 The private clone teardown entry now borrows the existing preemption span

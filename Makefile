@@ -1310,12 +1310,12 @@ KERNEL_CACHE_GEOMETRY_EXTERN := $(KERNEL_DIR)/arch/arm64/kernel/cache_geometry_e
 KERNEL_USER_BUILD_DIR    := $(KERNEL_DIR)/build/user
 # Name the cached APKs after their upstream revisions so an existing build
 # fetches and verifies both new pins before refreshing the extracted ELFs.
-KERNEL_BUSYBOX_URL       := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-static-1.37.0-r32.apk
-KERNEL_BUSYBOX_SHA256    := 677be92640c267bb276d96701dbda9c771fcfea7a08a8b7b43d3b2c67e520834
+KERNEL_BUSYBOX_URL       := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-static-1.37.0-r35.apk
+KERNEL_BUSYBOX_SHA256    := dccb891593802ade9f50584c5f88f1e7f3899e34bb13b4c5d9c56ee37441b0f8
 KERNEL_BUSYBOX_APK       := $(KERNEL_USER_BUILD_DIR)/$(notdir $(KERNEL_BUSYBOX_URL))
 KERNEL_BUSYBOX_STATIC    := $(KERNEL_USER_BUILD_DIR)/busybox-static
-KERNEL_BUSYBOX_EXTRAS_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-extras-1.37.0-r32.apk
-KERNEL_BUSYBOX_EXTRAS_SHA256 := 6639907b8f56df44fa49efae5f28bdccd51af63db3b8e829d14ae480901a23bb
+KERNEL_BUSYBOX_EXTRAS_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-extras-1.37.0-r35.apk
+KERNEL_BUSYBOX_EXTRAS_SHA256 := 99d6001b9d06c06eff8acdecdc3b9b54c1c278f828423c073f50303ca589b9e8
 KERNEL_BUSYBOX_EXTRAS_APK := $(KERNEL_USER_BUILD_DIR)/$(notdir $(KERNEL_BUSYBOX_EXTRAS_URL))
 KERNEL_BUSYBOX_EXTRAS     := $(KERNEL_USER_BUILD_DIR)/busybox-extras
 # Name the cached loader APK after its revision, as for the BusyBox pair.

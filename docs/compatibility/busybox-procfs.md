@@ -6,10 +6,12 @@ kernel's read-only procfs, not a commitment to implement all of Linux procfs.
 
 ## Audited artifact
 
-The runtime observations below used r31. The fixture now pins r32. The
-Alpine r32 source change updates the OpenRC HTTP service scripts, leaving
-the BusyBox applet configuration and sources unchanged. The fixture does
-not install those service scripts.
+The runtime observations below used r31. The fixture now pins r35. The
+Alpine r32 source change updates the OpenRC HTTP service scripts, which the
+fixture does not install. r33 to r35 patch `shell/ash.c`, `editors/awk.c`
+and `networking/wget.c` for security fixes (CVE-2026-38754, CVE-2026-38753,
+CVE-2025-60876, CVE-2026-124747 and CVE-2026-38755). `procps/ps.c`,
+`libbb/procps.c` and the applet list are unchanged.
 
 - Alpine package: `busybox-static-1.37.0-r31.apk`
 - Alpine repository: v3.24, aarch64
