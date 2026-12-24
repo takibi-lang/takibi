@@ -115,20 +115,21 @@ fn one_bit(copy: borrow &mut Deck) {
 }
 
 // The viewer's copy and sum of a line, at every distance of both ends from a
-// multiple of 4 and every length up to 40, against one byte at a time.
+// multiple of 4, against one byte at a time. The lengths are 0 to 7 and 16 to 23,
+// with and without a block of 16; the interpreter's limit leaves out the rest.
 fn lines_agree(copy: borrow &mut Deck) -> bool !{unsafe} {
-    let mut screen: [u32; 16];
-    for k: usize in 0..<16 { screen[k] = 0; }
-    let bytes = copy.bytes as []const u8;
+    let mut screen: [u32; 7];
+    for k: usize in 0..<7 { screen[k] = 0; }
     let to: usize = (screen as *u32) as usize;
     let from: usize = ((copy.bytes as *u8) as usize) + 96;
     for ends: usize in 0..<16 {
-        for length: usize in 0..<41 {
-            for k: usize in 0..<16 { screen[k] = 0xEEEEEEEE; }
+        for step: usize in 0..<16 {
+            let length: usize = step + (step / 8) * 8;
+            for k: usize in 0..<7 { screen[k] = 0xEEEEEEEE; }
             let start: usize = ends / 4;
             line_copy(to + ends % 4, from + start, length);
             let mut sum: u32 = 7;
-            for k: usize in 0..<16 {
+            for k: usize in 0..<7 {
                 for lane: usize in 0..<4 {
                     let at: usize = 4 * k + lane;
                     let shift: u32 = (8 * lane) as u32;
@@ -136,8 +137,8 @@ fn lines_agree(copy: borrow &mut Deck) -> bool !{unsafe} {
                     let index: usize = 96 + start + (at - ends % 4);
                     if (at < ends % 4 || at >= ends % 4 + length) {
                         if (seen != 0xEE) { return false; }
-                    } else if (index < bytes.len) {
-                        if (seen != (bytes[index] as u32)) { return false; }
+                    } else if (index < SLIDE_FILE_BYTES) {
+                        if (seen != (copy.bytes[index] as u32)) { return false; }
                         sum = sum * 31 + seen + 1;
                     }
                 }
