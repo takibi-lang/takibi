@@ -9475,7 +9475,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   List.iter (function
     | OpaqueStructDef (name, _, _, _) ->
         Hashtbl.add struct_lltypes name (named_struct_type context name)
-    | EnumDef (name, ty_opt, variants, is_ne) ->
+    | EnumDef (name, ty_opt, variants, is_ne, _) ->
         let underlying = match ty_opt with Some t -> t | None -> TypeU32 in
         (* Fault control only (GitHub issue #1574): a u16 enum lowered as
            u32, mirrored in type_layout. *)

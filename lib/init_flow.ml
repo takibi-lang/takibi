@@ -2004,6 +2004,20 @@ let check
           | _ -> None in
         Option.bind (Option.bind (place_ty b) fields) (List.assoc_opt field)
     | _ -> None in
+  (* GitHub issue #2338: `h.reg` with [h] an IoHandle loads the address in the
+     handle, although the source shows only the register. *)
+  let is_handle (e : Ast.expr) =
+    let rec ty (e : Ast.expr) = match e.desc with
+      | Ast.Index (b, _) -> (match Option.map strip (ty b) with
+          | Some (Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)) -> Some t | _ -> None)
+      | Ast.FieldGet (b, field) -> (match Option.map strip (ty b) with
+          | Some (Ast.TypeNamed n | Ast.TypeIndexed (n, _)) ->
+              Option.bind (struct_fields n) (List.assoc_opt field)
+          | _ -> None)
+      | _ -> place_ty e in
+    match Option.map strip (ty e) with
+    | Some (Ast.TypeNamed n) -> String.starts_with ~prefix:"IoHandle__" n
+    | _ -> false in
   let array_index st b j =
     if fdef.Ast.where_clauses <> [] && not !in_trial then begin
       let decisions = Option.get array_decisions in
@@ -2489,6 +2503,7 @@ let check
   (* The index expressions inside a place chain are ordinary reads. They run
      from the root outwards, each after the bases before it were loaded. *)
   and place_subexprs st (e : Ast.expr) = match e.desc with
+    | Ast.FieldGet (b, register) when register <> "address" && is_handle b -> expr st b
     | Ast.FieldGet (b, _) | Ast.Deref b -> place_subexprs st b
     | Ast.Index (b, i) ->
         array_index st b i;

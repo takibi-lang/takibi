@@ -156,7 +156,7 @@ let item (top : Ast.toplevel) : item =
        fields fs; list plain ss
    | Ast.ViewDef (s, _, sps, _, _) -> comma s; list typed_param sps
    | Ast.OpaqueStructDef (s, _, _, _) -> comma s
-   | Ast.EnumDef (s, t, cs, _) ->
+   | Ast.EnumDef (s, t, cs, _, _) ->
        comma s; opt ty t; list (fun (c, _) -> comma c) cs
    | Ast.VariantDef (s, sps, cs, _, _) ->
        comma s; list typed_param sps; cases cs

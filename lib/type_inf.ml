@@ -4398,6 +4398,23 @@ let address_operator_refused op t =
   | (TRef _ | TRefMut _), _ -> Some "reference"
   | _ -> None
 
+(* GitHub issue #2210: an operator gives its result the type of its operands,
+   and does not check that the result is a value of that type. An enum is a set
+   of names, so only a comparison is defined on it. A bool is 0 or 1: `&`, `|`
+   and `^` keep that, the others do not. *)
+let reject_set_operand ~is_enum loc op t =
+  let refuse kind advice = raise (TypeError (loc, Printf.sprintf
+    "operator %s is not defined on %s values; %s (GitHub issue #2210)"
+    (match op with Some op -> binop_symbol op | None -> "~") kind advice)) in
+  match strip_singleton t, op with
+  | _, Some Ast.(Eq | Ne | Lt | Gt | Le | Ge) -> ()
+  | TStruct name, _ when is_enum name ->
+      refuse "enum" "cast to the enum's base type first, and check the result \
+                     when it becomes an enum again"
+  | TBool, Some Ast.(Band | Bor | Bxor) -> ()
+  | TBool, _ -> refuse "bool" "use `!`, `&&` or `||`, or cast to an integer first"
+  | _ -> ()
+
 let refuse_address_operator loc op t =
   match address_operator_refused op t with
   | None -> ()
@@ -5489,7 +5506,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                    "operator %s is not defined on %s values; operate on a \
                     field or element, or call a function (GitHub issues \
                     #884, #941, #942)" (binop_symbol op) kind))
-             | None -> refuse_address_operator e.loc (Some op) t)
+             | None ->
+                 reject_set_operand e.loc (Some op) t
+                   ~is_enum:(fun n -> StringMap.mem n eenv);
+                 refuse_address_operator e.loc (Some op) t)
              [ (e1, t1); (e2, t2) ]);
       (match op with
        | Eq | Ne | Band | Bor | Bxor -> ()
@@ -5785,7 +5805,9 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
        | Some kind ->
            raise (TypeError (e.loc, Printf.sprintf
              "operator ~ is not defined on %s values (GitHub issue #942)" kind))
-       | None -> refuse_address_operator e.loc None t1);
+       | None ->
+           reject_set_operand e.loc None t1 ~is_enum:(fun n -> StringMap.mem n eenv);
+           refuse_address_operator e.loc None t1);
       Local_bindings.Expr_table.replace !operand_bases e t1;
       canon_ty t1
   | Deref e1 ->
@@ -5848,7 +5870,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       Expr_types.record Expr_types.actual e src_ty;
       (match e.desc with
        | BinOp (op, _, _)
-         when Hashtbl.mem Ast.unparenthesized_cast_operands e.loc ->
+         when Hashtbl.mem Ast.unparenthesized_cast_operands (Ast.source_loc e.loc) ->
            pending_pointer_width_checks :=
              Cast_operand (e.loc, op, src_ty, of_ast target_ty)
              :: !pending_pointer_width_checks
@@ -5904,6 +5926,22 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              "cannot cast struct value '%s' to raw pointer '%s'; take its \
               address or explicitly load an integer value first"
              (to_string src_ty) (to_string tgt_ty)))
+       (* GitHub issue #2392: nor is it a number. Another target has an error
+          of its own, and so has a cast to an enum. *)
+       | (TStruct name | TIndexedStruct (name, _)),
+         (TBool | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64 | TIsize
+         | TUsize | TU16Be | TU32Be | TRefinedInt _ | TMultiple _)
+         when StringMap.mem name senv && not (StringMap.mem name eenv) ->
+           raise (TypeError (e.loc, Printf.sprintf
+             "cannot cast struct value '%s' to '%s'; read a field of it"
+             (to_string src_ty) (to_string tgt_ty)))
+       (* A function has an address, and an address is a usize. *)
+       | TFun _,
+         (TBool | TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64 | TIsize
+         | TU16Be | TU32Be | TRefinedInt _ | TMultiple _) ->
+           raise (TypeError (e.loc, Printf.sprintf
+             "cannot cast a function to '%s'; its address is a usize, so write \
+              `(f as usize) as %s`" (to_string tgt_ty) (to_string tgt_ty)))
        | _ -> ());
       (* Reinterpreting a branded container pointer is a raw mint boundary,
          rather than evidence that two erased pool identities are equal. *)
@@ -6168,8 +6206,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                                check_raw_lend_needs_unsafe e.loc "slice"
                                  (raw_pointer_behind_place senv eenv tyenv fenv e);
                                let access =
-                                 if place_reads_through_shared_ref
-                                      senv eenv tyenv fenv e
+                                 if readonly_place senv eenv tyenv fenv e <> None
                                  then Ast.SliceReadonly
                                  else want_access in
                                TSlice (el_want, n, access)
@@ -6706,7 +6743,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            check_raw_lend_needs_unsafe e.loc "slice"
              (raw_pointer_behind_place senv eenv tyenv fenv base);
            let array_access =
-             if place_reads_through_shared_ref senv eenv tyenv fenv base
+             if readonly_place senv eenv tyenv fenv base <> None
              then Ast.SliceReadonly else Ast.SliceWritable in
            (* Arrays have an EXACT static length, so bounds must be provable
               outright; out-of-range constants are definite errors, and
@@ -7386,6 +7423,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  if is_owner_prefix_field sname fld then
                    raise (TypeError (place.loc,
                      "cannot change the stored owner of a prefix invariant; consume the whole packet"));
+                 if value <> None then check_place_writable senv eenv tyenv fenv base;
                  infer_field_access ~decay:false senv eenv tyenv fenv
                    place.Ast.loc base fld
              | _ -> raise (TypeError (place.Ast.loc, Printf.sprintf
@@ -7969,6 +8007,15 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                   "%s reads `store[i]` or a field path below it, with store \
                    a per_cpu global" fname)));
            let t = infer_expr senv eenv tyenv fenv place in
+           (* An array has become a pointer to its first element in [t]; the
+              place is still the array (GitHub issue #2339). *)
+           let t = match repr t, place.desc with
+             | (TPtr _ | TAlignedPtr _), FieldGet _ ->
+                 place_undecayed_type senv eenv tyenv fenv place
+             | (TPtr _ | TAlignedPtr _), Index (base, _) ->
+                 (match repr (place_undecayed_type senv eenv tyenv fenv base) with
+                  | TArray (element, _) -> element | _ -> t)
+             | _ -> t in
            let is_enum n = StringMap.mem n eenv in
            (match repr t, non_scalar_kind ~is_enum t with
             | (TRef _ | TRefMut _), _ | _, Some _ ->
@@ -8681,7 +8728,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                "cannot store an indexed owner through a pointer: it would escape obligation tracking"));
            TVoid
        | Index (base, idx) ->
-           check_no_write_through_shared_ref senv eenv tyenv fenv lhs;
+           check_place_writable senv eenv tyenv fenv lhs;
            let vt = place_undecayed_type senv eenv tyenv fenv base in
            record_raw_deref e.loc "store-index" vt;
            (* GitHub issue #534: `w.f[i] = v` is `w.f = v` for one element,
@@ -8749,23 +8796,14 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            let bt = infer_expr senv eenv tyenv fenv base_expr in
            let own_lock = own_lock_held bt fname in
            if not own_lock then
-             check_no_write_through_shared_ref senv eenv tyenv fenv base_expr;
+             check_place_writable senv eenv tyenv fenv base_expr;
            check_no_temporary_field_place ~operation:"assign to"
              senv eenv tyenv fenv base_expr bt;
            record_raw_deref e.loc "store-field" bt;
            (match repr bt with
             | TIndexedStruct _ ->
                 (match base_expr.desc with
-                 | Var name ->
-                     if StringSet.mem name !active_readonly_borrows then
-                       raise (TypeError (base_expr.loc, Printf.sprintf
-                         "cannot mutate shared-borrow parameter '%s'; use `borrow mut` for scoped mutation"
-                         name));
-                     let (_, is_mut) = lookup_binding base_expr.loc name tyenv in
-                     if not is_mut then
-                       raise (TypeError (base_expr.loc, Printf.sprintf
-                         "cannot assign a field of immutable indexed owner '%s'; use 'let mut'"
-                         name))
+                 | Var _ -> ()
                  | _ ->
                      raise (TypeError (base_expr.loc,
                        "field assignment on an indexed owner requires a mutable local or parameter")))
@@ -8932,36 +8970,68 @@ and check_no_temporary_field_place ~operation senv eenv tyenv fenv
        | _ -> ())
   | _ -> ()
 
-(* GitHub issue #314/#319 follow-up: index-assignment through an array
-   FIELD reached via a shared &T was not gated the way a direct
-   `.field = v` write or a `*r = v` write already are -- struct_instance/
-   place_undecayed_type resolve the field name identically for &T and
-   &mut T, so `r.some_array_field[i] = v;` silently succeeded through a
-   shared reference. Walks the FieldGet chain rooted at an Index/AssignIndex
-   base (the same "any depth" chain place_undecayed_type itself supports)
-   checking each level's own immediate base type; a plain struct-valued
-   intermediate field (not itself &-typed) never matches TRef, so this
-   never rejects legitimate code, only the previously-unchecked shared
-   -reference-write case. *)
-(* GitHub issue #724: true when the place [e] is reached through a shared
-   &T, at any FieldGet/Index/Deref depth. A slice made from such a place is
-   readonly; the same chain check_no_write_through_shared_ref walks. *)
-and place_reads_through_shared_ref senv eenv tyenv fenv (e : Ast.expr) : bool =
+(* Who may write a place, for every form that writes one or gives a writable
+   way to it: a store, an address, a slice, an array used as a pointer,
+   field_put. Some (where, what, message) when nobody may write [e]:
+
+   - it is reached through a shared &T or a readonly slice, at any depth
+     (GitHub issues #314, #319, #724), or
+   - it is part of the storage of a binding that is not writable: an immutable
+     global (#1489, #2235), an immutable local, pattern or loop binding, or a
+     `borrow` parameter, which is the callee's copy of what it was lent (#2327).
+
+   The second question ends at a pointer, a `&mut T`, a slice or a handle on
+   the way, since the storage behind it is not the binding's ([own] is false
+   from there on). *)
+and readonly_place ?(own = true) senv eenv tyenv fenv (e : Ast.expr)
+    : (Ast.loc * string * string) option =
+  let rec behind t = match strip_singleton t with
+    | TPtr _ | TAlignedPtr _ | TRef _ | TRefMut _ | TSlice _ -> true
+    | TIo t -> behind t
+    | t -> (match struct_instance t with
+        | Some (name, _) -> Publish_registry.is_token name | None -> false) in
+  let shared (at : Ast.expr) ty =
+    Some (at.loc, "a shared reference", Printf.sprintf
+      "cannot write through a shared reference '%s'; declare it '&mut ...' instead"
+      (to_string ty)) in
+  let on ty base = readonly_place ~own:(own && not (behind ty)) senv eenv tyenv fenv base in
   match e.desc with
-  | Var _ -> immutable_global_array tyenv e <> None
-  | FieldGet (inner_expr, _) ->
-      (match repr (infer_expr senv eenv tyenv fenv inner_expr) with
-       | TRef _ -> true
-       | _ -> place_reads_through_shared_ref senv eenv tyenv fenv inner_expr)
+  | Var name when own ->
+      let because what message = Some (e.loc, what, message) in
+      (match StringMap.find_opt name tyenv with
+       | None -> None
+       | Some (ty, _) when behind ty -> None
+       | Some _ when StringSet.mem name !active_readonly_borrows ->
+           because "a shared borrow" (Printf.sprintf
+             "cannot mutate shared-borrow parameter '%s'; use `borrow mut` for scoped mutation"
+             name)
+       | Some (_, true) -> None
+       | Some (ty, false) ->
+           because "immutable storage" (match immutable_global_array tyenv e, repr ty with
+             | Some _, _ -> Printf.sprintf
+                 "cannot write through immutable global array '%s'; use mutable storage" name
+             | None, TIndexedStruct _ -> Printf.sprintf
+                 "cannot assign a field of immutable indexed owner '%s'; use 'let mut'" name
+             | None, _ -> Printf.sprintf
+                 "cannot write to a part of immutable '%s'; use `mut` where it is bound" name))
+  | FieldGet (base, field) ->
+      let ty = infer_expr senv eenv tyenv fenv base in
+      (match repr ty with
+       | TRef _ -> shared base ty
+       | t when Option.fold ~none:false ~some:(fun (name, _) ->
+             io_block_behind name field <> None) (struct_instance t) -> None
+       | _ -> on ty base)
   | Deref pointer ->
-      (match strip_singleton (infer_expr senv eenv tyenv fenv pointer) with
-       | TRef _ -> true
-       | _ -> false)
+      let ty = infer_expr senv eenv tyenv fenv pointer in
+      (match strip_singleton ty with TRef _ -> shared pointer ty | _ -> None)
   | Index (base, _) ->
-      (match repr (place_undecayed_type senv eenv tyenv fenv base) with
-       | TSlice (_, _, Ast.SliceReadonly) -> true
-       | _ -> place_reads_through_shared_ref senv eenv tyenv fenv base)
-  | _ -> false
+      let ty = place_undecayed_type senv eenv tyenv fenv base in
+      (match repr ty with
+       | TSlice (_, _, Ast.SliceReadonly) as t ->
+           Some (base.loc, "a readonly slice", Printf.sprintf
+             "cannot write through readonly slice '%s'; use writable storage" (to_string t))
+       | _ -> on ty base)
+  | _ -> None
 
 (* B2: any holder of a &T may use atomic operations on a cell inside it. The
    operations take a raw pointer to the cell, and no other safe code can write
@@ -8992,7 +9062,7 @@ and is_shared_cell_place senv eenv tyenv fenv (e : Ast.expr) : bool =
   && Option.fold ~none:false ~some:(is_cell_ty senv) (place_ty ())
 
 (* The raw pointer through which the place [e] is reached, if there is one:
-   the same chain as place_reads_through_shared_ref. *)
+   the same chain as readonly_place. *)
 and raw_pointer_behind_place senv eenv tyenv fenv (e : Ast.expr) : ty option =
   let through ty inline = match strip_singleton ty with
     | TPtr _ | TAlignedPtr _ -> Some ty
@@ -9023,38 +9093,10 @@ and check_raw_lend_needs_unsafe loc what (raw : ty option) =
        it, or reach the place through a `&T` or `&mut T` (GitHub issue #2137)"
       what (to_string ty)))
 
-and check_no_write_through_shared_ref senv eenv tyenv fenv (e : Ast.expr) : unit =
-  match e.desc with
-  | Var _ ->
-      (match immutable_global_array tyenv e with
-       | Some name -> raise (TypeError (e.loc, Printf.sprintf
-           "cannot write through immutable global array '%s'; use mutable storage" name))
-       | None -> ())
-  | FieldGet (inner_expr, _) ->
-      let inner_ty = infer_expr senv eenv tyenv fenv inner_expr in
-      (match repr inner_ty with
-       | TRef _ ->
-           raise (TypeError (inner_expr.loc, Printf.sprintf
-             "cannot write through a shared reference '%s'; declare it \
-              '&mut ...' instead"
-             (to_string inner_ty)))
-       | _ -> check_no_write_through_shared_ref senv eenv tyenv fenv inner_expr)
-  | Deref pointer ->
-      let pointer_ty = infer_expr senv eenv tyenv fenv pointer in
-      (match strip_singleton pointer_ty with
-       | TRef _ ->
-           raise (TypeError (pointer.loc, Printf.sprintf
-             "cannot write through a shared reference '%s'; declare it '&mut ...' instead"
-             (to_string pointer_ty)))
-       | _ -> ())
-  | Index (base, _) ->
-      (match repr (place_undecayed_type senv eenv tyenv fenv base) with
-       | TSlice (_, _, Ast.SliceReadonly) as slice_ty ->
-           raise (TypeError (base.loc, Printf.sprintf
-             "cannot write through readonly slice '%s'; use writable storage"
-             (to_string slice_ty)))
-       | _ -> check_no_write_through_shared_ref senv eenv tyenv fenv base)
-  | _ -> ()
+and check_place_writable senv eenv tyenv fenv (e : Ast.expr) : unit =
+  match readonly_place senv eenv tyenv fenv e with
+  | Some (loc, _, message) -> raise (TypeError (loc, message))
+  | None -> ()
 
 (* GitHub issue #314/#319: shared &expr (AddrOf) validation/typing, shared
    between infer_expr's own default (unconstrained) case and check_expr's
@@ -9076,7 +9118,10 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
   (match wrap with
    | `Ref -> ()
    | `Ptr when is_shared_cell_place senv eenv tyenv fenv inner -> ()
-   | `Ptr | `RefMut -> check_no_write_through_shared_ref senv eenv tyenv fenv inner);
+   (* A bare variable has the errors of its own below. *)
+   | `Ptr | `RefMut when (match inner.desc with Var _ -> true | _ -> false)
+                         && immutable_global_array tyenv inner = None -> ()
+   | `Ptr | `RefMut -> check_place_writable senv eenv tyenv fenv inner);
   let check_raw_lend () =
     if wrap <> `Ptr then
       check_raw_lend_needs_unsafe e.loc "reference"
@@ -9342,16 +9387,13 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
                  (* GitHub issue #724: a bare *elem is a writable alias, so
                     shared storage decays only as a slice cast's source,
                     which then makes the slice readonly. *)
-                 let through_shared = match repr bt with
-                   | TRef _ -> true
-                   | _ -> place_reads_through_shared_ref
-                            senv eenv tyenv fenv base_expr in
-                 if not slice_source && not own_lock && through_shared then
-                   raise (TypeError (loc, Printf.sprintf
-                     "array field '%s.%s' is reached through a shared \
-                      reference; read it element by element or as \
-                      `... as []const T`, not as a writable pointer"
-                     sname fname));
+                 if not slice_source && not own_lock then
+                   Option.iter (fun (_, what, _) -> raise (TypeError (loc, Printf.sprintf
+                     "array field '%s.%s' is reached through %s; read it \
+                      element by element or as `... as []const T`, not as a \
+                      writable pointer" sname fname what)))
+                     (readonly_place senv eenv tyenv fenv
+                        { desc = FieldGet (base_expr, fname); loc });
                  TPtr inner  (* array field decays to *elem *)
              | TIo    inner      -> inner        (* io field returns value type T (volatile handled in codegen) *)
              | t                 -> t)
@@ -10674,7 +10716,9 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       let st = infer_expr senv eenv tyenv fenv se in
       (match repr st with
        | TSlice (el, _, _) ->
-           (* Element is an immutable per-iteration value of the element type. *)
+           (* The binding is an immutable copy of the element, so the element
+              must be of a type that may be copied (GitHub issue #2241). *)
+           reject_no_copy_value senv se.loc el;
            locally_bound_names := StringSet.add name !locally_bound_names;  (* issue #214 *)
            record_stmt_binding_type s 0 TUsize;
            record_stmt_binding_type s 1 el;
@@ -11909,7 +11953,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      recount (layout_smt), read from the declarations as written. *)
   Hashtbl.reset layout_enum_underlying;
   List.iter (function
-    | Ast.EnumDef (name, ty_opt, _, _) ->
+    | Ast.EnumDef (name, ty_opt, _, _, _) ->
         Hashtbl.replace layout_enum_underlying name
           (Option.value ty_opt ~default:Ast.TypeU32)
     | _ -> ()) prog;
@@ -12027,9 +12071,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               decl_kind decl_name frame rname))
         ) register_set
   in
-  (* GitHub issue #1423: the second definition's own position. EnumDef,
-     ExceptionEntry/RestoreDef and the generic struct carry none usable here
-     (EnumDef has no loc), so those keep dummy_pos. *)
+  (* GitHub issue #1423: the second definition's own position.
+     ExceptionEntry/RestoreDef and the generic struct carry none usable here,
+     so those keep dummy_pos. *)
   let claim_toplevel_name ?(loc = Lexing.dummy_pos) name kind =
     if name = "addr" then
       raise (TypeError (loc,
@@ -12053,7 +12097,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         claim_toplevel_name n "struct"
     | Ast.OpaqueStructDef (n, _, _, loc)  -> claim_toplevel_name ~loc n "struct"
     | Ast.ViewDef (n, _, _, _, loc)       -> claim_toplevel_name ~loc n "view"
-    | Ast.EnumDef (n, _, _, _)    -> claim_toplevel_name n "enum"
+    | Ast.EnumDef (n, _, _, _, at) -> claim_toplevel_name ~loc:at.enum_loc n "enum"
     | Ast.VariantDef (n, _, _, _, loc)  -> claim_toplevel_name ~loc n "variant"
     | Ast.GenericVariantDef (n, _, _, _, _, loc) -> claim_toplevel_name ~loc n "generic variant"
     | Ast.GenericStructDef (n, _, _, _, _, _, _) ->
@@ -12082,7 +12126,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let static_enum_defs : (string, string list * bool) Hashtbl.t =
     Hashtbl.create 8 in
   List.iter (function
-    | Ast.EnumDef (name, _, cases, is_nonexhaustive) ->
+    | Ast.EnumDef (name, _, cases, is_nonexhaustive, _) ->
         Hashtbl.replace static_enum_defs name
           (List.map fst cases, is_nonexhaustive)
     | _ -> ()) prog;
@@ -13578,9 +13622,21 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                storage (OWNERSHIP_KERNEL.md 5.9)" gname));
           validate_nonparam_type gloc t) ty;
         Option.iter validate_expr_types init
-    | Ast.EnumDef (ename, _, cases, _) ->
-        reject_repeated Lexing.dummy_pos (Printf.sprintf "case '%s::%s'" ename)
-          (List.map fst cases)
+    | Ast.EnumDef (ename, base, cases, _, at) ->
+        (* An enum is a set of numbers with names (GitHub issue #2463): every
+           question about its values, as what zero bytes are, is answered for
+           an integer. u16be and u32be are integers here. *)
+        (match base with
+         | None -> ()
+         | Some Ast.(TypeI8 | TypeI16 | TypeI32 | TypeI64 | TypeU8 | TypeU16
+                    | TypeU32 | TypeU64 | TypeIsize | TypeUsize
+                    | TypeU16Be | TypeU32Be) -> ()
+         | Some base -> raise (TypeError (at.enum_loc, Printf.sprintf
+             "enum '%s' has the base '%s'; the base of an enum is a primitive \
+              integer type" ename (to_string (of_ast base)))));
+        ignore (List.fold_left2 (fun seen (name, _) loc ->
+          reject_repeated loc (Printf.sprintf "case '%s::%s'" ename) (name :: seen);
+          name :: seen) [] cases at.case_locs)
     | Ast.StructDef (sname, fields, _, _, _, sloc) ->
         reject_repeated sloc (Printf.sprintf "field '%s.%s'" sname)
           (List.map fst fields);
@@ -14199,7 +14255,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                global)))
     | _ -> assert false) Dma_fixed_registry.records;
   let eenv = List.fold_left (fun m -> function
-    | Ast.EnumDef (name, ty_opt, variants, is_ne) ->
+    | Ast.EnumDef (name, ty_opt, variants, is_ne, _) ->
         let underlying = match ty_opt with Some t -> t | None -> Ast.TypeU32 in
         let (_, resolved) = List.fold_left (fun (next, acc) (vname, vopt) ->
           let v = match vopt with Some v -> v | None -> next in

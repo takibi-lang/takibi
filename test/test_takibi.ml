@@ -1745,7 +1745,7 @@ let parser_tests = [
            Listen(exists conn: usize.
              ParsedTcpConn[conn, ParsedTcpState::Listen]);
          }" with
-      | [Ast.EnumDef ("ParsedTcpState", _, _, false);
+      | [Ast.EnumDef ("ParsedTcpState", _, _, false, _);
          Ast.ViewDef
            ("ParsedTcpConn", Ast.KindLinear,
             [("conn", Ast.TypeUsize);
@@ -3304,7 +3304,7 @@ let parser_tests = [
 
   Alcotest.test_case "exhaustive enum definition parses to EnumDef" `Quick (fun () ->
     match parse "enum Color: u8 { Red = 0; Green = 1; Blue = 2; }" with
-    | [Ast.EnumDef ("Color", Some Ast.TypeU8, variants, false)] ->
+    | [Ast.EnumDef ("Color", Some Ast.TypeU8, variants, false, _)] ->
         Alcotest.(check int) "3 variants" 3 (List.length variants);
         Alcotest.(check string) "variant0 name" "Red"   (fst (List.nth variants 0));
         Alcotest.(check string) "variant1 name" "Green" (fst (List.nth variants 1));
@@ -3314,14 +3314,14 @@ let parser_tests = [
 
   Alcotest.test_case "non-exhaustive enum with _ marker parses (is_ne = true)" `Quick (fun () ->
     match parse "enum EtherType: u16 { IPv4 = 0x0800; _; }" with
-    | [Ast.EnumDef ("EtherType", Some Ast.TypeU16, variants, true)] ->
+    | [Ast.EnumDef ("EtherType", Some Ast.TypeU16, variants, true, _)] ->
         Alcotest.(check int) "1 named variant" 1 (List.length variants)
     | _ -> Alcotest.fail "expected EnumDef(EtherType, u16, 1 variant, true)"
   );
 
   Alcotest.test_case "enum default underlying type is u32" `Quick (fun () ->
     match parse "enum Dir { North; South; }" with
-    | [Ast.EnumDef ("Dir", None, variants, false)] ->
+    | [Ast.EnumDef ("Dir", None, variants, false, _)] ->
         Alcotest.(check int) "2 variants" 2 (List.length variants)
     | _ -> Alcotest.fail "expected EnumDef(Dir, None, 2 variants, false)"
   );
@@ -12779,7 +12779,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
        fn bad(spi: SpiNumber) -> GicIntid { return spi; }");
 
   Alcotest.test_case "distinct scalar arithmetic is rejected" `Quick
-    (expect_type_error "struct type mismatch: GicIntid vs SpiNumber"
+    (expect_type_error "operator + is not defined on enum values"
       "enum GicIntid: i32 { _; }
        enum SpiNumber: i32 { _; }
        fn bad(intid: GicIntid, spi: SpiNumber) -> GicIntid {
@@ -45568,12 +45568,13 @@ let borrow_errors program =
 (* The programs of issues about lifetimes and lock identity: each text says a
    part of the error, or None for a correct program. [before] and [after] are
    what the programs of one issue have in common. *)
+let issue number ~before ~after cases = List.map (fun (name, text, expected) ->
+  let src = String.concat "\n" [before; text; after] in
+  Alcotest.test_case (Printf.sprintf "#%d: %s" number name) `Quick (match expected with
+    | None -> expect_codegen_ok src
+    | Some part -> expect_pipeline_error part src)) cases
+
 let issue_program_tests =
-  let issue number ~before ~after cases = List.map (fun (name, text, expected) ->
-    let src = String.concat "\n" [before; text; after] in
-    Alcotest.test_case (Printf.sprintf "#%d: %s" number name) `Quick (match expected with
-      | None -> expect_codegen_ok src
-      | Some part -> expect_pipeline_error part src)) cases in
   List.concat [
     (* #2040 *)
     issue 2040 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
@@ -46163,6 +46164,170 @@ fn f(c: bool) -> u32 { let mut s: V = {0}; let mut p: &V = &s; while (c) { let m
     ];
   ]
 
+(* One rule for each question, and the programs of the issues that it answers:
+   who may write a place, which types may be copied, what an enum is. The text
+   is a part of the error, or None for a correct program. *)
+let value_rule_tests =
+  let ro = "cannot write to a part of immutable" in
+  let slice = "cannot write through readonly slice" in
+  let owner = "cannot mutate shared-borrow parameter 'o'" in
+  List.concat [
+    issue 2235 ~after:"" ~before:{|struct H { v: u32; }
+struct S { x: u32; y: [u8; 4]; h: H; }
+let a: S = {1, {1, 2, 3, 4}, {7}};
+let mut m: S = {1, {1, 2, 3, 4}, {7}};
+variant V { A(S); B; }
+fn mv() -> V { return V::A(m); }
+fn set(p: &mut H) { p.v = 3; }
+fn get(p: &H) -> u32 { return p.v; }|} [
+      "a field", "fn f() { a.x = 5; }", Some ro;
+      "a field, added to", "fn f() { a.x += 1; }", Some ro;
+      "a field of a field", "fn f() { a.h.v = 5; }", Some ro;
+      "an element", "fn f() { a.y[0] = 5; }", Some ro;
+      "a slice", "fn f() { let s = a.y as []u8; s[0] = 5; }", Some slice;
+      "a part", "fn f() { let s = a.y[0..<2]; s[0] = 5; }", Some slice;
+      "an address", "fn f() { let p: *u32 = &a.x; *p = 5; }", Some ro;
+      "an exclusive reference", "fn f() { set(&a.h); }", Some ro;
+      "an array as a pointer", "fn f() { let p: *u8 = a.y; p[0] = 5; }",
+        Some "is reached through immutable storage";
+      "read", "fn f() -> u32 { let s = a.y as []const u8; return a.x + get(&a.h) + (s[1] as u32); }", None;
+      "a mutable global", "fn f() { m.x = 5; m.y[0] = 1; set(&m.h); let s = m.y as []u8; s[1] = 2; }", None;
+      "a local of the same name", "fn f() { let mut a: S = m; a.x = 5; set(&a.h); }", None;
+      "a pattern binding", "fn f() { match mv() { V::A(s) => { s.h.v = 5; } V::B => {} } }", Some ro;
+      "the address in a pattern binding", "fn f() { match mv() { V::A(s) => { set(&s.h); } V::B => {} } }", Some ro;
+      "a mutable pattern binding", "fn f() { match mv() { V::A(mut s) => { s.h.v = 5; set(&s.h); } V::B => {} } }", None;
+      "a loop binding", "let mut b: [S; 2]; fn f() { for s in b as []S { s.x = 5; } }", Some ro;
+      "a parameter", "fn f(s: S) { s.x = 5; set(&s.h); }", None;
+      "behind an immutable pointer", "fn f(p: *S, r: &mut S) { let q = p; q.x = 1; q.y[0] = 2; let e = r; e.h.v = 3; }", None ];
+    issue 2327 ~after:"" ~before:{|struct In { v: usize; w: [usize; 2]; }
+private linear struct O[k: usize] { private id: usize @ k; private n: usize; private nn: In; }
+fn h(p: &mut In) { p.v = 9; }
+fn hr(p: &In) -> usize { return p.v; }|} [
+      "a field", "fn set(o: borrow O[k]) { o.n = 9; }", Some owner;
+      "a field of a field", "fn set(o: borrow O[k]) { o.nn.v = 9; }", Some owner;
+      "a field of a field, added to", "fn set(o: borrow O[k]) { o.nn.v += 9; }", Some owner;
+      "an element", "fn set(o: borrow O[k]) { o.nn.w[0] = 9; }", Some owner;
+      "an address", "fn set(o: borrow O[k]) { let p = &o.n; *p = 9; }", Some owner;
+      "an address of an element", "fn set(o: borrow O[k]) { let p = &o.nn.w[0]; *p = 9; }", Some owner;
+      "a part", "fn set(o: borrow O[k]) { let s = o.nn.w[0..<2]; s[0] = 9; }", Some slice;
+      "a slice", "fn set(o: borrow O[k]) { let s = o.nn.w as []usize; if (0 < s.len) { s[0] = 9; } }", Some slice;
+      "an array as a pointer", "fn set(o: borrow O[k]) { let p: *usize = o.nn.w; p[0] = 9; }",
+        Some "is reached through a shared borrow";
+      "an exclusive reference", "fn set(o: borrow O[k]) { h(&o.nn); }", Some owner;
+      "read", "fn get(o: borrow O[k]) -> usize { let s = o.nn.w as []const usize; return s[0] + hr(&o.nn); }", None;
+      "borrow mut", "fn set(o: borrow mut O[k]) { o.nn.v = 9; }", None;
+      "a borrowed reference", "fn set(p: borrow &mut In, s: borrow []u8) { p.v = 9; if (0 < s.len) { s[0] = 1; } }", None ];
+    issue 2403 ~before:{|linear struct Tok[n: usize] { private id: usize @ n; }
+fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
+fn end(t: sink Tok[n]) { }
+linear struct One[d: usize] { private a: Tok[d]; }
+fn one() -> One[1] { let x = tok(); let mut h: One[1] = { x }; return h; }
+fn f() {|} ~after:"end(field_take(h.a)); field_put(h.a, tok()); end(h.a); }" [
+      "field_put into an immutable holder", "let h = one();", Some "indexed owner 'h'; use 'let mut'";
+      "field_put into a mutable holder", "let mut h = one();", None ];
+    issue 2241 ~after:"" ~before:{|struct no_copy L { x: usize; }
+struct M { l: L; y: u8; }
+struct P { x: usize; y: u8; }
+private let mut lk: i32;
+struct R { a: usize; private n: usize guarded_by(lk); }
+let mut z: usize;|} [
+      "elements that are no_copy", "let mut b: [L; 2]; fn f() { for l in b as []L { z = l.x; } }",
+        Some "struct no_copy 'L' cannot be copied by value";
+      "elements that contain one", "let mut b: [M; 2]; fn f() { for m in b as []M { z = m.y as usize; } }",
+        Some "struct no_copy 'L' cannot be copied by value";
+      "elements with a guarded field", "let mut b: [R; 2]; fn f() { for r in b as []R { z = r.a; } }",
+        Some "aggregate access contains guarded_by storage 'R.n'";
+      "ordinary elements", "let mut b: [P; 2]; fn f() { for p in b as []P { z = p.x; } }", None ];
+    issue 2339 ~after:"" ~before:{|struct cpu_authority Cpu { private id: {0..<4 as usize}; }
+struct Rec { v: [usize; 2]; }
+struct per_cpu Slot { ar: [usize; 4]; r: [Rec; 2]; n: usize; }
+private let mut slots: [Slot; 4];
+private fn preempt_off_enter() -> Cpu { let mut c: Cpu = { 2 }; return c; }
+private fn preempt_off_exit() { }
+linear struct MachineStopped[s: usize] { private z: usize; }|} [
+      "an array field", "fn peek(s: borrow MachineStopped[k]) -> *usize { return stopped_read(s, slots[2].ar); }",
+        Some "this place is [usize; 4]";
+      "an array field, stored through", "fn peek(s: borrow MachineStopped[k]) { let p = stopped_read(s, slots[2].ar); p[1] = 9; }",
+        Some "this place is [usize; 4]";
+      "an array of structs", "fn peek(s: borrow MachineStopped[k]) -> *Rec { return stopped_read(s, slots[2].r); }",
+        Some "this place is [Rec; 2]";
+      "a scalar", "fn peek(s: borrow MachineStopped[k]) -> usize { return stopped_read(s, slots[2].n) + stopped_read(s, slots[2].ar[1]); }", None ];
+    issue 2210 ~after:"" ~before:"enum E: u8 { A = 0; B = 1; C = 5; } enum O: u32 { X = 1; _; }"
+      (List.concat [
+        List.map (fun (name, e) -> name, Printf.sprintf "fn f(a: E, b: E) -> E { return %s; }" e,
+                    Some "is not defined on enum values")
+          ["+", "a + b"; "-", "a - b"; "*", "a * b"; "/", "a / b"; "%", "a % b"; "^", "a ^ b";
+           "&", "a & b"; "|", "a | b"; "<<", "a << b"; ">>", "a >> b"; "~", "~a";
+           "a cast on the right", "a + (1 as E)"; "a number on the right", "a + 1"; "unary -", "-a"];
+        ["an open enum", "fn f(a: O, b: O) -> O { return a | b; }", Some "is not defined on enum values"];
+        List.map (fun (name, e) -> name ^ " on bool",
+                    Printf.sprintf "fn f(a: bool, b: bool) -> bool { return %s; }" e,
+                    Some "is not defined on bool values")
+          ["+", "a + b"; "<<", "a << b"; "~", "~a"];
+        ["bool operators that stay in the set", "fn f(a: bool, b: bool) -> bool { return (a & b) | (a ^ b); }", None;
+         "comparisons", "fn f(a: E, b: E) -> bool { return a == b || a < b || a != b; }", None;
+         "through the base type", "fn f(a: O) -> O { return ((a as u32) | 4) as O; }", None]]);
+    issue 2463 ~after:"" ~before:"struct S { v: {5..<8 as usize}; } struct no_copy N { v: usize; } enum J: u8 { P = 0; }"
+      (List.map (fun base -> "base " ^ base, Printf.sprintf "enum K: %s { _; } let mut g: K;" base,
+                   Some "the base of an enum is a primitive integer type")
+         ["S"; "N"; "J"; "*io u32"; "*u8"; "[]u8"; "[u8; 2]"; "bool"; "void"; "fn(u8) -> u8"]
+       @ List.map (fun base -> "base " ^ base, Printf.sprintf "enum K: %s { None; Some; _; } fn t(k: K) -> bool { return k == K::Some; }" base, None)
+         ["u8"; "u16"; "u32"; "u64"; "usize"; "i8"; "i16"; "i32"; "i64"; "isize"; "u16be"; "u32be"]);
+    issue 2392 ~after:"" ~before:"struct P { a: u32; b: usize; } struct Q { a: u8; } fn cb(x: u32) -> u32 { return x; }" [
+      "a struct", "fn f(p: P) -> usize { return p as usize; }", Some "cannot cast struct value 'P'";
+      "a small struct", "fn f(p: Q) -> u8 { return p as u8; }", Some "cannot cast struct value 'Q'";
+      "a function", "fn f() -> u16 { return cb as u16; }", Some "cannot cast a function to 'u16'";
+      "a function value", "fn f(g: fn(u32) -> u32) -> isize { return g as isize; }", Some "cannot cast a function to 'isize'";
+      "a function to usize", "fn f(g: fn(u32) -> u32) -> usize { return (g as usize) + (cb as usize); }", None;
+      "in two steps", "fn f(g: fn(u32) -> u32) -> u32 { return (g as usize) as u32; }", None ];
+    issue 2396 ~after:"fn h(x: u32) -> u64 { return g(x, x); }" ~before:"" [
+      "in a generic function", "fn g(T: type, a: T, b: u32) -> u64 { return b + b as u64; }", Some "parses as `(a + b) as u64`";
+      "with parentheses", "fn g(T: type, a: T, b: u32) -> u64 { return (b + b) as u64; }", None ];
+    List.map (fun (name, body, missing) ->
+        let src = {|io struct Rg { dr: usize at 0x00; ar: [u32; 4] at 0x10; }
+private let mut h1: IoHandle(Rg);
+private let mut z1: usize;
+struct D { n: usize; h: IoHandle(Rg); }|} ^ "\nfn poke() { " ^ body ^ " }" in
+        Alcotest.test_case ("#2338: " ^ name) `Quick (match missing with
+          | None -> fun () -> ignore (infer_regions src)
+          | Some leaf -> expect_region_error
+              (Printf.sprintf "but '%s' is uninitialized" leaf) src)) [
+        "a register is written", "let mut z: IoHandle(Rg); z.dr = 77;", Some "z.address";
+        "a register is read", "let mut z: IoHandle(Rg); z1 = z.dr + 1;", Some "z.address";
+        "an array of registers", "let mut z: IoHandle(Rg); z.ar[0] = 5;", Some "z.address";
+        "one path sets the handle", "let mut z: IoHandle(Rg); if (z1 == 1) { z = h1; } z.dr = 77;", Some "z.address";
+        "a handle in a struct", "let mut d: D; d.n = 1; d.h.dr = 77;", Some "d.h.address";
+        "a handle in an array", "let mut d: [IoHandle(Rg); 2]; d[1].dr = 77;", Some "d";
+        "every path sets the handle", "let mut z: IoHandle(Rg); if (z1 == 1) { z = h1; } else { z = h1; } z.dr = 77;", None;
+        "handles that were set", "let mut z: IoHandle(Rg) = h1; z.dr = 7; let mut d: D; d.n = 1; d.h = h1; d.h.ar[1] = 3; h1.dr = 4;", None ];
+    [ Alcotest.test_case "#2437: a duplicate case has the position of the second" `Quick (fun () ->
+        match infer "enum E: u8 { A = 0;\n  B = 1;\n  A = 1; }" with
+        | exception Types.TypeError (loc, message) ->
+            Alcotest.(check string) "message" "duplicate case 'E::A'" message;
+            Alcotest.(check (pair int int)) "position" (3, 2) (loc.pos_lnum, loc.pos_cnum - loc.pos_bol)
+        | _ -> Alcotest.fail "accepted") ];
+    (let run src = 
+       Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
+       let prog = Declared_type_resolver.run (Monomorphize.run (parse src)) in
+       Expr_types.enabled := true;
+       Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ()) (fun () ->
+         let program, _ = Ir_lower.write ~tables:[] ~sources:[] ~entries:["main"]
+             (Type_inf.infer_program prog) prog in
+         match program.Ir.entries with
+         | [Ir.Entry entry] -> Ir_interp.run program ~entry
+         | _ -> Alcotest.fail "no single main") in
+     let status name src expected = Alcotest.test_case ("#2275: " ^ name) `Quick (fun () ->
+       match run src with
+       | Ir_interp.Finished n -> Alcotest.(check int) "status" expected n
+       | Stopped r -> Alcotest.fail (Ir_interp.report_text r)) in
+     [ status "the result of main is the status" "fn main() -> i32 { return 5; }" 5;
+       status "its low 8 bits" "fn main() -> i32 { let x: i32 = 0 - 1; return x; }" 255;
+       status "no result" "fn main() { }" 0;
+       Alcotest.test_case "#2275: a result that is no number" `Quick (fun () ->
+         match run "struct S { a: u32; } let mut g: S; fn main() -> S { return g; }" with
+         | Ir_interp.Stopped { kind = Refused; _ } -> ()
+         | _ -> Alcotest.fail "not refused") ]) ]
+
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
 (* GitHub issue #2136, step 1: owners on the common IR. Each planted program
    loses an owner or uses one twice and must be listed; its control must not
@@ -46711,7 +46876,7 @@ let ir_place_tests =
       "let n = end_old(place_take(g, recs[1].pin));
        let m = end_old(place_put(g, recs[2].pin, pin_new()));
        let Place::Empty = place_put(g, recs[1].pin, pin_new());
-       let k = end_old(place_take(g, recs[1].pin));";
+       let k = end_old(place_take(g, recs[1].pin)); let j = end_old(place_take(g, recs[2].pin));";
     full ~place:"rec_of(o).pin" "#2249: a put through another accessor"
       "let o = owner(1); let n = end_old(place_take(g, rec_of(o).pin));
        let m = end_old(place_put(g, rec_also(o).pin, pin_new()));
@@ -48297,7 +48462,7 @@ fn mk() -> O[1] {
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
-fn part(o: borrow O[k]) -> &mut In @ k { return &o.nn; }
+fn part(o: borrow O[k]) -> &In @ k { return &o.nn; }
 fn main() -> i32 {
   let mut o = mk();
   let p = part(o);
@@ -48318,7 +48483,7 @@ fn mk() -> O[1] {
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
-fn part(o: borrow O[k]) -> [usize; 8..] @ k { return o.nn.w[0..<8]; }
+fn part(o: borrow O[k]) -> [const usize; 8..] @ k { return o.nn.w[0..<8]; }
 fn main() -> i32 {
   let mut o = mk();
   let p = part(o);
@@ -48339,7 +48504,7 @@ fn mk() -> O[1] {
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
-fn part(o: borrow O[k]) -> [usize; 0..] @ k { return o.nn.w as []usize; }
+fn part(o: borrow O[k]) -> [const usize; 0..] @ k { return o.nn.w as []const usize; }
 fn main() -> i32 {
   let mut o = mk();
   let p = part(o);
@@ -48360,7 +48525,7 @@ fn mk() -> O[1] {
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
-fn part(o: borrow O[k]) -> [usize; 8..] @ k { let q = o.nn.w[0..<8]; return q; }
+fn part(o: borrow O[k]) -> [const usize; 8..] @ k { let q = o.nn.w[0..<8]; return q; }
 fn main() -> i32 {
   let mut o = mk();
   let p = part(o);
@@ -49029,6 +49194,7 @@ let named_groups_unisolated = [
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;
   "issue-programs", issue_program_tests;
+  "value-rules", value_rule_tests;
   "ir-ownership", ir_ownership_tests;
   "ir-guards", ir_guard_tests;
   "ir-places", ir_place_tests;

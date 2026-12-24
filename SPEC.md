@@ -336,6 +336,16 @@ parameter value, or top-level declaration name.
   and does not make a pointer stored in an element's value deeply readonly.
   The same rule applies when the array type is inferred from `embed_file`
   or an array value copy, including uses in later global initializers.
+- **Who may write a place.** A binding without `mut` owns no writable storage,
+  at any depth: not an immutable global of struct type (`let a: S = {...};`,
+  GitHub issue #2235), not a `let`, pattern or `for x in s` binding, and not
+  the by-value copy that a shared `borrow` parameter is (GitHub issue #2327).
+  `a.x = v`, `a.x += v`, `a.y[i] = v`, `&a.x` as a `*T` or `&mut T`,
+  `field_put(a.f, v)` and an array field as a pointer are errors, and a slice
+  of a part of it is readonly. Reading a part, `&a.x` as a `&T` and
+  `a.y as []const T` are allowed. A pointer, a `&mut T` or a writable slice on
+  the way ends the question: what it refers to is not the binding's storage.
+  A by-value parameter is a mutable copy.
 - `let mut x: T;` (no initializer) is *also* allowed at **local** scope,
   for any `T` including scalars, arrays, and structs -- unlike the global
   case, the initial content is undefined (whatever was already on the
@@ -577,9 +587,10 @@ parameter value, or top-level declaration name.
   is wanted there.
   Pointer-to-fixed-width-integer casts (`*T as i32`) are a compile error;
   only `*T as usize` and `*T as *U` are allowed (`(ptr as usize) as i32`
-  makes the truncation explicit). An ordinary struct value, including an
-  `AtomicWord` cell value, cannot be cast to a raw or aligned raw pointer,
-  even inside `unsafe`. Take the storage address when that is intended, or
+  makes the truncation explicit). The same holds for a function, whose
+  address is a `usize` (`(f as usize) as u16`). An ordinary struct value,
+  including an `AtomicWord` cell value, cannot be cast to an integer (GitHub
+  issue #2392) or to a raw or aligned raw pointer, even inside `unsafe`. Take the storage address when that is intended, or
   explicitly load an integer value and use the existing integer-address
   conversion rules. Pointer/reference-to-struct and array/slice conversions
   remain separate operations; a cast does not implicitly unwrap a cell.
@@ -783,9 +794,9 @@ linear struct Name[n: usize] { field: T; }   // indexed runtime obligation
   reached through a guard-derived accessor can still have a byte view, subject
   to its own representation rules and the guard's lifetime. Ordinary structs,
   including private-field value handles, remain copyable.
-- `let mut s: Name;` -- struct variable (local or global; a struct
-  variable is always mutable storage regardless of the `let`/`let mut`
-  keyword used to declare it, matching how array variables work).
+- `let mut s: Name;` -- struct variable (local or global). A global struct
+  may also be immutable, `let s: Name = {...};`: its fields can then only be
+  read (see "Who may write a place"). A local struct needs `let mut`.
 - `s.field` -- field read (works uniformly whether `s: Name` or `s:
   *Name`, Zig-style).
 - `s.field = v` -- field write to struct storage. A struct-valued call
@@ -3780,6 +3791,15 @@ enum Name: u16 { V1 = n1; V2 = n2; ... }        // exhaustive
 enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`)
 ```
 
+- The base of an enum is a primitive integer type: `i8` to `i64`, `u8` to
+  `u64`, `isize`, `usize`, `u16be` or `u32be`; without one it is `u32`.
+  Anything else, `bool` and another enum included, is a compile error
+  (GitHub issue #2463).
+- Comparisons are the only operators on an enum. Arithmetic, `&`, `|`, `^`,
+  shifts, `~` and unary minus would give a value of the enum that no check has
+  seen, so they are errors on every enum, open ones included: cast to the base
+  type, compute, and cast back (GitHub issue #2210). On `bool`, `&`, `|` and
+  `^` are allowed as well; the others are errors.
 - **Exhaustive** (no trailing `_;`): the type guarantees the value is one
   of the named variants. `int as Enum` inserts a runtime switch + trap on
   an unrecognized value (unless the source's static range is already
@@ -4092,7 +4112,9 @@ every runtime length of the slice.
 iteration: the compiler generates the counter, length compare, and
 bounds-safe load itself, so there is no index expression to prove safe
 in the first place. The slice expression is evaluated once, at loop
-entry.
+entry. `x` is an immutable copy of the element, so a slice whose elements may
+not be copied (`struct no_copy`, or a struct with a `guarded_by` field, at any
+depth) is an error here (GitHub issue #2241).
 
 **Builtins**: `slice_copy(dst, src) -> usize` copies
 `min(dst.len, src.len)` elements forward and returns the count (a
@@ -7441,7 +7463,9 @@ uart.imsc = 0;
 - Using a register through a handle infers the effect `requires_devices`.
   A function declared `!{devices_unmapped}` (boot code that runs before the
   device map is built) cannot reach one, and neither can `!{mmu_off}` code.
-  A handle that is still zero faults at address 0 at run time.
+  A handle that is still zero faults at address 0 at run time. `h.reg` reads
+  the address in the handle, so a local handle must be initialized first, for
+  a register store too (GitHub issue #2338).
 - Trusted: the code that turns an external description into a window
   (`region_bytes_assume`) and the description itself.
 

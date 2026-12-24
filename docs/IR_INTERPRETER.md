@@ -22,7 +22,7 @@ Makefile's rule for `linux_user`.
 
 | Exit status | Meaning |
 | --- | --- |
-| the program's own | it ran to its end, or called `linux_exit` |
+| the program's own | it ran to its end, or called `linux_exit`. As for a process, the low 8 bits of the integer that the entry function returns; 0 when it returns nothing. Another result type is refused |
 | 124 | **violation**: a rule of the memory model, or something the checker claimed, does not hold |
 | 125 | **trap**: a check that the program itself makes has failed. This is defined behaviour |
 | 126 | **refused**: the interpreter cannot run this |

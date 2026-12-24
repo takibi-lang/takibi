@@ -626,13 +626,13 @@ item:
   | p = private_flag LINEAR OPAQUE STRUCT IDENT SEMI
     { OpaqueStructDef ($5, KindLinear, p, $symbolstartpos) }
   | ENUM IDENT COLON base_type_expr LBRACE enum_variants RBRACE
-    { let (vs, ne) = $6 in
+    { let (vs, ne, case_locs) = $6 in
       Type_layout.register_enum $2 $4;
-      EnumDef ($2, Some $4, vs, ne) }
+      EnumDef ($2, Some $4, vs, ne, { enum_loc = $symbolstartpos; case_locs }) }
   | ENUM IDENT LBRACE enum_variants RBRACE
-    { let (vs, ne) = $4 in
+    { let (vs, ne, case_locs) = $4 in
       Type_layout.register_enum $2 TypeU32;
-      EnumDef ($2, None, vs, ne) }
+      EnumDef ($2, None, vs, ne, { enum_loc = $symbolstartpos; case_locs }) }
   (* GitHub issue #345: the optional `[p: sort, ...]` reuses
      view_static_params (the same "empty or a static_params list" rule
      `view` already has), so an indexed variant's payload can name a
@@ -928,12 +928,14 @@ exc_entry_fields:
     { (key, value) :: rest }
 
 enum_variants:
-  | /* empty */                         { ([], false) }
-  | UNDERSCORE SEMI enum_variants       { let (vs, _) = $3 in (vs, true) }
+  | /* empty */                         { ([], false, []) }
+  | UNDERSCORE SEMI enum_variants       { let (vs, _, locs) = $3 in (vs, true, locs) }
   | IDENT ASSIGN INT SEMI enum_variants
-    { let (vs, ne) = $5 in
-      (($1, Some (narrow_int64 $symbolstartpos "enum discriminant" $3)) :: vs, ne) }
-  | IDENT SEMI            enum_variants { let (vs, ne) = $3 in (($1, None)    :: vs, ne) }
+    { let (vs, ne, locs) = $5 in
+      (($1, Some (narrow_int64 $symbolstartpos "enum discriminant" $3)) :: vs, ne,
+       $symbolstartpos :: locs) }
+  | IDENT SEMI            enum_variants
+    { let (vs, ne, locs) = $3 in (($1, None) :: vs, ne, $symbolstartpos :: locs) }
 
 variant_cases:
   | /* empty */ { [] }

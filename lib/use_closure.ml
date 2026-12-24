@@ -11,7 +11,7 @@
 
    It works on the parsed files as Use_resolver returned them, before
    protocol lowering and monomorphization, so each item still belongs to the
-   file that wrote it (EnumDef carries no location). A name counts as a
+   file that wrote it. A name counts as a
    reference to a top-level item when it is
 
    - a call or a value `Var` not shadowed by a parameter or local;
@@ -46,7 +46,7 @@ let declared (item : toplevel) : (string * string) list =
   | LetDef (n, _, _, _, _, _, _) -> [ (n, "global") ]
   | StructDef (n, _, _, _, _, _) | OwnedStructDef (n, _, _, _, _, _, _, _, _)
   | GenericStructDef (n, _, _, _, _, _, _) | ViewDef (n, _, _, _, _)
-  | OpaqueStructDef (n, _, _, _) | EnumDef (n, _, _, _)
+  | OpaqueStructDef (n, _, _, _) | EnumDef (n, _, _, _, _)
   | VariantDef (n, _, _, _, _) | GenericVariantDef (n, _, _, _, _, _) ->
       [ (n, "type") ]
   | ProtocolDef p -> [ (p.proto_name, "type") ]
@@ -163,7 +163,7 @@ let file_references (items : toplevel list) : (string * string) list =
           S.add n s) S.empty ps in
         List.iter (fun (_, t) -> ty types t) fields
     | ViewDef (_, _, ps, _, _) -> ignore (static_params S.empty ps)
-    | EnumDef (_, base, _, _) -> Option.iter (ty S.empty) base
+    | EnumDef (_, base, _, _, _) -> Option.iter (ty S.empty) base
     | VariantDef (_, ps, cases, _, _) ->
         let types = static_params S.empty ps in
         List.iter (fun (_, t) -> Option.iter (ty types) t) cases

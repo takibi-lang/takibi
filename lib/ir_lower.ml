@@ -1613,7 +1613,7 @@ let program_of ctx prog functions ~entries : Ir.program * (string * unsupported)
         struct_ name None [] fields packed align
     | OwnedStructDef (name, kind, statics, fields, packed, align, _, _, _) ->
         struct_ name (Some kind) statics fields packed align
-    | EnumDef (name, _, _, open_) ->
+    | EnumDef (name, _, _, open_, _) ->
         let info = StringMap.find name types.Types.enums in
         add declarations (Ir.Enum { name; underlying = info.underlying;
                                     cases = info.variants; open_ })

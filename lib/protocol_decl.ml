@@ -1065,7 +1065,7 @@ let first_field_type (prog : toplevel list) loc elem f =
   let base = match t with
     | TypeNamed e ->
         Option.value ~default:t (List.find_map (function
-          | EnumDef (e', base, _, _) when e' = e ->
+          | EnumDef (e', base, _, _, _) when e' = e ->
               Some (Option.value ~default:TypeI32 base)
           | _ -> None) prog)
     | _ -> t in
