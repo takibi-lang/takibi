@@ -169,8 +169,10 @@ fn stack_expect(ok: bool, what: *u8) -> bool {
 // Fill the machine with processes, reset the table, and compare the counts.
 // Each process holds one stack; the boot thread holds a record and none. The
 // reset parks one stack for the next process, so one slot stays taken.
-// `settled` is false for the first round, in which the pools take the pages
-// that they keep.
+// `settled` is false for the first round, after which 67 pages more stay live
+// (#2432, counted by owner tag and by pool): 60 are the 15 further chunks, of 4
+// pages and 7 records each, that the process record pool keeps, and 7 are the
+// parked stack.
 #[test_only]
 fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
     let total: usize = page_allocator_total_count();
