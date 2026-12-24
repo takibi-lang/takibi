@@ -123,19 +123,16 @@ fn fb_attach_registers(phase: borrow BootPhase[boot], registers: usize,
     return FbAttach::Attached;
 }
 
-fn fb_width_now() -> u32 { return boot_once_get(&fb_geometry).width; }
-fn fb_height_now() -> u32 { return boot_once_get(&fb_geometry).height; }
-fn fb_stride_now() -> u32 { return boot_once_get(&fb_geometry).stride; }
-fn fb_size_now() -> u32 { return boot_once_get(&fb_geometry).size; }
-fn fb_base_now() -> usize { return boot_once_get(&fb_geometry).base; }
-fn fb_mapped_now() -> usize { return boot_once_get(&fb_geometry).mapped; }
+fn fb_geometry_now() -> FbGeometry { return boot_once_get(&fb_geometry); }
+fn fb_width_now() -> u32 { return fb_geometry_now().width; }
+fn fb_height_now() -> u32 { return fb_geometry_now().height; }
 // Bits a pixel. fb_attach refuses every format but FB_FORMAT_INDEXED4_LE.
 fn fb_depth_now() -> u32 { return 4; }
 
 // The byte holding (x, y) (contract: byte y * STRIDE + x / 2); fb_shift
 // gives the nibble's place in it (even x in bits 3..0).
 fn fb_point(x: u32, y: u32) -> FbPoint {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (x >= geometry.width || y >= geometry.height) {
         return FbPoint::Outside;
     }
@@ -190,7 +187,7 @@ fn fb_get_pixel(x: u32, y: u32) -> u32 {
 
 // Line y, every pixel, in one colour; byte writes, two pixels each.
 fn fb_fill_line(y: u32, colour: {0..<16 as u32}) {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (y >= geometry.height) {
         return;
     }
@@ -206,13 +203,13 @@ fn fb_fill_line(y: u32, colour: {0..<16 as u32}) {
 }
 
 private fn fb_line_bytes() -> usize {
-    return ((boot_once_get(&fb_geometry).width + 1) / 2) as usize;
+    return ((fb_geometry_now().width + 1) / 2) as usize;
 }
 
 // Line y from packed pixels in the device's own format, starting at
 // source[start]; bytes the source does not have are not written.
 fn fb_put_line(y: u32, source: borrow []const u8, start: usize) {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (y >= geometry.height || start >= source.len) {
         return;
     }
@@ -228,7 +225,7 @@ fn fb_put_line(y: u32, source: borrow []const u8, start: usize) {
 
 // `sum` carried over line y's bytes, read back from the device.
 fn fb_line_sum(y: u32, sum: u32) -> u32 {
-    let mut geometry: FbGeometry = boot_once_get(&fb_geometry);
+    let mut geometry: FbGeometry = fb_geometry_now();
     if (y >= geometry.height) {
         return sum;
     }
