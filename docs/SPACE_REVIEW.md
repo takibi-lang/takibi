@@ -2658,3 +2658,11 @@ functions of the regions and their flags, and the two boot functions that name
 them. The sources change functions of the files that the branches edit, the
 callers that use `virtio_blk_store` or have a changed function inlined, and
 nothing else. Adopted.
+
+## #2138 slices 5 and 6 (linked images)
+
+Against 5489b005c, with `scripts/space_delta.py`: text, data, BSS and
+`usable_ram_start` are the same in the test and production images of QEMU and
+the RPi5, no symbol changes size, and both production images are
+byte-identical. The riscv32 kernel was not measured: its boot tables keep their
+element count and size, and an entry is now an atomic word. Adopted.
