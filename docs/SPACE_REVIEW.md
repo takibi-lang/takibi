@@ -2501,3 +2501,11 @@ kernel and linux_user commands of a build to the same objects: 191 commands,
 without nine fixture kernels (QEMU dma and invariant_stop, RPi5 gem_tx) that
 were not compared. No kernel source changes. The pool workload is not
 repeated. Adopted.
+
+## #2288, #1754, #2336, #2416: padding of values, variants and references (object comparison)
+
+A rule of the compiler's initialization check; no code generation changes.
+The compilers before and after this change build the same objects for 173
+compile commands: the four arm64 kernel roots and their probes, the riscv32
+kernel and bare harnesses, and the linux_user programs. No kernel source
+changes, so the pool measurement of the previous review is reused.

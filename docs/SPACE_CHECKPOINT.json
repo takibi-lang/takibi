@@ -1,12 +1,12 @@
 {
   "date": "2026-12-24",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "9e55248ceb31a6a93d4f42a1dda9869ab53f008326556eebd341bb3c2dea147e",
-  "workload": "Issue #2301, rules of overload selection in the type checker. Accounting boundary: the objects of 191 kernel and linux_user compile commands with the compiler before and after; nine fixture kernels were not compared. Previous review: issue #1841 slice 25.",
+  "decision": "reuse",
+  "source_sha256": "46f27425f09f217f79fc54a90045948ed1c2061247eaf5e7ac0ff11bcacf1edd",
+  "workload": "Issues #2288, #1754, #2336 and #2416: init flow leaves the padding of an assigned, returned or by-value struct undefined, gives a variant a padding leaf, and refuses a byte view of a struct with padding through a reference. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No byte of a compared object changes. No kernel source changes.",
+  "assessment": "A check of the compiler changes and no code generation. 173 objects of the arm64 kernels, the riscv32 harnesses and linux_user are identical with the old and the new compiler, so the pool measurement is reused.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
