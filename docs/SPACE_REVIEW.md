@@ -3049,3 +3049,16 @@ reused.
 riscv32: the program is 9 KB in the kernel image. Mapped, it takes 3 pages of
 its file, 128 of heap that are allocated at the start as on arm64, one stack
 page and what its stack touches.
+
+## #1563 slice 30 /dev/fb0 on riscv32 (object comparison)
+
+arm64 has no framebuffer: the descriptor kind has its arms in the system
+calls, everything behind `framebuffer_present` folds away, and /dev/null and
+/dev/zero now open through one function. Linked text falls by 296 bytes
+(312 production) on QEMU and by 232 (248 production) on the RPi5; data and BSS
+keep their sizes. No storage, pool or allocation changes there, so the pool
+measurement of the previous review is reused.
+
+riscv32: a mapping of the framebuffer takes leaf entries and no page of the
+allocator's but the leaf tables they need. The test image holds a framebuffer
+made of memory, 39 pages (156 KiB) that the allocator does not get.
