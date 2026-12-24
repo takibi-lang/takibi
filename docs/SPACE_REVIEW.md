@@ -2509,3 +2509,12 @@ The compilers before and after this change build the same objects for 173
 compile commands: the four arm64 kernel roots and their probes, the riscv32
 kernel and bare harnesses, and the linux_user programs. No kernel source
 changes, so the pool measurement of the previous review is reused.
+
+## #2136 step 1 the list of owners on the common IR (object comparison)
+
+Compiler only: a list that is printed on request, one more operation of the
+common IR, and the position of one error. Both trees were built with
+`kernelbuild` and `linuxbuild`. All 359 objects and images are the same byte
+for byte, except the RPi5 debug object, which holds the path of its tree and is
+the same when both compilers run in one directory. No storage, layout or
+allocation changes, so the pool measurement of the previous review is reused.

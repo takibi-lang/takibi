@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "46f27425f09f217f79fc54a90045948ed1c2061247eaf5e7ac0ff11bcacf1edd",
-  "workload": "Issues #2288, #1754, #2336 and #2416: init flow leaves the padding of an assigned, returned or by-value struct undefined, gives a variant a padding leaf, and refuses a byte view of a struct with padding through a reference. Previous review: issue #1841 slice 25.",
+  "source_sha256": "07a2bf8ebe7afeaa81ca570cbe6c81e77a2b0d841d2367d61e84fb7af43bfba1",
+  "workload": "Issue #2136 step 1: the list of owners that are used twice or lost, computed on the common IR. Compiler sources only. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "A check of the compiler changes and no code generation. 173 objects of the arm64 kernels, the riscv32 harnesses and linux_user are identical with the old and the new compiler, so the pool measurement is reused.",
+  "assessment": "The pool measurement is reused. All 359 objects and images of kernelbuild and linuxbuild are byte-identical to those of the compiler before; the RPi5 debug object differs by the path of the tree only. No data and no allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
