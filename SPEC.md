@@ -2630,8 +2630,9 @@ let previous = place_take(guard, record_of(owner).pin);
 let displaced = place_put(guard, record_of(owner).pin, pin);
 ```
 
-- `guarded_by(L)` is accepted on a private field of a plain struct, and
-  `L` must be a global. A Place field so guarded must hold linear content;
+- `guarded_by(L)` is accepted on a private field of a plain or generic
+  struct. `L` is a global, or a field of the same struct (below, for plain
+  data only). A Place field so guarded must hold linear content;
   a plain field is reached through `guarded_ref` (below). The two-operand forms
   `place_take(guard, r.f)` / `place_put(guard, r.f, v)` require the
   guard's one `addr` index to be `&L`; a guarded field is not accepted in
@@ -2700,6 +2701,48 @@ let n: usize = guarded_ref(guard, ext2_mutation_state.fence_count);
   explicit unsafe raw-byte API remains a trusted boundary.
 - The guard is erased in code generation. Trusted: the guard's mint, as
   for every guarded_by place.
+
+#### A lock in the same struct (GitHub issue #2135)
+
+```takibi
+struct Pipe {
+    private count: usize guarded_by(lock);
+    private head: Header guarded_by(lock);
+    private lock: Lock;
+}
+fn lock_take(m: &Lock @ l) -> LockGuard[l] { ... }
+
+fn add(p: &Pipe, n: usize) {
+    let g = lock_take(&p.lock);
+    guarded_ref(g, p.count) = guarded_ref(g, p.count) + n;
+    lock_give(&p.lock, g);
+}
+```
+
+`guarded_by(F)`, where `F` is a field of the same struct, ties the data to
+the lock beside it. The rules of `guarded_ref` above apply, with these
+differences:
+
+- The guard's `addr` index must be the address of the lock field of the same
+  struct: `guarded_ref(g, p.count)` needs a guard indexed by `&p.lock`. The
+  guard of another `Pipe`, or of another lock in `p`, is refused.
+- The struct must be named by something that cannot change: a global, a local
+  struct, or an immutable pointer, reference or slice (or a parameter that
+  the function never writes). An index on the way must be such a name too,
+  and no pointer may be loaded from memory on the way. Bind a changing
+  reference to an immutable `let` first, and take the lock through that name.
+- `&Pipe` is enough to write a guarded field, because the guard gives
+  exclusive use of it. The other fields still need `&mut`.
+- A guarded field that is a struct may be read as a value,
+  `let mut h: Header = guarded_ref(g, p.head);`. The type must be one that can
+  be copied. The struct that has the lock is still never copied as a whole.
+- Every instance of a generic struct has the declarations of its template.
+- The lock may not be a guarded field itself, a pointer, or a name that is
+  also a global. A Place field beside its lock declares nothing; it names the
+  lock at each operation, `place_take(g, &r.lock, r.f)`.
+
+The guard must come from a lock taken in the same function. A signature
+cannot say yet that a guard holds the lock field of another parameter.
 
 `linux_user/guarded_ref` stores through the place and reads it back under
 a later guard.

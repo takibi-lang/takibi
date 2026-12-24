@@ -36,7 +36,7 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 | place used by name | the place itself is used while it is lent |
 | callee uses the place | a call reads or writes the place while it is lent |
 | view plus owner | an owner is given to a call while a writable view of what it gives is live. The callee is not seen to use the place |
-| write through a shared borrow | B8 |
+| write through a shared borrow | B8. Not a write to what a guard gives: the guard makes it exclusive, whatever reference the struct was reached through |
 | outlives its place | a borrow is returned, stored, or kept by a callee, and what it refers to ends first: a local of this function (F5), or what a `borrow` parameter or an authority lent (B3). Or an authority is consumed while something it gave is still used (B3) |
 | signature does not name it | the result refers to a `borrow` parameter or an authority that the signature does not name (B3). The caller cannot know how long it may use the result. The same for a guard, also one that came in as a parameter |
 | guard outlives its authority | a guard or a span is not consumed yet when what it depends on ends (B3): the authority is consumed, also by the call that takes the guard, it is overwritten, its scope ends, or it never had a name |

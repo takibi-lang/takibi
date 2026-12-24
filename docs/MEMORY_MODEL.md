@@ -240,8 +240,9 @@ consuming it needs no mark when types check that they match.
 
 **S5. What protects a record's fields.** Each plain field of a process record
 is declared with what protects it. A pipe or a socket is split into one part
-that its lock's owner uses and one part that a pin may use. The compiler has no
-notation for the first yet.
+that its lock's owner uses and one part that a pin may use. For the first,
+`guarded_by(lock)` names a lock in the same record, and `guarded_ref` asks for
+its guard (#2135).
 
 ## 6. Per-CPU data
 
@@ -545,8 +546,10 @@ comment lists the reads of the pair that still take no lock, and why.
 What the rules already fix: a pin or witness gives `&T` (S2), cells are used
 through it, and `&mut` covers only what a lock or an owner protects. What is
 **open** is how a program writes down which lock or owner protects each plain
-field of a record. `guarded_by` can name only a global lock, not the lock
-inside the record. See section 11.
+field of a record, when the lock is not taken in the same function.
+`guarded_by` can name a global lock or a lock in the same record, but a
+signature cannot say that a guard holds the lock of another parameter. See
+section 11.
 
 ## 10. What is enforced today
 
@@ -603,7 +606,8 @@ Settled while writing:
 
 Open:
 
-- **The notation for S5**, and for a parameter that must be a view under a
-  given lock. That each field is declared, and that pipes and sockets are
-  split, is decided (#2135). Until the notation exists such fields are the
-  programmer's duty.
+- **The notation for a parameter that must be a view under a given lock**, or
+  a guard of the lock field of another parameter. That each field is declared,
+  and that pipes and sockets are split, is decided (#2135). A field beside its
+  lock is declared `guarded_by(lock)`; until its record uses that, the field is
+  the programmer's duty.

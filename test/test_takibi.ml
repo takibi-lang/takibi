@@ -4834,6 +4834,34 @@ let stop_cell_user = "
   fn test1159() -> bool { return stop_cell_get(&on1159); }
 "
 
+(* GitHub issue #2135: a lock that lies beside the data it protects. *)
+let own_lock_base = "
+  struct Lock2135 { private word: usize; }
+  struct Rec2135 { a: usize; b: usize; }
+  struct Pipe2135 {
+    private count: usize guarded_by(lock);
+    private rec: Rec2135 guarded_by(lock);
+    private buf: [u8; 8] guarded_by(lock);
+    private lock: Lock2135;
+    private other: Lock2135;
+    plain: usize;
+  }
+  linear struct Gd2135[l: addr] { private cpu: usize; }
+  fn take2135(m: &Lock2135 @ l) -> Gd2135[l] { let mut g: Gd2135[l] = { 0 }; return g; }
+  fn give2135(m: &Lock2135 @ l, g: sink Gd2135[l]) { let c = g.cpu; }
+  let mut p2135: Pipe2135;
+  "
+
+let own_cell_base = own_lock_base ^ "
+  generic struct Cell2135(T: type) { private value: T guarded_by(lock); private lock: Lock2135; }
+  let mut c2135: Cell2135(Rec2135);
+  let mut d2135: Cell2135(usize);
+  fn load2135(T: type, c: &Cell2135(T)) -> T { let g = take2135(&c.lock);
+    let mut v: T = guarded_ref(g, c.value); give2135(&c.lock, g); return v; }
+  fn store2135(T: type, c: &Cell2135(T), v: T) { let g = take2135(&c.lock);
+    guarded_ref(g, c.value) = v; give2135(&c.lock, g); }
+  "
+
 (* GitHub issue #1159 (2026-11-08): guarded_ref over guarded_by plain
    fields, with a guard indexed by the lock's address. *)
 let guarded_ref_base = "
@@ -16713,6 +16741,102 @@ linear struct Owner746b[page: usize] {
         guarded_ref(g, st1159.count) = guarded_ref(g, st1159.count) + 1;
         return guarded_ref(g, st1159.rows)[i].block + guarded_ref(g, st1159.count);
       }"));
+
+  (* GitHub issue #2135 step 4: the lock is a field of the same struct. *)
+  Alcotest.test_case "own lock: work under the guard through `&`, accepted" `Quick
+    (expect_codegen_ok (own_lock_base ^ "
+      fn poke2135(out: borrow []u8) { if (out.len > 1) { out[1] = 9; } }
+      fn ok2135(c: &Pipe2135, ps: []Pipe2135, i: usize) -> usize {
+        let g = take2135(&c.lock);
+        guarded_ref(g, c.count) = guarded_ref(g, c.count) + 3;
+        let mut v: Rec2135 = guarded_ref(g, c.rec);
+        v.a = 5;
+        guarded_ref(g, c.rec) = v;
+        guarded_ref(g, c.buf)[0] = 1;
+        poke2135(guarded_ref(g, c.buf) as []u8);
+        give2135(&c.lock, g);
+        if (i < ps.len) {
+          let h = take2135(&ps[i].lock);
+          guarded_ref(h, ps[i].count) = 4;
+          give2135(&ps[i].lock, h);
+        }
+        let k = take2135(&p2135.lock);
+        let n = guarded_ref(k, p2135.count);
+        give2135(&p2135.lock, k);
+        return n;
+      }"));
+  Alcotest.test_case "own lock: an access without a guard, rejected" `Quick
+    (expect_type_error "with a guard whose index is &r.lock"
+       (own_lock_base ^ "fn bad2135(c: &Pipe2135) -> usize { return c.count; }"));
+  Alcotest.test_case "own lock: a write through `&` without a guard, rejected" `Quick
+    (expect_type_error "cannot write field '.count' through a shared reference"
+       (own_lock_base ^ "fn bad2135(c: &Pipe2135) { c.count = 1; }"));
+  Alcotest.test_case "own lock: a write through `&` beside the guarded field, rejected" `Quick
+    (expect_type_error "cannot write field '.plain' through a shared reference"
+       (own_lock_base ^ "fn bad2135(c: &Pipe2135) {
+          let g = take2135(&c.lock); c.plain = 1; give2135(&c.lock, g); }"));
+  Alcotest.test_case "own lock: the guard of another struct, rejected" `Quick
+    (expect_type_error "guarded_ref guard does not hold 'b.lock', the lock that guards"
+       (own_lock_base ^ "fn bad2135(a: &Pipe2135, b: &Pipe2135) {
+          let g = take2135(&a.lock); guarded_ref(g, b.count) = 1; give2135(&a.lock, g); }"));
+  Alcotest.test_case "own lock: the guard of the other lock of the struct, rejected" `Quick
+    (expect_type_error "guarded_ref guard does not hold 'c.lock', the lock that guards"
+       (own_lock_base ^ "fn bad2135(c: &Pipe2135) {
+          let g = take2135(&c.other); guarded_ref(g, c.count) = 1; give2135(&c.other, g); }"));
+  Alcotest.test_case "own lock: a reference to the field, rejected" `Quick
+    (expect_type_error "its address would outlive the guard"
+       (own_lock_base ^ "fn bad2135(c: &Pipe2135) -> usize {
+          let g = take2135(&c.lock); let r = &guarded_ref(g, c.count);
+          give2135(&c.lock, g); return *r; }"));
+  Alcotest.test_case "own lock: use after the guard is given back, rejected" `Quick
+    (expect_type_error "linear value 'g' was already consumed"
+       (own_lock_base ^ "fn bad2135(c: &Pipe2135) {
+          let g = take2135(&c.lock); give2135(&c.lock, g); guarded_ref(g, c.count) = 1; }"));
+  Alcotest.test_case "own lock: a reference that changes in a loop, rejected" `Quick
+    (expect_type_error "so the struct is named by a global, a local"
+       (own_lock_base ^ "fn bad2135(a: &Pipe2135, b: &Pipe2135) {
+          let mut c: &Pipe2135 = a; let g = take2135(&c.lock); let mut i: usize = 0;
+          while (i < 2) { guarded_ref(g, c.count) = 1; c = b; i = i + 1; }
+          give2135(&a.lock, g); }"));
+  Alcotest.test_case "own lock: an index that changes, rejected" `Quick
+    (expect_type_error "so the struct is named by a global, a local"
+       (own_lock_base ^ "let mut ps2135: [Pipe2135; 3];
+        fn bad2135() { let mut i: {0..<3 as usize} = 1; let g = take2135(&ps2135[i].lock);
+          guarded_ref(g, ps2135[i].count) = 1; give2135(&ps2135[i].lock, g); }"));
+  Alcotest.test_case "own lock: a copy of the struct with its lock, rejected" `Quick
+    (expect_type_error "aggregate access contains guarded_by storage"
+       (own_lock_base ^ "fn bad2135() { let g = take2135(&p2135.lock);
+          let mut c = p2135; give2135(&p2135.lock, g); }"));
+  Alcotest.test_case "a global lock: a guarded struct is still not copied" `Quick
+    (expect_type_error "is read as a scalar or enum only"
+       (own_lock_base ^ "let mut m2135: Lock2135;
+        struct Far2135 { private rec: Rec2135 guarded_by(m2135); }
+        let mut far2135: Far2135;
+        fn bad2135() { let g = take2135(&m2135);
+          let mut v: Rec2135 = guarded_ref(g, far2135.rec); give2135(&m2135, g); }"));
+  Alcotest.test_case "own lock: an instance of a generic struct" `Quick
+    (expect_codegen_ok (own_cell_base ^ "
+        fn ok2135() -> usize { let mut r: Rec2135 = { 4, 5 }; store2135(&c2135, r);
+          let mut s: Rec2135 = load2135(&c2135); return s.a + load2135(&d2135); }"));
+  Alcotest.test_case "own lock: an instance of a generic struct, no guard, rejected" `Quick
+    (expect_type_error "with a guard whose index is &r.lock"
+       (own_cell_base ^ "fn peek2135(T: type, c: &Cell2135(T)) -> T { return c.value; }
+        fn bad2135() -> usize { return peek2135(&d2135); }"));
+  Alcotest.test_case "own lock: the lock is a field and a global, rejected" `Quick
+    (expect_type_error "is a field of this struct and also a global"
+       "let mut lock: usize;
+        struct S2135 { private a: usize guarded_by(lock); private lock: usize; }");
+  Alcotest.test_case "own lock: the lock is a pointer, rejected" `Quick
+    (expect_type_error "is a pointer to a lock, not the lock"
+       "struct S2135 { private a: usize guarded_by(m); private m: *usize; }");
+  Alcotest.test_case "own lock: the lock is guarded itself, rejected" `Quick
+    (expect_type_error "cannot be a guarded field itself"
+       "struct S2135 { private a: usize guarded_by(a); }");
+  Alcotest.test_case "own lock: a Place names its lock at each operation" `Quick
+    (expect_type_error "a Place beside its lock names it at each operation"
+       "linear struct Pin2135[p: usize] { id: usize @ p; }
+        struct S2135 { private pin: Place(exists q: usize. Pin2135[q]) guarded_by(m);
+                       private m: usize; }");
 
   Alcotest.test_case "guarded_by must name a global" `Quick
     (expect_type_error "which is not a global"
@@ -44893,6 +45017,17 @@ let ir_interp_tests =
   [
     (* GitHub issue #2274: the counter of `for x in slice` is a usize, not
        a value of the element's type. *)
+    (* #2135: two shared borrows of one struct, and writes under its guard. *)
+    exits "writes under a lock of the same struct, through `&`" 75
+      (own_lock_base ^ "fn work(c: &Pipe2135) -> usize { let g = take2135(&c.lock);
+         guarded_ref(g, c.count) = guarded_ref(g, c.count) + 3;
+         let mut v: Rec2135 = guarded_ref(g, c.rec); v.a = v.a + 5; guarded_ref(g, c.rec) = v;
+         poke(guarded_ref(g, c.buf) as []u8);
+         let n = guarded_ref(g, c.count) + guarded_ref(g, c.rec).a + (guarded_ref(g, c.buf)[1] as usize);
+         give2135(&c.lock, g); return n; }
+       fn poke(out: borrow []u8) { if (out.len > 1) { out[1] = 9; } }
+       fn main() { let a: &Pipe2135 = &p2135; let b: &Pipe2135 = &p2135;
+         let n = work(a); let m = work(b); linux_exit((n + m + work(a)) as i32); }");
     exits "for over a slice of refined elements" 23
       "let z: [{0..<2 as u64}; 3] = { 1, 0, 1 };
        let y: [{5..<9 as u8}; 3] = { 7, 8, 5 };
@@ -45464,6 +45599,14 @@ let ir_ownership_tests =
          while (c) { bytes[1] = s[0]; done(t); } }";
     accepted "a loop is left while an outer owner is held"
       "fn f(c: bool) { let t = tok(); while (true) { if (c) { break; } } done(t); }";
+    Alcotest.test_case "#2135: a write under a guard is no write through a shared borrow" `Quick (fun () ->
+      let rows body = List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) -> x.rule)
+        (Ir_borrow.findings (lower (own_lock_base ^ "
+          fn put(out: borrow []u8) { if (out.len > 0) { out[0] = 1; } }
+          fn f() -> usize { let c: &Pipe2135 = &p2135; let other: &Pipe2135 = &p2135;
+            let g = take2135(&c.lock); " ^ body ^ " give2135(&c.lock, g); return other.plain; }")))) in
+      Alcotest.(check (list string)) "rows" []
+        (rows "guarded_ref(g, c.count) = 1; put(guarded_ref(g, c.buf) as []u8);"));
     (* A slice that outlives its owner is a matter of borrows; the list of
        #2135 has it. *)
     Alcotest.test_case "#1748: a slice of an earlier turn's owner" `Quick (fun () ->

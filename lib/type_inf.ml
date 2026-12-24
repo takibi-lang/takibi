@@ -1681,6 +1681,29 @@ let static_identity_for_place tyenv place =
              StringMap.add key identity !place_static_identities;
            identity)
 
+(* GitHub issue #2135: whether [e] names one struct for as long as the
+   function runs, so that the lock taken as `&e.lock` is the lock of the data
+   reached as `e.f`. It is a global or a local, or what a pointer that never
+   changes refers to, or a part of one of these. No pointer is loaded from
+   memory on the way, and an index is a local that never changes. This asks
+   more than static_identity_for_place, which goes by the spelling (#2284,
+   #2291). [type_of] gives a place's type. *)
+let names_one_struct tyenv type_of (e : Ast.expr) =
+  (* The address of an immutable local cannot be taken, and an unwritten
+     parameter has no `&` of its own. `&c.lock` is not the address of c. *)
+  let never_changes name = match StringMap.find_opt name tyenv with
+    | Some (_, false) -> true
+    | Some (_, true) -> StringSet.mem name !unwritten_params
+    | None -> false in
+  let rec go (e : Ast.expr) = match e.desc, repr (strip_singleton (type_of e)) with
+    | Ast.Var name, (TPtr _ | TAlignedPtr _ | TRef _ | TRefMut _ | TSlice _) -> never_changes name
+    | Ast.Var _, _ -> true
+    | _, (TPtr _ | TAlignedPtr _ | TRef _ | TRefMut _ | TSlice _) -> false
+    | Ast.FieldGet (base, _), _ -> go base
+    | Ast.Index (base, { desc = Ast.Var i; _ }), _ -> never_changes i && go base
+    | _ -> false in
+  go e
+
 let key_has_prefix prefix key =
   String.length key > String.length prefix
   && String.sub key 0 (String.length prefix) = prefix
@@ -3498,7 +3521,7 @@ let rec guarded_storage_in_ast senv seen = function
       (match StringMap.find_opt name senv with
        | Some (fields, _, _) -> List.find_map (fun (field, ty) ->
            match Guarded_registry.lock_of name field with
-           | Some lock -> Some (name ^ "." ^ field, lock)
+           | Some lock -> Some (name ^ "." ^ field, Guarded_registry.lock_name lock)
            | None -> guarded_storage_in_ast senv seen ty) fields
        | None -> Option.bind (Hashtbl.find_opt variant_defs name) (fun cases ->
            List.find_map (fun (_, payload) ->
@@ -5099,13 +5122,26 @@ let check_guarded_plain_access (loc : Ast.loc) sname fname =
     match !guarded_ref_permit with
     | Some f when f = fname -> guarded_ref_permit := None
     | _ ->
-        let lock = Option.get (Guarded_registry.lock_of sname fname) in
+        let lock, address = match Option.get (Guarded_registry.lock_of sname fname) with
+          | Guarded_registry.Global l -> l, l
+          | Own_field l -> l, "r." ^ l in
         raise (TypeError (loc, Printf.sprintf
           "field '%s.%s' is guarded_by(%s): reach it only as \
            guarded_ref(guard, r.%s), with a guard whose index is &%s"
-          sname fname lock fname lock))
+          sname fname lock fname address))
 
 (* The root of a place chain is a guarded_ref call. *)
+(* The current guarded_ref has opened [fname] of the struct [ty] refers to,
+   and its guard holds a lock of that struct. The guard then gives exclusive
+   use of the field, whatever reference the struct was reached through. *)
+let own_lock_held ty fname =
+  !guarded_ref_permit = Some fname
+  && match struct_instance (repr ty) with
+     | Some (sname, _) ->
+         (match Guarded_registry.lock_of sname fname with
+          | Some (Guarded_registry.Own_field _) -> true | _ -> false)
+     | None -> false
+
 let rec guarded_ref_rooted (e : Ast.expr) = match e.desc with
   | Ast.Call ("guarded_ref", _) -> true
   | Ast.Index (b, _) | Ast.FieldGet (b, _) -> guarded_ref_rooted b
@@ -7031,8 +7067,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  "place_is_full target must be a struct field"))
            in
            let lock = match Guarded_registry.lock_of sname fname with
-             | Some lock -> lock
-             | None -> raise (TypeError (field_expr.loc, Printf.sprintf
+             | Some (Global lock) -> lock
+             | Some (Own_field _) | None -> raise (TypeError (field_expr.loc, Printf.sprintf
                  "place_is_full needs a guarded_by place; '%s.%s' declares no lock"
                  sname fname))
            in
@@ -7074,8 +7110,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  (op ^ " target must be a struct field")))
            in
            let lock = match Guarded_registry.lock_of sname fname with
-             | Some lock -> lock
-             | None -> raise (TypeError (field_expr.loc, Printf.sprintf
+             | Some (Global lock) -> lock
+             | Some (Own_field _) | None -> raise (TypeError (field_expr.loc, Printf.sprintf
                  "field '%s.%s' declares no guarded_by lock; name its mutex: \
                   %s(guard, &c.mutex, c.%s%s)" sname fname op fname
                  (if op = "place_put" then ", value" else "")))
@@ -7199,7 +7235,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            (match Guarded_registry.lock_of sname fname with
             | Some lock -> raise (TypeError (lock_addr.loc, Printf.sprintf
                 "'%s.%s' is guarded_by(%s); name no mutex: %s(guard, c.%s%s)"
-                sname fname lock op fname
+                sname fname (Guarded_registry.lock_name lock) op fname
                 (if op = "place_put" then ", value" else "")))
             | None -> ());
            let fields = match StringMap.find_opt sname senv with
@@ -7933,7 +7969,14 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       let fe = open_guarded_ref senv eenv tyenv fenv e args in
       let t = Fun.protect ~finally:(fun () -> guarded_ref_permit := None)
           (fun () -> infer_expr senv eenv tyenv fenv fe) in
-      if not (List.memq e !guarded_ref_bases) then
+      let whole_struct = match fe.desc, repr t with
+        | FieldGet (base, fname), (TStruct _ | TIndexedStruct _) ->
+            guarded_ref_permit := Some fname;
+            let own = own_lock_held (infer_expr senv eenv tyenv fenv base) fname in
+            guarded_ref_permit := None;
+            own
+        | _ -> false in
+      if not (whole_struct || List.memq e !guarded_ref_bases) then
         require_guarded_ref_scalar eenv e t;
       t
   | Call ("stopped_read" as fname, args) ->
@@ -8742,8 +8785,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                "cannot store an indexed owner into an array/slice element: it would escape obligation tracking"));
            TVoid
        | FieldGet (base_expr, fname) ->
-           check_no_write_through_shared_ref senv eenv tyenv fenv base_expr;
            let bt = infer_expr senv eenv tyenv fenv base_expr in
+           let own_lock = own_lock_held bt fname in
+           if not own_lock then
+             check_no_write_through_shared_ref senv eenv tyenv fenv base_expr;
            check_no_temporary_field_place ~operation:"assign to"
              senv eenv tyenv fenv base_expr bt;
            record_raw_deref e.loc "store-field" bt;
@@ -8763,6 +8808,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  | _ ->
                      raise (TypeError (base_expr.loc,
                        "field assignment on an indexed owner requires a mutable local or parameter")))
+            | TRef _ when own_lock -> ()
             | TRef _ ->
                 (* GitHub issue #314/#319: shared &T grants read-only field
                    access; only &mut T may write. Unlike TPtr (which has
@@ -9256,6 +9302,7 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
     (loc : Ast.loc)
     (base_expr : Ast.expr) (fname : string) : ty =
   let bt = infer_expr senv eenv tyenv fenv base_expr in
+  let own_lock = own_lock_held bt fname in
   record_raw_deref loc "field" bt;
   match repr bt, fname with
   | TSlice _, "len" -> TUsize  (* s.len -- the slice's runtime length *)
@@ -9338,7 +9385,7 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
                    | TRef _ -> true
                    | _ -> place_reads_through_shared_ref
                             senv eenv tyenv fenv base_expr in
-                 if not slice_source && through_shared then
+                 if not slice_source && not own_lock && through_shared then
                    raise (TypeError (loc, Printf.sprintf
                      "array field '%s.%s' is reached through a shared \
                       reference; read it element by element or as \
@@ -9511,12 +9558,29 @@ and open_guarded_ref senv eenv tyenv fenv (e : Ast.expr) args : Ast.expr =
             "guarded_ref: field '%s.%s' declares no guarded_by lock"
             sname fname))
       in
-      (try unify_static guard_lock
-             (static_identity_for_place tyenv { field_expr with desc = Var lock })
+      let place : Ast.expr_desc = match lock with
+        | Global lock -> Var lock
+        | Own_field lock ->
+            (* GitHub issue #2135: the lock lies in the same struct, and the
+               guard's index is the address of that field. *)
+            if not (names_one_struct tyenv (fun e -> match e.desc with
+                | Index _ -> infer_expr senv eenv tyenv fenv e
+                | _ -> place_undecayed_type senv eenv tyenv fenv e) base_expr) then
+              raise (TypeError (base_expr.loc, Printf.sprintf
+                "guarded_ref: the lock '%s' of '%s.%s' is a field of this \
+                 struct, so the struct is named by a global, a local, or a \
+                 pointer, reference or slice that the function never changes, \
+                 with unchanged locals as indices. Bind it to an immutable \
+                 `let` first, and take the lock through that name"
+                lock sname fname));
+            FieldGet (base_expr, lock) in
+      let place = { field_expr with desc = place } in
+      (try unify_static guard_lock (static_identity_for_place tyenv place)
        with Unify_error _ ->
          raise (TypeError (guard.loc, Printf.sprintf
            "guarded_ref guard does not hold '%s', the lock that guards '%s.%s'"
-           lock sname fname)));
+           (match static_place_key place with
+            | Some key -> key | None -> Guarded_registry.lock_name lock) sname fname)));
       guarded_ref_permit := Some fname;
       field_expr
   | _ -> raise (TypeError (e.loc,
@@ -13525,7 +13589,26 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         List.iter (fun (fname, ty) ->
           (* GitHub issue #131 slice 3: guarded_by and `self`. *)
           (match Guarded_registry.lock_of sname fname with
-           | Some lock ->
+           | Some (Own_field lock) ->
+               let refuse fmt = Printf.ksprintf (fun why -> raise (TypeError (sloc,
+                 Printf.sprintf "guarded_by on '%s.%s': %s" sname fname why))) fmt in
+               (* Two readings, and the compiler does not choose one. *)
+               if StringSet.mem lock !global_address_names then
+                 refuse "'%s' is a field of this struct and also a global; \
+                         rename one of them" lock;
+               if lock = fname || Guarded_registry.lock_of sname lock <> None then
+                 refuse "the lock '%s' cannot be a guarded field itself" lock;
+               (match ty with
+                | Ast.TypeGenericInst ("Place", _) | Ast.TypeVariant ("Place", _, _) ->
+                    refuse "a Place beside its lock names it at each operation: \
+                            place_take(guard, &r.%s, r.%s)" lock fname
+                | _ -> ());
+               (match List.assoc lock fields with
+                | Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _
+                | Ast.TypeRefMut _ | Ast.TypeSlice _ | Ast.TypeSliceSym _ ->
+                    refuse "the field '%s' is a pointer to a lock, not the lock" lock
+                | _ -> ())
+           | Some (Global lock) ->
                (* GitHub issue #1159: a private plain field may be
                   guarded_by too; it is then reached only through
                   guarded_ref. A Place without linear content may not. *)
@@ -13538,7 +13621,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 | _ -> ());
                if not (StringSet.mem lock !global_address_names) then
                  raise (TypeError (sloc, Printf.sprintf
-                   "guarded_by on '%s.%s' names '%s', which is not a global"
+                   "guarded_by on '%s.%s' names '%s', which is not a global \
+                    and not a field of this struct"
                    sname fname lock))
            | None ->
                if Ast.type_mentions_static "self" ty then

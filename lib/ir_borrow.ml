@@ -755,7 +755,8 @@ let analyse p (f : func) ~verdict ~ended ~report =
       (* A write through what a shared borrow was made into (B8). *)
       if access = Write then Refs.iter (fun r ->
         match Option.bind r.loan (Hashtbl.find_opt loans) with
-        | Some l when not (l.exclusive || l.authority || by_callee || reaches_in r.target) ->
+        | Some l when not (l.exclusive || l.authority || by_callee || reaches_in r.target
+                           || r.target.under = Guard_held) ->
             Option.iter (fun add -> add
               { through = "-"; func = f.key; loc = instr.loc; made = l.at; rule = "B8";
                 form = "write through a shared borrow"; certain = true; access;
@@ -777,6 +778,10 @@ let analyse p (f : func) ~verdict ~ended ~report =
             Refs.iter (fun lent ->
               match overlap r.target lent.target with
               | Disjoint -> ()
+              (* A shared borrow of the struct says nothing about what a
+                 guard protects in it (S2). *)
+              | _ when r.target.under = Guard_held && not l.exclusive
+                       && lent.target.under <> Guard_held -> ()
               | found ->
                   let derived = match r.loan with
                     | Some own -> Ints.mem own (above Ints.empty id) | None -> false in

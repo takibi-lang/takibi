@@ -1674,6 +1674,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       let field_names = List.map fst tpl.st_fields in
       let fields = List.combine field_names (List.map resolve_ty raw) in
       Type_layout.finish_struct mangled fields tpl.st_is_packed tpl.st_align_opt;
+      Guarded_registry.instantiate ~template:name mangled field_names;
       let def = StructDef (mangled, fields, tpl.st_is_packed, tpl.st_align_opt,
                             tpl.st_private_fields, tpl.st_loc) in
       let prev = Option.value (Hashtbl.find_opt struct_by_template_name name) ~default:[] in

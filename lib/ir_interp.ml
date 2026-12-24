@@ -76,6 +76,7 @@ and loan = {
   of_ : string;                         (* the object *)
   made : string;
   cast : bool;                          (* a raw pointer made from a place *)
+  guarded : bool;                       (* of a place reached with a guard *)
   mutable reserved : bool;              (* until its Activate (E4) *)
   mutable held : int;                   (* the running calls it was lent to *)
   mutable over : string option;         (* what ended it *)
@@ -445,6 +446,8 @@ type purpose =
   | Reading
   | Writing
   | On_a_cell   (* an atomic operation: legal through a shared borrow (B2) *)
+  | Under_guard (* a write that a guard allows (S2): a shared borrow of the struct
+                   around the place says nothing about it *)
 
 let here m =
   let func, (at : Ast.loc), _ = m.current in
@@ -478,20 +481,25 @@ let kind_of loan = if loan.exclusive then "an exclusive" else "a shared"
    with (B1, B2, B5). It may not end one that a running call was given (B3), or
    write below one that is reserved (E4). *)
 let touch m what purpose a via first last =
+  let asked = purpose in
+  let purpose = match purpose, via with
+    | Writing, Some { guarded = true; _ } -> Under_guard
+    | _ -> purpose in
   Option.iter (fun loan ->
     (match ended loan with
      | Some (l, why) ->
          violation "%s through %s borrow of '%s' made at %s, which had ended: %s"
            what (kind_of l) l.of_ l.made why
      | None -> ());
-    if purpose = Writing && not loan.exclusive then
+    if asked = Writing && not loan.exclusive then
       violation "%s through a shared borrow of '%s' made at %s" what a.name loan.made;
     if first < loan.first || last > loan.last then
       violation "%s of '%s' outside what was borrowed at %s" what a.name loan.made) via;
   if a.loans <> [] then begin
     let conflicts l =
       l.first < last && first < l.last
-      && (purpose = Writing || l.exclusive && not l.reserved)
+      && (purpose = Writing || l.exclusive && not l.reserved
+          || purpose = Under_guard && (l.exclusive || l.guarded))
       && not (match via with Some v -> comes_from l v | None -> false) in
     List.iter (fun l -> if conflicts l && ended l = None then begin
       if l.held > 0 then
@@ -537,12 +545,13 @@ let reach m what purpose (address, origin) size =
   (a, off)
 
 (* A new borrow of [size] bytes. *)
-let lend m ?(needs = []) ?(cast = false) ~exclusive ~reserved (address, origin) size =
+let lend m ?(needs = []) ?(cast = false) ?(guarded = false) ~exclusive ~reserved (address, origin) size =
   match origin with
   | Some ({ home = a; _ } as o) when size > 0 ->
       let first = Int64.to_int address in
       let last = first + size in
       let via = acts_for o first last in
+      let guarded = guarded || match via with Some l -> l.guarded | None -> false in
       if exclusive then
         List.iter (fun l ->
           if l.reserved && l.first < last && first < l.last
@@ -550,14 +559,16 @@ let lend m ?(needs = []) ?(cast = false) ~exclusive ~reserved (address, origin) 
              && ended l = None then
             violation "a second exclusive borrow of '%s' while the one made at %s \
                        waits for its call" a.name l.made) a.loans;
-      touch m "a borrow" (if exclusive && not reserved then Writing else Reading)
+      touch m "a borrow" (if exclusive && not reserved
+         then (if guarded then Under_guard else Writing) else Reading)
         a via first last;
-      let same l = not l.exclusive && l.parent == via && l.needs = [] && needs = [] && l.cast = cast && l.first = first
+      let same l = not l.exclusive && l.parent == via && l.needs = [] && needs = [] && l.cast = cast
+                   && l.guarded = guarded && l.first = first
                    && l.last = last in
       let loan = match if exclusive then None else List.find_opt same a.loans with
         | Some l -> l
         | None ->
-            let l = { parent = via; needs; of_ = a.name; exclusive; first; last; made = here m; cast; reserved;
+            let l = { parent = via; needs; of_ = a.name; exclusive; first; last; made = here m; cast; guarded; reserved;
                       held = 0; over = None } in
             a.loans <- l :: a.loans; l in
       Some { home = a; via = Some loan; number = false }
@@ -1071,10 +1082,10 @@ let count m =
   m.steps <- m.steps - 1;
   if m.steps < 0 then refuse "a program this long: the limit of instructions is reached"
 
-let borrowed m ?needs ?cast (kind : Ir.borrow_kind) phase where size = match kind with
+let borrowed m ?needs ?cast ?guarded (kind : Ir.borrow_kind) phase where size = match kind with
   | Raw -> snd where
-  | Shared -> lend m ?needs ?cast ~exclusive:false ~reserved:false where size
-  | Exclusive -> lend m ?needs ?cast ~exclusive:true ~reserved:(phase = Ir.Reserved) where size
+  | Shared -> lend m ?needs ?cast ?guarded ~exclusive:false ~reserved:false where size
+  | Exclusive -> lend m ?needs ?cast ?guarded ~exclusive:true ~reserved:(phase = Ir.Reserved) where size
 
 (* ---- Owners and views --------------------------------------------------- *)
 
@@ -1331,7 +1342,8 @@ let rec instruction m frame (i : Ir.instr) : value =
            home.content.vouched <- (match v with Whole b -> b.vouched | _ -> None)
        | _ -> ());
       if form m place.place_ty = Erased then store_view m spot v
-      else write m place.place_ty (where spot) v;
+      else write m ~purpose:(if Ir.under_guard place then Under_guard else Writing)
+          place.place_ty (where spot) v;
       Nothing
   | Borrow (kind, phase, place) ->
       let spot = target_of m frame place in
@@ -1343,7 +1355,8 @@ let rec instruction m frame (i : Ir.instr) : value =
       let size = if view_at spot <> None then 1 else count * size_of m elem in
       if kind <> Raw && size > 0 then ignore (resolve m "a borrow" (where spot) size);
       let lent = if kind = Raw then raw_kind m frame i place spot else kind in
-      let origin = borrowed m ~needs:spot.under ~cast:(kind = Raw) lent phase (where spot) size in
+      let origin = borrowed m ~needs:spot.under ~cast:(kind = Raw)
+          ~guarded:(Ir.under_guard place) lent phase (where spot) size in
       (match form m (result ()) with
        | Slice -> Fat (spot.address, origin, count)
        | Pointer | Scalar _ | Struct_form _ | Variant_form _ | Array_form _
@@ -1368,7 +1381,8 @@ let rec instruction m frame (i : Ir.instr) : value =
       let by = Int64.mul (fst lo) (Int64.of_int (size_of m elem)) in
       let address = Int64.add spot.address by in
       let count = Int64.to_int (Int64.sub (fst hi) (fst lo)) in
-      Fat (address, borrowed m ~needs:spot.under kind phase (address, spot.origin)
+      Fat (address, borrowed m ~needs:spot.under ~guarded:(Ir.under_guard base) kind phase
+             (address, spot.origin)
              (count * size_of m elem), count)
   | Binary { operator; left; right; operand_ty; nonzero } ->
       binary m operator (value left, type_ left) (value right, type_ right)

@@ -392,6 +392,11 @@ let authority_places = function
   | Guard { holder; lock = Global_lock _ }
   | Cpu { holder; _ } | Stopped { holder } | Slot_token { holder } -> [holder]
 
+(* What a guard gives is exclusive while the guard is held, whatever reference
+   the struct around it was reached through (S2). *)
+let under_guard place =
+  List.exists (function Under (Guard _) -> true | _ -> false) place.path
+
 (* A place and the places of the authorities it is reached with. *)
 let rec nested_places place =
   place :: List.concat_map (function

@@ -582,7 +582,7 @@ item:
       Publish_registry.finish name fields;
       Dma_fixed_registry.finish name fields;
       Per_cpu_registry.finish name fields;
-      Guarded_registry.finish name;
+      Guarded_registry.finish name (List.map fst fields);
       Projected_lock_decl.finish name (function Projected_lock_decl.Word _ -> true | _ -> false);
       StructDef (name, fields, is_packed, align_opt, private_fields, $symbolstartpos) }
   | owned_struct_intro LBRACE struct_fields RBRACE owner_prefix_opt
@@ -609,10 +609,8 @@ item:
        ordinary TypeNamed placeholder at this point) has no size until
        monomorphization substitutes a concrete type. *)
     { let (name, tps) = intro in
-      if Guarded_registry.take_pending () <> [] then
-        raise (Types.TypeError ($symbolstartpos,
-          "guarded_by is accepted on a Place field of a plain struct only"));
       let field_list = List.map (fun (fname, ty, _) -> (fname, ty)) fields in
+      Guarded_registry.finish name (List.map fst field_list);
       let private_fields =
         List.filter_map (fun (fname, _, is_priv) ->
           if is_priv then Some fname else None) fields in

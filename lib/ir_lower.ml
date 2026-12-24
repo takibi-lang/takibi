@@ -512,11 +512,12 @@ and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
   let authority = Option.map (fun (guard, mutex) ->
     let holder = fst (place_of st guard) in
     let lock = match lock, mutex with
-      | Some l, _ -> Ir.Global_lock l
+      | Some (Guarded_registry.Own_field l), _ -> `Beside l
+      | Some (Global l), _ -> `Lock (Ir.Global_lock l)
       | None, Some { desc = AddrOf mutex; _ } ->
-          Ir.Lock_place (fst (place_of st mutex))
+          `Lock (Ir.Lock_place (fst (place_of st mutex)))
       | None, _ -> unsupported e.loc "internal: no lock for '%s.%s'" owner field in
-    Ir.Guard { holder; lock }) guard in
+    holder, lock) guard in
   let place, base_access =
     if pointee base_ty <> None then
       (through (pointer_value st base) base_target, access false base_target)
@@ -537,6 +538,14 @@ and field_of st (e : expr) base field ~guard : Ir.place * Ir.access =
                      range = None })) block
     | _ -> unsupported e.loc "internal: field of '%s' in '%s'" owner
              (Ir.type_text base_target) in
+  let authority = Option.map (fun (holder, lock) ->
+    Ir.Guard { holder; lock = match lock with
+      | `Lock l -> l
+      | `Beside l ->
+          let ty = match StringMap.find_opt owner st.ctx.types.structs with
+            | Some (fields, _, _) -> clean st (List.assoc l fields)
+            | None -> unsupported e.loc "internal: no struct '%s'" owner in
+          Ir.Lock_place (extend place (Field { owner; field = l }) ty) }) authority in
   let place = extend place (Field { owner; field }) field_ty in
   let place = match authority with
     | Some a -> extend place (Under a) field_ty

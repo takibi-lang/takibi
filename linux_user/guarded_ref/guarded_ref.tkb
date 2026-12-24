@@ -14,6 +14,8 @@
 //   0x00000007   slice_copy into a guarded buffer lands in the global (#1159 (2))
 //   0x00000001   slice_eq over two guarded buffers sees it
 //   0x00000009   a borrowed sub-slice written by a callee lands too
+//   0x0000000c   a lock beside the data (#2135): two users of one cell add up
+//   0x00000005   ... and the cell beside it has its own value
 
 use "kernel/lib/atomic_word.tkb";
 
@@ -64,6 +66,55 @@ fn demo_slices(guard: borrow DemoGuard[&demo_lock]) {
     demo_poke(guarded_ref(guard, demo_state.expanded)[4..<8]);
 }
 
+// #2135: the lock is a field of the struct that has the data, so any `&` to
+// the struct is enough to change what the lock guards.
+generic struct DemoCell(T: type) {
+    private value: T guarded_by(lock);
+    private lock: DemoLock;
+}
+let mut demo_cell_a: DemoCell(DemoRow);
+let mut demo_cell_b: DemoCell(usize);
+
+fn demo_lock_take(m: &DemoLock @ id) -> DemoGuard[id] {
+    let mut guard: DemoGuard[id] = { 0 };
+    return guard;
+}
+
+fn demo_lock_give(m: &DemoLock @ id, guard: sink DemoGuard[id]) {
+    let cpu: usize = guard.cpu;
+}
+
+fn demo_cell_load(T: type, cell: &DemoCell(T)) -> T {
+    let guard = demo_lock_take(&cell.lock);
+    let mut value: T = guarded_ref(guard, cell.value);
+    demo_lock_give(&cell.lock, guard);
+    return value;
+}
+
+fn demo_cell_store(T: type, cell: &DemoCell(T), value: T) {
+    let guard = demo_lock_take(&cell.lock);
+    guarded_ref(guard, cell.value) = value;
+    demo_lock_give(&cell.lock, guard);
+}
+
+fn demo_cell_add(cell: &DemoCell(DemoRow), n: usize) {
+    let guard = demo_lock_take(&cell.lock);
+    guarded_ref(guard, cell.value).block = guarded_ref(guard, cell.value).block + n;
+    demo_lock_give(&cell.lock, guard);
+}
+
+fn demo_cells() {
+    let one: &DemoCell(DemoRow) = &demo_cell_a;
+    let two: &DemoCell(DemoRow) = &demo_cell_a;
+    demo_cell_add(one, 5);
+    demo_cell_add(two, 7);
+    let five: usize = 5;
+    demo_cell_store(&demo_cell_b, five);
+    let mut row: DemoRow = demo_cell_load(&demo_cell_a);
+    uart_println_hex(row.block as i32);
+    uart_println_hex(demo_cell_load(&demo_cell_b) as i32);
+}
+
 fn app_main() -> i32 {
     let first = demo_take();
     uart_println_hex(demo_count(first) as i32);
@@ -88,5 +139,6 @@ fn app_main() -> i32 {
     uart_println_hex(same as i32);
     uart_println_hex(guarded_ref(fourth, demo_state.expanded)[5] as i32);
     demo_give(fourth);
+    demo_cells();
     return 0;
 }
