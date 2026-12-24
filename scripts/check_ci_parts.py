@@ -19,6 +19,9 @@ parts seven minutes each in run 39108650565). So:
     between setup and the first check, the start of the checks (#2233),
     runs scripts/ci_time_budget.py on both, and uploads the failure evidence (lane
     timing) on cancellation as well as failure;
+  - the fixture packages are restored from a cache keyed on the Makefile's
+    pinned hashes before they are fetched, and saved after a fetch that
+    passed, where fetch_pinned looks for them (#1533);
   - cached packages are admitted to apt after the index update and before
     the first install, and collected after setup-ocaml (#2233);
   - each part uploads its source-coverage export, and the source-coverage
@@ -75,10 +78,28 @@ SETUP_STEPS = ("sudo apt-get install", "uses: ocaml/setup-ocaml@", "opam install
 CHECK_STEPS = ("make kernelbuild-images", "make cicheck-${{ matrix.part }}")
 # #2233: cached packages enter apt only through the signed index's hashes, so
 # the admission follows the index update and precedes the first install.
-APT_ORDER = ("uses: actions/cache/restore@", "sudo apt-get update",
+APT_ORDER = ("key: apt-debs-newest", "sudo apt-get update",
              "scripts/ci_apt_cache.py admit", "sudo apt-get install",
              "uses: ocaml/setup-ocaml@", "scripts/ci_apt_cache.py collect",
-             "uses: actions/cache/save@")
+             "key: apt-debs-${{ steps.apt-debs.outputs.key }}")
+# #1533: Alpine removes superseded packages, so CI keeps the pinned ones. The
+# key is the pins, a changed pin restores the newest older set (a file is
+# named by its sha256, so an old one never stands in for a new pin), and
+# fetch_pinned verifies each file (scripts/check_pinned_downloads.py).
+FIXTURE_CACHE_ENV = "      TAKIBI_PINNED_CACHE: /home/runner/fixture-apks\n"
+FIXTURE_CACHE_ORDER = (
+    "      - id: fixture-pins\n",
+    """key=fixture-apks-$(grep -E '^[A-Z0-9_]+_SHA256 *:=' Makefile | sha256sum | cut -c1-32)""",
+    "      - id: fixture-cache\n",
+    "        uses: actions/cache/restore@v4\n        with:\n"
+    "          path: /home/runner/fixture-apks\n"
+    "          key: ${{ steps.fixture-pins.outputs.key }}\n"
+    "          restore-keys: fixture-apks-\n",
+    FIXTURE_APKS,
+    "        if: steps.fixture-cache.outputs.cache-hit != 'true'\n"
+    "        uses: actions/cache/save@v4\n        with:\n"
+    "          path: /home/runner/fixture-apks\n"
+    "          key: ${{ steps.fixture-pins.outputs.key }}\n")
 UPLOAD = "      - name: Preserve failure evidence\n        if: failure() || cancelled()\n"
 COVERAGE_UPLOAD = "path: _build/source-coverage/cicheck-${{ matrix.part }}.covered"
 COVERAGE_JOB = re.compile(
@@ -282,6 +303,14 @@ def problems(makefile, ci, part_lanes, qemu_lanes):
     places = [ci.find(needle) for needle in APT_ORDER]
     if -1 in places or places != sorted(places):
         found.append(f"{CI}: the package cache steps must be, in order: {', '.join(APT_ORDER)}")
+    if FIXTURE_CACHE_ENV not in ci:
+        found.append(f"{CI}: the job does not name the fixture cache (`{FIXTURE_CACHE_ENV.strip()}`)")
+    places = [ci.find(needle) for needle in FIXTURE_CACHE_ORDER]
+    for needle, place in zip(FIXTURE_CACHE_ORDER, places):
+        if place < 0:
+            found.append(f"{CI}: no fixture cache step text {needle!r}")
+    if -1 not in places and places != sorted(places):
+        found.append(f"{CI}: the fixture cache must be keyed, restored, fetched, then saved")
     found += tool_problems(ci, {p: part_lanes.get(p, []) for p in parts})
     return found
 
@@ -363,6 +392,20 @@ def controls(makefile, ci, part_lanes, qemu_lanes):
             f"        run: {FIXTURE_STATIC_APK}\n\n"
             "      - name: Fetch pinned rootfs fixtures\n"
             "        if: matrix.part != 'lang'\n"), part_lanes),
+        "fixture cache not restored": (makefile, swap(
+            ci, FIXTURE_CACHE_ORDER[3], ""), part_lanes),
+        "fixture cache restored after the fetch": (makefile, swap(swap(
+            ci, FIXTURE_CACHE_ORDER[3], ""), FIXTURE_APKS + "\n",
+            FIXTURE_APKS + "\n" + FIXTURE_CACHE_ORDER[3]), part_lanes),
+        "fixture cache not saved": (makefile, swap(
+            ci, FIXTURE_CACHE_ORDER[5], ""), part_lanes),
+        "fixture cache keyed on the whole Makefile": (makefile, swap(
+            ci, FIXTURE_CACHE_ORDER[1], "key=fixture-apks-$(sha256sum Makefile)"), part_lanes),
+        "fixture cache saved after a failed fetch": (makefile, swap(
+            ci, "if: steps.fixture-cache.outputs.cache-hit != 'true'\n",
+            "if: always() && steps.fixture-cache.outputs.cache-hit != 'true'\n"), part_lanes),
+        "fetch_pinned not told of the cache": (makefile, swap(
+            ci, FIXTURE_CACHE_ENV, ""), part_lanes),
         "extra static preflight": (makefile, swap(
             ci, "      - name: Fetch pinned rootfs fixtures\n",
             f"      - name: Fetch pinned BusyBox static fixture\n        run: {FIXTURE_STATIC_APK}\n\n"

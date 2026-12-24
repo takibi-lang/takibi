@@ -1528,10 +1528,15 @@ $(KERNEL_USER_BUILD_DIR):
 # its bytes are checked against a pinned sha256 before any rule uses them.
 # $(1) is the URL, $(2) the sha256. scripts/check_pinned_downloads.py
 # refuses a curl in this Makefile outside it and a *_URL with no *_SHA256.
+# GitHub issue #1533: Alpine removes a superseded revision, so CI sets
+# TAKIBI_PINNED_CACHE to a directory it keeps between runs. A file there is
+# named by its sha256; one with other bytes is fetched again, and the check
+# after the fetch covers both sources. Unset, nothing is kept.
 define fetch_pinned
-	curl -sSLf --retry 3 $(1) -o $@.$(MAKE_PID).tmp
+	if [ -n "$(TAKIBI_PINNED_CACHE)" ] && [ -f "$(TAKIBI_PINNED_CACHE)/$(2)" ] && cp "$(TAKIBI_PINNED_CACHE)/$(2)" $@.$(MAKE_PID).tmp && { echo "$(2)  $@.$(MAKE_PID).tmp" | sha256sum -c --status - || { echo "WARN pinned-download: the cached $(notdir $(1)) does not have sha256 $(2); fetching it" >&2; false; }; }; then echo "pinned-download: $(notdir $(1)) comes from the cache"; else curl -sSLf --retry 3 $(1) -o $@.$(MAKE_PID).tmp; fi
 	echo "$(2)  $@.$(MAKE_PID).tmp" | sha256sum -c --quiet - || { echo "FAIL pinned-download: $(1) does not have sha256 $(2); upstream may have replaced or removed it (see #1355)" >&2; rm -f $@.$(MAKE_PID).tmp; exit 1; }
 	mv $@.$(MAKE_PID).tmp $@
+	if [ -n "$(TAKIBI_PINNED_CACHE)" ] && ! cmp -s $@ "$(TAKIBI_PINNED_CACHE)/$(2)"; then mkdir -p "$(TAKIBI_PINNED_CACHE)" && cp $@ "$(TAKIBI_PINNED_CACHE)/$(2).$(MAKE_PID).tmp" && mv "$(TAKIBI_PINNED_CACHE)/$(2).$(MAKE_PID).tmp" "$(TAKIBI_PINNED_CACHE)/$(2)"; fi
 endef
 
 # Hosted jobs fetch their fixtures before toolchain setup to catch retired

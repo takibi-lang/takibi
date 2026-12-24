@@ -76,6 +76,9 @@ jobs:
       # _build/lane-timing for its lanes, so the two summaries stay separate:
       # this one is setup versus build versus test, that one is which lane.
       TAKIBI_LANE_TIMING_DIR: ${{ github.workspace }}/_build/ci-timing
+      # Where the Makefile's fetch_pinned looks for a package before it
+      # downloads it, and keeps it after (GitHub issue #1533).
+      TAKIBI_PINNED_CACHE: /home/runner/fixture-apks
 
     steps:
       - name: Job start
@@ -93,9 +96,33 @@ jobs:
       - name: Phase timing origin
         run: bash scripts/lane_timing.sh origin "$CI_JOB_START"
 
+      # GitHub issue #1533: Alpine removes a package's superseded revisions,
+      # so the pinned ones are kept here. The key is the pins. When a pin
+      # changes, the newest older set still holds the packages that did not.
+      # fetch_pinned verifies each file's sha256, wherever it came from.
+      # GitHub drops a cache that no run restored for 7 days.
+      - id: fixture-pins
+        name: Fixture cache key
+        run: echo "key=fixture-apks-$(grep -E '^[A-Z0-9_]+_SHA256 *:=' Makefile | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+
+      - id: fixture-cache
+        name: Fixture cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/fixture-apks
+          key: ${{ steps.fixture-pins.outputs.key }}
+          restore-keys: fixture-apks-
+
       # The lang part also builds the kernel for its trusted-base inventory.
       - name: Fetch pinned rootfs fixtures
         run: bash scripts/run_lane.sh ci-fixture-apks make -k -j1 kernel-fixture-apks
+
+      - name: Save the fixture cache (new pins only)
+        if: steps.fixture-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/fixture-apks
+          key: ${{ steps.fixture-pins.outputs.key }}
 
       # GitHub issue #2233: a part fetches about 333 MB of packages, 181 MB
       # of them inside setup-ocaml, and the archive mirror of some runner

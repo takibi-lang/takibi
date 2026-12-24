@@ -22,11 +22,20 @@ In scripts/*.sh (#1358) it refuses:
 In .github/workflows/*.yml (#1359) the scripts/*.sh rules apply to the
 `run:` text: CI must not fetch a URL that no sha256 pins.
 
+The recipe of fetch_pinned itself is run on small files, with a stand-in for
+curl (#1533): a file from $(TAKIBI_PINNED_CACHE) is used only when its sha256
+is the pinned one, a wrong one is fetched again, and wrong bytes from either
+source never become the target.
+
 Planted inputs with one of each are refused too, so the check cannot pass
 by matching nothing.
 """
+import hashlib
+import os
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from pass_line import report_pass
@@ -113,9 +122,65 @@ def sh_problems(text: str) -> list[str]:
     return found
 
 
+GOOD, BAD = b"pinned bytes", b"other  bytes"
+# name, the cached file, what upstream serves (None: 404), the expected
+# (target, curl was called, cached file afterwards).
+FETCH_CASES = (
+    ("no cache directory, upstream good", "unset", GOOD, (GOOD, True, None)),
+    ("no cache directory, upstream wrong", "unset", BAD, (None, True, None)),
+    ("empty cache, upstream good", None, GOOD, (GOOD, True, GOOD)),
+    ("empty cache, upstream wrong", None, BAD, (None, True, None)),
+    ("cached, upstream removed", GOOD, None, (GOOD, False, GOOD)),
+    ("wrong cached file, upstream good", BAD, GOOD, (GOOD, True, GOOD)),
+    ("wrong cached file, upstream removed", BAD, None, (None, True, BAD)),
+    ("wrong cached file, upstream wrong", BAD, BAD, (None, True, BAD)),
+)
+
+
+def fetch_problems(text: str) -> list[str]:
+    """Run the Makefile's own fetch_pinned on FETCH_CASES."""
+    macro = re.search(r"^define fetch_pinned\n.*?^endef\n", text, re.M | re.S)
+    if not macro:
+        return ["no define fetch_pinned"]
+    found = []
+    pin = hashlib.sha256(GOOD).hexdigest()
+    for name, cached, upstream, expected in FETCH_CASES:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Makefile").write_text(
+                "MAKE_PID := 1\n" + macro.group(0) +
+                f"x.apk:\n\t$(call fetch_pinned,https://example.invalid/x.apk,{pin})\n")
+            (root / "bin").mkdir()
+            curl = root / "bin" / "curl"
+            curl.write_text('#!/bin/sh\n: > called\n[ -f upstream ] || exit 22\n'
+                            'while [ "$1" != -o ]; do shift; done\ncp upstream "$2"\n')
+            curl.chmod(0o755)
+            if upstream is not None:
+                (root / "upstream").write_bytes(upstream)
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "TAKIBI_PINNED_CACHE")}
+            env["PATH"] = f"{root / 'bin'}:{env['PATH']}"
+            kept = root / "cache" / pin
+            if cached != "unset":
+                env["TAKIBI_PINNED_CACHE"] = str(root / "cache")
+            if isinstance(cached, bytes):
+                kept.parent.mkdir()
+                kept.write_bytes(cached)
+            run = subprocess.run(["make", "-s", "x.apk"], cwd=root, env=env,
+                                 capture_output=True, text=True, timeout=10)
+            target = root / "x.apk"
+            got = (target.read_bytes() if target.exists() else None,
+                   (root / "called").exists(),
+                   kept.read_bytes() if kept.exists() else None)
+            if got != expected or (run.returncode == 0) != (expected[0] is not None):
+                found.append(f"fetch_pinned, {name}: (target, fetched, cached) is {got} "
+                             f"with exit {run.returncode}, expected {expected}")
+    return found
+
+
 def main() -> int:
     text = (ROOT / "Makefile").read_text()
-    found = problems(text)
+    found = problems(text) + fetch_problems(text)
     if found:
         for item in found:
             print(f"FAIL pinned-downloads: Makefile {item}", file=sys.stderr)
@@ -135,6 +200,15 @@ def main() -> int:
             sh_found += 1
             print(f"FAIL pinned-downloads: .github/workflows/{path.name} {item}", file=sys.stderr)
     if sh_found:
+        return 1
+    # Each verification taken out in turn: the cases above must notice.
+    check = '| sha256sum -c --quiet -'
+    trusting = text.replace('| sha256sum -c --status -', '| cat >/dev/null')
+    unverified = text.replace(check, '| cat >/dev/null')
+    if trusting == text or unverified == text or not fetch_problems(unverified) or \
+            not fetch_problems(trusting):
+        print("FAIL pinned-downloads: a fetch_pinned without a sha256 check was not refused",
+              file=sys.stderr)
         return 1
     planted_yml = ("    steps:\n      - run: |\n"
                    "          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh\n")
@@ -168,7 +242,8 @@ def main() -> int:
         return 1
     report_pass("pinned-downloads",
                 f"{len(URL_RE.findall(text))} downloaded package(s), each "
-                "fetched through fetch_pinned with a sha256, and "
+                "fetched through fetch_pinned with a sha256 (its recipe refuses "
+                f"wrong bytes in {len(FETCH_CASES)} cache and upstream cases), and "
                 f"{sh_urls} in {len(scripts)} scripts/*.sh, each with a "
                 "sha256 partner, and no unpinned fetch in "
                 f"{len(workflows)} workflow(s); planted unpinned ones are refused",
