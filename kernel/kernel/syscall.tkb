@@ -1897,7 +1897,7 @@ fn syscall_getres_ids(current_authority: borrow ProcessCurrent[current_process, 
 
 fn syscall_id_call(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                    number: usize, x0: usize, x1: usize, x2: usize) -> usize {
-    let mut ids: ProcessCredentials = kernel_process_current_credentials(current_authority);
+    let mut ids: ProcessCredentials = kernel_process_current_credentials();
     let privileged: bool = ids.euid == 0;
     let a: u32 = (x0 & 0xFFFFFFFF) as u32;
     let b: u32 = (x1 & 0xFFFFFFFF) as u32;
@@ -2000,7 +2000,7 @@ fn syscall_id_call(current_authority: borrow ProcessCurrent[current_process, Pro
             ids.sgid = ids.egid;
         }
     }
-    kernel_process_current_set_credentials(current_authority, ids);
+    kernel_process_current_set_credentials(ids);
     return 0;
 }
 
@@ -9774,8 +9774,13 @@ private fn syscall_system_stop_stopped(marker: *u8) -> usize
     }
 }
 
+// GitHub issue #2151: privilege first, whatever the arguments, as Linux's
+// reboot(2) asks for CAP_SYS_BOOT before it looks at the magic numbers.
 fn syscall_reboot(magic1: usize, magic2: usize, command: usize)
         -> SyscallAction !{unsafe} {
+    if (kernel_process_current_privileged() == false) {
+        return SyscallAction::Resume(LINUX_EPERM);
+    }
     match syscall_reboot_request(magic1, magic2, command) {
         SyscallRebootRequest::Invalid => { return SyscallAction::Resume(LINUX_EINVAL); }
         SyscallRebootRequest::Cad => { return SyscallAction::Resume(0); }
@@ -9791,12 +9796,16 @@ fn syscall_reboot(magic1: usize, magic2: usize, command: usize)
     }
 }
 
-// The procfs half of openat: a virtual node, never ext2.
+// The procfs half of openat: a virtual node, never ext2. A node that takes
+// writes acts on the whole machine, so it opens for writing only with
+// privilege (GitHub issue #2214); as on Linux, the open is where it is asked,
+// and a descriptor passed on keeps working.
 private fn syscall_openat_procfs(node: ProcfsNode, flags: usize)
         -> SyscallAction !{unsafe} {
     let access_mode: usize = flags & 3;
     if (access_mode != 0 && (access_mode == 3 ||
-            procfs_node_is_writable(node) == false)) {
+            procfs_node_is_writable(node) == false ||
+            kernel_process_current_privileged() == false)) {
         return SyscallAction::Resume(LINUX_EACCES);
     }
     let fd: usize = match unified_fd_alloc(
@@ -10821,6 +10830,13 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
                 hard = live_hard as u64;
             }
         }
+    }
+    // As on Linux, a refused proposal writes no old pair.
+    if (x2 != 0 && x1 == LINUX_RLIMIT_NOFILE &&
+        unified_process_fd_limit_refused(
+            syscall_rlimit_narrow(hard), syscall_rlimit_narrow(new_hard),
+            kernel_process_current_privileged())) {
+        return SyscallAction::Resume(LINUX_EPERM);
     }
     // Report the old pair before configuring the new one, so a failed
     // output leaves the current limit intact.
@@ -13006,11 +13022,15 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             kernel_process_current_signal_terminates(x1)) {
             return kernel_syscall_exit_current_process_maybe_frame(frame, current_authority, process_end_signaled(x1));
         }
-        match kernel_process_signal_send(x0, x1, kernel_process_current_pid()) {
-            ProcessSignalSendResult::Missing => {
+        let mut sender: ProcessCredentials = kernel_process_current_credentials();
+        match kernel_process_kill(&sender, x0, x1, kernel_process_current_pid()) {
+            ProcessKillResult::Missing => {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ESRCH), current_authority);
             }
-            ProcessSignalSendResult::Delivered => {
+            ProcessKillResult::NotPermitted => {
+                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EPERM), current_authority);
+            }
+            ProcessKillResult::Delivered => {
                 return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
             }
         }
@@ -13145,14 +13165,18 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 requested = mask_raw as usize;
             }
         }
-        match kernel_process_affinity_set(x0, requested) {
-            ProcessAffinityResult::Missing => {
+        let mut caller: ProcessCredentials = kernel_process_current_credentials();
+        match kernel_process_affinity_set(&caller, x0, requested) {
+            ProcessAffinitySet::Missing => {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ESRCH), current_authority);
             }
-            ProcessAffinityResult::Invalid => {
+            ProcessAffinitySet::NotPermitted => {
+                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EPERM), current_authority);
+            }
+            ProcessAffinitySet::Invalid => {
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
             }
-            ProcessAffinityResult::Mask(mask) => {
+            ProcessAffinitySet::Set => {
                 return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
             }
         }

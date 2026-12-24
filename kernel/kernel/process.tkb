@@ -7376,6 +7376,7 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
 }
 
 must_use variant ProcessAffinityResult { Missing; Invalid; Mask(usize); }
+must_use variant ProcessAffinitySet { Missing; NotPermitted; Invalid; Set; }
 
 // Test-only spread rendezvous. Every access holds the process-run guard.
 // The handles retain generations: neither a recycled child nor another
@@ -7679,31 +7680,35 @@ fn kernel_process_affinity_get(pid: usize) -> ProcessAffinityResult
 // permits; here the permitted set is the CPUs the scheduler runs processes
 // on. The process moves at the next scheduling decision on the CPU it is
 // on -- a syscall return, or a tick taken from EL0 -- not at once.
-fn kernel_process_affinity_set(pid: usize, requested: usize)
-        -> ProcessAffinityResult !{unsafe} {
+// GitHub issue #2151: in Linux's order, the process is looked up, then the
+// caller's right to place it, then the mask.
+fn kernel_process_affinity_set(caller: borrow &ProcessCredentials,
+                               pid: usize, requested: usize)
+        -> ProcessAffinitySet !{unsafe} {
     let mask: usize = requested & kernel_process_online_mask();
-    if (mask == 0) { return ProcessAffinityResult::Invalid; }
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match kernel_process_affinity_slot(guard, pid) {
         ProcessSlotForPidResult::Missing => {
             process_run_unlock(guard);
-            return ProcessAffinityResult::Missing;
+            return ProcessAffinitySet::Missing;
         }
         ProcessSlotForPidResult::Found(found) => { found }
     };
-    // `mask` is already the requested set intersected with the online one,
-    // and a request naming no online CPU was refused above, so this can only
-    // fail if the two sets ever stop agreeing again.
-    if ((mask & kernel_process_online_mask()) == 0) {
+    if (process_may_place(caller, &scheduled_process_exec_of_slot(guard, slot).credentials)
+            == false) {
         process_run_unlock(guard);
-        return ProcessAffinityResult::Invalid;
+        return ProcessAffinitySet::NotPermitted;
+    }
+    if (mask == 0) {
+        process_run_unlock(guard);
+        return ProcessAffinitySet::Invalid;
     }
     // GitHub issue #686: a process pinned until its reap keeps its CPU.
     match scheduled_process_set_affinity_mask(guard, slot, mask) {
         ProcessAffinityWrite::Written => {}
         ProcessAffinityWrite::Pinned => {
             process_run_unlock(guard);
-            return ProcessAffinityResult::Invalid;
+            return ProcessAffinitySet::Invalid;
         }
     }
     let mut leave_this_cpu: bool = false;
@@ -7718,7 +7723,7 @@ fn kernel_process_affinity_set(pid: usize, requested: usize)
     }
     process_run_unlock(guard);
     if (leave_this_cpu) { kernel_process_request_reschedule(); }
-    return ProcessAffinityResult::Mask(mask);
+    return ProcessAffinitySet::Set;
 }
 
 private fn kernel_process_next_ready(guard: borrow ProcessRunGuard[lock], from: ProcessHandle, cpu: usize)
@@ -9553,10 +9558,12 @@ fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
         return 3;
     }
 
-    match kernel_process_affinity_set(pid, 1 << target) {
-        ProcessAffinityResult::Mask(mask) => {}
-        ProcessAffinityResult::Invalid => { return 4; }
-        ProcessAffinityResult::Missing => { return 4; }
+    let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
+    match kernel_process_affinity_set(&kernel_ids, pid, 1 << target) {
+        ProcessAffinitySet::Set => {}
+        ProcessAffinitySet::NotPermitted => { return 4; }
+        ProcessAffinitySet::Invalid => { return 4; }
+        ProcessAffinitySet::Missing => { return 4; }
     }
     let switches_taken: usize = el1_preempt_switches_read();
     el1_preempt_window_open(pid);
@@ -10676,27 +10683,50 @@ fn kernel_process_current_set_umask(
 
 // GitHub issue #1176: the current process's ids; root when no process
 // is current (the kernel's own boot-time calls).
-fn kernel_process_current_credentials(
-        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running])
-        -> ProcessCredentials {
+fn kernel_process_current_credentials() -> ProcessCredentials {
+    let mut ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
-        ProcessCurrentRead::Running(_) => {
-            return scheduled_process_identity_current(current_authority).credentials;
+        ProcessCurrentRead::Running(current_task) => {
+            let guard = process_run_lock();
+            ids = scheduled_process_exec_live_locked(guard, current_task).credentials;
+            process_run_unlock(guard);
         }
     }
-    let mut root: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
-    return root;
+    return ids;
 }
 
-fn kernel_process_current_set_credentials(
-        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        credentials: ProcessCredentials) {
+// GitHub issue #2151: may the caller act on the whole machine? There are no
+// capability sets: an effective uid of 0 stands for every one of them, which
+// is what Linux's root-compatible rules give (CAP_SYS_BOOT, CAP_SYS_NICE,
+// CAP_SYS_RESOURCE, CAP_KILL here).
+fn kernel_process_current_privileged() -> bool {
+    return kernel_process_current_credentials().euid == 0;
+}
+
+// Linux's kill_ok_by_cred (kernel/signal.c).
+private fn process_may_signal(sender: borrow &ProcessCredentials,
+                              target: borrow &ProcessCredentials) -> bool {
+    return sender.euid == 0 ||
+        sender.euid == target.suid || sender.euid == target.ruid ||
+        sender.ruid == target.suid || sender.ruid == target.ruid;
+}
+
+// Linux's check_same_owner, or CAP_SYS_NICE (kernel/sched/syscalls.c).
+private fn process_may_place(caller: borrow &ProcessCredentials,
+                             target: borrow &ProcessCredentials) -> bool {
+    return caller.euid == 0 ||
+        caller.euid == target.euid || caller.euid == target.ruid;
+}
+
+fn kernel_process_current_set_credentials(credentials: ProcessCredentials) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
-        ProcessCurrentRead::Running(_) => {
-            scheduled_process_identity_current(current_authority).credentials =
+        ProcessCurrentRead::Running(current_task) => {
+            let guard = process_run_lock();
+            scheduled_process_exec_live_locked(guard, current_task).credentials =
                 credentials;
+            process_run_unlock(guard);
         }
     }
 }
@@ -11524,28 +11554,57 @@ fn kernel_process_terminal_signal(
 // reports as si_pid (GitHub issue #894).
 fn kernel_process_signal_send(pid: usize, signum: usize, sender_pid: usize)
         -> ProcessSignalSendResult !{unsafe} {
+    let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
+    match kernel_process_kill(&kernel_ids, pid, signum, sender_pid) {
+        ProcessKillResult::Missing => { return ProcessSignalSendResult::Missing; }
+        // Not an answer to uid 0.
+        ProcessKillResult::NotPermitted => { return ProcessSignalSendResult::Missing; }
+        ProcessKillResult::Delivered => { return ProcessSignalSendResult::Delivered; }
+    }
+}
+
+must_use variant ProcessKillResult {
+    Missing;
+    NotPermitted;
+    Delivered;
+}
+
+// kill(2) by a process with the ids `sender`. GitHub issue #2151: a target
+// that does not exist is Missing before the sender's right is asked, and
+// signal 0 asks for the right too, as Linux's check_kill_permission does.
+fn kernel_process_kill(sender: borrow &ProcessCredentials, pid: usize,
+                       signum: usize, sender_pid: usize)
+        -> ProcessKillResult !{unsafe} {
     // From the lookup to the delivery under one hold: see
     // scheduled_process_slot_for_pid_locked.
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match scheduled_process_slot_for_pid_locked(guard, pid) {
         ProcessSlotForPidResult::Missing => {
             process_run_unlock(guard);
-            return ProcessSignalSendResult::Missing;
+            return ProcessKillResult::Missing;
         }
         ProcessSlotForPidResult::Found(found) => { found }
     };
+    if (process_may_signal(sender, &scheduled_process_exec_of_slot(guard, slot).credentials)
+            == false) {
+        process_run_unlock(guard);
+        return ProcessKillResult::NotPermitted;
+    }
     if (signum == 0) {
         process_run_unlock(guard);
-        return ProcessSignalSendResult::Delivered;
+        return ProcessKillResult::Delivered;
     }
-    let result = match scheduled_process_handle_of_slot(guard, slot) {
+    let sent = match scheduled_process_handle_of_slot(guard, slot) {
         ProcessHandleOfSlot::Absent => { ProcessSignalSendResult::Missing }
         ProcessHandleOfSlot::Live(handle) => {
             kernel_process_signal_deliver_to(guard, handle, signum, sender_pid)
         }
     };
     process_run_unlock(guard);
-    return result;
+    match sent {
+        ProcessSignalSendResult::Missing => { return ProcessKillResult::Missing; }
+        ProcessSignalSendResult::Delivered => { return ProcessKillResult::Delivered; }
+    }
 }
 
 fn kernel_process_block_deadline(current: borrow FrameRef[process, level])
