@@ -1,5 +1,7 @@
 (* GitHub issue #2136: what may run while a guard is held, computed on the
-   common IR. docs/GUARD_LIST.md has the forms and the rules.
+   common IR. Each finding is an error of the compiler (lib/ir_check.ml); the
+   list of them can be written to a file. docs/GUARD_LIST.md has the forms and
+   the rules.
 
    Four kinds of value are followed: the guard of a lock class, a guard that
    restores the interrupt mask, a PreemptOff token, and a witness that a call
@@ -707,45 +709,33 @@ let concerns p reach (f : func) =
        | Call { callee = Direct key; _ } -> List.mem key reach.interrupt
        | _ -> false) b.instrs) f.blocks
 
-let prepare (program : Ir.program) =
+type result = { findings : finding list; sites : site list }
+
+(* [sites]: list every call, too, with the lock guards that are held there. *)
+let check ?(sites = false) (program : Ir.program) =
   let owners = Ir_ownership.tables program in
   let reach = reach_of program in
-  ({ owners; witness_kinds = List.map fst reach.changes; known = Hashtbl.create 256 }, reach)
-
-(* Every block that is reached, once, from its final state. *)
-let replay (f : func) incoming step =
-  List.iter (fun (b : block) -> match Hashtbl.find_opt incoming b.label with
-    | None -> ()
-    | Some state -> ignore (List.fold_left step state b.instrs)) f.blocks
-
-(* Every call of the program with the lock guards that are held there. *)
-let sites (program : Ir.program) =
-  let p, reach = prepare program in
-  let found = ref [] in
-  List.iter (fun (f : func) -> if f.blocks <> [] then begin
+  let p = { owners; witness_kinds = List.map fst reach.changes; known = Hashtbl.create 256 } in
+  let found = Hashtbl.create 16 and calls = ref [] in
+  List.iter (fun (f : func) -> if f.blocks <> [] && (sites || concerns p reach f) then begin
     let final = ref false in
-    let visit site = if !final then found := site () :: !found in
-    let incoming, step, _ = analyse p reach f ~report:ignore ~visit in
+    let report x = if !final then Hashtbl.replace found x () in
+    let visit site = if sites && !final then calls := site () :: !calls in
+    let incoming, step, forms = analyse p reach f ~report ~visit in
+    (* Every block that is reached, once more, from its final state. *)
     final := true;
-    replay f incoming step end) program.functions;
-  List.sort_uniq compare !found
-
-let findings (program : Ir.program) =
-  let p, reach = prepare program in
-  let found = Hashtbl.create 16 in
-  List.iter (fun (f : func) -> if f.blocks <> [] && concerns p reach f then begin
-    let reporting = ref false in
-    let report x = if !reporting then Hashtbl.replace found x () in
-    let incoming, step, forms = analyse p reach f ~report ~visit:ignore in
-    reporting := true;
     forms ();
-    replay f incoming step end) program.functions;
-  List.sort compare (Hashtbl.fold (fun x () all -> x :: all) found [])
+    List.iter (fun (b : block) -> match Hashtbl.find_opt incoming b.label with
+      | None -> ()
+      | Some state -> ignore (List.fold_left step state b.instrs)) f.blocks
+    end) program.functions;
+  { findings = List.sort compare (Hashtbl.fold (fun x () all -> x :: all) found []);
+    sites = List.sort_uniq compare !calls }
 
-let errors program =
-  List.sort_uniq compare (List.map (fun x -> (x.loc, x.message)) (findings program))
+let errors result =
+  List.sort_uniq compare (List.map (fun x -> (x.loc, x.message)) result.findings)
 
-let write_sites file program =
+let write_sites file result =
   Out_channel.with_open_bin file (fun out ->
     output_string out "file\tline\tcolumn\tcaller\tcallee\tguard\tbinding_id\tguard_type\trank\tlock\tstate\n";
     List.iter (fun site ->
@@ -755,12 +745,12 @@ let write_sites file program =
       if site.guards = [] then row "\t\t\t\t\tnone"
       else List.iter (fun held -> row (Printf.sprintf "%s\t%d\t%s\t%d\t%s\t%s"
         held.name held.local held.guard_type held.lock.rank held.lock.label
-        (if held.sure then "held" else "maybe-held"))) site.guards) (sites program))
+        (if held.sure then "held" else "maybe-held"))) site.guards) result.sites)
 
-let write file program =
+let write file result =
   let at (loc : Ast.loc) = Printf.sprintf "%s:%d:%d" (Ast.source_file_of_loc loc)
       loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1) in
   Out_channel.with_open_bin file (fun out ->
     output_string out "form\tat\tguard\tcallee\tfunction\n";
     List.iter (fun x -> Printf.fprintf out "%s\t%s\t%s\t%s\t%s\n" (form_text x.form)
-      (at x.loc) x.guard x.callee x.func) (findings program))
+      (at x.loc) x.guard x.callee x.func) result.findings)

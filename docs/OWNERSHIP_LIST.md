@@ -74,17 +74,14 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 
 `check_affine_func` in `lib/type_inf.ml` runs before the IR is built and keeps:
 
-- the rules for lock order, single-instance locks, interrupt masks,
-  `preempt_off`, record mutation and changes of a witness;
 - the rules for a slice, a pointer or a guard that is derived from an owner,
-  until the borrow list has them (#2135);
-- for guards only, two older rules for loops: one from outside of the loop is
-  not consumed in it, and none is pending at a `break` or `continue`. Its walk
-  enters a loop once, so without them it would miss a guard held in a later
-  turn;
+  until the borrow list has them (#2135), with record mutation and the changes
+  of a witness that such a value depends on;
 - rules of form: a linear `let` without a value, an assignment to a `sink`
   parameter, a missing `return`, a stored field moved out of a holder of
   several by its plain name.
+
+What may run while a guard is held is in [GUARD_LIST.md](GUARD_LIST.md).
 
 ## What the move changed
 

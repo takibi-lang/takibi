@@ -73,7 +73,7 @@
 | `--internal-ir-run-limit` | `<n>` | stop --internal-ir-run with status 126 after this many instructions (default 100000000) |
 | `--internal-ir-borrows` | `<file>` | write the places that break a rule for borrows (docs/BORROW_LIST.md, #2135) |
 | `--internal-ir-ownership` | `<file>` | write the values that are used after they are given away, or lost, as the common IR shows them; each is an error, too (docs/OWNERSHIP_LIST.md, #2136) |
-| `--internal-ir-guards` | `<file>` | write what runs while a guard is held and may not, as the common IR shows it; a list only (docs/GUARD_LIST.md) |
+| `--internal-ir-guards` | `<file>` | write what runs while a guard is held and may not, as the common IR shows it; each is an error, too (docs/GUARD_LIST.md, #2136) |
 | `--internal-ir-fault` | `<function>` | with --require-ir or --internal-ir, treat this function as one with no lowering (fault control) |
 | `--internal-allow-unused` | - | accept a function nothing reachable uses (rejected by default) |
 

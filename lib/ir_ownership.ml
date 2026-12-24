@@ -1,8 +1,8 @@
 (* GitHub issue #2136: is every linear value consumed exactly once, and
    every affine one at most once, on every path? Computed on the common IR.
    Each finding is an error of the compiler (lib/ir_check.ml); the list of them
-   can be written to a file (docs/OWNERSHIP_LIST.md). The rules for guards and
-   for values derived from an owner are in check_affine_func, lib/type_inf.ml.
+   can be written to a file (docs/OWNERSHIP_LIST.md). The rules for values
+   derived from an owner are in check_affine_func, lib/type_inf.ml.
 
    What is tracked is a part of a local that holds an owner: the local itself,
    or a field of it. A part is empty, full, or either, and the state is joined

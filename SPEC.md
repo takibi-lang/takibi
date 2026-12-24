@@ -1664,8 +1664,7 @@ parameter modes work identically. Everything else is stricter:
 - **Early exits**: a linear value that goes out of scope at a `return`,
   `break`, or `continue` must be consumed before it. A `break` may be taken
   while a value from outside of the loop is held, if it is consumed after the
-  loop. For a guard the stricter rule stays: none may be pending at a `break`
-  or `continue`.
+  loop.
 - **Calls that do not return**: a linear value may be held only at a call of a
   declared stop of the kernel (`!{noreturn, kernel_stop}`). At any other
   `noreturn` call, and at a loop that no path leaves, it must be consumed
@@ -3214,8 +3213,9 @@ for a held lock also declares `lock_guard_<rank>_<name>`. While such a token is
 live, calling a function whose minimum acquisition rank is less than the held
 rank is a compile error naming both lock classes. Consuming the linear token
 ends the held-lock fact. Shadowing its source name does not end that fact:
-the checker follows the original binding until it is consumed or its scope
-ends. Ranks therefore increase with nesting;
+the checker follows the guard until it is given away. It does so on every
+path and in every turn of a loop, also while the guard is a value between two
+operands of one call. Ranks therefore increase with nesting;
 for example, a connection guard at rank 30 may nest a pool guard at rank 40,
 while the reverse order is rejected. Rank 40 is the IRQ level (#966): kernel
 locks that leave interrupts unmasked rank below it and masking locks at or
@@ -3242,21 +3242,21 @@ without changing program acceptance. The columns are `file`, `line`, `column`,
 `state`. Locations are one-based; caller and callee use the checked function
 names (including lowered generic names); an unresolved indirect callee keeps
 its source binding name. Sites and guards have deterministic
-ordering. Each ordinary named-call expression in a checked function body gets
-one row per live annotated
-guard binding, or a row with empty guard columns and state `none`. Compiler
-intrinsics handled separately by the ownership checker are not included.
+ordering. Each call that some path reaches gets one row for each lock guard
+that is held there, or a row with empty guard columns and state `none`.
+Operations that are not calls (an atomic access, `guarded_ref`) are not
+included.
 
 The snapshot precedes argument ownership transfer: a guard passed to a release
 function is still listed at that call, and disappears at subsequent calls.
 Borrowed guard parameters and shadowed outer owners are included; `binding_id`
 distinguishes same-named bindings within the caller and is compilation-local.
-The report lists annotated bindings, with a guard that a variant may hold as
-`maybe-held`, but not guards stored in other aggregates or
-locks acquired without an annotated token. It does not propagate a caller's
+A guard that a variant may hold is `maybe-held`. A guard inside of a struct is
+listed under its own type and the name of the local that holds the struct; one
+that has no name yet is `result of 'f'`. Locks acquired without an annotated
+token are not listed. The report does not propagate a caller's
 held guard into an unannotated callee's body. `held` means live on every incoming
-ownership path; `maybe-held` means some incoming path or repeated analysis
-lacks that live binding. A build assertion requiring a guard must check `held`,
+path; `maybe-held` means that some incoming path lacks it. A build assertion requiring a guard must check `held`,
 not just a matching guard name. This is a static ownership report, not evidence
 of physical lock state or arbitrary control-flow reachability.
 

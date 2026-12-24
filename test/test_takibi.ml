@@ -181,6 +181,28 @@ let infer_files files =
     (Declared_type_resolver.run
        (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))))
 
+(* The guards that are held at each call, which --facts writes as
+   heldguards.tsv. *)
+let held_guard_sites files =
+  Compilation_state.reset ();
+  ensure_inference_target ();
+  let prog = Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
+      (Publish_record.run (List.concat_map (fun (filename, src) ->
+        let lexbuf = Lexing.from_string src in
+        Lexing.set_filename lexbuf filename;
+        Parser.program Lexer.read lexbuf) files)))) in
+  let recording = !Expr_types.enabled in
+  Expr_types.enabled := true;
+  Fun.protect ~finally:(fun () ->
+      Expr_types.enabled := recording;
+      if not recording then Expr_types.reset ()) (fun () ->
+    let types = Type_inf.infer_program prog in
+    let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
+    Ir_check.reject (Ir_check.missing_errors missing);
+    let guards = Ir_guards.check ~sites:true program in
+    Ir_check.reject (Ir_check.errors ~guards program);
+    guards.sites)
+
 (* Runs the full pipeline through LLVM codegen (no object-file emission).
    A test that did not select a target gets the project's primary AArch64
    target, so target-sensitive lowering never depends on which unrelated
@@ -25631,23 +25653,18 @@ fn stored_irq_release(holder: sink StoredIrqHolder[k]) { stored_irq_drop(holder.
     !{lock_guard_20_other} {
   let mut holder: StoredHighHolder[k] = { guard }; return holder;
 }|}) ();
-      Type_inf.set_held_guard_audit_enabled true;
-      Fun.protect ~finally:(fun () -> Type_inf.set_held_guard_audit_enabled false)
-        (fun () ->
-          ignore (infer_files ["stored-guards.tkb", base ^ {|fn stored_leaf() {}
+      let held = held_guard_sites ["stored-guards.tkb", base ^ {|fn stored_leaf() {}
 fn stored_report() {
   let guard = stored_high(2);
   let mut holder: StoredHighHolder[2] = { guard };
   stored_leaf(); stored_high_release(holder); stored_leaf();
-}|}]);
-          let sites = Type_inf.held_guard_sites () |> List.filter
-            (fun s -> s.Type_inf.held_callee = "stored_leaf") in
-          let held = List.map (fun s -> List.map
-            (fun g -> g.Type_inf.held_binding, g.Type_inf.held_type)
-            s.Type_inf.held_guards) sites |> List.sort compare in
-          Alcotest.(check (list (list (pair string string))))
-            "report follows the holder and clears it on release"
-            [[]; ["holder", "StoredHighHolder"]] held));
+}|}] |> List.filter (fun (s : Ir_guards.site) -> s.called = "stored_leaf")
+        |> List.map (fun (s : Ir_guards.site) -> List.map
+          (fun (g : Ir_guards.held) -> g.name, g.guard_type) s.guards)
+        |> List.sort compare in
+      Alcotest.(check (list (list (pair string string))))
+        "report follows the holder and clears it on release"
+        [[]; ["holder", "StoredHigh"]] held);
 
   Alcotest.test_case "lock order retains shadowed guard owners" `Quick
     (fun () ->
@@ -25795,9 +25812,7 @@ variant Carry1350 { Stay; Go(PreemptOff[0]); }
   span_end(span);
 }|} in
       expect_type_error "calls 'wait_inside' while PreemptOff 'span' is held" two ();
-      expect_type_error "also " two ();
-      expect_type_error "calls 'sleep1350' while PreemptOff 'span' is held" two ();
-      expect_type_error "(2 rejected span calls in all)" two ());
+      expect_type_error "calls 'sleep1350' while PreemptOff 'span' is held" two ());
 
   Alcotest.test_case "nested selector calls enforce PreemptOff spans" `Quick
     (expect_type_error "calls 'blocking_index' while PreemptOff 'guard' is held"
@@ -25842,29 +25857,21 @@ fn entry() {
 
   Alcotest.test_case "held guard report includes nested selector calls" `Quick
     (fun () ->
-      Type_inf.set_held_guard_audit_enabled true;
-      Fun.protect ~finally:(fun () -> Type_inf.set_held_guard_audit_enabled false)
-        (fun () ->
-          expect_ok (nested_span_fixture ^ {|fn entry() {
+      let calls = held_guard_sites ["nested.tkb", nested_span_fixture ^ {|fn entry() {
   let guard = begin_nested();
   let value = frames[short_index()].bytes[0];
   end_nested(guard);
   let late = frames[blocking_index()].bytes[0];
-}|}) ();
-          let calls = Type_inf.held_guard_sites ()
-            |> List.filter (fun s -> s.Type_inf.held_caller = "entry")
-            |> List.map (fun s -> s.Type_inf.held_callee,
-              List.map (fun g -> g.Type_inf.held_binding) s.held_guards) in
-          Alcotest.(check (list (pair string (list string)))) "nested sites"
-            ["begin_nested", []; "short_index", ["guard"];
-             "end_nested", ["guard"]; "blocking_index", []] calls));
+}|}] |> List.filter (fun (s : Ir_guards.site) -> s.caller = "entry")
+        |> List.map (fun (s : Ir_guards.site) -> s.called,
+          List.map (fun (g : Ir_guards.held) -> g.name) s.guards) in
+      Alcotest.(check (list (pair string (list string)))) "nested sites"
+        ["begin_nested", []; "short_index", ["guard"];
+         "end_nested", ["guard"]; "blocking_index", []] calls);
 
   Alcotest.test_case "held guard report follows scope, moves and borrowed parameters" `Quick
     (fun () ->
-      Type_inf.set_held_guard_audit_enabled true;
-      Fun.protect ~finally:(fun () -> Type_inf.set_held_guard_audit_enabled false)
-        (fun () ->
-          ignore (infer_files ["guards.tkb", {|
+          let sites = held_guard_sites ["guards.tkb", {|
 linear view ReportGuard[id: usize];
 fn take(id: usize) -> ReportGuard[id]
     !{acquires_lock_30_report, lock_guard_30_report} {
@@ -25887,34 +25894,30 @@ fn caller(stop: bool) {
   put(outer);
   leaf();
 }
-|}]);
-          let sites = Type_inf.held_guard_sites () in
-          let leaf_sites = List.filter (fun s -> s.Type_inf.held_callee = "leaf") sites in
-          let summary = List.map (fun s ->
-            (s.Type_inf.held_caller,
-             List.map (fun g -> g.Type_inf.held_binding) s.held_guards)) leaf_sites
+|}] in
+          let leaf_sites = List.filter (fun (s : Ir_guards.site) -> s.called = "leaf") sites in
+          let summary = List.map (fun (s : Ir_guards.site) ->
+            (s.caller,
+             List.map (fun (g : Ir_guards.held) -> g.name) s.guards)) leaf_sites
             |> List.sort compare in
           Alcotest.(check (list (pair string (list string)))) "source calls, including empty sites"
             ["borrowed", ["g"]; "caller", []; "caller", [];
              "caller", ["outer"]; "caller", ["outer"; "outer"]; "put", ["g"]] summary;
-          let shadowed = List.find (fun s -> List.length s.Type_inf.held_guards = 2)
+          let shadowed = List.find (fun (s : Ir_guards.site) -> List.length s.guards = 2)
             leaf_sites in
-          let ids = List.map (fun g -> g.Type_inf.held_binding_id) shadowed.held_guards in
+          let ids = List.map (fun (g : Ir_guards.held) -> g.local) shadowed.guards in
           Alcotest.(check int) "shadowed owners retain distinct binding identities" 2
             (List.length (List.sort_uniq compare ids));
-          List.iter (fun s ->
+          List.iter (fun (s : Ir_guards.site) ->
             Alcotest.(check string) "source file" "guards.tkb"
-              s.Type_inf.held_loc.Lexing.pos_fname;
-            List.iter (fun g ->
-              Alcotest.(check string) "guard type" "ReportGuard" g.Type_inf.held_type;
-              Alcotest.(check int) "rank" 30 g.held_rank;
-              Alcotest.(check string) "lock" "report" g.held_lock;
-              Alcotest.(check bool) "definite on surviving paths" true g.held_definite
-            ) s.held_guards
-          ) sites;
-          ignore (infer "fn empty() {}");
-          Alcotest.(check int) "fresh compilation resets sites" 0
-            (List.length (Type_inf.held_guard_sites ()))));
+              s.at.Lexing.pos_fname;
+            List.iter (fun (g : Ir_guards.held) ->
+              Alcotest.(check string) "guard type" "ReportGuard" g.guard_type;
+              Alcotest.(check int) "rank" 30 g.lock.rank;
+              Alcotest.(check string) "lock" "report" g.lock.label;
+              Alcotest.(check bool) "definite on surviving paths" true g.sure
+            ) s.guards
+          ) sites);
 
   Alcotest.test_case "held guard CLI emits deterministic complete TSV" `Quick
     (fun () ->
@@ -26017,13 +26020,6 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
       Alcotest.(check bool) "a removed flag is an error" false ok;
       Alcotest.(check bool) "unknown flag" true
         (contains_substring output "unknown flag '--forbid-trap'"));
-
-  Alcotest.test_case "held guard report is opt-in" `Quick
-    (fun () ->
-      Type_inf.set_held_guard_audit_enabled false;
-      ignore (infer "fn leaf() {} fn caller() { leaf(); }");
-      Alcotest.(check int) "disabled audit records nothing" 0
-        (List.length (Type_inf.held_guard_sites ())));
 
   Alcotest.test_case
     "issue #466: live lock guards enforce transitive rank order"
@@ -35287,8 +35283,8 @@ fn f() { let g = high_take(2); let mut a: Any[1] = { g }; middle(); let k = a.he
       (irqs ^ {|fn f() { let r = try_irq(1); tick(); match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
     (* GitHub issue #2136: each breaks the rule in the second turn only, when
        the guard of the first turn is still there. A guard in a plain local
-       would have to be consumed in some turns and not in others. *)
-    bad "lock order in the second turn" "consumed on some paths but not on every path"
+       is also lost there, which is another error. *)
+    bad "lock order in the second turn" "lock order violation"
       (locks ^ {|fn f(c: bool) { let mut g = high_take(2); high_put(g); while (c) { middle(); g = high_take(2); } }|});
     ok "lock order in the second turn: given back in each"
       (locks ^ {|fn f(c: bool) { let mut g = high_take(2); high_put(g); while (c) { middle(); g = high_take(2); high_put(g); } }|});
@@ -35299,7 +35295,7 @@ fn f() { let g = high_take(2); let mut a: Any[1] = { g }; middle(); let k = a.he
     ok "lock order in the second turn, a guard in a variant given back in each"
       (locks ^ {|fn f(c: bool) { while (c) { middle(); let r = try_take(2);
   match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } } }|});
-    bad "a single-instance lock in the second turn" "consumed on some paths but not on every path"
+    bad "a single-instance lock in the second turn" "re-acquires single-instance lock 'one'"
       (once ^ {|fn f(c: bool) { let mut g = one_take(); one_put(g); while (c) { let n = one_take(); one_put(n); g = one_take(); } }|});
     ok "a single-instance lock in the second turn: given back in each"
       (once ^ {|fn f(c: bool) { let mut g = one_take(); one_put(g); while (c) { let n = one_take(); one_put(n); g = one_take(); one_put(g); } }|});
@@ -35307,7 +35303,7 @@ fn f() { let g = high_take(2); let mut a: Any[1] = { g }; middle(); let k = a.he
       (once ^ {|fn f(c: bool) { let mut r: Try1 = Try1::Missing; while (c) { let n = one_take();
   match r { Try1::Missing => {} Try1::Live(g) => { one_put(g); } } r = Try1::Live(n); }
   match r { Try1::Missing => {} Try1::Live(g) => { one_put(g); } } }|});
-    bad "an IRQ restore in the second turn" "consumed on some paths but not on every path"
+    bad "an IRQ restore in the second turn" "cannot restore IRQs"
       (irqs ^ {|fn f(c: bool) { let mut g = irq(1); irq_put(g); while (c) { msr_daifclr_irq(); g = irq(1); } }|});
     ok "an IRQ restore in the second turn: given back in each"
       (irqs ^ {|fn f(c: bool) { let mut g = irq(1); irq_put(g); while (c) { msr_daifclr_irq(); g = irq(1); irq_put(g); } }|});
@@ -35317,12 +35313,39 @@ fn f() { let g = high_take(2); let mut a: Any[1] = { g }; middle(); let k = a.he
   match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
     bad "two masks given back in the wrong order in the second turn" "cannot be given back while"
       (irqs ^ {|fn f(c: bool) { let mut a = irq(1); irq_put(a); let mut b = irq(1); while (c) { irq_put(b); a = irq(1); b = irq(1); irq_put(a); } irq_put(b); }|});
-    (* The older rules for loops stay for guards until they are on the common
-       IR; other owners are free there. *)
-    bad "a guard given back before a break" "cannot consume a guard declared outside a loop"
+    ok "a guard given back before a break"
       (locks ^ {|fn f(c: bool) { let g = high_take(2); while (true) { if (c) { high_put(g); break; } } }|});
-    bad "a guard held at a break" "guard 'g' is still pending at this break"
+    ok "a guard held at a break"
       (locks ^ {|fn f(c: bool) { let g = high_take(2); while (true) { if (c) { break; } } high_put(g); }|});
+    bad "a call after the loop, a guard held at a break" "lock order violation"
+      (locks ^ {|fn f(c: bool) { let g = high_take(2); while (true) { if (c) { break; } } middle(); high_put(g); }|});
+    ok "a call after the loop, a guard given back before each break"
+      (locks ^ {|fn f(c: bool) { let g = high_take(2); while (true) { if (c) { high_put(g); break; } } middle(); }|});
+    bad "a call in the loop, a guard given back before a break" "lock order violation"
+      (locks ^ {|fn f(c: bool) { let g = high_take(2); while (true) { middle(); if (c) { high_put(g); break; } } }|});
+    bad "a guard given back in every turn" "already consumed"
+      (locks ^ {|fn f(c: bool) { let g = high_take(2); while (c) { high_put(g); } }|});
+    bad "a guard in the operand before the call" "lock order violation"
+      (locks ^ {|fn low() -> usize { middle(); return 1; } fn end(g: sink High[id], n: usize) { high_put(g); }
+fn f() { end(high_take(2), low()); }|});
+    ok "a guard in the operand after the call"
+      (locks ^ {|fn low() -> usize { middle(); return 1; } fn end(n: usize, g: sink High[id]) { high_put(g); }
+fn f() { end(low(), high_take(2)); }|});
+    bad "the last field of a guard is passed on" "lock order violation"
+      (locks ^ {|linear struct Wrap[id: usize] { private inner: Bare[id]; }
+linear struct Bare[id: usize] { private n: usize; }
+fn wrap() -> Wrap[2] !{acquires_lock_40_high, lock_guard_40_wrap} { let mut b: Bare[2] = { 0 }; let mut w: Wrap[2] = { b }; return w; }
+fn bare_put(b: sink Bare[id]) {} fn low_put(b: sink Bare[id]) { bare_put(b); middle(); }
+fn f() { let w = wrap(); low_put(w.inner); }|});
+    ok "a release that takes the guard before the call runs"
+      (locks ^ {|fn put_value(g: sink High[id]) -> usize { high_put(g); return 1; } fn low(n: usize) { middle(); }
+fn f() { let g = high_take(2); low(put_value(g)); }|});
+    ok "a mask that is surely in its case, though not on every path before"
+      (irqs ^ {|fn f(c: bool) { let mut r: TryIrq[1] = TryIrq::Missing; while (c) {
+  match r { TryIrq::Missing => {} TryIrq::Live(g) => { tick(); irq_put(g); } } r = try_irq(1); }
+  match r { TryIrq::Missing => {} TryIrq::Live(g) => { tick(); irq_put(g); } } }|});
+    bad "a mask that is taken on one path only as proof" "holds no irq_masking_guard guard"
+      (irqs ^ {|fn f(c: bool) { let mut g = irq(1); if (c) { irq_put(g); g = irq(1); } else { irq_put(g); } tick(); if (c) { irq_put(g); } }|});
     ok "the mask in its arm as proof"
       (irqs ^ {|fn f() { let r = try_irq(1); match r { TryIrq::Missing => {} TryIrq::Live(g) => { tick(); irq_put(g); } } }|});
     ok "a plain mask as proof"
@@ -45496,14 +45519,15 @@ let ir_guard_tests =
         let types = Type_inf.infer_program prog in
         let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
         Alcotest.(check int) "it lowers" 0 (List.length missing);
+        let guards = Ir_guards.check ~sites:true program in
         List.map (fun (x : Ir_guards.finding) ->
           Printf.sprintf "%s: %s at %s" (Ir_guards.form_text x.form) x.guard x.callee)
-          (Ir_guards.findings program),
+          guards.findings,
         List.map (fun (x : Ir_guards.site) ->
           Printf.sprintf "%s: %s" x.called (String.concat ", " (List.map
             (fun (g : Ir_guards.held) -> Printf.sprintf "%s %s %s" g.name g.guard_type
               (if g.sure then "held" else "maybe")) x.guards)))
-          (List.filter (fun (x : Ir_guards.site) -> x.caller = "f") (Ir_guards.sites program))) in
+          (List.filter (fun (x : Ir_guards.site) -> x.caller = "f") guards.sites)) in
   let base = {|linear struct High[id: usize] { private flags: usize; }
     fn take() -> High[2] !{acquires_lock_40_high, lock_guard_40_high} { let mut g: High[2] = { 0 }; return g; }
     fn put(g: sink High[id]) {}

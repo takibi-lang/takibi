@@ -2,14 +2,19 @@
 
 `lib/ir_guards.ml` reads a program's common IR ([COMMON_IR.md](COMMON_IR.md))
 and lists the calls that may not run where they are, because of a guard that is
-held there (GitHub issue #2136). It is a list only: the type checker's own walk
-still decides. It changes no generated code.
+held there (GitHub issue #2136). Each row is an error of the compiler
+(`lib/ir_check.ml`), in every compile. The list has the rows for a program that
+is refused, too. It changes no generated code. `SPEC.md` has the rules as a
+program sees them.
 
 ## Running it
 
 ```sh
 main.exe FILES ... --internal-ir-guards list.tsv -o out.o
 ```
+
+`--facts DIR` writes `DIR/heldguards.tsv` from the same analysis: every call
+with the lock guards that are held there.
 
 | Column | Meaning |
 | --- | --- |
@@ -62,5 +67,26 @@ carries the index only as part of the type.
 
 ## What the type checker still has
 
-Values that are derived from an owner, record mutation, the loans of a witness,
-and the rule for interrupts that are masked without a guard (#809).
+- What the annotations may stand on, and which types are guards.
+- Values that are derived from an owner, record mutation, and a change of a
+  witness while such a value depends on it (`check_affine_func`).
+- The rule for interrupts that are masked without a guard, and for a function
+  that returns a guard without saying so (#809, #2227). They are a walk of their
+  own over the source, with a fixed point.
+
+## What the move changed
+
+Verdicts over the programs of the unit tests, against the older pass:
+
+| Program | Before | Now | Why |
+| --- | --- | --- | --- |
+| a call breaks a rule only in a later turn of a loop, with the guard of the turn before | accepted by these rules, refused because the guard is lost | refused by both | it was a hole |
+| a guard is given back in a loop, and the loop is left | refused | accepted | it is correct |
+| a guard is held at a `break` or `continue` and given back after it | refused | accepted | it is correct |
+| `low(put(g))`: an argument gives the guard back before the call runs | refused | accepted | it is correct |
+| a call that no path reaches | judged | not judged | as for owners |
+
+The maintained tree has no row: both kernels with their production images and
+fixtures, the riscv32 kernels and `linux_user`. Every row of `heldguards.tsv`
+that names a call stayed the same, but for the type of a guard inside of a
+struct: it is the guard now and not the struct.
