@@ -2688,3 +2688,17 @@ QEMU and for the board. One test source changes: the bare riscv32 framebuffer
 test attaches the device after its console check, and its text grows by 4
 bytes. No data, storage or allocation changes, so the pool measurement of the
 previous review is reused.
+
+## #2136, #2135, #2138 and #2476 on one tree (linked images)
+
+The ownership rules on the common IR, joined with the kernel branches above,
+change no image: against 6ea2073e3 the loaded bytes of the test and production
+images of QEMU and the RPi5 are identical. The same comparison after #2476:
+both production images keep their sizes and every symbol its size. The test
+images grow by 264 bytes of text on QEMU and 256 on the RPi5, for the race
+probe that reaches its chain through a `LockedCell`; its lock moves from a
+global of 8 bytes into the cell. `usable_ram_start` is the same in every image.
+No allocation class, pool or lifetime changes, so the pool measurement of the
+previous review is reused. The compiler allocates 1006.8 M words for the QEMU
+kernel, 97 % of its budget: 898.9 M before the join, the rest is the common IR
+that every compile builds. Adopted.
