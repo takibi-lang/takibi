@@ -1223,7 +1223,7 @@ def build_images(takibi, out, controls):
     guardless = {STACK_SYMBOLS: ("return pa >= low &&", "return pa > high &&")}
     # riscv_stack_overflow is then nobody's callee: the plant removes it too.
     with open(os.path.join(ROOT, TRAP_DECLARATION)) as f:
-        handler = re.search(r"^fn riscv_stack_overflow\(.*?^}\n", f.read(), re.S | re.M)
+        handler = re.search(r"fn riscv_stack_overflow\(.*?\n}\n", f.read(), re.S)
     testless = {TRAP_DECLARATION: [(STACK_GUARD, ""), (handler.group(), "")]}
     for name, files in [(name, files) for name, _, files, _, _ in FB_PLANTS] + [
             ("no-guard", guardless), ("no-stack-test", testless)]:
