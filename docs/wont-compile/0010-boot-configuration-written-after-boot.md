@@ -74,7 +74,7 @@ fn main() {
 ```
 
 ```text
-linear value 'phase' was already consumed
+linear value 'phase' was already consumed at line 23
 ```
 
 ## Code that does compile

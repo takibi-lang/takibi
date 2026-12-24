@@ -30436,6 +30436,13 @@ fn check() {
         fn codegen_globalconst_mut_ref_use() -> i32 { return GLOBALCONST_MUT_B; }");
 
   Alcotest.test_case
+    "global let initializer: the address of a global is no constant" `Quick
+    (expect_type_error "global initializer: unsupported constant expression"
+       "let mut GLOBALCONST_CELLS: [i32; 2];
+        let GLOBALCONST_ALIAS: *i32 = &GLOBALCONST_CELLS[0];
+        fn codegen_globalconst_alias_use() -> i32 { return *GLOBALCONST_ALIAS; }");
+
+  Alcotest.test_case
     "global let initializer: referencing a global declared LATER in the \
      source is rejected (no forward references, same convention as \
      Const_env's array-size constants)" `Quick

@@ -1554,7 +1554,9 @@ let rec initial_of ctx named ty (e : expr) : Ir.initial =
                           List.map2 (fun (_, t) part -> again t part) fields parts)
             | _ -> unsupported e.loc "internal: initializer of '%s'" name)
        | t -> unsupported e.loc "internal: initializer of '%s'" (Ir.type_text t))
-  | _ -> unsupported e.loc "this global initializer"
+  (* Code generation has no other form either: the program is wrong. *)
+  | _ -> raise (Types.TypeError (e.loc,
+      "global initializer: unsupported constant expression"))
 
 (* No wildcard: a new top-level form must say here what it is. *)
 let program_of ctx prog functions ~entries : Ir.program * (string * unsupported) list =
