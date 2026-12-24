@@ -87,7 +87,6 @@ scripts/buildcheck_riscv32_asm_invariants.py (#1676): the sret return
 interval and assembly's declared entries, checked on the disassembled
 image. --controls also runs that check's own planted shapes.
 """
-import functools
 import os
 import random
 import re
@@ -765,7 +764,6 @@ DTB_AT = 0x80600000     # where QEMU 8.2 puts its DTB with -m 8M
 DTB_ROOM = 0x4000       # QEMU refuses to start if a loader's file reaches it
 
 
-@functools.lru_cache(maxsize=1)
 def used_bytes():
     """What each byte of RAM holds at the start; none is 0."""
     return random.Random(2514).randbytes(RAM_BYTES).replace(b"\0", b"\xa5")
