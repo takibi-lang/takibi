@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2580 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2583 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 475 |
+| compiler | 478 |
 | kernel | 683 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,18 +101,18 @@ every total and trend below leaves them out.
 | test | 778 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1517 |
+| review | 1520 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 436 |
+| type system | 437 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 797 |
-| test | 567 |
+| test | 569 |
 | none | 629 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 222 | 134 | 6 | 10 | 123 | 236 | 26 | 5 | 9 | 0 | 0 | 771 |
+| 2026-12 | 225 | 134 | 6 | 10 | 123 | 236 | 26 | 5 | 9 | 0 | 0 | 774 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 165 | 7 | 21 | 562 | 1 | 771 |
+| 2026-12 | 8 | 5 | 2 | 165 | 7 | 21 | 565 | 1 | 774 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 170 | 9 | 12 | 247 | 188 | 145 | 771 |
+| 2026-12 | 171 | 9 | 12 | 247 | 190 | 145 | 774 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -620,6 +620,9 @@ every total and trend below leaves them out.
 | D3378 | 2026-12-23 | compiler | a condition did not narrow let k = v, and a loop counter could not be cast to u16be | test | #2298,#2127 |
 | D3379 | 2026-12-23 | compiler | code generation stopped with a BUG message at a subslice of a mutable refined binding that the checker had accepted | test | #2125 |
 | D3390 | 2026-12-23 | test | the wire_endian lines added for #2351 wrote through a view of a byte array after a newer view of the same bytes had been made | build check | #2351,#2135 |
+| D3391 | 2026-12-24 | compiler | an overload with a refined integer parameter was never chosen; the plain one was called without a message | type system | #2301 |
+| D3392 | 2026-12-24 | compiler | a slice whose known length a test, a literal or its declaration had raised fit no overload | test | #2301 |
+| D3393 | 2026-12-24 | compiler | overloads for two instances of a generic variant were accepted and every call was ambiguous | test | #2301 |
 | D3480 | 2026-12-24 | compiler | a device protocol could publish a region again under the identity of a finished request, so a spare completion witness of the first request ended the device access of the second one | type system | #2185 |
 | D3481 | 2026-12-24 | compiler | a protocol transition could consume a witness about another parameter than the one its observation named | type system | #2329 |
 | D3482 | 2026-12-24 | compiler | a protocol could start in a device state, so its generated init published without cache work and its release gave the region back without a witness | type system | #2194 |

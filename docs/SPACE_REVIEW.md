@@ -2493,3 +2493,11 @@ facts (#2422, #2308, #2043, #2079, #2395, #2351, #2036, #2046, #2238, #2129,
 #2274, #2298, #2125, #2127). The compiler with them compiles the 31 kernel
 commands of a build to the same objects as the compiler of issue #2324. No
 kernel source changes. The pool workload is not repeated. Adopted.
+
+## #2301 selection of an overload (measured)
+
+Rules of the type checker only. The compilers before and after compile the
+kernel and linux_user commands of a build to the same objects: 191 commands,
+without nine fixture kernels (QEMU dma and invariant_stop, RPi5 gem_tx) that
+were not compared. No kernel source changes. The pool workload is not
+repeated. Adopted.

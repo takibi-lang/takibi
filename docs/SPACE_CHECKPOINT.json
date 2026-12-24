@@ -1,12 +1,12 @@
 {
   "date": "2026-12-24",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "2fac14c5e6df521d56a4ae000a3a8714f7388d94d56531366fea972783163e24",
-  "workload": "Issue #2185 with #2329, #2194, #2189 and #2159: the compiler refuses more programs in the protocol and publication checks. Previous review: issue #1841 slice 25.",
+  "decision": "measured",
+  "source_sha256": "9e55248ceb31a6a93d4f42a1dda9869ab53f008326556eebd341bb3c2dea147e",
+  "workload": "Issue #2301, rules of overload selection in the type checker. Accounting boundary: the objects of 191 kernel and linux_user compile commands with the compiler before and after; nine fixture kernels were not compared. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The arm64 pool measurement is reused. The QEMU and RPi5 kernel objects, normal, debug (RPi5) and production, are byte-identical when built by the compiler before and after the change. No data and no allocation is added.",
+  "assessment": "No byte of a compared object changes. No kernel source changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
