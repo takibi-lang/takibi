@@ -170,7 +170,11 @@ the change is reported as never woken.
   orphan's `has_parent` and setting its `orphaned`. The orphan check of
   `/lib/syscall-fixture` forks a parent whose child exits with status 118, and
   the overlay holds that exit until the reap has done the first store. The
-  child must wait for the run lock and exit as an orphan. The reverted control,
+  parent's exit waits until the child is held, and the reaper holds until the
+  child has seen the first store (in the control: until it has read the pair),
+  so no length of time decides whether the two meet. The child masks its
+  interrupts for that step, because a tick of its own would wait for the run
+  lock that the reaper holds. The child must wait for the run lock and exit as an orphan. The reverted control,
   `2181-unlocked`, selects the read without the lock in the same armed kernel:
   the child takes PID 1's exit, `init: PID 1 exited unexpectedly status=118`.
 

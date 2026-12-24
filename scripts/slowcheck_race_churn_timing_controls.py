@@ -36,6 +36,8 @@ def runner_controls(log, transcript, observations):
          1, 'but no line matched'),
         ('missing', log, None, observations, 1, 'but no line matched'),
         ('signature', log, transcript + signal_line, observations, 0, 'trace: child 322 exit, reap and wait4 return shown'),
+        # The variant writes no capture; an earlier run's holds the signature.
+        ('stale', log, transcript + signal_line, observations, 1, 'but no line matched'),
         ('bad-trace', log, transcript.replace(b'event=9 pid=322', b'event=7 pid=322') + signal_line,
          observations, 1, 'no child with exit, reap and wait4 return'),
     ]
@@ -47,7 +49,11 @@ def runner_controls(log, transcript, observations):
             (scripts / original.name).symlink_to(original)
         runner = (ROOT / 'scripts/run_kernel_race_window_qemutest.sh').read_text()
         first, last = runner.index('run_variant() {'), runner.index('\nsignature_file()')
-        runner = replace_once(runner, runner[first:last], 'run_variant() { return 1; }\n')
+        runner = replace_once(runner, runner[first:last],
+                              'run_variant() {\n'
+                              '    [ ! -e "$ROOT/fresh" ] || mv "$ROOT/fresh" "$(signature_file)"\n'
+                              '    return 1\n'
+                              '}\n')
         (scripts / 'runner.sh').write_text(runner)
         (scripts / 'qemu_lane_owner.sh').symlink_to(ROOT / 'scripts/qemu_lane_owner.sh')
         (scripts / 'qemu_port_guard.py').unlink()
@@ -60,7 +66,8 @@ def runner_controls(log, transcript, observations):
             directory.mkdir(parents=True)
             (root / 'reverted.log').write_text(case_log)
             if case_transcript is not None:
-                (directory / 'churn-transcript.log').write_bytes(case_transcript)
+                (directory / 'churn-transcript.log' if name == 'stale'
+                 else root / 'fresh').write_bytes(case_transcript)
             for filename, row in rows:
                 (directory / filename).write_text(json.dumps(row) + '\n')
             env = dict(os.environ, KERNEL_QEMU_RACE_WINDOW='633',

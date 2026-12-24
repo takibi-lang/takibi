@@ -896,10 +896,41 @@ WINDOWS["1481-landed-refused"] = {
 # child is held at the start of its exit until the reaper has done the first
 # store, and the reaper holds before the second, still under the run lock. A
 # child that reads the pair in one hold of that lock waits, and exits as an
-# orphan. The reverted control, 2181-unlocked, needs no image of its own:
+# orphan.
+#
+# Each side waits for what the other has done, in race_2181_phase, not for a
+# time (GitHub issue #2502):
+#   the parent's exit waits until the child is held in its own (ARRIVED), so
+#     no reap can come first;
+#   a reaper, before it takes the run lock, asks the child to mask its
+#     interrupts and waits for that (ASKED, MASKED). A tick taken by the child
+#     after the first store would wait for the lock, and the reaper for it;
+#   the reaper's hold ends when the child has read the pair (READ). With the
+#     lock in use the child cannot read before the hold ends, so there it waits
+#     until the child has seen the first store (SAW_CLEAR), and then the usual
+#     62 ms for it to reach the lock.
+# The control's read runs here, still masked, and kernel_process_is_child
+# returns what it read.
+# A held child stays Running: the kernel does not preempt EL1. The limits only
+# end a boot whose window was missed; the hold is then not recorded, and the
+# boot reports "armed hold never ran".
+#
+# The reverted control, 2181-unlocked, needs no image of its own:
 # scripts/patch_reverted_control.py selects the read without the lock in this
 # same armed kernel, and the child then takes PID 1's exit.
 RACE_2181_STATUS = 118
+RACE_2181_PARENT_STATUS = 21
+RACE_2181_ARRIVED = 1
+RACE_2181_ASKED = 2
+RACE_2181_MASKED = 3
+RACE_2181_SAW_CLEAR = 4
+RACE_2181_READ = 5
+RACE_2181_LIMIT_SECONDS = 20
+RACE_2181_WORD = ("let mut race_2181_phase: AtomicWord;\n"
+                  "let mut race_2181_child: AtomicWord;\n")
+RACE_2181_TAKE = (
+    "    let unlink_guard = process_run_lock();\n"
+    "    let taken = scheduled_process_exited_take(unlink_guard, child);\n")
 REVERTED_2181_UNLOCKED = CONTROLS["2181-unlocked"]
 RACE_2181_IS_CHILD = (
     "fn kernel_process_is_child(current_authority: "
@@ -918,31 +949,77 @@ WINDOWS["2181"] = {
          "        // race window 2181 (scripts/build_qemu_race_window.py)\n"
          "        if (process_state_kind(&orphan.state) == ProcessSlotState::Running &&\n"
          f"            syscall_status_shell_code(orphan.exit_status) == {RACE_2181_STATUS}) {{\n"
-         "            let race_window_start: u64 = counter_read();\n"
-         "            #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
-         "            while (counter_read() - race_window_start <\n"
-         "                   (counter_frequency() >> 4)) {}\n"
+         f"            let mut race_2181_until: usize = {RACE_2181_SAW_CLEAR};\n"
+         f"            if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
+         f"                race_2181_until = {RACE_2181_READ};\n"
+         "            }\n"
+         "            let race_2181_start: u64 = counter_read();\n"
+         "            #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has read\")]\n"
+         "            while (atomic_word_load(&race_2181_phase) < race_2181_until &&\n"
+         f"                   counter_read() - race_2181_start < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
+         "            if (atomic_word_load(&race_2181_phase) >= race_2181_until) {\n"
+         "                let race_window_start: u64 = counter_read();\n"
+         "                #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
+         "                while (counter_read() - race_window_start <\n"
+         "                       (counter_frequency() >> 4)) {}\n"
+         "            }\n"
          "        }\n" + RACE_2181_MARK),
+        ("kernel/process.tkb", RACE_2181_TAKE,
+         f"    if (atomic_word_load(&race_2181_phase) == {RACE_2181_ARRIVED}) {{\n"
+         f"        atomic_word_store(&race_2181_phase, {RACE_2181_ASKED});\n"
+         "    }\n"
+         "    let race_2181_asked: u64 = counter_read();\n"
+         "    #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has masked\")]\n"
+         f"    while (atomic_word_load(&race_2181_phase) == {RACE_2181_ASKED} &&\n"
+         f"           counter_read() - race_2181_asked < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
+         + RACE_2181_TAKE),
         ("kernel/process.tkb", RACE_2181_IS_CHILD,
          RACE_2181_IS_CHILD +
          f"    if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
+         f"        if (atomic_word_load(&race_2181_phase) == {RACE_2181_READ} &&\n"
+         f"            syscall_status_shell_code(scheduled_process_record_current(current_authority).exit_status) == {RACE_2181_STATUS}) {{\n"
+         "            return atomic_word_load(&race_2181_child) != 0;\n"
+         "        }\n"
          "        return scheduled_process_record_current(current_authority).has_parent ||\n"
          "            scheduled_process_record_current(current_authority).orphaned;\n"
          "    }\n"),
-        # The wait has a body, so mark_holds does not count it: only the
-        # reaper's hold above says the window opened. Each pass reads the
-        # record again, through its lookup.
+        # mark_holds counts only a loop that ends in `{}`: the 62 ms above,
+        # which run only after the child has done its part. Each pass of the
+        # child's wait reads the record again, through its lookup.
         ("kernel/syscall.tkb", RACE_2181_EXIT,
          RACE_2181_EXIT +
          f"    if (syscall_status_shell_code(status) == {RACE_2181_STATUS}) {{\n"
          "        scheduled_process_record_current(current).exit_status = status;\n"
-         "        let race_window_start: u64 = counter_read();\n"
+         f"        atomic_word_store(&race_2181_phase, {RACE_2181_ARRIVED});\n"
+         "        let race_2181_held: u64 = counter_read();\n"
+         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer asks\")]\n"
+         f"        while (atomic_word_load(&race_2181_phase) != {RACE_2181_ASKED} &&\n"
+         f"               counter_read() - race_2181_held < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
+         "        let race_2181_saved: usize = mutex_irq_save();\n"
+         f"        atomic_word_store(&race_2181_phase, {RACE_2181_MASKED});\n"
+         "        let race_2181_masked: u64 = counter_read();\n"
          "        let mut race_2181_linked: bool = true;\n"
-         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
+         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has stored\")]\n"
          "        while (race_2181_linked &&\n"
-         "               counter_read() - race_window_start < (counter_frequency() << 2)) {\n"
+         f"               counter_read() - race_2181_masked < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{\n"
          "            race_2181_linked = scheduled_process_record_current(current).has_parent;\n"
          "        }\n"
+         "        if (race_2181_linked == false) {\n"
+         f"            atomic_word_store(&race_2181_phase, {RACE_2181_SAW_CLEAR});\n"
+         f"            if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
+         "                let mut race_2181_answer: usize = 0;\n"
+         "                if (scheduled_process_record_current(current).has_parent ||\n"
+         "                    scheduled_process_record_current(current).orphaned) { race_2181_answer = 1; }\n"
+         "                atomic_word_store(&race_2181_child, race_2181_answer);\n"
+         f"                atomic_word_store(&race_2181_phase, {RACE_2181_READ});\n"
+         "            }\n"
+         "        }\n"
+         "        mutex_irq_restore(race_2181_saved);\n"
+         f"    }} else if (syscall_status_shell_code(status) == {RACE_2181_PARENT_STATUS}) {{\n"
+         "        let race_2181_start: u64 = counter_read();\n"
+         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has arrived\")]\n"
+         f"        while (atomic_word_load(&race_2181_phase) < {RACE_2181_ARRIVED} &&\n"
+         f"               counter_read() - race_2181_start < counter_frequency() * {RACE_2181_LIMIT_SECONDS}) {{ }}\n"
          "    }\n"),
     ],
 }
@@ -979,7 +1056,7 @@ def shared_word() -> str:
         "// race windows (scripts/build_qemu_race_window.py --shared, #1802)\n"
         "let mut test_race_window: AtomicWord = "
         "atomic_word_initial(REVERTED_CONTROL_NONE);\n"
-        + held +
+        + held + RACE_2181_WORD +
         "\n"
         "fn race_window_selected(bit: usize) -> bool {\n"
         "    return (atomic_word_load(&test_race_window) & bit) != 0;\n"

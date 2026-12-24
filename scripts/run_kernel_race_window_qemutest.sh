@@ -227,8 +227,20 @@ if { [ "$WINDOW" = 1481-selected-refused ] || [ "$WINDOW" = 1481-landed-refused 
     grep -a '^race-window 1481' "$ROOT/armed/uart.log" | sed 's/^/  /' >&2 || true
     exit 1
 fi
+# The verdict below reads the signature from this file. A run that fails
+# before QEMU starts leaves an earlier run's capture there, whose signature
+# would pass for this one's (seen while repeating #2502's control).
+rm -f "$(signature_file)"
 if run_variant reverted; then
     if [ "${KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE:-0}" = 1 ]; then
+        # GitHub issue #2502: a shared armed window whose two sides did not
+        # meet says so at the end of the boot; that is not the kernel
+        # surviving without its check.
+        if grep -aEq "^race-window ${WINDOW%%-unlocked}: armed hold never ran\$" \
+                "$(signature_file)"; then
+            echo "FAIL $LABEL: the window was missed (its armed hold never ran), so the negative control was not exercised" >&2
+            exit 1
+        fi
         echo "FAIL $LABEL: the required negative control passed" >&2
         exit 1
     fi

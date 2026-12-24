@@ -52,6 +52,8 @@ python3 "$REPO_ROOT/scripts/profile_kernel_session.py" fold \
     --console "$ARTIFACT_DIR/console.log" --top 10
 # The control may die in its double start, so its console decides, not its exit.
 CONTROL_ELF="$REPO_ROOT/kernel/build/qemu/kernel-race-1339-load-store-reverted.elf"
+# An earlier run's console must not decide for a control that never booted.
+rm -f "$ARTIFACT_DIR/control/console.log"
 KERNEL_QEMU_SHELL_ELF="$CONTROL_ELF" \
     TAKIBI_ARCHIVE_EXPECTED="profile claim control, a non-atomic kernel meant to fail (#1339)" \
     python3 "$REPO_ROOT/scripts/profile_kernel_session.py" capture --target qemu \
