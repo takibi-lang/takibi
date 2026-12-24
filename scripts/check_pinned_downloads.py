@@ -7,7 +7,9 @@ Nothing noticed until a clean build failed. This check refuses:
 
   * a `curl` or `wget` recipe line in the Makefile outside `define fetch_pinned`,
     the one fetch that verifies a sha256 before a rule can use the file;
-  * a `*_URL` variable with no `*_SHA256` partner of 64 hex digits.
+  * a `*_URL` variable with no `*_SHA256` partner of 64 hex digits;
+  * a package whose `*_APK`, the file it is kept in, is not named after its
+    `*_URL` (#2470): a changed pin would leave the old file in place.
 
 In scripts/*.sh (#1358) it refuses:
 
@@ -43,6 +45,7 @@ from pass_line import report_pass
 ROOT = Path(__file__).resolve().parent.parent
 
 URL_RE = re.compile(r"^([A-Z0-9_]+)_URL\s*:?=\s*\S", re.M)
+APK_URL_RE = re.compile(r"^([A-Z0-9_]+)_URL\s*:?=\s*\S+\.apk\s*$", re.M)
 SHA_RE = re.compile(r"^([A-Z0-9_]+)_SHA256\s*:?=\s*([0-9a-f]{64})\s*$", re.M)
 
 
@@ -62,6 +65,10 @@ def problems(text: str) -> list[str]:
     for match in URL_RE.finditer(text):
         if match.group(1) not in pinned:
             found.append(f"{match.group(1)}_URL has no {match.group(1)}_SHA256")
+    for stem in APK_URL_RE.findall(text):
+        if not re.search(rf"^{stem}_APK\s*:?=\s*\S*/\$\(notdir \$\({stem}_URL\)\)\s*$",
+                         text, re.M):
+            found.append(f"{stem}_APK is not named $(notdir $({stem}_URL))")
     return found
 
 
@@ -235,7 +242,14 @@ def main() -> int:
     if sh_problems(good_sh):
         print("FAIL pinned-downloads: the planted pinned script was refused", file=sys.stderr)
         return 1
-    planted = ("X_URL := https://example.invalid/x.apk\n$(X):\n\tcurl -o $@ $(X_URL)\n"
+    planted_apk = ("X_URL := https://example.invalid/x-1.apk\nX_SHA256 := " + "0" * 64 +
+                   "\nX_APK := build/")
+    if problems(planted_apk + "$(notdir $(X_URL))\n") or \
+            len(problems(planted_apk + "x.apk\n")) != 1:
+        print("FAIL pinned-downloads: a package kept without its revision was not refused",
+              file=sys.stderr)
+        return 1
+    planted = ("X_URL := https://example.invalid/x\n$(X):\n\tcurl -o $@ $(X_URL)\n"
                "y.apk:\n\twget https://example.invalid/y.apk -O $@\n")
     if len(problems(planted)) != 3:
         print("FAIL pinned-downloads: the planted control was not refused", file=sys.stderr)

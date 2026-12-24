@@ -1333,7 +1333,7 @@ KERNEL_MUSL_LOADER       := $(KERNEL_USER_BUILD_DIR)/ld-musl-aarch64.so.1
 # busybox-extras serves it; no custom user ELF is needed for affinity.
 KERNEL_UTIL_LINUX_MISC_URL := https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/util-linux-misc-2.42.3-r1.apk
 KERNEL_UTIL_LINUX_MISC_SHA256 := b04d1b39317348f03872bcafb5f5662d0e3f957b44469bef70a688c8a54a7e71
-KERNEL_UTIL_LINUX_MISC_APK := $(KERNEL_USER_BUILD_DIR)/util-linux-misc.apk
+KERNEL_UTIL_LINUX_MISC_APK := $(KERNEL_USER_BUILD_DIR)/$(notdir $(KERNEL_UTIL_LINUX_MISC_URL))
 KERNEL_TASKSET            := $(KERNEL_USER_BUILD_DIR)/taskset
 KERNEL_EXT2_FIXTURE_DIR  := $(KERNEL_DIR)/tests/ext2
 KERNEL_EXT2_IMAGE        := $(KERNEL_USER_BUILD_DIR)/ext2.img
