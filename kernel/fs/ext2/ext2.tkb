@@ -8,6 +8,14 @@ use "kernel/kernel/cpu_authority.tkb";
 
 const EXT2_SUPERBLOCK_BLOCK: usize = 1;
 const EXT2_MAGIC: u16 = 0xEF53;
+// GitHub issue #536: the group descriptor table starts in the block after the
+// superblock. A bitmap is one block, so a group has at most EXT2_BITMAP_BITS
+// blocks and as many inodes.
+const EXT2_DESCRIPTOR_TABLE_BLOCK: usize = 2;
+const EXT2_DESCRIPTOR_BYTES: usize = 32;
+const EXT2_DESCRIPTORS_PER_BLOCK: usize =
+    KERNEL_BLOCK_SIZE / EXT2_DESCRIPTOR_BYTES;
+const EXT2_BITMAP_BITS: usize = KERNEL_BLOCK_SIZE * 8;
 // i_block[0..11] are direct pointers; i_block[12] and i_block[13] are
 // singly/doubly indirect. Regular-file capacity is derived from geometry.
 const EXT2_MAX_DIRECT_BLOCKS: usize = 12;
@@ -210,11 +218,46 @@ struct Ext2Mount {
     private device: KernelBlockDevice;
     private inode_count: usize;
     private filesystem_blocks: usize;
+    private blocks_per_group: usize;
     private inodes_per_group: usize;
     private inode_size: usize;
-    private inode_table_block: usize;
+    private group_count: usize;
+}
+
+// One block group, as its descriptor gives it (GitHub issue #536). Only
+// ext2_group_parse makes one, after it has checked that the bitmaps and the
+// inode table lie inside the group. The free counts are the descriptor's at
+// that moment.
+struct Ext2Group {
+    private number: usize;
+    private first_block: usize;
+    private blocks: usize;
     private block_bitmap_block: usize;
     private inode_bitmap_block: usize;
+    private inode_table_block: usize;
+    private free_blocks: usize;
+    private free_inodes: usize;
+}
+must_use variant Ext2GroupResult { Invalid; Group(Ext2Group); }
+
+// Where one bit of a bitmap is: the bitmap's block, the bit in it, and the
+// group it belongs to. A block's index is its number less one, since the
+// first data block is 1, and an inode's is its number less one.
+struct Ext2BitmapPlace {
+    private bitmap_block: usize;
+    private bit: usize;
+    private group: usize;
+}
+must_use variant Ext2BitmapPlaceResult { Invalid; Place(Ext2BitmapPlace); }
+
+// An inode record: its block in the inode table and the offset in it.
+must_use variant Ext2InodePlaceResult { Invalid; Place((usize, usize)); }
+
+// The groups first..last, both included, whose free counts an operation
+// changed; empty when first is past last.
+struct Ext2GroupSpan {
+    private first: usize;
+    private last: usize;
 }
 
 must_use variant Ext2MountResult { Invalid; Mounted(Ext2Mount); }
@@ -224,8 +267,10 @@ must_use variant Ext2MountDriverResult { Busy; Invalid; Mounted(Ext2Mount); }
 struct Ext2MountHeader {
     inode_count: usize;
     filesystem_blocks: usize;
+    blocks_per_group: usize;
     inodes_per_group: usize;
     inode_size: usize;
+    group_count: usize;
 }
 must_use variant Ext2MountHeaderResult { Invalid; Header(Ext2MountHeader); }
 
@@ -510,15 +555,25 @@ private inline fn ext2_mount_with(slot: borrow Ext2Slot[0],
         Ext2MountHeaderResult::Invalid => { return Ext2MountResult::Invalid; }
         Ext2MountHeaderResult::Header(parsed) => { parsed }
     };
-    match block_read(device, 2, ext2_scratch[slot.index].metadata as []u8) {
-        BlockIoResult::Invalid => { return Ext2MountResult::Invalid; }
-        BlockIoResult::Ok => { }
+    let mut mount: Ext2Mount = ext2_mount_new(device, header);
+    let mut table: usize = 0;
+    while (table < ext2_descriptor_blocks(&mount)) {
+        match block_read(device, EXT2_DESCRIPTOR_TABLE_BLOCK + table,
+                         ext2_scratch[slot.index].metadata as []u8) {
+            BlockIoResult::Invalid => { return Ext2MountResult::Invalid; }
+            BlockIoResult::Ok => { }
+        }
+        if (ext2_descriptor_block_is_valid(slot, &mount, table) == false) {
+            return Ext2MountResult::Invalid;
+        }
+        table = table + 1;
     }
-    return ext2_mount_finish(slot, device, header);
+    return Ext2MountResult::Mounted(mount);
 }
 
-// Bounded driver-only two-read mount. Every command may report Busy; no
-// outer device lock spans parsing, the second read, or publication.
+// Bounded driver-only mount: the superblock, then each block of the group
+// descriptor table. Every command may report Busy; no outer device lock
+// spans parsing, a later read, or publication.
 fn ext2_mount_driver(device: KernelBlockDevice,
                      phase: borrow TestDriverPhase[driver]) -> Ext2MountDriverResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -542,16 +597,23 @@ private fn ext2_mount_driver_with(slot: borrow Ext2Slot[0],
         }
         Ext2MountHeaderResult::Header(parsed) => { parsed }
     };
-    match block_read_driver(device, 2, ext2_scratch[slot.index].metadata as []u8, phase) {
-        BlockDriverIoResult::Busy => { return Ext2MountDriverResult::Busy; }
-        BlockDriverIoResult::Invalid => { return Ext2MountDriverResult::Invalid; }
-        BlockDriverIoResult::Ok => { }
+    let mut mount: Ext2Mount = ext2_mount_new(device, header);
+    let mut table: usize = 0;
+    while (table < ext2_descriptor_blocks(&mount)) {
+        match block_read_driver(device, EXT2_DESCRIPTOR_TABLE_BLOCK + table,
+                                ext2_scratch[slot.index].metadata as []u8, phase) {
+            BlockDriverIoResult::Busy => { return Ext2MountDriverResult::Busy; }
+            BlockDriverIoResult::Invalid => {
+                return Ext2MountDriverResult::Invalid;
+            }
+            BlockDriverIoResult::Ok => { }
+        }
+        if (ext2_descriptor_block_is_valid(slot, &mount, table) == false) {
+            return Ext2MountDriverResult::Invalid;
+        }
+        table = table + 1;
     }
-    let result = ext2_mount_finish(slot, device, header);
-    match result {
-        Ext2MountResult::Invalid => { return Ext2MountDriverResult::Invalid; }
-        Ext2MountResult::Mounted(mount) => { return Ext2MountDriverResult::Mounted(mount); }
-    }
+    return Ext2MountDriverResult::Mounted(mount);
 }
 
 private fn ext2_mount_header(slot: borrow Ext2Slot[0],
@@ -573,61 +635,228 @@ private fn ext2_mount_header(slot: borrow Ext2Slot[0],
     if (magic != EXT2_MAGIC || inode_count == 0 ||
         filesystem_blocks == 0 || filesystem_blocks > block_count(device) ||
         first_data_block != 1 || log_block_size != 0 ||
-        blocks_per_group == 0 || inodes_per_group == 0 ||
-        revision != 1 || inode_size != 128 ||
+        blocks_per_group == 0 || blocks_per_group > EXT2_BITMAP_BITS ||
+        inodes_per_group == 0 || inodes_per_group > EXT2_BITMAP_BITS ||
+        filesystem_blocks == 1 || revision != 1 || inode_size != 128 ||
         feature_compat != 0 || feature_incompat != 0 ||
         feature_ro_compat != 0) {
         return Ext2MountHeaderResult::Invalid;
     }
+    // Block 0 is the boot block; the groups divide the rest, and only the
+    // last may be short. Every group has its full share of inodes.
+    let group_count: usize =
+        (filesystem_blocks - 1 + blocks_per_group - 1) / blocks_per_group;
+    if (inode_count != group_count * inodes_per_group) {
+        return Ext2MountHeaderResult::Invalid;
+    }
     let mut parsed: Ext2MountHeader = {
-        inode_count, filesystem_blocks, inodes_per_group, inode_size
+        inode_count, filesystem_blocks, blocks_per_group, inodes_per_group,
+        inode_size, group_count
     };
     return Ext2MountHeaderResult::Header(parsed);
 }
 
-private fn ext2_mount_finish(slot: borrow Ext2Slot[0], device: KernelBlockDevice,
-                            header: Ext2MountHeader) -> Ext2MountResult {
-    let inode_table_block: usize =
-        ext2_u32(slot, ext2_metadata(), 8) as usize;
-    let block_bitmap_block: usize =
-        ext2_u32(slot, ext2_metadata(), 0) as usize;
-    let inode_bitmap_block: usize =
-        ext2_u32(slot, ext2_metadata(), 4) as usize;
-    if (inode_table_block == 0 || inode_table_block >= header.filesystem_blocks ||
-        block_bitmap_block == 0 || block_bitmap_block >= header.filesystem_blocks ||
-        inode_bitmap_block == 0 || inode_bitmap_block >= header.filesystem_blocks) {
-        return Ext2MountResult::Invalid;
-    }
+// Not a mount to publish until every descriptor has been checked.
+private fn ext2_mount_new(device: KernelBlockDevice,
+                          header: Ext2MountHeader) -> Ext2Mount {
     let mut mount: Ext2Mount = {
         device, header.inode_count, header.filesystem_blocks,
-        header.inodes_per_group, header.inode_size,
-        inode_table_block, block_bitmap_block, inode_bitmap_block
+        header.blocks_per_group, header.inodes_per_group, header.inode_size,
+        header.group_count
     };
-    return Ext2MountResult::Mounted(mount);
+    return mount;
+}
+
+// How many blocks the group descriptor table takes.
+private fn ext2_descriptor_blocks(mount: borrow &Ext2Mount) -> usize {
+    return (mount.group_count + EXT2_DESCRIPTORS_PER_BLOCK - 1) /
+           EXT2_DESCRIPTORS_PER_BLOCK;
+}
+
+private fn ext2_descriptor_block_of(group: usize) -> usize {
+    return EXT2_DESCRIPTOR_TABLE_BLOCK + group / EXT2_DESCRIPTORS_PER_BLOCK;
+}
+
+private fn ext2_descriptor_offset(group: usize) -> usize {
+    return (group % EXT2_DESCRIPTORS_PER_BLOCK) * EXT2_DESCRIPTOR_BYTES;
+}
+
+// How many blocks one group's inode table takes.
+private fn ext2_inode_table_blocks(mount: borrow &Ext2Mount) -> usize {
+    return (mount.inodes_per_group * mount.inode_size + KERNEL_BLOCK_SIZE - 1) /
+           KERNEL_BLOCK_SIZE;
+}
+
+// Group NUMBER from the descriptor block in the metadata buffer. Its bitmaps
+// and inode table must lie in the group itself, past the superblock copy and
+// the descriptor copy that every group starts with (the mount accepts no
+// sparse_super), and apart from each other, as Linux's ext2 requires: a
+// descriptor that names another block would have a mutation write over it.
+private fn ext2_group_parse(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+                            number: usize) -> Ext2GroupResult {
+    if (number >= mount.group_count) { return Ext2GroupResult::Invalid; }
+    let first_block: usize = 1 + number * mount.blocks_per_group;
+    if (first_block >= mount.filesystem_blocks) {
+        return Ext2GroupResult::Invalid;
+    }
+    let mut blocks: usize = mount.filesystem_blocks - first_block;
+    if (blocks > mount.blocks_per_group) { blocks = mount.blocks_per_group; }
+    let mut entry: Ext2Bytes = ext2_at(ext2_metadata(), ext2_descriptor_offset(number));
+    let block_bitmap: usize = ext2_u32(slot, entry, 0) as usize;
+    let inode_bitmap: usize = ext2_u32(slot, entry, 4) as usize;
+    let inode_table: usize = ext2_u32(slot, entry, 8) as usize;
+    let free_blocks: usize = ext2_u16(slot, entry, 12) as usize;
+    let free_inodes: usize = ext2_u16(slot, entry, 14) as usize;
+    let first: usize = first_block + 1 + ext2_descriptor_blocks(mount);
+    let end: usize = first_block + blocks;
+    let table_end: usize = inode_table + ext2_inode_table_blocks(mount);
+    if (block_bitmap < first || block_bitmap >= end ||
+        inode_bitmap < first || inode_bitmap >= end ||
+        inode_table < first || table_end > end ||
+        block_bitmap == inode_bitmap ||
+        (block_bitmap >= inode_table && block_bitmap < table_end) ||
+        (inode_bitmap >= inode_table && inode_bitmap < table_end)) {
+        return Ext2GroupResult::Invalid;
+    }
+    let mut group: Ext2Group = {
+        number, first_block, blocks, block_bitmap, inode_bitmap, inode_table,
+        free_blocks, free_inodes
+    };
+    return Ext2GroupResult::Group(group);
+}
+
+// Whether every group of descriptor-table block TABLE, held in the metadata
+// buffer, is valid.
+private fn ext2_descriptor_block_is_valid(slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, table: usize) -> bool {
+    for entry: usize in 0..<EXT2_DESCRIPTORS_PER_BLOCK {
+        let number: usize = table * EXT2_DESCRIPTORS_PER_BLOCK + entry;
+        if (number < mount.group_count) {
+            match ext2_group_parse(slot, mount, number) {
+                Ext2GroupResult::Invalid => { return false; }
+                Ext2GroupResult::Group(group) => { }
+            }
+        }
+    }
+    return true;
+}
+
+// Group NUMBER, read afresh and checked again: the mount keeps no copy of
+// the table, and the block cache answers the re-read. Uses the metadata
+// buffer.
+private fn ext2_group_read(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+                           number: usize) -> Ext2GroupResult {
+    if (number >= mount.group_count) { return Ext2GroupResult::Invalid; }
+    match block_read(mount.device, ext2_descriptor_block_of(number),
+                     ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return Ext2GroupResult::Invalid; }
+        BlockIoResult::Ok => { }
+    }
+    return ext2_group_parse(slot, mount, number);
+}
+
+// Where bit INDEX of the filesystem's block or inode bitmaps is. Uses the
+// metadata buffer.
+private fn ext2_bitmap_place(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        inode_bitmap: bool, index: usize) -> Ext2BitmapPlaceResult {
+    let mut items: usize = mount.filesystem_blocks - 1;
+    if (inode_bitmap) { items = mount.inode_count; }
+    let per_group: usize = ext2_items_per_group(mount, inode_bitmap);
+    if (per_group == 0 || index >= items) {
+        return Ext2BitmapPlaceResult::Invalid;
+    }
+    match ext2_group_read(slot, mount, index / per_group) {
+        Ext2GroupResult::Invalid => { return Ext2BitmapPlaceResult::Invalid; }
+        Ext2GroupResult::Group(group) => {
+            let mut bitmap_block: usize = group.block_bitmap_block;
+            if (inode_bitmap) { bitmap_block = group.inode_bitmap_block; }
+            let mut place: Ext2BitmapPlace = {
+                bitmap_block, index % per_group, group.number
+            };
+            return Ext2BitmapPlaceResult::Place(place);
+        }
+    }
+}
+
+private fn ext2_items_per_group(mount: borrow &Ext2Mount, inode_bitmap: bool)
+        -> usize {
+    if (inode_bitmap) { return mount.inodes_per_group; }
+    return mount.blocks_per_group;
+}
+
+// Where inode INODE_NUMBER's record is. Uses the metadata buffer.
+private fn ext2_inode_place(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+                            inode_number: usize) -> Ext2InodePlaceResult {
+    let per_group: usize = mount.inodes_per_group;
+    if (per_group == 0 || inode_number == 0 ||
+        inode_number > mount.inode_count) {
+        return Ext2InodePlaceResult::Invalid;
+    }
+    let index: usize = inode_number - 1;
+    match ext2_group_read(slot, mount, index / per_group) {
+        Ext2GroupResult::Invalid => { return Ext2InodePlaceResult::Invalid; }
+        Ext2GroupResult::Group(group) => {
+            let byte_offset: usize = (index % per_group) * mount.inode_size;
+            let table_block: usize = group.inode_table_block +
+                                     byte_offset / KERNEL_BLOCK_SIZE;
+            let offset: usize = byte_offset % KERNEL_BLOCK_SIZE;
+            if (table_block >= mount.filesystem_blocks ||
+                offset > KERNEL_BLOCK_SIZE - 128) {
+                return Ext2InodePlaceResult::Invalid;
+            }
+            return Ext2InodePlaceResult::Place((table_block, offset));
+        }
+    }
+}
+
+private fn ext2_span_none() -> Ext2GroupSpan {
+    let mut span: Ext2GroupSpan = { 1, 0 };
+    return span;
+}
+
+#[test_only]
+private inline fn ext2_span_all(mount: borrow &Ext2Mount) -> Ext2GroupSpan {
+    let mut span: Ext2GroupSpan = { 0, mount.group_count - 1 };
+    return span;
+}
+
+// SPAN, widened to the group of bit INDEX.
+private fn ext2_span_with(mount: borrow &Ext2Mount, span: Ext2GroupSpan,
+                          inode_bitmap: bool, index: usize) -> Ext2GroupSpan {
+    let per_group: usize = ext2_items_per_group(mount, inode_bitmap);
+    if (per_group == 0) { return span; }
+    let group: usize = index / per_group;
+    let mut wider: Ext2GroupSpan = { group, group };
+    if (span.first <= span.last) {
+        if (span.first < group) { wider.first = span.first; }
+        if (span.last > group) { wider.last = span.last; }
+    }
+    return wider;
+}
+
+private fn ext2_span_join(a: Ext2GroupSpan, b: Ext2GroupSpan) -> Ext2GroupSpan {
+    if (a.first > a.last) { return b; }
+    if (b.first > b.last) { return a; }
+    let mut joined: Ext2GroupSpan = a;
+    if (b.first < a.first) { joined.first = b.first; }
+    if (b.last > a.last) { joined.last = b.last; }
+    return joined;
 }
 
 #[test_only]
 fn ext2_fixture_geometry_is_expected(mount: borrow &Ext2Mount) -> bool {
     return mount.inode_count == 1024 && mount.filesystem_blocks == 8192 &&
-           mount.inodes_per_group == 1024 && mount.inode_size == 128;
+           mount.group_count == 1 && mount.inode_size == 128;
 }
 
 fn ext2_read_inode(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_number: usize)
         -> Ext2InodeResult {
-    if (inode_number == 0 || inode_number > mount.inode_count ||
-        inode_number > mount.inodes_per_group) {
-        return Ext2InodeResult::Invalid;
-    }
-    let inode_index: usize = inode_number - 1;
-    let byte_offset: usize = inode_index * mount.inode_size;
-    let table_block: usize = mount.inode_table_block +
-                             byte_offset / KERNEL_BLOCK_SIZE;
-    let offset: usize = byte_offset % KERNEL_BLOCK_SIZE;
-    if (table_block >= mount.filesystem_blocks ||
-        offset > KERNEL_BLOCK_SIZE - 128) {
-        return Ext2InodeResult::Invalid;
-    }
+    let at: (usize, usize) = match ext2_inode_place(slot, mount, inode_number) {
+        Ext2InodePlaceResult::Invalid => { return Ext2InodeResult::Invalid; }
+        Ext2InodePlaceResult::Place(place) => { place }
+    };
+    let (table_block, offset) = at;
     match block_read(mount.device, table_block,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return Ext2InodeResult::Invalid; }
@@ -1472,14 +1701,16 @@ private inline fn ext2_read_fast_symlink_with(slot: borrow Ext2Slot[0],
 }
 
 fn ext2_update_free_counts(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        inode_counter: bool,
+        group: usize, inode_counter: bool,
                            allocate: bool) -> Ext2CounterResult {
+    let descriptor_block: usize = ext2_descriptor_block_of(group);
     match block_read(mount.device, EXT2_SUPERBLOCK_BLOCK,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return Ext2CounterResult::Invalid; }
         BlockIoResult::Ok => { }
     }
-    match block_read(mount.device, 2, ext2_scratch[slot.index].file as []u8) {
+    match block_read(mount.device, descriptor_block,
+                     ext2_scratch[slot.index].file as []u8) {
         BlockIoResult::Invalid => { return Ext2CounterResult::Invalid; }
         BlockIoResult::Ok => { }
     }
@@ -1490,7 +1721,8 @@ fn ext2_update_free_counts(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         group_offset = 14;
     }
     let mut super_bytes: Ext2Bytes = ext2_metadata();
-    let mut group_bytes: Ext2Bytes = ext2_file();
+    let mut group_bytes: Ext2Bytes =
+        ext2_at(ext2_file(), ext2_descriptor_offset(group));
     let super_count: u32 = ext2_u32(slot, super_bytes, super_offset);
     let group_count: u16 = ext2_u16(slot, group_bytes, group_offset);
     let mut next_super: u32 = super_count;
@@ -1517,7 +1749,8 @@ fn ext2_update_free_counts(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         BlockIoResult::Invalid => { return Ext2CounterResult::Invalid; }
         BlockIoResult::Ok => { }
     }
-    match ext2_block_write(mount, 2, ext2_scratch[slot.index].file as []u8) {
+    match ext2_block_write(mount, descriptor_block,
+                           ext2_scratch[slot.index].file as []u8) {
         BlockIoResult::Invalid => { return Ext2CounterResult::Invalid; }
         BlockIoResult::Ok => { return Ext2CounterResult::Updated; }
     }
@@ -1588,6 +1821,33 @@ private fn ext2_statfs_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
     return Ext2StatfsResult::Counts(counts);
 }
 
+// The free blocks and inodes that the group descriptors count, summed: the
+// superblock's two counts are these sums. Uses the file buffer.
+private fn ext2_descriptor_free_counts(slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount) -> Ext2FreeCountsResult {
+    let mut free_blocks: usize = 0;
+    let mut free_inodes: usize = 0;
+    let mut table: usize = 0;
+    while (table < ext2_descriptor_blocks(mount)) {
+        match block_read(mount.device, EXT2_DESCRIPTOR_TABLE_BLOCK + table,
+                         ext2_scratch[slot.index].file as []u8) {
+            BlockIoResult::Invalid => { return Ext2FreeCountsResult::Invalid; }
+            BlockIoResult::Ok => { }
+        }
+        for entry: usize in 0..<EXT2_DESCRIPTORS_PER_BLOCK {
+            let number: usize = table * EXT2_DESCRIPTORS_PER_BLOCK + entry;
+            if (number < mount.group_count) {
+                let mut bytes: Ext2Bytes =
+                    ext2_at(ext2_file(), ext2_descriptor_offset(number));
+                free_blocks = free_blocks + (ext2_u16(slot, bytes, 12) as usize);
+                free_inodes = free_inodes + (ext2_u16(slot, bytes, 14) as usize);
+            }
+        }
+        table = table + 1;
+    }
+    return Ext2FreeCountsResult::Counts((free_blocks, free_inodes));
+}
+
 #[test_only]
 fn ext2_free_counts(mount: borrow &Ext2Mount) -> Ext2FreeCountsResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -1608,27 +1868,37 @@ private fn ext2_free_counts_with(slot: borrow Ext2Slot[0],
         ext2_u32(slot, ext2_metadata(), 12) as usize;
     let free_inodes: usize =
         ext2_u32(slot, ext2_metadata(), 16) as usize;
-    match block_read(mount.device, 2, ext2_scratch[slot.index].file as []u8) {
-        BlockIoResult::Invalid => { return Ext2FreeCountsResult::Invalid; }
-        BlockIoResult::Ok => { }
-    }
-    let group_free_blocks: usize =
-        ext2_u16(slot, ext2_file(), 12) as usize;
-    let group_free_inodes: usize =
-        ext2_u16(slot, ext2_file(), 14) as usize;
-    if (free_blocks != group_free_blocks || free_inodes != group_free_inodes) {
-        return Ext2FreeCountsResult::Invalid;
+    match ext2_descriptor_free_counts(slot, mount) {
+        Ext2FreeCountsResult::Invalid => { return Ext2FreeCountsResult::Invalid; }
+        Ext2FreeCountsResult::Counts(counts) => {
+            let (group_free_blocks, group_free_inodes) = counts;
+            if (free_blocks != group_free_blocks ||
+                free_inodes != group_free_inodes) {
+                return Ext2FreeCountsResult::Invalid;
+            }
+        }
     }
     return Ext2FreeCountsResult::Counts((free_blocks, free_inodes));
 }
 
+// Group 0's block bitmap, which is the whole filesystem's on the fixture.
 #[test_only]
 fn ext2_block_bitmap_snapshot(mount: borrow &Ext2Mount,
                               destination: borrow [u8; KERNEL_BLOCK_SIZE..])
         -> Ext2ReadResult {
-    match block_read(mount.device, mount.block_bitmap_block, destination) {
-        BlockIoResult::Invalid => { return Ext2ReadResult::Invalid; }
-        BlockIoResult::Ok => { return Ext2ReadResult::Read(KERNEL_BLOCK_SIZE); }
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let group: Ext2GroupResult = ext2_group_read(slot, mount, 0);
+    ext2_slot_release(slot);
+    match group {
+        Ext2GroupResult::Invalid => { return Ext2ReadResult::Invalid; }
+        Ext2GroupResult::Group(first) => {
+            match block_read(mount.device, first.block_bitmap_block, destination) {
+                BlockIoResult::Invalid => { return Ext2ReadResult::Invalid; }
+                BlockIoResult::Ok => {
+                    return Ext2ReadResult::Read(KERNEL_BLOCK_SIZE);
+                }
+            }
+        }
     }
 }
 
@@ -1691,41 +1961,34 @@ private fn ext2_block_write(mount: borrow &Ext2Mount, block: usize,
 private fn ext2_bitmap_force_clear(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_bitmap: bool,
                                    index: usize) -> bool !{unsafe} {
-    let mut bitmap_block: usize = mount.block_bitmap_block;
-    let mut item_count: usize = mount.filesystem_blocks - 1;
-    if (inode_bitmap) {
-        bitmap_block = mount.inode_bitmap_block;
-        item_count = mount.inode_count;
-    }
-    if (index >= item_count) { return false; }
-    match block_read(mount.device, bitmap_block,
+    let place: Ext2BitmapPlace = match ext2_bitmap_place(slot, mount, inode_bitmap,
+            index) {
+        Ext2BitmapPlaceResult::Invalid => { return false; }
+        Ext2BitmapPlaceResult::Place(found) => { found }
+    };
+    match block_read(mount.device, place.bitmap_block,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return false; }
         BlockIoResult::Ok => { }
     }
     let mut bitmap: Ext2Bytes = ext2_metadata();
-    let byte_index: usize = index / 8;
-    let bit_index: usize = index % 8;
+    let byte_index: usize = place.bit / 8;
+    let bit_index: usize = place.bit % 8;
     let value: u8 = ext2_byte(slot, bitmap, byte_index);
     let mask: u8 = (1 << (bit_index as u8)) as u8;
     if ((value & mask) == 0) { return true; }
     ext2_set_byte(slot, bitmap, byte_index, value & (mask ^ 0xFF));
-    match block_write(mount.device, bitmap_block,
+    match block_write(mount.device, place.bitmap_block,
                       ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return false; }
         BlockIoResult::Ok => { return true; }
     }
 }
 
+// The clear bits of GROUP's block or inode bitmap. Uses the file buffer.
 private fn ext2_count_free(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        inode_bitmap: bool)
+        bitmap_block: usize, item_count: usize)
         -> Ext2CountResult !{unsafe} {
-    let mut bitmap_block: usize = mount.block_bitmap_block;
-    let mut item_count: usize = mount.filesystem_blocks - 1;
-    if (inode_bitmap) {
-        bitmap_block = mount.inode_bitmap_block;
-        item_count = mount.inode_count;
-    }
     match block_read(mount.device, bitmap_block,
                      ext2_scratch[slot.index].file as []u8) {
         BlockIoResult::Invalid => { return Ext2CountResult::Invalid; }
@@ -1746,51 +2009,85 @@ private fn ext2_count_free(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
     return Ext2CountResult::Counted(free);
 }
 
-// Rewrite the superblock's and the group descriptor's free counts from the
-// bitmaps. True when both writes completed.
-private fn ext2_recount(slot: borrow Ext2Slot[0],
-        mount: borrow &Ext2Mount) -> bool !{unsafe} {
-    let free_blocks: usize = match ext2_count_free(slot, mount, false) {
-        Ext2CountResult::Invalid => { return false; }
-        Ext2CountResult::Counted(count) => { count }
+// One group's free counts from its bitmaps.
+private fn ext2_group_counted(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        number: usize) -> Ext2FreeCountsResult !{unsafe} {
+    match ext2_group_read(slot, mount, number) {
+        Ext2GroupResult::Invalid => { return Ext2FreeCountsResult::Invalid; }
+        Ext2GroupResult::Group(group) => {
+            let blocks: usize = match ext2_count_free(slot, mount,
+                    group.block_bitmap_block, group.blocks) {
+                Ext2CountResult::Invalid => { return Ext2FreeCountsResult::Invalid; }
+                Ext2CountResult::Counted(count) => { count }
+            };
+            let inodes: usize = match ext2_count_free(slot, mount,
+                    group.inode_bitmap_block, mount.inodes_per_group) {
+                Ext2CountResult::Invalid => { return Ext2FreeCountsResult::Invalid; }
+                Ext2CountResult::Counted(count) => { count }
+            };
+            return Ext2FreeCountsResult::Counts((blocks, inodes));
+        }
+    }
+}
+
+// Rewrite the free counts of the groups in SPAN from their bitmaps, then the
+// superblock's as the sums over every descriptor. True when every write
+// completed. A group outside SPAN keeps its counts, which were right before
+// the operation; ext2_recover passes every group.
+private fn ext2_recount(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        span: Ext2GroupSpan) -> bool !{unsafe} {
+    if (span.first > span.last) { return true; }
+    let mut number: usize = span.first;
+    while (number <= span.last) {
+        let counted: (usize, usize) = match ext2_group_counted(slot, mount, number) {
+            Ext2FreeCountsResult::Invalid => { return false; }
+            Ext2FreeCountsResult::Counts(counts) => { counts }
+        };
+        let (free_blocks, free_inodes) = counted;
+        if (free_blocks > 0xFFFF || free_inodes > 0xFFFF) { return false; }
+        let descriptor_block: usize = ext2_descriptor_block_of(number);
+        match block_read(mount.device, descriptor_block,
+                         ext2_scratch[slot.index].file as []u8) {
+            BlockIoResult::Invalid => { return false; }
+            BlockIoResult::Ok => { }
+        }
+        let mut bytes: Ext2Bytes =
+            ext2_at(ext2_file(), ext2_descriptor_offset(number));
+        if (ext2_put_u16(slot, bytes, 12, free_blocks as u16) == false ||
+            ext2_put_u16(slot, bytes, 14, free_inodes as u16) == false) {
+            return false;
+        }
+        match block_write(mount.device, descriptor_block,
+                          ext2_scratch[slot.index].file as []u8) {
+            BlockIoResult::Invalid => { return false; }
+            BlockIoResult::Ok => { }
+        }
+        number = number + 1;
+    }
+    let counted: (usize, usize) = match ext2_descriptor_free_counts(slot, mount) {
+        Ext2FreeCountsResult::Invalid => { return false; }
+        Ext2FreeCountsResult::Counts(counts) => { counts }
     };
-    let free_inodes: usize = match ext2_count_free(slot, mount, true) {
-        Ext2CountResult::Invalid => { return false; }
-        Ext2CountResult::Counted(count) => { count }
-    };
-    if (free_blocks > 0xFFFF || free_inodes > 0xFFFF) { return false; }
+    let (all_blocks, all_inodes) = counted;
+    if (all_blocks > 0xFFFFFFFF || all_inodes > 0xFFFFFFFF) { return false; }
     match block_read(mount.device, EXT2_SUPERBLOCK_BLOCK,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return false; }
         BlockIoResult::Ok => { }
     }
-    match block_read(mount.device, 2, ext2_scratch[slot.index].file as []u8) {
-        BlockIoResult::Invalid => { return false; }
-        BlockIoResult::Ok => { }
-    }
-    if (ext2_put_u32(slot, ext2_metadata(), 12,
-                     free_blocks as u32) == false ||
-        ext2_put_u32(slot, ext2_metadata(), 16,
-                     free_inodes as u32) == false ||
-        ext2_put_u16(slot, ext2_file(), 12,
-                     free_blocks as u16) == false ||
-        ext2_put_u16(slot, ext2_file(), 14,
-                     free_inodes as u16) == false) {
+    if (ext2_put_u32(slot, ext2_metadata(), 12, all_blocks as u32) == false ||
+        ext2_put_u32(slot, ext2_metadata(), 16, all_inodes as u32) == false) {
         return false;
     }
     match block_write(mount.device, EXT2_SUPERBLOCK_BLOCK,
                       ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return false; }
-        BlockIoResult::Ok => { }
-    }
-    match block_write(mount.device, 2, ext2_scratch[slot.index].file as []u8) {
-        BlockIoResult::Invalid => { return false; }
         BlockIoResult::Ok => { return true; }
     }
 }
 
-// The invariant a repair restores: both counters equal the number of clear
-// bits in their bitmaps.
+// The invariant a repair restores: each group's counters equal the number of
+// clear bits in its bitmaps, and the superblock's equal their sums.
 #[test_only]
 fn ext2_counters_match_bitmaps(mount: borrow &Ext2Mount) -> bool !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
@@ -1802,20 +2099,26 @@ fn ext2_counters_match_bitmaps(mount: borrow &Ext2Mount) -> bool !{unsafe} {
 #[test_only]
 private inline fn ext2_counters_match_bitmaps_with(slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount) -> bool !{unsafe} {
-    let free_blocks: usize = match ext2_count_free(slot, mount, false) {
-        Ext2CountResult::Invalid => { return false; }
-        Ext2CountResult::Counted(count) => { count }
-    };
-    let free_inodes: usize = match ext2_count_free(slot, mount, true) {
-        Ext2CountResult::Invalid => { return false; }
-        Ext2CountResult::Counted(count) => { count }
-    };
+    let mut number: usize = 0;
+    while (number < mount.group_count) {
+        let counted: (usize, usize) = match ext2_group_counted(slot, mount, number) {
+            Ext2FreeCountsResult::Invalid => { return false; }
+            Ext2FreeCountsResult::Counts(counts) => { counts }
+        };
+        let (blocks, inodes) = counted;
+        match ext2_group_read(slot, mount, number) {
+            Ext2GroupResult::Invalid => { return false; }
+            Ext2GroupResult::Group(group) => {
+                if (group.free_blocks != blocks || group.free_inodes != inodes) {
+                    return false;
+                }
+            }
+        }
+        number = number + 1;
+    }
     match ext2_free_counts_with(slot, mount) {
         Ext2FreeCountsResult::Invalid => { return false; }
-        Ext2FreeCountsResult::Counts(counts) => {
-            let (blocks, inodes) = counts;
-            return blocks == free_blocks && inodes == free_inodes;
-        }
+        Ext2FreeCountsResult::Counts(counts) => { return true; }
     }
 }
 
@@ -1825,7 +2128,8 @@ private inline fn ext2_counters_match_bitmaps_with(slot: borrow Ext2Slot[0],
 // the inode bitmap while blocks remain; and nothing reachable from the boot
 // fixture creates a file without a block. Fill sets every clear bit of one
 // bitmap at once and recounts; the linear token is what makes the caller put
-// the saved bitmap back. Nothing names the marked items, so the token must
+// the saved bitmap back. One saved bitmap is one group's, so a filesystem of
+// several groups is refused. Nothing names the marked items, so the token must
 // not outlive the boot fixture: e2fsck would report every one of them.
 linear struct Ext2BitmapFill[unit: usize] {
     private inode_bitmap: bool;
@@ -1838,16 +2142,17 @@ fn ext2_bitmap_fill(mount: borrow &Ext2Mount, inode_bitmap: bool,
                     saved: borrow uninit [u8; KERNEL_BLOCK_SIZE..])
         -> Ext2BitmapFillResult !{unsafe}
         ensures match result { Ext2BitmapFillResult::Filled(fill) => init(saved[0..<KERNEL_BLOCK_SIZE]), _ => true } {
-    let mut bitmap_block: usize = mount.block_bitmap_block;
-    let mut item_count: usize = mount.filesystem_blocks - 1;
-    if (inode_bitmap) {
-        bitmap_block = mount.inode_bitmap_block;
-        item_count = mount.inode_count;
-    }
-    if (item_count > KERNEL_BLOCK_SIZE * 8) {
-        return Ext2BitmapFillResult::Invalid;
-    }
+    if (mount.group_count != 1) { return Ext2BitmapFillResult::Invalid; }
     let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let bitmap_block: usize = match ext2_bitmap_place(slot, mount, inode_bitmap, 0) {
+        Ext2BitmapPlaceResult::Invalid => {
+            ext2_slot_release(slot);
+            return Ext2BitmapFillResult::Invalid;
+        }
+        Ext2BitmapPlaceResult::Place(place) => { place.bitmap_block }
+    };
+    let mut item_count: usize = mount.filesystem_blocks - 1;
+    if (inode_bitmap) { item_count = mount.inode_count; }
     match block_read(mount.device, bitmap_block,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => {
@@ -1873,7 +2178,7 @@ fn ext2_bitmap_fill(mount: borrow &Ext2Mount, inode_bitmap: bool,
     match ext2_block_write(mount, bitmap_block,
                            ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { }
-        BlockIoResult::Ok => { ok = ext2_recount(slot, mount); }
+        BlockIoResult::Ok => { ok = ext2_recount(slot, mount, ext2_span_all(mount)); }
     }
     let mut fill: Ext2BitmapFill[0] = { inode_bitmap, marked };
     if (ok) {
@@ -1911,8 +2216,11 @@ private fn ext2_bitmap_fill_restore_with(slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, fill: sink Ext2BitmapFill[0],
         saved: borrow [u8; KERNEL_BLOCK_SIZE..])
         -> Ext2OwnerReleaseResult !{unsafe} {
-    let mut bitmap_block: usize = mount.block_bitmap_block;
-    if (fill.inode_bitmap) { bitmap_block = mount.inode_bitmap_block; }
+    let bitmap_block: usize = match ext2_bitmap_place(slot, mount,
+            fill.inode_bitmap, 0) {
+        Ext2BitmapPlaceResult::Invalid => { return Ext2OwnerReleaseResult::Invalid; }
+        Ext2BitmapPlaceResult::Place(place) => { place.bitmap_block }
+    };
     for i: usize in 0..<KERNEL_BLOCK_SIZE {
         ext2_scratch[slot.index].metadata[i] = saved[i];
     }
@@ -1921,7 +2229,9 @@ private fn ext2_bitmap_fill_restore_with(slot: borrow Ext2Slot[0],
         BlockIoResult::Invalid => { return Ext2OwnerReleaseResult::Invalid; }
         BlockIoResult::Ok => { }
     }
-    if (ext2_recount(slot, mount)) { return Ext2OwnerReleaseResult::Released; }
+    if (ext2_recount(slot, mount, ext2_span_all(mount))) {
+        return Ext2OwnerReleaseResult::Released;
+    }
     return Ext2OwnerReleaseResult::Invalid;
 }
 
@@ -1931,7 +2241,8 @@ private fn ext2_settle_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock
         inode_bitmap: bool,
                              index: usize) !{unsafe} {
     if (ext2_bitmap_force_clear(slot, mount, inode_bitmap, index) == false ||
-        ext2_recount(slot, mount) == false) {
+        ext2_recount(slot, mount, ext2_span_with(mount, ext2_span_none(),
+                inode_bitmap, index)) == false) {
         atomic_word_store(&ext2_fenced, 1);
         if (inode_bitmap == false) { ext2_fence_pending_add(guard, index + 1); }
     }
@@ -1968,8 +2279,10 @@ private inline fn ext2_recover_with(guard: borrow Ext2MutationGuard[&ext2_mutati
             }
         }
     }
-    if (ext2_recount(slot,
-            mount) == false) { return Ext2RecoverResult::Failed; }
+    if (ext2_release_settle(guard, slot, mount) == false ||
+        ext2_recount(slot, mount, ext2_span_all(mount)) == false) {
+        return Ext2RecoverResult::Failed;
+    }
     match ext2_free_counts_with(slot, mount) {
         Ext2FreeCountsResult::Invalid => { return Ext2RecoverResult::Failed; }
         Ext2FreeCountsResult::Counts(counts) => { }
@@ -1982,8 +2295,8 @@ private inline fn ext2_recover_with(guard: borrow Ext2MutationGuard[&ext2_mutati
 // GitHub issue #1088: the release operations -- O_TRUNC, the last unlink of
 // a file, rename over a file and rmdir -- are all or nothing under a
 // rejected write. Every write that detaches a name, an inode or a link goes
-// through this undo log, and the blocks are freed last, by one write of the
-// block bitmap. That write is the commit. A rejected write before it puts
+// through this undo log, and the blocks are freed last, by one write of a
+// group's block bitmap. That write is the commit. A rejected write before it puts
 // every logged range back, newest first, with the raw block_write, and the
 // call fails with the disk as it was. After it only the counters, recounted
 // from the bitmaps, and the scrub of the freed blocks remain: a failed
@@ -1991,6 +2304,12 @@ private inline fn ext2_recover_with(guard: borrow Ext2MutationGuard[&ext2_mutati
 // because an allocation zeroes a block before handing it out.
 //
 // Current limitations (2026-10-25):
+// - A FILE WHOSE BLOCKS LIE IN SEVERAL GROUPS IS FREED BY SEVERAL WRITES
+//   (GitHub issue #536), one for each group's bitmap. The first is the
+//   commit. When a later one is rejected, the operation has happened and the
+//   blocks of the groups left over stay marked allocated with no inode naming
+//   them: the mount is fenced and keeps the map, and ext2_recover frees them
+//   (ext2_release_settle). A reboot in between leaks them, as above.
 // - ONE LOG, KERNEL-WIDE, like ext2_fenced: its users are mutators, which
 //   hold ext2_mutation_lock's guard; the compiler checks it at every row
 //   access (guarded_ref, #1159).
@@ -2000,9 +2319,10 @@ private inline fn ext2_recover_with(guard: borrow Ext2MutationGuard[&ext2_mutati
 //   recounts. A reboot in between loses them, as it loses the pending
 //   blocks above.
 // - A ROW HOLDS AT MOST EXT2_UNDO_BYTES, one inode record, and an operation
-//   logs at most EXT2_UNDO_ROWS rows (rmdir's five).
+//   logs at most EXT2_UNDO_ROWS rows: mkdir's six when its parent grows, and
+//   two for blocks claimed in another group than the last one's (#536).
 // - The rejected-write model above: a torn write is not undone.
-const EXT2_UNDO_ROWS: usize = 6;
+const EXT2_UNDO_ROWS: usize = 8;
 const EXT2_UNDO_BYTES: usize = 128;
 
 struct Ext2UndoRow {
@@ -2021,6 +2341,12 @@ struct Ext2MutationState {
     private undo: [Ext2UndoRow; EXT2_UNDO_ROWS] guarded_by(ext2_mutation_lock);
     private fence: [usize; EXT2_FENCE_PENDING_MAX] guarded_by(ext2_mutation_lock);
     private fence_count: usize guarded_by(ext2_mutation_lock);
+    // A committed release that has not freed the blocks of release_map in
+    // the groups release_first..release_last (GitHub issue #536).
+    private release_map: Ext2BlockMap guarded_by(ext2_mutation_lock);
+    private release_first: usize guarded_by(ext2_mutation_lock);
+    private release_last: usize guarded_by(ext2_mutation_lock);
+    private release_pending: bool guarded_by(ext2_mutation_lock);
 }
 private let mut ext2_mutation_state: Ext2MutationState;
 // Rows a fenced mount still owes the disk; ext2_recover puts them back.
@@ -2200,20 +2526,36 @@ private fn ext2_block_map_read(slot: borrow Ext2Slot[0], mount: borrow &Ext2Moun
     return Ext2BlockMapResult::Map(map);
 }
 
-// What a walk of a map does with each block. Check and Clear work on the
-// block bitmap held in the file buffer: both ask that the block's bit be
-// set, and Clear clears it. Scrub zeroes the block on the device, best
-// effort, after the commit.
-variant Ext2WalkMode { Check; Clear; Scrub; }
+// What a walk of a map does with each block. Survey notes which groups the
+// blocks lie in. Check and Clear work on one group's block bitmap, held in
+// the file buffer, and pass over the blocks of other groups: both ask that
+// the block's bit be set, and Clear clears it. Scrub zeroes the block on the
+// device, best effort, after the commit.
+variant Ext2WalkMode { Survey; Check; Clear; Scrub; }
+
+// A walk under way. first_block and end_block bound the group whose bitmap
+// the file buffer holds; span is what a Survey has seen.
+struct Ext2Walk {
+    private mode: Ext2WalkMode;
+    private first_block: usize;
+    private end_block: usize;
+    private span: Ext2GroupSpan;
+}
+
+private fn ext2_walk_new(mode: Ext2WalkMode, first_block: usize,
+                         end_block: usize) -> Ext2Walk {
+    let mut walk: Ext2Walk = { mode, first_block, end_block, ext2_span_none() };
+    return walk;
+}
 
 private fn ext2_walk_visit(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        mode: Ext2WalkMode, block: usize) -> bool !{unsafe} {
+        walk: &mut Ext2Walk, block: usize) -> bool !{unsafe} {
     if (block < 2 || block >= mount.filesystem_blocks) { return false; }
-    let index: usize = block - 1;
-    let byte_index: usize = index / 8;
-    let mask: u8 = (1 << ((index % 8) as u8)) as u8;
-    let value: u8 = ext2_byte(slot, ext2_file(), byte_index);
-    match mode {
+    match walk.mode {
+        Ext2WalkMode::Survey => {
+            walk.span = ext2_span_with(mount, walk.span, false, block - 1);
+            return true;
+        }
         Ext2WalkMode::Scrub => {
             for i: usize in 0..<KERNEL_BLOCK_SIZE {
                 ext2_scratch[slot.index].file[i] = 0;
@@ -2225,13 +2567,23 @@ private fn ext2_walk_visit(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
             }
             return true;
         }
-        Ext2WalkMode::Check => { return (value & mask) != 0; }
-        Ext2WalkMode::Clear => {
-            if ((value & mask) == 0) { return false; }
-            return ext2_set_byte(slot, ext2_file(), byte_index,
-                                 value & (mask ^ 0xFF));
-        }
+        Ext2WalkMode::Check => { return ext2_walk_bit(slot, walk, block, false); }
+        Ext2WalkMode::Clear => { return ext2_walk_bit(slot, walk, block, true); }
     }
+}
+
+// Check or Clear of one block; true for a block of another group.
+private fn ext2_walk_bit(slot: borrow Ext2Slot[0], walk: &mut Ext2Walk,
+        block: usize, clear: bool) -> bool {
+    let first_block: usize = walk.first_block;
+    if (block < first_block || block >= walk.end_block) { return true; }
+    let index: usize = block - first_block;
+    let byte_index: usize = index / 8;
+    let mask: u8 = (1 << ((index % 8) as u8)) as u8;
+    let value: u8 = ext2_byte(slot, ext2_file(), byte_index);
+    if ((value & mask) == 0) { return false; }
+    if (clear == false) { return true; }
+    return ext2_set_byte(slot, ext2_file(), byte_index, value & (mask ^ 0xFF));
 }
 
 // Entry `index` of pointer block `block`, read afresh into the metadata
@@ -2251,7 +2603,7 @@ private fn ext2_walk_entry(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
 // The data blocks of one pointer block, `count` of them at most, then the
 // pointer block itself, so a scrub reads every entry before it zeroes them.
 private fn ext2_walk_pointer_block(slot: borrow Ext2Slot[0],
-        mount: borrow &Ext2Mount, mode: Ext2WalkMode, block: usize, count: usize)
+        mount: borrow &Ext2Mount, walk: &mut Ext2Walk, block: usize, count: usize)
         -> bool !{unsafe} {
     if (block < 2 || block >= mount.filesystem_blocks) { return false; }
     for index: usize in 0..<ext2_pointer_count() {
@@ -2261,32 +2613,32 @@ private fn ext2_walk_pointer_block(slot: borrow Ext2Slot[0],
                 Ext2CountResult::Counted(data) => {
                     // A hole (pointer 0) has nothing to visit.
                     if (data != 0 &&
-                        ext2_walk_visit(slot, mount, mode, data) == false) {
+                        ext2_walk_visit(slot, mount, walk, data) == false) {
                         return false;
                     }
                 }
             }
         }
     }
-    return ext2_walk_visit(slot, mount, mode, block);
+    return ext2_walk_visit(slot, mount, walk, block);
 }
 
 // Every block the map names -- data blocks, the singly-indirect block, and
 // the doubly-indirect block with its second-level blocks. False on the
 // first block that fails its visit or pointer block that cannot be read.
 private fn ext2_walk_map(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        map: Ext2BlockMap, mode: Ext2WalkMode) -> bool !{unsafe} {
+        map: Ext2BlockMap, walk: &mut Ext2Walk) -> bool !{unsafe} {
     let pointers: usize = ext2_pointer_count();
     let blocks: usize = map.blocks;
     for index: usize in 0..<EXT2_MAX_DIRECT_BLOCKS {
         let block: usize = map.direct[index];
         if (index < blocks && block != 0 &&
-            ext2_walk_visit(slot, mount, mode, block) == false) {
+            ext2_walk_visit(slot, mount, walk, block) == false) {
             return false;
         }
     }
     if (blocks > EXT2_MAX_DIRECT_BLOCKS && map.single != 0 &&
-        ext2_walk_pointer_block(slot, mount, mode, map.single,
+        ext2_walk_pointer_block(slot, mount, walk, map.single,
                                 blocks - EXT2_MAX_DIRECT_BLOCKS) == false) {
         return false;
     }
@@ -2298,7 +2650,7 @@ private fn ext2_walk_map(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                     Ext2CountResult::Invalid => { return false; }
                     Ext2CountResult::Counted(second) => {
                         if (second != 0 &&
-                            ext2_walk_pointer_block(slot, mount, mode, second,
+                            ext2_walk_pointer_block(slot, mount, walk, second,
                                     remaining - outer * pointers) == false) {
                             return false;
                         }
@@ -2306,51 +2658,171 @@ private fn ext2_walk_map(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                 }
             }
         }
-        if (ext2_walk_visit(slot, mount, mode, map.double) == false) {
+        if (ext2_walk_visit(slot, mount, walk, map.double) == false) {
             return false;
         }
     }
     return true;
 }
 
-// The commit of a release: every block of `map` is freed by one write of the
-// block bitmap, then the counters are recounted from the bitmaps and the
-// freed blocks scrubbed. A failed read, a block whose bit is already clear,
-// or a rejected bitmap write rolls the log back instead.
+// Check or Clear of the blocks of `map` in one group. Walked carries the
+// group's block bitmap block; after Clear the file buffer holds the bitmap to
+// write there. Refused: a failed read, or a block whose bit is already clear.
+must_use variant Ext2WalkGroupResult { Refused; Walked(usize); }
+
+private fn ext2_walk_group(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        map: Ext2BlockMap, mode: Ext2WalkMode, number: usize)
+        -> Ext2WalkGroupResult !{unsafe} {
+    match ext2_group_read(slot, mount, number) {
+        Ext2GroupResult::Invalid => { return Ext2WalkGroupResult::Refused; }
+        Ext2GroupResult::Group(group) => {
+            match block_read(mount.device, group.block_bitmap_block,
+                             ext2_scratch[slot.index].file as []u8) {
+                BlockIoResult::Invalid => { return Ext2WalkGroupResult::Refused; }
+                BlockIoResult::Ok => { }
+            }
+            let mut walk: Ext2Walk = ext2_walk_new(mode, group.first_block,
+                    group.first_block + group.blocks);
+            if (ext2_walk_map(slot, mount, map, &walk)) {
+                return Ext2WalkGroupResult::Walked(group.block_bitmap_block);
+            }
+            return Ext2WalkGroupResult::Refused;
+        }
+    }
+}
+
+// Keep what a stopped release still has to free, and fence the mount.
+private fn ext2_release_owe(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
+        map: Ext2BlockMap, first: usize, last: usize) {
+    for index: usize in 0..<EXT2_MAX_DIRECT_BLOCKS {
+        guarded_ref(guard, ext2_mutation_state.release_map).direct[index] =
+            map.direct[index];
+    }
+    guarded_ref(guard, ext2_mutation_state.release_map).single = map.single;
+    guarded_ref(guard, ext2_mutation_state.release_map).double = map.double;
+    guarded_ref(guard, ext2_mutation_state.release_map).blocks = map.blocks;
+    guarded_ref(guard, ext2_mutation_state.release_first) = first;
+    guarded_ref(guard, ext2_mutation_state.release_last) = last;
+    guarded_ref(guard, ext2_mutation_state.release_pending) = true;
+    atomic_word_store(&ext2_fenced, 1);
+}
+
+// The commit of a release: the blocks of `map`, which lie in the groups of
+// `span`, are freed by one write of each group's block bitmap, then the
+// counters of those groups and of `counted` are recounted from the bitmaps
+// and the freed blocks scrubbed. The first bitmap write is the commit: a
+// failed read, a block whose bit is already clear, or a rejected write before
+// it rolls the log back instead. So that nothing but a rejected write or a
+// failed read can stop a later group, a map in several groups is cleared
+// once in the buffer alone first. A group that is stopped fences the mount,
+// and ext2_recover finishes it. With no block to free, the last logged write
+// was the commit.
 private fn ext2_release_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        undo: sink Ext2Undo[0], map: Ext2BlockMap)
-        -> Ext2ReleaseResult !{unsafe} {
-    let mut cleared: bool = false;
-    match block_read(mount.device, mount.block_bitmap_block,
-                     ext2_scratch[slot.index].file as []u8) {
-        BlockIoResult::Invalid => { }
-        BlockIoResult::Ok => {
-            if (ext2_walk_map(slot, mount, map, Ext2WalkMode::Clear)) {
-                match ext2_block_write(mount, mount.block_bitmap_block,
+        undo: sink Ext2Undo[0], map: Ext2BlockMap, span: Ext2GroupSpan,
+        counted: Ext2GroupSpan) -> Ext2ReleaseResult !{unsafe} {
+    let mut refused: bool = false;
+    let mut number: usize = span.first;
+    while (span.first < span.last && number <= span.last && refused == false) {
+        match ext2_walk_group(slot, mount, map, Ext2WalkMode::Clear, number) {
+            Ext2WalkGroupResult::Refused => { refused = true; }
+            Ext2WalkGroupResult::Walked(bitmap_block) => { }
+        }
+        number = number + 1;
+    }
+    let mut stopped: bool = refused;
+    number = span.first;
+    while (number <= span.last && stopped == false) {
+        stopped = true;
+        match ext2_walk_group(slot, mount, map, Ext2WalkMode::Clear, number) {
+            Ext2WalkGroupResult::Refused => { }
+            Ext2WalkGroupResult::Walked(bitmap_block) => {
+                match ext2_block_write(mount, bitmap_block,
                                        ext2_scratch[slot.index].file as []u8) {
                     BlockIoResult::Invalid => { }
-                    BlockIoResult::Ok => { cleared = true; }
+                    BlockIoResult::Ok => {
+                        stopped = false;
+                        number = number + 1;
+                    }
                 }
             }
         }
     }
-    if (cleared == false) { return ext2_release_abort(guard, slot, mount, undo); }
+    if (stopped && number == span.first) {
+        return ext2_release_abort(guard, slot, mount, undo);
+    }
     ext2_undo_commit(undo);
-    if (ext2_recount(slot, mount) == false) { atomic_word_store(&ext2_fenced, 1); }
-    if (ext2_walk_map(slot, mount, map, Ext2WalkMode::Scrub)) { }
+    if (stopped) {
+        ext2_release_owe(guard, map, number, span.last);
+        return Ext2ReleaseResult::Committed;
+    }
+    if (ext2_recount(slot, mount, ext2_span_join(span, counted)) == false) {
+        atomic_word_store(&ext2_fenced, 1);
+    }
+    let mut scrub: Ext2Walk = ext2_walk_new(Ext2WalkMode::Scrub, 0, 0);
+    if (ext2_walk_map(slot, mount, map, &scrub)) { }
     return Ext2ReleaseResult::Committed;
 }
 
-// The blocks of `map` all marked allocated: a release checks this before its
-// first write, so a corrupt map is refused with nothing written.
-private fn ext2_release_check(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        map: Ext2BlockMap) -> bool !{unsafe} {
-    match block_read(mount.device, mount.block_bitmap_block,
-                     ext2_scratch[slot.index].file as []u8) {
-        BlockIoResult::Invalid => { return false; }
-        BlockIoResult::Ok => { }
+// Finish a committed release that a rejected bitmap write stopped. The
+// fenced mount has refused every write since, so the map's pointer blocks
+// still hold what they held. Its blocks are not scrubbed.
+#[test_only]
+private inline fn ext2_release_settle(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
+        -> bool !{unsafe} {
+    if (guarded_ref(guard, ext2_mutation_state.release_pending) == false) {
+        return true;
     }
-    return ext2_walk_map(slot, mount, map, Ext2WalkMode::Check);
+    let mut map: Ext2BlockMap;
+    for index: usize in 0..<EXT2_MAX_DIRECT_BLOCKS {
+        map.direct[index] =
+            guarded_ref(guard, ext2_mutation_state.release_map).direct[index];
+    }
+    map.single = guarded_ref(guard, ext2_mutation_state.release_map).single;
+    map.double = guarded_ref(guard, ext2_mutation_state.release_map).double;
+    map.blocks = guarded_ref(guard, ext2_mutation_state.release_map).blocks;
+    let last: usize = guarded_ref(guard, ext2_mutation_state.release_last);
+    let mut number: usize = guarded_ref(guard, ext2_mutation_state.release_first);
+    while (number <= last) {
+        match ext2_walk_group(slot, mount, map, Ext2WalkMode::Clear, number) {
+            Ext2WalkGroupResult::Refused => { return false; }
+            Ext2WalkGroupResult::Walked(bitmap_block) => {
+                match block_write(mount.device, bitmap_block,
+                                  ext2_scratch[slot.index].file as []u8) {
+                    BlockIoResult::Invalid => { return false; }
+                    BlockIoResult::Ok => { }
+                }
+            }
+        }
+        number = number + 1;
+        guarded_ref(guard, ext2_mutation_state.release_first) = number;
+    }
+    guarded_ref(guard, ext2_mutation_state.release_pending) = false;
+    return true;
+}
+
+// The blocks of `map` all marked allocated, and the groups they lie in: a
+// release checks this before its first write, so a corrupt map is refused
+// with nothing written.
+must_use variant Ext2ReleaseCheckResult { Refused; Groups(Ext2GroupSpan); }
+
+private fn ext2_release_check(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        map: Ext2BlockMap) -> Ext2ReleaseCheckResult !{unsafe} {
+    let mut survey: Ext2Walk = ext2_walk_new(Ext2WalkMode::Survey, 0, 0);
+    if (ext2_walk_map(slot, mount, map, &survey) == false) {
+        return Ext2ReleaseCheckResult::Refused;
+    }
+    let mut span: Ext2GroupSpan = survey.span;
+    let mut number: usize = span.first;
+    while (number <= span.last) {
+        match ext2_walk_group(slot, mount, map, Ext2WalkMode::Check, number) {
+            Ext2WalkGroupResult::Refused => {
+                return Ext2ReleaseCheckResult::Refused;
+            }
+            Ext2WalkGroupResult::Walked(bitmap_block) => { }
+        }
+        number = number + 1;
+    }
+    return Ext2ReleaseCheckResult::Groups(span);
 }
 
 // Logged: the whole inode record zeroed, as ext2_release_inode does.
@@ -2419,51 +2891,72 @@ private fn ext2_inode_links_logged(guard: borrow Ext2MutationGuard[&ext2_mutatio
     return ext2_undo_write(guard, slot, mount, undo, file.table_block, false);
 }
 
-// Logged: an inode's bitmap bit set (a create, GitHub issue #1120) or
-// cleared. The counters move at the recount.
-private fn ext2_inode_bitmap_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], inode_number: usize,
-        set: bool) -> bool !{unsafe} {
-    if (inode_number < 2 || inode_number > mount.inode_count) { return false; }
-    match block_read(mount.device, mount.inode_bitmap_block,
+// Logged: one bit of a block or inode bitmap set or cleared. False when it
+// already was. The counters move at the recount.
+private fn ext2_bitmap_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], inode_bitmap: bool,
+        index: usize, set: bool) -> bool !{unsafe} {
+    let place: Ext2BitmapPlace = match ext2_bitmap_place(slot, mount, inode_bitmap,
+            index) {
+        Ext2BitmapPlaceResult::Invalid => { return false; }
+        Ext2BitmapPlaceResult::Place(found) => { found }
+    };
+    match block_read(mount.device, place.bitmap_block,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return false; }
         BlockIoResult::Ok => { }
     }
-    let index: usize = inode_number - 1;
-    let byte_index: usize = index / 8;
-    let mask: u8 = (1 << ((index % 8) as u8)) as u8;
+    let byte_index: usize = place.bit / 8;
+    let mask: u8 = (1 << ((place.bit % 8) as u8)) as u8;
     let value: u8 = ext2_byte(slot, ext2_metadata(), byte_index);
     let mut next: u8 = value & (mask ^ 0xFF);
     if (set) { next = value | mask; }
     if (((value & mask) != 0) == set ||
-        ext2_undo_save(guard, slot, undo, mount.inode_bitmap_block, false,
+        ext2_undo_save(guard, slot, undo, place.bitmap_block, false,
                        byte_index, 1) == false ||
         ext2_set_byte(slot, ext2_metadata(), byte_index, next) == false) {
         return false;
     }
-    return ext2_undo_write(guard, slot, mount, undo, mount.inode_bitmap_block, false);
+    return ext2_undo_write(guard, slot, mount, undo, place.bitmap_block, false);
 }
 
-// Logged: the group's used-directories count, up (mkdir) or down by one.
+// Logged: an inode's bitmap bit set (a create, GitHub issue #1120) or
+// cleared.
+private fn ext2_inode_bitmap_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], inode_number: usize,
+        set: bool) -> bool !{unsafe} {
+    if (inode_number < 2) { return false; }
+    return ext2_bitmap_logged(guard, slot, mount, undo, true, inode_number - 1, set);
+}
+
+// Logged: the used-directories count of the group that holds directory
+// `inode_number`, up (mkdir) or down by one.
 private fn ext2_used_directories_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
-        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], increment: bool)
-        -> bool !{unsafe} {
-    match block_read(mount.device, 2, ext2_scratch[slot.index].file as []u8) {
+        mount: borrow &Ext2Mount, undo: borrow mut Ext2Undo[0], inode_number: usize,
+        increment: bool) -> bool !{unsafe} {
+    let per_group: usize = mount.inodes_per_group;
+    if (per_group == 0 || inode_number < 2 || inode_number > mount.inode_count) {
+        return false;
+    }
+    let group: usize = (inode_number - 1) / per_group;
+    let descriptor_block: usize = ext2_descriptor_block_of(group);
+    let field: usize = ext2_descriptor_offset(group) + 16;
+    match block_read(mount.device, descriptor_block,
+                     ext2_scratch[slot.index].file as []u8) {
         BlockIoResult::Invalid => { return false; }
         BlockIoResult::Ok => { }
     }
-    let used: usize = ext2_u16(slot, ext2_file(), 16) as usize;
+    let used: usize = ext2_u16(slot, ext2_file(), field) as usize;
     if ((increment && used >= 0xFFFF) || (increment == false && used == 0)) {
         return false;
     }
     let mut next: usize = used - 1;
     if (increment) { next = used + 1; }
-    if (ext2_undo_save(guard, slot, undo, 2, true, 16, 2) == false ||
-        ext2_put_u16(slot, ext2_file(), 16, next as u16) == false) {
+    if (ext2_undo_save(guard, slot, undo, descriptor_block, true, field, 2) == false ||
+        ext2_put_u16(slot, ext2_file(), field, next as u16) == false) {
         return false;
     }
-    return ext2_undo_write(guard, slot, mount, undo, 2, true);
+    return ext2_undo_write(guard, slot, mount, undo, descriptor_block, true);
 }
 
 // Free an inode none of whose names is left once the log commits: its
@@ -2478,13 +2971,19 @@ private fn ext2_release_file_logged(guard: borrow Ext2MutationGuard[&ext2_mutati
             return ext2_release_abort(guard, slot, mount, log);
         }
         Ext2BlockMapResult::Map(map) => {
-            if (ext2_release_check(slot, mount, map) == false ||
-                ext2_inode_clear_logged(guard, slot, mount, log, file) == false ||
+            let span: Ext2GroupSpan = match ext2_release_check(slot, mount, map) {
+                Ext2ReleaseCheckResult::Refused => {
+                    return ext2_release_abort(guard, slot, mount, log);
+                }
+                Ext2ReleaseCheckResult::Groups(groups) => { groups }
+            };
+            if (ext2_inode_clear_logged(guard, slot, mount, log, file) == false ||
                 ext2_inode_bitmap_logged(guard, slot, mount, log,
                         inode_number, false) == false) {
                 return ext2_release_abort(guard, slot, mount, log);
             }
-            return ext2_release_commit(guard, slot, mount, log, map);
+            return ext2_release_commit(guard, slot, mount, log, map, span,
+                    ext2_span_with(mount, ext2_span_none(), true, inode_number - 1));
         }
     }
 }
@@ -2590,82 +3089,123 @@ fn ext2_retirement_try(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
     }
 }
 
-fn ext2_bitmap_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        inode_bitmap: bool,
-                     first_index: usize, item_count: usize)
-        -> Ext2BitmapClaimResult {
-    let mut bitmap_block: usize = mount.block_bitmap_block;
-    if (inode_bitmap) { bitmap_block = mount.inode_bitmap_block; }
-    if (item_count == 0 || item_count > KERNEL_BLOCK_SIZE * 8 ||
-        first_index >= item_count) {
-        return Ext2BitmapClaimResult::Invalid;
-    }
-    match block_read(mount.device, bitmap_block,
-                     ext2_scratch[slot.index].metadata as []u8) {
-        BlockIoResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
-        BlockIoResult::Ok => { }
-    }
-    let mut bitmap: Ext2Bytes = ext2_metadata();
-    let mut index: usize = first_index;
-    while (index < item_count) {
-        let byte_index: usize = index / 8;
-        let bit_index: usize = index % 8;
-        let value: u8 = ext2_byte(slot, bitmap, byte_index);
-        let mask: u8 = (1 << (bit_index as u8)) as u8;
-        if ((value & mask) == 0) {
-            ext2_set_byte(slot, bitmap, byte_index, value | mask);
-            match ext2_block_write(mount, bitmap_block,
-                              ext2_scratch[slot.index].metadata as []u8) {
+// The first clear bit from FIRST_INDEX on, through the groups in order, with
+// nothing written: Claimed carries its index. A group whose descriptor counts
+// nothing free is passed over without reading its bitmap. A group's own
+// metadata, which ends with its inode table, is never handed out, whatever
+// the bitmap says. Uses the metadata buffer.
+private fn ext2_bitmap_find(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        inode_bitmap: bool, first_index: usize) -> Ext2BitmapClaimResult {
+    let per_group: usize = ext2_items_per_group(mount, inode_bitmap);
+    if (per_group == 0) { return Ext2BitmapClaimResult::Invalid; }
+    let mut number: usize = first_index / per_group;
+    let mut bit: usize = first_index % per_group;
+    while (number < mount.group_count) {
+        let group: Ext2Group = match ext2_group_read(slot, mount, number) {
+            Ext2GroupResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
+            Ext2GroupResult::Group(found) => { found }
+        };
+        let mut bitmap_block: usize = group.block_bitmap_block;
+        let mut items: usize = group.blocks;
+        let mut free: usize = group.free_blocks;
+        if (inode_bitmap) {
+            bitmap_block = group.inode_bitmap_block;
+            items = per_group;
+            free = group.free_inodes;
+        } else {
+            let first_data: usize = group.inode_table_block +
+                ext2_inode_table_blocks(mount) - group.first_block;
+            if (bit < first_data) { bit = first_data; }
+        }
+        if (free != 0 && bit < items) {
+            match block_read(mount.device, bitmap_block,
+                             ext2_scratch[slot.index].metadata as []u8) {
                 BlockIoResult::Invalid => {
                     return Ext2BitmapClaimResult::Invalid;
                 }
                 BlockIoResult::Ok => { }
             }
-            match ext2_update_free_counts(slot, mount, inode_bitmap, true) {
-                Ext2CounterResult::Invalid => {
-                    // The bit is set and the counters are in an unknown
-                    // half-written state: give the claim back.
-                    ext2_settle_claim(guard, slot, mount, inode_bitmap, index);
-                    return Ext2BitmapClaimResult::Invalid;
+            while (bit < items) {
+                let value: u8 = ext2_byte(slot, ext2_metadata(), bit / 8);
+                let mask: u8 = (1 << ((bit % 8) as u8)) as u8;
+                if ((value & mask) == 0) {
+                    return Ext2BitmapClaimResult::Claimed(number * per_group + bit);
                 }
-                Ext2CounterResult::Updated => {
-                    return Ext2BitmapClaimResult::Claimed(index);
-                }
+                if (value == 0xFF && bit % 8 == 0) { bit = bit + 8; }
+                else { bit = bit + 1; }
             }
         }
-        index = index + 1;
+        number = number + 1;
+        bit = 0;
     }
     return Ext2BitmapClaimResult::Full;
+}
+
+fn ext2_bitmap_claim(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        inode_bitmap: bool, first_index: usize) -> Ext2BitmapClaimResult {
+    let index: usize = match ext2_bitmap_find(slot, mount, inode_bitmap,
+            first_index) {
+        Ext2BitmapClaimResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
+        Ext2BitmapClaimResult::Full => { return Ext2BitmapClaimResult::Full; }
+        Ext2BitmapClaimResult::Claimed(found) => { found }
+    };
+    let place: Ext2BitmapPlace = match ext2_bitmap_place(slot, mount, inode_bitmap,
+            index) {
+        Ext2BitmapPlaceResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
+        Ext2BitmapPlaceResult::Place(found) => { found }
+    };
+    match block_read(mount.device, place.bitmap_block,
+                     ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
+        BlockIoResult::Ok => { }
+    }
+    let mask: u8 = (1 << ((place.bit % 8) as u8)) as u8;
+    let value: u8 = ext2_byte(slot, ext2_metadata(), place.bit / 8);
+    ext2_set_byte(slot, ext2_metadata(), place.bit / 8, value | mask);
+    match ext2_block_write(mount, place.bitmap_block,
+                           ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
+        BlockIoResult::Ok => { }
+    }
+    match ext2_update_free_counts(slot, mount, place.group, inode_bitmap, true) {
+        Ext2CounterResult::Invalid => {
+            // The bit is set and the counters are in an unknown
+            // half-written state: give the claim back.
+            ext2_settle_claim(guard, slot, mount, inode_bitmap, index);
+            return Ext2BitmapClaimResult::Invalid;
+        }
+        Ext2CounterResult::Updated => {
+            return Ext2BitmapClaimResult::Claimed(index);
+        }
+    }
 }
 
 fn ext2_bitmap_release(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         inode_bitmap: bool,
                        index: usize) -> Ext2BitmapReleaseResult {
-    let mut bitmap_block: usize = mount.block_bitmap_block;
-    let mut item_count: usize = mount.filesystem_blocks - 1;
-    if (inode_bitmap) {
-        bitmap_block = mount.inode_bitmap_block;
-        item_count = mount.inode_count;
-    }
-    if (index >= item_count) { return Ext2BitmapReleaseResult::Invalid; }
-    match block_read(mount.device, bitmap_block,
+    let place: Ext2BitmapPlace = match ext2_bitmap_place(slot, mount, inode_bitmap,
+            index) {
+        Ext2BitmapPlaceResult::Invalid => { return Ext2BitmapReleaseResult::Invalid; }
+        Ext2BitmapPlaceResult::Place(found) => { found }
+    };
+    match block_read(mount.device, place.bitmap_block,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return Ext2BitmapReleaseResult::Invalid; }
         BlockIoResult::Ok => { }
     }
     let mut bitmap: Ext2Bytes = ext2_metadata();
-    let byte_index: usize = index / 8;
-    let bit_index: usize = index % 8;
+    let byte_index: usize = place.bit / 8;
+    let bit_index: usize = place.bit % 8;
     let value: u8 = ext2_byte(slot, bitmap, byte_index);
     let mask: u8 = (1 << (bit_index as u8)) as u8;
     if ((value & mask) == 0) { return Ext2BitmapReleaseResult::Invalid; }
     ext2_set_byte(slot, bitmap, byte_index, value & (mask ^ 0xFF));
-    match ext2_block_write(mount, bitmap_block,
+    match ext2_block_write(mount, place.bitmap_block,
                       ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return Ext2BitmapReleaseResult::Invalid; }
         BlockIoResult::Ok => { }
     }
-    match ext2_update_free_counts(slot, mount, inode_bitmap, false) {
+    match ext2_update_free_counts(slot, mount, place.group, inode_bitmap, false) {
         Ext2CounterResult::Invalid => { return Ext2BitmapReleaseResult::Invalid; }
         Ext2CounterResult::Updated => {
             return Ext2BitmapReleaseResult::Released;
@@ -2700,9 +3240,7 @@ private inline fn ext2_bitmap_roundtrip_check_with(guard: borrow Ext2MutationGua
         }
     }
     let mut block_index: usize = 0;
-    match ext2_bitmap_claim(guard, slot, 
-            mount, false, mount.inode_table_block + 16,
-            mount.filesystem_blocks - 1) {
+    match ext2_bitmap_claim(guard, slot, mount, false, 0) {
         Ext2BitmapClaimResult::Full => {
             return Ext2BitmapProbeResult::Invalid;
         }
@@ -2712,7 +3250,7 @@ private inline fn ext2_bitmap_roundtrip_check_with(guard: borrow Ext2MutationGua
         Ext2BitmapClaimResult::Claimed(index) => { block_index = index; }
     }
     let mut inode_index: usize = 0;
-    match ext2_bitmap_claim(guard, slot, mount, true, 11, mount.inode_count) {
+    match ext2_bitmap_claim(guard, slot, mount, true, 11) {
         Ext2BitmapClaimResult::Full => {
             match ext2_bitmap_release(slot, mount, false, block_index) {
                 Ext2BitmapReleaseResult::Invalid => { }
@@ -2787,17 +3325,9 @@ fn ext2_inode_owner_new(bitmap_index: usize,
 
 fn ext2_allocate_block(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount) -> Ext2BlockAllocResult {
-    let inode_table_bytes: usize = mount.inode_count * mount.inode_size;
-    let inode_table_blocks: usize =
-        (inode_table_bytes + KERNEL_BLOCK_SIZE - 1) / KERNEL_BLOCK_SIZE;
-    let first_block: usize = mount.inode_table_block + inode_table_blocks;
-    if (first_block == 0 || first_block >= mount.filesystem_blocks) {
-        return Ext2BlockAllocResult::Failed;
-    }
     // Bitmap index zero represents filesystem block one for a 1 KiB ext2
     // volume. This mount contract already requires first_data_block == 1.
-    match ext2_bitmap_claim(guard, slot, 
-            mount, false, first_block - 1, mount.filesystem_blocks - 1) {
+    match ext2_bitmap_claim(guard, slot, mount, false, 0) {
         Ext2BitmapClaimResult::Full => { return Ext2BlockAllocResult::NoSpace; }
         Ext2BitmapClaimResult::Invalid => {
             return Ext2BlockAllocResult::Failed;
@@ -2828,7 +3358,7 @@ fn ext2_allocate_inode(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slo
         mount: borrow &Ext2Mount) -> Ext2InodeAllocResult {
     // Inodes 1..10 are ext2 reserved in revision 1. Bitmap index 10 is
     // therefore the first allocatable inode (inode number 11).
-    match ext2_bitmap_claim(guard, slot, mount, true, 10, mount.inode_count) {
+    match ext2_bitmap_claim(guard, slot, mount, true, 10) {
         Ext2BitmapClaimResult::Full => {
             return Ext2InodeAllocResult::NoSpace;
         }
@@ -2837,15 +3367,15 @@ fn ext2_allocate_inode(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slo
         }
         Ext2BitmapClaimResult::Claimed(bitmap_index) => {
             let inode_number: usize = bitmap_index + 1;
-            let byte_offset: usize = bitmap_index * mount.inode_size;
-            let table_block: usize = mount.inode_table_block +
-                                     byte_offset / KERNEL_BLOCK_SIZE;
-            let table_offset: usize = byte_offset % KERNEL_BLOCK_SIZE;
-            if (table_block >= mount.filesystem_blocks ||
-                table_offset > KERNEL_BLOCK_SIZE - 128) {
-                ext2_settle_claim(guard, slot, mount, true, bitmap_index);
-                return Ext2InodeAllocResult::Failed;
-            }
+            let at: (usize, usize) = match ext2_inode_place(slot, mount,
+                    inode_number) {
+                Ext2InodePlaceResult::Invalid => {
+                    ext2_settle_claim(guard, slot, mount, true, bitmap_index);
+                    return Ext2InodeAllocResult::Failed;
+                }
+                Ext2InodePlaceResult::Place(place) => { place }
+            };
+            let (table_block, table_offset) = at;
             match block_read(mount.device, table_block,
                              ext2_scratch[slot.index].metadata as []u8) {
                 BlockIoResult::Invalid => {
@@ -2947,6 +3477,7 @@ private fn ext2_write_allocations_rollback(guard: borrow Ext2MutationGuard[&ext2
         mount: borrow &Ext2Mount, allocations: sink Ext2WriteAllocations[0])
         -> Ext2WriteFinishResult !{unsafe} {
     let mut settled: bool = true;
+    let mut span: Ext2GroupSpan = ext2_span_none();
     for index: usize in 0..<EXT2_MAX_WRITE_ALLOCATIONS {
         if (index < allocations.count) {
             let block: usize = ext2_write_allocations_block(slot, allocations,
@@ -2954,6 +3485,7 @@ private fn ext2_write_allocations_rollback(guard: borrow Ext2MutationGuard[&ext2
             if (block == 0 || block >= mount.filesystem_blocks) {
                 settled = false;
             } else {
+                span = ext2_span_with(mount, span, false, block - 1);
                 if (ext2_bitmap_force_clear(slot, mount, false,
                         block - 1) == false) {
                     settled = false;
@@ -2969,7 +3501,7 @@ private fn ext2_write_allocations_rollback(guard: borrow Ext2MutationGuard[&ext2
             }
         }
     }
-    if (ext2_recount(slot, mount) == false) { settled = false; }
+    if (ext2_recount(slot, mount, span) == false) { settled = false; }
     if (settled) { return Ext2WriteFinishResult::Finished; }
     for index: usize in 0..<EXT2_MAX_WRITE_ALLOCATIONS {
         if (index < allocations.count) {
@@ -3108,6 +3640,51 @@ private fn ext2_named_blocks(old_blocks: borrow [usize; EXT2_MAX_SINGLE_FILE_BLO
         }
     }
     return named;
+}
+
+// An update whose old blocks were not all released. The inode already names
+// the new blocks, so this is not a failure to roll back: it is old space that
+// must still be given back. Clear each old bit whether or not the release got
+// that far, then recount; only a failure to do THAT fences the mount and
+// answers false. Out of line, as ext2_zero_past_size is, for the caller's
+// frame budget.
+private fn ext2_update_settle(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        old_blocks: borrow [usize; EXT2_MAX_SINGLE_FILE_BLOCKS..],
+        old_indirect: usize, offset: usize, length: usize, old_size: usize,
+        old_count: usize, new_size: usize, preserve_existing: bool)
+        -> bool !{unsafe} {
+    let mut settled: bool = true;
+    let mut span: Ext2GroupSpan = ext2_span_none();
+    for index: usize in 0..<EXT2_MAX_SINGLE_FILE_BLOCKS {
+        if (old_blocks[index] != 0 &&
+            ext2_block_replaced(index, offset, length, old_size, old_count,
+                    new_size, old_blocks[index], preserve_existing)) {
+            span = ext2_span_with(mount, span, false, old_blocks[index] - 1);
+            if (ext2_bitmap_force_clear(slot, mount, false,
+                                        old_blocks[index] - 1) == false) {
+                settled = false;
+            }
+        }
+    }
+    if (old_indirect != 0) {
+        span = ext2_span_with(mount, span, false, old_indirect - 1);
+        if (ext2_bitmap_force_clear(slot, mount, false,
+                                    old_indirect - 1) == false) {
+            settled = false;
+        }
+    }
+    if (ext2_recount(slot, mount, span) == false) { settled = false; }
+    if (settled) { return true; }
+    atomic_word_store(&ext2_fenced, 1);
+    for index: usize in 0..<EXT2_MAX_SINGLE_FILE_BLOCKS {
+        if (old_blocks[index] != 0 &&
+            ext2_block_replaced(index, offset, length, old_size, old_count,
+                    new_size, old_blocks[index], preserve_existing)) {
+            ext2_fence_pending_add(guard, old_blocks[index]);
+        }
+    }
+    if (old_indirect != 0) { ext2_fence_pending_add(guard, old_indirect); }
+    return false;
 }
 
 private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
@@ -3426,43 +4003,9 @@ private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutati
                 }
             }
             if (released == false) {
-                // The inode already names the new blocks, so this is not a
-                // failure to roll back: it is old space that must still be
-                // given back. Clear each old bit whether or not the release
-                // got that far, then recount; only a failure to do THAT
-                // leaves the mount inconsistent.
-                let mut settled: bool = true;
-                for index: usize in 0..<EXT2_MAX_SINGLE_FILE_BLOCKS {
-                    if (old_blocks[index] != 0 &&
-                        ext2_block_replaced(index, offset, source.len,
-                                inode.size, old_count, new_size,
-                                old_blocks[index], preserve_existing)) {
-                        if (ext2_bitmap_force_clear(slot, 
-                                mount, false, old_blocks[index] - 1) == false) {
-                            settled = false;
-                        }
-                    }
-                }
-                if (old_indirect != 0) {
-                    if (ext2_bitmap_force_clear(slot, 
-                            mount, false, old_indirect - 1) == false) {
-                        settled = false;
-                    }
-                }
-                if (ext2_recount(slot, mount) == false) { settled = false; }
-                if (settled == false) {
-                    atomic_word_store(&ext2_fenced, 1);
-                    for index: usize in 0..<EXT2_MAX_SINGLE_FILE_BLOCKS {
-                        if (old_blocks[index] != 0 &&
-                            ext2_block_replaced(index, offset, source.len,
-                                    inode.size, old_count, new_size,
-                                    old_blocks[index], preserve_existing)) {
-                            ext2_fence_pending_add(guard, old_blocks[index]);
-                        }
-                    }
-                    if (old_indirect != 0) {
-                        ext2_fence_pending_add(guard, old_indirect);
-                    }
+                if (ext2_update_settle(guard, slot, mount, old_blocks as []usize,
+                        old_indirect, offset, source.len, inode.size, old_count,
+                        new_size, preserve_existing) == false) {
                     return Ext2ResizeResult::Fenced;
                 }
             }
@@ -3572,14 +4115,12 @@ private inline fn ext2_write_allocations_roundtrip_check_with(guard: borrow Ext2
 fn ext2_release_inode(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                       owner: sink Ext2InodeOwner[inode])
         -> Ext2OwnerReleaseResult {
-    let byte_offset: usize = owner.bitmap_index * mount.inode_size;
-    let table_block: usize = mount.inode_table_block +
-                             byte_offset / KERNEL_BLOCK_SIZE;
-    let table_offset: usize = byte_offset % KERNEL_BLOCK_SIZE;
-    if (table_block >= mount.filesystem_blocks ||
-        table_offset > KERNEL_BLOCK_SIZE - 128) {
-        return Ext2OwnerReleaseResult::Invalid;
-    }
+    let at: (usize, usize) = match ext2_inode_place(slot, mount,
+            owner.bitmap_index + 1) {
+        Ext2InodePlaceResult::Invalid => { return Ext2OwnerReleaseResult::Invalid; }
+        Ext2InodePlaceResult::Place(place) => { place }
+    };
+    let (table_block, table_offset) = at;
     match block_read(mount.device, table_block,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return Ext2OwnerReleaseResult::Invalid; }
@@ -3727,7 +4268,9 @@ private fn ext2_directory_mutable(directory: Ext2Inode) -> bool {
 // block the operation claims is written while its bit is still clear, which
 // nothing follows, and the bits of all of them are set last, by one write
 // of the block bitmap in ext2_create_commit. That write is the commit; with
-// no new block, the last logged write is. A rejected write before it puts
+// no new block, the last logged write is. When the claimed blocks lie in
+// several groups (GitHub issue #536), the bits outside the last one's group
+// are set through the log just before it. A rejected write before it puts
 // the log back and leaves the claimed blocks free, so the counters, which
 // move only at the recount after the commit, are never touched.
 //
@@ -3773,40 +4316,35 @@ private fn ext2_claims_hold(claims: borrow Ext2Claims[0], block: usize)
     return false;
 }
 
-// A free block for `claims`, chosen without writing: the first clear bit
-// past the inode table that `claims` does not hold already. Uses the
-// metadata buffer.
+// A free block for `claims`, chosen without writing: the first one that
+// `claims` does not hold already. Uses the metadata buffer.
 private fn ext2_claim_pick(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         claims: borrow mut Ext2Claims[0]) -> Ext2BitmapClaimResult {
     let count: usize = claims.count;
     if (count >= EXT2_CLAIM_BLOCKS) { return Ext2BitmapClaimResult::Invalid; }
-    let inode_table_bytes: usize = mount.inode_count * mount.inode_size;
-    let inode_table_blocks: usize =
-        (inode_table_bytes + KERNEL_BLOCK_SIZE - 1) / KERNEL_BLOCK_SIZE;
-    let first_block: usize = mount.inode_table_block + inode_table_blocks;
-    if (first_block == 0 || first_block >= mount.filesystem_blocks ||
-        mount.filesystem_blocks - 1 > KERNEL_BLOCK_SIZE * 8) {
-        return Ext2BitmapClaimResult::Invalid;
-    }
-    match block_read(mount.device, mount.block_bitmap_block,
-                     ext2_scratch[slot.index].metadata as []u8) {
-        BlockIoResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
-        BlockIoResult::Ok => { }
-    }
-    let mut index: usize = first_block - 1;
-    while (index < mount.filesystem_blocks - 1) {
-        let mask: u8 = (1 << ((index % 8) as u8)) as u8;
-        if ((ext2_byte(slot, ext2_metadata(), index / 8) & mask) == 0 &&
-            ext2_claims_hold(claims, index + 1) == false) {
-            if (count == 0) { claims.first = index + 1; }
-            if (count == 1) { claims.second = index + 1; }
-            if (count == 2) { claims.third = index + 1; }
-            claims.count = count + 1;
-            return Ext2BitmapClaimResult::Claimed(index + 1);
+    let mut first_index: usize = 0;
+    // `claims` holds fewer than EXT2_CLAIM_BLOCKS, so one of that many clear
+    // bits is free of it.
+    for attempt: usize in 0..<EXT2_CLAIM_BLOCKS {
+        match ext2_bitmap_find(slot, mount, false, first_index) {
+            Ext2BitmapClaimResult::Invalid => {
+                return Ext2BitmapClaimResult::Invalid;
+            }
+            Ext2BitmapClaimResult::Full => { return Ext2BitmapClaimResult::Full; }
+            Ext2BitmapClaimResult::Claimed(index) => {
+                let block: usize = index + 1;
+                if (ext2_claims_hold(claims, block) == false) {
+                    if (count == 0) { claims.first = block; }
+                    if (count == 1) { claims.second = block; }
+                    if (count == 2) { claims.third = block; }
+                    claims.count = count + 1;
+                    return Ext2BitmapClaimResult::Claimed(block);
+                }
+                first_index = block;
+            }
         }
-        index = index + 1;
     }
-    return Ext2BitmapClaimResult::Full;
+    return Ext2BitmapClaimResult::Invalid;
 }
 
 // Write block `block`, which `claims` holds, from the file buffer. Its bit
@@ -3828,23 +4366,13 @@ private fn ext2_claimed_write(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount
 // buffer.
 private fn ext2_inode_pick(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount)
         -> Ext2BitmapClaimResult {
-    if (mount.inode_count > KERNEL_BLOCK_SIZE * 8) {
-        return Ext2BitmapClaimResult::Invalid;
-    }
-    match block_read(mount.device, mount.inode_bitmap_block,
-                     ext2_scratch[slot.index].metadata as []u8) {
-        BlockIoResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
-        BlockIoResult::Ok => { }
-    }
-    let mut index: usize = 10;
-    while (index < mount.inode_count) {
-        let mask: u8 = (1 << ((index % 8) as u8)) as u8;
-        if ((ext2_byte(slot, ext2_metadata(), index / 8) & mask) == 0) {
+    match ext2_bitmap_find(slot, mount, true, 10) {
+        Ext2BitmapClaimResult::Invalid => { return Ext2BitmapClaimResult::Invalid; }
+        Ext2BitmapClaimResult::Full => { return Ext2BitmapClaimResult::Full; }
+        Ext2BitmapClaimResult::Claimed(index) => {
             return Ext2BitmapClaimResult::Claimed(index + 1);
         }
-        index = index + 1;
     }
-    return Ext2BitmapClaimResult::Full;
 }
 
 // Logged: a claimed inode's record written whole -- mode, size, links,
@@ -3858,14 +4386,12 @@ private fn ext2_inode_init_logged(guard: borrow Ext2MutationGuard[&ext2_mutation
         sectors > 0xFFFFFFFF || block > 0xFFFFFFFF) {
         return false;
     }
-    let byte_offset: usize = (inode_number - 1) * mount.inode_size;
-    let table_block: usize = mount.inode_table_block +
-                             byte_offset / KERNEL_BLOCK_SIZE;
-    let table_offset: usize = byte_offset % KERNEL_BLOCK_SIZE;
-    if (table_block >= mount.filesystem_blocks ||
-        table_offset > KERNEL_BLOCK_SIZE - 128) {
-        return false;
-    }
+    let at: (usize, usize) = match ext2_inode_place(slot, mount,
+            inode_number) {
+        Ext2InodePlaceResult::Invalid => { return false; }
+        Ext2InodePlaceResult::Place(place) => { place }
+    };
+    let (table_block, table_offset) = at;
     match block_read(mount.device, table_block,
                      ext2_scratch[slot.index].metadata as []u8) {
         BlockIoResult::Invalid => { return false; }
@@ -4158,57 +4684,84 @@ private fn ext2_directory_add_logged(guard: borrow Ext2MutationGuard[&ext2_mutat
 }
 
 // The commit of a create (GitHub issue #1120): the bit of every block
-// `claims` holds set by one write of the block bitmap -- a bit found set
-// already rolls back -- and then the counters recounted from the bitmaps,
-// when `recount` or a block was claimed. A failed recount fences, and
+// `claims` holds set, those in the last claim's group by one write of its
+// block bitmap, the others logged before it (#536) -- a bit found set already
+// rolls back -- and then the counters recounted from the bitmaps, for the
+// groups of `counted` and of the claims. A failed recount fences, and
 // ext2_recover recounts. With no block claimed the last logged write was
 // the commit.
 private fn ext2_create_commit(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        undo: sink Ext2Undo[0], claims: borrow Ext2Claims[0], recount: bool)
-        -> Ext2ReleaseResult !{unsafe} {
+        undo: sink Ext2Undo[0], claims: borrow Ext2Claims[0],
+        counted: Ext2GroupSpan) -> Ext2ReleaseResult !{unsafe} {
     let count: usize = claims.count;
+    let mut log: Ext2Undo[0] = undo;
+    let mut span: Ext2GroupSpan = counted;
     if (count > 0) {
-        let mut marked: bool = false;
-        match block_read(mount.device, mount.block_bitmap_block,
-                         ext2_scratch[slot.index].file as []u8) {
-            BlockIoResult::Invalid => { }
-            BlockIoResult::Ok => {
-                let mut fresh: bool = true;
-                for index: usize in 0..<EXT2_CLAIM_BLOCKS {
-                    let block: usize = ext2_claims_block(claims, index);
-                    if (index < count) {
-                        if (block < 2 || block >= mount.filesystem_blocks) {
-                            fresh = false;
-                        } else {
-                            let byte_index: usize = (block - 1) / 8;
-                            let mask: u8 =
-                                (1 << (((block - 1) % 8) as u8)) as u8;
-                            let value: u8 =
-                                ext2_byte(slot, ext2_file(), byte_index);
-                            if ((value & mask) != 0 ||
-                                ext2_set_byte(slot, ext2_file(), byte_index,
-                                              value | mask) == false) {
-                                fresh = false;
-                            }
-                        }
-                    }
-                }
-                if (fresh) {
-                    match ext2_block_write(mount, mount.block_bitmap_block,
-                                           ext2_scratch[slot.index].file as []u8) {
-                        BlockIoResult::Invalid => { }
-                        BlockIoResult::Ok => { marked = true; }
-                    }
-                }
+        if (ext2_claims_mark(guard, slot, mount, log, claims) == false) {
+            return ext2_release_abort(guard, slot, mount, log);
+        }
+        for index: usize in 0..<EXT2_CLAIM_BLOCKS {
+            if (index < count) {
+                span = ext2_span_with(mount, span, false,
+                                      ext2_claims_block(claims, index) - 1);
             }
         }
-        if (marked == false) { return ext2_release_abort(guard, slot, mount, undo); }
     }
-    ext2_undo_commit(undo);
-    if ((recount || count > 0) && ext2_recount(slot, mount) == false) {
+    ext2_undo_commit(log);
+    if (ext2_recount(slot, mount, span) == false) {
         atomic_word_store(&ext2_fenced, 1);
     }
     return Ext2ReleaseResult::Committed;
+}
+
+// Set the bit of every block `claims` holds; the last write is the unlogged
+// one that commits. False when it did not happen, with the log as far as it
+// got.
+private fn ext2_claims_mark(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        undo: borrow mut Ext2Undo[0], claims: borrow Ext2Claims[0])
+        -> bool !{unsafe} {
+    let per_group: usize = mount.blocks_per_group;
+    let last: usize = ext2_claims_block(claims, claims.count - 1);
+    if (per_group == 0 || last < 2) { return false; }
+    let last_group: usize = (last - 1) / per_group;
+    for index: usize in 0..<EXT2_CLAIM_BLOCKS {
+        let block: usize = ext2_claims_block(claims, index);
+        if (index < claims.count) {
+            if (block < 2) { return false; }
+            if ((block - 1) / per_group != last_group &&
+                ext2_bitmap_logged(guard, slot, mount, undo, false, block - 1,
+                                   true) == false) {
+                return false;
+            }
+        }
+    }
+    let bitmap_block: usize = match ext2_group_read(slot, mount, last_group) {
+        Ext2GroupResult::Invalid => { return false; }
+        Ext2GroupResult::Group(group) => { group.block_bitmap_block }
+    };
+    match block_read(mount.device, bitmap_block,
+                     ext2_scratch[slot.index].file as []u8) {
+        BlockIoResult::Invalid => { return false; }
+        BlockIoResult::Ok => { }
+    }
+    for index: usize in 0..<EXT2_CLAIM_BLOCKS {
+        let block: usize = ext2_claims_block(claims, index);
+        if (index < claims.count && block >= 2 &&
+            (block - 1) / per_group == last_group) {
+            let bit: usize = (block - 1) % per_group;
+            let mask: u8 = (1 << ((bit % 8) as u8)) as u8;
+            let value: u8 = ext2_byte(slot, ext2_file(), bit / 8);
+            if (block >= mount.filesystem_blocks || (value & mask) != 0 ||
+                ext2_set_byte(slot, ext2_file(), bit / 8, value | mask) == false) {
+                return false;
+            }
+        }
+    }
+    match ext2_block_write(mount, bitmap_block,
+                           ext2_scratch[slot.index].file as []u8) {
+        BlockIoResult::Invalid => { return false; }
+        BlockIoResult::Ok => { return true; }
+    }
 }
 
 // How a create ends: its log rolled back (NoSpace when the reason was a full
@@ -4217,11 +4770,11 @@ must_use variant Ext2CreateStep { Invalid; NoSpace; Created; }
 
 private fn ext2_create_finish(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
         undo: sink Ext2Undo[0], claims: sink Ext2Claims[0], linked: bool,
-        no_space: bool, recount: bool) -> Ext2CreateStep !{unsafe} {
+        no_space: bool, counted: Ext2GroupSpan) -> Ext2CreateStep !{unsafe} {
     let mut held: Ext2Claims[0] = claims;
     if (linked) {
         let committed: Ext2ReleaseResult =
-            ext2_create_commit(guard, slot, mount, undo, held, recount);
+            ext2_create_commit(guard, slot, mount, undo, held, counted);
         // The claimed blocks are named by the tree now, or were never marked.
         ext2_claims_unused(held);
         return ext2_create_step(committed, no_space);
@@ -4531,7 +5084,7 @@ private fn ext2_create_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutati
         }
     }
     match ext2_create_finish(guard, slot, mount, undo, claims, linked, no_space,
-                             true) {
+            ext2_span_with(mount, ext2_span_none(), true, inode_number - 1)) {
         Ext2CreateStep::Invalid => { return Ext2CreateResult::Invalid; }
         Ext2CreateStep::NoSpace => { return Ext2CreateResult::NoSpace; }
         Ext2CreateStep::Created => {
@@ -4599,7 +5152,7 @@ private fn ext2_create_empty_file_in_with(guard: borrow Ext2MutationGuard[&ext2_
         }
     }
     match ext2_create_finish(guard, slot, mount, undo, claims, linked, no_space,
-                             true) {
+            ext2_span_with(mount, ext2_span_none(), true, inode_number - 1)) {
         Ext2CreateStep::Invalid => { return Ext2CreateEmptyResult::Invalid; }
         Ext2CreateStep::NoSpace => { return Ext2CreateEmptyResult::NoSpace; }
         Ext2CreateStep::Created => {
@@ -4730,12 +5283,13 @@ private fn ext2_make_directory_in_with(guard: borrow Ext2MutationGuard[&ext2_mut
             Ext2DirectoryAddResult::Updated => {
                 linked = ext2_inode_links_logged(guard, slot, mount, undo, parent,
                                                  parent.links + 1) &&
-                    ext2_used_directories_logged(guard, slot, mount, undo, true);
+                    ext2_used_directories_logged(guard, slot, mount, undo,
+                            inode_number, true);
             }
         }
     }
     match ext2_create_finish(guard, slot, mount, undo, claims, linked, no_space,
-                             true) {
+            ext2_span_with(mount, ext2_span_none(), true, inode_number - 1)) {
         Ext2CreateStep::Invalid => { return Ext2MkdirResult::Invalid; }
         Ext2CreateStep::NoSpace => { return Ext2MkdirResult::NoSpace; }
         Ext2CreateStep::Created => {
@@ -4798,7 +5352,8 @@ private fn ext2_rmdir_release(guard: borrow Ext2MutationGuard[&ext2_mutation_loc
                     Ext2DirectoryResult::Updated => {
                         unlinked = ext2_inode_links_logged(guard, slot, mount, undo,
                                 parent, parent.links - 1) &&
-                            ext2_used_directories_logged(guard, slot, mount, undo, false);
+                            ext2_used_directories_logged(guard, slot, mount, undo,
+                                    inode_number, false);
                     }
                 }
             }
@@ -5157,9 +5712,13 @@ private fn ext2_truncate_regular_file_with(guard: borrow Ext2MutationGuard[&ext2
                     return Ext2TruncateResult::Invalid;
                 }
                 Ext2BlockMapResult::Map(map) => {
-                    if (ext2_release_check(slot, mount, map) == false) {
-                        return Ext2TruncateResult::Invalid;
-                    }
+                    let span: Ext2GroupSpan = match ext2_release_check(slot, mount,
+                            map) {
+                        Ext2ReleaseCheckResult::Refused => {
+                            return Ext2TruncateResult::Invalid;
+                        }
+                        Ext2ReleaseCheckResult::Groups(groups) => { groups }
+                    };
                     let mut undo: Ext2Undo[0] = ext2_undo_begin();
                     if (ext2_inode_truncate_logged(guard, slot, mount, undo,
                                                    file) == false) {
@@ -5170,7 +5729,8 @@ private fn ext2_truncate_regular_file_with(guard: borrow Ext2MutationGuard[&ext2
                         }
                         return Ext2TruncateResult::Invalid;
                     }
-                    match ext2_release_commit(guard, slot, mount, undo, map) {
+                    match ext2_release_commit(guard, slot, mount, undo, map, span,
+                            ext2_span_none()) {
                         Ext2ReleaseResult::Committed => {
                             return Ext2TruncateResult::Truncated;
                         }
@@ -5480,7 +6040,7 @@ private fn ext2_rename_new(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         }
     }
     match ext2_create_finish(guard, slot, mount, undo, claims, moved, no_space,
-                             false) {
+            ext2_span_none()) {
         Ext2CreateStep::Invalid => { return Ext2RenameResult::Invalid; }
         Ext2CreateStep::NoSpace => { return Ext2RenameResult::NoSpace; }
         Ext2CreateStep::Created => { return Ext2RenameResult::Renamed; }

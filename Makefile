@@ -1198,7 +1198,8 @@ linuxcheck: linuxbuild compiler-fuzz
 	@# GitHub issue #1035: ext2 tier C, the kernel's ext2 driver as a host
 	@# process (linux_user/ext2_host) against host Linux: the ops.eq rows,
 	@# a seeded campaign, every write of one sequence rejected, seeded
-	@# hostile images, and the planted rollback bug. About 35 s; the long
+	@# hostile images, a filesystem of four block groups, and the planted
+	@# rollback bug. About 50 s; the long
 	@# runs are `make ext2-host-long`.
 	@python3 scripts/ext2_host.py self-test
 	@# GitHub issue #1218: the host LZ4 encoder and its decoder.
@@ -1214,6 +1215,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py nearfull
 	@python3 scripts/ext2_host.py fullgroup
 	@python3 scripts/ext2_host.py holes
+	@python3 scripts/ext2_host.py groups
 	@python3 scripts/ext2_host.py hostile
 	@python3 scripts/ext2_host.py control
 	@# GitHub issue #1138: user_payload's sigaltstack probe under host Linux
@@ -1283,6 +1285,7 @@ ext2-host-long: linuxbuild
 	python3 scripts/ext2_host.py campaign --seeds 200 --ops 300 --every 100
 	python3 scripts/ext2_host.py faults --seeds 4 --ops 60
 	python3 scripts/ext2_host.py hostile --images 2000
+	python3 scripts/ext2_host.py groups --seeds 40 --ops 300 --fault-ops 60
 
 # -- Raspberry Pi 5 (BCM2712) -------------------------------------------------
 RPI5_TARGET := aarch64-none-elf

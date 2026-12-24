@@ -1922,8 +1922,14 @@ run, not a specification.
   remaining single-context assumption to be explicit, so changing
   either one fails the build at every site that depends on it rather than
   becoming a race. See GitHub issue #453.
-- **Filesystem.** One ext2 block group, nested path lookup, file creation
-  and removal in any directory, allocation bitmaps, and fast symlinks.
+- **Filesystem.** Ext2 with any number of block groups (#536), nested path
+  lookup, file creation and removal in any directory, allocation bitmaps, and
+  fast symlinks. The mount checks the whole group descriptor table: each
+  group's bitmaps and inode table must lie inside the group. An inode or a
+  block is reached through the descriptor of the group that owns it, read
+  through the block cache each time. A new block or inode is the first free
+  one of the first group that has one, where Linux spreads files over the
+  groups.
   Regular-file reads cover twelve direct blocks plus single- and
   double-indirect blocks; the maximum is derived from the 1-KiB block
   geometry rather than a file-size literal. Kernel ext2 replacement and
@@ -1941,14 +1947,18 @@ run, not a specification.
   free counts from the bitmaps. `O_TRUNC`, the last unlink of a file,
   rename over a regular file and `rmdir` are all or nothing under a rejected
   write (#1088): they log every range they rewrite and free their blocks last,
-  in one block-bitmap write; a failure before that write puts the log back and
+  in one block-bitmap write for each group they lie in; a failure before the
+  first of these writes puts the log back and
   the call answers `EIO` with the disk as it was, and a rollback that itself
   fails fences the mount, which `ext2_recover` finishes before it recounts.
+  When a later group's bitmap write is rejected, the operation has happened,
+  the mount is fenced, and `ext2_recover` frees the blocks left over (#536).
   Create (`O_CREAT`), `mkdir` and rename to a new name are all or nothing
   the same way (#1120): the inode record, its bit, the directory entry, a
   grown directory's inode and pointer block and the parent's link are
   logged, a block they claim is written while its bit is still clear, and
-  the bits of those blocks are set last, in one block-bitmap write.
+  the bits of those blocks are set last, in one block-bitmap write; bits in
+  another group than the last block's go through the log just before it.
   Allocation exhaustion with successful rollback
   instead returns `ENOSPC` and logs the ext2 block pool. The old allocation
   stays live until publication, so peak space includes both versions.
@@ -1970,7 +1980,7 @@ run, not a specification.
   `..` entry. Userspace reaches it through `mkdirat` and `unlinkat`, which
   is BusyBox `mkdir`, `rmdir` and `rm`; `unlinkat` releases a regular file's
   direct blocks and refuses a symlink or a file reaching an indirect block.
-  Symlinks remain fast symlinks, and there are no additional block groups.
+  Symlinks remain fast symlinks.
   Every QEMU runner that gives the guest a writable disk runs
   `scripts/ext2_postcheck.py` over it once QEMU has stopped (#1033): the
   host's `e2fsck -fn`, the superblock and group-descriptor free counts
