@@ -36,7 +36,7 @@ fn app_main() {
     uart_puts("\n");
     wrong = 0;
     let mut state: u64 = 0x9E3779B97F4A7C15;
-    for round: usize in 0..<20000 {
+    for round: usize in 0..<2000 {
         let n: u64 = next(state);
         let d: u64 = next(n);
         state = d;

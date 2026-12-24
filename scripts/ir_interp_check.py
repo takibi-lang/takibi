@@ -46,7 +46,7 @@ LIMIT = 200_000_000
 SHORT = 1_000_000  # for a program listed above as too long
 # Left out of --quick.
 EXPENSIVE = {"block_cache", "intrusive_pool", "lz4", "pool_container", "pool_space_replay",
-             "riscv_fdt", "tcp_pool_shape", "uart_rx_ring"}
+             "riscv_fdt", "tcp_pool_shape", "u64_div", "uart_rx_ring"}
 QUICK_LIMIT = 1_000_000  # below half a second of CPU time
 TOO_LONG = """{name} runs more than {limit} instructions in the interpreter, the limit
   of `make linuxcheck` for one program. Make its loops shorter if that tests as
