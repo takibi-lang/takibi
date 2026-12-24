@@ -965,3 +965,46 @@ condition below applies, and reports the land afterwards.
 - 2026-12-23 #2322 fan by temperature (maintainer, option D; amends D55, 2026-12-11, #1666, which had no temperature curve): the RPi5 kernel starts the fan at 60 C and stops it at 50 C, full on or off, no PWM. Off at boot, so board tests and overnight lands stay quiet unless the board gets hot. `on` and `off` written to /proc/takibi/fan win until `auto`; benchmarks still command `on` and give the fan back afterwards. No reading means the fan runs. Rejected: leaving the firmware's throttling as the only protection at 2.4 GHz, and running the fan from boot. [active] #2322 #1666
 - 2026-12-23 #1841 block device of the riscv32 kernel (maintainer, option A): it starts without one. Both drivers below kernel/drivers/block/memory.tkb answer absent (kernel/platform/soc_i9/block_absent.tkb), as the USB one does on QEMU arm64. Room for storage stays: a driver for the takibi-hardware SoC, its SPI flash for example, takes that file's place without a change to the users of memory.tkb; which storage is decided after the kernel boots. Rejected: virtio-blk on QEMU virt as a stand-in, which the SoC does not have. [active] #1841 #1628
 - 2026-12-23 #2449 pull requests end as "Merged" (maintainer): a pull request enters `main` as a merge commit that keeps its author's commits and hashes, so GitHub marks it as merged by itself when the land pushes; "Closed" reads as a refusal to someone who contributed. The land still pushes only the exact commit that passed `make allcheck`, GitHub's Merge button stays unused, and worker branches are still rebased. Rejected: a force-push of the rebased commits to the pull request's branch, and GitHub's merge queue. Accepted cost: `main` branches at pull requests and an author's intermediate commits stay, so a bisect may need `--first-parent`. [active] #2449 #2404
+- 2026-12-24 #2136 ownership check on the common IR (maintainer): a linear
+  value may stay unconsumed only at a declared kernel stop, not at any other
+  call that does not return; an endless loop that holds one is refused; a
+  `break` that is right on every path is accepted; code after a stop is not
+  judged. The spelling of the kernel-stop property is open. [active] #2136
+- 2026-12-24 #2135 step 4 (maintainer): `guarded_by` names a field of the same
+  struct, so a lock inside a struct can protect the data beside it. [active]
+  #2135
+- 2026-12-24 #2301 overloads (maintainer): a call is selected by variant
+  instance and by slice length. Two overloads that differ only in the range of
+  an integer or in the minimum length of a slice are refused, because a test
+  of the argument would choose the function. [active] #2301
+- 2026-12-24 #2227 (maintainer): giving interrupt guards back out of order is
+  refused. The rule covers interrupt guards only. [active] #2227
+- 2026-12-24 #2272 function pointers in globals (maintainer): a mutable global
+  that holds a function pointer needs an initializer, else it is a compile
+  error. An initializer may name a function, and a type with private fields
+  may be initialized by a compile-time function of the file that owns it.
+  Rejected: an "unset" variant, which costs a test at each call for a state
+  that should not exist, and a trap at the call. [active] #2272
+- 2026-12-24 #2138 protected globals (maintainer): the compiler's class table
+  is the definition of "protected". Values written before the MMU is on get a
+  write-once form with an initial value that must be safe to read before the
+  write; BootOnce stays the normal choice. A private `struct publish` global
+  reached only through the publish built-ins counts as protected; no claim
+  token for each slot until a real case asks for one. [active] #2138
+- 2026-12-24 #2137 reach of `unsafe` (maintainer): the compiler derives
+  whether making an authority needs `unsafe`, and its error names the reason;
+  `&p.f` through a raw pointer needs it only when the result is a reference or
+  a slice; an extern that is safe for every argument gets one reviewed wrapper
+  instead of a `safe` word, so the wrappers are the boundary of the trusted
+  code. [active] #2137
+- 2026-12-24 #2209 arch interface (maintainer, option A): an operation that
+  neutral code calls is declared once on the neutral side without a body, and
+  the compiler refuses an implementation with a weaker signature. Only
+  operations that neutral code calls are declared. Rejected: a build check
+  that compares two architectures, which misses an annotation dropped on both.
+  [active] #2209
+- 2026-12-24 models and long runs of workers (maintainer): implementation and
+  audits on Opus at low effort; only a gate runner, which edits nothing, on
+  Sonnet at medium effort. Workers do not wait on long runs. Replaces the
+  earlier rule that no worker runs on Sonnet. The trial on issue-2308 reported
+  every result as the logs have it. [active] #2308

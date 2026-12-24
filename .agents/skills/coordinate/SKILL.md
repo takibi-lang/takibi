@@ -53,6 +53,18 @@ the work recorded in a handoff. Start queue work only when requested.
    in the conversation. Never rely on a named Claude agent being available
    in another runtime.
 
+### Long runs
+
+A worker does not wait on a run that takes more than about 5 minutes. It runs
+the short gates, commits, and hands back with the long ones listed as
+commands owed on that exact commit. The coordinator runs them without a
+worker, compares the results with the logs, and only then queues the branch.
+A new issue or a new slice goes to a fresh worker, not to one whose context
+has grown; its handoff is the branch, the audit and the evidence directory.
+
+When a rule like this changes, send it to every running worker, not only to
+the next one started, and check at the next report that it was followed.
+
 Nothing else is needed for isolation. Each worktree claims its own QEMU port
 block automatically (`scripts/qemu_session_ports.sh` names it after the
 worktree), and every QEMU guest leases vCPUs from the host-wide budget

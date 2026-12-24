@@ -20,6 +20,18 @@ out the old branch in two worktrees.
 Use SendMessage for follow-up instructions and TaskStop when available to
 stop a worker. Record the worktree actually returned by the tool.
 
+Models (maintainer, 2026-12-23): implementation and audits run on Opus at low
+effort, which `territory-worker` sets. Only a gate runner uses Sonnet, at
+medium effort: `subagent_type: "gate-runner"`, defined in
+`.claude/agents/gate-runner.md`. It runs a given list of gates on a fixed
+commit and edits nothing. Prefer a background Bash task of the coordinator
+when exit statuses are enough; it uses no tokens while it runs.
+
+A worker's prompt cache lasts 5 minutes. A worker that waits longer has its
+whole context written again, which was about 70 percent of all worker cache
+writes in the day measured on 2026-12-23. This is why workers do not wait on
+long runs (see "Long runs" in the shared procedure).
+
 ## Codex
 
 Use the available subagent tools (for example spawn_agent, send_input,

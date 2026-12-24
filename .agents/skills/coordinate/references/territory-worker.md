@@ -228,6 +228,15 @@ lands through the coordinator after it checks the audit against DECISIONS.md
 items verbatim, so write each item to stand on its own, and expect it to send
 back fixes that a coordinator default calls for.
 
+### Long runs
+
+Do not wait on a run that takes more than about 5 minutes (allbuild,
+slowcheck, modelcheck, QEMU, simulation and board lanes, benchmarks), unless
+your prompt says to. Run the short gates it names, commit, and list the long
+ones in the report as commands owed, with the exact commit and what a pass
+looks like. If you started one already, leave it running and give its log and
+status file. If a code decision needs its result, report `paused` and say so.
+
 ## Report
 
 Once the coordinator queues your branch, you report and end (maintainer,
