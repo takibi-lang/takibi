@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2684 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2688 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,11 +80,11 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 524 |
-| kernel | 696 |
+| kernel | 699 |
 | linux_user | 25 |
 | model | 53 |
 | test | 534 |
-| tooling | 620 |
+| tooling | 621 |
 | docs | 103 |
 | hardware | 13 |
 | other | 34 |
@@ -98,21 +98,21 @@ every total and trend below leaves them out.
 | type-error | 73 |
 | compiler-lint | 26 |
 | runtime-check | 11 |
-| test | 796 |
+| test | 797 |
 | qemu | 55 |
 | hardware | 60 |
-| review | 1570 |
+| review | 1573 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 469 |
+| type system | 470 |
 | compiler lint | 21 |
 | model check | 69 |
 | build check | 805 |
-| test | 606 |
+| test | 609 |
 | none | 632 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 271 | 147 | 7 | 10 | 133 | 246 | 27 | 5 | 9 | 0 | 0 | 855 |
+| 2026-12 | 271 | 150 | 7 | 10 | 133 | 247 | 27 | 5 | 9 | 0 | 0 | 859 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 10 | 2 | 183 | 10 | 24 | 615 | 1 | 855 |
+| 2026-12 | 10 | 10 | 2 | 184 | 10 | 24 | 618 | 1 | 859 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 203 | 10 | 12 | 255 | 227 | 148 | 855 |
+| 2026-12 | 204 | 10 | 12 | 255 | 230 | 148 | 859 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -732,3 +732,7 @@ every total and trend below leaves them out.
 | D3766 | 2026-12-24 | worker-slip | nine starved control runs were started with a vCPU budget computed from two host CPUs, which no guest of four vCPUs fits, so none booted | none | #2512 |
 | D3767 | 2026-12-24 | worker-slip | the window builder imported two strings from the script that starts the profile session, so the port check gave every race lane that session's ports | build check | #2512 |
 | D3768 | 2026-12-24 | tooling | the gem-tx fixture printed the whole status word of an xHCI event as a completion code after usb_bulk_xfer began to return the word (f0f715153), so the board lane refused transfers that had succeeded | test | #1268 |
+| D3769 | 2026-12-24 | kernel | ext2: on a volume with several block groups the first change wrote the first group's free counts into the superblock as the whole volume's, so the volume looked full | test | #536 |
+| D3770 | 2026-12-24 | tooling | ext2_host.py computed its test pattern byte by byte, which took most of the time of a long run | test | #536 |
+| D3771 | 2026-12-24 | kernel | stat and fstat answered 0 for the device and the times of an ext2 inode and for a directory's block size and sectors, and no operation wrote times to disk | test | #2165 |
+| D3772 | 2026-12-24 | kernel | stat of an ext2 inode whose block could not be read succeeded with size 0 | type system | #2165 |
