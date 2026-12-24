@@ -1,0 +1,47 @@
+// kernel/lib/chacha20.tkb against RFC 8439 section 2.3.2's block (key
+// 00..1f, counter 1, nonce 000000090000004a00000000), and that a change of
+// the key, the counter or the nonce changes the block (GitHub issue #2368).
+//
+// Expected output (linux_user/chacha20/chacha20.expected): the block as
+// sixteen little-endian words, four to a line as the RFC prints it, then "differs" for each of the three
+// changed inputs.
+use "kernel/lib/chacha20.tkb";
+use "linux_user/common/print.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+fn report_differs(key: ChaCha20Key, counter: u64, nonce: u64,
+                  vector: borrow [u8; CHACHA20_BLOCK_BYTES..]) {
+    let mut block: [u8; CHACHA20_BLOCK_BYTES];
+    chacha20_block(key, counter, nonce, block as []u8);
+    let mut same: bool = true;
+    for i: usize in 0..<CHACHA20_BLOCK_BYTES {
+        if (block[i] != vector[i]) { same = false; }
+    }
+    if (same) { uart_puts("same\n"); } else { uart_puts("differs\n"); }
+}
+
+fn app_main() {
+    let mut key: ChaCha20Key = {
+        0x0706050403020100, 0x0f0e0d0c0b0a0908,
+        0x1716151413121110, 0x1f1e1d1c1b1a1918
+    };
+    // The RFC's nonce is three words after a 32-bit counter; the first of
+    // them is this block counter's high half.
+    let counter: u64 = 0x0900000000000001;
+    let nonce: u64 = 0x000000004a000000;
+    let mut vector: [u8; CHACHA20_BLOCK_BYTES];
+    chacha20_block(key, counter, nonce, vector as []u8);
+    for word: usize in 0..<16 {
+        let mut value: u32 = 0;
+        for byte: usize in 0..<4 {
+            value = value | ((vector[word * 4 + byte] as u32) << ((byte * 8) as u32));
+        }
+        uart_print_hex(value as i32);
+        if (word % 4 == 3) { uart_puts("\n"); } else { uart_puts(" "); }
+    }
+    let mut other: ChaCha20Key = key;
+    other.word3 = other.word3 ^ 1;
+    report_differs(other, counter, nonce, vector as []u8);
+    report_differs(key, counter + 1, nonce, vector as []u8);
+    report_differs(key, counter, nonce ^ 1, vector as []u8);
+}

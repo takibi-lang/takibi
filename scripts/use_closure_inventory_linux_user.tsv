@@ -145,6 +145,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/byte_slice/byte_slice.t
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/byte_view/byte_view.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/cache_geometry/cache_geometry.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/callstack/callstack.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/chacha20/chacha20.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/checked_u64/checked_u64.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/checked_usize/checked_usize.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/const_global/const_global.tkb

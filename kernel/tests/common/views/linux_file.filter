@@ -17,5 +17,6 @@
 ^userspace clocks:
 ^userspace itimer:
 ^userspace credentials:
+^userspace getrandom:
 ^userspace signal conformance:
 ^userspace signal xfail #

@@ -47,7 +47,7 @@ kernel/arch/arm64/kernel/timer.tkb	0	0	1	present when the trusted-module list wa
 kernel/arch/arm64/kernel/user_access_extern.tkb	0	0	4	present when the trusted-module list was added (#1622)
 kernel/arch/riscv/kernel/user_access_extern.tkb	0	0	4	the riscv32 user-access window leaves (sstatus.SUM) in user_access.S, the same names as the arm64 file (#1841)
 kernel/arch/arm64/kernel/user_entry_extern.tkb	4	2	30	present when the trusted-module list was added (#1622)
-kernel/arch/arm64/kernel/user_payload.tkb	58	209	14	present when the trusted-module list was added (#1622)
+kernel/arch/arm64/kernel/user_payload.tkb	60	212	14	present when the trusted-module list was added (#1622); two unsafe blocks and three casts are the getrandom probe's buffers and message (#2368)
 kernel/arch/arm64/kernel/vector_table.tkb	0	0	2	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/mm/mmu.tkb	2	2	4	present when the trusted-module list was added (#1622)
 kernel/arch/riscv/mm/mmu.tkb	2	2	2	the Sv32 page-table entry read and write over resolved physical tables, the analogue of the arm64 mmu.tkb entry accessors; the linker's kernel text bounds and the address of the shared text leaf table, for the W^X kernel identity (#1841)

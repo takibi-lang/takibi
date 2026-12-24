@@ -775,14 +775,11 @@ ref	kernel/net/tcp.tkb	net_transmit_ready	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_transmit_ready	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/tcp.tkb	net_tx_keep_slot	fn	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/tcp.tkb	net_tx_keep_slot	fn	kernel/drivers/net/virtio_net.tkb
-ref	kernel/net/tcp_isn.tkb	boot_dtb_address_read	fn	kernel/arch/arm64/boot/boot_extern.tkb
-ref	kernel/net/tcp_isn.tkb	counter_read	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/net/tcp_isn.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
 ref	kernel/platform/qemu/boot.tkb	KernelBlockDeviceResult	type	kernel/drivers/block/memory.tkb
 ref	kernel/platform/qemu/boot.tkb	NetInitResult	type	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/boot.tkb	NetworkCapabilityInstallResult	type	kernel/net/socket_capability.tkb
 ref	kernel/platform/qemu/boot.tkb	QemuBootDevicesResult	type	kernel/platform/qemu/device_map.tkb
-ref	kernel/platform/qemu/boot.tkb	kernel_secondary_entry	global	kernel/arch/arm64/boot/boot_extern.tkb
 ref	kernel/platform/qemu/boot.tkb	net_init	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/boot.tkb	net_shutdown	fn	kernel/drivers/net/virtio_net.tkb
 ref	kernel/platform/qemu/boot.tkb	network_capability_install	fn	kernel/net/socket_capability.tkb

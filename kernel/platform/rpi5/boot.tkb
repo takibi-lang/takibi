@@ -22,6 +22,7 @@ use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/platform/rpi5/usb_provision.tkb";
 use "kernel/init/secondary_boot.tkb";
+use "kernel/kernel/random.tkb";
 
 // GitHub issue #445: which core is asking, as a callable function.
 //
@@ -69,6 +70,8 @@ fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop])
 fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) {
     // GitHub issue #1227: the ISN key, before any connection exists.
     tcp_isn_key_init(phase);
+    // GitHub issue #2368: and the random key, before any process.
+    random_key_init(phase);
     match net_init() {
         NetInitResult::Failed => {
             kernel_boot_log("rp1 gem: link failed\n");
