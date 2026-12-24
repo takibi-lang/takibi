@@ -301,11 +301,112 @@ def verify_loader_refuses_high_pc() -> None:
             raise SystemExit("loader wrote memory after observing a high-PC VHE kernel")
 
 
+FAKE_LOADER_OPENOCD = r'''#!/bin/sh
+set -eu
+count=0
+if [ -f "$RPI5_FAKE_COUNT" ]; then count=$(cat "$RPI5_FAKE_COUNT"); fi
+count=$((count + 1))
+printf '%s\n' "$count" > "$RPI5_FAKE_COUNT"
+printf '%s\000' "$@" > "$RPI5_FAKE_ARGS.$count"
+printf '%s\n' "halted in AArch64 state, current mode: $RPI5_FAKE_MODE"
+printf '%s\n' 'pc (/64): 0x0000000000201000' 'MMU: disabled'
+printf '%s\n' '0x00100000: edfe0dd0'
+'''
+
+
+def core_state_problems(sessions: list[list[str]], checkpoint: str) -> list[str]:
+    """Follow which cores the loader's OpenOCD sessions leave halted.
+
+    A core stays halted between sessions. While cpu0 runs to the software-BRK
+    checkpoint every other core must run, a byte may be written only through
+    a halted core, and nothing may stay halted at the end (#2503).
+    """
+    problems = []
+    halted: set[str] = set()
+    for commands in sessions:
+        target = "cpu0"
+        breakpoint_at = ""
+        for command in commands:
+            words = command.split()
+            if words[0] == "targets":
+                target = words[1].partition(".")[2]
+            elif words[0] == "bp":
+                breakpoint_at = words[1]
+            elif words[0] == "halt":
+                halted.add(target)
+            elif words[0] == "resume":
+                halted.discard(target)
+            elif words[0] == "wait_halt":
+                if breakpoint_at == checkpoint and halted:
+                    problems.append(f"{sorted(halted)} halted before the checkpoint")
+                halted.add(target)
+            elif words[0] == "mwb" and target not in halted:
+                problems.append(f"a byte is written through the running {target}")
+    if halted:
+        problems.append(f"{sorted(halted)} left halted")
+    return problems
+
+
+def verify_loader_releases_every_core() -> None:
+    checkpoint = 0x200300
+    symbols = {
+        "kernel_warm_el1_entry": 0x200000,
+        "kernel_secondary_warm_el1_entry": 0x200100,
+        "kernel_secondary_boot_cpu_on": 0x200200,
+        "kernel_ddb_breakpoint_test_checkpoint": checkpoint,
+        "kernel_boot_prologue": 0x200400,
+        "kernel_file_end": 0x300000,
+        "kernel_ddb_breakpoint_test_enabled": 0x300100,
+        "kernel_ddb_console_test_enabled": 0x300200,
+        "stack_top": 0x400000,
+    }
+    for mode in ("EL2H", "EL1H"):
+        for arm in ("", "RPI5_ARM_KERNEL_DDB_BREAKPOINT", "RPI5_ARM_PEER_CONSOLE_DDB"):
+            with tempfile.TemporaryDirectory() as raw:
+                temp = Path(raw)
+                loader = copy_into_checkout(LOADER, temp / "checkout")
+                elf = temp / "kernel.elf"
+                elf.touch()
+                lines = " ".join(f"'{address:016x} T {name}'"
+                                 for name, address in symbols.items())
+                for name, text in (
+                        ("openocd", FAKE_LOADER_OPENOCD),
+                        ("llvm-readelf-20",
+                         "#!/bin/sh\necho 'Entry point address: 0x200000'\n"),
+                        ("llvm-nm-20", f"#!/bin/sh\nprintf '%s\\n' {lines}\n")):
+                    (temp / name).write_text(text, encoding="ascii")
+                    (temp / name).chmod(0o755)
+                env = {key: value for key, value in os.environ.items()
+                       if not key.startswith("RPI5_")}
+                env.update({"PATH": f"{temp}:{env['PATH']}",
+                            "RPI5_FAKE_COUNT": str(temp / "count"),
+                            "RPI5_FAKE_ARGS": str(temp / "args"),
+                            "RPI5_FAKE_MODE": mode})
+                if arm:
+                    env[arm] = "1"
+                result = subprocess.run(
+                    ["bash", str(loader), str(elf)], env=env, text=True,
+                    capture_output=True, check=False)
+                label = f"loader from {mode} {arm or 'unarmed'}"
+                if result.returncode != 0:
+                    raise SystemExit(f"{label} failed:\n{result.stderr}")
+                count = int((temp / "count").read_text(encoding="ascii"))
+                sessions = [openocd_commands(temp / f"args.{index}")
+                            for index in range(1, count + 1)]
+                writes = sum(command.startswith("mwb ")
+                             for commands in sessions for command in commands)
+                if writes != (1 if arm else 0):
+                    raise SystemExit(f"{label} wrote {writes} test bytes")
+                problems = core_state_problems(sessions, f"0x{checkpoint:016x}")
+                if problems:
+                    raise SystemExit(f"{label}: " + "; ".join(problems))
+
 
 def main() -> int:
     verify()
     verify_loader_injection_context()
     verify_loader_refuses_high_pc()
+    verify_loader_releases_every_core()
     print("RPi5 JTAG reset controls passed")
     return 0
 

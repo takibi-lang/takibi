@@ -12,6 +12,7 @@ from rpi5_jtag_reset_controls import (
     verify as verify_reset_retry,
     verify_loader_injection_context,
     verify_loader_refuses_high_pc,
+    verify_loader_releases_every_core,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,14 +79,17 @@ def main() -> int:
     CASES.note()
     verify_loader_refuses_high_pc()
     CASES.note()
+    verify_loader_releases_every_core()
+    CASES.note()
     report_pass(
         "rpi5 kernel-byte writer controls",
         "verified writes pass, while status-zero DSCR errors and "
         "missing read-back fail; reset observations resume and retry before "
         "accepting a safe state or failing bounded; the loader selects a "
         "privileged secondary, uses a complete persistent cache helper, "
-        "redirects warm peers to fresh EL1 entries, and refuses a high-PC "
-        "VHE kernel before load_image",
+        "redirects warm peers to fresh EL1 entries, refuses a high-PC "
+        "VHE kernel before load_image, and leaves no core halted while cpu0 "
+        "runs to the software-BRK checkpoint or at the end",
         cases=CASES.ran)
     return 0
 

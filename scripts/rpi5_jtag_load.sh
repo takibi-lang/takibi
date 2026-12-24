@@ -376,24 +376,9 @@ if [ -n "$peer_console_ddb_test_address" ]; then
         -c "rbp $peer_console_ddb_checkpoint_address"
     )
 fi
-# The software-BRK checkpoint comes after the RPi5 network fixtures, and the
-# lane that loads it starts no host peer for them. Each fixture has its own
-# deadline -- ARP 15 s, ICMP 15 s, TCP 30 s -- and one that times out skips
-# the rest, but stray host traffic can answer ARP late in its window and
-# leave ICMP, or ICMP and TCP, to run out in full. From resume that is about
-# 4 s to the link, up to 60 s of fixtures, and under a second more to the
-# checkpoint. 30 s covered only the path where nothing answered at all.
-if [ -n "$ddb_breakpoint_test_address" ]; then
-    LOAD_COMMANDS+=(
-        -c "bp $ddb_breakpoint_checkpoint_address 4 hw"
-        -c 'resume'
-        -c 'wait_halt 90000'
-        -c "targets bcm2712.cpu$INJECT_CORE"
-        -c "mwb $ddb_breakpoint_test_address 1"
-        -c 'targets bcm2712.cpu0'
-        -c "rbp $ddb_breakpoint_checkpoint_address"
-    )
-fi
+# Release every secondary this script halted. cpu0 is halted after this step:
+# at launch, at the peer console checkpoint, or on a warm replay at its first
+# CPU_ON, where the resident secondaries can take their warm entry.
 if [ "$WARM_REPLAY" = true ]; then
     LOAD_COMMANDS+=(
         -c "bp $secondary_boot_call_pc 4 hw"
@@ -411,17 +396,36 @@ if [ "$WARM_REPLAY" = true ]; then
             -c 'resume'
         )
     done
-    LOAD_COMMANDS+=(-c 'targets bcm2712.cpu0' -c 'resume')
-elif [ "$INJECT_CORE" != "0" ]; then
+else
     LOAD_COMMANDS+=(
         -c "targets bcm2712.cpu$INJECT_CORE"
         -c 'resume'
-        -c 'targets bcm2712.cpu0'
     )
-else
-    LOAD_COMMANDS+=(-c 'targets bcm2712.cpu0')
 fi
-if [ "$WARM_REPLAY" = false ]; then LOAD_COMMANDS+=(-c 'resume'); fi
+LOAD_COMMANDS+=(-c 'targets bcm2712.cpu0')
+# The software-BRK checkpoint comes after the secondaries' bring-up and the
+# contention probes, so no secondary may still be halted here: a halted one
+# fails its bring-up, and every probe then waits out its own limit (GitHub
+# issue #2503). The secondaries run the kernel by then, so the byte is
+# written through cpu0, which the breakpoint halted at EL1 with its MMU on.
+#
+# The checkpoint also comes after the RPi5 network fixtures, and the
+# lane that loads it starts no host peer for them. Each fixture has its own
+# deadline -- ARP 15 s, ICMP 15 s, TCP 30 s -- and one that times out skips
+# the rest, but stray host traffic can answer ARP late in its window and
+# leave ICMP, or ICMP and TCP, to run out in full. From resume that is about
+# 4 s to the link, up to 60 s of fixtures, and under a second more to the
+# checkpoint. 30 s covered only the path where nothing answered at all.
+if [ -n "$ddb_breakpoint_test_address" ]; then
+    LOAD_COMMANDS+=(
+        -c "bp $ddb_breakpoint_checkpoint_address 4 hw"
+        -c 'resume'
+        -c 'wait_halt 90000'
+        -c "mwb $ddb_breakpoint_test_address 1"
+        -c "rbp $ddb_breakpoint_checkpoint_address"
+    )
+fi
+LOAD_COMMANDS+=(-c 'resume')
 if [ "$SMP_CORES" = "2" ]; then
     LOAD_COMMANDS+=(
         -c 'sleep 200'
