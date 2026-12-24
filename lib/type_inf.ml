@@ -11458,12 +11458,12 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
           site.owned_stride)) (List.rev !owned_pending);
     owned_pending := [];
     let own_key = owned_function_key fdef in
-    Hashtbl.iter (fun _ sites -> List.iter (fun site ->
+    let check_reached site =
       if not site.owned_checked && site.owned_function = own_key
          && not !statement_abandoned then
         owned_site_error site site.owned_index.loc
-          "internal: this index was not reached by the checker") sites)
-      owned_sites;
+          "internal: this index was not reached by the checker" in
+    Hashtbl.iter (fun _ sites -> List.iter check_reached sites) owned_sites;
     List.iter (fun site ->
       if site.overflow_lhs_facts = None then
         site.overflow_lhs_facts <-
@@ -15891,12 +15891,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
          | Some (_, _, node) -> StringMap.add (loc_key e.loc) node sites
          | None -> sites)
     | _ -> sites) StringMap.empty !call_sites in
-  let opaque_indirect_call e = StringMap.mem (loc_key e.Ast.loc) !resolved_indirect_call_effects
-    && not (StringMap.mem (loc_key e.Ast.loc) scoped_call_sites) in
+  let opaque_indirect_call e =
+    let key = loc_key e.Ast.loc in
+    StringMap.mem key !resolved_indirect_call_effects
+    && not (StringMap.mem key scoped_call_sites) in
   let checked_call_target e name =
-    match StringMap.find_opt (loc_key e.Ast.loc) scoped_call_sites with
+    let key = loc_key e.Ast.loc in
+    match StringMap.find_opt key scoped_call_sites with
     | Some node -> node
-    | None -> Option.value (StringMap.find_opt (loc_key e.Ast.loc) !resolved_call_targets) ~default:name in
+    | None -> Option.value (StringMap.find_opt key !resolved_call_targets) ~default:name in
   let lock_callees =
     let rec expr callees (e : Ast.expr) =
       let sub = expr callees in

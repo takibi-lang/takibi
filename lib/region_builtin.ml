@@ -1519,47 +1519,59 @@ let pointer_bits () =
   | None -> 64  (* inference-only callers keep the historical text *)
   | Some _ -> Target_info.pointer_bit_width ()
 
+(* What `@NAME@` in the template stands for, before the element's name. *)
+let instance_names =
+  let table = Hashtbl.create 64 in
+  List.iter (fun (name, prefix) -> Hashtbl.replace table name prefix) [
+    "R", "region__"; "S", "RegionSplit__"; "BT", "RegionTyped__";
+    "PL", "places__"; "PB", "PlaceBack__"; "PT", "PlaceRun__";
+    "PF", "PlacesFrom__"; "HR", "RegionHeld__"; "HV", "RegionHeldView__";
+    "HP", "RegionHeldProbe__"; "O", "RegionOf__"; "TBL", "RegionTable__";
+    "RS", "RegionReleaseSlot__"; "RAD", "RegionReleaseAdopt__";
+    "PA", "RegionPoolAlloc__"; "SL", "RegionSlot__"; "IV", "RegionInspection__";
+    "IP", "RegionInspectionProbe__"; "PG", "RegionPoolGuard__";
+    "GR", "RegionGrow__"; "SH", "RegionShrink__"; "PN", "RegionPin__";
+    "NX", "RegionNext__"; "PD", "RegionPinned__"; "UP", "RegionUnpin__";
+    "RT", "RegionRetire__"; "P", "RegionPool__"; "AD", "RegionAdopt__";
+    "TO", "RegionTableOf__"; "TK", "RegionTake__"; "A", "RegionAlloc__";
+    "H", "RegionHandle__";
+    "T", ""];
+  table
+
+(* The template is read once, however many names it has (GitHub issue #2510).
+   An `@` that starts none of them, as in `-> &mut @T@ @ b`, stays. *)
+let fill_template text value =
+  let n = String.length text in
+  let buf = Buffer.create (2 * n) in
+  let rec name_end j =
+    if j < n && text.[j] >= 'A' && text.[j] <= 'Z' then name_end (j + 1) else j in
+  let rec go start i = match String.index_from_opt text i '@' with
+    | None -> Buffer.add_substring buf text start (n - start)
+    | Some at ->
+        let stop = name_end (at + 1) in
+        let filled = if stop < n && text.[stop] = '@'
+          then value (String.sub text (at + 1) (stop - at - 1)) else None in
+        match filled with
+        | None -> go start (at + 1)
+        | Some parts ->
+            Buffer.add_substring buf text start (at - start);
+            List.iter (Buffer.add_string buf) parts;
+            go (stop + 1) (stop + 1) in
+  go 0 0;
+  Buffer.contents buf
+
 let instance ?(record = false) elem =
-  (if record then template ^ region_at_record_source ^ record_access_source
-   else template ^ region_at_primitive_source)
-  |> replace_all ~sub:"@LASTGEN@" ~by:(match !table_last_generation with
-       | Some n -> string_of_int n
-       | None -> if pointer_bits () = 32 then "0xFFFFFFFF" else "0xFFFFFFFFFFFFFFFF")
-  |> replace_all ~sub:"@POOLGENMAX@" ~by:(
-       if pointer_bits () = 32 then "0x3fff" else "0x3fffffffffff")
-  |> replace_all ~sub:"@R@" ~by:("region__" ^ elem)
-  |> replace_all ~sub:"@S@" ~by:("RegionSplit__" ^ elem)
-  |> replace_all ~sub:"@BT@" ~by:("RegionTyped__" ^ elem)
-  |> replace_all ~sub:"@PL@" ~by:("places__" ^ elem)
-  |> replace_all ~sub:"@PB@" ~by:("PlaceBack__" ^ elem)
-  |> replace_all ~sub:"@PT@" ~by:("PlaceRun__" ^ elem)
-  |> replace_all ~sub:"@PF@" ~by:("PlacesFrom__" ^ elem)
-  |> replace_all ~sub:"@HR@" ~by:("RegionHeld__" ^ elem)
-  |> replace_all ~sub:"@HV@" ~by:("RegionHeldView__" ^ elem)
-  |> replace_all ~sub:"@HP@" ~by:("RegionHeldProbe__" ^ elem)
-  |> replace_all ~sub:"@O@" ~by:("RegionOf__" ^ elem)
-  |> replace_all ~sub:"@TBL@" ~by:("RegionTable__" ^ elem)
-  |> replace_all ~sub:"@RS@" ~by:("RegionReleaseSlot__" ^ elem)
-  |> replace_all ~sub:"@RAD@" ~by:("RegionReleaseAdopt__" ^ elem)
-  |> replace_all ~sub:"@PA@" ~by:("RegionPoolAlloc__" ^ elem)
-  |> replace_all ~sub:"@SL@" ~by:("RegionSlot__" ^ elem)
-  |> replace_all ~sub:"@IV@" ~by:("RegionInspection__" ^ elem)
-  |> replace_all ~sub:"@IP@" ~by:("RegionInspectionProbe__" ^ elem)
-  |> replace_all ~sub:"@PG@" ~by:("RegionPoolGuard__" ^ elem)
-  |> replace_all ~sub:"@GR@" ~by:("RegionGrow__" ^ elem)
-  |> replace_all ~sub:"@SH@" ~by:("RegionShrink__" ^ elem)
-  |> replace_all ~sub:"@PN@" ~by:("RegionPin__" ^ elem)
-  |> replace_all ~sub:"@NX@" ~by:("RegionNext__" ^ elem)
-  |> replace_all ~sub:"@PD@" ~by:("RegionPinned__" ^ elem)
-  |> replace_all ~sub:"@UP@" ~by:("RegionUnpin__" ^ elem)
-  |> replace_all ~sub:"@RT@" ~by:("RegionRetire__" ^ elem)
-  |> replace_all ~sub:"@P@" ~by:("RegionPool__" ^ elem)
-  |> replace_all ~sub:"@AD@" ~by:("RegionAdopt__" ^ elem)
-  |> replace_all ~sub:"@TO@" ~by:("RegionTableOf__" ^ elem)
-  |> replace_all ~sub:"@TK@" ~by:("RegionTake__" ^ elem)
-  |> replace_all ~sub:"@A@" ~by:("RegionAlloc__" ^ elem)
-  |> replace_all ~sub:"@H@" ~by:("RegionHandle__" ^ elem)
-  |> replace_all ~sub:"@T@" ~by:elem
+  let word_is_32 = pointer_bits () = 32 in
+  fill_template
+    (if record then template ^ region_at_record_source ^ record_access_source
+     else template ^ region_at_primitive_source)
+    (function
+      | "LASTGEN" -> Some [match !table_last_generation with
+          | Some n -> string_of_int n
+          | None -> if word_is_32 then "0xFFFFFFFF" else "0xFFFFFFFFFFFFFFFF"]
+      | "POOLGENMAX" -> Some [if word_is_32 then "0x3fff" else "0x3fffffffffff"]
+      | name -> Option.map (fun prefix -> [prefix; elem])
+          (Hashtbl.find_opt instance_names name))
 
 (* Every instance is parsed from the same template, so without care two
    instances' calls would sit at the same source position -- and the

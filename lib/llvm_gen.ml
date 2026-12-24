@@ -3351,11 +3351,16 @@ let function_key (pt : Types.program_types option) (fdef : Ast.func) =
       let prefix = "_TK_" ^ fdef.name ^ "__" in
       let exact = match Types.StringMap.find_opt fdef.name pt.Types.functions with
         | Some fi -> [ (fdef.name, fi) ] | None -> [] in
-      let instances = Types.StringMap.to_seq_from prefix pt.Types.functions
-        |> Seq.take_while (fun (key, _) -> String.starts_with ~prefix key)
-        |> List.of_seq in
+      let instances = match Types.StringMap.find_first_opt
+          (fun key -> String.compare key prefix >= 0) pt.Types.functions with
+        | Some (key, _) when String.starts_with ~prefix key ->
+            Types.StringMap.to_seq_from prefix pt.Types.functions
+            |> Seq.take_while (fun (key, _) -> String.starts_with ~prefix key)
+            |> List.of_seq
+        | _ -> [] in
       let candidates = List.filter (fun (key, fi) -> matches key fi)
-          (List.sort (fun (a, _) (b, _) -> String.compare a b) (exact @ instances))
+          (if instances = [] then exact
+           else List.sort (fun (a, _) (b, _) -> String.compare a b) (exact @ instances))
       in
       match candidates with
       | [(key, _)] -> key
