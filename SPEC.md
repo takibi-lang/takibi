@@ -5736,9 +5736,13 @@ publish_commit(w, sequence);             // consumes w, release-stores it
   not to publish. Without it, `if (...) { return; }` inside a write is
   inexpressible. It leaves the field at 0, which readers already skip.
 
-**`publish_begin` clears the commit word first, with a release, then
-scrubs the payload.** The order is load-bearing: until the field is zero a
-reader may still accept the record, and what follows scribbles on it. The
+**`publish_begin` clears the commit word first, then scrubs the payload.**
+The order is load-bearing: until the field is zero a reader may still accept
+the record, and what follows scribbles on it. The clear is a release, which
+orders only the accesses before it, so a store barrier follows it (`dmb
+ishst` on AArch64, `fence w, w` on riscv32; x86-64 keeps stores in order):
+another core that sees a payload store also sees the zero, or a later
+sequence, when it re-checks (GitHub issue #2048). The
 payload is scrubbed at all because a field the writer does not set would
 otherwise keep the PREVIOUS record's value and be published as this one's
 -- `linux_user/publish` measured exactly that before the scrub existed.

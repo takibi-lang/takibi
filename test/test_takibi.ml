@@ -31349,6 +31349,36 @@ fn check() {
          | [] -> () in
        scan lines);
 
+  (* GitHub issue #2048: a release orders only what comes before it, so the
+     clear of the commit word needs a store barrier before the first payload
+     store, or another core can copy the new payload under the old sequence. *)
+  Alcotest.test_case "issue #2048: publish_begin puts a store barrier between the clear and the payload" `Quick
+    (fun () ->
+       let src =
+         "struct publish Ev { seq: usize; cpu: usize; }
+          let mut slot: Ev;
+          fn i2048_write(cpu: usize, n: usize) {
+            let w = publish_begin(&slot);
+            w.cpu = cpu;
+            publish_commit(w, n);
+          }" in
+       let check target lines ~stores ~barriers want =
+         let mnemonic l = List.hd (String.split_on_char '\t' l) in
+         (* a store relative to sp saves a register and is not the record's *)
+         let seen = List.filter_map (fun l ->
+           if contains_substring l "sp" then None
+           else if List.mem (mnemonic l) stores then Some (mnemonic l)
+           else if List.mem (mnemonic l) barriers then Some l else None) lines in
+         Alcotest.(check (list string)) target want seen in
+       check "aarch64"
+         (disassembled_instructions (disassemble "aarch64-none-elf" src))
+         ~stores:["stlr"; "str"; "stp"; "stur"] ~barriers:["dmb"]
+         ["stlr"; "dmb\tishst"; "str"; "stlr"];
+       check "riscv32"
+         (disassembled_instructions (riscv32_disassemble src))
+         ~stores:["sw"] ~barriers:["fence"]
+         ["fence\trw, w"; "sw"; "fence\tw, w"; "sw"; "fence\trw, w"; "sw"]);
+
   Alcotest.test_case "issue #1578: io_readv/io_writev are rejected on riscv32 at type-check time" `Quick
     (fun () ->
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->

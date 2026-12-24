@@ -5632,11 +5632,18 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         let inline = const_inline_asm fty asm "=r,r,~{memory}" true false in
         build_call fty inline [| addr |] label builder
       in
-      let store_release addr v =
+      let store_release ?(before_payload = false) addr v =
         let fty = function_type (void_type context) [| ity; ity |] in
+        (* GitHub issue #2048: a release orders only what comes before it.
+           [before_payload] adds the store barrier that keeps the payload
+           stores after this one; x86-64 keeps stores in order by itself. *)
         let asm =
-          if is_aarch64 then "stlr $1, [$0]"
-          else if is_riscv32 then "fence rw, w\n\tsw $1, 0($0)"
+          if is_aarch64 then
+            (if before_payload then "stlr $1, [$0]\ndmb ishst"
+             else "stlr $1, [$0]")
+          else if is_riscv32 then
+            (if before_payload then "fence rw, w\n\tsw $1, 0($0)\n\tfence w, w"
+             else "fence rw, w\n\tsw $1, 0($0)")
           else "movq $1, ($0)" in
         let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
         ignore (build_call fty inline [| addr; v |] "" builder)
@@ -5664,8 +5671,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (match name, args with
        (* Two clears, in this order, and the order is load-bearing.
           
-          The COMMIT WORD goes first, with a release, because until it is
-          zero a reader is entitled to accept the record -- and what
+          The COMMIT WORD goes first, with a store barrier after it (GitHub
+          issue #2048: another core must see the 0 before any payload store),
+          because until it is zero a reader is entitled to accept the record -- and what
           follows scribbles on the payload. Every reader from here until
           the commit sees 0, which is this protocol's "nothing here", so a
           record being written is indistinguishable from an empty slot
@@ -5690,7 +5698,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
           record's bytes. *)
        | "publish_begin", [record_e] ->
            let (sname, ptr, seq_addr) = record_and_seq record_e in
-           store_release seq_addr (const_int ity 0);
+           store_release ~before_payload:true seq_addr (const_int ity 0);
            let llty = Hashtbl.find struct_lltypes sname in
            List.iter (fun (fname, fty) ->
              let (idx, _) = field_info sname fname in
