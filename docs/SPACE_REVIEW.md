@@ -2843,3 +2843,12 @@ images, the native programs and the riscv32 kernels. No image, storage class,
 pool or lifetime changes, so the pool measurement of the previous review is
 reused. The compiler allocates 885.0 M words for the QEMU kernel, 888.5 M
 before, and 979.7 M for the RPi5. Adopted.
+
+## Issue 2235 group: written places, copies, enums and private names (object comparison)
+
+Verdicts of the compiler, and one kernel source change: the vector table joins
+module arch, because it names a private handler of that module. main.o of the
+QEMU kernel and of the RPi5 is byte-identical to that of 6f35eae76, so no image,
+storage class, pool or lifetime changes, and the pool measurement of the
+previous review is reused. The compiler allocates 888.2 M words for the QEMU
+kernel, 885.1 M before, and 983.3 M for the RPi5, 979.8 M before. Adopted.
