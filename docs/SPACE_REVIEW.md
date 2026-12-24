@@ -2852,3 +2852,14 @@ QEMU kernel and of the RPi5 is byte-identical to that of 6f35eae76, so no image,
 storage class, pool or lifetime changes, and the pool measurement of the
 previous review is reused. The compiler allocates 888.2 M words for the QEMU
 kernel, 885.1 M before, and 983.3 M for the RPi5, 979.8 M before. Adopted.
+
+## Issue 945 group: fresh pool slots, padding and the end of storage (object comparison)
+
+Verdicts of the compiler, and two kernel sites that now zero a slot before it
+goes to its pool: contention_hold and pin_sharing_setup, both evidence code. No
+storage class, pool or lifetime changes, so the pool measurement of the previous
+review is reused. Text of main.o grows by 168 bytes on QEMU and 192 on the RPi5;
+the linked production images hold neither function and keep every function's
+size (.eh_frame differs by 4 bytes). The native programs are byte-identical but the three that got the same line. The
+compiler allocates 898.5 M words for the QEMU kernel, 888.2 M before, and
+994.2 M for the RPi5, 983.2 M before. Adopted.
