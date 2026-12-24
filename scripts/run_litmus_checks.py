@@ -323,15 +323,17 @@ def emitted_problems(functions: dict, litmus: dict, rows: list) -> tuple:
             elif not a_offsets or not b_offsets or max(a_offsets) >= min(b_offsets):
                 found.append(f"{test} {thread}: in {caller}, every call to {callee_a} "
                              f"must precede every call to {callee_b}")
-        elif kind == "pending":
+        elif kind in ("pending", "elsewhere"):
             if threads is None or len(words) < 4:
-                found.append(f"{' '.join(words)}: a pending row names a fixed test and why")
+                found.append(f"{' '.join(words)}: a {kind} row names a fixed test and why")
         else:
             found.append(f"unknown row kind {kind}")
     # GitHub issue #613 slice 2: every fixed test is tied, or says why not
     # yet. A test with neither would pass herd7 and silently bind nothing.
+    # An `elsewhere` row (#2106) names the check of the linked image that
+    # ties code this object's access rows cannot follow or do not hold.
     tied = {w[1] for w in rows if w[0] in ("access", "order", "order-first",
-                                          "order-last", "callorder")}
+                                          "order-last", "callorder", "elsewhere")}
     pending = {w[1] for w in rows if w[0] == "pending"}
     for test in sorted(litmus):
         if test not in tied and test not in pending:
@@ -419,8 +421,10 @@ def main() -> int:
     if failed:
         return 1
     pending = sorted({w[1] for w in rows if w[0] == "pending"})
+    elsewhere = sorted({w[1] for w in rows if w[0] == "elsewhere"})
     print(f"PASS litmus-emitted: {checked} access(es) and orders in {kernel_object} "
-          f"match {len(litmus) - len(pending)} fixed litmus test(s); "
+          f"match {len(litmus) - len(pending) - len(elsewhere)} fixed litmus test(s); "
+          f"{len(elsewhere)} tied by another check ({', '.join(elsewhere) or 'none'}); "
           f"{len(pending)} pending until their code exists ({', '.join(pending) or 'none'}); "
           f"7 planted defects reported")
     return 0

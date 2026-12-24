@@ -15,3 +15,7 @@ LogRingReserve Never
 LogRingReserve+unfixed-loadstore Sometimes
 LogRingClaim Never
 LogRingClaim+unfixed-writer Sometimes
+# GitHub issue #2106: a user descriptor, then EL1's own access through it.
+UserWindow Never
+UserWindow+unfixed-none Sometimes
+UserWindow+unfixed-peer Sometimes

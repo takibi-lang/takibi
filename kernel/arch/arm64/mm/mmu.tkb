@@ -73,6 +73,11 @@ private fn mmu_tlb_invalidate(asid: usize, va: usize) {
 // ASID 0 names a root which has never been activated, so no PE can have a
 // cached translation for it. Such a root still takes the break store and
 // barriers, but has no translation to invalidate.
+//
+// The final DSB alone does not make this core's own next access use the new
+// descriptor (GitHub issue #2106). EL0 gets there through an ERET and EL1
+// through user_access_open, whose ISB is the synchronization for both this
+// function and mmu_user_leaf_install; no other EL1 access uses a user VA.
 private inline fn mmu_pte_replace(l3_physical: usize,
         index: {0..<MMU_TABLE_ENTRY_COUNT as usize}, old: usize, value: usize,
         asid: usize, va: usize) {

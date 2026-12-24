@@ -1,4 +1,4 @@
-# Litmus tests for the kernel log's memory ordering (GitHub issue #645)
+# Litmus tests for the kernel's memory ordering (GitHub issue #645)
 
 `make litmuscheck` (a prerequisite of `make modelcheck`, so in allcheck and
 CI's cicheck) runs herd7 over every test against expected.txt, then ties the
@@ -58,3 +58,18 @@ claim's acquire would allow plain STR: an AtomicWord has no plain store, and
 the text must stay AtomicWord because the reader's loads of it must be
 acquires (`LogRingRecheck+unfixed-reader`). Using STR would need a plain
 store on an atomic cell, a compiler surface this slice does not add.
+
+## The user access window (GitHub issue #2106)
+
+UserWindow uses herd7's page-table variant (`Variant=vmsa` in the test). P0
+stores a valid descriptor over an invalid one, executes DSB ISHST, releases
+a lock and reads through the descriptor; P1 takes the lock and reads through
+the descriptor too. The forbidden outcome is a translation fault on either
+read. The ISB before each read is the one `user_access_open` executes.
+
+`+unfixed-none` has no ISB: both reads can fault. `+unfixed-peer` has it only
+at P0, as an ISB after the descriptor store would: P1's read can still fault.
+That is why the ISB is where the access begins. The model is the architecture
+without FEAT_ETS2; it says nothing about how often a real core does this.
+QEMU's TCG cannot show the fault. An `elsewhere` row in emitted_map.txt names
+the check that ties the test to the linked kernel.

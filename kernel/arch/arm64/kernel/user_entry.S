@@ -881,7 +881,8 @@ kernel_idle_exit_enter:
  * PSTATE.PAN=1 makes every EL1 data access to an EL0-accessible page
  * fault; kernel/mm/user_access.tkb's linear UserAccessWindow is the only
  * caller of user_access_open/close, so a user dereference outside a window
- * faults instead of succeeding. No logic beyond one PSTATE write each.
+ * faults instead of succeeding. No logic beyond one PSTATE write each and
+ * the opener's ISB.
  * MSR PAN, #imm is spelled as .inst because the assembler runs without a
  * --cpu that names FEAT_PAN (ARMv8.1); the encodings are
  * MSR PAN,#0 = 0xd500409f and MSR PAN,#1 = 0xd500419f. The x86-64
@@ -902,9 +903,18 @@ user_access_pan_enable:
     ret
     .size user_access_pan_enable, . - user_access_pan_enable
 
+/* GitHub issue #2106: the ISB makes the accesses of the window use every user
+ * descriptor the kernel stored before it. The descriptor writers in
+ * kernel/arch/arm64/mm/mmu.tkb end in a DSB; without FEAT_ETS2 a core's own
+ * later access may still use the old, invalid result until a context
+ * synchronization event, and an EL1 fault here stops the kernel. MSR PAN is
+ * no such event. It is here and not after each store: a demand fault or a
+ * fork stores descriptors that only EL0 uses, after an ERET, which
+ * synchronizes; and an ISB at the store would not help another core. */
     .global user_access_open
     .type user_access_open, %function
 user_access_open:
+    isb
     .inst   0xd500409f
     ret
     .size user_access_open, . - user_access_open

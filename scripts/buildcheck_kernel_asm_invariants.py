@@ -548,8 +548,11 @@ def check_pan_writes(insns):
 # The kernel compiler's internal memory-frame mode uses only these two
 # externally defined leaves. Verify the complete resolved symbol body,
 # including the linked instruction words, before accepting a kernel image.
+# GitHub issue #2106: the opener starts with an ISB, so the window's accesses
+# use every user descriptor this core stored before it. QEMU's TCG cannot show
+# its absence; these words are what fails without it.
 PAN_LEAF_WORDS = {
-    "user_access_open": (0xd500409f, 0xd65f03c0),
+    "user_access_open": (0xd5033fdf, 0xd500409f, 0xd65f03c0),
     "user_access_close": (0xd500419f, 0xd65f03c0),
 }
 
@@ -562,11 +565,13 @@ def pan_leaf_frame_problems(symbols, instructions):
             failures.append(f"expected one defined PAN function {name}")
             continue
         address, size, kind, binding, visibility, section = matches[0]
-        if (size, kind, binding, visibility) != (8, "FUNC", "GLOBAL", "DEFAULT") or not section.isdigit():
-            failures.append(f"PAN leaf {name} must be a strong defined 8-byte function")
+        want = 4 * len(expected)
+        if (size, kind, binding, visibility) != (want, "FUNC", "GLOBAL", "DEFAULT") or not section.isdigit():
+            failures.append(f"PAN leaf {name} must be a strong defined {want}-byte function")
             continue
-        if instructions.get(name) != [(address, expected[0]), (address + 4, expected[1])]:
-            failures.append(f"PAN leaf {name} must contain exactly its PAN write and RET")
+        if instructions.get(name) != [(address + 4 * i, word) for i, word in enumerate(expected)]:
+            failures.append(f"PAN leaf {name} must contain exactly its PAN write and RET"
+                            + (", after an ISB (#2106)" if len(expected) == 3 else ""))
     return failures
 
 
@@ -587,12 +592,13 @@ def check_pan_leaf_frame(elf_path):
                 (int(address, 16), int(size), kind, binding, visibility, section))
     instructions = {}
     for name, matches in symbols.items():
-        if len(matches) != 1 or matches[0][1] != 8:
+        size = 4 * len(PAN_LEAF_WORDS[name])
+        if len(matches) != 1 or matches[0][1] != size:
             continue
         address = matches[0][0]
         text = subprocess.run(
             [LLVM_OBJDUMP, "-d", f"--start-address={address:#x}",
-             f"--stop-address={address + 8:#x}", elf_path], check=True,
+             f"--stop-address={address + size:#x}", elf_path], check=True,
             capture_output=True, text=True).stdout
         instructions[name] = [(int(addr, 16), int(word, 16)) for addr, word in
             re.findall(r"^\s*([0-9a-f]+):\s+([0-9a-f]{8})\s", text, re.MULTILINE)]
@@ -2930,7 +2936,7 @@ def main():
             print("FAIL kernel/asm-invariants: %s" % f, file=sys.stderr)
         return 1
     report_pass("kernel/asm-invariants", "UXN identity-block bits, boot identity-table publication barrier, eret DAIF.I "
-          "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the spinlock's "
+          "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the user window opening with an ISB (#2106), the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
           "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), mapped stack retirement "

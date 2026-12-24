@@ -34,6 +34,11 @@
 # rows or a pending row (never both), so a test cannot pass herd7 while
 # silently tying nothing.
 #
+#   elsewhere <test> <check> <why>
+#
+# A fixed test whose code another check ties: assembly, or a driver the
+# RPi5 object does not hold.
+#
 # GitHub issue #613 slice 4: the multi-writer ring of kernel/printk/log.tkb.
 # Every compare-swap goes through kernel_log_cas (CASAL). Text stores are
 # STLR, although LogRingRecheck+plain-text shows the claim's acquire would
@@ -70,3 +75,7 @@ callorder LogRingClaim P0 kernel_log_retain_line kernel_log_write kernel_log_com
 access LogRingClaim P1 state kernel_log_reserve kernel_log_slots
 access LogRingClaim P1 text kernel_log_write kernel_log_text
 callorder LogRingClaim P1 kernel_log_retain_line kernel_log_reserve kernel_log_write
+
+# UserWindow (#2106): the ISB is the first word of the assembly leaf
+# user_access_open, whose exact words the check pins in every linked kernel.
+elsewhere UserWindow scripts/buildcheck_kernel_asm_invariants.py:PAN_LEAF_WORDS an assembly leaf, not a compiled access
