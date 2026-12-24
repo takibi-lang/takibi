@@ -38,7 +38,7 @@ and the development container verifies the response with real `curl`.
   32 KiB-aligned page run whose lower half contains an overflow instead of
   letting it reach a neighbour; page-table pages are directly owned by each
   address space. The generic timer preempts EL0
-  round-robin once more than one slot is runnable; a UART RX wait demonstrates
+  processes in turn once more than one is runnable; a UART RX wait demonstrates
   a typed Blocked-to-Ready transition.
 - Kernel Takibi sources build with trap sites rejected (the default); fallible internal
   operations return variants and convert to Linux `-errno` only at the syscall
@@ -940,9 +940,10 @@ not run adds nothing. The verdict requires that no other process is picked
 more than 4 times within one wait, and that no wait takes more than 4 timer
 ticks beyond one tick per distinct process picked.
 
-The rotating next-ready walk picks each competitor once. An idle CPU's take
-walks from the first slot, so an earlier-slot competitor can be picked a
-second time. A wait may also take one extra tick while a competitor finishes
+Every pick, an idle CPU's too, takes the process that has been Ready longest
+(#2513), so each competitor is picked once. Until 2026-12-24 an idle CPU
+walked from the first slot and could pick an earlier-slot competitor a second
+time; the bounds below were measured then. A wait may also take one extra tick while a competitor finishes
 a syscall. Measured on 2026-09-29: 35 QEMU boots with six running at a time
 peaked at 1 pick and 0 excess ticks. Three RPi5 runs showed 2 picks and 0
 excess ticks every time. The QEMU starvation control's unstarved worker
@@ -2073,18 +2074,17 @@ run, not a specification.
   `pid == 0` and `pid < -1`, are `EINVAL` rather than wrong answers,
   because process-group wait selection is not implemented. A parent that never waits keeps its zombies until its own exit
   drains them, which is also Linux's behaviour.
-  Scheduling is a round-robin over the process TREE: a process's successor
-  is its first child, else its next sibling, else the nearest ancestor's
-  next sibling, else the root, and the rotation skips whoever is not
-  runnable. A process therefore
-  keeps its turn even when the process next to it is blocked -- which is what
-  a shell script that starts a background daemon needs, since it parks a
-  `wait4` between the interactive shell and the daemon. Each switch re-arms
+  Scheduling is first come, first served: a CPU that switches or idles takes
+  the process that has been Ready longest of those whose affinity mask names
+  it, and a process that used up its quantum goes behind every waiting one.
+  Relatives do not matter, so a process whose parent has ended takes its turn
+  like any other. A tick does no work for a process that waits, apart from a
+  look at each deadline once in 64 ticks and at every tick for a wait that
+  each tick ends (`ppoll`, a socket's retry). Each switch re-arms
   the scheduler tick, so the incoming process starts a whole quantum rather
   than inheriting the remainder of the outgoing one's -- without that, a
   switch taken at syscall return (because the tick landed inside a syscall)
-  systematically shortchanged whichever process follows a syscall-heavy one
-  in the rotation, measured at 2.3x between two identical CPU-bound
+  systematically shortchanged whichever process follows a syscall-heavy one, measured at 2.3x between two identical CPU-bound
   processes. UART `read(2)`
   blocks and wakes on received input, sufficient for the foreground
   interactive BusyBox ash REPL; there is no controlling-TTY job control. A

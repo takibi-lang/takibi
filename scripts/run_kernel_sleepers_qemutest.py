@@ -13,6 +13,11 @@ ended beside 600.
 `sleep 1` among them must take its second and little more: a wake that is not
 early and not lost.
 
+At last the loop runs beside an orphan that computes: a process whose parent
+has ended, so it has no relative to hand the CPU to. The two must share the
+CPU (#1767: the walk of the orphan's own process tree found nobody, and the
+shell never ran again).
+
 The sleepers are subshells, each in wait4 for the next one: the shell can make
 those with a fork alone, and an exec costs eight times as much. A subshell in
 `read` would not do, because it sleeps in ppoll, which every tick wakes
@@ -40,6 +45,8 @@ ROUNDS = 60000
 MOST_PERCENT = 10
 # Guest milliseconds of `sleep 1` with its fork, exec and exit.
 SLEEP_LEAST, SLEEP_MOST = 1000, 1200
+# Percent of the time alone that the loop may take beside one other loop.
+ORPHAN_MOST_PERCENT = 250
 END = "sleepers: end"
 # The shell may ask the terminal for its cursor right after the prompt.
 PROMPT = re.compile(rb"# (\x1b\[6n)?$")
@@ -52,6 +59,8 @@ SCRIPT = (
     "nest() { if [ $1 -gt 0 ]; then (nest $(($1-1)); :); else sleep 1000; fi; }; "
     # Every one has to reach its wait before the loop is timed.
     f"nest {SLEEPERS} & sleep 10; timed beside sh -c \"$loop\"; timed sleep-1 sleep 1; "
+    # The sleep lets the orphan have the CPU first.
+    "sh -c 'while :; do :; done &'; sleep 1; timed orphan sh -c \"$loop\"; "
     "echo \"sleep\"\"ers: end\"\n")
 
 
@@ -64,10 +73,11 @@ def milliseconds(transcript, name):
 
 def problems(transcript):
     """(problems, one line of the measured values)"""
-    alone, beside, slept = (milliseconds(transcript, name)
-                            for name in ("alone", "beside", "sleep-1"))
-    if END not in transcript or not alone or beside is None or slept is None:
-        return ["the guest did not finish the loops"], "no result"
+    alone, beside, slept, orphan = (milliseconds(transcript, name)
+                                    for name in ("alone", "beside", "sleep-1", "orphan"))
+    if END not in transcript or None in (alone, beside, slept, orphan):
+        return ["the guest did not finish: the last program named above never "
+                "got the CPU, or not enough of it"], "no result"
     found = []
     if beside * 100 > alone * (100 + MOST_PERCENT):
         found.append(f"the loop took {alone} ms alone and {beside} ms beside {SLEEPERS} "
@@ -75,8 +85,11 @@ def problems(transcript):
                      "does work for processes that only wait")
     if not SLEEP_LEAST <= slept <= SLEEP_MOST:
         found.append(f"sleep 1 took {slept} ms, not {SLEEP_LEAST} to {SLEEP_MOST}")
+    if orphan * 100 > alone * ORPHAN_MOST_PERCENT:
+        found.append(f"the loop took {orphan} ms beside a computing orphan, over "
+                     f"{ORPHAN_MOST_PERCENT} percent of {alone} ms")
     return found, (f"loop {alone} ms alone, {beside} ms beside {SLEEPERS} sleepers, "
-                   f"sleep 1 {slept} ms")
+                   f"{orphan} ms beside a computing orphan, sleep 1 {slept} ms")
 
 
 def boot(elf, disk):

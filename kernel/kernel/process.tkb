@@ -573,7 +573,7 @@ private let mut scheduled_process_pool: RegionPool(ProcessRecord);
 // GitHub issue #745: the record pool is the built-in RegionPool. A record's
 // permission is Held for the process's life (region_hold at allocation,
 // region_take_held at reap), so the slot's own state word is its place and
-// holding costs nothing per record. Eight 1840-byte slots to a 16 KiB
+// holding costs nothing per record. Five 2824-byte slots to a 16 KiB
 // chunk. The pool is never shrunk: the scheduler and the stopped-machine
 // reporters walk it with no lock (region_pool_first_unproven), which
 // TRUSTED_BASE.md records.
@@ -4639,7 +4639,7 @@ fn scheduled_process_yield(
 // a Ready process on no queue.
 //
 // Append and removal touch at most four records. A lookup of a record is
-// still linear in the pool's chunks, eight processes to a chunk.
+// still linear in the pool's chunks, five processes to a chunk (#680).
 const PROCESS_READY_QUEUES: usize = 16;
 const PROCESS_WHEELS: usize = 5;
 const PROCESS_WHEEL_ITIMER: usize = 4;

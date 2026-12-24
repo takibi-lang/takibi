@@ -2881,3 +2881,25 @@ container. One symbol grows: `profile_core_state`, 256 to 288 bytes, by a
 counter for each core. The six ids of a process moved from one part of its
 record to another; no record, pool or lifetime was added, so the pool
 measurement of an earlier review is reused. Adopted.
+
+## #2154 and #2513: queues for the scheduler and the tick (linked images)
+
+Ring queues for the Ready processes, timer wheels for the waits a deadline
+ends and for ITIMER_REAL, against `3017e8cce`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | +3380 | +3556 |
+| text, production | +2084 | +2212 |
+| data | +8 | +8 |
+| bss, `kernel.elf` | +4096 | +4096 |
+| `usable_ram_start` | 0 | 0 |
+
+One store is new, `process_queues`, 2808 bytes: 340 queue heads, a mask and a
+position for each of five wheels, and the count that orders the Ready ones.
+`tick_wake_store` shrinks by 32 bytes and `kernel_idle_starvation` grows by 32.
+A `ProcessRecord` grows by 40 bytes to 2824: two pairs of links with the queue
+they are in, and its place in the Ready order. A 16 KiB chunk holds five
+records as before, so no process costs a page more. No pool, no lifetime and
+no allocation is added: a queue is made of links in records that exist, and a
+record leaves its queues before it leaves the pool. Adopted.
