@@ -234,6 +234,9 @@ type op =
          borrow derived from it must be dead. [ends]: a `sink` parameter;
          otherwise the callee may pass it on. *)
   | Exchange of place * operand      (* stores, and gives the old content *)
+  | Expect_case of { value : operand; variant : string; case : string }
+      (* `let Place::Empty = place_put(...)`: a claim that the value holds that
+         case. It takes the value and does nothing at run time. *)
   | Cpu_begin of int                 (* preempt_off: the local is the CPU's *)
   | Cpu_end of int                   (* borrows derived from it end *)
   | Call of { callee : callee; arguments : operand list;
@@ -416,7 +419,8 @@ let op_operands op =
    | Cpu_begin _ | Cpu_end _ -> []
    | Mint (_, os) -> os
    | Consume { authority = o; _ } | Exchange (_, o) | Store (_, _, o) | Bitnot o | Convert { operand = o; _ }
-   | Component (o, _) | Length o | Zero_range o | Assume_init o -> [o]
+   | Component (o, _) | Length o | Zero_range o | Assume_init o
+   | Expect_case { value = o; _ } -> [o]
    | Copy_range { target; source } -> [target; source]
    | Compute (_, os) | Machine { operands = os; _ } -> os
    | Fence _ | Cpu_event _ -> []
@@ -800,6 +804,8 @@ let op_text (f : func) : op -> string =
         Printf.sprintf "copy_range %s := %s" (operand_text target) (operand_text source)
     | Zero_range o -> "zero_range " ^ operand_text o
     | Assume_init o -> "assume_init " ^ operand_text o
+    | Expect_case { value; variant; case } ->
+        Printf.sprintf "expect_case %s %s::%s" (operand_text value) variant case
     | Fence f -> "fence " ^ (match f with
         | Signal_fence -> "signal" | Dma_publish -> "dma_publish"
         | Dma_consume -> "dma_consume")

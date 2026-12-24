@@ -45134,6 +45134,9 @@ let ir_ownership_tests =
     refused "#2315: a fresh holder used whole" "taken out with field_take" []
       "fn f() { let mut h = two(); done(field_take(h.a)); done(field_take(h.b));
          h = two(); done2(h); }";
+    refused "#2306: field_put of a value made from the old one" "may still hold its value" []
+      "fn conv(t: sink Tok[n]) -> Tok[n] { return t; }
+       fn f() { let mut h = two(); field_put(h.a, conv(field_take(h.a))); done2(h); }";
     accepted "control: a holder is discharged field by field" []
       "fn f() { let h = two(); done(field_take(h.a)); done(field_take(h.b)); }";
     refused "an ordinary field of a holder whose owner is out" "already consumed"
@@ -45160,6 +45163,14 @@ let ir_ownership_tests =
        fn take() -> Guard[&lock] { let mut g: Guard[&lock] = { 0 }; return g; }
        fn give(g: sink Guard[&lock]) { }
        fn f() { let g = take(); give(g); guarded_ref(g, state.count) = 1; }";
+    accepted "#2306: place_is_full with an index that gives up the guard"
+      ["used after move: g, all paths"]
+      "let mut lk: usize; linear struct Gd[l: addr] { private cpu: usize; }
+       struct Rec { private pin: Place(exists n: usize. Tok[n]) guarded_by(lk); }
+       private let mut recs: [Rec; 4];
+       fn take() -> Gd[&lk] { let mut g: Gd[&lk] = { 0 }; return g; }
+       fn give(g: sink Gd[&lk]) -> {0..<4 as usize} { return 1; }
+       fn f() -> bool { let g = take(); return place_is_full(g, recs[give(g)].pin); }";
     (* What a put gives back was proved empty; what a take gives back is not. *)
     accepted "control: a put into a place known to be empty" []
       (cell ^ "fn f() { let g = lock(&cell.mutex);
@@ -45284,6 +45295,186 @@ let ir_ownership_tests =
       Alcotest.(check (list string)) "control" [] (borrows (turn "n = s[0]; done(t);"));
       Alcotest.(check (list string)) "owners" [] (listed (turn "n = s[0]; done(t);" ^ kept)))
   ]
+
+(* GitHub issue #2136: `let Place::Empty = place_put(...)` claims that the
+   place is empty (#2334, #2311, #2310, #2306, #2249). Each program that puts
+   into a place that may be full is listed, and the interpreter, which looks
+   at what the exchange gave back, stops at the claim. The control beside it
+   is not listed and runs to its end. *)
+let ir_place_tests =
+  let base = "private let mut lk: usize; private let mut live: usize; private let mut sel: usize;
+    linear struct Gd[l: addr] { private cpu: usize; }
+    linear struct Pin[n: usize] { private id: usize @ n; }
+    struct Rec { private pin: Place(exists n: usize. Pin[n]) guarded_by(lk); }
+    private let mut rec: Rec; private let mut rec2: Rec; private let mut rp: *Rec;
+    private let mut recs: [Rec; 4]; let arr: [usize; 3] = { 0, 1, 2 };
+    generic variant Maybe(T: type) { Nothing; Just(T); }
+    fn take() -> Gd[&lk] { lk = 1; let mut g: Gd[&lk] = { 0 }; return g; }
+    fn give(g: sink Gd[&lk]) { let c = g.cpu; lk = 0; }
+    fn pin_new() -> Pin[0] { live = live + 1; let mut p: Pin[0] = { 0 }; return p; }
+    fn pin_end(p: sink Pin[n]) { let i = p.id; live = live - 1; }
+    fn end_old(x: Place(exists n: usize. Pin[n])) -> usize {
+      match x { Place::Empty => {} Place::Full(p) => { pin_end(p); } } return 3; }
+    fn items(x: Place(exists n: usize. Pin[n])) -> []const usize {
+      let n = end_old(x); return arr[0..<3]; }
+    fn next(x: Place(exists n: usize. Pin[n])) -> Pin[0] { let n = end_old(x); return pin_new(); }
+    fn fill(g: borrow Gd[&lk]) -> usize { return end_old(place_put(g, rec.pin, pin_new())); }
+    fn spare(g: borrow Gd[&lk]) -> Pin[0] { let n = fill(g); return pin_new(); }
+    fn other() { let k = take(); let n = fill(k); give(k); }
+    fn filled(t: (Gd[&lk], usize)) -> Gd[&lk] { let (g, n) = t; let m = fill(g); return g; }
+    fn turn(m: Maybe(Gd[&lk])) -> Maybe(Gd[&lk]) { match m {
+      Maybe::Nothing => { return Maybe::Nothing; }
+      Maybe::Just(g) => { give(g); other(); return Maybe::Just(take()); } } }
+    fn swap(x: Place(exists n: usize. Pin[n]), p: Pin[0]) -> Pin[0] {
+      let n = end_old(x); return p; }
+    fn move_rp() { rp = &rec2; }
+    fn cur() -> *Rec { if (sel == 0) { return &rec; } return &rec2; }
+    linear struct Owner[p: usize] { private slot: {0..<4 as usize} @ p; }
+    fn owner(slot: {0..<4 as usize} @ p) -> Owner[p] { let mut o: Owner[p] = { slot }; return o; }
+    fn owner_end(o: sink Owner[p]) { }
+    fn rec_of(o: borrow Owner[p]) -> &mut Rec @ p { return &recs[o.slot]; }
+    fn rec_also(o: borrow Owner[p]) -> &mut Rec @ p { return &recs[o.slot]; }
+    " in
+  let put = "let Place::Empty = place_put(g, rec.pin, pin_new());" in
+  let checked = "let k = end_old(place_put(g, rec.pin, pin_new()));" in
+  let empty = "let n = end_old(place_take(g, rec.pin));" in
+  let source ?(helper = "") body = base ^ helper ^ "fn main() -> i32 { rp = &rec; let mut g = take(); " ^ body ^
+    " let e = end_old(place_take(g, rec.pin)); let f = end_old(place_take(g, rec2.pin));
+      give(g); return live as i32; }" in
+  let lowered src =
+    Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
+    let prog = Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
+        (Publish_record.run (Region_builtin.run ~enabled:false (parse src))))) in
+    Type_inf.fault_ownership := true; Expr_types.enabled := true;
+    Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false;
+        Expr_types.enabled := false; Expr_types.reset ()) (fun () ->
+      let types = Type_inf.infer_program prog in
+      let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:["main"] types prog in
+      List.iter (fun (what, u) ->
+        Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
+      program) in
+  let rows program = List.map (fun (x : Ir_ownership.finding) ->
+      Printf.sprintf "%s: %s" (Ir_ownership.form_text x.form) x.name)
+      (Ir_ownership.findings program) in
+  let run program =
+    let entry = match program.Ir.entries with
+      | [Ir.Entry key] -> key | _ -> Alcotest.fail "no single main" in
+    Ir_interp.run ~limit:100_000 program ~entry ~output:(fun _ _ -> ()) in
+  let full ?(place = "rec.pin") ?helper name body =
+    Alcotest.test_case name `Quick (fun () ->
+      let program = lowered (source ?helper body) in
+      Alcotest.(check (list string)) "rows" ["put into a place that may be full: " ^ place]
+        (rows program);
+      match run program with
+        | Ir_interp.Stopped r when r.kind = Ir_interp.Violation
+            && contains_substring r.reason "claimed to be 'Empty' holds 'Full'" -> ()
+        | Stopped r -> Alcotest.fail (Ir_interp.report_text r)
+        | Finished n -> Alcotest.failf "it ran to the end with status %d" n) in
+  let ok name body = Alcotest.test_case name `Quick (fun () ->
+      let program = lowered (source body) in
+      Alcotest.(check (list string)) "rows" [] (rows program);
+      match run program with
+      | Ir_interp.Finished n -> Alcotest.(check int) "pins lost" 0 n
+      | Stopped r -> Alcotest.fail (Ir_interp.report_text r)) in
+  let bound = "end_old(place_take(g, rec.pin))" in
+  [ (* #2334: a take in the header of a loop *)
+    full "#2334: a take in the bound of a for" ("for i: usize in 0..<" ^ bound ^ " { " ^ put ^ " }");
+    full "#2334: a take in the collection of a for-in"
+      ("for x in items(place_take(g, rec.pin)) { " ^ put ^ " }");
+    full "#2334: a put after a loop whose body fills the place"
+      ("for i: usize in 0..<" ^ bound ^ " { " ^ checked ^ " } " ^ put);
+    full "#2334: a while is left after a put"
+      ("while (" ^ bound ^ " == 3) { " ^ put ^ " break; } " ^ put);
+    full "#2334: a while is left on one path after a put"
+      ("while (" ^ bound ^ " == 3) { " ^ put ^ " if (lk == 1) { break; } } " ^ put);
+    full "a put in each turn" ("for i: usize in 0..<3 { " ^ put ^ " }");
+    full "a put on one path" ("if (" ^ bound ^ " == 3) { " ^ put ^ " } " ^ put);
+    ok "#2334 control: the displaced value is matched"
+      ("for i: usize in 0..<" ^ bound ^ " { " ^ checked ^ " }");
+    ok "#2334 control: a take in each turn" ("for i: usize in 0..<3 { " ^ empty ^ put ^ " }");
+    ok "#2334 control: the condition takes before every put"
+      ("let mut i: usize = 0; while (" ^ bound ^ " + i < 6) { i = i + 1; " ^ put ^ " }");
+    (* #2311: the name means another record at the put *)
+    full ~place:"rp.pin" "#2311: a global pointer changes in a call"
+      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(place_take(g, rp.pin));
+       move_rp(); let Place::Empty = place_put(g, rp.pin, pin_new());";
+    full ~place:"rp.pin" "#2311: a global pointer is assigned"
+      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(place_take(g, rp.pin));
+       rp = &rec2; let Place::Empty = place_put(g, rp.pin, pin_new());";
+    full ~place:"cur().pin" "#2311: an accessor reads a global"
+      "let n = end_old(place_put(g, rec2.pin, pin_new())); let m = end_old(place_take(g, cur().pin));
+       sel = 1; let Place::Empty = place_put(g, cur().pin, pin_new());";
+    full ~place:"rp.pin" "#2311: place_borrow through a global pointer"
+      "let n = end_old(place_put(g, rec2.pin, pin_new()));
+       let m = end_old(place_put(g, rp.pin, pin_new()));
+       match place_borrow(g, rp.pin) { Place::Empty => {} Place::Full(x) => { move_rp(); } }";
+    full ~place:"lp.pin" "a local pointer is assigned"
+      "let mut lp: *Rec = &rec; let n = end_old(place_put(g, rec2.pin, pin_new()));
+       let m = end_old(place_take(g, lp.pin)); lp = &rec2;
+       let Place::Empty = place_put(g, lp.pin, pin_new());";
+    ok "a local pointer that stays" "let mut lp: *Rec = &rec2; lp = &rec;
+       let m = end_old(place_take(g, lp.pin)); let Place::Empty = place_put(g, lp.pin, pin_new());";
+    full ~place:"recs[i].pin" "an index is assigned"
+      "let mut i: {0..<4 as usize} = 1; let n = end_old(place_put(g, recs[2].pin, pin_new()));
+       let m = end_old(place_take(g, recs[i].pin)); i = 2;
+       let Place::Empty = place_put(g, recs[i].pin, pin_new());
+       let k = end_old(place_take(g, recs[2].pin));";
+    ok "an index that stays"
+      "let i: {0..<4 as usize} = 1; let m = end_old(place_take(g, recs[i].pin));
+       let Place::Empty = place_put(g, recs[i].pin, pin_new());
+       let k = end_old(place_take(g, recs[i].pin));";
+    ok "#2311 control: matched" "let m = end_old(place_take(g, rp.pin)); move_rp();
+       let n = end_old(place_put(g, rp.pin, pin_new()));";
+    ok "#2311 control: a global struct" (empty ^ put);
+    (* #2310: the guard is another one at the put *)
+    full "#2310: the guard is given up and taken again"
+      (empty ^ "let h = g; give(h); other(); g = take(); " ^ put);
+    full "#2310: a put under the guard's other name"
+      (empty ^ "let h = g; let m = fill(h); g = h; " ^ put);
+    full "#2310: the guard goes through a tuple" (empty ^ "g = filled((g, 1)); " ^ put);
+    full "#2310: the guard goes through a variant"
+      (empty ^ "match turn(Maybe::Just(g)) { Maybe::Nothing => { return 0; }
+         Maybe::Just(k) => { g = k; } } " ^ put);
+    full "#2310: the guard changes in the arm of place_borrow"
+      "let n = fill(g); match place_borrow(g, rec.pin) { Place::Empty => {}
+         Place::Full(x) => { let h = g; give(h); other(); g = take(); } }";
+    ok "#2310 control: matched" (empty ^ "let h = g; give(h); other(); g = take(); " ^ checked);
+    ok "#2310 control: taken again"
+      (empty ^ "let h = g; give(h); other(); g = take(); let m = " ^ bound ^ "; " ^ put);
+    (* #2306: an operand of the put changes the place *)
+    full "#2306: the value fills the place"
+      (empty ^ "let Place::Empty = place_put(g, rec.pin, spare(g));");
+    full "#2306: a part of the value puts into the place" (empty ^
+      "let Place::Empty = place_put(g, rec.pin, swap(place_put(g, rec.pin, pin_new()), pin_new()));");
+    ok "#2306: the value takes the content out"
+      "let Place::Empty = place_put(g, rec.pin, next(place_take(g, rec.pin)));";
+    ok "#2306 control: matched" (empty ^ "let m = end_old(place_put(g, rec.pin, spare(g)));");
+    (* #2249: two names for one place *)
+    full ~place:"recs[1].pin" "a put through an index into a part of the array"
+      "let n = end_old(place_take(g, recs[1].pin)); let part: *Rec = &recs[1];
+       let m = end_old(place_put(g, part[0].pin, pin_new()));
+       let Place::Empty = place_put(g, recs[1].pin, pin_new());";
+    ok "a put at another constant index"
+      "let n = end_old(place_take(g, recs[1].pin));
+       let m = end_old(place_put(g, recs[2].pin, pin_new()));
+       let Place::Empty = place_put(g, recs[1].pin, pin_new());
+       let k = end_old(place_take(g, recs[1].pin));";
+    full ~place:"rec_of(o).pin" "#2249: a put through another accessor"
+      "let o = owner(1); let n = end_old(place_take(g, rec_of(o).pin));
+       let m = end_old(place_put(g, rec_also(o).pin, pin_new()));
+       let Place::Empty = place_put(g, rec_of(o).pin, pin_new()); owner_end(o);";
+    full ~place:"rec_of(a).pin" "#2249: two parameters name one owner"
+      ~helper:"fn two(g: borrow Gd[&lk], a: borrow Owner[p], b: borrow Owner[q]) {
+        let n = end_old(place_take(g, rec_of(a).pin));
+        let m = end_old(place_put(g, rec_of(b).pin, pin_new()));
+        let Place::Empty = place_put(g, rec_of(a).pin, pin_new()); } "
+      "let o = owner(1); two(g, o, o); owner_end(o);";
+    ok "#2249 control: one accessor"
+      "let o = owner(1); let n = end_old(place_take(g, rec_of(o).pin));
+       let m = end_old(place_put(g, rec.pin, pin_new()));
+       let k = end_old(place_take(g, rec.pin)); let j = end_old(place_take(g, rec_of(o).pin));
+       let Place::Empty = place_put(g, rec_of(o).pin, pin_new());
+       let l = end_old(place_take(g, rec_of(o).pin)); owner_end(o);" ]
 
 (* GitHub issue #2135: the list of what breaks a rule for borrows
    (docs/BORROW_LIST.md). Each planted program breaks one rule and must be
@@ -47303,6 +47494,7 @@ let named_groups_unisolated = [
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;
   "ir-ownership", ir_ownership_tests;
+  "ir-places", ir_place_tests;
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;
   "process-run-guard-callers", process_run_guard_policy_tests;

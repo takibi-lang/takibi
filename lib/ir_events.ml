@@ -40,7 +40,8 @@ let of_op op =
   | Cpu_begin _ | Cpu_end _ -> []
   | Fence _ | Cpu_event _ -> []
   | Binary { left; right; _ } -> takes [left; right]
-  | Bitnot o | Component (o, _) | Length o | Zero_range o | Assume_init o ->
+  | Bitnot o | Component (o, _) | Length o | Zero_range o | Assume_init o
+  | Expect_case { value = o; _ } ->
       takes [o]
   | Convert { operand; _ } -> takes [operand]
   | Aggregate (_, os) | Compute (_, os) | Mint (_, os) -> takes os

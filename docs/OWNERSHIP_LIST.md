@@ -35,6 +35,7 @@ main.exe FILES ... --internal-ir-ownership list.tsv -o out.o
 | lost: result not used | a call's result that nothing takes |
 | held at a call that does not return | and that is not declared `kernel_stop` |
 | held in a loop without an exit | see below |
+| put into a place that may be full | `let Place::Empty = place_put(...)` that is not proved, see below |
 
 Only linear and `must_use` values can be lost. An affine value may be dropped.
 
@@ -61,7 +62,8 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 ## What a missing row does not mean
 
 - An owner in a global, behind a pointer or in an array element is not
-  followed: a `Place`, a pool, the slot of a DMA record.
+  followed: a pool, the slot of a DMA record. Of a `Place` only whether it is
+  empty is known, see below.
 - Bodies that the compiler generates for regions and protocols are left out.
 - A slice or a pointer that outlives its owner is a matter of borrows
   ([BORROW_LIST.md](BORROW_LIST.md)).
@@ -85,7 +87,6 @@ rules for ownership and for handles are compared.
 | a fresh holder is stored and used whole (#2315) | refuses | no row | the compiler refuses a correct program |
 | the body of a loop makes what the condition consumes (#2268) | refuses | no row | the compiler refuses a correct program |
 | one call borrows a value and consumes it | refuses | no row; the borrow list has it | belongs to borrows |
-| `let Place::Empty = place_put(...)` where the place may be full | refuses | no row | not followed: the content of a place |
 | a linear `let` without a value, an assignment to a `sink` parameter, a missing `return` | refuses | no row | a rule of form, which stays in the type checker |
 | code after a call that does not return | checks it | does not: it is never reached | decided, see below |
 
@@ -109,32 +110,43 @@ analysis refuses programs. A stop of the kernel is a function declared
 
 ## The content of a place
 
-`let Place::Empty = place_put(g, p, v)` says that `p` was empty. The compiler
-proves it with a fact for the guard `g` and the place `p`. The IR has the put,
-but neither the claim nor the fact, so this list accepts every such put. A
-proposal for both:
+`let Place::Empty = place_put(g, p, v)` says that `p` was empty. The IR has
+the claim as an instruction, `expect_case %r Place::Empty`, for the result of
+the exchange. The list reports a claim that some path does not prove, and
+`moved` is where the proof ended. The reference interpreter checks the claim
+when it runs. `lib/ir_places.ml` has the proof:
 
-- **The claim** is an instruction: `expect_case %r Place::Empty`, for the
-  result of the exchange. It takes the value. The list then reports a put into
-  a place that may be full, and the reference interpreter can check the claim
-  at run time.
-- **The fact** needs no instruction. An `Exchange` that stores `Place::Empty`
-  makes the place empty while its guard is held, and one that stores
-  `Place::Full` ends that. The state of a place is one more part, named by the
-  local that holds the guard and by the path of the place.
-- **It ends** when the guard is given away, stored over or lent to another
-  call, which could fill the place. Paths join as they do for owners, so a
-  fact holds only if it holds on every path, and a loop needs no special rule.
-- **Two places are the same** when they have the same global root, the same
-  fields, and indices that are the same IR value or loads of a local that is
-  not written between them. A place behind an accessor call is the hard case:
-  two calls give two values. The compiler accepts them when the function and
-  its unwritten arguments are the same, so the IR has to say that about a call.
+- **The fact** is about the local that holds the guard and the name of the
+  place. An exchange that stores `Place::Empty` makes it.
+- **The name of a place** is made of what selects it: a global, fields,
+  constants, reads of locals and immutable globals, and calls of an accessor.
+  An accessor is a function whose result type names a parameter's index
+  (`-> &mut Rec @ p`). That it returns the same record for the same `p` is
+  trusted. A place reached through a mutable global, or through a function
+  whose signature does not say which record it returns, has no name and so no
+  fact.
+- **It ends** when a local that the name reads is written, when the guard is
+  given away, stored over or lent to another call, and when a put fills a place
+  that may be the same one: the same field, unless the two are in different
+  globals or at different constant indices of one array.
+- It holds only if it holds on every path, so a loop needs no rule of its own.
+- It is asked for after the operands of the put have run, at the exchange.
 
-A handle and its witness have the same shape, and the list follows them this
-way: a fact about a value that lasts while a local is held, and that some calls
-end.
+Compared with the compiler, which has its own proof:
 
-`test/test_takibi.ml`, group `ir-ownership`, has a program for each form, with
+| Program | The compiler | This list | Class |
+| --- | --- | --- | --- |
+| a loop's bound, collection or condition takes the value, its body puts one (#2334) | accepts | put into a place that may be full | hole in the compiler |
+| a global pointer, or what an accessor without a parameter reads, changes between (#2311) | accepts | the same | hole in the compiler |
+| the guard is moved away and assigned again (#2310) | accepts | the same | hole in the compiler |
+| the value of the put fills the place (#2306) | accepts | the same | hole in the compiler |
+| another name of the place is filled between (#2249) | accepts | the same | hole in the compiler |
+| the value of the put empties the place (#2306) | refuses | no row | the compiler refuses a correct program |
+| the place is behind a local pointer or an index that is not written between | refuses | no row | the compiler refuses a correct program |
+
+A place that is an element of an array (`place_put(a[i], v)`) is an operation
+of the region library and has no fact.
+
+`test/test_takibi.ml`, groups `ir-ownership` and `ir-places`, has a program for each form, with
 a correct one beside it. `Type_inf.fault_ownership` lets the programs that the
 compiler refuses reach the common IR; only the tests set it.

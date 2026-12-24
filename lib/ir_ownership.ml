@@ -41,6 +41,7 @@ type handles = {
 
 type program = {
   handles : handles;
+  places : Ir_places.program;
   stops : (string, unit) Hashtbl.t;   (* the functions declared kernel_stop *)
   structs : (string, (string * Ast.type_expr) list) Hashtbl.t;
   variants : (string, string list * (string * Ast.type_expr option) list) Hashtbl.t;
@@ -146,6 +147,7 @@ type form =
   | Held_without_return
       (* at a call that does not return and is no declared stop of the kernel *)
   | Held_in_endless_loop      (* no path leads from there to a return *)
+  | Place_may_be_full         (* a put that claims to displace nothing *)
 
 let form_text = function
   | Used_after_move -> "used after move"
@@ -157,6 +159,7 @@ let form_text = function
   | Lost_result -> "lost: result not used"
   | Held_without_return -> "held at a call that does not return"
   | Held_in_endless_loop -> "held in a loop without an exit"
+  | Place_may_be_full -> "put into a place that may be full"
 
 type finding = {
   func : string;
@@ -179,6 +182,9 @@ let rec ended_elsewhere (at : Ast.loc) t = match Ir_lower.shape t with
        | Some file -> not (Module_scope.visible ~decl_file:file at)
        | None -> false)
   | _ -> false
+
+(* What holds at one point of a function. *)
+type flow = { parts : status Parts.t; places : Ir_places.state }
 
 let analyse p (f : func) ~report =
   let locals = Hashtbl.create 16 and defs = Hashtbl.create 64 in
@@ -398,40 +404,48 @@ let analyse p (f : func) ~report =
          | _ -> state)
     | _ -> state in
 
+  let places = Ir_places.context p.places f in
+  let step flow (i : instr) =
+    let known = match places with
+      | None -> flow.places
+      | Some ctx ->
+          (match i.op with
+           | Expect_case { value = Value id as o; _ } ->
+               (match Ir_places.displaced flow.places o, Hashtbl.find_opt defs id with
+                | Unknown ended, Some { op = Exchange (place, _); _ } ->
+                    add Place_may_be_full ~certain:false ?moved_at:ended i.loc
+                      (Ir_places.text ctx locals place)
+                | _ -> ())
+           | _ -> ());
+          Ir_places.step ctx flow.places i in
+    { parts = step flow.parts i; places = known } in
+  let join a b = { parts = join a.parts b.parts; places = Ir_places.join a.places b.places } in
+  let same a b = Parts.equal (=) a.parts b.parts && Ir_places.equal a.places b.places in
   let blocks = Hashtbl.create 16 in
   List.iter (fun (b : block) -> Hashtbl.replace blocks b.label b) f.blocks;
   let incoming = Hashtbl.create 16 and pending = Queue.create () in
   let entry = (List.hd f.blocks).label in
-  Hashtbl.replace incoming entry
+  Hashtbl.replace incoming entry { places = Ir_places.start; parts =
     (List.fold_left (fun state (l : local) -> match l.kind with
       | Param _ -> List.fold_left (fun state (part, _) ->
           Parts.add (l.local_id, part) filled state) state (parts_of l.local_id)
-      | Binding | Slot -> state) Parts.empty f.locals);
+      | Binding | Slot -> state) Parts.empty f.locals) };
   Queue.add entry pending;
-  (* The state only grows, over the parts of the function's locals. *)
+  (* The state only grows, over the parts of the function's locals; what is
+     known of places only shrinks. *)
   while not (Queue.is_empty pending) do
     let b = Hashtbl.find blocks (Queue.pop pending) in
     let state = List.fold_left step (Hashtbl.find incoming b.label) b.instrs in
     List.iter (fun target ->
-      let state = along state b target in
+      let state = { state with parts = along state.parts b target } in
       let next = match Hashtbl.find_opt incoming target with
         | None -> state | Some old -> join old state in
-      if Option.fold ~none:true ~some:(fun old -> not (Parts.equal (=) old next))
+      if Option.fold ~none:true ~some:(fun old -> not (same old next))
            (Hashtbl.find_opt incoming target) then begin
         Hashtbl.replace incoming target next; Queue.add target pending end)
       (List.sort_uniq compare (successors b.term))
   done;
   (incoming, step, lose, owed, add)
-
-(* `let Place::Empty = place_put(...)` drops what the exchange gives back. That
-   it was empty is a fact about the place, whose content is not followed here;
-   the rule that proves it is in lib/type_inf.ml. *)
-let is_put defs = function
-  | Exchange (_, Value id) ->
-      (match Hashtbl.find_opt defs id with
-       | Some { op = Aggregate (Variant_value (_, "Full"), _); _ } -> true
-       | _ -> false)
-  | _ -> false
 
 (* Values that no instruction takes. Every use of an unnamed owner is in the
    expression that made it, so whether one exists does not depend on a path. *)
@@ -439,14 +453,12 @@ let unused reached (f : func) add =
   let taken = Hashtbl.create 64 in
   let note = List.iter (function
     | Ir_events.Takes (Value id) -> Hashtbl.replace taken id () | _ -> ()) in
-  let defs = Hashtbl.create 64 in
   List.iter (fun (b : block) ->
-    List.iter (fun (i : instr) ->
-      Hashtbl.replace defs i.id i; note (Ir_events.of_op i.op)) b.instrs;
+    List.iter (fun (i : instr) -> note (Ir_events.of_op i.op)) b.instrs;
     note (Ir_events.of_term b.term)) f.blocks;
   List.iter (fun (b : block) -> if Hashtbl.mem reached b.label then
     List.iter (fun (i : instr) -> match i.ty with
-      | Some t when must_end t && not (Hashtbl.mem taken i.id) && not (is_put defs i.op) ->
+      | Some t when must_end t && not (Hashtbl.mem taken i.id) ->
           add Lost_result ~certain:true ?moved_at:None i.loc (Ir.type_text t)
       | _ -> ()) b.instrs) f.blocks
 
@@ -488,7 +500,7 @@ let is_written (f : func) =
   not (Ir_lower.is_generated file)
 
 let findings (program : Ir.program) =
-  let p = { handles = handles_of program; stops = Hashtbl.create 8; structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
+  let p = { handles = handles_of program; places = Ir_places.program_of program; stops = Hashtbl.create 8; structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
   List.iter (function
     | Struct { name; fields; _ } -> Hashtbl.replace p.structs name fields
     | Variant { name; types; cases; _ } -> Hashtbl.replace p.variants name (types, cases)
@@ -508,7 +520,7 @@ let findings (program : Ir.program) =
     List.iter (fun (b : block) -> match Hashtbl.find_opt incoming b.label with
       | None -> ()
       | Some state ->
-          let state = List.fold_left step state b.instrs in
+          let state = (List.fold_left step state b.instrs).parts in
           match b.term with
           | Return _ -> lose Lost_at_return b.term_loc state owed
           (* Nobody needs the value after a stop of the kernel (#2136). *)
@@ -516,7 +528,7 @@ let findings (program : Ir.program) =
           | Unreachable -> lose Held_without_return b.term_loc state owed
           | Goto _ | Branch _ | Switch _ -> ()) f.blocks;
     List.iter (fun (b : block) ->
-      lose Held_in_endless_loop b.term_loc (Hashtbl.find incoming b.label) owed)
+      lose Held_in_endless_loop b.term_loc (Hashtbl.find incoming b.label).parts owed)
       (endless_entries f incoming);
     unused incoming f add end) program.functions;
   List.sort compare (Hashtbl.fold (fun x () acc -> x :: acc) found [])

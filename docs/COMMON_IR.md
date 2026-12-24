@@ -13,6 +13,7 @@ Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/ir_interrupts.ml` (where interrupts are masked),
 `lib/region_spec.ml` (what each region and pool operation does),
 `lib/ir_events.ml` (what each instruction does to places and values),
+`lib/ir_places.ml` (which places are known to be empty),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape
@@ -436,6 +437,7 @@ Until then the operation is reported as unsupported.
 | pass an authority to a `sink` or by-value parameter | `Consume`, then `Call` | 3 |
 | `guarded_ref(g, p)` | an access or borrow `Under Guard` | 3 |
 | `place_take`, `place_put`; `place_borrow` is a take and a put | `Exchange` `Under Guard` | 3 |
+| `let Place::Empty = place_put(...)` | the same `Exchange`, then `Expect_case`: a claim about what it gave back | 3 |
 | `place_is_full` | `Discriminant` `Under Guard` | 3 |
 | `field_take`, `field_put` | `Load move`, `Store` | 3 |
 | `preempt_off (c) { }` | `Cpu_begin`, `Cpu_end`, and calls of the kernel's enter and exit functions | 3 |

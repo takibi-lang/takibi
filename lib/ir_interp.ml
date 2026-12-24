@@ -1431,6 +1431,15 @@ let rec instruction m frame (i : Ir.instr) : value =
         (writable m range);
       Nothing
   | Assume_init o -> ignore (readable m (extent m frame o)); Nothing
+  | Expect_case { value = o; case; _ } ->
+      (match value o, form m (type_ o) with
+       | Whole b, Variant_form cases ->
+           let tag = Int64.to_int (get_word b 0 4 ~signed:false) in
+           if tag <> find_case cases (text (type_ o)) case then
+             violation "a value that is claimed to be '%s' holds '%s'" case
+               (Option.fold ~none:"no case" ~some:fst (List.nth_opt cases tag));
+           Nothing
+       | _ -> refuse "internal: the case of '%s'" (text (type_ o)))
   | Exchange (place, o) ->
       let content = value o in
       let spot = target_of m frame place in

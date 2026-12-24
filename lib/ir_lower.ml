@@ -1133,6 +1133,10 @@ and placeholder st s names =
 and lower_stmt st (s : stmt) =
   let ids () = Local_bindings.ids_for_stmt st.info.bindings s in
   match s.desc with
+  | Expr e when Generic_variant.is_proven_empty_put e ->
+      let old = value st plain e in
+      perform st (Generic_variant.place_borrow_source_loc e.loc)
+        (Expect_case { value = old; variant = Generic_variant.place_name; case = "Empty" })
   | Expr e -> ignore (value st plain e)
   | Yield e ->
       (match st.yield_to with
