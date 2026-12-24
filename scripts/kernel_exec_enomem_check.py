@@ -391,7 +391,7 @@ def read_error_after_commit(serial):
     kept = b"exec-enomem: cpu 0 returned ENOMEM and this image kept running\n"
     before = text().count(kept)
     exec_after_marker(serial, "read-error")
-    mapped = gdb.Breakpoint("process_image_map_ext2_in_root")
+    mapped = gdb.Breakpoint("process_image_map_in_root")
     mapped.thread = 1
     reach(mapped, "read-error-map")
     mapped.delete()

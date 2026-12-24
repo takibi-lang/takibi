@@ -4,6 +4,7 @@ truncated program header: PASS
 ELFCLASS64 ident: PASS
 EM_AARCH64: PASS
 ET_REL: PASS
+ET_EXEC: PASS
 ELF64 phentsize: PASS
 no program headers: PASS
 17 program headers: PASS
@@ -14,3 +15,6 @@ incongruent alignment: PASS
 non-power-of-two alignment: PASS
 segment past span bound: PASS
 entry at extent: PASS
+plan segment: PASS
+two segments in one page: PASS
+two segments in two pages: PASS

@@ -580,7 +580,7 @@ WINDOWS["1211"] = {
     "words": ("let mut race_1211_slept: AtomicWord;\n"
               "let mut race_1211_met: AtomicWord;\n"),
     "prepare": [
-        ("init/exec.tkb",
+        ("init/init_process.tkb",
          "    terminal_io_receive(guard, c);\n"
          "    process_run_unlock(guard);\n",
          "    terminal_io_receive(guard, c);\n"

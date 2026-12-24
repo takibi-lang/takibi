@@ -1024,14 +1024,14 @@ fn exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
     if (plan.interpreter_length < EXEC_MUSL_INTERPRETER_LENGTH) {
         return false;
     }
-    let image: []u8 = plan.image;
+    let image: []const u8 = plan.image;
     let offset: usize = plan.interpreter_offset;
     if (offset > image.len ||
         EXEC_MUSL_INTERPRETER_LENGTH > image.len - offset) {
         return false;
     }
     let expected: [const u8; EXEC_MUSL_INTERPRETER_LENGTH..] = exec_musl_interpreter();
-    let actual: []u8 = image[offset..<image.len];
+    let actual: []const u8 = image[offset..<image.len];
     for index: usize in 0..<EXEC_MUSL_INTERPRETER_LENGTH {
         if (index < actual.len) {
             if (actual[index] != expected[index]) { return false; }

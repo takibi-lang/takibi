@@ -332,7 +332,8 @@ buffers and a write's staged block numbers, a pool of `KERNEL_MAX_CORES`
 slots since GitHub issue #638: an operation acquires a slot at entry as a
 linear `Ext2Slot` and releases it at exit, so two operations never share one
 even when one blocks on the device); `elf64.tkb`'s
-`ELF_IDENT_MAGIC` (a constant table, not mutable runtime state in practice).
+`ELF_IDENT_MAGIC` and `elf32.tkb`'s `ELF32_IDENT_MAGIC` (constant tables, not mutable
+runtime state in practice).
 
 `ext2/ext2.tkb`'s `ext2_fenced` and the pending blocks (GitHub issue #595) are
 one kernel-wide word and one operation's worth of block numbers: the kernel

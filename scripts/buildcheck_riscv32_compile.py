@@ -108,7 +108,8 @@ SOURCES = [
 # riscv32 image names the functions that stand for those callers, so the
 # unused-function check still runs on the rest of it.
 ENTRIES = {
-    "kernel/fs/elf32.tkb": ["elf32_validate_with_length"],
+    "kernel/fs/elf32.tkb": ["kernel_elf32_header_copy",
+                            "kernel_elf32_program_header_copy"],
     "kernel/lib/user_abi.tkb": ["user_abi_word_bytes"],
     "kernel/lib/user_abi_layout.tkb": [
         "user_abi_timespec_bytes", "user_abi_timespec_seconds_offset",

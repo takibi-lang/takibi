@@ -1524,7 +1524,7 @@ direct early-boot path and activation/access preemption spans. Reaper and
 exec-return restoration derive current authority anew rather than turning
 a saved root snapshot into permission.
 
-Image mapping is a separate operation: `process_image_map_ext2_in_root`
+Image mapping is a separate operation: `process_image_map_in_root`
 passes its explicit target through `process_image_map_current` and page
 installation, while pair mapping carries the same target through both ELF
 plans. `ProcessImagePages.root` retains that target for install, unmap and

@@ -546,7 +546,9 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/drivers/serial/terminal_echo_ring.tkb \
 	kernel/drivers/serial/terminal_io.tkb \
 	kernel/drivers/serial/terminal_state.tkb \
+	kernel/fs/elf32.tkb \
 	kernel/fs/elf64.tkb \
+	kernel/fs/elf_plan.tkb \
 	kernel/fs/ext2/ext2.tkb \
 	kernel/fs/ext2/mutation_lock.tkb \
 	kernel/fs/ext2/ext2_syscall.tkb \
@@ -555,6 +557,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/init/boot_prologue.tkb \
 	kernel/init/contention_probes.tkb \
 	kernel/init/exec.tkb \
+	kernel/init/init_process.tkb \
 	kernel/init/ext2_fixture.tkb \
 	kernel/init/pool_space.tkb \
 	kernel/init/secondary_boot.tkb \
@@ -780,8 +783,12 @@ LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIV
 # these transitively at compile time) for the tests above that `use` a shared file
 # outside their own directory.
 $(LINUX_USER_DIR)/checked_usize/checked_usize_exe.o: $(LINUX_USER_DIR)/common/checked_usize.tkb
-$(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb kernel/fs/elf64.tkb
-$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: kernel/fs/elf32.tkb
+# GitHub issue #1563: the kernel's ELF rules, tested once in each class.
+ELF_PLAN_TKB := kernel/fs/elf_plan.tkb kernel/fs/elf64.tkb kernel/fs/elf32.tkb kernel/lib/user_abi.tkb
+$(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb $(ELF_PLAN_TKB)
+$(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
+$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: $(ELF_PLAN_TKB) kernel/arch/riscv/kernel/user_abi_current.tkb
+$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 $(LINUX_USER_DIR)/user_abi/user_abi_exe.o: kernel/lib/user_abi.tkb kernel/lib/user_abi_layout.tkb kernel/lib/user_abi_words.tkb
 $(LINUX_USER_DIR)/syscall_rv32/syscall_rv32_exe.o: kernel/lib/syscall_number_rv32.tkb
 $(LINUX_USER_DIR)/page_pool/page_pool_exe.o: $(LINUX_USER_DIR)/page_pool/page_pool_core.tkb
@@ -1431,7 +1438,7 @@ KERNEL_PROCESS_IMAGE_TKB := $(KERNEL_DIR)/mm/process_image.tkb
 KERNEL_PROCESS_TKB      := $(KERNEL_DIR)/kernel/process.tkb
 KERNEL_FD_TABLE_TKB     := $(KERNEL_DIR)/kernel/fd_table.tkb
 KERNEL_SYSCALL_TKB      := $(KERNEL_DIR)/kernel/syscall.tkb
-KERNEL_ELF64_TKB        := $(KERNEL_DIR)/fs/elf64.tkb
+KERNEL_ELF64_TKB        := $(KERNEL_DIR)/fs/elf_plan.tkb $(KERNEL_DIR)/fs/elf64.tkb $(KERNEL_DIR)/fs/elf32.tkb
 KERNEL_MEMORY_BLOCK_TKB := $(KERNEL_DIR)/drivers/block/memory.tkb
 KERNEL_EXT2_TKB         := $(KERNEL_DIR)/fs/ext2/ext2.tkb
 KERNEL_EXT2_MUTATION_LOCK_TKB := $(KERNEL_DIR)/fs/ext2/mutation_lock.tkb

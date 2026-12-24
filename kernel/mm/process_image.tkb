@@ -4,7 +4,7 @@ use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/address_space.tkb";
-use "kernel/fs/elf64.tkb";
+use "kernel/fs/elf_plan.tkb";
 use "kernel/lib/user_abi.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/user_abi_current.tkb";
@@ -48,8 +48,8 @@ variant ProcessImageSourceState { Absent; Ext2(ProcessImageExt2Source); }
 // returns a slot no other live ProcessImageSlot names. Its compare-exchange
 // over process_image_slot_words is what makes that so; nothing checks it.
 //
-// Only the three ext2 map entry points acquire, and no function in this file
-// calls one of them, so an exec holds one slot at a time
+// Only the map entry points acquire, and no function in this file calls one
+// of them, so an exec holds one slot at a time
 // (scripts/check_slot_pool_entries.py). An exec holds its ProcessImageSlot
 // while ext2 takes an Ext2Slot and the block layer a BlockSlot, never the
 // reverse, so the pools cannot wait on each other.
@@ -109,6 +109,12 @@ private fn process_image_slot_release(slot: sink ProcessImageSlot[0]) {
     process_image_staging[slot.index].pair_source = ProcessImageSourceState::Absent;
     atomic_word_store(&process_image_slot_words[slot.index], 0);
     slot_pool_wait_release(SlotPoolWaitPool::ProcessImage);
+}
+
+inline fn process_image_ext2_source(mount: borrow &Ext2Mount, inode: usize,
+                                    length: usize) -> ProcessImageSourceState {
+    let mut source: ProcessImageExt2Source = { *mount, inode, length };
+    return ProcessImageSourceState::Ext2(source);
 }
 
 private fn process_image_set_source(slot: borrow ProcessImageSlot[0],
@@ -3141,13 +3147,15 @@ fn process_image_map_ext2(plan: DistroElfLoadPlan,
     return result;
 }
 
-fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
-                                  mount: borrow &Ext2Mount,
-                                  inode: usize,
-                                  file_length: usize,
-                                  argv: borrow []const u8,
-                                  counts: ProcessExecCounts,
-                                  target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
+// Map a validated ELF into `target`, with its PT_LOAD bytes from `source`: an
+// ext2 file, or with Absent plan.image itself, which is then the whole file
+// (GitHub issue #1563: a program that lies in the kernel image;
+// process_image_load_page refuses a plan whose file is longer than that).
+fn process_image_map_in_root(plan: borrow &DistroElfLoadPlan,
+                             source: borrow &ProcessImageSourceState,
+                             argv: borrow []const u8,
+                             counts: ProcessExecCounts,
+                             target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
     let root: usize = root_slot_word(address_space_root_slot(target));
     if (address_space_root_key_valid(root) == false ||
@@ -3155,7 +3163,7 @@ fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
         return ProcessImageMapResult::InvalidImage;
     }
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
-    process_image_set_source(slot, mount, inode, file_length);
+    process_image_staging[slot.index].source = *source;
     let result = process_image_map_current(slot, target, plan, argv, counts, reservation, leaf_table_slots);
     process_image_slot_release(slot);
     return result;

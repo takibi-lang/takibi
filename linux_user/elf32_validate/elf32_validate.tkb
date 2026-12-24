@@ -1,7 +1,8 @@
-// GitHub issue #1563: malformed-ELF32 tests for kernel/fs/elf32.tkb, the
-// RV32 user-image validator (decision D11: Linux rv32 ilp32). No loading.
+// GitHub issue #1563: malformed-ELF32 tests for the kernel's validator
+// (kernel/fs/elf_plan.tkb) in the RV32 kernel's class (decision D11: Linux rv32
+// ilp32), so this test builds with the riscv arch dir. No loading.
 
-use "kernel/fs/elf32.tkb";
+use "kernel/fs/elf_plan.tkb";
 
 struct Image { bytes: [u8; 256]; }
 
@@ -18,7 +19,7 @@ fn put_u32(image: borrow &mut Image, offset: usize, value: u32) {
     }
 }
 
-// ET_EXEC EM_RISCV, one R+X PT_LOAD at 0x10080 from file offset 0x80
+// ET_DYN EM_RISCV, one R+X PT_LOAD at 0x10080 from file offset 0x80
 // (congruent modulo the 0x1000 alignment).
 fn valid_image_init(image: borrow &mut Image) {
     for i: usize in 0..<256 {
@@ -31,7 +32,7 @@ fn valid_image_init(image: borrow &mut Image) {
     image.bytes[4] = 1;
     image.bytes[5] = 1;
     image.bytes[6] = 1;
-    put_u16(image, 16, 2);        // ET_EXEC
+    put_u16(image, 16, 3);        // ET_DYN
     put_u16(image, 18, 243);      // EM_RISCV
     put_u32(image, 20, 1);
     put_u32(image, 24, 0x10080);  // entry
@@ -54,14 +55,14 @@ fn check(image: borrow &mut Image, label: *u8, expected_valid: bool, image_len: 
     uart_puts(label);
     let bytes = image.bytes as []u8;
     if (image_len > bytes.len) { uart_puts("FAIL\n"); return; }
-    match elf32_validate_with_length(bytes[0..<image_len], image_len) {
-        Elf32Result::Invalid => {
+    match distro_elf_validate_with_length(bytes[0..<image_len], image_len) {
+        DistroElfResult::Invalid => {
             if (expected_valid == false) { uart_puts("PASS\n"); }
             else { uart_puts("FAIL\n"); }
         }
-        Elf32Result::Valid(summary) => {
-            if (expected_valid && summary.entry == 0x10080 &&
-                summary.extent == 0x100A0 && summary.load_segments == 1) {
+        DistroElfResult::Valid(plan) => {
+            if (expected_valid && plan.entry == 0x10080 &&
+                plan.extent == 0x100A0 && plan.load_segments == 1) {
                 uart_puts("PASS\n");
             } else { uart_puts("FAIL\n"); }
         }
@@ -87,6 +88,11 @@ fn app_main() {
     valid_image_init(&image);
     put_u16(&image, 16, 1);
     check(&image, "ET_REL: ", false, 256);
+
+    // The mapper loads at USER_TEXT_VA, so a fixed address cannot be kept.
+    valid_image_init(&image);
+    put_u16(&image, 16, 2);
+    check(&image, "ET_EXEC: ", false, 256);
 
     valid_image_init(&image);
     put_u16(&image, 42, 56);
@@ -130,4 +136,49 @@ fn app_main() {
     put_u32(&image, 24, 0x100A0);
     check(&image, "entry at extent: ", false, 256);
 
+    // What the mapper takes from the plan: page 16 alone, read and execute;
+    // and a second segment in that page is refused.
+    valid_image_init(&image);
+    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+        DistroElfResult::Invalid => { uart_puts("plan segment: FAIL\n"); }
+        DistroElfResult::Valid(mut plan) => {
+            let mut ok: bool = false;
+            match distro_elf_plan_segment(&plan, 0) {
+                DistroElfPlanSegment::Refused => {}
+                DistroElfPlanSegment::NotLoad => {}
+                DistroElfPlanSegment::Load(segment) => {
+                    let (first, last) = distro_elf_segment_pages(segment);
+                    ok = first == 16 && last == 17 && segment.offset == 0x80 &&
+                         segment.file_size == 16 && segment.memory_size == 32;
+                    match segment.access {
+                        DistroElfAccess::Read => { ok = false; }
+                        DistroElfAccess::ReadExecute => {}
+                        DistroElfAccess::ReadWrite => { ok = false; }
+                    }
+                }
+            }
+            if (ok) { uart_puts("plan segment: PASS\n"); }
+            else { uart_puts("plan segment: FAIL\n"); }
+        }
+    }
+    valid_image_init(&image);
+    put_u16(&image, 44, 2);
+    put_u32(&image, 84, 1);        // a second PT_LOAD, at 0x10800, R+W
+    put_u32(&image, 88, 0x80);
+    put_u32(&image, 92, 0x10880);
+    put_u32(&image, 100, 16);
+    put_u32(&image, 104, 16);
+    put_u32(&image, 108, 6);
+    put_u32(&image, 112, 0x80);
+    check(&image, "two segments in one page: ", false, 256);
+    put_u32(&image, 92, 0x11080);
+    put_u32(&image, 24, 0x10080);
+    uart_puts("two segments in two pages: ");
+    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+        DistroElfResult::Invalid => { uart_puts("FAIL\n"); }
+        DistroElfResult::Valid(mut plan) => {
+            if (plan.load_segments == 2) { uart_puts("PASS\n"); }
+            else { uart_puts("FAIL\n"); }
+        }
+    }
 }
