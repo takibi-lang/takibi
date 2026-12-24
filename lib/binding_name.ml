@@ -44,8 +44,8 @@ let bound_twice text =
   let in_code i stop =
     let beside c = String.contains "[].&'*+-" c in
     (i > 0 && beside text.[i - 1]) || (stop < n && beside text.[stop])
-    || (stop + 4 <= n && String.sub text stop 4 = " vs ")
-    || (i >= 4 && String.sub text (i - 4) 4 = " vs ") in
+    || Text_search.sub_at text stop " vs "
+    || Text_search.sub_at text (i - 4) " vs " in
   let first = Hashtbl.create 4 and pairs = ref [] in
   if String.contains text separator then
     scan text ~other:ignore ~name:(fun i written present ->
