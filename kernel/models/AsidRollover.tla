@@ -82,11 +82,12 @@ Recorded == {running[c] : c \in Cores} \ {0}
 \* The numbers an assignment passes over, in the current generation.
 Passed == IF KEEP = "live" THEN Recorded ELSE kept
 \* @type: (Int, Set(Int)) => Set(Int);
-Free(from, without) == {n \in from..Last : n \notin without}
+Free(from, without) == {n \in 1..Last : n >= from /\ n \notin without}
 \* @type: Set(Int) => Int;
 Least(set) == CHOOSE n \in set : \A m \in set : n <= m
 
 \* What a flush of every core leaves: what each core walks again at once.
+\* @type: Int => Set(<<Int, Int>>);
 Refilled(c) == IF space[c] = 0 THEN {} ELSE {<<running[c], space[c]>>}
 
 \* asid_install_begin: space s has a current number afterwards. A rollover
