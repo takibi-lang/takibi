@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2599 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2600 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 290 |
+| class `worker-slip` (a slip in a worker's own procedure) | 291 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -647,3 +647,4 @@ every total and trend below leaves them out.
 | D3582 | 2026-12-24 | compiler | a struct that holds a guard lost its lock order and interrupt rules when it was declared before the inner holder, or stored the guard under exists | type system | #2227 |
 | D3583 | 2026-12-24 | test | three unit tests gave two masking guards back oldest first and expected acceptance or another message | type system | #2227 |
 | D3584 | 2026-12-24 | compiler | a variant declared with the name T breaks the built-in Place(T) with an error that has no file and line | none | #2471 |
+| D3585 | 2026-12-24 | worker-slip | declaring irq_masking_guard on locked_cell_take made the guard of locked_cell_take_unlocked count as proof of masked interrupts, because both returned one type | type system | #2227 |
