@@ -20,7 +20,7 @@ import sys
 import buildcheck_global_protection as g
 from pass_line import report_pass
 
-HEAD = "# takibi globals, format 3; see docs/GLOBAL_PROTECTION.md\n" + "\t".join(g.COLUMNS) + "\n"
+HEAD = "# takibi globals, format 4; see docs/GLOBAL_PROTECTION.md\n" + "\t".join(g.COLUMNS) + "\n"
 
 
 def table(*rows):
@@ -83,8 +83,19 @@ def main():
     expect("empty table is refused", refused(lambda: g.globals_of([("t", HEAD)])))
     expect("no production rows is refused",
            refused(lambda: g.globals_of([("t", table(row("kernel/tests/t.tkb", "x")))])))
+    # GitHub issue #2138: a class that rests on one program's uses.
+    published = table(row("kernel/a.tkb", "r", "publish"))
+    reached = table(row("kernel/a.tkb", "r"))
+    expect("a publish global needs no row", errors(published, "") == [])
+    for name, order in (("first", (reached, published)), ("last", (published, reached))):
+        expect(f"one kernel without the class is enough to refuse, table {name}",
+               g.globals_of([(str(i), t) for i, t in enumerate(order)])[
+                   ("kernel/a.tkb", "r")]["protection"] == "none")
+    expect("the old scoped publication class is refused",
+           refused(lambda: g.parse_table(
+               table(row("kernel/a.tkb", "r", "exception_publication")), "t")))
     expect("other format is refused",
-           refused(lambda: g.parse_table(HEAD.replace("format 3", "format 1"), "t")))
+           refused(lambda: g.parse_table(HEAD.replace("format 4", "format 1"), "t")))
     # GitHub issue #769: format 2's uses table follows the rows.
     expect("the uses table after the rows is not read as globals",
            len(g.parse_table(table(row("kernel/a.tkb", "x", "atomic"))

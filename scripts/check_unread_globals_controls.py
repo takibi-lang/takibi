@@ -20,11 +20,13 @@ USES = {
     "gdb_read": [("a.tkb", 1, "atomic_store")],
     "assigned": [("a.tkb", 1, "write")],
     "read_too": [("a.tkb", 1, "write"), ("a.tkb", 1, "read")],
+    "unread_ring": [("a.tkb", 1, "publish_store"), ("a.tkb", 1, "cache_clean")],
+    "ring": [("a.tkb", 1, "publish_store"), ("a.tkb", 1, "publish_load")],
 }
 GLOBALS = {name: ("a.tkb", "usize") for name in USES}
 GLOBALS.update({"unused": ("a.tkb", "usize"),
                 "claim": ("<builtin region>", "usize")})
-EXPECTED = ["assigned", "counted", "stored", "unused"]
+EXPECTED = ["assigned", "counted", "stored", "unread_ring", "unused"]
 WRITTEN_GLOBALS = {
     "never_set": ("a.tkb", "bool"),
     "only_loaded": ("a.tkb", "AtomicWord"),
@@ -42,6 +44,8 @@ WRITTEN_GLOBALS = {
     "decayed": ("a.tkb", "[u8;4]"),
     "field_read": ("a.tkb", "Fields"),
     "field_decayed": ("a.tkb", "Fields"),
+    "empty_ring": ("a.tkb", "Fields"),
+    "ring": ("a.tkb", "Fields"),
     "no_use": ("a.tkb", "usize"),
 }
 WRITTEN_USES = {
@@ -61,8 +65,10 @@ WRITTEN_USES = {
     "decayed": [("a.tkb", 9, "read")],
     "field_read": [("a.tkb", 1, "load")],
     "field_decayed": [("a.tkb", 1, "read")],
+    "empty_ring": [("a.tkb", 1, "publish_load"), ("a.tkb", 1, "cache_clean")],
+    "ring": [("a.tkb", 1, "publish_store"), ("a.tkb", 1, "publish_load")],
 }
-WRITTEN_EXPECTED = ["element", "field_read", "never_set", "only_loaded", "only_mentioned", "table", "view"]
+WRITTEN_EXPECTED = ["element", "empty_ring", "field_read", "never_set", "only_loaded", "only_mentioned", "table", "view"]
 DECLARATIONS = "name\tsetter\nset_by_runner\tscripts/run.sh\n"
 # One bad row each: not a global, a global the program writes, a script that
 # only mentions the name, and a script that does not exist.

@@ -58,17 +58,17 @@ ALLOWLIST = ROOT / "scripts" / "global_protection_allowlist.tsv"
 # for the image patch, and no other file can give an AtomicWord one.
 DEBUGGER_SET = ROOT / "scripts" / "debugger_set_globals.tsv"
 DEBUGGER_SET_TYPES = {"usize"}
-FORMAT = 3
+FORMAT = 4
 USES_MARK = "# uses"
 USE_COLUMNS = ("file", "line", "name", "kind", "function")
-WRITE_KINDS = {"write", "atomic_store"}
+WRITE_KINDS = {"write", "atomic_store", "publish_store", "cache_clean"}
 READ_BY = re.compile(r"read-by ([^\s:,]+(?:,[^\s:,]+)*): \S")
 HEADER = "# takibi globals, format "
 COLUMNS = ("file", "line", "name", "visibility", "qualifier", "type", "protection")
 PROTECTED = {"atomic", "lock", "per_cpu", "region", "place", "dma_fixed",
              "protocol", "boot_once", "set_once", "stop", "composite", "slot_owned",
-             "debugger_set", "handle", "exception_publication", "asid_initializer", "boot_root_initializer"}
-SCOPED = {"exception_publication", "asid_initializer", "boot_root_initializer"}
+             "debugger_set", "handle", "publish", "asid_initializer", "boot_root_initializer"}
+SCOPED = {"asid_initializer", "boot_root_initializer"}
 UNPROTECTED = {"none"}
 
 
@@ -174,47 +174,6 @@ def unprotected(row):
 def debugger_set_names(path=DEBUGGER_SET):
     lines = path.read_text(encoding="utf-8").splitlines()[1:]
     return {line.split("\t")[0] for line in lines if line.strip()}
-
-
-def exception_publication_admitted(row, origin, source=None, table=None, rules=None):
-    """One approved admission, not a generic published-record class.
-
-    The compiler enforces builtin publication and per_cpu access. Exact source
-    adapters close association and success-before-read; the compiled call graph
-    closes foreign and pointer callers. Missing evidence never grants admission.
-    """
-    from check_exception_cpu_snapshots import PATH, MIRROR, CALLERS, problems
-    if (row['file'], row['name'], row['visibility'], row['qualifier'],
-            row['type'], row['protection']) != (PATH, MIRROR, 'private', '-',
-                                                '[CrashSnapshot;4]', 'none'):
-        return False
-    import call_graph_table
-    from kernel_caller_facts import read_list, problems_in, controls_fail
-    try:
-        if source is None:
-            source = (ROOT / PATH).read_text(encoding='ascii')
-        if problems(source):
-            return False
-        if table is None:
-            table = call_graph_table.read(pathlib.Path(origin).with_name('callgraph.tsv'))
-        if not table or not any(r['file'] == PATH for r in table):
-            return False
-        # Even an otherwise allowed adapter may not export a protocol helper
-        # as a function value and evade its direct caller boundary.
-        if any(call_graph_table.callee_name(value) in CALLERS
-               for row in table for value in row['values']):
-            return False
-        if rules is None:
-            rules = read_list()
-        for helper, names in CALLERS.items():
-            matches = [r for r in rules if r['helper'] == helper]
-            if len(matches) != 1 or matches[0]['allowed'] != {(PATH, n) for n in names}:
-                return False
-            if problems_in(matches[0], table) or controls_fail(matches[0], table):
-                return False
-        return True
-    except (OSError, ValueError, StopIteration, call_graph_table.TableError):
-        return False
 
 
 def asid_initializer_admitted(row, origin, sources=None, table=None, rules=None, structs=None):
@@ -390,21 +349,16 @@ def globals_of(tables, debugger_set=None):
                 if (row["name"] in debugger_set and row["protection"] in UNPROTECTED
                         and row["type"] in DEBUGGER_SET_TYPES):
                     row = dict(row, protection="debugger_set")
-                if exception_publication_admitted(row, origin):
-                    row = dict(row, protection="exception_publication")
                 if asid_initializer_admitted(row, origin):
                     row = dict(row, protection="asid_initializer")
                 if boot_root_initializer_admitted(row, origin, text):
                     row = dict(row, protection="boot_root_initializer")
                 key = (row["file"], row["name"])
-                previous = found.get(key)
-                if previous and previous['protection'] != row['protection'] and (
-                        previous['protection'] in SCOPED or row['protection'] in SCOPED):
-                    # Every platform must supply all premises; union order may
-                    # not hide a platform whose evidence is missing or invalid.
-                    found[key] = dict(row, protection='none')
-                else:
-                    found.setdefault(key, row)
+                # A class can rest on one program's uses (`publish`) or facts
+                # (SCOPED), so one kernel may lack it: the union keeps the
+                # unprotected row, whatever the order of the tables.
+                if key not in found or (unprotected(row) and not unprotected(found[key])):
+                    found[key] = row
     if not found:
         raise TableError("no production globals in the tables")
     return found
@@ -434,7 +388,8 @@ def check(found, allowed):
         errors.append(
             f"{row['file']}:{row['line']}: global '{row['name']}: {row['type']}' shows no "
             "protection in its type (AtomicWord, LockedCell, RegionPool, Place, per_cpu, "
-            "region, dma_fixed, protocol, BootOnce, or a struct of those); give it one, or "
+            "region, dma_fixed, protocol, BootOnce, a struct of those, or a private struct "
+            "publish that only the publish built-ins reach); give it one, or "
             "list it in scripts/global_protection_allowlist.tsv with its reader (#1012)")
     for key in sorted(set(allowed) - open_rows):
         why = "is now protected" if key in found else "is no longer a production global"

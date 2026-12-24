@@ -183,7 +183,7 @@ def main():
     expect(not admits(layout={'AsidBootWord': [('value', '8'), ('.size', '16'), ('.members', '2')]}), 'changed compiled layout')
     expect(not protection.asid_initializer_admitted(row, 'missing/globals.tsv'), 'missing actual facts')
 
-    header = '# takibi globals, format 3\n' + '\t'.join(protection.COLUMNS) + '\n'
+    header = '# takibi globals, format 4\n' + '\t'.join(protection.COLUMNS) + '\n'
     raw = header + '\t'.join(dict(row, line='1', protection='asid_initializer')[k]
                              for k in protection.COLUMNS) + '\n'
     try:

@@ -22,19 +22,6 @@ source-use facts for each target. Handwritten assembly, debugger
 observations and the behavior of the reviewed wrappers have separate
 premises.
 
-The build ratchet additionally admits exactly the private
-`exception_evidence.tkb::crash_snapshot_published` array as
-`exception_publication`. The raw compiler table still reports `none`.
-This scoped admission requires the actual builtin `struct publish`, its
-private fixed array, an exact own-CPU publisher and checked reader adapters,
-a terminal capture flag that cannot rearm, closed payload aliases, and the
-compiled caller graph with foreign-call and function-pointer controls. Both
-platforms must supply the evidence. Missing or changed premises leave the
-array unprotected. This is a reviewed source-policy boundary, not a generic
-classification of all published records or a proof that manually minted CPU
-authority cannot migrate or escape. The compiler separately enforces the
-publication token/mandatory-field protocol and typed per-CPU access.
-
 The build also admits only `asid_boot_config.tkb::asid_bits` and
 `asid_last` as `asid_initializer`. Their raw compiler class is `none`.
 The exact library has private `no_copy` one-word payloads initialized to
@@ -61,13 +48,15 @@ writes precede primary MMU activation and the five backing writes follow it.
 This source and compiler-fact check does not prove cache visibility or
 physical CPU startup ordering.
 
-## Format, version 3
+## Format, version 4
 
 The first line is
 
-    # takibi globals, format 3; see docs/GLOBAL_PROTECTION.md
+    # takibi globals, format 4; see docs/GLOBAL_PROTECTION.md
 
 A reader refuses any other version. Format 2 added the uses table below;
+format 4 added the class `publish` and the kinds `publish_store`,
+`publish_load` and `cache_clean`;
 format 3 changed no column and added the kinds `load`, `atomic_load` and
 `atomic_store` to it (`read`, `index`, `cast` and `address` used to cover them),
 so a reader of format 2 would misjudge a use. The second line names the columns:
@@ -93,7 +82,7 @@ shadows the global for the rest of its scope).
 | --- | --- |
 | `file`, `line` | where the use is |
 | `name` | the global |
-| `kind` | `write` (root of an assignment target), `atomic_store` (`&g..` given to a whole-statement `atomic_word_store`, `atomic_word_fetch_add` or `atomic_word_fetch_sub`), `atomic_load` (`&g..` given to `atomic_word_load`), `address` (any other `&g`, `&g.f`, `&g[i]`), `region` (`region_of(g)`, `region_of_unlocked(g)`), `load` (a read that yields no pointer into `g`: a path of scalar type such as `g.f`, `g[i]`, `g[i].f`, an operand of `slice_eq`, or a cast to a const slice), `index` (any other `g[i]`, `g[a..<b]`), `cast` (any other `g as T`), or `read` (any other use, including an array field `g.f` and `g(x)` through a global function pointer) |
+| `kind` | `write` (root of an assignment target), `atomic_store` (`&g..` given to a whole-statement `atomic_word_store`, `atomic_word_fetch_add` or `atomic_word_fetch_sub`), `atomic_load` (`&g..` given to `atomic_word_load`), `publish_store` (`&g..` given to `publish_begin`), `publish_load` (`&g..` given to `publish_copy` as its source), `cache_clean` (`&g..` given to `dma_prepare_tx`, which writes no byte and gives the program none), `address` (any other `&g`, `&g.f`, `&g[i]`), `region` (`region_of(g)`, `region_of_unlocked(g)`), `load` (a read that yields no pointer into `g`: a path of scalar type such as `g.f`, `g[i]`, `g[i].f`, an operand of `slice_eq`, or a cast to a const slice), `index` (any other `g[i]`, `g[a..<b]`), `cast` (any other `g as T`), or `read` (any other use, including an array field `g.f` and `g(x)` through a global function pointer) |
 | `function` | the function containing the use; `-` for another global's initializer |
 
 It is the inventory a migration of a global needs (#637's region seal,
@@ -115,6 +104,7 @@ Tried in this order; an array `[T; N]` takes the class of `T`.
 | `place` | `Place(T)` |
 | `atomic` (enum) | `Atomic(E)`: one AtomicWord holding a u8 enum's code, through `atomic_enum_store` / `atomic_enum_load` (#1159) |
 | `boot_once` | `BootOnce(T)`: written under one `BootPhase`, read after by `boot_once_get` |
+| `publish` | a `struct publish` record, when the global is `private` and every use of it in the program is `publish_store`, `publish_load` or `cache_clean` (#2138). The class rests on the uses of one program, so one kernel that reaches the global in another way is enough to refuse it |
 | `asid_initializer` (build admission only) | the two exact ASID boot words under the closed source, compiled caller/layout and linked-image checks above; raw tables cannot claim this class |
 | `boot_root_initializer` (build admission only) | the exact root-0 storage under the compiled access, caller, layout and assembly checks above |
 | `handle` | an actual compiler-generated `IoHandle(T)` declaration from the region builtins; the maintained boot-attach policy below protects its address word, not the registers' own synchronization |
@@ -146,11 +136,11 @@ boot") is `none` until its type says so.
 
 `scripts/buildcheck_unread_globals.py` reads the uses table of the same kernels and
 refuses a global whose every use is `write` or `atomic_store`. It reads no source
-line, and any other kind counts as a read: it can miss a case, never refuse a real
-reader.
+line, and any other kind counts as a read, except `publish_store` and `cache_clean`:
+it can miss a case, never refuse a real reader.
 
 The same check refuses the converse: a global with uses, none of which can write
-it. `load` and `atomic_load` cannot write. `read`, `index` and `cast` cannot write
+it. `load`, `atomic_load`, `publish_load` and `cache_clean` cannot write. `read`, `index` and `cast` cannot write
 a scalar or single `AtomicWord`, but an array or struct can be written through the
 pointer or slice they yield, so for one of those they count as a write, as does any
 `address` use. A flag a debugger sets is declared in
@@ -1296,3 +1286,18 @@ initial value outside the file that declares it.
 The two stand-in frames of the boot trace probes are `[AtomicWord; N]`; the
 frame code reaches them by address, as it reaches a frame on a kernel stack.
 Two rows leave the allow-list.
+
+### Published records (2026-12-24)
+
+`crash_snapshot_published` and `diagnostic_trace_records` have the
+compiler's class `publish` (#2138). It replaces the build admission
+`exception_publication`, which named one array. What the class says is that
+every write goes through the linear token of `publish_begin` and every read
+through the two checks of `publish_copy`. It does not say that one writer
+uses a slot at a time: each ring gives a slot to one CPU, and that stays a
+matter of review. The destination of a `publish_copy` is written without
+that protocol, so it does not count. `dma_prepare_tx` counts because the
+crash report cleans its record for a debugger that reads memory past the
+caches. `scripts/check_exception_cpu_snapshots.py` still holds the crash
+record's writer and readers to their reviewed form. One row leaves the
+allow-list.

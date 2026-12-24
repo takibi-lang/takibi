@@ -5542,7 +5542,7 @@ let infer_tests = [
       let rows = String.split_on_char '\n' (Buffer.contents buf)
                  |> List.filter (( <> ) "") in
       Alcotest.(check bool) "format line" true
-        (String.starts_with ~prefix:"# takibi globals, format 3" (List.hd rows));
+        (String.starts_with ~prefix:"# takibi globals, format 4" (List.hd rows));
       let protection name =
         match List.find_opt (fun r ->
           List.nth (String.split_on_char '\t' r) 2 = name) (List.tl (List.tl rows)) with
@@ -5554,6 +5554,67 @@ let infer_tests = [
           "lock", "composite"; "mixed", "none"; "empty", "none";
           "guarded", "none"; "counted", "composite";
           "fixed", "absent"; "owned", "slot_owned" ]);
+
+  (* GitHub issue #2138: a `struct publish` global is protected only when it is
+     private and nothing but the publication built-ins reaches it. *)
+  Alcotest.test_case "issue #2138: the publish class needs a private record that only the publish built-ins reach" `Quick
+    (fun () ->
+      ignore (parse "fn reset_only() {}");
+      let prog = parse
+        "struct publish Rec { seq: usize; v: usize; }
+         struct Plain { v: usize; }
+         private let mut ring: [Rec; 4];
+         private let mut cleaned: Rec;
+         let mut open_ring: [Rec; 4];
+         private let mut aliased: Rec;
+         private let mut peeked: Rec;
+         private let mut target: Rec;
+         private let mut cast_away: [Rec; 4];
+         private let mut foreign: Rec;
+         private let mut assigned: Rec;
+         private let mut plain: Plain;
+         extern fn device(p: *Rec);
+         fn write(i: {0..<4 as usize}) {
+           let a = publish_begin(&ring[i]); a.v = 1; publish_commit(a, 1);
+           let b = publish_begin(&open_ring[i]); b.v = 1; publish_commit(b, 1);
+           let c = publish_begin(&aliased); c.v = 1; publish_commit(c, 1);
+           let d = publish_begin(&cleaned); d.v = 1;
+           dma_prepare_tx(&cleaned, sizeof(Rec)); publish_commit(d, 1);
+         }
+         fn read(i: {0..<4 as usize}) -> usize {
+           let mut out: Rec;
+           let n: usize = publish_copy(&ring[i], &out) + publish_copy(&open_ring[i], &out) +
+             publish_copy(&cleaned, &out) + publish_copy(&peeked, &out) +
+             publish_copy(&cast_away[i], &out);
+           publish_copy(&ring[i], &target);
+           let p: *Rec = &aliased;
+           device(&foreign);
+           assigned = out;
+           let q: *Rec = cast_away as *Rec;
+           return n + peeked.v;
+         }" in
+      let path = Filename.temp_file "globals" ".tsv" in
+      Out_channel.with_open_bin path (fun oc ->
+        Global_protection.write_table oc prog; Global_protection.write_uses oc prog);
+      let rows = String.split_on_char '\n' (In_channel.with_open_bin path In_channel.input_all)
+                 |> List.map (String.split_on_char '\t') in
+      Sys.remove path;
+      let protection name = List.find_map (function
+        | [_; _; n; _; _; _; p] when n = name -> Some p | _ -> None) rows
+        |> Option.value ~default:"absent" in
+      List.iter (fun (name, want) ->
+        Alcotest.(check string) name want (protection name))
+        [ "ring", "publish"; "cleaned", "publish"; "open_ring", "none";
+          "aliased", "none"; "peeked", "none"; "target", "none";
+          "cast_away", "none"; "foreign", "none"; "assigned", "none";
+          "plain", "none" ];
+      let has name kind fn = List.exists (function
+        | [_; _; n; k; f] -> n = name && k = kind && f = fn | _ -> false) rows in
+      Alcotest.(check bool) "publish_begin stores" true (has "ring" "publish_store" "write");
+      Alcotest.(check bool) "publish_copy loads" true (has "ring" "publish_load" "read");
+      Alcotest.(check bool) "a clean is neither" true (has "cleaned" "cache_clean" "write");
+      Alcotest.(check bool) "a copy's destination is an address" true
+        (has "target" "address" "read"));
 
   (* GitHub issue #752: an out-of-order Bulk-Only command does not compile. *)
   Alcotest.test_case "msc cbw typestate: header, CDB bytes, then one run" `Quick

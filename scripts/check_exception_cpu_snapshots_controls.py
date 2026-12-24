@@ -2,9 +2,7 @@
 """Faithful alias/association controls for unscoped exception CPU authority."""
 
 from pathlib import Path
-from check_exception_cpu_snapshots import PATH, MIRROR, CALLERS, problems
-from buildcheck_global_protection import exception_publication_admitted, parse_table, TableError, COLUMNS
-from kernel_caller_facts import read_list
+from check_exception_cpu_snapshots import PATH, problems
 from control_patch import replace_once, replace_in_function
 from pass_line import report_pass
 
@@ -64,44 +62,8 @@ def main():
                             '&crash_snapshot_per_core[cpu].observed'),
         source + '\nfn escape(cpu: CpuHere) { let p = &crash_snapshot_reading_per_core[cpu].staging; }\n',
     ])
-    rules = read_list()
-    row = dict(file=PATH, name=MIRROR, visibility='private', qualifier='-',
-               type='[CrashSnapshot;4]', protection='none')
-    # Synthetic graph isolates admission logic. Both actual compiler tables are
-    # checked by global_protection.ok, including planted foreign/pointer calls.
-    table = []
-    for helper, callers in CALLERS.items():
-        for name in callers:
-            table.append(dict(file=PATH, name=name, callees=[helper + '@-'], values=[]))
-    table.append(dict(file=PATH, name='foreign', callees=[], values=[]))
-    admits = lambda text=source, graph=table, policy=rules, record=row: exception_publication_admitted(
-        record, 'missing/globals.tsv', source=text, table=graph, rules=policy)
-    assert admits()
     for changed in cases:
         assert problems(changed)
-        assert not admits(text=changed)
-    for key, value in [('file', 'kernel/elsewhere.tkb'), ('name', 'other'),
-                       ('visibility', 'public'), ('qualifier', 'scratch'),
-                       ('type', '[PlainSnapshot;4]')]:
-        assert not admits(record=dict(row, **{key: value}))
-    aliased = [dict(r) for r in table]
-    aliased[0] = dict(aliased[0], values=['crash_snapshot_capture@-'])
-    assert not admits(graph=aliased)
-    assert not admits(graph=[])
-    assert not admits(policy=[])
-    for kind in ('callees', 'values'):
-        changed = [dict(r) for r in table]
-        changed[-1] = dict(changed[-1], **{kind: ['crash_snapshot_publish@-']})
-        assert not admits(graph=changed)
-    assert not exception_publication_admitted(row, 'missing/globals.tsv')
-    forged = dict(row, line='1', protection='exception_publication')
-    raw = '# takibi globals, format 3\n' + '\t'.join(COLUMNS) + '\n' + '\t'.join(forged[k] for k in COLUMNS)
-    try:
-        parse_table(raw, 'forged')
-    except TableError as error:
-        assert 'derived only by the scoped build admission' in str(error)
-    else:
-        raise AssertionError('a raw protection label bypassed scoped admission')
     assert not problems(source + '\n// &crash_snapshot_per_core[cpu].capture is prose.\n')
     report_pass('exception-cpu-snapshots controls',
                 'production/prose pass; payload escapes, extra writers, field/slot substitution and capture rearming fail',

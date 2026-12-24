@@ -684,10 +684,12 @@ rules globally.
   reader's claim to the same `CpuHere` used for staging and observed access.
   `scripts/check_exception_cpu_snapshots.py` closes the exact publisher,
   reader adapters, terminal no-rearm flag and nested-array aliases.
-  `scripts/buildcheck_global_protection.py` admits only that private mirror
-  when this policy and its compiled caller evidence hold on both platforms.
-  These are bounded source/caller trust boundaries, not a generic published
-  record class or a proof of arbitrary control flow and manual-mint lifetime.
+  The mirror's class `publish` is the compiler's, and
+  `scripts/buildcheck_global_protection.py` accepts it: the global is private and
+  only the publication built-ins and a cache clean reach it. That one writer
+  uses a slot at a time is not part of the class and is reviewed. The source
+  policy is a bounded trust boundary, not a proof of arbitrary control flow
+  and manual-mint lifetime.
 - ASID hardware configuration uses two private `no_copy` words in
   `kernel/mm/asid_boot_config.tkb`, preserving their 8/255 initial
   payloads and debugger-visible symbols. A private linear erased writer is

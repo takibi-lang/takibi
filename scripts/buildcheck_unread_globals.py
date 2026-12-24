@@ -51,9 +51,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 BUILTIN = "<builtin"
 SCALAR = re.compile(r"^(bool|[iu](8|16|32|64)|isize|usize|u16be|u32be|fn|AtomicWord|\*.*)$")
 DEBUGGER_SET = "scripts/debugger_set_globals.tsv"
-WRITE_ONLY = {"write", "atomic_store"}
+WRITE_ONLY = {"write", "atomic_store", "publish_store", "cache_clean"}
 # Never writes, whatever the global's type.
-CANNOT_WRITE = {"load", "atomic_load"}
+CANNOT_WRITE = {"load", "atomic_load", "publish_load", "cache_clean"}
 # Yields a scalar's value, but an array's or struct's decayed pointer, which the
 # table cannot follow.
 VALUE_ONLY = {"read", "index", "cast"}

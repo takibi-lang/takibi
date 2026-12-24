@@ -10,4 +10,3 @@ kernel/arch/riscv/mm/mmu.tkb	kernel_identity_text_leaf	read-by mmu_init_root_phy
 kernel/arch/riscv/mm/mmu.tkb	stack_window_leaves	read-by mmu_init_root_physical,mmu_stack_window_leaf: 2026-12-23 #2418 retain: written at boot by one hart, before another root or hart exists
 kernel/arch/riscv/mm/stack_slot.tkb	stack_slots_open	read-by stack_slot_alloc: 2026-12-23 #2418 retain: written at boot by one hart; becomes an AtomicWord with #1841
 kernel/kernel/freelist_contention_evidence.tkb	freelist_probe	read-by freelist_probe_cycle,freelist_probe_open,freelist_probe_record_pop: all registered fixture peers; reset consumes a private quiescence proof and the unlocked phase is an intentional race control
-kernel/lib/diagnostic_ring.tkb	diagnostic_trace_records	read-by diagnostic_trace_copy_cpu,scripts/kernel_state.gdb: 2026-11-24 retain-protocol: DDB requires a complete MachineStopped borrow; per-CPU sequence words still protect publication and external GDB copies
