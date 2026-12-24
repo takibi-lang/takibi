@@ -107,10 +107,15 @@ let map_symbols forget place =
       | Inside x -> Inside { x with key = forget x.key }
       | (At_field _ | At_payload _ | Deref _) as step -> step) place.steps }
 
-let has_symbol keep place = List.exists (function
-  | At s -> not (keep s) | Range (a, b) -> not (keep a && keep b)
-  | Inside x -> not (keep x.key)
-  | At_field _ | At_payload _ | Deref _ -> false) place.steps
+let rec has_symbol test = function
+  | [] -> false
+  | At s :: rest -> test s || has_symbol test rest
+  | Range (a, b) :: rest -> test a || test b || has_symbol test rest
+  | Inside x :: rest -> test x.key || has_symbol test rest
+  | (At_field _ | At_payload _ | Deref _) :: rest -> has_symbol test rest
+
+let is_argument = function Argument _ -> true | _ -> false
+let of_function = function Number _ | Any -> false | _ -> true
 
 let max_steps = 12
 
@@ -717,32 +722,41 @@ let analyse p (f : func) ~verdict ~ended ~report =
   (* A symbol names something of one function. Outside of it, only numbers and
      parameters that never change keep their meaning. *)
   let seen_outside place =
-    if not (has_symbol (function Number _ | Any -> true | _ -> false) place) then place
+    if not (has_symbol of_function place.steps) then place
     else map_symbols (function
       | Number n -> Number n
       | Binding id ->
           (match position id with Some n -> Argument n | None -> Any)
       | Part _ | Argument _ | Result _ | Any -> Any) place in
   let touch place written = if not verdict then
-    let add place = note_touch touched (seen_outside place) written in
     match place.base with
-    | Of_global _ -> add place
+    | Of_global _ -> note_touch touched (seen_outside place) written
     | Of_local id | Of_param id when reaches_in place ->
-        Option.iter (fun n -> add { place with base = Of_param n }) (position id)
+        Option.iter (fun n ->
+          note_touch touched (seen_outside { place with base = Of_param n }) written)
+          (position id)
     | Of_local _ | Of_param _ | Of_result _ -> () in
   let returned = ref (Some []) and settled = ref false in
   (* Known when the fixed point is reached: most accesses are to places that
      no loan of the function can refer to, and need no look at what is live. *)
   let lent = lazy (
     let bases = Hashtbl.create 16 and anywhere = ref false in
+    let writable_inside = Hashtbl.create 16 in
     Hashtbl.iter (fun _ l -> Refs.iter (fun r ->
       Hashtbl.replace bases r.target.base ();
+      if l.exclusive && reaches_in r.target then
+        Hashtbl.replace writable_inside r.target.base ();
       if from_global r.target then anywhere := true) l.targets) loans;
-    (bases, !anywhere)) in
+    (bases, writable_inside, !anywhere)) in
   let may_be_lent place =
     Hashtbl.length loans > 0
-    && let bases, anywhere = Lazy.force lent in
+    && let bases, _, anywhere = Lazy.force lent in
        anywhere || Hashtbl.mem bases place.base || from_global place in
+  (* Whether a writable view of what an authority in [place] gives exists. *)
+  let may_have_view place =
+    Hashtbl.length loans > 0
+    && let _, writable_inside, _ = Lazy.force lent in
+       Hashtbl.mem writable_inside place.base in
   let referred = lazy (
     let table = Hashtbl.create 16 in
     Hashtbl.iter (fun _ rs -> Refs.iter (fun r -> match r.target.base with
@@ -876,7 +890,7 @@ let analyse p (f : func) ~verdict ~ended ~report =
      what its summary says it does, and that is reported on its own. *)
   let check_owner ~(instr : instr) ~state ~live used owners =
     if report <> None && !settled && not verdict
-       && Refs.exists (fun r -> may_be_lent r.target) owners then
+       && Refs.exists (fun r -> may_have_view r.target) owners then
       let used = used () in
       Ints.iter (fun id ->
         let l = Hashtbl.find loans id in
@@ -1100,7 +1114,7 @@ let analyse p (f : func) ~verdict ~ended ~report =
     match List.nth_opt arguments n with Some o -> refs o | None -> Refs.empty in
   (* The place of a summary, as the caller sees it. *)
   let as_caller arguments place =
-    if not (has_symbol (function Argument _ -> false | _ -> true) place) then place
+    if not (has_symbol is_argument place.steps) then place
     else map_symbols (function
       | Argument n ->
           (match List.nth_opt arguments n with Some o -> symbol o | None -> Any)
@@ -1176,7 +1190,7 @@ let analyse p (f : func) ~verdict ~ended ~report =
       if Refs.is_empty rs then state
       else { state with contents = Int_map.update id (fun old ->
         Some (limit (Refs.union rs (Option.value old ~default:Refs.empty)))) state.contents } in
-    let use_holders holders = List.iter (access Read) holders in
+    let use_holders holders = if holders <> [] then List.iter (access Read) holders in
     let store (place : Ir.place) places rs state = match place with
       | { root = Local id; path = []; _ } -> { state with contents = update id rs state.contents }
       | _ ->
@@ -1216,20 +1230,20 @@ let analyse p (f : func) ~verdict ~ended ~report =
       let rs, is_loan = call_result ?pool ?selects i key arguments sources in
       let lent = if is_loan then (Hashtbl.find loans i.id).targets else Refs.empty in
       (* What the callee only lends to its caller is checked as a borrow here. *)
-      let is_lent place = Refs.exists (fun r -> r.target = place) lent in
+      let is_lent place =
+        not (Refs.is_empty lent) && Refs.exists (fun r -> r.target = place) lent in
       let summary = Option.bind key (Hashtbl.find_opt p.summaries) in
       let touches = match summary with
         | Some s when !settled && pool = None && not verdict -> s.touches | _ -> [] in
-      List.iter (fun ((place : place), written) ->
-        let one r = if not (is_lent r.target) then
-          access ~by_callee:true ~live:(Lazy.force now) (if written then Write else Read)
-            (Refs.singleton r) in
-        match place.base with
+      let used_by_callee written r = if not (is_lent r.target) then
+        access ~by_callee:true ~live:(Lazy.force now) (if written then Write else Read)
+          (Refs.singleton r) in
+      List.iter (fun ((place : place), written) -> match place.base with
         | Of_global _ ->
             let target = as_caller arguments place in
-            if may_be_lent target then one { target; loan = None }
+            if may_be_lent target then used_by_callee written { target; loan = None }
             else if not (is_lent target) then touch target written
-        | _ -> Refs.iter one (from_caller arguments place)) touches;
+        | _ -> Refs.iter (used_by_callee written) (from_caller arguments place)) touches;
       let used () = List.fold_left (fun all (place, _) ->
         Refs.union all (Refs.filter (fun r -> not (is_lent r.target))
           (from_caller arguments place))) Refs.empty touches in
