@@ -45482,6 +45482,47 @@ let ir_interp_tests =
       | Finished _, _ -> Alcotest.fail "it ran to the end");
   ]
 
+(* GitHub issue #2136: lib/ir_guards.ml. The rules are tested where they
+   refuse a program ("held-guard", "irq-order" and by issue); here is what the
+   list and the table say. *)
+let ir_guard_tests =
+  let lower src =
+    Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+    let prog = Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
+        (Publish_record.run (parse src)))) in
+    Expr_types.enabled := true;
+    Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
+      (fun () ->
+        let types = Type_inf.infer_program prog in
+        let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
+        Alcotest.(check int) "it lowers" 0 (List.length missing);
+        List.map (fun (x : Ir_guards.finding) ->
+          Printf.sprintf "%s: %s at %s" (Ir_guards.form_text x.form) x.guard x.callee)
+          (Ir_guards.findings program),
+        List.map (fun (x : Ir_guards.site) ->
+          Printf.sprintf "%s: %s" x.called (String.concat ", " (List.map
+            (fun (g : Ir_guards.held) -> Printf.sprintf "%s %s %s" g.name g.guard_type
+              (if g.sure then "held" else "maybe")) x.guards)))
+          (List.filter (fun (x : Ir_guards.site) -> x.caller = "f") (Ir_guards.sites program))) in
+  let base = {|linear struct High[id: usize] { private flags: usize; }
+    fn take() -> High[2] !{acquires_lock_40_high, lock_guard_40_high} { let mut g: High[2] = { 0 }; return g; }
+    fn put(g: sink High[id]) {}
+    fn middle() !{acquires_lock_35_middle} {}
+    must_use variant Try { Missing; Live(High[2]); }
+    fn try_take() -> Try !{acquires_lock_40_high, lock_guard_40_high} { return Try::Live(take()); }
+    |} in
+  let case name body findings sites = Alcotest.test_case name `Quick (fun () ->
+    let found, held = lower (base ^ body) in
+    Alcotest.(check (list string)) "list" findings found;
+    Alcotest.(check (list string)) "sites" sites held) in
+  [ case "a guard that a turn of a loop takes is held in the next"
+      "fn f(c: bool) { let mut g = take(); put(g); while (c) { middle(); g = take(); } }"
+      ["lock order: g at middle"]
+      ["take: "; "put: g High held"; "middle: g High maybe"; "take: g High maybe"];
+    case "a variant may hold a guard, and its case surely does"
+      "fn f() { let t = try_take(); match t { Try::Live(g) => { put(g); } Try::Missing => { middle(); } } }"
+      [] ["try_take: "; "put: g High held"; "middle: "] ]
+
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
 (* GitHub issue #2136, step 1: owners on the common IR. Each planted program
    loses an owner or uses one twice and must be listed; its control must not
@@ -48140,6 +48181,7 @@ let named_groups_unisolated = [
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;
   "ir-ownership", ir_ownership_tests;
+  "ir-guards", ir_guard_tests;
   "ir-places", ir_place_tests;
   "dma-module", dma_module_tests;
   "caller-policy", caller_policy_tests;

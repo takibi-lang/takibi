@@ -101,6 +101,7 @@ let () =
   let ir_run = ref "" in
   let ir_borrows = ref "" in
   let ir_ownership = ref "" in
+  let ir_guards = ref "" in
   let ir_run_limit = ref 100_000_000 in
   let target_cpu = ref "" in
   let target_features = ref "" in
@@ -284,6 +285,9 @@ let () =
     flag "--internal-ir-ownership" Development ~arg:("<file>", "a file")
       (Arg (fun v -> ir_ownership := v))
       "write the values that are used after they are given away, or lost, as the common IR shows them; each is an error, too (docs/OWNERSHIP_LIST.md, #2136)";
+    flag "--internal-ir-guards" Development ~arg:("<file>", "a file")
+      (Arg (fun v -> ir_guards := v))
+      "write what runs while a guard is held and may not, as the common IR shows it; a list only (docs/GUARD_LIST.md)";
     flag "--internal-ir-fault" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> Ir_lower.fault := v))
       "with --require-ir or --internal-ir, treat this function as one with no lowering (fault control)";
@@ -757,6 +761,7 @@ let () =
       refuse (Ir_check.missing_errors missing);
       if !ir_borrows <> "" then Ir_borrow.write !ir_borrows program;
       if !ir_ownership <> "" then Ir_ownership.write !ir_ownership program;
+      if !ir_guards <> "" then Ir_guards.write !ir_guards program;
       refuse (Ir_check.errors program);
       if !ir_run <> "" then begin
         let entry = match List.find_opt (function

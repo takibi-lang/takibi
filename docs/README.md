@@ -20,6 +20,8 @@ after the issue or development session which produced it has ended.
   borrows, which of them are errors, and what a missing row does not mean.
 - `OWNERSHIP_LIST.md` describes the ownership errors that the compiler finds on
   the common IR, the list of them, and what the type checker still has.
+- `GUARD_LIST.md` describes the list of what may not run while a lock or
+  interrupt guard is held, computed on the common IR (GitHub issue #2136).
 - `MEMORY_SAFETY_CONTRACT.md` is the matching inventory of evidence and
   premises at dated revisions. It defines nothing.
 - `BUILD_CHECKS.md` is the complete inventory of repository policy checks

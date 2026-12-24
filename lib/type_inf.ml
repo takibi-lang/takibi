@@ -16105,9 +16105,18 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       | Ast.TypeExists (_, _, body) -> visit direct seen found body
       | _ -> found in
     List.rev (visit true StringSet.empty [] ty) in
-  if !Expr_types.enabled then
+  if !Expr_types.enabled then begin
     StringMap.iter (fun name _ -> Hashtbl.replace Expr_types.irq_guards name ())
       irq_guard_types;
+    StringMap.iter (Hashtbl.replace Expr_types.lock_guards) lock_guard_types;
+    Hashtbl.iter (fun (name, _) () -> Hashtbl.replace Expr_types.guard_holders name ())
+      holder_guard_fields;
+    StringMap.iter (fun _ -> List.iter (fun (_, _, node) ->
+      Hashtbl.replace Expr_types.scoped_targets node
+        (match StringMap.find_opt node callback_targets with
+         | Some targets -> StringSet.elements targets
+         | None -> ["<indirect call>"]))) callback_slots
+  end;
   (* GitHub issue #638 stage 4 (maintainer, D1 (a)): an `interrupt`
      function runs with ordinary IRQs masked, so it cannot be preempted --
      which holds only if every call to it is made masked. check_affine_func
@@ -19254,8 +19263,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      names the first at its own location and lists the rest by file and
      line, so a span is fixed in one pass rather than one call per build. *)
   let span_rejections = ref [] in
-  List.iter (fun (call_loc, file, line, caller, callee, binding, definite, name) ->
-    let path =
+  let blocking_path call_loc name =
       (* GitHub issue #1387: the call's effects come from
          summarize_effect_body, the summary the preempt_off block and the
          effect closure read, not from a classifier of the span's own. The
@@ -19286,7 +19294,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               (find_unknown_path StringSet.empty c)
               ~default:[display_effect_key c; "<indirect call>"]))
         | None, None -> None in
-    match path with
+  if !Expr_types.enabled then Expr_types.blocking_path := blocking_path;
+  List.iter (fun (call_loc, file, line, caller, callee, binding, definite, name) ->
+    match blocking_path call_loc name with
     | Some path ->
         span_rejections := (call_loc, file, line, Printf.sprintf
           "function '%s' calls '%s' while PreemptOff '%s' is %s; a \
