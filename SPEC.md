@@ -1440,7 +1440,7 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
 - When `T` is a pointer or a reference (`&T`/`&mut T`, GitHub issue #347),
   `T @ place` instead relates that value to a static value of sort `addr`.
   It has the same representation as `T`; the address identity is
-  checker-only. The annotation binds OUTSIDE the qualifier: `*T @ place`
+  checker-only, and `*p` reads and writes as through `T`. The annotation binds OUTSIDE the qualifier: `*T @ place`
   and `&mut T @ place` are "the pointer/reference to T, indexed by place",
   never a singleton stored behind it. Address singletons are used by the
   indexed lock guards described below, and by any API that ties a handle
@@ -6173,7 +6173,6 @@ moved across functions.
 - `fn name(params) -> ret;`, a function without a body, declares an
   interface that is implemented elsewhere in the program; see "Declarations
   Without a Body" below.
-
 - A function that has the name of a C library function, such as `memcmp`,
   is not taken for it: a call runs the body, or the `extern` function, at
   every optimization level (GitHub issue #2343). LLVM calls a few names
