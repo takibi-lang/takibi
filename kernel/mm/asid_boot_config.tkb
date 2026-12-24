@@ -12,8 +12,8 @@
 // Each write consumes a BootDefaultWriter of that word's address, so one
 // mint is one write of one word. The mint is a trusted site.
 //
-// The type is declared beside its words because a struct with a private
-// field can be given an initial value only in the file that declares it.
+// The type is declared beside its words because no other file uses it. A word
+// elsewhere would need an initializer function in this file (SPEC.md).
 //
 // Current limitations (2026-12-24):
 // - THE MINT IS TRUSTED. It asserts the primary MMU-off window: `mmu_off`
