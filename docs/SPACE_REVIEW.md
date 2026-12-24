@@ -2871,12 +2871,12 @@ against `d86c91575`.
 
 | | QEMU | RPi5 |
 | --- | --- | --- |
-| text, `kernel.elf` | +1760 | +2960 |
-| text, production | +1728 | +2960 |
+| text, `kernel.elf` | +1760 | +2992 |
+| text, production | +1728 | +2992 |
 | data and `usable_ram_start` | 0 | 0 |
 | bss | 0 | -8192, -4096 in production: alignment |
 
-Of the RPi5's text 1302 bytes are the larger EL0 probe in the provisioning
+Of the RPi5's text 1326 bytes are the larger EL0 probe in the provisioning
 container. One symbol grows: `profile_core_state`, 256 to 288 bytes, by a
 counter for each core. The six ids of a process moved from one part of its
 record to another; no record, pool or lifetime was added, so the pool
