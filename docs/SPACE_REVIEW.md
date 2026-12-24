@@ -2800,3 +2800,13 @@ A file mapping takes one page of its own for each page of the file, touched or
 not, and two processes that map one file hold it twice. A page cache (#1406)
 removes that; records for ranges in place of bits (#2370) remove the 4 KiB.
 Adopted for CPython until then.
+
+## #2510 cheaper passes and a new error of the compiler (object comparison)
+
+Passes of the compiler that allocate less, and one new error. No kernel source
+changes. The kernel objects of QEMU and of the RPi5 are byte-identical to those
+of the tree before the change, so no image, storage class, pool or lifetime
+changes, and the pool measurement of the previous review is reused. The
+compiler allocates 878.1 M words for the QEMU kernel, 1006.55 M before, and
+968.3 M for the RPi5, 1106.9 M before. The full borrow analysis, which every
+compile runs now, is 141 M of the QEMU number.
