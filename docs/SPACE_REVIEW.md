@@ -3062,3 +3062,14 @@ measurement of the previous review is reused.
 riscv32: a mapping of the framebuffer takes leaf entries and no page of the
 allocator's but the leaf tables they need. The test image holds a framebuffer
 made of memory, 39 pages (156 KiB) that the allocator does not get.
+
+## #1628 slice 31 /dev/fb0 on the takibi-hardware SoC (linked image comparison)
+
+arm64: the boot line comes from a function of the architecture. Against
+6ab54781a the linked text changes by -4 bytes on QEMU and +4 on the RPi5, the
+debug images by 0; data and BSS keep their sizes. No storage, pool or
+allocation changes, so the pool measurement of the previous review is reused.
+
+riscv32: the SoC image maps the hardware's framebuffer window, so no page of
+RAM holds pixels there. A hart without ASID bits flushes its TLB on every
+address space switch; it stores nothing for it.
