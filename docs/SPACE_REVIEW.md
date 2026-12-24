@@ -2915,3 +2915,23 @@ repairs of #2522 and #2499 are verdicts of the compiler: main.o of the QEMU
 kernel and of the RPi5 is byte-identical with the compiler before and after
 them. The compiler allocates 903.5 M words for the QEMU kernel, 903.4 M before
 the repairs, and 999.3 M for the RPi5, 999.2 M before. Adopted.
+
+## #1738 and #1737: an ASID rollover without a world stop (linked images)
+
+Each core's running number and the numbers kept back, against `b6f4e48af`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | -3408 | -3376 |
+| text, production | -2972 | -3012 |
+| data | -48 | -48 |
+| bss, `kernel.elf` | 0 | 0 |
+| bss, production | 0 | +4096: alignment |
+| `usable_ram_start`, `kernel.elf` | 0 | 0 |
+| `usable_ram_start`, production | -32768 | 0 |
+
+`asid_cell` grows by 64 bytes, to 96: two words for each of four cores. An
+install copies the 88-byte state on the kernel stack in place of 24. The retry
+loops, the back-off, five counters and two injection words are gone. No pool, no
+lifetime and no allocation is added. A rollover keeps at most four of 65,534
+numbers from use for a generation. Adopted.
