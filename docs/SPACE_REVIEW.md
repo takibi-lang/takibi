@@ -2583,3 +2583,18 @@ states: `uart_rx_handler` moves from `.bss` to `.data`, `uart_init` loses one
 call, the boot reset and its cell store are gone, and `uart_rx_initial` (8
 bytes) is new. The linked figures of that review and the pool measurement are
 reused.
+
+## The compiler branches with #2281, #2343 and #2048 on them (object comparison)
+
+One tree on 6a3ec4c32, which already has #2308. That commit and this tree, each
+with its own compiler, ran the same 205 compile commands; all succeed. 146
+objects are the same, the four riscv32 kernel objects among them. Six native
+programs have new sources (align_ptr_proof, const_global, locked_cell, mem,
+pl011_rx, slice_from_field). The 53 arm64 kernel objects differ by what the
+sections above state for #2227 and #2272, and by #2048: one `dmb ishst` each in
+`crash_snapshot_publish` and `diagnostic_trace_record`. With the alignment
+around it, a kernel object without debug code grows by 4 bytes of text on QEMU
+and by 16 on RPi5. The same sources compiled without and with the last three
+changes differ in those two functions only. No data, storage or allocation
+changes beyond #2272's, so the pool measurement of the previous review is
+reused.
