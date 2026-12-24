@@ -2552,3 +2552,21 @@ functions that call it keep their instructions and name it in place of
 `memory_map_pool_record`. The other object is `linux_user/slice_from_field`,
 whose source changed for #2137. No data, storage or allocation changes, so the
 pool measurement of the previous review is reused.
+
+## #2272 first value of a function pointer (linked kernels)
+
+`uart_rx_handler` (16 bytes) moves from `.bss` to `.data`, and the boot code
+that wrote its first value is gone. `scripts/space_delta.py` against main:
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | -152 | -152 |
+| data, `kernel.elf` | +8 | +8 |
+| text, production | -152 | -120 |
+| data, production | +8 | +8 |
+| bss and `usable_ram_start` | 0 | 0 |
+
+No symbol changes its size, and no pool or allocation changes, so the pool
+measurement of the previous review is reused. The compiler gives the same
+objects as before for the 152 arm64 kernel and linux_user compile commands on
+main's sources.

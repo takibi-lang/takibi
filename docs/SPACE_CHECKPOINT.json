@@ -1,12 +1,12 @@
 {
   "date": "2026-12-24",
   "event": "incremental",
-  "decision": "reuse",
-  "source_sha256": "eb638009820f3725c2659e435387659ee8171bc0702b8147e15cf25823c559b1",
-  "workload": "Issues #2227, #2209 and #2137 slice 1 in one tree, on the five compiler branches reviewed before it: the order of interrupt guards, declared arch interfaces, and unsafe for references through a raw pointer.",
+  "decision": "measured",
+  "source_sha256": "9a29be0bbafd1e777b5f84f7aac3f075229266bb49184f325d6dbdb6b55a311b",
+  "workload": "Issue #2272: a global that holds a function pointer needs an initializer; the UART receive registration starts with its value in the image. Linked kernels on both arm64 targets, test and production. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The pool measurement is reused. Of 205 compile commands, 151 objects are equal; each of the 53 arm64 kernel objects gains one 24-byte accessor (36 and 44 bytes in the debug objects) with its unwind entry, and nine functions name it instead of the locked one. No data, storage or allocation changes.",
+  "assessment": "16 bytes move from .bss to .data (linked data +8, .bss and usable_ram_start unchanged) and text shrinks by 120 to 152 bytes, because no boot code writes the first value. The arm64 pool measurement is reused: no pool or allocation changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
