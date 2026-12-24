@@ -1,11 +1,26 @@
 // Single-core test-only MMIO and completion source for the maintained driver.
 // Compiled only by build_qemu_dma_fixture.py; IRQs remain masked and no peer
 // is booted. The driver owns all token transitions and timeout/reset logic.
-let mut dma_fixture_registers: [i32; 128];
-let mut dma_fixture_net_registers: [i32; 128];
-let mut dma_fixture_mode: usize;
-let mut dma_fixture_submissions: usize;
-let mut dma_fixture_buffer: [u8; 1024];
+use "kernel/lib/atomic_word.tkb";
+
+// The two register files. The driver has a handle to each, and the device's
+// side here has its own, so both sides make volatile accesses (#2138). The
+// words themselves are named only for their address.
+const DMA_FIXTURE_REGISTER_BYTES: usize = 512;
+io struct DmaFixtureRegs {
+    version: u32 at 0x04;
+    queue_num_max: u32 at 0x34;
+    queue_desc_low: u32 at 0x80;
+    queue_desc_high: u32 at 0x84;
+    queue_device_low: u32 at 0xA0;
+    queue_device_high: u32 at 0xA4;
+}
+let mut dma_fixture_register_file: [AtomicWord; 64];
+let mut dma_fixture_net_register_file: [AtomicWord; 64];
+let mut dma_fixture_registers: IoHandle(DmaFixtureRegs);
+let mut dma_fixture_net_registers: IoHandle(DmaFixtureRegs);
+let mut dma_fixture_mode: AtomicWord;
+let mut dma_fixture_submissions: AtomicWord;
 
 fn dma_fixture_print(text: *u8) {
     uart_puts(text);
@@ -19,12 +34,9 @@ fn dma_fixture_require(ok: bool, reason: *u8) {
     }
 }
 
-// The 64-bit address a driver wrote to the low/high register pair at
-// word index `word` (byte offset / 4).
-fn dma_fixture_register_address(word: {0..<127 as usize}) -> usize {
-    let low: usize = (dma_fixture_registers[word] as u32) as usize;
-    let high: usize = (dma_fixture_registers[word + 1] as u32) as usize;
-    return low | (high << 32);
+// The 64-bit address a driver wrote to a low/high register pair.
+fn dma_fixture_register_address(low: u32, high: u32) -> usize {
+    return (low as usize) | ((high as usize) << 32);
 }
 
 fn dma_fixture_publish_used(used: *io VirtqUsedRing, index: VirtioRingIndex,
@@ -39,21 +51,24 @@ fn dma_fixture_publish_used(used: *io VirtqUsedRing, index: VirtioRingIndex,
 // This simulates the device side only, including status publication before
 // used.idx. It never mints, finishes, or exchanges DMA authority.
 fn dma_fixture_notify() !{unsafe} {
-    dma_fixture_submissions = dma_fixture_submissions + 1;
-    if (dma_fixture_mode == 0 || dma_fixture_mode == 3 || dma_fixture_mode == 4) {
+    atomic_word_fetch_add(&dma_fixture_submissions, 1);
+    let mode: usize = atomic_word_load(&dma_fixture_mode);
+    if (mode == 0 || mode == 3 || mode == 4) {
         // Like a device, find the rings from the queue address registers.
         let descs: *VirtioBlkDesc = unsafe {
-            dma_fixture_register_address(0x80 / 4) as *VirtioBlkDesc };
+            dma_fixture_register_address(dma_fixture_registers.queue_desc_low,
+                                         dma_fixture_registers.queue_desc_high) as *VirtioBlkDesc };
         let status: *io u8 = unsafe { descs[2].addr as *io u8 };
         let mut response: u8 = 0;
-        if (dma_fixture_mode == 0) { response = 1; }
+        if (mode == 0) { response = 1; }
         *status = response;
-        let used_address: usize = dma_fixture_register_address(0xa0 / 4);
+        let used_address: usize = dma_fixture_register_address(
+            dma_fixture_registers.queue_device_low, dma_fixture_registers.queue_device_high);
         let used: *io VirtqUsedRing = unsafe { used_address as *io VirtqUsedRing };
         // The write request has one device-writable byte. Mode 4 plants
         // a short report despite the successful status in that byte.
         let mut written: u32 = 1;
-        if (dma_fixture_mode == 4) { written = 0; }
+        if (mode == 4) { written = 0; }
         dma_fixture_publish_used(used, used.idx, written);
     }
 }
@@ -95,11 +110,18 @@ fn dma_fixture_authority(cpu_expected: bool) {
 }
 
 fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) !{unsafe} {
+    let address: usize = (&dma_fixture_register_file[0]) as usize;
     let RegionBytes::Assumed(registers) = region_bytes_assume(
-        (&dma_fixture_registers) as usize, 128 * 4) else {};
+        address, DMA_FIXTURE_REGISTER_BYTES) else {};
     match io_handle_attach(&virtio_blk_regs, registers) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "register window"); }
+    }
+    let RegionBytes::Assumed(device) = region_bytes_assume(
+        address, DMA_FIXTURE_REGISTER_BYTES) else {};
+    match io_handle_attach(&dma_fixture_registers, device) {
+        IoAttach::Attached => {}
+        IoAttach::TooSmall => { dma_fixture_require(false, "device window"); }
     }
 }
 
@@ -109,17 +131,23 @@ fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
         QemuAttach::Attached => {}
         QemuAttach::Refused => { dma_fixture_require(false, "GIC window"); }
     }
-    let address: usize = (&dma_fixture_net_registers) as usize;
-    let RegionBytes::Assumed(registers) = region_bytes_assume(address, 128 * 4) else {};
+    let address: usize = (&dma_fixture_net_register_file[0]) as usize;
+    let RegionBytes::Assumed(registers) = region_bytes_assume(address, DMA_FIXTURE_REGISTER_BYTES) else {};
     match io_handle_attach(&virtio_net_regs, registers) {
         IoAttach::Attached => {}
         IoAttach::TooSmall => { dma_fixture_require(false, "net register window"); }
     }
+    let RegionBytes::Assumed(device) = region_bytes_assume(
+        address, DMA_FIXTURE_REGISTER_BYTES) else {};
+    match io_handle_attach(&dma_fixture_net_registers, device) {
+        IoAttach::Attached => {}
+        IoAttach::TooSmall => { dma_fixture_require(false, "net device window"); }
+    }
     dma_fixture_require(address < 0x80000000, "net register base domain");
     boot_once_set(&virtio_base, phase, address as i32);
     boot_once_set(&virtio_net_gic_intid, phase, 48);
-    dma_fixture_net_registers[1] = 2;
-    dma_fixture_net_registers[13] = 8;
+    dma_fixture_net_registers.version = 2;
+    dma_fixture_net_registers.queue_num_max = 8;
 }
 
 // Like the existing native oracle, simulate only the device's used entry.
@@ -189,49 +217,51 @@ fn dma_fixture_run() !{unsafe} {
     boot_phase_end(phase);
     virtio_blk_base_set(1);
     // The driver's entries take the device guard, as memory.tkb's callers do.
+    let mut buffer: [u8; 1024];
+    zero_fill(buffer as []u8);
     let slot: BlockSlot[0] = block_slot_acquire();
     let guard = block_device_take(slot);
     // A modern transport offering a queue of eight.
-    dma_fixture_registers[1] = 2;
-    dma_fixture_registers[13] = 8;
-    dma_fixture_mode = 0;
-    dma_fixture_require(virtio_blk_write_block(guard, 0, dma_fixture_buffer[0..<1024]) == false,
+    dma_fixture_registers.version = 2;
+    dma_fixture_registers.queue_num_max = 8;
+    atomic_word_store(&dma_fixture_mode, 0);
+    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
                         "completed error accepted");
     dma_fixture_authority(true);
     dma_fixture_require(virtio_blk_completion_count() == 1 &&
                         virtio_blk_timeout_count() == 0, "error completion evidence");
-    dma_fixture_mode = 4;
-    dma_fixture_require(virtio_blk_write_block(guard, 0, dma_fixture_buffer[0..<1024]) == false,
+    atomic_word_store(&dma_fixture_mode, 4);
+    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
                         "short completion accepted");
     dma_fixture_authority(true);
     dma_fixture_require(virtio_blk_completion_count() == 2 &&
                         virtio_blk_timeout_count() == 0, "short completion evidence");
     dma_fixture_print("PASS dma: completed error returns all CPU authority\n");
 
-    dma_fixture_mode = 1;
-    dma_fixture_require(virtio_blk_write_block(guard, 0, dma_fixture_buffer[0..<1024]) == false,
+    atomic_word_store(&dma_fixture_mode, 1);
+    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
                         "timeout accepted");
     dma_fixture_authority(true);
     dma_fixture_require(virtio_blk_status(guard).ready == false &&
                         virtio_blk_status(guard).disabled == false &&
                         virtio_blk_timeout_count() == 1, "confirmed reset state");
-    dma_fixture_mode = 3;
-    dma_fixture_require(virtio_blk_write_block(guard, 0, dma_fixture_buffer[0..<1024]), "reset reuse");
+    atomic_word_store(&dma_fixture_mode, 3);
+    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]), "reset reuse");
     dma_fixture_authority(true);
     dma_fixture_require(virtio_blk_completion_count() == 3, "reuse completion");
     dma_fixture_print("PASS dma: timeout and confirmed reset permit reuse\n");
 
-    dma_fixture_mode = 2;
-    dma_fixture_require(virtio_blk_write_block(guard, 0, dma_fixture_buffer[0..<1024]) == false,
+    atomic_word_store(&dma_fixture_mode, 2);
+    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
                         "failed reset accepted");
     dma_fixture_authority(false);
     dma_fixture_require(virtio_blk_status(guard).disabled &&
                         virtio_blk_status(guard).ready == false &&
                         virtio_blk_timeout_count() == 2, "failed reset state");
-    let submitted: usize = dma_fixture_submissions;
-    dma_fixture_require(virtio_blk_write_block(guard, 0, dma_fixture_buffer[0..<1024]) == false,
+    let submitted: usize = atomic_word_load(&dma_fixture_submissions);
+    dma_fixture_require(virtio_blk_write_block(guard, 0, buffer[0..<1024]) == false,
                         "disabled driver reused");
-    dma_fixture_require(dma_fixture_submissions == submitted,
+    dma_fixture_require(atomic_word_load(&dma_fixture_submissions) == submitted,
                         "disabled driver submitted");
     dma_fixture_authority(false);
     dma_fixture_print("PASS dma: failed reset retains all Device authority and refuses reuse\n");

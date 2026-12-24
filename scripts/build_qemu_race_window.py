@@ -977,11 +977,12 @@ def shared_word() -> str:
                    for name in SHARED_ARMED)
     return (
         "// race windows (scripts/build_qemu_race_window.py --shared, #1802)\n"
-        "let mut test_race_window: usize = REVERTED_CONTROL_NONE;\n"
+        "let mut test_race_window: AtomicWord = "
+        "atomic_word_initial(REVERTED_CONTROL_NONE);\n"
         + held +
         "\n"
         "fn race_window_selected(bit: usize) -> bool {\n"
-        "    return (test_race_window & bit) != 0;\n"
+        "    return (atomic_word_load(&test_race_window) & bit) != 0;\n"
         "}\n"
         "\n")
 

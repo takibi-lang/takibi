@@ -174,6 +174,12 @@ TABLES = {
         "queue_driver_high": 0x94, "queue_device_low": 0xA0,
         "queue_device_high": 0xA4,
     }.items()}, "config_word": (0x100, 2, "virtio")},
+    # The device side of the block-driver fixture (kernel/tests/qemu/dma).
+    "DmaFixtureRegs": {name: (offset, None, "virtio") for name, offset in {
+        "version": 0x04, "queue_num_max": 0x34, "queue_desc_low": 0x80,
+        "queue_desc_high": 0x84, "queue_device_low": 0xA0,
+        "queue_device_high": 0xA4,
+    }.items()},
     "Rpi5SystemTimerRegs": {"clo": (0x04, None, "bcm2835-timer")},
     "Rp1GemRegs": {name: (offset, None, "gem") for name, offset in {
         "ncr": 0x00, "ncfgr": 0x04, "nsr": 0x08, "ur": 0x0C, "dmacfg": 0x10,

@@ -59,7 +59,7 @@ def main():
     net.write_text(net.read_text(encoding="ascii") + SHADOW_READERS, encoding="ascii")
     mint = kernel / "drivers/block/virtio_blk_dma.tkb"
     replace_once(mint, "    virtio_blk_regs.status = 0;",
-                 "    if (dma_fixture_mode != 2) {\n"
+                 "    if (atomic_word_load(&dma_fixture_mode) != 2) {\n"
                  "        virtio_blk_regs.status = 0;\n"
                  "    }")
 

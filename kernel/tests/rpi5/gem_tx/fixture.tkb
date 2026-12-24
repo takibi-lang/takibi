@@ -2,20 +2,22 @@
 // The maintained driver performs every submission, observation and authority
 // exchange. Masks hide evidence; they never fabricate a completion or halt.
 // This runs in the boot network step before another network client exists.
+use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
 
-let mut gem_fixture_failed: bool;
-let mut gem_fixture_hide_completion: bool;
-let mut gem_fixture_hide_halt: bool;
-let mut gem_fixture_reply_path: bool;
-let mut gem_fixture_submissions: usize;
-let mut gem_fixture_observed_used: bool;
-let mut gem_fixture_last_tsr: u32;
+// The flags are 0 or 1.
+let mut gem_fixture_failed: AtomicWord;
+let mut gem_fixture_hide_completion: AtomicWord;
+let mut gem_fixture_hide_halt: AtomicWord;
+let mut gem_fixture_reply_path: AtomicWord;
+let mut gem_fixture_submissions: AtomicWord;
+let mut gem_fixture_observed_used: AtomicWord;
+let mut gem_fixture_last_tsr: AtomicWord;
 
 fn gem_fixture_require(ok: bool, reason: *u8) {
     if (ok == false) {
-        gem_fixture_failed = true;
+        atomic_word_store(&gem_fixture_failed, 1);
         kernel_boot_log("FAIL gem-tx: ");
         uart_puts(reason);
         kernel_boot_log("\n");
@@ -133,26 +135,26 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     gem_fixture_authority(true);
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     gem_fixture_authority(true);
-    gem_fixture_require(gem_fixture_submissions == 2 && gem_fixture_tx_next(ready) == 0,
+    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 2 && gem_fixture_tx_next(ready) == 0,
                         "both descriptors completed");
     // #740 step 2: four more physical submissions (two kept, one refused
     // at the reserve, one resend), so the descriptor parity is unchanged.
     ready = gem_fixture_keep(ready, packet as [u8; 1514..]);
-    gem_fixture_require(gem_fixture_submissions == 6 && gem_fixture_tx_next(ready) == 0,
+    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 6 && gem_fixture_tx_next(ready) == 0,
                         "kept, refused and resent frames completed");
 
-    gem_fixture_observed_used = false;
-    gem_fixture_hide_completion = true;
+    atomic_word_store(&gem_fixture_observed_used, 0);
+    atomic_word_store(&gem_fixture_hide_completion, 1);
     kernel_boot_log("gem-tx fixture: absent completion begins\n");
-    if (gem_fixture_reply_path) { ready = gem_fixture_reply(ready, false); }
+    if (atomic_word_load(&gem_fixture_reply_path) != 0) { ready = gem_fixture_reply(ready, false); }
     else { ready = net_transmit_ready(ready, packet as [u8; 1514..], 64); }
-    gem_fixture_require(gem_fixture_observed_used,
+    gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) != 0,
                         "a real USED observation was hidden");
-    gem_fixture_require(gem_fixture_submissions == 7 && gem_fixture_tx_next(ready) == 1,
+    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 7 && gem_fixture_tx_next(ready) == 1,
                         "one unconfirmed submission");
-    gem_fixture_authority(gem_fixture_hide_halt == false);
+    gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
     kernel_boot_log("gem-tx fixture: halt tsr=");
-    uart_put_udec(gem_fixture_last_tsr as usize);
+    uart_put_udec(atomic_word_load(&gem_fixture_last_tsr));
     kernel_boot_log(" ncr=");
     let ncr: u32 = gem.ncr;
     uart_put_udec(ncr as usize);
@@ -165,11 +167,11 @@ fn gem_fixture_run(ready_in: sink NetRxCanAcquire[net],
     // after halt, without minting an RX owner or re-enabling the MAC.
     ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     ready = gem_fixture_reply(ready, true);
-    gem_fixture_require(gem_fixture_submissions == 7 && gem_fixture_tx_next(ready) == 1,
+    gem_fixture_require(atomic_word_load(&gem_fixture_submissions) == 7 && gem_fixture_tx_next(ready) == 1,
                         "later ready and reply sends were dropped");
-    gem_fixture_authority(gem_fixture_hide_halt == false);
+    gem_fixture_authority(atomic_word_load(&gem_fixture_hide_halt) == 0);
     net_shutdown(ready);
-    if (gem_fixture_failed == false) {
+    if (atomic_word_load(&gem_fixture_failed) == 0) {
         kernel_boot_log("PASS gem-tx: completion, halt ownership, later sends dropped\n");
     }
 }

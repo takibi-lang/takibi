@@ -75,7 +75,7 @@ fn gem_fixture_load(address: usize) -> usize !{unsafe} {
     return unsafe { atomic_load_acquire(address) };
 }
 
-let mut gem_fixture_rx_outside: [u8; 2048] align(64);
+let mut gem_fixture_rx_outside: [AtomicWord; 256] align(64);
 
 // GitHub issue #1268: xHCI's stages need the raw half too, and this is the
 // mint file the overlay has.
@@ -159,7 +159,7 @@ fn gem_fixture_rx_control() !{unsafe} {
     let inside_bus: usize = (gem_fixture_load(desc) & 0xFFFFFFFC) |
                             (gem_fixture_load(desc + 8) << 32);
     let inside: usize = inside_bus - boot_once_get(&rp1_dma_pci_offset);
-    let outside: usize = (gem_fixture_rx_outside as *u8) as usize;
+    let outside: usize = (&gem_fixture_rx_outside[0]) as usize;
     let arena: usize = rp1_dma_arena_start as usize;
     gem_fixture_require(inside >= arena && inside + 2048 <= arena + 0x40000,
                         "RX buffer inside the arena");
@@ -232,7 +232,7 @@ fn gem_fixture_xhci_data_bus() -> usize {
 """
 
 WINDOW_CLOSED_XHCI = """
-let mut gem_fixture_xhci_outside: [u8; 512] align(64);
+let mut gem_fixture_xhci_outside: [AtomicWord; 64] align(64);
 
 fn gem_fixture_xhci_bus(address: usize) -> usize {
     return address + boot_once_get(&rp1_dma_pci_offset);
@@ -287,7 +287,7 @@ fn gem_fixture_xhci_control_locked(guard: borrow BlockDeviceGuard[&block_device_
         DiskIoResult::Ok => { }
     }
     let inside: usize = gem_fixture_xhci_data_bus() - boot_once_get(&rp1_dma_pci_offset);
-    let outside: usize = (gem_fixture_xhci_outside as *u8) as usize;
+    let outside: usize = (&gem_fixture_xhci_outside[0]) as usize;
     let arena: usize = rp1_dma_arena_start as usize;
     gem_fixture_require(inside >= arena && inside + 512 <= arena + 0x40000,
                         "xHCI buffer inside the arena");
@@ -392,8 +392,8 @@ def main():
     text = init.read_text(encoding="ascii")
     start = text.index("fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {")
     end = text.index("\n}\n", start) + 3
-    unconfirmed = str(args.mode.startswith("unconfirmed")).lower()
-    reply = str(args.mode.endswith("reply")).lower()
+    unconfirmed = str(int(args.mode.startswith("unconfirmed")))
+    reply = str(int(args.mode.endswith("reply")))
     body = """fn kernel_test_platform_network(phase: borrow TestDriverPhase[driver]) {
     match network_capability_take() {
         NetworkCapabilityTakeResult::Empty => {
@@ -401,8 +401,8 @@ def main():
         }
         NetworkCapabilityTakeResult::Ready(ready) => {
             kernel_boot_log("gem-tx fixture: mode MODE\\n");
-            gem_fixture_hide_halt = UNCONFIRMED;
-            gem_fixture_reply_path = REPLY;
+            atomic_word_store(&gem_fixture_hide_halt, UNCONFIRMED);
+            atomic_word_store(&gem_fixture_reply_path, REPLY);
             gem_fixture_run(ready, phase);
         }
     }
@@ -419,29 +419,29 @@ def main():
                       "\nfn gem_fixture_tx_next(r: borrow NetRxCanAcquire[net]) -> u8 {\n"
                       "    return r.tx_next;\n}\n", encoding="ascii")
     replace_once(driver, "    workload_profile_note_network_tx(safe_len as usize);",
-                 "    gem_fixture_submissions = gem_fixture_submissions + 1;\n"
+                 "    atomic_word_fetch_add(&gem_fixture_submissions, 1);\n"
                  "    workload_profile_note_network_tx(safe_len as usize);")
     # Observe the real USED bit before hiding it from the maintained wait.
     replace_once(driver, "    return gem_tx_ring_poll(slot);",
                  "    let observed: bool = gem_tx_ring_poll(slot);\n"
-                 "    if (observed) { gem_fixture_observed_used = true; }\n"
-                 "    return observed && gem_fixture_hide_completion == false;")
+                 "    if (observed) { atomic_word_store(&gem_fixture_observed_used, 1); }\n"
+                 "    return observed && atomic_word_load(&gem_fixture_hide_completion) == 0;")
     replace_once(driver, "        if ((gem.tsr & (1 << 3)) == 0) {",
                  "        let observed: u32 = gem.tsr;\n"
-                 "        gem_fixture_last_tsr = observed;\n"
+                 "        atomic_word_store(&gem_fixture_last_tsr, observed as usize);\n"
                  "        if ((observed & (1 << 3)) == 0 &&\n"
-                 "                gem_fixture_hide_halt == false) {")
+                 "                atomic_word_load(&gem_fixture_hide_halt) == 0) {")
     if args.mode == "window-closed":
         # GitHub issue #1032 (B'): after six good transfers, slide
         # the inbound window off the arena. The address stays what the driver
         # hands GEM; only the window no longer covers it, so the next TX must
         # not complete and no frame may reach the wire.
         fixture = kernel / "tests/rpi5/gem_tx/fixture.tkb"
-        replace_once(fixture, "    gem_fixture_hide_completion = true;\n",
+        replace_once(fixture, "    atomic_word_store(&gem_fixture_hide_completion, 1);\n",
                      "    gem_fixture_close_window();\n")
-        replace_once(fixture, """    gem_fixture_require(gem_fixture_observed_used,
+        replace_once(fixture, """    gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) != 0,
                         "a real USED observation was hidden");
-""", """    gem_fixture_require(gem_fixture_observed_used == false,
+""", """    gem_fixture_require(atomic_word_load(&gem_fixture_observed_used) == 0,
                         "TX completed through a closed window");
 """)
         # RX cannot deliver through a closed window either.

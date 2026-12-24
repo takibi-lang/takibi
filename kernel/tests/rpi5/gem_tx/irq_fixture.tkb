@@ -7,38 +7,38 @@ use "kernel/kernel/test_driver_phase.tkb";
 
 let mut gem_probe_tx_irqs: AtomicWord;
 let mut gem_probe_last_tx_irq: AtomicU64Cell;
-let mut gem_probe_index: usize = 32;
-let mut gem_probe_start: [u64; 32];
-let mut gem_probe_irq_before: [usize; 32];
-let mut gem_probe_done: [u64; 32];
-let mut gem_probe_wake: [u64; 32];
-let mut gem_probe_wakes: [usize; 32];
-let mut gem_probe_irq_delta: [usize; 32];
-let mut gem_probe_irq_tick: [u64; 32];
+let mut gem_probe_index: AtomicWord = atomic_word_initial(32);
+let mut gem_probe_start: [AtomicU64Cell; 32];
+let mut gem_probe_irq_before: [AtomicWord; 32];
+let mut gem_probe_done: [AtomicU64Cell; 32];
+let mut gem_probe_wake: [AtomicU64Cell; 32];
+let mut gem_probe_wakes: [AtomicWord; 32];
+let mut gem_probe_irq_delta: [AtomicWord; 32];
+let mut gem_probe_irq_tick: [AtomicU64Cell; 32];
 
 fn gem_probe_note_submit() {
-    let index: usize = gem_probe_index;
+    let index: usize = atomic_word_load(&gem_probe_index);
     if (index < 32) {
-        gem_probe_irq_before[index] = atomic_word_load(&gem_probe_tx_irqs);
-        gem_probe_start[index] = counter_read();
+        atomic_word_store(&gem_probe_irq_before[index], atomic_word_load(&gem_probe_tx_irqs));
+        atomic_u64_cell_store(&gem_probe_start[index], counter_read());
     }
 }
 
 fn gem_probe_note_wake() {
-    let index: usize = gem_probe_index;
+    let index: usize = atomic_word_load(&gem_probe_index);
     if (index < 32) {
-        gem_probe_wake[index] = counter_read();
-        gem_probe_wakes[index] = gem_probe_wakes[index] + 1;
+        atomic_u64_cell_store(&gem_probe_wake[index], counter_read());
+        atomic_word_fetch_add(&gem_probe_wakes[index], 1);
     }
 }
 
 fn gem_probe_note_done() {
-    let index: usize = gem_probe_index;
+    let index: usize = atomic_word_load(&gem_probe_index);
     if (index < 32) {
-        gem_probe_done[index] = counter_read();
+        atomic_u64_cell_store(&gem_probe_done[index], counter_read());
         let count = atomic_word_load(&gem_probe_tx_irqs);
-        gem_probe_irq_delta[index] = count - gem_probe_irq_before[index];
-        gem_probe_irq_tick[index] = atomic_u64_cell_load(&gem_probe_last_tx_irq);
+        atomic_word_store(&gem_probe_irq_delta[index], count - atomic_word_load(&gem_probe_irq_before[index]));
+        atomic_u64_cell_store(&gem_probe_irq_tick[index], atomic_u64_cell_load(&gem_probe_last_tx_irq));
     }
 }
 
@@ -95,21 +95,21 @@ fn gem_probe_run(ready_in: sink NetRxCanAcquire[net],
     packet[12] = 0x88; packet[13] = 0xB5;
     for index: usize in 14..<64 { packet[index] = index as u8; }
     for sample: usize in 0..<32 {
-        gem_probe_index = sample;
+        atomic_word_store(&gem_probe_index, sample);
         ready = net_transmit_ready(ready, packet as [u8; 1514..], 64);
     }
-    gem_probe_index = 32;
+    atomic_word_store(&gem_probe_index, 32);
     kernel_boot_log("gem-probe: final isr0="); uart_put_udec(gem.isr as usize);
     kernel_boot_log(" tx_irqs="); uart_put_udec(atomic_word_load(&gem_probe_tx_irqs));
     kernel_boot_log("\n");
     for sample: usize in 0..<32 {
         kernel_boot_log("gem-probe: sample="); uart_put_udec(sample);
-        kernel_boot_log(" start="); uart_put_udec_u64(gem_probe_start[sample]);
-        kernel_boot_log(" done="); uart_put_udec_u64(gem_probe_done[sample]);
-        kernel_boot_log(" wake="); uart_put_udec_u64(gem_probe_wake[sample]);
-        kernel_boot_log(" wakes="); uart_put_udec(gem_probe_wakes[sample]);
-        kernel_boot_log(" irq_delta="); uart_put_udec(gem_probe_irq_delta[sample]);
-        kernel_boot_log(" irq_tick="); uart_put_udec_u64(gem_probe_irq_tick[sample]);
+        kernel_boot_log(" start="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_start[sample]));
+        kernel_boot_log(" done="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_done[sample]));
+        kernel_boot_log(" wake="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_wake[sample]));
+        kernel_boot_log(" wakes="); uart_put_udec(atomic_word_load(&gem_probe_wakes[sample]));
+        kernel_boot_log(" irq_delta="); uart_put_udec(atomic_word_load(&gem_probe_irq_delta[sample]));
+        kernel_boot_log(" irq_tick="); uart_put_udec_u64(atomic_u64_cell_load(&gem_probe_irq_tick[sample]));
         kernel_boot_log("\n");
     }
     net_shutdown(ready);
