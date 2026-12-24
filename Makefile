@@ -4148,6 +4148,8 @@ kernelcheck-dma-qemu: kernelbuild-dma-qemu kernelbuild-production
 _kernelcheck-dma-qemu:
 	@python3 scripts/run_kernel_dma_qemutest.py $(KERNEL_DMA_ELF)
 	@$(MAKE) --no-print-directory _kernelcheck-production-qemu
+	@# GitHub issue #2154: one vCPU, times in instruction counts.
+	@python3 scripts/run_kernel_sleepers_qemutest.py $(KERNEL_QEMU_PRODUCTION_ELF) $(KERNEL_SHELL_EXT2_IMAGE)
 
 # An isolated ordinary call validates explicit provenance without a frame.
 KERNEL_INVARIANT_ELF := $(KERNEL_QEMU_BUILD_DIR)/kernel-invariant-fixture.elf
