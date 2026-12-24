@@ -74,6 +74,8 @@ import sys
 import time
 import urllib.request
 
+from build_qemu_race_window import TWO_STOPPER_START, TWO_WRITER_START
+
 HERE = Path(__file__).resolve().parent
 
 SAMPLE_RE = re.compile(
@@ -367,7 +369,6 @@ def check_console(text: str, require_cores, expect_function, symbols,
 # 1339-load-store, where the store waits until both writers have loaded and
 # which must show two winners here. It knows a pair by the samples argument of
 # the start: this one's, and TWO_STOPPER_START's for the stop.
-TWO_WRITER_START = "start 1000000 65536 16"
 TWO_WRITER_RE = re.compile(
     r"two-writer round=(\d+) cpu=(\d+) (started|refused mode=([a-z]+))\b")
 
@@ -389,7 +390,6 @@ def two_writer_command(rounds: int) -> str:
 # GitHub issue #1339: the same for a stop, on a session started before the
 # writers are released. Only the winner's write succeeds; a stop that finds no
 # session sampling answers ESRCH.
-TWO_STOPPER_START = "start 1000000 1024 16"
 TWO_STOPPER_RE = re.compile(r"two-stopper round=(\d+) cpu=(\d+) (stopped|refused)\b")
 
 

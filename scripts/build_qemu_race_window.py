@@ -23,10 +23,17 @@ import sys
 
 from layout_text import AnchorCountError, layout_replace_once
 from patch_reverted_control import CONTROLS
-from profile_kernel_session import TWO_STOPPER_START, TWO_WRITER_START
 
 
 FIXED_REASON = "an injected race window runs on a named core"
+
+# How the two writers of the profile session's race start it, and how the lone
+# writer before the stop race does; window 1339 tells them apart by the sample
+# count. Here and not in scripts/profile_kernel_session.py, which starts QEMU:
+# an import of it would give every race lane that session's ports
+# (scripts/check_qemu_lane_ports.py).
+TWO_WRITER_START = "start 1000000 65536 16"
+TWO_STOPPER_START = "start 1000000 1024 16"
 
 
 def spin(label: str, peer_only: bool) -> str:
