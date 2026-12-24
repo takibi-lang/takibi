@@ -996,14 +996,29 @@ must_use variant ProcessCloneVmReapResult { Missing; Reaped; }
 // derived rather than stored or restated. (A `const` cannot do this: a
 // top-level const initializer may not do arithmetic on another file's
 // identifier, and USER_SPACE_PAGE_COUNT lives in address_space.tkb.)
+//
+// GitHub issue #1563: where a signal handler returns to a page of the kernel's,
+// that page is the window's last and the stack is the one below it, under the
+// same leaf table.
 fn process_stack_top_page() -> usize {
-    return USER_SPACE_PAGE_COUNT - 1;
+    match user_sigreturn_leaf() {
+        UserSigreturnLeaf::Restorer => { return USER_SPACE_PAGE_COUNT - 1; }
+        UserSigreturnLeaf::Page(_) => { return USER_SPACE_PAGE_COUNT - 2; }
+    }
+}
+
+private fn process_image_map_sigreturn(target: AddressSpaceRoot) -> bool {
+    match address_space_map_sigreturn(target, USER_SPACE_PAGE_COUNT - 1) {
+        AddressSpacePteWriteResult::Invalid => { return false; }
+        AddressSpacePteWriteResult::OutOfMemory => { return false; }
+        AddressSpacePteWriteResult::Written => { return true; }
+    }
 }
 
 // The user window's fixed layout, in pages from USER_TEXT_VA (GitHub issue
 // #1151, maintainer option (A)): the image and its brk heap from page 0 up,
 // then a gap, the mmap region at MMAP_REGION_FIRST_PAGE, one unmapped guard
-// page, and the stack from PROCESS_STACK_LOW up to the window's last page.
+// page, and the stack from PROCESS_STACK_LOW up to process_stack_top_page().
 // Nothing above the heap is mapped until it is touched: the region's pages
 // on the fault of a page an mmap holds, the stack's on the fault of a page
 // inside its reservation (#198).
@@ -1029,7 +1044,7 @@ fn process_layout_assumption() {
                   PROCESS_HEAP_PAGES_DEFAULT <= MMAP_REGION_FIRST_PAGE,
                   "#1041/#1151: two images of the largest span and the heap end below the mmap region");
     static_assert(PROCESS_STACK_LOW + PROCESS_DYNAMIC_STACK_INITIAL_PAGES <
-                  USER_SPACE_PAGE_COUNT - 1,
+                  USER_SPACE_PAGE_COUNT - 2,
                   "#1151: the initial stack pages fit above the stack floor");
     static_assert(MMAP_REGION_PAGES == MMAP_REGION_WORDS * 64,
                   "#1151: the mmap bitmap has one bit per region page");
@@ -2936,7 +2951,8 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
                         stack_raise = raise;
                         if (process_image_install_page(target,
                                 stack, process_stack_top_page(),
-                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false ||
+                            process_image_map_sigreturn(target) == false) {
                             process_image_cleanup_root(target, reservation);
                             return ProcessImagePairProbeResult::Invalid;
                         }
@@ -3132,7 +3148,8 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
                         stack_raise = raise;
                         if (process_image_install_page(target,
                                 stack, process_stack_top_page(),
-                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
+                                user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false ||
+                            process_image_map_sigreturn(target) == false) {
                             process_image_cleanup_root(target, reservation);
                             return ProcessImageMapResult::OutOfMemory;
                         }

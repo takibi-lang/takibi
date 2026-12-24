@@ -10,3 +10,9 @@ enum UserPteProtection { Rx; R; RwXn; Invalid; }
 // GitHub issue #1563: the attributes of a user leaf for device memory, or
 // none, where the arch has no encoding with the right memory type.
 must_use variant UserDevicePteFlags { NoMemoryType; Flags(usize); }
+
+// GitHub issue #1563: where a signal handler returns to. Restorer: to code of
+// the program, whose address sigaction gives (sa_restorer). Page: to a page of
+// the kernel's, whose leaf this is and which every process has at the last page
+// of its window (kernel/mm/process_image.tkb).
+must_use variant UserSigreturnLeaf { Restorer; Page(usize); }

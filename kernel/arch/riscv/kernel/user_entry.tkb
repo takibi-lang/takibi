@@ -7,8 +7,8 @@
 // Current limitations (2026-12-24). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
 // - riscv32-core-qemu runs programs through it (#1563): system calls, blocking
-//   reads, stack page faults, forks, waits and exits. No program there execs,
-//   takes a signal or a fault that ends it.
+//   reads, stack page faults, forks, waits, signals, faults that end a child,
+//   and exits. No program there execs.
 // - One hart runs user programs (user_entry.S).
 // - An instruction page fault is not resolved, as on arm64: it ends the
 //   process with SIGSEGV.

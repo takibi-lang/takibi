@@ -166,7 +166,10 @@ MOVING_LINES = (b"moving: up\n", b"init: PID 1 exited unexpectedly status=21")
 # What program/family.tkb prints, a line for each part that passed (#1563).
 FAMILY_LINES = [b"family: %s\n" % part for part in (
     b"fork copies", b"wait refusals", b"wait sleeps", b"forks come back",
-    b"fork shares a device")]
+    b"fork shares a device", b"a handler returns", b"a handler in a child",
+    b"a handler on another stack", b"blocked signals wait",
+    b"default actions kill", b"a wait is interrupted",
+    b"a child's end is a signal")]
 # Faults in the kernel's sources: name, what, {file: (text, replacement)}, and
 # what the transcript must hold.
 FAMILY_PLANTS = [
@@ -189,6 +192,44 @@ FAMILY_PLANTS = [
      {"kernel/mm/process_image.tkb": (
          "if (user_pte_is_device(parent_pte)) {", "if (false) {")},
      b"family: fork shares a device failed at 3\n"),
+    ("lost-register", "a return from a handler that forgets a register",
+     {"kernel/arch/riscv/kernel/signal_frame.tkb": (
+         "        frame_general_set(here, index, register as usize);",
+         "        if (index != 31) { frame_general_set(here, index, register as usize); }")},
+     b"family: a handler returns failed at 5\n"),
+    ("wide-siginfo", "a siginfo with the offsets of the 64-bit ABI",
+     {"kernel/kernel/syscall.tkb": (
+         "let pid_at: usize = user_abi_siginfo_pid_offset(user_abi_current());",
+         "let pid_at: usize = 16;")},
+     b"family: a handler returns failed at 7\n"),
+    ("no-return-page", "a process without the page that handlers return to",
+     {"kernel/mm/address_space.tkb": (
+         "return address_space_device_leaf_write(root, index, leaf);",
+         "return AddressSpacePteWriteResult::Written;")},
+     b"esr=0x000000000000000c far=0x000000007ffff000"),
+    ("mask", "a blocked signal that does not wait",
+     {"kernel/kernel/process.tkb": (
+         "let available: u64 = run.pending_signals[0] & ~run.signal_mask;",
+         "let available: u64 = run.pending_signals[0];")},
+     b"family: blocked signals wait failed at 3\n"),
+    ("no-default", "a SIGTERM whose default action does nothing",
+     {"kernel/kernel/process.tkb": (
+         "17 | 23 | 28 | 18 |", "15 | 17 | 23 | 28 | 18 |")},
+     b"family: blocked signals wait failed at 9\n"),
+    ("write-page", "a page that handlers return to and a program can write",
+     {"kernel/arch/riscv/mm/user_pte.tkb": (
+         "SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS));",
+         "0xDF | SV32_USER_DEVICE_BITS));")},
+     b"family: default actions kill failed at 5\n"),
+    ("any-record", "a frame with a record that no one wrote, taken as good",
+     {"kernel/arch/riscv/kernel/signal_frame.tkb": (
+         "return context.read_ok && context.reserved == 0 && context.end_magic == 0 &&",
+         "return context.read_ok && context.reserved == 0 &&")},
+     b"family: default actions kill failed at 6\n"),
+    ("no-restart", "a wait that SA_RESTART does not start again",
+     {"kernel/kernel/syscall.tkb": (
+         "if ((interruption.flags & LINUX_SA_RESTART) != 0 &&", "if (false &&")},
+     b"family: a wait is interrupted failed at 5\n"),
 ]
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 VIEWER_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "viewer.elf")
@@ -273,23 +314,24 @@ def program_object(takibi, name, out):
 
 def program_build(takibi, out):
     """{base, None, "family" or "viewer": bytes} of the programs, static ELF32 files:
-    first.tkb linked at each base, moving.S, family.tkb, and viewer.tkb at
+    first.tkb linked at each base, moving.S, family.tkb with family.S, and viewer.tkb at
     PROGRAM_BASE with slides_deck() in it. The kernel's sources embed the first and the viewer."""
     os.makedirs(out, exist_ok=True)
     slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
     first, viewer, family = [program_object(takibi, name, out)
                              for name in ("first", "viewer", "family")]
-    start, moving = [os.path.join(out, name) for name in ("start.o", "moving.o")]
-    harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "start.S"), start)
-    harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "moving.S"), moving)
+    start, moving, handler = [os.path.join(out, name + ".s.o")
+                              for name in ("start", "moving", "family")]
+    for name, obj in (("start", start), ("moving", moving), ("family", handler)):
+        harness.assemble(os.path.join(ROOT, PROGRAM_DIR, name + ".S"), obj)
 
-    def fixed(obj, name, base):
-        return program_link([start, obj], os.path.join(out, name + ".elf"), [
+    def fixed(obj, name, base, *more):
+        return program_link([start, obj, *more], os.path.join(out, name + ".elf"), [
             "-static", "-z", "separate-code", "--image-base=%#x" % base], ET_EXEC)
     programs = {base: fixed(first, "first-%x" % base, base)
                 for base in (PROGRAM_BASE, LOW_BASE)}
     programs["viewer"] = fixed(viewer, "viewer", PROGRAM_BASE)
-    programs["family"] = fixed(family, "family", PROGRAM_BASE)
+    programs["family"] = fixed(family, "family", PROGRAM_BASE, handler)
     programs[None] = program_link([moving], os.path.join(out, "moving.elf"),
                                   ["-pie", "--no-dynamic-linker"], ET_DYN)
     # write_file: two lanes of one tree may build at once.
@@ -808,9 +850,9 @@ def boot_slides(rom, elf, dtb):
     return text, screens
 
 
-def boot_family(rom, elf, dtb):
-    """(transcript, seconds) of program/family.tkb, up to its end."""
-    text, seconds, _ = session(rom, elf, dtb, None, (), 0.0, VIEWER_END)
+def boot_family(rom, elf, dtb, end=VIEWER_END):
+    """(transcript, seconds) of program/family.tkb, up to the line end."""
+    text, seconds, _ = session(rom, elf, dtb, None, (), 0.0, end)
     return text, seconds
 
 
@@ -1102,9 +1144,9 @@ def main(argv):
             return 1
         print("control: %s: refused: %s" % (what, fault))
     for name, what, _, line in FAMILY_PLANTS:
-        text, _ = boot_family(rom, images[name], good)
+        text, _ = boot_family(rom, images[name], good, line or VIEWER_END)
         fault = family_fault(text)
-        if MODE not in text or fault is None or (line is not None and line not in text):
+        if MODE not in text or fault is None or (line or VIEWER_END) not in text:
             print("FAIL %s-controls: %s was not refused (%s): %r"
                   % (LANE, what, fault, text[-1500:]), file=sys.stderr)
             return 1

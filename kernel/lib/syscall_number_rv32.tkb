@@ -24,7 +24,7 @@
 // in its offset unit, which an anonymous-only mmap never reads. llseek (62)
 // shares lseek's handler, which takes its arguments and writes the result
 // per user_abi_seek_arguments. waitid stands where arm64 has wait4, which rv32
-// Linux lacks. execve and rt_sigreturn are not listed yet (#1563).
+// Linux lacks. execve is not listed yet (#1563).
 //
 // Current limitations (2026-12-24):
 // - riscv32-core-qemu's programs (kernel/tests/riscv32_core/program/) use the
@@ -36,10 +36,10 @@
 //   colliding and time32 numbers are Absent, not that the list is complete.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 53;
+const SYSCALL_RV32_ENTRIES: usize = 55;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 106] = {
+let SYSCALL_RV32_TABLE: [u16; 110] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -71,8 +71,10 @@ let SYSCALL_RV32_TABLE: [u16; 106] = {
     130, 130,    // tkill
     131, 131,    // tgkill
     132, 132,    // sigaltstack (stack_t per user ABI)
+    133, 133,    // rt_sigsuspend (8-byte sigset on both)
     134, 134,    // rt_sigaction (struct sigaction per user ABI)
     135, 135,    // rt_sigprocmask (8-byte sigset on both)
+    139, 139,    // rt_sigreturn (the frame per architecture, signal_frame.tkb)
     160, 160,    // uname
     166, 166,    // umask
     172, 172,    // getpid

@@ -1851,6 +1851,21 @@ private fn address_space_device_leaf_write(root: AddressSpaceRoot, index: usize,
     return result;
 }
 
+// GitHub issue #1563: maps the page that signal handlers return to, where the
+// architecture has one. It needs no memory once the page's leaf table is there.
+fn address_space_map_sigreturn(root: AddressSpaceRoot, index: usize)
+        -> AddressSpacePteWriteResult {
+    match user_sigreturn_leaf() {
+        UserSigreturnLeaf::Restorer => { return AddressSpacePteWriteResult::Written; }
+        UserSigreturnLeaf::Page(leaf) => {
+            if (address_space_pte_read(root, index) != 0) {
+                return AddressSpacePteWriteResult::Invalid;
+            }
+            return address_space_device_leaf_write(root, index, leaf);
+        }
+    }
+}
+
 // GitHub issue #1563: a fork gives the child the parent's device leaf as it
 // is, as Linux does with a shared mapping. There is no reference to count.
 fn address_space_copy_device(source: AddressSpaceRoot, dest: AddressSpaceRoot,
@@ -2802,3 +2817,4 @@ fn user_pte_is_shared(pte: usize) -> bool;
 fn user_pte_make_shared(pte: usize) -> usize;
 fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags;
 fn user_pte_is_device(pte: usize) -> bool;
+fn user_sigreturn_leaf() -> UserSigreturnLeaf;

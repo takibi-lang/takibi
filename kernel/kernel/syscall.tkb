@@ -9127,7 +9127,9 @@ private fn syscall_fcntl_lock_held(
 // mcontext carries x0..x30, sp, pc, pstate and one fpsimd_context record
 // followed by the empty terminator record. There is no vDSO, so the return
 // path is the caller's SA_RESTORER trampoline (musl always supplies one);
-// installing a handler without one is refused.
+// installing a handler without one is refused. On rv32 the frame is that
+// architecture's, and the return path is a page of the kernel's (#1563,
+// kernel/arch/riscv/kernel/signal_frame.tkb).
 let LINUX_EINTR: usize = 0 - 4;
 const LINUX_SIGSEGV: usize = 11;
 // siginfo si_code of a signal the kernel raised itself (GitHub issue #895).
@@ -9439,31 +9441,34 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
             // it (the terminal's ^C, ^\ and ^Z; no process has pid 0), which
             // Linux reports as SI_KERNEL with si_pid and si_uid 0 (GitHub
             // issue #895).
+            // The offsets are lp64's; ilp32's lie 4 lower (#1563).
+            let pid_at: usize = user_abi_siginfo_pid_offset(user_abi_current());
             written = user_write_join(written, user_write_u32(current_authority, range, 0, signum as u32));
             if (signum == LINUX_SIGCHLD && child_pid != 0) {
                 written = user_write_join(written, user_write_u32(current_authority, range, 8,
                     syscall_sigchld_code(child_status)));
-                written = user_write_join(written, user_write_u32(current_authority, range, 16,
+                written = user_write_join(written, user_write_u32(current_authority, range, pid_at,
                     child_pid as u32));
-                written = user_write_join(written, user_write_u32(current_authority, range, 24,
+                written = user_write_join(written, user_write_u32(current_authority, range, pid_at + 8,
                     syscall_sigchld_status(child_status)));
             } else if (sender_pid == 0) {
                 written = user_write_join(written, user_write_u32(current_authority, range, 8,
                     LINUX_SI_KERNEL));
             } else {
-                written = user_write_join(written, user_write_u32(current_authority, range, 16,
+                written = user_write_join(written, user_write_u32(current_authority, range, pid_at,
                     sender_pid as u32));
             }
             written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_SIGMASK,
                                       restore_mask));
             // uc_stack, as Linux's __save_altstack: the stack as set, which
             // rt_sigreturn installs again.
-            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK,
-                                      altstack.sp as u64));
-            written = user_write_join(written, user_write_u32(current_authority, range, SIGFRAME_UC_STACK + 8,
-                                      altstack.flags as u32));
-            written = user_write_join(written, user_write_u64(current_authority, range, SIGFRAME_UC_STACK + 16,
-                                      altstack.size as u64));
+            let abi: UserAbi = user_abi_current();
+            written = user_write_join(written, user_write_word(current_authority, range, SIGFRAME_UC_STACK,
+                                      altstack.sp));
+            written = user_write_join(written, user_write_u32(current_authority, range,
+                SIGFRAME_UC_STACK + user_abi_stack_flags_offset(abi), altstack.flags as u32));
+            written = user_write_join(written, user_write_word(current_authority, range,
+                SIGFRAME_UC_STACK + user_abi_stack_size_offset(abi), altstack.size));
             written = signal_context_write(current_authority, range, frame,
                                            value, user_sp, written);
             match written {
@@ -10109,9 +10114,12 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
         UserReadRangeResult::Ok(range) => {
             let mut context: SignalContext = signal_context_read(range);
             let (mask_ok, mask) = user_read_u64(range, SIGFRAME_UC_SIGMASK);
-            let (stack_sp_ok, stack_sp) = user_read_u64(range, SIGFRAME_UC_STACK);
-            let (stack_flags_ok, stack_flags) = user_read_u32(range, SIGFRAME_UC_STACK + 8);
-            let (stack_size_ok, stack_size) = user_read_u64(range, SIGFRAME_UC_STACK + 16);
+            let abi: UserAbi = user_abi_current();
+            let (stack_sp_ok, stack_sp) = user_read_word(range, SIGFRAME_UC_STACK);
+            let (stack_flags_ok, stack_flags) =
+                user_read_u32(range, SIGFRAME_UC_STACK + user_abi_stack_flags_offset(abi));
+            let (stack_size_ok, stack_size) =
+                user_read_word(range, SIGFRAME_UC_STACK + user_abi_stack_size_offset(abi));
             if (stack_sp_ok == false || stack_flags_ok == false ||
                 stack_size_ok == false) {
                 return kernel_syscall_exit_current_process_frame(here, current_authority,
@@ -10128,8 +10136,8 @@ private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_
             // it, and a refusal (EPERM on that stack, EINVAL, ENOMEM) is
             // ignored as Linux ignores it.
             let restored: usize = signal_altstack_change(current_authority,
-                signal_context_stack(context), stack_sp as usize, stack_flags as usize,
-                stack_size as usize);
+                signal_context_stack(context), stack_sp, stack_flags as usize,
+                stack_size);
             return syscall_signal_deliver_into(current_authority, here, x0);
         }
     }
@@ -12723,8 +12731,11 @@ private noinline fn syscall_rt_sigaction(current_authority: borrow ProcessCurren
                     return LINUX_EFAULT;
                 }
                 // GitHub issue #627: a handler returns through the
-                // caller's restorer; there is no vDSO to fall back on.
+                // caller's restorer, where the ABI has one; there is no
+                // vDSO to fall back on. rv32's has none, and the kernel
+                // maps the page it returns to (#1563).
                 if (handler > 1 &&
+                    user_abi_sigaction_has_restorer(user_abi_current()) &&
                     (((flags as usize) & LINUX_SA_RESTORER) == 0 ||
                      restorer == 0)) {
                     return LINUX_EINVAL;

@@ -1,5 +1,6 @@
 // GitHub issue #1563: more than one process on riscv32. PID 1 forks children,
-// which write to their own copy of its memory, and collects how each ended. The
+// which write to their own copy of its memory, collects how each ended, and
+// takes signals. family.S has the handler and the calls that check registers. The
 // lane riscv32-core-qemu puts this program in the viewer's place. Each part
 // prints one line, or the step that failed, and the program ends with 60 when
 // every part passed.
@@ -206,6 +207,306 @@ private fn fork_shares_device() -> usize !{unsafe} {
     return 0;
 }
 
+// family.S: the handler, the address its call returns to, and what both saw.
+extern symbol signal_handler;
+extern symbol signal_registers_back;
+extern symbol signal_area;
+extern fn signal_registers(number: usize, pid: usize) -> usize;
+const AREA_COUNT: usize = 0;
+const AREA_SPOIL: usize = 1;
+const AREA_ENTRY: usize = 2;
+const AREA_SP: usize = 7;
+const AREA_AFTER: usize = 8;
+const AREA_FRAME: usize = 40;
+// Words of the signal frame: siginfo from 0, uc_stack, uc_sigmask, and pc, from
+// which register n is n words on.
+const FRAME_STACK: usize = 34;
+const FRAME_MASK: usize = 37;
+const FRAME_PC: usize = 72;
+
+const SYS_KILL: usize = 129;
+const SYS_SIGALTSTACK: usize = 132;
+const SYS_RT_SIGSUSPEND: usize = 133;
+const SYS_RT_SIGACTION: usize = 134;
+const SYS_RT_SIGPROCMASK: usize = 135;
+const SIGKILL: usize = 9;
+const SIGUSR1: usize = 10;
+const SIGSEGV: u32 = 11;
+const SIGUSR2: usize = 12;
+const SIGTERM: usize = 15;
+const SA_ONSTACK: u32 = 0x08000000;
+const SA_RESTART: u32 = 0x10000000;
+const CLD_KILLED: u32 = 2;
+const EINTR: usize = 0xFFFFFFFC;
+const SIG_BLOCK: usize = 0;
+const SIG_UNBLOCK: usize = 1;
+const SIG_SETMASK: usize = 2;
+// The last page of the user window, where a handler returns to.
+const RETURN_PAGE: usize = 0x7FFFF000;
+
+private let mut action: [u32; 4];
+private let mut sigset: [u32; 2];
+private let mut old_set: [u32; 2];
+private let mut stack_record: [u32; 3];
+private let mut other_stack: [u32; 1024] align(16);
+
+private fn area(word: usize) -> u32 !{unsafe} {
+    let words: *u32 = words_at(signal_area);
+    return words[word as isize];
+}
+private fn area_set(word: usize, value: u32) !{unsafe} {
+    let words: *u32 = words_at(signal_area);
+    words[word as isize] = value;
+}
+
+private fn signal_bit(number: {1..<32 as usize}) -> u32 { return (1 as u32) << ((number - 1) as u32); }
+
+// The handler of family.S for `number`, with `mask` blocked meanwhile.
+private fn handle(number: usize, flags: u32, mask: u32) -> bool !{unsafe} {
+    action[0] = signal_handler as u32;
+    action[1] = flags;
+    action[2] = mask;
+    action[3] = 0;
+    return user_syscall6(SYS_RT_SIGACTION, number, (action as *u32) as usize, 0, 8, 0, 0) == 0;
+}
+
+private fn mask_change(how: usize, mask: u32) -> bool !{unsafe} {
+    sigset[0] = mask;
+    sigset[1] = 0;
+    return user_syscall6(SYS_RT_SIGPROCMASK, how, (sigset as *u32) as usize,
+                         (old_set as *u32) as usize, 8, 0, 0) == 0;
+}
+
+private fn send(pid: usize, number: usize) -> usize !{unsafe} {
+    return user_syscall(SYS_KILL, pid, number, 0);
+}
+
+private fn me() -> usize !{unsafe} { return user_syscall(SYS_GETPID, 0, 0, 0); }
+
+// The registers that signal_registers left at `first`, but sp, a0, a1 and a7.
+private fn registers_kept(first: usize) -> bool !{unsafe} {
+    for n: usize in 1..<32 {
+        if (n != 2 && n != 10 && n != 11 && n != 17 &&
+            area(first + n) != 0x5A000000 + (n as u32) * 0x101) {
+            return false;
+        }
+    }
+    return area(first + 2) == area(AREA_SP) && area(first + 11) == SIGUSR1 as u32 &&
+           area(first + 17) == SYS_KILL as u32;
+}
+
+// The handler overwrites every register but sp and ra. The frame that it was
+// given holds them all, and so does the program after it.
+private fn handler_returns() -> usize !{unsafe} {
+    if (handle(SIGUSR1, 0, signal_bit(SIGUSR2)) == false) { return 1; }
+    if (mask_change(SIG_SETMASK, signal_bit(SIGTERM)) == false) { return 2; }
+    let runs: u32 = area(AREA_COUNT);
+    if (signal_registers(SIGUSR1, me()) != 0) { return 3; }
+    if (area(AREA_COUNT) != runs + 1) { return 4; }
+    if (registers_kept(AREA_AFTER) == false) { return 5; }
+    let at: u32 = area(AREA_ENTRY + 3);
+    if (area(AREA_ENTRY) != SIGUSR1 as u32 || area(AREA_ENTRY + 1) != at ||
+        area(AREA_ENTRY + 2) != at + 128 || at % 16 != 0 || at >= area(AREA_SP) ||
+        area(AREA_ENTRY + 4) != RETURN_PAGE as u32) {
+        return 6;
+    }
+    // si_signo, si_errno, si_code (SI_USER), si_pid, si_uid.
+    if (area(AREA_FRAME) != SIGUSR1 as u32 || area(AREA_FRAME + 1) != 0 ||
+        area(AREA_FRAME + 2) != 0 || area(AREA_FRAME + 3) != me() as u32 ||
+        area(AREA_FRAME + 4) != 0) {
+        return 7;
+    }
+    if (registers_kept(AREA_FRAME + FRAME_PC) == false ||
+        area(AREA_FRAME + FRAME_PC) != signal_registers_back as u32 ||
+        area(AREA_FRAME + FRAME_PC + 10) != 0) {
+        return 8;
+    }
+    // No other stack is set: SS_DISABLE.
+    if (area(AREA_FRAME + FRAME_STACK) != 0 || area(AREA_FRAME + FRAME_STACK + 1) != 2 ||
+        area(AREA_FRAME + FRAME_STACK + 2) != 0) {
+        return 9;
+    }
+    if (area(AREA_FRAME + FRAME_MASK) != signal_bit(SIGTERM) ||
+        area(AREA_FRAME + FRAME_MASK + 1) != 0) {
+        return 10;
+    }
+    if (mask_change(SIG_SETMASK, 0) == false || old_set[0] != signal_bit(SIGTERM) ||
+        old_set[1] != 0) {
+        return 11;
+    }
+    // The kernel does not write to the page for a program either.
+    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, RETURN_PAGE, 8, 0, 0) != EFAULT) {
+        return 12;
+    }
+    return 0;
+}
+
+// A child has the parent's handler and the page that it returns to; its runs
+// are its own.
+private fn handler_in_child() -> usize !{unsafe} {
+    let runs: u32 = area(AREA_COUNT);
+    let pid: usize = fork();
+    if (pid == 0) {
+        if (signal_registers(SIGUSR1, me()) != 0) { leave(41); }
+        if (area(AREA_COUNT) != runs + 1 || registers_kept(AREA_AFTER) == false) { leave(42); }
+        leave(40);
+    }
+    if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 40) == false) { return 1; }
+    if (area(AREA_COUNT) != runs) { return 2; }
+    return 0;
+}
+
+// On the other stack, with uc_stack as sigaltstack was given it.
+private fn handler_on_other_stack() -> usize !{unsafe} {
+    let low: usize = (other_stack as *u32) as usize;
+    stack_record[0] = low as u32;
+    stack_record[1] = 0;
+    stack_record[2] = 4096;
+    if (user_syscall(SYS_SIGALTSTACK, (stack_record as *u32) as usize, 0, 0) != 0) { return 1; }
+    if (handle(SIGUSR1, SA_ONSTACK, 0) == false) { return 2; }
+    if (signal_registers(SIGUSR1, me()) != 0) { return 3; }
+    if (area(AREA_ENTRY + 3) as usize != low + 4096 - 944) { return 4; }
+    if (area(AREA_FRAME + FRAME_STACK) as usize != low || area(AREA_FRAME + FRAME_STACK + 1) != 0 ||
+        area(AREA_FRAME + FRAME_STACK + 2) != 4096) {
+        return 5;
+    }
+    if (registers_kept(AREA_AFTER) == false) { return 6; }
+    // Still set after the return, and taken away.
+    stack_record[1] = 2;
+    let record: usize = (stack_record as *u32) as usize;
+    if (user_syscall(SYS_SIGALTSTACK, record, record, 0) != 0) { return 7; }
+    if (stack_record[0] as usize != low || stack_record[1] != 0 || stack_record[2] != 4096) {
+        return 8;
+    }
+    if (handle(SIGUSR1, 0, 0) == false) { return 9; }
+    return 0;
+}
+
+// A blocked signal waits, caught or deadly.
+private fn blocked_waits() -> usize !{unsafe} {
+    if (mask_change(SIG_BLOCK, signal_bit(SIGUSR1)) == false) { return 1; }
+    let runs: u32 = area(AREA_COUNT);
+    if (send(me(), SIGUSR1) != 0) { return 2; }
+    yield_once();
+    if (area(AREA_COUNT) != runs) { return 3; }
+    if (mask_change(SIG_UNBLOCK, signal_bit(SIGUSR1)) == false) { return 4; }
+    if (area(AREA_COUNT) != runs + 1) { return 5; }
+    if (pipe_open() == false) { return 6; }
+    let pid: usize = fork();
+    if (pid == 0) {
+        if (mask_change(SIG_BLOCK, signal_bit(SIGTERM)) == false) { leave(51); }
+        if (send(me(), SIGTERM) != 0) { leave(52); }
+        if (turn_give() == false) { leave(53); }
+        let unblocked: bool = mask_change(SIG_UNBLOCK, signal_bit(SIGTERM));
+        leave(54);
+    }
+    // The child lived until it had written.
+    if (turn_take() == false) { return 7; }
+    if (wait_for(P_PID, pid, WEXITED) != 0) { return 8; }
+    if (info_is(SIGCHLD as u32, CLD_KILLED, pid, SIGTERM as u32) == false) { return 9; }
+    pipe_close();
+    return 0;
+}
+
+// How the child `pid` was killed, by a signal that it did not ask for.
+private fn killed(pid: usize, number: u32) -> bool !{unsafe} {
+    return wait_for(P_PID, pid, WEXITED) == 0 &&
+           info_is(SIGCHLD as u32, CLD_KILLED, pid, number);
+}
+
+// The default action ends a sleeping child, and one that signals itself; a
+// child that writes to the page that handlers return to, or that returns
+// through a frame with a record that no one wrote, has SIGSEGV.
+private fn default_kills() -> usize !{unsafe} {
+    if (pipe_open() == false) { return 1; }
+    let asleep: usize = fork();
+    if (asleep == 0) {
+        let never: bool = turn_take();
+        leave(61);
+    }
+    if (send(asleep, SIGTERM) != 0) { return 2; }
+    if (killed(asleep, SIGTERM as u32) == false) { return 3; }
+    let itself: usize = fork();
+    if (itself == 0) {
+        let sent: usize = send(me(), SIGKILL);
+        leave(62);
+    }
+    if (killed(itself, SIGKILL as u32) == false) { return 4; }
+    let writer: usize = fork();
+    if (writer == 0) {
+        let page: *u32 = words_at(RETURN_PAGE);
+        page[0] = 0;
+        leave(63);
+    }
+    if (killed(writer, SIGSEGV) == false) { return 5; }
+    let spoiler: usize = fork();
+    if (spoiler == 0) {
+        area_set(AREA_SPOIL, 0x53465457);
+        let sent: usize = send(me(), SIGUSR1);
+        leave(64);
+    }
+    if (killed(spoiler, SIGSEGV) == false) { return 6; }
+    pipe_close();
+    return 0;
+}
+
+// A child signals its parent, which sleeps in waitid: without SA_RESTART the
+// call answers EINTR after the handler, with it the call goes on and answers
+// with the child.
+private fn wait_interrupted() -> usize !{unsafe} {
+    let parent: usize = me();
+    for round: usize in 0..<2 {
+        let mut flags: u32 = 0;
+        if (round == 1) { flags = SA_RESTART; }
+        if (handle(SIGUSR1, flags, 0) == false) { return 1; }
+        let runs: u32 = area(AREA_COUNT);
+        let pid: usize = fork();
+        if (pid == 0) {
+            yield_once();
+            if (send(parent, SIGUSR1) != 0) { leave(71); }
+            yield_once();
+            yield_once();
+            leave(70);
+        }
+        let answer: usize = wait_for(P_PID, pid, WEXITED);
+        if (area(AREA_COUNT) != runs + 1) { return 2; }
+        if (round == 0) {
+            if (answer != EINTR || info[0] != UNTOUCHED) { return 3; }
+            if (wait_for(P_PID, pid, WEXITED) != 0) { return 4; }
+        } else if (answer != 0) {
+            return 5;
+        }
+        if (ended(pid, 70) == false) { return 6; }
+    }
+    return 0;
+}
+
+// SIGCHLD's siginfo names the child, and rt_sigsuspend waits for it with the
+// mask that it is given.
+private fn child_signal() -> usize !{unsafe} {
+    if (handle(SIGCHLD, 0, 0) == false) { return 1; }
+    if (mask_change(SIG_BLOCK, signal_bit(SIGCHLD)) == false) { return 2; }
+    let runs: u32 = area(AREA_COUNT);
+    let pid: usize = fork();
+    if (pid == 0) {
+        yield_once();
+        leave(80);
+    }
+    sigset[0] = 0;
+    if (user_syscall(SYS_RT_SIGSUSPEND, (sigset as *u32) as usize, 8, 0) != EINTR) { return 3; }
+    if (area(AREA_COUNT) != runs + 1) { return 4; }
+    if (area(AREA_FRAME) != SIGCHLD as u32 || area(AREA_FRAME + 2) != CLD_EXITED ||
+        area(AREA_FRAME + 3) != pid as u32 || area(AREA_FRAME + 5) != 80) {
+        return 5;
+    }
+    if (mask_change(SIG_UNBLOCK, signal_bit(SIGCHLD)) == false ||
+        old_set[0] != signal_bit(SIGCHLD)) {
+        return 6;
+    }
+    if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 80) == false) { return 7; }
+    return 0;
+}
+
 private fn part(name: *u8, failed: usize) -> bool !{unsafe} {
     put("family: ");
     put(name);
@@ -225,5 +526,12 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("wait sleeps", wait_sleeps()) == false) { return 3; }
     if (part("forks come back", forks_come_back()) == false) { return 4; }
     if (part("fork shares a device", fork_shares_device()) == false) { return 5; }
+    if (part("a handler returns", handler_returns()) == false) { return 6; }
+    if (part("a handler in a child", handler_in_child()) == false) { return 7; }
+    if (part("a handler on another stack", handler_on_other_stack()) == false) { return 8; }
+    if (part("blocked signals wait", blocked_waits()) == false) { return 9; }
+    if (part("default actions kill", default_kills()) == false) { return 10; }
+    if (part("a wait is interrupted", wait_interrupted()) == false) { return 11; }
+    if (part("a child's end is a signal", child_signal()) == false) { return 12; }
     return 60;
 }

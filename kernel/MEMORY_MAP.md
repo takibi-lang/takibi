@@ -417,7 +417,8 @@ State: **HAND** throughout; the constants are CHECKED (const) above.
 | mmap region | pages `MMAP_REGION_FIRST_PAGE` (196608, 768 MiB in) to 212991 | `MMAP_REGION_PAGES` = 16384 pages, 64 MiB: `mmap` takes free pages from its top down and `munmap` gives them back, two bits each (held, and of a file) in a per-root 4 KiB record (`MmapRegionBitmap`, `kernel/mm/process_image.tkb`); a private anonymous page is mapped zeroed on its first touch, a shared one and a file's copy (#2371) at `mmap` |
 | Stack guard | page 212992, unmapped, below `stack_low_page` | between the region and the stack |
 | Stack, lowest page | `stack_low_page` = `PROCESS_STACK_LOW` | 212993 for every image, one guard page above the region |
-| Stack, top page | `USER_SPACE_PAGE_COUNT - 1` | `process_stack_top_page()` |
+| Stack, top page | `USER_SPACE_PAGE_COUNT - 1`, on riscv32 `- 2` | `process_stack_top_page()` |
+| Signal return page | riscv32 only: `USER_SPACE_PAGE_COUNT - 1`, 0x7FFFF000 | one page of the kernel's text, read-execute, the same in every process (`kernel/arch/riscv/kernel/user_sigreturn.S`): rv32's `struct sigaction` has no restorer (#1563) |
 
 A page index in this table becomes an address as
 `USER_TEXT_VA + index * PAGE_SIZE`.
