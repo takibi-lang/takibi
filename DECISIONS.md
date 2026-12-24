@@ -1,9 +1,5 @@
 # Maintainer decisions
 
-- 2026-12-24 #2209: the interface of an arch operation is stated once on the
-  neutral side, as a declaration without a body, and the compiler refuses an
-  implementation with a weaker signature. Only the operations that neutral
-  code calls are declared. [active] #2209
 - 2026-12-22 #2131: a normative memory model, docs/MEMORY_MODEL.md, defines a
   correct access. Claim: if every `unsafe` site upholds its obligations, an
   accepted program has no out-of-bounds access, use after free, uninitialized
@@ -987,6 +983,9 @@ condition below applies, and reports the land afterwards.
   that holds a function pointer needs an initializer, else it is a compile
   error. An initializer may name a function, and a type with private fields
   may be initialized by a compile-time function of the file that owns it.
+  The form of that function is a body that is only `return { ... };`: no new
+  word, and no run-time code. Struct literals of such a type stay refused in
+  other files.
   Rejected: an "unset" variant, which costs a test at each call for a state
   that should not exist, and a trap at the call. [active] #2272
 - 2026-12-24 #2138 protected globals (maintainer): the compiler's class table
@@ -1012,7 +1011,4 @@ condition below applies, and reports the land afterwards.
   Sonnet at medium effort. Workers do not wait on long runs. Replaces the
   earlier rule that no worker runs on Sonnet. The trial on issue-2308 reported
   every result as the logs have it. [active] #2308
-
 - 2026-12-24 #2288 #1754 #2336 #2416 padding and byte views (maintainer): the padding of a struct is undefined after a whole-struct assignment, in a call result and in a by-value parameter; the gap and the unused payload bytes of a variant are padding; a byte view of a struct with padding through a reference (`borrow &S`, also `borrow init &S`) is refused. A struct is still sent as bytes after it is cleared, filled field by field and viewed in one function, or when its padding is a named field or it is packed. [active] #2288 #1754 #2336 #2416
-- 2026-12-24 #2137 what needs `unsafe` (maintainer): (a) the compiler derives whether making an authority gives access to memory, with no word on the type, and the error names the reason; (b) `&p.f` through a raw pointer needs `unsafe` only when the result is a reference or a slice, not when it is again a raw pointer; (c) an `extern fn` that is safe for every argument gets one reviewed wrapper with a single `unsafe` inside. Rejected: a `safe` word on extern declarations. [active] #2137
-- 2026-12-24 #2272 first value of a function pointer (maintainer): a mutable global that holds a function pointer must have an initializer; without one it is a compile error. No "unset" case and no run-time test, because one global is concerned and the test would cost every call. A global's initializer may name a function. A type with private fields may get its first value from an initializer function in the file that owns the type, computable at compile time; struct literals of such a type stay refused in other files. Form taken: a function whose whole body is `return { ... };`, without a new word, and with no run-time code. [active] #2272
