@@ -33921,6 +33921,47 @@ let mut p1: P; let mut p2: P;
         [ "({5..<9 as usize}, u8)"; "(&S, u8)" ];
       ignore (infer (global "({0..<9 as usize}, u8)"))) ]
 
+(* GitHub issue #2272: the first value of a global that holds a function
+   pointer. The function's type, effects and contract are checked as at any
+   other place that takes a function value. *)
+let function_global_tests =
+  let decls = {|fn one() -> u32 { return 1; }
+fn reads(p: *u32) -> u32 !{unsafe} { return *p; }
+fn blocks() !{may_block} {}
+fn hidden() !{unsafe} { blocks(); }
+fn quiet() !{} {}
+fn bounded(n: usize) where n < 4 {}
+struct Row { a: u32; f: fn !{unsafe}() -> void; }
+|} in
+  let t = Alcotest.test_case in
+  let refused name fragment src =
+    t (name ^ " is refused") `Quick (expect_type_error fragment (decls ^ src)) in
+  [ t "a function's name is the first value, declared before or after" `Quick
+      (expect_codegen_ok (decls ^ {|let mut a: fn() -> u32 = one;
+let b: fn() -> u32 = later;
+let mut c: fn() -> u32 = b;
+let mut d: Row = { 1, quiet };
+let e: [fn() -> u32; 2] = { one, later };
+let mut f: fn !{unsafe}(*u32) -> u32 = reads;
+fn later() -> u32 { return a() + b() + c(); }|}));
+    refused "another type" "argument count" "let mut a: fn(u32) -> u32 = one;";
+    refused "an effect outside the row" "may have effect unsafe"
+      "let mut a: fn !{}(*u32) -> u32 = reads;";
+    refused "an effect of a callee" "may have effect may_block"
+      "let mut a: fn !{unsafe}() -> void = hidden;";
+    refused "the same in a struct literal" "may have effect may_block"
+      "let mut a: Row = { 1, hidden };";
+    refused "a later value that does not fit an inferred row" "may have effect may_block"
+      "let mut a = quiet; fn f() { a = blocks; }";
+    refused "a contract the type cannot state" "its 'where' clause"
+      "let mut a: fn(usize) -> void = bounded;";
+    refused "an unknown name" "Unbound variable: nothing"
+      "let mut a: fn() -> u32 = nothing;";
+    t "a private function of another file is refused" `Quick
+      (expect_type_error_files "'hook' is a private function"
+        [ ("a.tkb", "private fn hook() {}");
+          ("b.tkb", "let mut g: fn() -> void = hook;") ]) ]
+
 (* GitHub issues #1718, #2039, #2294, #2295, #2307: what is reached through
    an address or a function value is not converted, so its type must fit as it
    is stored, not as it could be passed. *)
@@ -46929,6 +46970,7 @@ let named_groups_unisolated = [
   "protocol-state-access", sealed_access_tests;
   "byte-claims", byte_claim_tests;
   "open-numbers", open_number_tests;
+  "function-global", function_global_tests;
   "stored-type", stored_type_tests;
   "shared-instance", shared_instance_tests;
   "hidden-identity", hidden_identity_tests;

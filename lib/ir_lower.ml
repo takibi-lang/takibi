@@ -1517,8 +1517,11 @@ let rec initial_of ctx named ty (e : expr) : Ir.initial =
   | Var name ->
       (match Hashtbl.find_opt named name with
        | Some (ty, init) -> again ty init
-       (* The program is wrong; no lowering is missing. *)
-       | None -> raise (Types.TypeError (e.loc, Const_env.not_constant name)))
+       | None ->
+           (match StringMap.find_opt (Types.loc_key e.loc) ctx.types.function_values with
+            | Some key -> Constant (Function key, ty)
+            (* The program is wrong; no lowering is missing. *)
+            | None -> raise (Types.TypeError (e.loc, Const_env.not_constant name))))
   | StructLit parts ->
       (match shape ty with
        | TypeArray (element, _) ->

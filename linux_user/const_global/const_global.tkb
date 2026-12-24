@@ -43,6 +43,35 @@ fn test_const_global() {
     uart_puts("done\r\n");
 }
 
+// A global may start with a function's name: alone, in a struct, in an array,
+// and copied from an earlier immutable global. `triple` is declared below.
+struct Step { add: i32; apply: fn(i32) -> i32; }
+let first_step: fn(i32) -> i32 = triple;
+let mut step: fn(i32) -> i32 = first_step;
+let mut step_record: Step = { 5, negate };
+let step_table: [fn(i32) -> i32; 2] = { negate, triple };
+
+fn triple(x: i32) -> i32 { return x * 3; }
+fn negate(x: i32) -> i32 { return 0 - x; }
+
+fn test_function_global() {
+    uart_puts("functions = ");
+    uart_print(step(7));
+    uart_puts(" ");
+    let apply = step_record.apply;
+    uart_print(apply(step_record.add));
+    for i in 0..<2 {
+        let entry = step_table[i];
+        uart_puts(" ");
+        uart_print(entry(i as i32 + 10));
+    }
+    step = negate;
+    uart_puts(" ");
+    uart_print(step(7));
+    uart_puts("\r\n");
+}
+
 fn app_main() {
     test_const_global();
+    test_function_global();
 }

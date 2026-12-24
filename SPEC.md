@@ -4535,7 +4535,11 @@ An immutable global's initializer can be a bare literal/struct literal
 (always supported), an `as`-cast chain (`let X: i32 = 0x80000000 as
 i32;`), a unary-minus literal, or a reference to an *earlier* immutable
 global with its own constant initializer (`let Y: [u8;4] = X;` --
-supported uniformly for scalars, arrays, and structs). General
+supported uniformly for scalars, arrays, and structs). Where the type is a
+function pointer, the initializer, or a field or element of one, may be a
+function's name (`let mut hook: fn(u8) -> void = discard;`), declared before
+or after the global; its type, effects and contract are checked as for any
+other function value (GitHub issue #2272). General
 constant-expression arithmetic between two named constants
 (`let X: i32 = A + B;`) is deliberately **not** supported here --
 `static_assert`'s own condition folder (see "Statements" above) does

@@ -14424,7 +14424,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
              (try unify (TArray (TU8, n)) (strip_io ty)
               with Unify_error m -> raise (TypeError (loc, m)));
              genv
-         | Some { desc = Ast.Var vname; loc } ->
+         | Some { desc = Ast.Var vname; loc }
+           when StringMap.mem vname genv || not (StringMap.mem vname fenv) ->
              (* Bypass infer_expr's ordinary Var case here: it decays array
                 types to a pointer (the right behavior for array VALUES used
                 as ordinary expressions, e.g. passed to a function), but a

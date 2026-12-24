@@ -3622,6 +3622,31 @@ let load_place ?(name="place") ty (Place ptr) is_volatile =
     set_volatile true loaded;
   Value (to_arith_width storage_ty loaded)
 
+(* A function's name as a value: the function pointer and its type. *)
+let function_value name =
+  let (ft, f) = Hashtbl.find functions name in
+  let param_asts = match Hashtbl.find_opt func_param_ast_types name with
+    | Some ps -> ps | None -> []
+  in
+  let ret_ast = match Hashtbl.find_opt func_ret_ast_types name with
+    | Some r -> r | None -> TypeVoid
+  in
+  (* GitHub issue #897: an indirect call uses the Takibi small-variant
+     convention. An extern or external entry that keeps the aggregate one
+     cannot become a function value. *)
+  let expected = takibi_function_type ret_ast
+    (param_asts
+     |> List.filter (fun t -> not (is_erased_view_type t))
+     |> List.map (fun t -> match t with
+          | TypeBorrowMut _ -> ltype_of_ast t
+          | _ -> abi_param_lltype_of_ast t)
+     |> Array.of_list) in
+  if expected <> ft then
+    raise (Error (Printf.sprintf
+      "function '%s' passes a small variant or an array-holding value in the convention non-Takibi code uses (extern or --external-entry); it cannot be used as a function value"
+      name));
+  (TypeFn (param_asts, ret_ast, None), f)
+
 (* -- Expression codegen --------------------------------------------------- *)
 (* Returns (ast_type, llvalue).  ast_type is needed for Deref to know
    the element type when emitting a load instruction (LLVM 19 opaque ptrs). *)
@@ -3812,29 +3837,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             | None ->
                 (* Use function name as a function pointer value *)
                 match Hashtbl.find_opt functions name with
-                | Some (ft, f) ->
-                    let param_asts = match Hashtbl.find_opt func_param_ast_types name with
-                      | Some ps -> ps | None -> []
-                    in
-                    let ret_ast = match Hashtbl.find_opt func_ret_ast_types name with
-                      | Some r -> r | None -> TypeVoid
-                    in
-                    (* GitHub issue #897: an indirect call uses the Takibi
-                       small-variant convention. An extern or external
-                       entry that keeps the aggregate one cannot become a
-                       function value. *)
-                    let expected = takibi_function_type ret_ast
-                      (param_asts
-                       |> List.filter (fun t -> not (is_erased_view_type t))
-                       |> List.map (fun t -> match t with
-                            | TypeBorrowMut _ -> ltype_of_ast t
-                            | _ -> abi_param_lltype_of_ast t)
-                       |> Array.of_list) in
-                    if expected <> ft then
-                      raise (Error (Printf.sprintf
-                        "function '%s' passes a small variant or an array-holding value in the convention non-Takibi code uses (extern or --external-entry); it cannot be used as a function value"
-                        name));
-                    (TypeFn (param_asts, ret_ast, None), f)
+                | Some _ -> function_value name
                 | None when Language_words.is_predeclared_name name ->
                     (match Target_info.dma_cache_line () with
                      | Some n ->
@@ -8505,6 +8508,9 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
     | Var name, _ ->
         (match Hashtbl.find_opt global_const_defs name with
          | Some (_, ge) -> eval_const ft ge
+         (* GitHub issue #2272: a function's name. No local is in scope. *)
+         | None when not (Hashtbl.mem global_vars name) && Hashtbl.mem functions name ->
+             snd (function_value name)
          | None -> raise (Error (Const_env.not_constant name)))
     | EmbedFile path, TypeArray (TypeU8, n) ->
         (* GitHub issue #230: re-reads the same file type_inf.ml's global-
@@ -9665,7 +9671,10 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
     | OwnedStructDef (name, _, _, _, _, _, _, _, _)
     | VariantDef (name, _, _, _, _) -> register_layout name
     | _ -> ()) prog;
-  (* Pass 1: register all globals and function signatures *)
+  (* Pass 1: register all globals and function signatures. Functions first: a
+     global may start with the address of one declared after it (#2272). *)
+  let signatures, others = List.partition (function
+    | FuncDef _ | ExternFuncDef _ -> true | _ -> false) prog in
   List.iter (function
     | FuncDef fdef                    -> declare_func ?prog_types fdef
     | ConstDef (name, ty, expr, loc) ->
@@ -9718,7 +9727,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
        codegen. Monomorphize.run (once it exists) strips these out of prog
        entirely before this pass runs; until then, this is just a no-op so
        a program containing one still compiles. *)
-  ) prog;
+  ) (signatures @ others);
   Option.iter (fun file -> check_diagnostic_event_ids file prog) diagnostic_event_file;
   (* GitHub issue #344: static_assert runs here, between the two codegen
      passes -- late enough that monomorphize.ml has substituted every
