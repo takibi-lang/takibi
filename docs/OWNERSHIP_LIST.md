@@ -2,9 +2,9 @@
 
 `lib/ir_ownership.ml` reads a program's common IR ([COMMON_IR.md](COMMON_IR.md))
 and lists where a linear, affine or `must_use` value is used after it was given
-away, or is lost, on any path. It rejects nothing and changes no generated
-code. It is step 1 of GitHub issue #2136: the ownership rules of the compiler
-move here after every difference between the two is explained.
+away, or is lost, on any path. Since GitHub issue #2136 each row is an error of
+the compiler (`lib/ir_check.ml`), in every compile. The list has the rows for a
+program that is refused, too. It changes no generated code.
 
 What an instruction does to a place or a value is in `lib/ir_events.ml`, for
 every analysis on the common IR. It has no wildcard case, so a new instruction
@@ -52,12 +52,12 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
   all the cases that are not named.
 - A call through a pointer takes what the pointer's type says.
 - A `sink` parameter may be dropped only in the file that declares its type.
-
 - A call that reaches a function marked `invalidates_T`, or a call through a
   pointer, ends every handle of type `T`, also one that an earlier operand of
   the same call has read. It does not end one whose witness is held. The
   witness is the authority that `handle_of_witness` was given, not the local it
-  was in: when it is given away or replaced, the handle has none.
+  was in: when it is given away or replaced, the handle has none. A handle
+  that gets another field, or is lent for writing, has none either.
 
 ## What a missing row does not mean
 
@@ -70,43 +70,46 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 - A handle in a struct, a tuple, an array or a global is not followed. One that
   is read from there counts as fresh, as `SPEC.md` says.
 
-## Where it differs from the compiler
+## What the type checker still has
 
-Compared over the programs of the unit tests: the ownership pass of
-`lib/type_inf.ml` (`check_affine_func`) on one side, this list on the other.
-The pass also has the rules for locks, interrupts and derived values; only its
-rules for ownership and for handles are compared.
+`check_affine_func` in `lib/type_inf.ml` runs before the IR is built and keeps:
 
-| Program | The compiler | This list | Class |
+- the rules for lock order, single-instance locks, interrupt masks,
+  `preempt_off`, record mutation and changes of a witness;
+- the rules for a slice, a pointer or a guard that is derived from an owner,
+  until the borrow list has them (#2135);
+- for guards only, two older rules for loops: one from outside of the loop is
+  not consumed in it, and none is pending at a `break` or `continue`. Its walk
+  enters a loop once, so without them it would miss a guard held in a later
+  turn;
+- rules of form: a linear `let` without a value, an assignment to a `sink`
+  parameter, a missing `return`, a stored field moved out of a holder of
+  several by its plain name.
+
+## What the move changed
+
+Verdicts over the programs of the unit tests, against the older pass:
+
+| Program | Before | Now | Why |
 | --- | --- | --- | --- |
-| a loop assigns over a value it made in the turn before (#1746) | accepts | lost: overwritten, lost: return | hole in the compiler |
-| a loop takes or fills a stored field in each turn (#2332) | accepts | used after move; lost: overwritten | hole in the compiler |
-| `_` hides a payload that must be consumed (#2088) | accepts | lost: scope ends | hole in the compiler |
-| the local of a handle's witness gets another witness (#1779) | accepts | handle used after its object may be gone | hole in the compiler |
-| a fresh holder is stored, then its fields are filled again (#2315) | accepts | lost: overwritten | hole in the compiler |
-| a fresh holder is stored and used whole (#2315) | refuses | no row | the compiler refuses a correct program |
-| the body of a loop makes what the condition consumes (#2268) | refuses | no row | the compiler refuses a correct program |
-| one call borrows a value and consumes it | refuses | no row; the borrow list has it | belongs to borrows |
-| a linear `let` without a value, an assignment to a `sink` parameter, a missing `return` | refuses | no row | a rule of form, which stays in the type checker |
-| code after a call that does not return | checks it | does not: it is never reached | decided, see below |
+| a loop assigns over a value it made in the turn before (#1746) | accepted | refused | it was a hole |
+| a loop takes or fills a stored field in each turn (#2332) | accepted | refused | the same |
+| `_` hides a payload that must be consumed (#2088) | accepted | refused | the same |
+| the local of a handle's witness gets another witness (#1779) | accepted | refused | the same |
+| a fresh holder is stored, then its fields are filled again (#2315) | accepted | refused | the same |
+| a fresh holder is stored and used whole (#2315) | refused | accepted | it is correct |
+| the body of a loop makes what the condition consumes (#2268) | refused | accepted | the same |
+| an owner from outside is consumed and the loop is left, or a `break` is taken while one is held | refused | accepted | decided |
+| an owner is held at a call that does not return, or in a loop without an exit | accepted when it came from an outer block | accepted only at a declared stop of the kernel (`!{noreturn, kernel_stop}`, `SPEC.md`) | decided |
+| code after a call that does not return, or after a loop without an exit | judged | not judged | decided |
 
-In the maintained tree (both kernels, their production images, the riscv32
-kernels, the EL0 programs and `linux_user`) the list has no row. A planted #1746 is listed in both kernels, and a
-planted #1779 with the handle of a process in the QEMU kernel.
+The maintainer decided the last three on 2026-12-24 (GitHub issue #2136). In
+the maintained tree (both kernels, their production images, the riscv32
+kernels, the EL0 programs and `linux_user`) no verdict changed.
 
-## Decided for the switch
-
-The maintainer decided these four on 2026-12-24 (GitHub issue #2136). The
-compiler still behaves as the second column says; they hold when this
-analysis refuses programs. A stop of the kernel is a function declared
-`!{noreturn, kernel_stop}` (`SPEC.md`).
-
-| Program | The compiler today | This list | Decided | In the maintained tree |
-| --- | --- | --- | --- | --- |
-| an owner is held at a call that does not return | accepted when it comes from an outer block; refused when it was declared in the same block, or is a parameter and the function ends there | a row, except at a declared stop | accepted only at a declared stop of the kernel | every one calls `kernel_invariant_stop` or `kernel_invariant_stop_with_frame`, which are declared |
-| an owner is held in a loop without an exit | the same | a row | refused | none: the mains of two riscv32 test kernels attach the framebuffer only when there is a console |
-| an owner from outside of a loop is consumed and the loop is left, or a `break` is taken while one is held | refused, as `SPEC.md` says | no row | accepted when it is right on every path | cannot be there |
-| code after a call that does not return, or after a loop without an exit | checked | no row, it is never reached | not judged | returns, and values made only for them, after a stop or after such a loop |
+One correct shape is still refused. A slice is made from an owner before a
+loop, and the loop consumes the owner and leaves. The rule for derived values
+takes the owner as gone at the start of the body, too.
 
 ## The content of a place
 
@@ -132,21 +135,22 @@ when it runs. `lib/ir_places.ml` has the proof:
 - It holds only if it holds on every path, so a loop needs no rule of its own.
 - It is asked for after the operands of the put have run, at the exchange.
 
-Compared with the compiler, which has its own proof:
+Compared with the older proof of the compiler, which this one replaced:
 
-| Program | The compiler | This list | Class |
+| Program | Before | Now | Why |
 | --- | --- | --- | --- |
-| a loop's bound, collection or condition takes the value, its body puts one (#2334) | accepts | put into a place that may be full | hole in the compiler |
-| a global pointer, or what an accessor without a parameter reads, changes between (#2311) | accepts | the same | hole in the compiler |
-| the guard is moved away and assigned again (#2310) | accepts | the same | hole in the compiler |
-| the value of the put fills the place (#2306) | accepts | the same | hole in the compiler |
-| another name of the place is filled between (#2249) | accepts | the same | hole in the compiler |
-| the value of the put empties the place (#2306) | refuses | no row | the compiler refuses a correct program |
-| the place is behind a local pointer or an index that is not written between | refuses | no row | the compiler refuses a correct program |
+| a loop's bound, collection or condition takes the value, its body puts one (#2334) | accepted | refused | it was a hole |
+| a global pointer, or what an accessor without a parameter reads, changes between (#2311) | accepted | refused | the same |
+| the guard is moved away and assigned again (#2310) | accepted | refused | the same |
+| the value of the put fills the place (#2306) | accepted | refused | the same |
+| another name of the place is filled between (#2249) | accepted | refused | the same |
+| the value of the put empties the place (#2306) | refused | accepted | it is correct |
+| the place is behind a local pointer or an index that is not written between | refused | accepted | it is correct |
 
 A place that is an element of an array (`place_put(a[i], v)`) is an operation
 of the region library and has no fact.
 
 `test/test_takibi.ml`, groups `ir-ownership` and `ir-places`, has a program for each form, with
-a correct one beside it. `Type_inf.fault_ownership` lets the programs that the
-compiler refuses reach the common IR; only the tests set it.
+a correct one beside it. `Type_inf.fault_ownership` lets the programs that
+break a rule of the type checker's list above reach the common IR; only the
+tests set it.

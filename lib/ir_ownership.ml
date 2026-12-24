@@ -1,7 +1,8 @@
-(* GitHub issue #2136, step 1: is every linear value consumed exactly once, and
-   every affine one at most once, on every path? Computed on the common IR. It
-   reports and rejects nothing: the ownership rules of lib/type_inf.ml still
-   decide, and this list is compared with them (docs/OWNERSHIP_LIST.md).
+(* GitHub issue #2136: is every linear value consumed exactly once, and
+   every affine one at most once, on every path? Computed on the common IR.
+   Each finding is an error of the compiler (lib/ir_check.ml); the list of them
+   can be written to a file (docs/OWNERSHIP_LIST.md). The rules for guards and
+   for values derived from an owner are in check_affine_func, lib/type_inf.ml.
 
    What is tracked is a part of a local that holds an owner: the local itself,
    or a field of it. A part is empty, full, or either, and the state is joined
@@ -27,9 +28,13 @@ let must_end t =
 
 let owns t = must_end t || (not (is_borrow t) && Type_inf.is_affine_type t)
 
+(* How a function can end an object: it is declared to, it calls through a
+   pointer, or it calls a function that can. *)
+type cause = Declared | Through_pointer | Calls of string
+
 (* What can end the object that a handle names. *)
 type handles = {
-  ends : (string * string, unit) Hashtbl.t;   (* a handle type, a function *)
+  ends : (string * string, cause) Hashtbl.t;  (* a handle type, a function *)
   kinds : string list;                        (* the types with such functions *)
   accessors : (string, unit) Hashtbl.t;       (* !{handle_of_witness} *)
 }
@@ -77,27 +82,37 @@ let case_names p t = match Ir_lower.shape t with
 (* A call through a pointer may end the object of any handle. *)
 let handles_of (program : Ir.program) =
   let ends = Hashtbl.create 64 and accessors = Hashtbl.create 8 in
+  let seeds_of key effects = List.filter_map (fun word ->
+    Option.map (fun kind -> (kind, key)) (Effect_rules.invalidation_annotation word)) effects in
   let seeds = List.concat_map (fun (f : func) ->
     if List.mem Effect_rules.handle_of_witness_annotation f.effects then
       Hashtbl.replace accessors f.key ();
-    List.filter_map (fun word -> Option.map (fun kind -> (kind, f.key))
-      (Effect_rules.invalidation_annotation word)) f.effects) program.functions in
+    seeds_of f.key f.effects) program.functions
+    @ List.concat_map (function
+      | External_function { name; effects; _ } -> seeds_of name effects
+      | External_symbol _ -> []) program.externals in
   let kinds = List.sort_uniq compare (List.map fst seeds) in
   if kinds <> [] then begin
-    let callers = Hashtbl.create 1024 in
-    let rec reach kind key =
-      if not (Hashtbl.mem ends (kind, key)) then begin
-        Hashtbl.replace ends (kind, key) ();
-        List.iter (reach kind) (Hashtbl.find_all callers key) end in
-    let indirect = ref [] in
+    let callers = Hashtbl.create 1024 and indirect = ref [] in
     List.iter (fun (f : func) -> List.iter (fun b -> List.iter (fun (i : instr) ->
       match i.op with
-      | Call { callee = Direct key; _ } | Pool { body = key; _ }
+      | Call { callee = Direct key | Extern key; _ } | Pool { body = key; _ }
       | Protocol { body = key; _ } -> Hashtbl.add callers key f.key
       | Call { callee = Indirect _; _ } -> indirect := f.key :: !indirect
       | _ -> ()) b.instrs) f.blocks) program.functions;
-    List.iter (fun (kind, key) -> reach kind key) seeds;
-    List.iter (fun kind -> List.iter (reach kind) !indirect) kinds end;
+    (* Breadth first, so an error names a shortest chain of calls. *)
+    let pending = Queue.create () in
+    let reach cause (kind, key) =
+      if not (Hashtbl.mem ends (kind, key)) then begin
+        Hashtbl.replace ends (kind, key) cause; Queue.add (kind, key) pending end in
+    let spread () = while not (Queue.is_empty pending) do
+      let kind, key = Queue.pop pending in
+      List.iter (fun caller -> reach (Calls key) (kind, caller))
+        (List.sort_uniq compare (Hashtbl.find_all callers key)) done in
+    List.iter (reach Declared) seeds; spread ();
+    List.iter (fun kind -> List.iter (fun key -> reach Through_pointer (kind, key)) !indirect)
+      kinds;
+    spread () end;
   { ends; kinds; accessors }
 
 (* ---- State -------------------------------------------------------------- *)
@@ -163,20 +178,27 @@ type finding = {
   loc : Ast.loc;
   name : string;
   moved_at : Ast.loc option;
+  error : Ast.loc * string;   (* as the compiler reports it *)
 }
+
+(* A function as the program spells it: an overload's key adds its types. *)
+let source_name key =
+  if not (String.starts_with ~prefix:"_TK_" key) then key
+  else match Text_search.find_sub key 5 "__" with
+    | -1 -> key | i -> String.sub key 4 (i - 4)
 
 (* ---- One function ------------------------------------------------------- *)
 
 (* A linear value may be ended only in the file that declares its type. A
    `sink` parameter elsewhere still has to give it to someone. *)
 let rec ended_elsewhere (at : Ast.loc) t = match Ir_lower.shape t with
-  | TypeTuple ts -> List.exists (ended_elsewhere at) ts
+  | TypeTuple ts -> List.find_map (ended_elsewhere at) ts
   | TypeIndexed (name, _) | TypeNamed name | TypeView (name, _)
   | TypeVariant (name, _, _) when Type_inf.is_linear_type t ->
       (match Hashtbl.find_opt Type_inf.type_decl_files name with
-       | Some file -> not (Module_scope.visible ~decl_file:file at)
-       | None -> false)
-  | _ -> false
+       | Some file when not (Module_scope.visible ~decl_file:file at) -> Some (name, file)
+       | _ -> None)
+  | _ -> None
 
 (* What holds at one point of a function. *)
 type flow = { parts : status Parts.t; places : Ir_places.state }
@@ -206,10 +228,132 @@ let analyse p (f : func) ~report =
         | Some { op = Load ({ root = Local id; _ }, _, _); _ } -> Some id
         | _ -> None in
     match id with
-    | Some id -> String.concat "." ((Hashtbl.find locals id : local).name :: path)
+    | Some id ->
+        (* A second local of one name has a number: `t%2`. *)
+        let name = (Hashtbl.find locals id : local).name in
+        String.concat "." (List.hd (String.split_on_char '%' name) :: path)
     | None -> "a value" in
-  let add form ~certain ?moved_at loc name =
-    report { func = f.key; form; certain; loc; name; moved_at } in
+  let add form ~certain ?moved_at loc name error =
+    report { func = f.key; form; certain; loc; name; moved_at; error } in
+
+  (* ---- The words of the errors ---- *)
+  let kind_of_part ((id, path) as key) = match path with
+    | [] -> (match Hashtbl.find_opt locals id with
+        | Some (l : local) -> Ir_lower.kind_word l.local_ty | None -> "affine")
+    | _ -> if List.mem (path, true) (parts_of id) && id = fst key then "linear" else "affine" in
+  let where loc = function
+    | None -> ""
+    | Some at when at = loc -> " here, in an earlier turn of a loop"
+    | Some at -> " at " ^ Ir_lower.seen_from loc at in
+  let on_some_path certain = if certain then "" else " on some path" in
+  let holder name = match String.index_opt name '.' with
+    | Some i -> String.sub name 0 i | None -> name in
+  (* Whether the holder went away there, not only one of its fields. *)
+  let gave_whole id at = List.exists (fun (b : block) ->
+    List.exists (fun (i : instr) -> Some i.loc = at
+      && List.exists (function
+        | Ir_events.Moves_out { root = Local x; path = []; _ } -> x = id
+        | _ -> false) (Ir_events.of_op i.op)) b.instrs) f.blocks in
+  let moved_error ((id, path) as key) ~certain ~moved_at loc =
+    let path = if gave_whole id moved_at then [] else path in
+    let key = if path = [] then (id, []) else key in
+    let name = name_of key in
+    (loc, if path = []
+     then Printf.sprintf "%s value '%s' was already consumed%s%s"
+         (kind_of_part key) name (where loc moved_at) (on_some_path certain)
+     else Printf.sprintf
+         "'%s' was already taken out%s%s: put a value back with field_put before \
+          it or '%s' is used" name (where loc moved_at) (on_some_path certain) (holder name)) in
+  (* What made a value that nothing takes, for "result of". *)
+  let rec result_error loc t = function
+    | Some ({ op = Call { callee = Direct key | Extern key; _ } | Pool { body = key; _ }
+             | Protocol { body = key; _ }; _ } : instr) ->
+        let name = source_name key in
+        (loc, if Ir_lower.kind_word t = "must-use" then Printf.sprintf
+            "must-use result of '%s' must be handled, returned, or moved into a binding" name
+         else Printf.sprintf
+            "linear result of '%s' must be moved into an owning binding or consumer" name)
+    | Some { op = Convert { operand = Value id; _ }; _ } ->
+        result_error loc t (Hashtbl.find_opt defs id)
+    | _ -> (loc, Printf.sprintf
+        "%s value of type %s must be handled, returned, or moved into an owning \
+         binding or consumer" (Ir_lower.kind_word t) (Ir.type_text t)) in
+  let returns_at loc = loc <> f.def_loc && List.exists (fun (b : block) ->
+    match b.term with Return _ -> b.term_loc = loc | _ -> false) f.blocks in
+  (* A scope ends where its block starts, or at the jump that leaves it. *)
+  let jumps_at (l : local) (loc : Ast.loc) = l.kind = Binding
+    && loc.pos_fname = l.local_loc.pos_fname && loc.pos_cnum > l.local_loc.pos_cnum in
+  let lost_error ((id, path) as key) ~whole ~certain ~moved_at loc =
+    let l : local = Hashtbl.find locals id in
+    let owner = if whole then (id, []) else key in
+    let name = name_of owner and kind = kind_of_part owner in
+    let handled = if kind = "must-use" then "handled" else "consumed" in
+    match l.kind with
+    | Slot ->
+        let stored = List.find_map (fun (b : block) -> List.find_map (fun (i : instr) ->
+          match i.op with
+          | Store ({ root = Local x; path = []; _ }, _, Value v) when x = id ->
+              Hashtbl.find_opt defs v
+          | _ -> None) b.instrs) f.blocks in
+        result_error l.local_loc l.local_ty stored
+    | Param Sunk when path <> [] -> (f.def_loc, Printf.sprintf
+        "parameter '%s' holds a stored owner: move its owner field out on every \
+         path, even as `sink` ('%s' is still there)" l.name (name_of key))
+    | Param Sunk ->
+        let type_name, file = Option.value (ended_elsewhere f.def_loc l.local_ty)
+            ~default:(Ir.type_text l.local_ty, "") in
+        (f.def_loc, Printf.sprintf
+          "`sink` parameter '%s' would end a linear '%s' outside '%s': only the file \
+           declaring a linear type may end one; pass it on to a function of that file \
+           on every path (GitHub issue #1693)" name type_name file)
+    | _ when returns_at loc || jumps_at l loc -> (loc, Printf.sprintf
+        "%s value '%s' is still pending at this %s (it must be %s on every path)"
+        kind name (if returns_at loc then "return" else "break or continue") handled)
+    | Param _ -> (f.def_loc, if kind = "must-use"
+        then Printf.sprintf
+          "must-use parameter '%s' is not handled on every path of this function" name
+        else Printf.sprintf
+          "linear parameter '%s' is not consumed on every path of this function \
+           (forward it on every path, or take it as `sink` if this function is meant \
+           to be its terminal consumer)" name)
+    | Binding -> (l.local_loc, match moved_at with
+        | Some _ -> Printf.sprintf "%s value '%s' is %s on some paths but not on every path%s"
+            kind name handled
+            (match moved_at with Some at when at <> l.local_loc ->
+               Printf.sprintf " (%s at %s)" handled (Ir_lower.seen_from l.local_loc at)
+             | _ -> "")
+        | None -> Printf.sprintf "%s value '%s' is never %s%s" kind name handled
+            (on_some_path certain)) in
+  let held_error form key loc =
+    let l : local = Hashtbl.find locals (fst key) in
+    (loc, Printf.sprintf "%s value '%s' (%s) is still held %s"
+      (kind_of_part key) (name_of key) (Ir_lower.seen_from loc l.local_loc)
+      (if form = Held_without_return
+       then "at this call, which does not return and is no declared stop of the kernel \
+             (kernel_stop): consume it first"
+       else "in this loop, which has no exit: consume it first")) in
+  let handle_error key kind loc moved_at =
+    let name_of_key = source_name in
+    let rec chain key = match Hashtbl.find_opt p.handles.ends (kind, key) with
+      | Some (Calls next) -> let names, cause = chain next in (name_of_key key :: names, cause)
+      | Some cause -> ([name_of_key key], cause)
+      | None -> ([name_of_key key], Declared) in
+    let ending = List.find_map (fun (b : block) -> List.find_map (fun (i : instr) ->
+      if Some i.loc <> moved_at then None else match i.op with
+      | Call { callee = Direct key | Extern key; _ } | Pool { body = key; _ }
+      | Protocol { body = key; _ } when Hashtbl.mem p.handles.ends (kind, key) ->
+          Some (chain key)
+      | Call { callee = Indirect _; _ } -> Some (["a call through a pointer"], Through_pointer)
+      | _ -> None) b.instrs) f.blocks in
+    let names, cause = Option.value ending ~default:(["an earlier call"], Declared) in
+    (loc, Printf.sprintf
+      "'%s' (%s) may name a destroyed object: '%s'%s%s %s, and no live witness vouches \
+       for this handle. Re-derive it after that call, or take it from a \
+       handle_of_witness accessor and keep the witness live across the call"
+      (name_of key) kind (List.hd names) (where loc moved_at)
+      (if List.length names > 1 then " (" ^ String.concat " -> " names ^ ")" else "")
+      (if cause = Through_pointer then "may reach an unknown indirect call"
+       else "reaches a function marked invalidates_" ^ kind)) in
 
   (* The tracked parts that a place covers, and whether the place is a whole
      part or something inside of one. *)
@@ -245,18 +389,29 @@ let analyse p (f : func) ~report =
 
   let use loc state key = match Parts.find_opt key state with
     | Some ({ moved = Some at; _ } as s) ->
-        add (if Hashtbl.mem kind_of key then Stale_handle else Used_after_move)
-          ~certain:(not s.full) ~moved_at:at loc (name_of key)
+        let certain = not s.full in
+        (match Hashtbl.find_opt kind_of key with
+         | Some kind -> add Stale_handle ~certain ~moved_at:at loc (name_of key)
+             (handle_error key kind loc (Some at))
+         | None -> add Used_after_move ~certain ~moved_at:at loc (name_of key)
+             (moved_error key ~certain ~moved_at:(Some at) loc))
     | _ -> () in
   let read loc state place =
     List.iter (fun (key, _, _) -> use loc state key) (covered place) in
   let lose form loc state keep =
+    (* A holder that still has all that it owns is lost as one value. *)
+    let whole id = List.for_all (fun (part, _) ->
+      match Parts.find_opt (id, part) state with
+      | Some s -> s.moved = None && s.full | None -> false) (parts_of id) in
     Parts.iter (fun ((id, _) as key) s ->
       if s.full && id >= 0 then match keep id with
         | Some parts when List.exists (fun (part, strict) ->
             strict && (id, part) = key) parts ->
-            add form ~certain:(s.moved = None && not s.unset)
-              ?moved_at:s.moved loc (name_of key)
+            let certain = s.moved = None && not s.unset in
+            add form ~certain ?moved_at:s.moved loc (name_of key)
+              (match form with
+               | Held_without_return | Held_in_endless_loop -> held_error form key loc
+               | _ -> lost_error key ~whole:(whole id) ~certain ~moved_at:s.moved loc)
         | _ -> ()) state in
   let is_lent id = match (Hashtbl.find locals id : local).kind with
     | Param (Borrowed | Borrowed_mut) -> true | _ -> false in
@@ -267,7 +422,7 @@ let analyse p (f : func) ~report =
     | Param (Borrowed | Borrowed_mut) -> None
     | Param Sunk ->
         let stored = List.exists (fun (part, _) -> part <> []) (parts_of id) in
-        if stored || ended_elsewhere f.def_loc l.local_ty then Some (parts_of id) else None
+        if stored || ended_elsewhere f.def_loc l.local_ty <> None then Some (parts_of id) else None
     | Param Owned | Binding | Slot -> Some (parts_of id) in
 
   (* An authority left its local, so the handles that it vouches for are on
@@ -283,7 +438,14 @@ let analyse p (f : func) ~report =
         List.fold_left (fun state ((id, _) as key, _, exact) ->
           if not exact then state else begin
             if is_lent id then
-              add Lent_value_moved ~certain:true loc (name_of key);
+              add Lent_value_moved ~certain:true loc (name_of key) (loc,
+                let name = name_of key in
+                if snd key = [] then Printf.sprintf
+                  "cannot move borrowed value '%s'; borrow permits non-consuming \
+                   access only" name
+                else Printf.sprintf
+                  "cannot take '%s' out of a borrowed '%s'; it can only be borrowed"
+                  name (holder name));
             unvouch key (Parts.add key (emptied loc) state) end) state (covered place)
     | Writes place ->
         let parts = covered place in
@@ -294,8 +456,15 @@ let analyse p (f : func) ~report =
           if not exact then state else begin
             (match Parts.find_opt key state with
              | Some s when s.full && strict ->
-                 add Lost_overwritten ~certain:(s.moved = None && not s.unset)
-                   ?moved_at:s.moved loc (name_of key)
+                 let certain = s.moved = None && not s.unset in
+                 add Lost_overwritten ~certain ?moved_at:s.moved loc (name_of key) (loc,
+                   if place.path <> [] then Printf.sprintf
+                     "field_put into '%s', which may still hold its value: take it \
+                      out first" (name_of key)
+                   else Printf.sprintf
+                     "assigning over %s value '%s' would discard its obligation%s \
+                      (consume it first)" (kind_of_part key) (name_of key)
+                     (on_some_path certain))
              | _ -> ());
             unvouch key (Parts.add key filled state) end) state parts
     | Starts id ->
@@ -340,7 +509,9 @@ let analyse p (f : func) ~report =
     let state = match i.op with
       | Store ({ root = Local id; path = []; _ }, _, v) when Hashtbl.mem kind_of (id, []) ->
           Parts.add (id, []) (from_value v) state
-      (* Another handle may be written through the address. *)
+      (* A new field makes it the name of another object, and another handle
+         may be written through the address. *)
+      | Store ({ root = Local id; _ }, _, _)
       | Borrow ((Exclusive | Raw), _, { root = Local id; _ })
         when Hashtbl.mem kind_of (id, []) ->
           Parts.update (id, []) (Option.map (fun s -> { s with witness = [] })) state
@@ -408,8 +579,23 @@ let analyse p (f : func) ~report =
            | Expect_case { value = Value id as o; _ } ->
                (match Ir_places.displaced flow.places o, Hashtbl.find_opt defs id with
                 | Unknown ended, Some { op = Exchange (place, _); _ } ->
-                    add Place_may_be_full ~certain:false ?moved_at:ended i.loc
-                      (Ir_places.text ctx locals place)
+                    let text = Ir_places.text ctx locals place in
+                    let lent = match Hashtbl.find_opt defs id with
+                      | Some put -> put.loc.pos_cnum < 0 | None -> false in
+                    add Place_may_be_full ~certain:false ?moved_at:ended i.loc text (i.loc,
+                      if lent then
+                        "place_borrow lends the content for its Full arm only: inside \
+                         the arm the guard cannot be given to another call, nothing \
+                         else may fill the place, and the place must be named the same \
+                         way on every path"
+                      else Printf.sprintf
+                        "`let Place::Empty = place_put(...)` needs the place known \
+                         empty: '%s' was not taken under this same guard on every \
+                         path since%s. Otherwise bind the result and match Place::Full"
+                        text (match ended with
+                          | Some at -> Printf.sprintf " (what was known ended at %s)"
+                              (Ir_lower.seen_from i.loc at)
+                          | None -> ""))
                 | _ -> ())
            | _ -> ());
           Ir_places.step ctx flow.places i in
@@ -440,11 +626,11 @@ let analyse p (f : func) ~report =
         Hashtbl.replace incoming target next; Queue.add target pending end)
       (List.sort_uniq compare (successors b.term))
   done;
-  (incoming, step, lose, owed, add)
+  (incoming, step, lose, owed, add, result_error)
 
 (* Values that no instruction takes. Every use of an unnamed owner is in the
    expression that made it, so whether one exists does not depend on a path. *)
-let unused reached (f : func) add =
+let unused reached (f : func) add result_error =
   let taken = Hashtbl.create 64 in
   let note = List.iter (function
     | Ir_events.Takes (Value id) -> Hashtbl.replace taken id () | _ -> ()) in
@@ -455,6 +641,7 @@ let unused reached (f : func) add =
     List.iter (fun (i : instr) -> match i.ty with
       | Some t when must_end t && not (Hashtbl.mem taken i.id) ->
           add Lost_result ~certain:true ?moved_at:None i.loc (Ir.type_text t)
+            (result_error i.loc t (Some i))
       | _ -> ()) b.instrs) f.blocks
 
 (* The blocks where a path comes into a loop that no path leaves. *)
@@ -510,7 +697,7 @@ let findings (program : Ir.program) =
   List.iter (fun (f : func) -> if f.blocks <> [] && is_written f then begin
     let reporting = ref false in
     let report x = if !reporting then Hashtbl.replace found x () in
-    let incoming, step, lose, owed, add = analyse p f ~report in
+    let incoming, step, lose, owed, add, result_error = analyse p f ~report in
     reporting := true;
     List.iter (fun (b : block) -> match Hashtbl.find_opt incoming b.label with
       | None -> ()
@@ -525,8 +712,13 @@ let findings (program : Ir.program) =
     List.iter (fun (b : block) ->
       lose Held_in_endless_loop b.term_loc (Hashtbl.find incoming b.label).parts owed)
       (endless_entries f incoming);
-    unused incoming f add end) program.functions;
+    unused incoming f add result_error end) program.functions;
   List.sort compare (Hashtbl.fold (fun x () acc -> x :: acc) found [])
+
+(* One error for each place that the compiler names, however many rows lead
+   there. *)
+let errors program =
+  List.sort_uniq compare (List.map (fun x -> x.error) (findings program))
 
 let write file program =
   let at (loc : Ast.loc) = Printf.sprintf "%s:%d:%d" (Ast.source_file_of_loc loc)

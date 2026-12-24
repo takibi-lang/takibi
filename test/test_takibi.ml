@@ -7976,7 +7976,7 @@ fn probe() {
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
       fn f(h: sink Holder[k]) { let x = field_take(h.a); let y = field_take(h.a); token_drop(x); token_drop(y); let z = field_take(h.b); token_drop(z); }|});
   Alcotest.test_case "place: use of an empty field" `Quick
-    (expect_type_error "is empty" {|
+    (expect_type_error "'h.a' was already taken out" {|
       linear opaque struct Token;
       private linear struct Holder[k: usize] {
           private id: usize @ k;
@@ -7989,7 +7989,7 @@ fn probe() {
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
       fn f(h: sink Holder[k]) { let x = field_take(h.a); let n = token_use(h.a); token_drop(x); holder_drop(h); }|});
   Alcotest.test_case "place: whole use while a field is out" `Quick
-    (expect_type_error "put it back with field_put" {|
+    (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
       private linear struct Holder[k: usize] {
           private id: usize @ k;
@@ -8002,7 +8002,7 @@ fn probe() {
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
       fn f(h: sink Holder[k]) { let x = field_take(h.a); holder_drop(h); token_drop(x); }|});
   Alcotest.test_case "place: borrow whole while a field is out" `Quick
-    (expect_type_error "put it back with field_put" {|
+    (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
       private linear struct Holder[k: usize] {
           private id: usize @ k;
@@ -8028,7 +8028,7 @@ fn probe() {
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
       fn f(h: sink Holder[k], t: sink *Token) { field_put(h.a, t); holder_drop(h); }|});
   Alcotest.test_case "place: put on one path only" `Quick
-    (expect_type_error "put it back with field_put" {|
+    (expect_type_error "put a value back with field_put" {|
       linear opaque struct Token;
       private linear struct Holder[k: usize] {
           private id: usize @ k;
@@ -8041,7 +8041,7 @@ fn probe() {
       extern fn holder_peek(h: borrow Holder[k]) -> usize;
       fn f(h: sink Holder[k], c: bool) { let x = field_take(h.a); if (c) { field_put(h.a, x); } else { token_drop(x); } holder_drop(h); }|});
   Alcotest.test_case "place: a holder left with one field out" `Quick
-    (expect_type_error "still pending" {|
+    (expect_type_error "move its owner field out on every path" {|
       linear opaque struct Token;
       private linear struct Holder[k: usize] {
           private id: usize @ k;
@@ -8163,14 +8163,14 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
       "fn f(o: borrow Owner[b, k]) -> RegionPin(Node)[b, k] { return o.pin; }"));
 
   Alcotest.test_case "stored owner: moved out twice" `Quick
-    (expect_region_error "already consumed" (stored_owner_use
+    (expect_region_error "'o.pin' was already taken out" (stored_owner_use
       "fn f(o: sink Owner[b, k]) -> RegionPin(Node)[b, k] {
          let a = o.pin;
          return o.pin;
        }"));
 
   Alcotest.test_case "stored owner: the struct used after its field moved" `Quick
-    (expect_region_error "already consumed" (stored_owner_use
+    (expect_region_error "'o.pin' was already taken out" (stored_owner_use
       "fn g(o: borrow Owner[b, k]) {}
        fn f(o: sink Owner[b, k]) -> RegionPin(Node)[b, k] {
          let a = o.pin;
@@ -8477,16 +8477,16 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
          \  set_x0(frame, 2);\n\
          }\n" ]);
 
-  Alcotest.test_case "frame handle: a frame is not usable after resume"
+  Alcotest.test_case "frame handle: code after resume, which never returns, is not judged"
     `Quick
-    (expect_type_error_files "already consumed"
+    (fun () -> ignore (infer_files
       [ "frame.tkb", frame_handle_fixture;
         "user.tkb",
         "fn after(owner: borrow Owner[process], saved: usize) {\n\
          \  let parked = frame_from_saved(owner, saved);\n\
          \  resume(parked);\n\
          \  set_x0(parked, 1);\n\
-         }\n" ]);
+         }\n" ]));
 
   (* GitHub issue #992 (#638 stage 3): a frame also carries the level it
      returns to, so a delivery -- a register written into a parked
@@ -8604,7 +8604,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
        }")));
 
   Alcotest.test_case "authority guard: live guard prevents phase end" `Quick
-    (expect_type_error "cannot end authority 'p' while derived guard 'g' is live"
+    (expect_type_error "guard 'g' is derived from linear value 'p' and cannot be used after"
       (authority_guard_fixture ^
        "fn scope_bad() {
           let p = scope_phase(); let g = scope_begin(p);
@@ -8612,7 +8612,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
         }"));
 
   Alcotest.test_case "authority guard: moving guard preserves loan" `Quick
-    (expect_type_error "cannot end authority 'p' while derived guard 'alias' is live"
+    (expect_type_error "guard 'alias' is derived from linear value 'p' and cannot be used after"
       (authority_guard_fixture ^
        "fn scope_move_bad() {
           let p = scope_phase(); let g = scope_begin(p); let alias = g;
@@ -8791,7 +8791,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
         }"));
 
   Alcotest.test_case "authority guard: sibling argument cannot end its authority" `Quick
-    (expect_type_error "another argument of the same call"
+    (expect_type_error "guard 'g' is derived from linear value 'p' and cannot be used after"
       (authority_runtime_guard_fixture ^
        "fn close_both(g: sink ScopeGuard[id], p: sink ScopePhase[id]) {
           scope_end(p); scope_close(g);
@@ -8799,7 +8799,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
         fn f() { let p = scope_phase(); let g = scope_begin(p); close_both(g, p); }"));
 
   Alcotest.test_case "authority guard: temporary guard retains argument loan" `Quick
-    (expect_type_error "another argument of the same call"
+    (expect_type_error "is derived from linear value 'p' and cannot be used after"
       (authority_runtime_guard_fixture ^
        "fn close_both(g: sink ScopeGuard[id], p: sink ScopePhase[id]) {
           scope_end(p); scope_close(g);
@@ -14374,7 +14374,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
 
   Alcotest.test_case "field path: double-consuming the SAME field is now a \
                       compile error (the concrete hole this stage closes)" `Quick
-    (expect_type_error "affine value 'h.t' was already consumed"
+    (expect_type_error "'h.t' was already taken out"
        "affine opaque struct FTok2; let mut ftok2_storage: u8;
         fn fmk2() -> *FTok2 { return &ftok2_storage as *FTok2; }
         fn fsnk2(t: sink *FTok2) {}
@@ -14855,7 +14855,7 @@ fn direct() -> usize { return contains_stable_owner(ShapeView[0, 1]); }
 
   Alcotest.test_case
     "Slice 3: reused arm-local binder names retain each case's payload kind" `Quick
-    (expect_type_error "linear variant payload 'item' is never consumed"
+    (expect_type_error "linear value 'item' is never consumed"
        "linear view VariantPermit2b;
         variant VariantMixed2b {
           Held(VariantPermit2b);
@@ -15795,7 +15795,7 @@ fn use746(arr: borrow places(Frame746)[b, n]) !{unsafe} {
 }|})));
 
   Alcotest.test_case "places_put_back: the owner is gone after give-back" `Quick
-    (expect_region_error "was already consumed" (put_back_746 ^ {|
+    (expect_region_error "'o.frame' was already taken out" (put_back_746 ^ {|
 fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) -> usize !{unsafe} {
     match places_put_back(arr, o.frame) {
         PlaceBack(Frame746)::Stored => { return o.generation; }
@@ -15804,7 +15804,7 @@ fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) -> usize 
 }|}));
 
   Alcotest.test_case "places_put_back: a permission cannot be given back twice" `Quick
-    (expect_region_error "was already consumed" (put_back_746 ^ {|
+    (expect_region_error "'o.frame' was already taken out" (put_back_746 ^ {|
 fn free746(arr: borrow places(Frame746)[b, n], o: sink Owner746[page]) !{unsafe} {
     match places_put_back(arr, o.frame) {
         PlaceBack(Frame746)::Stored => {}
@@ -17255,7 +17255,7 @@ linear struct Owner746b[page: usize] {
         }");
 
   Alcotest.test_case "place_take result cannot be discarded" `Quick
-    (expect_type_error "linear result of 'place_take' must be moved"
+    (expect_type_error "linear value of type Place(view StablePermit7k) must be handled"
        "linear view StableGuard7k[lock: addr];
         linear view StablePermit7k;
         struct StableSlot7k { private mutex: i32; private value: Place(StablePermit7k); }
@@ -18015,7 +18015,7 @@ linear struct Owner746b[page: usize] {
     (expect_type_error "live"
       "fn f(ok: bool) { let mut a: [u8; 8]; let s = io_read_span(a as []u8); if (ok) { io_span_end(s); } }");
   Alcotest.test_case "I/O spans cannot be silently discarded" `Quick
-    (expect_type_error "discarded"
+    (expect_type_error "linear value of type IoReadSpan[0] must be handled"
       "fn f() { let mut a: [u8; 8]; io_read_span(a as []u8); }");
   Alcotest.test_case "I/O write span cannot become a read destination" `Quick
     (expect_type_error "IoReadSpan"
@@ -18023,7 +18023,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "I/O readv emits a fixed three-segment syscall" `Quick
     (expect_codegen_ok "fn f(fd: usize) -> usize !{unsafe} { let mut a: [u8; 8]; let x = io_read_span(a[0..<3]); let y = io_read_span(a[3..<3]); let z = io_read_span(a[3..<8]); let n = unsafe { io_readv(fd, x, y, z) }; io_span_end(z); io_span_end(y); io_span_end(x); return n; }");
   Alcotest.test_case "I/O spans cannot hide source-owner release through a slice alias" `Quick
-    (expect_type_error "live"
+    (expect_type_error "guard 's' is derived from linear value 'o'"
       "linear struct Owner[n: usize] { idx: usize @ n; } let mut backing: [u8; 8]; fn data(o: borrow Owner[n]) -> [u8; 8..] @ n { return backing as []u8; } fn release(o: sink Owner[n]) {} fn f(o: Owner[0]) { let alias = data(o); let s = io_read_span(alias); release(o); io_span_end(s); }");
 
   Alcotest.test_case "Checked noreturn rejects a returning Takibi body" `Quick
@@ -18452,7 +18452,7 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case
     "finite-state dispatch: existential view payload remains a linear obligation"
     `Quick
-    (expect_type_error "linear variant payload 'c' is never consumed"
+    (expect_type_error "linear value 'c' is never consumed"
        "enum TcpStatePending7: u8 { Listen; }
         linear view TcpConnPending7[conn: usize, state: TcpStatePending7];
         variant TcpDispatchPending7 {
@@ -26288,7 +26288,7 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             }
             return 0;
           }" ();
-       expect_type_error "must-use result"
+       expect_type_error "must-use value of type CasResult"
          "fn cas_dropped(addr: usize, v: usize) !{unsafe} {
             unsafe { atomic_compare_swap_acquire(addr, 0, v); }
           }" ();
@@ -29954,7 +29954,7 @@ fn check() {
 
   Alcotest.test_case
     "let-else continue refuses a pending linear value" `Quick
-    (expect_type_error "is still pending at this continue"
+    (expect_type_error "is still pending at this break or continue"
        "linear view LePending;
         must_use variant LePendingGot { None; Some(LePending); }
         fn le_pending_get() -> LePendingGot { return LePendingGot::None; }
@@ -30022,7 +30022,7 @@ fn check() {
 
   Alcotest.test_case
     "while conditional break retains outer affine consumption" `Quick
-    (expect_type_error "cannot consume an affine/linear value declared outside a loop"
+    (expect_type_error "affine value 't' was already consumed"
        "affine view LeOuterToken;
         fn le_outer_take(t: sink LeOuterToken) {}
         fn le_outer_loop(n: usize) {
@@ -30035,7 +30035,7 @@ fn check() {
 
   Alcotest.test_case
     "while conditional continue retains outer affine consumption" `Quick
-    (expect_type_error "cannot consume an affine/linear value declared outside a loop"
+    (expect_type_error "affine value 't' was already consumed"
        "affine view LeOuterToken;
         fn le_outer_take(t: sink LeOuterToken) {}
         fn le_outer_loop(n: usize) {
@@ -30048,7 +30048,7 @@ fn check() {
 
   Alcotest.test_case
     "for conditional break retains outer affine consumption" `Quick
-    (expect_type_error "cannot consume an affine/linear value declared outside a loop"
+    (expect_type_error "affine value 't' was already consumed"
        "affine view LeOuterToken;
         fn le_outer_take(t: sink LeOuterToken) {}
         fn le_outer_loop(n: usize) {
@@ -30061,7 +30061,7 @@ fn check() {
 
   Alcotest.test_case
     "for conditional continue retains outer affine consumption" `Quick
-    (expect_type_error "cannot consume an affine/linear value declared outside a loop"
+    (expect_type_error "affine value 't' was already consumed"
        "affine view LeOuterToken;
         fn le_outer_take(t: sink LeOuterToken) {}
         fn le_outer_loop(n: usize) {
@@ -30074,7 +30074,7 @@ fn check() {
 
   Alcotest.test_case
     "foreach conditional break retains outer affine consumption" `Quick
-    (expect_type_error "cannot consume an affine/linear value declared outside a loop"
+    (expect_type_error "affine value 't' was already consumed"
        "affine view LeOuterToken;
         fn le_outer_take(t: sink LeOuterToken) {}
         fn le_outer_loop(n: usize) {
@@ -30088,7 +30088,7 @@ fn check() {
 
   Alcotest.test_case
     "foreach conditional continue retains outer affine consumption" `Quick
-    (expect_type_error "cannot consume an affine/linear value declared outside a loop"
+    (expect_type_error "affine value 't' was already consumed"
        "affine view LeOuterToken;
         fn le_outer_take(t: sink LeOuterToken) {}
         fn le_outer_loop(n: usize) {
@@ -35046,6 +35046,11 @@ fn try_irq(id: usize) -> TryIrq[id] !{irq_masking_guard} { return TryIrq::Live(i
 fn needs() !{requires_irq_unmasked} {}
 fn tick() !{interrupt} {}
 |} in
+  let once = {|linear struct One[id: usize] { private flags: usize; }
+fn one_take() -> One[1] !{acquires_lock_40_one, lock_guard_40_one, single_instance_lock} { let mut g: One[1] = { 0 }; return g; }
+fn one_put(g: sink One[id]) {}
+must_use variant Try1 { Missing; Live(One[1]); }
+|} in
   let holder = {|let mut masked: usize;
 linear struct Tok[n: usize] { private id: usize @ n; }
 linear struct Ig[k: usize] { private f: usize; }
@@ -35108,6 +35113,44 @@ fn f() { let g = high_take(2); let mut a: Any[1] = { g }; middle(); let k = a.he
       (irqs ^ {|fn f() { let r = try_irq(1); msr_daifclr_irq(); match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
     bad "a mask that a variant may hold as proof" "holds no irq_masking_guard guard"
       (irqs ^ {|fn f() { let r = try_irq(1); tick(); match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
+    (* GitHub issue #2136: each breaks the rule in the second turn only, when
+       the guard of the first turn is still there. A guard in a plain local
+       would have to be consumed in some turns and not in others. *)
+    bad "lock order in the second turn" "consumed on some paths but not on every path"
+      (locks ^ {|fn f(c: bool) { let mut g = high_take(2); high_put(g); while (c) { middle(); g = high_take(2); } }|});
+    ok "lock order in the second turn: given back in each"
+      (locks ^ {|fn f(c: bool) { let mut g = high_take(2); high_put(g); while (c) { middle(); g = high_take(2); high_put(g); } }|});
+    bad "lock order in the second turn, a guard in a variant" "lock order violation"
+      (locks ^ {|fn f(c: bool) { let mut r: Try[2] = Try::Missing; while (c) { middle();
+  match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } r = try_take(2); }
+  match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
+    ok "lock order in the second turn, a guard in a variant given back in each"
+      (locks ^ {|fn f(c: bool) { while (c) { middle(); let r = try_take(2);
+  match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } } }|});
+    bad "a single-instance lock in the second turn" "consumed on some paths but not on every path"
+      (once ^ {|fn f(c: bool) { let mut g = one_take(); one_put(g); while (c) { let n = one_take(); one_put(n); g = one_take(); } }|});
+    ok "a single-instance lock in the second turn: given back in each"
+      (once ^ {|fn f(c: bool) { let mut g = one_take(); one_put(g); while (c) { let n = one_take(); one_put(n); g = one_take(); one_put(g); } }|});
+    bad "a single-instance lock in the second turn, in a variant" "re-acquires single-instance lock 'one'"
+      (once ^ {|fn f(c: bool) { let mut r: Try1 = Try1::Missing; while (c) { let n = one_take();
+  match r { Try1::Missing => {} Try1::Live(g) => { one_put(g); } } r = Try1::Live(n); }
+  match r { Try1::Missing => {} Try1::Live(g) => { one_put(g); } } }|});
+    bad "an IRQ restore in the second turn" "consumed on some paths but not on every path"
+      (irqs ^ {|fn f(c: bool) { let mut g = irq(1); irq_put(g); while (c) { msr_daifclr_irq(); g = irq(1); } }|});
+    ok "an IRQ restore in the second turn: given back in each"
+      (irqs ^ {|fn f(c: bool) { let mut g = irq(1); irq_put(g); while (c) { msr_daifclr_irq(); g = irq(1); irq_put(g); } }|});
+    bad "an IRQ restore in the second turn, a mask in a variant" "cannot restore IRQs"
+      (irqs ^ {|fn f(c: bool) { let mut r: TryIrq[1] = TryIrq::Missing; while (c) { msr_daifclr_irq();
+  match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } r = try_irq(1); }
+  match r { TryIrq::Missing => {} TryIrq::Live(g) => { irq_put(g); } } }|});
+    bad "two masks given back in the wrong order in the second turn" "cannot be given back while"
+      (irqs ^ {|fn f(c: bool) { let mut a = irq(1); irq_put(a); let mut b = irq(1); while (c) { irq_put(b); a = irq(1); b = irq(1); irq_put(a); } irq_put(b); }|});
+    (* The older rules for loops stay for guards until they are on the common
+       IR; other owners are free there. *)
+    bad "a guard given back before a break" "cannot consume a guard declared outside a loop"
+      (locks ^ {|fn f(c: bool) { let g = high_take(2); while (true) { if (c) { high_put(g); break; } } }|});
+    bad "a guard held at a break" "guard 'g' is still pending at this break"
+      (locks ^ {|fn f(c: bool) { let g = high_take(2); while (true) { if (c) { break; } } high_put(g); }|});
     ok "the mask in its arm as proof"
       (irqs ^ {|fn f() { let r = try_irq(1); match r { TryIrq::Missing => {} TryIrq::Live(g) => { tick(); irq_put(g); } } }|});
     ok "a plain mask as proof"
@@ -38217,7 +38260,7 @@ let loan_transfer_tests = [
   Alcotest.test_case "dead source" `Quick
     (expect_type_error "was already consumed" (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); live_end(live); let ptr = transfer(live, running); let v = ptr.value; running_end(running); return v; }|}));
   Alcotest.test_case "dead destination" `Quick
-    (expect_type_error "was already consumed" (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); running_end(running); let ptr = transfer(live, running); let v = ptr.value; live_end(live); return v; }|}));
+    (expect_type_error "is derived from linear value 'running'" (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); running_end(running); let ptr = transfer(live, running); let v = ptr.value; live_end(live); return v; }|}));
   Alcotest.test_case "raw pointer is not a source loan" `Quick
     (expect_type_error "derived only from its source" (loan_transfer_fixture ^ {|private fn wrong(source: borrow PoolLive[g], destination: borrow Running[g]) -> *TransferRecord @ g !{loan_transfer} { return &record; }|}));
   Alcotest.test_case "destination pointer is not source loan" `Quick
@@ -38703,7 +38746,7 @@ let production_boot_snapshot_tests =
         }
       |}));
     bad "real snapshot guard prevents actual phase end"
-      "cannot end authority 'phase' while derived guard 'guard' is live" {|
+      "guard 'guard' is derived from linear value 'phase' and cannot be used after" {|
         fn probe() {
           let phase = boot_phase_mint();
           let guard = kernel_log_snapshot_take_boot(phase);
@@ -42195,7 +42238,7 @@ let snapshot_tests = [
         (contains_substring (function_ir ir "Evt_Entry_release") "@evt_poll_release("));
   Alcotest.test_case "snapshot: an unreleased entry is rejected" `Quick
     (expect_snapshot_error ~sub:"                    Evt_Entry_release(live, snap);\n" ~by:""
-       "linear variant payload 'snap' is never consumed");
+       "linear value 'snap' is never consumed");
   Alcotest.test_case "snapshot: released against another region" `Quick
     (expect_snapshot_error
        ~sub:"fn main() -> i32 {"
@@ -45056,13 +45099,14 @@ let ir_ownership_tests =
     extern fn stop() -> void !{noreturn}; extern fn halt() -> void !{noreturn, kernel_stop};
     let mut bytes: [u8; 4];
     " in
-  let accepted name expected text = Alcotest.test_case name `Quick (fun () ->
-    Alcotest.(check (list string)) name expected (listed (base ^ text))) in
+  let accepted name text = Alcotest.test_case name `Quick (fun () ->
+    expect_ok (base ^ text) ();
+    Alcotest.(check (list string)) name [] (listed (base ^ text))) in
+  let derived name text = Alcotest.test_case name `Quick
+    (expect_type_error "slice 's' is derived from" (base ^ text)) in
   let refused name message expected text = Alcotest.test_case name `Quick (fun () ->
     expect_type_error message (base ^ text) ();
-    Type_inf.fault_ownership := true;
-    Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
-      Alcotest.(check (list string)) name expected (listed (base ^ text)))) in
+    Alcotest.(check (list string)) name expected (listed (base ^ text))) in
   let handle = "struct Handle { slot: usize; } linear view Current[id: usize];
     fn enter() -> Current[1] { return view Current[1]; }
     fn leave(c: sink Current[id]) { }
@@ -45085,10 +45129,8 @@ let ir_ownership_tests =
   let lost_in_loop v = [Printf.sprintf "lost: overwritten: %s, some paths" v;
                         Printf.sprintf "lost: return: %s, some paths" v] in
   [ Alcotest.test_case "a protocol's witness is discarded, then used" `Quick (fun () ->
-      Type_inf.fault_ownership := true;
-      Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
-        Alcotest.(check (list string)) "rows" ["used after move: c, all paths"]
-          (rows (sealed "Ring_Confirmed_spend(c); let h = Ring_halt(u, c);"))));
+      Alcotest.(check (list string)) "rows" ["used after move: c, all paths"]
+        (rows (sealed "Ring_Confirmed_spend(c); let h = Ring_halt(u, c);")));
     Alcotest.test_case "control: a witness is discarded and another one is used" `Quick (fun () ->
       let program = sealed "Ring_Confirmed_spend(c); let h = match Ring_reset(u) {
         Ring_reset_Outcome::Confirmed(d) => { Ring_halt(u, d) } };" in
@@ -45103,48 +45145,54 @@ let ir_ownership_tests =
       ["used after move: p, some paths"] "fn f(p: sink Perm) { while (perm_end(p)) { } }";
     refused "#1744: a condition consumes a handle" "already consumed"
       ["used after move: t, some paths"] "fn f(t: sink *Token) { while (token_end(t)) { } }";
-    accepted "#1744 control: a condition borrows" []
+    accepted "#1744 control: a condition borrows"
       "fn f() { let t = tok(); while (look(t)) { } done(t); }";
-    refused "#2268: the body makes what the condition consumes" "already consumed" []
+    accepted "#2268: the body makes what the condition consumes"
       "fn f() { let mut t = tok(); while (again(t)) { t = tok(); } }";
     (* #1746 *)
-    accepted "#1746: for" (lost_in_loop "u")
+    refused "#1746: for" "would discard its obligation"
+      (lost_in_loop "u")
       "fn f() { let mut u = tok(); done(u); for i: usize in 0..<3 { u = tok(); } }";
-    accepted "#1746: while" (lost_in_loop "u")
+    refused "#1746: while" "would discard its obligation"
+      (lost_in_loop "u")
       "fn f() { let mut u = tok(); done(u); let mut i: usize = 0;
          while (i < 3) { u = tok(); i = i + 1; } }";
-    accepted "#1746: for over a slice" (lost_in_loop "u")
+    refused "#1746: for over a slice" "would discard its obligation"
+      (lost_in_loop "u")
       "fn f() { let mut u = tok(); done(u); for x in bytes as []const u8 { u = tok(); } }";
-    accepted "#1746: a must_use value" (lost_in_loop "s")
+    refused "#1746: a must_use value" "would discard its obligation"
+      (lost_in_loop "s")
       "fn f() { let mut s = step(); match s { Status::Ok => {} Status::Err(e) => {} }
          for i: usize in 0..<3 { s = step(); } }";
-    accepted "#1746 control: consumed, then assigned" []
+    accepted "#1746 control: consumed, then assigned"
       "fn f() { let mut u = tok(); for i: usize in 0..<3 { done(u); u = tok(); } done(u); }";
-    accepted "control: a must_use value matched in each turn" []
+    accepted "control: a must_use value matched in each turn"
       "fn f() { for i: usize in 0..<3 { let s = step();
          match s { Status::Ok => {} Status::Err(e) => {} } } }";
     (* Stored fields *)
-    accepted "#2332: a field taken in a loop" ["used after move: h.a, some paths"]
+    refused "#2332: a field taken in a loop" "already taken out"
+      ["used after move: h.a, some paths"]
       "fn f() { let h = two(); for i: usize in 0..<2 { done(field_take(h.a)); } done2(h); }";
-    accepted "#2332: a field filled in a loop" ["lost: overwritten: h.a, some paths"]
+    refused "#2332: a field filled in a loop" "may still hold its value"
+      ["lost: overwritten: h.a, some paths"]
       "fn f() { let mut h = two(); done(field_take(h.a));
          for i: usize in 0..<3 { field_put(h.a, tok()); } field_put(h.a, tok()); done2(h); }";
-    accepted "#2332 control: taken and put back" []
+    accepted "#2332 control: taken and put back"
       "fn f() { let mut h = two(); for i: usize in 0..<2 {
          let a = field_take(h.a); field_put(h.a, tok()); done(a); } done2(h); }";
-    accepted "#2315: a fresh holder, then a put"
+    refused "#2315: a fresh holder, then a put" "may still hold its value"
       ["lost: overwritten: h.a, all paths"; "lost: overwritten: h.b, all paths"]
       "fn f() { let mut h = two(); done(field_take(h.a)); done(field_take(h.b));
          h = two(); field_put(h.a, tok()); field_put(h.b, tok()); done2(h); }";
-    refused "#2315: a fresh holder used whole" "taken out with field_take" []
+    accepted "#2315: a fresh holder used whole"
       "fn f() { let mut h = two(); done(field_take(h.a)); done(field_take(h.b));
          h = two(); done2(h); }";
-    refused "#2306: field_put of a value made from the old one" "may still hold its value" []
+    accepted "#2306: field_put of a value made from the old one"
       "fn conv(t: sink Tok[n]) -> Tok[n] { return t; }
        fn f() { let mut h = two(); field_put(h.a, conv(field_take(h.a))); done2(h); }";
-    accepted "control: a holder is discharged field by field" []
+    accepted "control: a holder is discharged field by field"
       "fn f() { let h = two(); done(field_take(h.a)); done(field_take(h.b)); }";
-    refused "an ordinary field of a holder whose owner is out" "already consumed"
+    refused "an ordinary field of a holder whose owner is out" "already taken out"
       ["used after move: h.a, all paths"; "used after move: h.b, all paths"]
       "fn f() -> usize { let h = two(); let k = h.k; done(field_take(h.a));
          done(field_take(h.b)); return h.k; }";
@@ -45152,7 +45200,7 @@ let ir_ownership_tests =
       ["used after move: t, all paths"]
       "fn f() { let mut t = tok(); done(t); t.id = 1; }";
     (* A copy of a linear pointer is the address of the next access. *)
-    accepted "control: a publish token" []
+    accepted "control: a publish token"
       "struct publish Ev { seq: usize; code: usize; } let mut slot: Ev;
        fn f(n: usize) { let w = publish_begin(&slot);
          if (n == 0) { publish_abandon(w); return; } w.code = n; publish_commit(w, n); }";
@@ -45168,7 +45216,7 @@ let ir_ownership_tests =
        fn take() -> Guard[&lock] { let mut g: Guard[&lock] = { 0 }; return g; }
        fn give(g: sink Guard[&lock]) { }
        fn f() { let g = take(); give(g); guarded_ref(g, state.count) = 1; }";
-    accepted "#2306: place_is_full with an index that gives up the guard"
+    refused "#2306: place_is_full with an index that gives up the guard" "already consumed"
       ["used after move: g, all paths"]
       "let mut lk: usize; linear struct Gd[l: addr] { private cpu: usize; }
        struct Rec { private pin: Place(exists n: usize. Tok[n]) guarded_by(lk); }
@@ -45177,43 +45225,43 @@ let ir_ownership_tests =
        fn give(g: sink Gd[&lk]) -> {0..<4 as usize} { return 1; }
        fn f() -> bool { let g = take(); return place_is_full(g, recs[give(g)].pin); }";
     (* What a put gives back was proved empty; what a take gives back is not. *)
-    accepted "control: a put into a place known to be empty" []
+    accepted "control: a put into a place known to be empty"
       (cell ^ "fn f() { let g = lock(&cell.mutex);
          match place_take(g, &cell.mutex, cell.value) {
            Place::Empty => {} Place::Full(old) => { done(old); } }
          let Place::Empty = place_put(g, &cell.mutex, cell.value, tok());
          unlock(g); }");
-    accepted "a wildcard hides what a take gives back"
+    refused "a wildcard hides what a take gives back" "must be handled, returned, or moved into"
       ["lost: scope ends: match, some paths"]
       (cell ^ "fn f() { let g = lock(&cell.mutex);
          match place_take(g, &cell.mutex, cell.value) { Place::Empty => {} _ => {} }
          unlock(g); }");
     (* A parameter that is lent while the same call takes it is a matter of
        borrows (B6 in docs/BORROW_LIST.md). *)
-    refused "lent and given away in one call" "already consumed" []
+    refused "lent and given away in one call" "already consumed when the call" []
       "fn both(a: borrow Tok[a], b: sink Tok[b]) { done(b); }
        fn f() { let t = tok(); both(t, t); }";
     (* match *)
-    accepted "#2088: a wildcard arm hides an owner" ["lost: scope ends: match, some paths"]
+    refused "#2088: a wildcard arm hides an owner" "linear result of 'try_take' must be moved into"
+      ["lost: scope ends: match, some paths"]
       "fn f() { match try_take() { Maybe::Nothing => {} _ => {} } }";
-    accepted "#2088 control: the payload is bound" []
+    accepted "#2088 control: the payload is bound"
       "fn f() { match try_take() { Maybe::Nothing => {} Maybe::Just(t) => { done(t); } } }";
-    accepted "#2088 control: only a case without an owner is left" []
+    accepted "#2088 control: only a case without an owner is left"
       "fn f() { match try_take() { Maybe::Just(t) => { done(t); } _ => {} } }";
     (* Function pointers: the mode is in the pointer's type (#1745) *)
     Alcotest.test_case "#1745: given away through a pointer, then again" `Quick (fun () ->
       let src = base ^ "fn end_(t: sink *Token) { token_end(t); }
         fn f(t: sink *Token) { let g: fn(*Token) = end_; g(t); g(t); }" in
       expect_type_error "cannot be used as a value" src ();
-      Type_inf.fault_function_value := true; Type_inf.fault_ownership := true;
-      Fun.protect ~finally:(fun () -> Type_inf.fault_function_value := false;
-          Type_inf.fault_ownership := false) (fun () ->
+      Type_inf.fault_function_value := true;
+      Fun.protect ~finally:(fun () -> Type_inf.fault_function_value := false) (fun () ->
         Alcotest.(check (list string)) "list" ["used after move: t, all paths"] (listed src)));
     (* Paths *)
     refused "lost on one branch" "some paths but not on every path"
       ["lost: return: t, some paths"]
       "fn f(c: bool) { let t = tok(); if (c) { done(t); } }";
-    accepted "control: an early return has its own consumption" []
+    accepted "control: an early return has its own consumption"
       "fn f(c: bool) { let t = tok(); if (c) { done(t); return; } done(t); }";
     refused "lost at an early return" "still pending at this return"
       ["lost: return: t, all paths"]
@@ -45229,21 +45277,23 @@ let ir_ownership_tests =
       "fn f() { tok(); }";
     refused "a borrowed parameter is given away" "borrow" ["borrowed value moved: t, all paths"]
       "fn f(t: borrow Tok[n]) { done(t); }";
-    accepted "control: an affine value may be dropped" []
+    accepted "control: an affine value may be dropped"
       "fn f(c: bool) { let t = hint(); if (c) { hint_end(t); } }";
     refused "an affine value used after one branch gave it away" "already consumed"
       ["used after move: t, some paths"]
       "fn f(c: bool) { let t = hint(); if (c) { hint_end(t); } hint_end(t); }";
     (* Handles: a call that may destroy objects, and what vouches for one *)
-    accepted "#1779: the witness's local holds another witness" [stale "me"]
+    refused "#1779: the witness's local holds another witness" "may name a destroyed object"
+      [stale "me"]
       (handle ^ "fn f() -> usize { let mut c = enter(); let mut me: Handle = current(c); leave(c);
          c = enter(); deliver(); let n = peek(me); leave(c); return n; }");
-    accepted "#1779: the same in a loop" [stale "me"]
+    refused "#1779: the same in a loop" "may name a destroyed object"
+      [stale "me"]
       (handle ^ "fn f(n: usize) -> usize { let mut c = enter(); let mut me: Handle = current(c);
          let mut i: usize = 0; let mut total: usize = 0;
          while (i < n) { leave(c); c = enter(); deliver(); total = total | peek(me); i = i | 1; }
          leave(c); return total; }");
-    accepted "#1779 control: the witness is held" []
+    accepted "#1779 control: the witness is held"
       (handle ^ "fn f() -> usize { let c = enter(); let mut me: Handle = current(c); let mut copy: Handle = me;
          deliver(); let n = peek(me) | peek(copy); leave(c); return n; }");
     refused "a handle without a witness" "may name a destroyed object" [stale "h"]
@@ -45251,6 +45301,10 @@ let ir_ownership_tests =
     refused "a handle whose witness is given away" "may name a destroyed object" [stale "me"]
       (handle ^ "fn f() -> usize { let c = enter(); let mut me: Handle = current(c); leave(c);
          deliver(); return peek(me); }");
+    refused "a handle that got another field is another handle" "may name a destroyed object"
+      [stale "me"]
+      (handle ^ "fn f() -> usize { let c = enter(); let mut me: Handle = current(c); me.slot = 4;
+         deliver(); let n = peek(me); leave(c); return n; }");
     refused "a call through a pointer may destroy it" "may name a destroyed object" [stale "h"]
       (handle ^ "fn f(h: Handle, g: fn() -> void) -> usize { g(); return peek(h); }");
     refused "an operand that is read before the call that destroys" "may name a destroyed object"
@@ -45261,30 +45315,38 @@ let ir_ownership_tests =
       [stale_on_some "h"]
       (handle ^ "fn f(h: Handle) -> usize { let mut n: usize = 0;
          for i: usize in 0..<3 { n = n | peek(h); deliver(); } return n; }");
-    accepted "control: a handle that is read again" []
+    accepted "control: a handle that is read again"
       (handle ^ "fn f() -> usize { let mut h: Handle = lookup(); deliver(); h = lookup(); return peek(h); }");
     (* Decided by the maintainer on 2026-12-24. *)
-    refused "accepted from the switch on: consumed in a loop that it then leaves" "declared outside a loop" []
+    accepted "consumed in a loop that it then leaves"
       "fn f(c: bool) { let t = tok(); while (true) { if (c) { done(t); break; } } }";
-    accepted "held at a declared stop of the kernel" []
+    accepted "held at a declared stop of the kernel"
       "fn f(c: bool) { let t = tok(); if (c) { halt(); } done(t); }";
-    accepted "held at a function that ends in a stop and says so" []
+    accepted "held at a function that ends in a stop and says so"
       "fn report() !{noreturn, kernel_stop} { halt(); }
        fn f(c: bool) { let t = tok(); if (c) { report(); } done(t); }";
-    accepted "held at a function that ends in a stop and does not say so"
+    refused "held at a function that ends in a stop and does not say so" "does not return"
       ["held at a call that does not return: t, all paths"]
       "fn report() !{noreturn} { halt(); }
        fn f(c: bool) { let t = tok(); if (c) { report(); } done(t); }";
     refused "a stop excuses no second use" "already consumed" ["used after move: t, all paths"]
       "fn f(c: bool) { let t = tok(); done(t); if (c) { done(t); halt(); } }";
-    accepted "held at a call that does not return"
+    refused "held at a call that does not return" "does not return"
       ["held at a call that does not return: t, all paths"]
       "fn f(c: bool) { let t = tok(); if (c) { stop(); } done(t); }";
-    accepted "held in a loop without an exit"
+    refused "held in a loop without an exit" "which has no exit"
       ["held in a loop without an exit: t, all paths"]
       "fn f(c: bool) { let t = tok(); if (c) { while (true) { } } done(t); }";
-    refused "accepted from the switch on: a loop is left while an outer owner is held"
-      "still pending at this break" []
+    (* What the older pass knows of a derived slice comes out of the loop. *)
+    derived "a slice used after a loop that consumed its owner"
+      "fn part(t: borrow Tok[n]) -> [u8; 4..] @ n { return bytes[0..<4]; }
+       fn f(c: bool) -> u8 { let t = tok(); let s = part(t);
+         while (true) { if (c) { done(t); break; } } return s[0]; }";
+    derived "a slice used in the turn after its owner went away"
+      "fn part(t: borrow Tok[n]) -> [u8; 4..] @ n { return bytes[0..<4]; }
+       fn f(c: bool) { let t = tok(); let s = part(t);
+         while (c) { bytes[1] = s[0]; done(t); } }";
+    accepted "a loop is left while an outer owner is held"
       "fn f(c: bool) { let t = tok(); while (true) { if (c) { break; } } done(t); }";
     (* A slice that outlives its owner is a matter of borrows; the list of
        #2135 has it. *)
@@ -45878,7 +45940,7 @@ let ir_borrow_tests =
     case "B3 control: the last use comes before the owner is consumed" []
       (record "fn f() -> usize { let o = mint(1); let p = access(o); let n: usize = p.value;
          release(o); return n; }");
-    refused "B3: a span is used after the memory's owner was consumed" "cannot end authority"
+    refused "B3: a span is used after the memory's owner was consumed" "is derived from linear value 'o'"
       ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
       "linear struct Owner[n: usize] { idx: usize @ n; } let mut backing: [u8; 8];
        fn data(o: borrow Owner[n]) -> [u8; 8..] @ n { return backing as []u8; }
@@ -45908,10 +45970,10 @@ let ir_borrow_tests =
     (* A callee that ends records of a kind *)
     (* An authority must outlive its guard. Affine authorities are used where a
        linear one would also be a lost value. *)
-    refused "guard: the authority ends first" "cannot end authority 'p'" guard_row
+    refused "guard: the authority ends first" "is derived from linear value 'p'" guard_row
       (scope "fn f() { let p = scope_phase(); let g = scope_begin(p);
          scope_end(p); scope_close(g); }");
-    refused "guard: the same after the guard was moved" "cannot end authority 'p'" guard_row
+    refused "guard: the same after the guard was moved" "is derived from linear value 'p'" guard_row
       (scope "fn f() { let p = scope_phase(); let g = scope_begin(p); let alias = g;
          scope_end(p); scope_close(alias); }");
     case "guard control: the guard is closed first" []
@@ -45921,7 +45983,7 @@ let ir_borrow_tests =
     refused "guard: closed on one path only" "cannot end authority 'p'" guard_row
       (scope "fn f(b: bool) { let p = scope_phase(); let g = scope_begin(p);
          if (b) { scope_close(g); } scope_end(p); }");
-    refused "guard: closed on every path, but too late on one" "cannot end authority 'p'"
+    refused "guard: closed on every path, but too late on one" "is derived from linear value 'p'"
       guard_row
       (scope "fn f(b: bool) { let p = scope_phase(); let g = scope_begin(p);
          if (b) { scope_close(g); scope_end(p); } else { scope_end(p); scope_close(g); } }");
@@ -45946,11 +46008,11 @@ let ir_borrow_tests =
       (scope "fn f() { let p = scope_phase(); let q = scope_phase(); let g = scope_begin(p);
          { let g = scope_begin(q); scope_close(g); scope_end(p); }
          scope_close(g); scope_end(q); }");
-    refused "guard: one call takes both" "another argument of the same call" guard_row
+    refused "guard: one call takes both" "is derived from linear value 'p'" guard_row
       (scope (both_end ^ "fn f() { let p = scope_phase(); let g = scope_begin(p);
          close_both(g, p); }"));
     refused "guard: one call takes both, the guard has no name"
-      "another argument of the same call" guard_row
+      "is derived from linear value 'p'" guard_row
       (scope (both_end ^ "fn f() { let p = scope_phase(); close_both(scope_begin(p), p); }"));
     refused "guard: returned without its authority" "cannot be returned"
       ["B3 signature does not name it, certain, authority"]

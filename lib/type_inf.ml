@@ -360,9 +360,9 @@ let fault_operand_order = ref false
    is not a value (#2236). *)
 let fault_function_value = ref false
 
-(* Fault control only: the ownership pass (check_affine_func, which also has
-   the rules for locks, interrupts and loans) judges no function. The programs
-   that it refuses reach the common IR this way, for the comparison of #2136. *)
+(* Fault control only: check_affine_func (the rules for locks, interrupts,
+   loans and derived values) judges no function, and Ir_check refuses nothing.
+   The programs that break these rules reach the common IR this way. *)
 let fault_ownership = ref false
 let address_taken name =
   not !fault_unnamed_writes && List.mem name !address_taken_names
@@ -2849,8 +2849,6 @@ type pending_operand = {
   op_path : path option;         (* the binding it names, if it is one *)
   op_type : Ast.type_expr option;
   op_origins : PathSet.t;        (* the owners its address depends on *)
-  op_region_guard : bool;        (* a guard derived from those owners *)
-  op_witness : path option;      (* what vouches for it, if it is a handle *)
 }
 
 (* The current dual consumption lattice now lives behind Takibi Core's
@@ -15325,58 +15323,20 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
    | [] -> ()
    | [(loc, msg)] -> raise (Types.TypeError (loc, msg))
    | errors -> raise (Types.MultiTypeError errors));
-  (* Function-local affine/linear checking for kinded values.
-     struct` / `linear opaque struct`. This deliberately stops short of a
-     general ownership system: values are tracked per named local within a
-     single function. `borrow T` is parameter-only and makes calls through
-     that parameter non-consuming. `sink T` is also parameter-only and DOES
-     consume at the call site (like a plain owning parameter), but marks
-     the callee as this value's designated terminal consumer -- see
-     check_affine_func's parameter-consumption check below for why plain
-     owning parameters need this counterpart (GitHub issue #89: a purely
-     syntactic "was this parameter forwarded" check cannot tell a genuine
-     release function apart from an accidental no-op that silently drops
-     the handle -- `sink` makes that distinction an explicit declaration).
+  (* What holds of affine and linear values within one function, beside the
+     ownership itself. Whether each value is consumed as often as its kind
+     asks is decided on the common IR, by lib/ir_ownership.ml (GitHub issue
+     #2136). This walk has the rules for guards (lock order, interrupt masks,
+     preempt_off, record mutation, witness changes), for values derived from an
+     owner, and some of form: a linear `let` needs a value, a `sink` parameter
+     is not assigned, a function with an owner as its result returns.
+     docs/OWNERSHIP_LIST.md has the whole division. The cast-away ban and the
+     storage bans (fields/slots/globals) live in infer_expr/infer_stmt.
 
-     AFFINE: use at most once and may be dropped (standard weakening).
-     LINEAR (OWNERSHIP_KERNEL.md Stage 1, GitHub issue #117): use exactly
-     once on EVERY path (intersection semantics). Additional linear-only
-     rules enforced here: reassignment over a live obligation is rejected;
-     a pending obligation at return/break/continue is rejected (affine's
-     union check silently accepts leak-on-early-exit; linear cannot);
-     uninitialized `let` of a linear local is rejected. The cast-away ban
-     and the storage bans (fields/slots/globals) live in infer_expr/
-     infer_stmt where full types are available, not in this walk.
-
-     MUST_USE VARIANT (GitHub issue #150): the same exactly-once, all-path
-     flow obligation applies to handling or transferring the result, but it
-     is a checker policy rather than a claim that the value owns a linear
-     runtime resource. Its payload-derived kind and ABI remain unchanged.
-
-     All tracked policies share one walk carrying a `consume_sets` value. Its
-     maybe-consumed component is unioned at merges (governing double-use
-     for both kinds), while its must-be-consumed component is intersected
-     (governing linear discharge on every path). *)
-  (* GitHub issue #1693, maintainer D70 (a) then (b): `sink` exempts a
-     callee from forwarding a linear value, which ends it. A linear value
-     may be ended only in its type's declaring file, the file that owns
-     its protocol; elsewhere a `sink` parameter of it keeps the all-path
-     obligation and must pass it on. (a) covered only types with private
-     fields; (b) is every linear type. Some (type, file) when `ty` is a
-     linear type declared in a file other than `loc`'s. *)
-  let rec linear_elsewhere (loc : Ast.loc) ty =
-    match strip_borrow ty with
-    | Ast.TypeExists (_, _, body) -> linear_elsewhere loc body
-    | Ast.TypeTuple ts -> List.find_map (linear_elsewhere loc) ts
-    | Ast.TypeIndexed (name, _) | Ast.TypeNamed name | Ast.TypeView (name, _)
-    | Ast.TypeVariant (name, _, _)
-      when is_linear_type ty ->
-        (match Hashtbl.find_opt type_decl_files name with
-         | Some file when not (Module_scope.visible ~decl_file:file loc) ->
-             Some (name, file)
-         | _ -> None)
-    | _ -> None
-  in
+     The walk carries a `consume_sets` value. Its maybe-consumed component is
+     unioned at merges and its must-be-consumed component is intersected. It
+     says which guards are held, and which owners may be gone while a value
+     derived from them is used. *)
   let rec is_must_use_type ty = match strip_borrow ty with
     | Ast.TypeVariant (name, _, _) ->
         Hashtbl.mem must_use_variants name
@@ -16136,54 +16096,28 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      linear, so whatever destroys the object has to consume it first, and
      then the handle dies with it.
 
-     Three facts, computed once:
-     - invalidation_seeds: <Type> -> the functions that declare
-       `invalidates_<Type>`;
-     - witness_accessors: accessor -> (<Type>, index of the witness
-       parameter);
-     - invalidators: <Type> -> every function from which a seed is reachable
-       through resolved direct calls. An indirect call may invalidate every
-       marked kind, including through its direct callers.
-
-     The check is in check_affine_func. With nothing marked, nothing is
-     checked. *)
-  let invalidation_seeds, witness_accessors =
-    List.fold_left (fun (seeds, accessors) item -> match item with
-      | Ast.FuncDef f ->
-          let key = overload_key f.name f.params in
-          let words = Option.value f.effects ~default:[] in
-          let seeds = List.fold_left (fun seeds word ->
-            match Effect_rules.invalidation_annotation word with
-            | None -> seeds
-            | Some kind ->
-                if not (StringMap.mem kind senv) then
-                  raise (TypeError (f.def_loc, Printf.sprintf
-                    "%s names no struct type '%s'" word kind));
-                let existing = Option.value (StringMap.find_opt kind seeds)
-                  ~default:StringSet.empty in
-                StringMap.add kind (StringSet.add key existing) seeds)
-            seeds words in
-          let accessors =
-            if not (List.mem Effect_rules.handle_of_witness_annotation words)
-            then accessors
-            else
-              let kind = match f.ret_type with
-                | Some (Ast.TypeNamed kind) -> kind
-                | _ -> raise (TypeError (f.def_loc,
-                    "handle_of_witness annotation requires a named struct return type")) in
-              let witnesses = List.filter_map (fun (index, (_, ty)) ->
-                match ty with
-                | Some (Ast.TypeBorrow inner) when is_tracked_type inner -> Some index
-                | _ -> None) (List.mapi (fun index p -> (index, p)) f.params) in
-              match witnesses with
-              | [index] -> StringMap.add key (kind, index) accessors
-              | _ -> raise (TypeError (f.def_loc,
-                  "handle_of_witness annotation requires exactly one borrowed linear or affine witness parameter"))
-          in
-          (seeds, accessors)
-      | _ -> (seeds, accessors))
-      (StringMap.empty, StringMap.empty) prog
-  in
+     Ir_ownership has the rule; the two annotations are checked here. *)
+  List.iter (function
+    | Ast.FuncDef f ->
+        let words = Option.value f.effects ~default:[] in
+        List.iter (fun word -> match Effect_rules.invalidation_annotation word with
+          | Some kind when not (StringMap.mem kind senv) ->
+              raise (TypeError (f.def_loc, Printf.sprintf
+                "%s names no struct type '%s'" word kind))
+          | _ -> ()) words;
+        if List.mem Effect_rules.handle_of_witness_annotation words then begin
+          (match f.ret_type with
+           | Some (Ast.TypeNamed _) -> ()
+           | _ -> raise (TypeError (f.def_loc,
+               "handle_of_witness annotation requires a named struct return type")));
+          match List.filter (fun (_, ty) -> match ty with
+            | Some (Ast.TypeBorrow inner) -> is_tracked_type inner
+            | _ -> false) f.params with
+          | [_] -> ()
+          | _ -> raise (TypeError (f.def_loc,
+              "handle_of_witness annotation requires exactly one borrowed linear or affine witness parameter"))
+        end
+    | _ -> ()) prog;
   (* Destructive record calls cannot overlap local authority-derived loans.
      The annotation identifies one indexed affine/linear authority parameter.
      Its first index describes the affected record/domain; the mint and
@@ -16238,21 +16172,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           (reach := StringSet.add caller !reach; changed := true)) lock_callees
     done;
     !reach) record_mutation_seeds in
-  let invalidators = StringMap.map (fun seeds ->
-    let reach = ref seeds in
-    let changed = ref true in
-    while !changed do
-      changed := false;
-      StringMap.iter (fun caller callees ->
-        if not (StringSet.mem caller !reach)
-           && calls_any callees !reach
-        then begin
-          reach := StringSet.add caller !reach;
-          changed := true
-        end) lock_callees
-    done;
-    !reach) invalidation_seeds
-  in
   (* Logical-context witnesses are valid only until a marked replacement.
      Summaries are inferred through resolved calls; runtime function types do
      not carry this relation, so changing functions cannot escape as values.
@@ -16668,193 +16587,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     let mv_consume = ResourceFlow.consume in
     let mv_clear = ResourceFlow.produce in
     let mv_merge = ResourceFlow.join_branches in
-    (* GitHub issue #131 slice 3: which places are known empty under which
-       guard. A place_take under guard g makes the place empty; a put fills
-       it. The fact is a pseudo path keyed by the guard's binding, so it
-       ends when the guard is rebound, and is dropped when the guard is
-       handed to any other call (which could put, or release the lock) and
-       around loops (whose body is walked once). Only places of a global
-       container are tracked: their identity is the name, with no index to
-       be reassigned between the take and the put. *)
-    let place_fact_label = "%place" in
-    (* Names the body assigns, or whose address it takes (GitHub issue
-       #1714: a store through the pointer assigns without naming them). Two
-       facts are about the value a name holds and are not ended by a later
-       write to it, so they are kept only for the other names: a handle's
-       witness, and a place reached through an accessor call. *)
-    let reassigned_names =
-      let names = ref StringSet.empty in
-      let rec expr (e : Ast.expr) = match e.desc with
-        | Ast.Assign ({ desc = Ast.Var n; _ }, rhs) ->
-            names := StringSet.add n !names; expr rhs
-        | Ast.Assign (a, b) | Ast.BinOp (_, a, b) | Ast.Index (a, b) ->
-            expr a; expr b
-        | Ast.SliceOf (a, b, c) -> expr a; expr b; expr c
-        | Ast.Call (_, xs) | Ast.StructLit xs | Ast.TupleLit xs ->
-            List.iter expr xs
-        | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.AddrOf x
-        | Ast.Cast (_, x) | Ast.FieldGet (x, _) | Ast.Unsafe x -> expr x
-        | _ -> ()
-      and stmts body = List.iter stmt body
-      and stmt (s : Ast.stmt) = match s.desc with
-        | Ast.Return (Some e) | Ast.Expr e | Ast.Yield e -> expr e
-        | Ast.Let (_, _, _, Some e, _) | Ast.LetTuple (_, e) -> expr e
-        | Ast.Block b | Ast.UnsafeBlock b -> stmts b
-        | Ast.If (c, y, n) -> expr c; stmts y; stmts n
-        | Ast.While (c, b) -> expr c; stmts b
-        | Ast.For (_, _, lo, hi, b) -> expr lo; expr hi; stmts b
-        | Ast.ForEach (_, c, b) -> expr c; stmts b
-        | Ast.Match (e, arms) | Ast.LetMatch (_, _, _, e, arms) ->
-            expr e;
-            List.iter (function
-              | Ast.ArmVariant (_, _, _, b) | Ast.ArmWild b | Ast.ArmMiss b
-              | Ast.ArmIntLit (_, b) | Ast.ArmByteSliceLit (_, b) -> stmts b)
-              arms
-        | _ -> ()
-      in
-      stmts fdef.Ast.body;
-      StringSet.union !names (StringSet.of_list
-        (Runtime_bounds.address_taken_names fdef.Ast.body))
-    in
-    (* A guarded_by place is reached through an accessor call whose
-       `@ p` names its holder; with bare-variable arguments the same call
-       names the same record. A rebound argument is a new binding id, so
-       the key changes with it; an assigned one keeps its id, and a callee
-       can write a global, so neither gives a key (#2097). *)
-    let accessor_key (base : Ast.expr) =
-      match base.desc with
-      | Ast.Call (fname, args) ->
-          let ids = List.map (fun (a : Ast.expr) -> match a.desc with
-            | Ast.Var n when not (StringSet.mem n reassigned_names)
-                             && (Local_bindings.id_for_expr binding_resolution a <> None
-                                 || Hashtbl.mem visible_bindings n) ->
-                (match pvar_expr a n with
-                 | PVar (id, _) -> Some (Printf.sprintf "%s#%d" n id)
-                 | PField _ -> None)
-            | _ -> None) args in
-          if List.for_all Option.is_some ids then
-            Some (fname ^ "(" ^ String.concat "," (List.filter_map Fun.id ids) ^ ")")
-          else None
-      | _ -> None
-    in
-    let place_fact (guard : Ast.expr) (field : Ast.expr) =
-      let guard_id = match guard.desc with
-        | Ast.Var g -> (match pvar_expr guard g with
-            | PVar (id, _) -> Some id | PField _ -> None)
-        | _ -> None
-      in
-      match guard_id, field.desc with
-      | Some id, Ast.FieldGet (({ desc = Ast.Var c; _ } as container), f)
-        when Local_bindings.id_for_expr binding_resolution container = None
-             && not (Hashtbl.mem visible_bindings c) ->
-          Some (PField (id, place_fact_label, c ^ "." ^ f))
-      | Some id, Ast.FieldGet (base, f) ->
-          Option.map (fun key -> PField (id, place_fact_label, key ^ "." ^ f))
-            (accessor_key base)
-      | _ -> None
-    in
-    let is_place_fact = function
-      | PField (_, label, _) -> label = place_fact_label
-      | PVar _ -> false
-    in
-    let forget_place_facts ?(only = fun _ -> true) moved =
-      PathSet.fold (fun p acc ->
-          if is_place_fact p && only p then mv_clear p acc else acc)
-        (ResourceFlow.maybe_consumed moved) moved
-    in
-    let forget_guard_facts args moved =
-      List.fold_left (fun moved (arg : Ast.expr) ->
-          let rec named (a : Ast.expr) = match a.desc with
-            | Ast.Var n -> Some (a, n)
-            | Ast.AddrOf inner -> named inner
-            | _ -> None
-          in
-          match named arg with
-          | Some (a, n) ->
-              (match pvar_expr a n with
-               | PVar (id, _) ->
-                   forget_place_facts
-                     ~only:(function PField (i, _, _) -> i = id | PVar _ -> false)
-                     moved
-               | PField _ -> moved)
-          | None -> moved) moved args
-    in
-    let require_available loc moved p =
-      if is_tracked_path p && ResourceFlow.may_be_consumed p moved then
-        raise (TypeError (loc, Printf.sprintf
-          "%s value '%s' was already consumed" (kind_word p) (path_to_string p)))
-    in
-    (* GitHub issue #493; see invalidators. An invalidated handle is marked
-       consumed in `moved`: branch joins then treat "invalidated on some
-       path" as dead, and an assignment or a fresh `let` revives it, both
-       for free. Handles are untracked, so no other rule sees the mark. *)
-    let handle_kind ty = match strip_borrow ty with
-      | Ast.TypeNamed kind when StringMap.mem kind invalidators -> Some kind
-      | _ -> None in
-    let path_handle_kind = function
-      | PVar (id, name) -> handle_kind (binding_type id name)
-      | PField _ -> None in
-    let handle_witness : (path, path) Hashtbl.t = Hashtbl.create 8 in
-    let handle_killer : (path, string * string * Ast.loc) Hashtbl.t =
-      Hashtbl.create 8 in
-    let dead_handle loc handle kind (killer, target, at) =
-      let via = match StringMap.find_opt kind invalidation_seeds with
-        | Some seeds when target <> "" ->
-            chain_text (call_chain target
-              (fun callee -> StringSet.mem callee seeds) (fun _ -> false))
-        | _ -> "" in
-      let cause = if target = "<indirect call>"
-          || StringSet.mem target may_call_indirect
-        then "may reach an unknown indirect call"
-        else "reaches a function marked invalidates_" ^ kind in
-      TypeError (loc, Printf.sprintf
-        "'%s' (%s) may name a destroyed object: '%s' at line %d%s \
-         %s, and no live witness vouches for this handle. Re-derive it \
-         after that call, or take it from a handle_of_witness accessor \
-         and keep the witness live across the call"
-        handle kind killer at.Lexing.pos_lnum via cause)
-    in
-    let require_handle_live loc moved p =
-      match path_handle_kind p with
-      | Some kind when ResourceFlow.may_be_consumed p moved ->
-          raise (dead_handle loc (path_to_string p) kind
-            (Option.value (Hashtbl.find_opt handle_killer p)
-               ~default:("an earlier call", "", loc)))
-      | _ -> ()
-    in
-    let invalidate_handles ~pending loc name target moved =
-      let kinds = StringMap.fold (fun kind reach acc ->
-        if StringSet.mem target reach
-           || StringSet.mem target may_call_indirect
-           || target = "<indirect call>"
-        then kind :: acc else acc)
-        invalidators [] in
-      let killed kind = List.mem kind kinds in
-      let vouched = function
-        | Some w -> not (ResourceFlow.may_be_consumed w moved)
-        | None -> false in
-      (* The copy an earlier operand holds is read when its operation runs. *)
-      List.iter (fun held -> match Option.bind held.op_type handle_kind with
-        | Some kind when killed kind && not (vouched held.op_witness) ->
-            raise (dead_handle loc held.op_name kind (name, target, loc))
-        | _ -> ()) pending;
-      if kinds = [] then moved
-      else PathSet.fold (fun path moved -> match path with
-        | PField _ -> moved
-        | PVar (id, visible_name) ->
-        match handle_kind (binding_type id visible_name) with
-        | Some kind when killed kind
-                         && not (ResourceFlow.may_be_consumed path moved) ->
-            if vouched (Hashtbl.find_opt handle_witness path) then moved
-            else begin
-              Hashtbl.replace handle_killer path (name, target, loc);
-              mv_consume path moved
-            end
-        | _ -> moved) !active_declared moved
-    in
     (* GitHub issue #2227: guards that save the interrupt mask are given back
        newest first. "[newer] was taken while [older] was held" is a pseudo
-       path in [moved], as a place fact is: marked on some path means it may
+       path in [moved]: marked on some path means it may
        be so. A guard moved without a call keeps its place in the order; any
        other new value is the newest. *)
     let irq_order_label = "%irq_newer" in
@@ -16968,54 +16703,51 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             | _, Some ty when may_hold_irq ty -> reject held.op_name
             | _ -> ()) pending
         end) (irq_bindings ()) in
-    (* A handle a loop body invalidates is still invalidated when the next
-       iteration starts and after the loop. The body is walked again from
-       that state until it adds nothing, so a use at its top is seen. The
-       order of interrupt guards is carried the same way. With neither this
-       costs nothing. *)
-    let rec carry_handles moved body_moved recheck =
-      let carried = PathSet.filter (fun p ->
-          path_handle_kind p <> None || is_irq_order p)
+    (* What the rules below ask for: a lock, the interrupt mask, a CPU that may
+       not change, a witness that a call may end. The walk enters a loop once,
+       so these keep the two rules for loops until they move to the common IR
+       (GitHub issue #2136). *)
+    let is_guard_path = function
+      | PField _ -> false
+      | PVar (id, name) ->
+          let ty = binding_type id name in
+          guards_of_type (fun guard -> StringMap.mem guard lock_guard_types
+            || StringMap.mem guard irq_guard_types) ty <> []
+          || carries_span_token ty
+          || StringMap.exists (fun kind _ -> contains_witness kind ty) witness_changes in
+    (* What a turn of a loop consumed may be gone when the next one starts and
+       after the loop; a value derived from it must not be used then. The order
+       of interrupt guards is carried the same way. The body is walked again
+       from that state until it adds nothing. *)
+    let rec carry_consumed declared moved body_moved recheck =
+      let outer id = PathSet.exists (function
+        | PVar (other, _) -> other = id | PField _ -> false) declared in
+      let carried = PathSet.filter (fun p -> is_irq_order p || match p with
+          | PVar (id, _) | PField (id, _, _) -> outer id)
         (PathSet.diff (ResourceFlow.maybe_consumed body_moved)
            (ResourceFlow.maybe_consumed moved)) in
       if PathSet.is_empty carried then moved
       else begin
-        let moved = PathSet.fold mv_consume carried moved in
-        carry_handles moved (recheck moved) recheck
+        let moved = mv_merge moved (PathSet.fold mv_consume carried moved) in
+        carry_consumed declared moved (recheck moved) recheck
       end
     in
-    let outer_consumed declared moved body_moved =
-      PathSet.filter (fun p -> path_handle_kind p = None)
-        (PathSet.inter declared
+    let require_no_guard_consumed loc declared moved body_moved =
+      if PathSet.exists (fun p -> PathSet.mem p declared && is_guard_path p)
            (PathSet.diff (ResourceFlow.maybe_consumed body_moved)
-              (ResourceFlow.maybe_consumed moved)))
+              (ResourceFlow.maybe_consumed moved)) then
+        raise (TypeError (loc,
+          "cannot consume a guard declared outside a loop inside that loop"))
     in
-    (* Linear early-exit rule (OWNERSHIP_KERNEL.md 4.2): wherever control
-       leaves the region that owes the obligations (return, break,
-       continue), every linear PATH in scope must already be definitely
-       consumed. A returned linear value is consumed by the return
-       expression's own walk before this runs, so no exemption is needed.
-       Deliberately conservative for break/continue: an obligation
-       declared OUTSIDE the loop that would have been consumed after it is
-       also rejected -- v1 does not track loop boundaries (restructure:
-       consume before the loop, or avoid break). In Stage 3a this only
-       ever fires for PVar paths (linear fields stay banned), but is kept
-       path-generic rather than re-special-cased, so a future lift of that
-       ban needs no change here. *)
-    let require_no_pending_linear loc what moved declared =
+    (* No guard is held at a `break` or `continue`, also none from outside of
+       the loop. *)
+    let require_no_pending_guard loc what moved declared =
       PathSet.iter (fun p ->
-        if requires_all_paths p && not (PathSet.mem p exempt_params)
+        if requires_all_paths p && is_guard_path p && not (PathSet.mem p exempt_params)
            && not (ResourceFlow.is_consumed_on_all_paths p moved) then
-          let msg =
-            if is_must_use_path p then Printf.sprintf
-              "must-use value '%s' is still pending at this %s (it must be \
-               handled on every path)" (path_to_string p) what
-            else Printf.sprintf
-              "linear value '%s' is still pending at this %s (it must be \
-               consumed on every path)" (path_to_string p) what
-          in
-          raise (TypeError (loc, msg))
-      ) declared
+          raise (TypeError (loc, Printf.sprintf
+            "guard '%s' is still pending at this %s (it must be consumed on every path)"
+            (path_to_string p) what))) declared
     in
     (* Authority-derived region values (issues #106/#128). expr_taint
        computes which owner/guard paths a slice, pointer, or address-derived
@@ -17413,22 +17145,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                Hashtbl.mem variant_defs variant
            | _ -> false)
       | PField _ -> false in
-    (* GitHub issue #493: what vouches for a handle taken from a witness
-       accessor, or copied from one that was. *)
-    let witness_of (e : Ast.expr) = match e.desc with
-      | Ast.Call (callee, args) ->
-          let target = Option.value
-            (StringMap.find_opt (loc_key e.loc) !resolved_call_targets)
-            ~default:callee in
-          (match StringMap.find_opt target witness_accessors with
-           | Some (_, index) ->
-               (match List.nth_opt args index with
-                | Some ({ desc = Ast.Var w; _ } as witness_e) ->
-                    Some (pvar_expr witness_e w)
-                | _ -> None)
-           | None -> None)
-      | Ast.Var source -> Hashtbl.find_opt handle_witness (pvar_expr e source)
-      | _ -> None in
     let require_origins_live loc moved name origins =
       PathSet.iter (fun origin ->
         let p = loan_authority origin in
@@ -17459,18 +17175,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
        binding is still in scope. Reassigning the dependent to an unrelated
        value clears its taint, and leaving its scope removes it from
        [declared], so both intentional lifetime endings remain available. *)
-    let require_no_live_guard_loans loc declared taints moved authority =
-      List.iter (fun dependent ->
-        let loan = pvar dependent in
-        let id = match loan with PVar (id, _) | PField (id, _, _) -> id in
-        if loan <> authority && PathSet.mem loan declared
-           && is_scoped_guard_type (binding_type id dependent)
-           && not (ResourceFlow.is_consumed_on_all_paths loan moved) then
-          raise (TypeError (loc, Printf.sprintf
-            "cannot end authority '%s' while derived guard '%s' is live"
-            (path_to_string authority) dependent)))
-        (TaintEnv.dependents authority taints)
-    in
     let inferred_referent path =
       fdef.borrow_contract = None && PathSet.mem path loan_input_paths
       && not (is_tracked_path (loan_authority path)) in
@@ -17663,45 +17367,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                "provenance loan cannot be passed to an opaque or indirect call"))
        | _ -> ());
       match e.desc with
-      | Ast.ViewLit (name, _) ->
-          if Hashtbl.find_opt view_kinds name = Some Ast.KindLinear
-             && not consume then
-            raise (TypeError (e.loc, Printf.sprintf
-              "linear erased view '%s' must be moved into an owning binding or consumer"
-              name));
-          moved
       | Ast.Var name ->
           if StringMap.mem name scoped_callbacks then
             raise (TypeError (e.loc,
               "a scoped callback may only be invoked directly; it cannot be aliased, returned, stored or captured"));
           let p = pvar_expr e name in
-          (* #131 place rule: a holder with an empty place cannot be used
-             whole (passed, returned, borrowed) until it is refilled. *)
-          (match p with
-           | PVar (id, _) ->
-               List.iter (fun f ->
-                 if ResourceFlow.may_be_consumed (PField (id, name, f)) moved
-                    && not (ResourceFlow.is_consumed_on_all_paths p moved) then
-                   raise (TypeError (e.loc, Printf.sprintf
-                     "'%s.%s' was taken out with field_take; put it back with \
-                      field_put before using '%s' whole" name f name)))
-                 (stored_fields_of id name)
-           | PField _ -> ());
-          require_available e.loc moved p;
-          require_handle_live e.loc moved p;
           require_region_live e.loc taints moved name;
-          if consume && is_tracked_path p then
-            require_no_live_guard_loans e.loc !active_declared taints moved p;
-          if consume && PathSet.mem p borrowed_params then
-            raise (TypeError (e.loc, Printf.sprintf
-              "cannot move borrowed value '%s'; borrow permits non-consuming access only"
-              name));
           if consume && is_tracked_path p then begin
-            if List.exists (fun held -> held.op_region_guard
-                 && PathSet.exists (fun origin -> loan_authority origin = p)
-                      held.op_origins) !pending_operands then
-              raise (TypeError (e.loc,
-                "cannot consume an authority while its derived guard is another argument of the same call"));
             if List.exists (fun (_, paths) ->
                  has_loan_origin paths &&
                  PathSet.exists (fun origin -> loan_authority origin = p) paths)
@@ -17724,19 +17396,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   struct is not used after; through a borrow it is only
                   borrowed. *)
                let p = pvar_expr base_expr base_name in
-               require_available e.loc moved p;
-               (match p with
-                | PVar (id, _) ->
-                    if ResourceFlow.may_be_consumed (PField (id, base_name, fname)) moved then
-                      raise (TypeError (e.loc, Printf.sprintf
-                        "'%s.%s' was taken out with field_take and is empty"
-                        base_name fname))
-                | PField _ -> ());
                if consume then begin
-                 if PathSet.mem p borrowed_params then
-                   raise (TypeError (e.loc, Printf.sprintf
-                     "cannot move '%s.%s' out of a borrowed '%s'; it can only \
-                      be borrowed" base_name fname base_name));
                  (match p with
                   | PVar (id, _) when List.length (stored_fields_of id base_name) > 1 ->
                       raise (TypeError (e.loc, Printf.sprintf
@@ -17746,10 +17406,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   | _ -> ());
                  mv_consume p moved
                end else moved
-           | (Ast.Var base_name as base_desc) when is_tracked_path (pfield base_name fname) ->
-               let _ = base_desc in
+           | Ast.Var base_name when is_tracked_path (pfield base_name fname) ->
                let p = pfield base_name fname in
-               require_available e.loc moved p;
                if consume then mv_consume p moved else moved
            (* #1651: in `p.a.b` the inner `p.a` is a place on the way to
               the projected field, not a copy; the outer read is checked
@@ -17757,12 +17415,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            | Ast.FieldGet _ -> check_expr ~as_place:true taints moved false base_expr
            | _ -> check_expr ~as_place taints moved false base_expr)
       | Ast.Call (("dma_begin_rx" | "dma_finish_owned_rx"
-                  | "dma_begin_tx" | "dma_finish_owned_tx") as operation,
-                  [owner; _]) ->
-          if not consume then
-            raise (TypeError (e.loc, Printf.sprintf
-              "linear result of '%s' must be moved into an owning binding, returned, or matched"
-              operation));
+                  | "dma_begin_tx" | "dma_finish_owned_tx"), [owner; _]) ->
           check_expr taints moved true owner
       (* GitHub issue #299: the write token's obligation, in the pass that
          tracks obligations. publish_begin mints a linear value and the two
@@ -17781,21 +17434,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       | Ast.Call ("field_take",
                   [{ desc = Ast.FieldGet (({ desc = Ast.Var holder; _ } as base), fld); _ }]) ->
           let hp = pvar_expr base holder in
-          if not consume then
-            raise (TypeError (e.loc,
-              "the value field_take moves out must be moved into a binding, \
-               returned, or passed on"));
-          require_available e.loc moved hp;
-          if PathSet.mem hp borrowed_params then
-            raise (TypeError (e.loc, Printf.sprintf
-              "cannot take '%s.%s' out of a borrowed '%s'; it can only be borrowed"
-              holder fld holder));
           (match hp with
            | PVar (id, _) ->
                let fp = PField (id, holder, fld) in
-               if ResourceFlow.may_be_consumed fp moved then
-                 raise (TypeError (e.loc, Printf.sprintf
-                   "'%s.%s' was already taken out" holder fld));
                let moved = mv_consume fp moved in
                (* Every place empty: the holder has nothing left to keep,
                   and is discharged. field_put revives it. *)
@@ -17811,10 +17452,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           (match hp with
            | PVar (id, _) ->
                let fp = PField (id, holder, fld) in
-               if not (ResourceFlow.is_consumed_on_all_paths fp moved) then
-                 raise (TypeError (e.loc, Printf.sprintf
-                   "field_put into '%s.%s', which may still hold its value: \
-                    take it out first" holder fld));
                let moved = check_expr taints moved true value in
                let moved = mv_clear hp (mv_clear fp moved) in
                if irq_source value = None && not
@@ -17822,8 +17459,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                then moved else order_irq e.loc moved hp value
            | PField _ -> check_expr taints moved true value)
       | Ast.Call (name, [source]) when Io_span.constructor name <> None ->
-          if not consume then raise (TypeError (e.loc,
-            "an I/O span must be bound and ended, not discarded"));
           check_expr taints moved false source
       | Ast.Call ("io_span_end", [span]) -> check_expr taints moved true span
       | Ast.Call (("io_readv" | "io_writev" | "io_span_length"), args) ->
@@ -17831,21 +17466,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             raise (TypeError (e.loc, "I/O submission and span access require named arguments"));
           List.fold_left (fun state arg -> check_expr taints state false arg) moved args
       | Ast.Call ("publish_begin", args) ->
-          if not consume then
-            raise (TypeError (e.loc,
-              "linear result of 'publish_begin' must be moved into a \
-               binding: it is the record's half-written state, and \
-               dropping it leaves a record that is never published and \
-               never abandoned"));
           List.fold_left (fun m a -> check_expr taints m false a) moved args
-      | Ast.Call (name, args)
-        when not consume && is_compare_swap name ->
-          (* GitHub issue #613: builtins have no call_returns entry, so the
-             compiler-declared must_use CasResult is enforced here. *)
-          ignore args;
-          raise (TypeError (e.loc, Printf.sprintf
-            "must-use result of '%s' must be handled, returned, or moved into a binding"
-            name))
       | Ast.Call (("place_take" | "place_put"), _)
         when Generic_variant.place_exchange e <> None ->
           check_expr taints moved consume
@@ -17855,34 +17476,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           (match field.desc with
            | Ast.FieldGet (base, _) -> check_expr taints moved false base
            | _ -> moved)
-      | Ast.Call (("%gplace_take" | "%gplace_put") as exchange,
-                  [guard; field; replacement]) ->
+      | Ast.Call (("%gplace_take" | "%gplace_put"), [_; _; replacement])
+      | Ast.Call (("%place_take" | "%place_put"), [_; _; _; replacement]) ->
           require_no_irq_place e.loc replacement;
-          if not consume then
-            raise (TypeError (e.loc,
-              (Printf.sprintf "linear result of '%s' must be moved into an owning binding, returned, or matched"
-                (if exchange = "%gplace_take" then "place_take" else "place_put"))));
-          let moved = check_operands taints moved
-            ~consume:(fun x -> x == replacement) (Ast.operands e) in
-          (match place_fact guard field with
-           | Some fact when exchange = "%gplace_take" -> mv_consume fact moved
-           | Some fact -> mv_clear fact moved
-           | None -> moved)
-      | Ast.Call (("%place_take" | "%place_put") as exchange,
-                  [guard; _; field; replacement]) ->
-          require_no_irq_place e.loc replacement;
-          if not consume then
-            raise (TypeError (e.loc,
-              (Printf.sprintf "linear result of '%s' must be moved into an owning binding, returned, or matched"
-                (Generic_variant.surface_name exchange))));
-          let moved = check_operands taints moved
-            ~consume:(fun x -> x == replacement) (Ast.operands e) in
-          (match place_fact guard field with
-           | Some fact when exchange = "%place_take" -> mv_consume fact moved
-           | Some fact -> mv_clear fact moved
-           | None -> moved)
+          check_operands taints moved
+            ~consume:(fun x -> x == replacement) (Ast.operands e)
       | Ast.Call (name, args) ->
-          let moved = forget_guard_facts args moved in
           let target = checked_call_target e name in
           let return_authority_indices =
             if StringMap.mem target loan_transfers then [0; 1]
@@ -18260,15 +17859,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               List.iter (fun arg ->
                 check_loan (taint_source_name arg) (expr_taint taints arg)) args)
             record_kinds;
-          let invalidation_target =
-            if opaque_indirect_call e
-            then "<indirect call>" else target in
           let before_arguments = moved in
           let moved = check_args 0 moved args params in
           require_one_irq e.loc "one call would be given"
             (owned_types (List.filter_map Fun.id params));
-          (* An argument may fill a place under this guard, too. *)
-          let moved = forget_guard_facts args moved in
           (* GitHub issue #638 stage 4; see interrupt_fns. The callee runs
              after its arguments, so the guard must still be held then, by
              this function or by the callee (#2200). *)
@@ -18299,8 +17893,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                  from a masked context (#638)"
                 name fdef.Ast.name))
           end;
-          let moved = invalidate_handles ~pending:!pending_operands e.loc name
-            invalidation_target moved in
           StringMap.iter (fun kind targets ->
             if StringSet.mem target targets then begin
               let reject binding ty = if contains_witness kind ty then
@@ -18333,39 +17925,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 reject_loan (taint_source_name arg) (expr_taint taints arg)) args
             end) witness_changes;
           require_irq_order e.loc ~pending:!pending_operands before_arguments moved;
-          let returns_obligation = match StringMap.find_opt target call_returns with
-            | Some ty -> is_linear_type ty || is_must_use_type ty
-            | None -> false
-          in
-          if returns_obligation && not consume then begin
-            let msg = match StringMap.find_opt target call_returns with
-              | Some ty when is_must_use_type ty && not (is_linear_type ty) ->
-                  Printf.sprintf
-                  "must-use result of '%s' must be handled, returned, or moved into a binding"
-                  name
-              | _ -> Printf.sprintf
-                  "linear result of '%s' must be moved into an owning binding or consumer"
-                  name
-            in
-            raise (TypeError (e.loc, msg))
-          end;
           moved
-      | Ast.VariantCtor (vtype, _, payload) ->
+      | Ast.VariantCtor (_, _, payload) ->
           require_no_taint_aggregate e.loc taints "variant payload" [payload];
-          if (Hashtbl.find_opt variant_kinds vtype = Some Ast.KindLinear
-              || Hashtbl.mem must_use_variants vtype)
-             && not consume then begin
-            let msg = if Hashtbl.mem must_use_variants vtype
-                         && Hashtbl.find_opt variant_kinds vtype
-                            <> Some Ast.KindLinear then
-              Printf.sprintf
-                "must-use variant '%s' must be handled, returned, or moved into a binding"
-                vtype
-            else Printf.sprintf
-              "linear variant '%s' must be moved into an owning binding or matched"
-              vtype in
-            raise (TypeError (e.loc, msg))
-          end;
           check_expr taints moved consume payload
       | Ast.BinOp ((Ast.And | Ast.Or), a, b) ->
           let after_left = check_expr taints moved false a in
@@ -18425,23 +17987,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           check_operands taints moved (Ast.operands e)
       | Ast.SliceOf _ -> check_operands taints moved (Ast.operands e)
       | Ast.SizeOf _ | Ast.AlignOf _ | Ast.ContainsStableOwner _ | Ast.OffsetOf _ | Ast.IntLit _
-      | Ast.BoolLit _ | Ast.StringLit _ | Ast.ByteSliceLit _ | Ast.EmbedFile _ -> moved
-      | Ast.EnumVariant (vtype, _) ->
-          if (Hashtbl.find_opt variant_kinds vtype = Some Ast.KindLinear
-              || Hashtbl.mem must_use_variants vtype)
-             && not consume then begin
-            let msg = if Hashtbl.mem must_use_variants vtype
-                         && Hashtbl.find_opt variant_kinds vtype
-                            <> Some Ast.KindLinear then
-              Printf.sprintf
-                "must-use variant '%s' must be handled, returned, or moved into a binding"
-                vtype
-            else Printf.sprintf
-              "linear variant '%s' must be moved into an owning binding or matched"
-              vtype in
-            raise (TypeError (e.loc, msg))
-          end;
-          moved
+      | Ast.BoolLit _ | Ast.StringLit _ | Ast.ByteSliceLit _ | Ast.EmbedFile _
+      | Ast.ViewLit _ | Ast.EnumVariant _ -> moved
       | Ast.Assign (lhs, rhs) ->
           (* GitHub issue #184: a GENUINELY NESTED assignment (not the
              ordinary `x = e;` top-level-statement shape, which
@@ -18521,7 +18068,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       let held = match operand with
         | Ast.Target place | Ast.Place place ->
             { op_name = taint_source_name place; op_path = None; op_type = None;
-              op_origins = origins; op_region_guard = false; op_witness = None }
+              op_origins = origins }
         | Ast.Value arg ->
             let op_path = match arg.desc with
               | Ast.Var binding -> Some (pvar_expr arg binding) | _ -> None in
@@ -18536,8 +18083,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               | _ -> expr_ast_type arg in
             { op_name = taint_source_name arg; op_path;
               op_type = (match op_type with Some _ -> op_type | None -> param);
-              op_origins = origins; op_witness = witness_of arg;
-              op_region_guard = expr_region_kind arg = Some RegionGuard } in
+              op_origins = origins } in
       pending_operands := held :: saved;
       let moved = Fun.protect ~finally:(fun () -> pending_operands := saved) later in
       use_operand ~own ~origins moved operand;
@@ -18548,42 +18094,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       let origins_live (e : Ast.expr) origins =
         require_origins_live e.loc moved (taint_source_name e)
           (PathSet.filter (fun p -> ended (loan_authority p)) origins) in
-      (* The variable a place starts at, through its fields and pointers. *)
-      let rec root_live (place : Ast.expr) = match place.desc with
-        | Ast.Var name ->
-            let p = pvar_expr place name in
-            if ended p then begin
-              require_available place.loc moved p;
-              require_handle_live place.loc moved p
-            end
-        | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.Deref b
-        | Ast.Cast (_, b) | Ast.Unsafe b -> root_live b
-        | Ast.Call ("guarded_ref", [guard; _]) -> root_live guard
-        | _ -> () in
       match operand with
       | Ast.Target place | Ast.Place place ->
-          root_live place; origins_live place origins
-      | Ast.Value ({ desc = Ast.Var name; _ } as arg) ->
-          let p = pvar_expr arg name in
-          if ended p then require_available arg.loc moved p;
-          origins_live arg origins
-      | Ast.Value arg ->
-          (* An address keeps the authority its place goes through (#1778); a
-             value that was copied out needs nothing more. *)
-          let rec address (e : Ast.expr) = match e.desc with
-            | Ast.AddrOf place | Ast.SliceOf (place, _, _) -> root_live place
-            | Ast.Cast (_, x) | Ast.Unsafe x -> address x
-            | _ -> (match Option.map strip_borrow (expr_ast_type e) with
-                | Some (Ast.TypeArray _) -> root_live e
-                | _ -> ()) in
-          address arg;
-          origins_live arg origins
+          origins_live place origins
+      | Ast.Value arg -> origins_live arg origins
     in
-    (* Scope-end checks apply to LINEAR and MUST_USE obligations. Affine
-       permits weakening by definition; maybe-consumed still rejects double
-       use. *)
-    let decl_locs : (path, Ast.loc) Hashtbl.t = Hashtbl.create 16 in
-    let set_decl_loc p l = Hashtbl.replace decl_locs p l in
     (* Purely syntactic "does this statement list always return" check
        (GitHub issue #89 comment thread's "return-terminated branch" gap):
        a branch that unconditionally returns never reaches the code after
@@ -18635,7 +18150,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     let rec check_stmts moved declared taints stmts =
       let initial_active_declared = !active_declared in
       active_declared := declared;
-      let initial_declared = declared in
       let initial_var_types = !var_types in
       let initial_taints = taints in
       let initial_visible_bindings = Hashtbl.copy visible_bindings in
@@ -18644,29 +18158,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             check_stmt moved declared taints s)
           (moved, declared, taints) stmts
       in
-      let newly_declared = PathSet.diff declared initial_declared in
-      PathSet.iter (fun p ->
-        let loc () = Option.value (Hashtbl.find_opt decl_locs p) ~default:fdef.def_loc in
-        require_no_live_guard_loans (loc ()) declared taints moved p;
-        match path_kind p with
-        | Some Ast.KindLinear when
-            not (ResourceFlow.is_consumed_on_all_paths p moved) ->
-            if ResourceFlow.may_be_consumed p moved then
-              let msg = if is_must_use_path p then Printf.sprintf
-                "must-use value '%s' is handled on some paths but not on every path"
-                (path_to_string p)
-              else Printf.sprintf
-                "linear value '%s' is consumed on some paths but not on every path"
-                (path_to_string p) in
-              raise (TypeError (loc (), msg))
-            else
-              let msg = if is_must_use_path p then Printf.sprintf
-                "must-use value '%s' is never handled" (path_to_string p)
-              else Printf.sprintf
-                "linear value '%s' is never consumed" (path_to_string p) in
-              raise (TypeError (loc (), msg))
-        | _ -> ()
-      ) newly_declared;
       (* var_types remains a source-name view for diagnostics and field-type
          lookup. Resource paths use binding IDs; restore both views at the
          lexical scope boundary. *)
@@ -18695,17 +18186,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         (out, declared, out_taints))
     and check_stmt moved declared taints (s : Ast.stmt) =
       active_declared := declared;
-      let moved = match s.desc with
-        | Ast.While _ | Ast.For _ | Ast.ForEach _ -> forget_place_facts moved
-        | _ -> moved
-      in
       match s.desc with
       | Ast.StaticAssert _ ->
           (* Compile-time only: names nothing at runtime, so it can move,
              borrow and taint nothing. *)
           (moved, declared, taints)
       | Ast.Return None ->
-          require_no_pending_linear s.loc "return" moved declared;
           (moved, declared, taints)
       | Ast.Return (Some e) ->
           require_no_taint_escape s.loc taints `Return e;
@@ -18714,7 +18200,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             | None -> false
           in
           let moved = check_expr taints moved consumes e in
-          require_no_pending_linear s.loc "return" moved declared;
           (moved, declared, taints)
       | Ast.Expr ({ desc = Ast.Assign (lhs, rhs); loc } as assignment) ->
           (* GitHub issue #184: relocated verbatim from the 4 old dedicated
@@ -18752,19 +18237,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                if not is_local_target then
                  require_no_taint_escape loc taints `Store rhs;
                let moved = check_expr taints moved (is_tracked_path p) rhs in
-               (* Assignment is not a use of the old value: a binding whose
-                  value was already moved may be reinitialized. The RHS walk
-                  still rejects trying to read that moved value. A live
-                  affine value may be weakened by overwrite; a live linear
-                  obligation may not. The RHS runs first, so
-                  `p = transform(p);` discharges the old linear value before
-                  this check and remains legal. *)
-               if requires_all_paths p
-                  && PathSet.mem p declared
-                  && not (ResourceFlow.is_consumed_on_all_paths p moved) then
-                 raise (TypeError (loc, Printf.sprintf
-                   "assigning over %s value '%s' would discard its \
-                    obligation (consume it first)" (kind_word p) name));
                let taints =
                  if is_local_target then TaintEnv.set name (expr_taint taints rhs) taints
                  else taints
@@ -18789,7 +18261,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                        so lifting that ban later is a small diff, not a
                        redesign. *)
                     let p = pfield base_name fname in
-                    set_decl_loc p loc;
                     let moved = check_expr taints moved true rhs in
                     (mv_clear p moved, PathSet.add p declared, taints)
                 | _ ->
@@ -18812,25 +18283,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   one must be walked here rather than pass unchecked. *)
                raise (TypeError (loc,
                  "internal error: the ownership pass has no rule for this assignment target")))
-      | Ast.Expr ({ desc = Ast.Call ("place_put",
-                     ([guard; _; field; _] | [guard; field; _])); _ } as e)
-        when Generic_variant.is_proven_empty_put e ->
-          (match place_fact guard field with
-           | Some fact when ResourceFlow.is_consumed_on_all_paths fact moved ->
-               (check_expr taints moved true e, declared, taints)
-           | _ when Generic_variant.is_place_borrow_put e ->
-               raise (TypeError (Generic_variant.place_borrow_source_loc e.loc,
-                 "place_borrow lends the content for its Full arm only: \
-                  inside the arm the guard cannot be given to another call \
-                  or a loop, and the place must be a global named directly \
-                  or a guarded_by field reached through the same accessor \
-                  call"))
-           | _ ->
-               raise (TypeError (e.loc,
-                 "`let Place::Empty = place_put(...)` needs the place known \
-                  empty: taken under this same guard on every path since, \
-                  with no other call given the guard and no loop between. \
-                  Otherwise bind the result and match Place::Full")))
+      | Ast.Expr e when Generic_variant.is_proven_empty_put e ->
+          (check_expr taints moved true e, declared, taints)
       | Ast.Expr e -> (check_expr taints moved false e, declared, taints)
       | Ast.Let (_, name, ty_opt, init, _) ->
           require_no_loan_shadow s.loc taints name;
@@ -18841,7 +18295,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           Hashtbl.replace visible_bindings name
             (List.hd (Local_bindings.ids_for_stmt binding_resolution s));
           let p = pvar name in
-          set_decl_loc p s.loc;
           (match init with
            | None when requires_all_paths p ->
                raise (TypeError (s.loc, Printf.sprintf
@@ -18860,13 +18313,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 check_expr taints before_init (is_tracked_path p) e
             | None -> moved
           in
-          (* GitHub issue #493: a handle taken from a witness accessor, or
-             copied from one that was, keeps that witness. *)
-          (match init with
-           | Some init_e when path_handle_kind p <> None
-                              && not (StringSet.mem name reassigned_names) ->
-               Option.iter (Hashtbl.replace handle_witness p) (witness_of init_e)
-           | _ -> ());
           let taints = TaintEnv.set name
             (match (match p with
                | PVar (id, _) -> Some (binding_type id name)
@@ -18895,7 +18341,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             (require_no_authority_shadow s.loc declared taints) names;
           List.iter2 (fun n id -> Hashtbl.replace visible_bindings n id)
             names (Local_bindings.ids_for_stmt binding_resolution s);
-          List.iter (fun n -> set_decl_loc (pvar n) s.loc) names;
           (* Destructuring consumes the tuple (consume=true moves an RHS
              variable, or propagates into a direct TupleLit's tracked
              components); each bound name starts as a fresh obligation/
@@ -18938,11 +18383,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             loop_taint_fixpoint taints (fun head ->
               let moved = check_expr head moved false cond in
               check_loop_stmts moved declared head body) in
-          let newly_moved_outer = outer_consumed declared moved body_moved in
-          if not (PathSet.is_empty newly_moved_outer) then
-            raise (TypeError (s.loc,
-              "cannot consume an affine/linear value declared outside a loop inside that loop"));
-          let moved = carry_handles moved body_moved (fun carried ->
+          require_no_guard_consumed s.loc declared moved body_moved;
+          let moved = carry_consumed declared moved body_moved (fun carried ->
             let carried = check_expr head_taints carried false cond in
             let out, _, _ = check_loop_stmts carried declared head_taints body in
             out) in
@@ -18965,11 +18407,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               check_loop_stmts moved declared_body
                 (TaintEnv.set name PathSet.empty head) body) in
           let head_taints = TaintEnv.set name PathSet.empty head_taints in
-          let newly_moved_outer = outer_consumed declared moved body_moved in
-          if not (PathSet.is_empty newly_moved_outer) then
-            raise (TypeError (s.loc,
-              "cannot consume an affine/linear value declared outside a loop inside that loop"));
-          let moved = carry_handles moved body_moved (fun carried ->
+          require_no_guard_consumed s.loc declared moved body_moved;
+          let moved = carry_consumed declared moved body_moved (fun carried ->
             let out, _, _ = check_loop_stmts carried declared_body head_taints body in
             out) in
           (match old_binding with
@@ -18996,11 +18435,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               check_loop_stmts moved (PathSet.add (pvar name) declared)
                 (TaintEnv.set name PathSet.empty head) body) in
           let head_taints = TaintEnv.set name PathSet.empty head_taints in
-          let newly_moved_outer = outer_consumed declared moved body_moved in
-          if not (PathSet.is_empty newly_moved_outer) then
-            raise (TypeError (s.loc,
-              "cannot consume an affine/linear value declared outside a loop inside that loop"));
-          let moved = carry_handles moved body_moved (fun carried ->
+          require_no_guard_consumed s.loc declared moved body_moved;
+          let moved = carry_consumed declared moved body_moved (fun carried ->
             let out, _, _ = check_loop_stmts carried
               (PathSet.add (pvar name) declared) head_taints body in
             out) in
@@ -19092,8 +18528,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               | None | Some Ast.PayloadIgnore -> (moved, declared, None)
               | Some (Ast.PayloadBind (name, _)) ->
                   let p = pvar name in
-                  set_decl_loc p s.loc;
-                  (order_irq s.loc (mv_clear p moved) p e, PathSet.add p declared,
+                          (order_irq s.loc (mv_clear p moved) p e, PathSet.add p declared,
                    Some p)
             in
             (* Each alias-bearing payload conservatively inherits its
@@ -19111,18 +18546,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             in
             let (out, _, out_taints) =
               check_stmts arm_moved arm_declared arm_taints body in
-            Option.iter (fun p ->
-              if requires_all_paths p
-                 && not (ResourceFlow.is_consumed_on_all_paths p out) then
-                if ResourceFlow.may_be_consumed p out then
-                  raise (TypeError (s.loc, Printf.sprintf
-                    "linear variant payload '%s' is consumed on some paths but not on every path"
-                    (path_to_string p)))
-                else
-                  raise (TypeError (s.loc, Printf.sprintf
-                    "linear variant payload '%s' is never consumed"
-                    (path_to_string p)))
-            ) binding_path;
             let out = match binding_path with
               | Some p -> mv_clear p out
               | None -> out
@@ -19160,11 +18583,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           in
           (arm_moved, declared, arm_taints)
       | Ast.Break ->
-          require_no_pending_linear s.loc "break" moved declared;
+          require_no_pending_guard s.loc "break" moved declared;
           record_loop_exit moved taints;
           (moved, declared, taints)
       | Ast.Continue ->
-          require_no_pending_linear s.loc "continue" moved declared;
+          require_no_pending_guard s.loc "continue" moved declared;
           record_loop_exit moved taints;
           (moved, declared, taints)
       | Ast.Yield e ->
@@ -19215,7 +18638,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           Hashtbl.replace visible_bindings name
             (List.hd (Local_bindings.ids_for_stmt binding_resolution s));
           let p = pvar name in
-          set_decl_loc p s.loc;
           let moved = mv_consume p moved in
           let declared = PathSet.add p declared in
           let taints = TaintEnv.set name PathSet.empty taints in
@@ -19256,62 +18678,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       (owned_types (List.filter_map snd fdef.params));
     require_one_irq fdef.def_loc
       (Printf.sprintf "function '%s' would return" fdef.name) [finfo.ret_type];
-    let (final_moved, _, _) = check_stmts mv_empty
+    ignore (check_stmts mv_empty
       (List.fold_left (fun d (name, _) -> PathSet.add (pvar name) d)
-         PathSet.empty fdef.params) initial_region_taints fdef.body
-    in
-    (* A plain LINEAR or MUST_USE parameter is an accepted all-path
-       obligation. Affine parameters may be dropped; borrow never owns and
-       sink is terminal. *)
-    List.iter (fun (name, ty_opt) ->
-      (* The built-in's own forget for an array of places' restore, whose
-         displaced value cannot exist (the borrowed arm could not reach the
-         array). Only the compiler's region file can name it (#749). *)
-      let builtin_forget =
-        Ast.source_file_of_loc fdef.def_loc = Ast.builtin_region_file
-        && String.starts_with ~prefix:"__slots_forget__" fdef.name in
-      let owned_kind = match ty_opt with
-        | Some (Ast.TypeSink _) when builtin_forget -> None
-        | Some (Ast.TypeSink ty) when holds_stored_owner ty -> Some Ast.KindLinear
-        | Some (Ast.TypeSink ty) when linear_elsewhere fdef.def_loc ty <> None ->
-            Some Ast.KindLinear
-        | Some (Ast.TypeBorrow _) | Some (Ast.TypeBorrowMut _)
-        | Some (Ast.TypeSink _) -> None
-        | Some ty when is_linear_type ty || is_must_use_type ty ->
-            Some Ast.KindLinear
-        | _ -> None
-      in
-      match owned_kind with
-      | Some Ast.KindLinear when
-          not (ResourceFlow.is_consumed_on_all_paths (pvar name) final_moved) ->
-          let msg = if is_must_use_path (pvar name) then Printf.sprintf
-            "must-use parameter '%s' is not handled on every path of this function"
-            name
-          else if (match ty_opt with
-                   | Some (Ast.TypeSink ty) -> holds_stored_owner ty
-                   | _ -> false) then Printf.sprintf
-            "parameter '%s' holds a stored owner: move its owner field out \
-             on every path, even as `sink`" name
-          else if (match ty_opt with
-                   | Some (Ast.TypeSink ty) ->
-                       linear_elsewhere fdef.def_loc ty <> None
-                   | _ -> false) then
-            let (tname, file) = match ty_opt with
-              | Some (Ast.TypeSink ty) ->
-                  Option.get (linear_elsewhere fdef.def_loc ty)
-              | _ -> assert false in
-            Printf.sprintf
-              "`sink` parameter '%s' would end a linear '%s' outside '%s': \
-               only the file declaring a linear type may end \
-               one; pass it on to a function of that file on every path \
-               (GitHub issue #1693)" name tname file
-          else Printf.sprintf
-            "linear parameter '%s' is not consumed on every path of this \
-             function (forward it on every path, or take it as `sink` if \
-             this function is meant to be its terminal consumer)" name in
-          raise (TypeError (fdef.def_loc, msg))
-      | _ -> ()
-    ) fdef.params
+         PathSet.empty fdef.params) initial_region_taints fdef.body)
   in
   (* GitHub issue #327, for this pass too: one broken function no longer
      hides the next. Each function's first affine/linear error is recorded

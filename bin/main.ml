@@ -283,7 +283,7 @@ let () =
       "write the places that break a rule for borrows (docs/BORROW_LIST.md, #2135)";
     flag "--internal-ir-ownership" Development ~arg:("<file>", "a file")
       (Arg (fun v -> ir_ownership := v))
-      "write the values that are used after they are given away, or lost, as the common IR shows them; nothing is rejected (docs/OWNERSHIP_LIST.md, #2136)";
+      "write the values that are used after they are given away, or lost, as the common IR shows them; each is an error, too (docs/OWNERSHIP_LIST.md, #2136)";
     flag "--internal-ir-fault" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> Ir_lower.fault := v))
       "with --require-ir or --internal-ir, treat this function as one with no lowering (fault control)";

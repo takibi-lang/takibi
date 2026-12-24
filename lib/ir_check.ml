@@ -8,7 +8,7 @@ let missing_errors = List.map (fun (what, { Ir_lower.construct; at }) ->
   (at, Printf.sprintf "%s has no common IR: %s has no lowering yet" what construct))
 
 let errors program =
-  List.sort_uniq compare (Ir_borrow.errors program)
+  List.sort_uniq compare (Ir_ownership.errors program @ Ir_borrow.errors program)
 
 let reject = function
   | [] -> ()

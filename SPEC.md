@@ -1586,18 +1586,17 @@ allowing deliberate abandonment.
   pointer, or any other type, including inside `unsafe`. A cast would
   detach its permission from resource tracking. Fallible ownership uses a
   closed variant instead of a null sentinel.
-- **Loop restriction**: consuming an affine/linear value that was declared
-  *outside* a loop (`while`/`for`/`for-in`) from *inside* that loop's
-  body is conservatively rejected at compile time ("cannot consume an
-  affine/linear value declared outside a loop inside that loop"), since a real
-  loop could otherwise consume the same handle on more than one
-  iteration. A handle both declared and consumed inside the same loop
-  iteration is fine. A `let mut` handle reassigned to a fresh value on
-  every iteration (e.g. the retired `examples/common/sync.tkb`'s `cond_wait`
-  drop-and-reacquire pattern, `g = cond_wait(seq, g, m);` inside a
-  `while`) is also fine: reassignment clears the variable's consumed
-  status, so the loop-restriction check never sees it as "consumed
-  inside the loop" in the first place.
+- **Loops** have no rule of their own. The state of an owner is followed
+  along every path, also from the end of the body to its start, so a value
+  that one turn consumed is gone in the next one ("was already consumed here,
+  in an earlier turn of a loop"). A value declared outside of the loop may be
+  consumed in the body when the loop is then left, by `break` or `return`, or
+  when the body stores a new value before the next turn (`t = step(t);`).
+- **Guards in loops** keep a stricter rule for now: a value that a lock, IRQ,
+  `preempt_off` or witness rule asks for (a type that a function with
+  `lock_guard_*` or `irq_masking_guard` returns, for example) and that was
+  declared outside of a loop cannot be consumed in its body, unless the body
+  stores a new one in the same turn.
 - **Runtime-cardinality transactions**: a loop that acquires an unknown
   number of homogeneous resources can keep one linear transaction value
   whose ordinary runtime fields describe the acquired prefix. A step consumes
@@ -1662,11 +1661,17 @@ parameter modes work identically. Everything else is stricter:
   discharge is a compile error ("consumed on some paths but not on every
   path"). Consuming differently per branch/arm is fine; every branch/arm
   must consume.
-- **Early exits**: a pending (not definitely consumed) linear value at a
-  `return`, `break`, or `continue` is a compile error. (The
-  break/continue rule is deliberately conservative: it also rejects a
-  pending obligation declared outside the loop -- restructure, or avoid
-  break, if it fires.)
+- **Early exits**: a linear value that goes out of scope at a `return`,
+  `break`, or `continue` must be consumed before it. A `break` may be taken
+  while a value from outside of the loop is held, if it is consumed after the
+  loop. For a guard the stricter rule stays: none may be pending at a `break`
+  or `continue`.
+- **Calls that do not return**: a linear value may be held only at a call of a
+  declared stop of the kernel (`!{noreturn, kernel_stop}`). At any other
+  `noreturn` call, and at a loop that no path leaves, it must be consumed
+  first.
+- **Unreachable code**, such as what follows a call that does not return, is
+  not judged.
 - **No cast-away**: as for affine, casting a linear value to anything
   (`t as usize`, `t as *Other`) is a compile error with no `unsafe`
   escape. Minting an opaque handle
@@ -2540,12 +2545,14 @@ match previous {
 ```
 
 `let Place::Empty = place_put(...);` is accepted only when the place was
-taken under the same guard on every path since, with no other call given
-the guard and no loop in between, and the container is a global named
-directly (`c.value`, not `slots[i].value`) or a `guarded_by` field reached
-through the same accessor call with the same variable arguments
-(`record_of(owner).pin` both times), none of them a global or a variable
-that the function assigns or takes the address of. Otherwise it is a type error,
+taken under the same guard on every path to the exchange, after the operands
+of the put have run. Since then the guard was not given away, replaced or lent
+to another call, no variable that names the place was written, and no put
+filled a place that may be the same one. The place is named by a global,
+fields, constants, variables, and accessor calls (`record_of(owner).pin`); one
+that is reached through a mutable global has no name that can be proved. The
+exact rules are in [docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md), "The
+content of a place". Otherwise it is a type error,
 and the result has to be bound and matched as above. A `let` with a
 variant pattern and no `else` is accepted in no other form. The proof
 erases: the statement is the same exchange, and the displaced value, Empty
@@ -3151,8 +3158,8 @@ function-pointer row. A Takibi body that declares it may end in another
 `kernel_stop` function or in a loop that never ends; a call of a `noreturn`
 function without the word is an error there, because resuming a process does
 not return either and leaves the kernel running. On an extern function the
-claim is trusted. The list of owners ([docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md))
-reads the word; the ownership rules below do not depend on it yet.
+claim is trusted. A linear value may be held at such a call, and at no other
+call that does not return.
 
 Lock order is checked with two structured checker annotations. An acquisition
 function declares `acquires_lock_<rank>_<name>`; its minimum reachable rank is
@@ -3314,10 +3321,11 @@ A handle survives when a linear witness vouches for it.
   affine argument and returns the handle of the object that argument proves
   alive. The check trusts that claim.
 - A binding initialized from such a call, or copied from one that was, and
-  never reassigned nor address-taken, survives every invalidating call during which its
-  witness stays live.
+  not written since, whole or in a field, nor lent for writing, survives every
+  invalidating call during which its witness stays live.
 - Destroying the object has to consume the witness, so the handle dies with
-  it.
+  it. The witness is the value, not the binding that held it: when the
+  binding gets another witness, the handle has none.
 
 The rule covers local bindings of type `T` itself. A handle read from a
 record or a global is a fresh value. Whether that value is stale is a

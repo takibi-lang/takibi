@@ -159,7 +159,9 @@ numbers per issue #107):
     branches of the if/match at line N)`
   - double consume: same message as affine today.
 
-Loops: identical restriction to affine (a linear value declared outside a
+Loops (replaced on 2026-12-24 by GitHub issue #2136: the state is followed
+through the loop, and only guards keep this restriction; see SPEC.md):
+identical restriction to affine (a linear value declared outside a
 loop cannot be consumed inside it; declared-and-consumed within one
 iteration is fine, enforced by the loop body being a scope).
 
@@ -176,7 +178,8 @@ check, since the scope-end check only covers falling off the end):
     the loop that would have been consumed after it -- v1 does not track
     loop-boundary ownership precisely; restructure (consume before the
     loop, or avoid break) if this fires. Documented limitation, revisit
-    only if it bites a real example.
+    only if it bites a real example. (Lifted on 2026-12-24 by GitHub issue
+    #2136 for all but guards.)
 
 Reassignment: assigning to a variable that holds a NOT-yet-definitely-
 consumed linear value is an error (`assigning over linear value 'x' would
