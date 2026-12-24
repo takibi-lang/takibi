@@ -15,9 +15,10 @@
 //      run lock, and must be seen taking PID 1's exit.
 //
 // Current limitations:
-// - The word is read with a plain load at boot, before any peer starts; a
-//   host patch is the only writer.
+// - A host patch is the only writer. scripts/debugger_set_globals.tsv names
+//   its script, and the build refuses a write by the program.
 
+use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 
 // No core writes the word; the host writes it before the guest starts, so
@@ -31,12 +32,12 @@ const REVERTED_CONTROL_NONE: usize = 0x18020000;
 const REVERTED_CONTROL_830_CORE0: usize = 1;
 const REVERTED_CONTROL_1194_NO_PAN: usize = 2;
 
-let mut test_reverted_control: usize = REVERTED_CONTROL_NONE;
+let mut test_reverted_control: AtomicWord = atomic_word_initial(REVERTED_CONTROL_NONE);
 
 fn reverted_control_830_core0() -> bool {
-    return test_reverted_control == REVERTED_CONTROL_830_CORE0;
+    return atomic_word_load(&test_reverted_control) == REVERTED_CONTROL_830_CORE0;
 }
 
 fn reverted_control_1194_no_pan() -> bool {
-    return test_reverted_control == REVERTED_CONTROL_1194_NO_PAN;
+    return atomic_word_load(&test_reverted_control) == REVERTED_CONTROL_1194_NO_PAN;
 }

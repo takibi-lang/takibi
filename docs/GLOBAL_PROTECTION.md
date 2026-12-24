@@ -1262,10 +1262,12 @@ still refused. The QEMU lane stores the whole word. The RPi5 scripts store
 one byte at the symbol, which is the word's low byte on a little-endian
 target, and every other byte is zero from the start of the boot.
 
-`test_reverted_control` stays a plain `usize` and is the one global left in
-the class. It starts at a value other than zero so that the image patch finds
-bytes in the file, and a struct with a private field cannot be given an
-initial value outside the file that declares it.
+`test_reverted_control` starts at a value other than zero, so that the image
+patch finds bytes in the file. It is an `AtomicWord` with the first value
+`atomic_word_initial(REVERTED_CONTROL_NONE)` (#2490), which the compiler works
+out, so no boot code writes the word. That was the last global of the class
+`debugger_set`, and the class is gone from the check: no list protects a plain
+word any more.
 
 The two stand-in frames of the boot trace probes are `[AtomicWord; N]`; the
 frame code reaches them by address, as it reaches a frame on a kernel stack.

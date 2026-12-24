@@ -110,20 +110,16 @@ def main():
            any("now protected" in e for e in errors(
                table(row("kernel/a.tkb", "h", "handle")), "kernel/a.tkb\th\treader\n")))
 
-    # 2026-11-08 #1159 (3A): a listed usize is debugger_set; an aggregate,
-    # an unlisted name or, since #2138, a listed bool is not.
-    arms = table(row("kernel/a.tkb", "arm"), row("kernel/a.tkb", "free"),
-                 ("kernel/a.tkb", "1", "flag", "private", "-", "bool", "none"),
-                 ("kernel/a.tkb", "1", "big", "private", "-", "Rec", "none"))
-    armed = g.globals_of([("t", arms)], debugger_set={"arm", "big", "flag"})
-    expect("a listed scalar is debugger_set",
-           armed[("kernel/a.tkb", "arm")]["protection"] == "debugger_set")
-    expect("an unlisted scalar stays unprotected",
-           armed[("kernel/a.tkb", "free")]["protection"] == "none")
-    expect("a listed bool stays unprotected",
-           armed[("kernel/a.tkb", "flag")]["protection"] == "none")
-    expect("a listed aggregate stays unprotected",
-           armed[("kernel/a.tkb", "big")]["protection"] == "none")
+    # 2026-12-24 #2138, #2490: a word that a debugger or an image patch sets
+    # is an AtomicWord; no list grants a plain one a class any more.
+    word = "test_reverted_control"
+    expect("a word a patch sets is refused while it is plain",
+           any(word in e for e in errors(table(row("kernel/a.tkb", word)), "")))
+    expect("the same word as an AtomicWord is accepted",
+           errors(table(row("kernel/a.tkb", word, "atomic")), "") == [])
+    expect("a table that names the retired class is refused",
+           refused(lambda: g.parse_table(
+               table(row("kernel/a.tkb", word, "debugger_set")), "t")))
 
     # GitHub issue #1201: the --drop/--prune rewrite.
     moved = table(row("kernel/a.tkb", "x"), row("kernel/a.tkb", "w", "atomic"),

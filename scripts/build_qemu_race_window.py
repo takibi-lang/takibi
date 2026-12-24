@@ -933,7 +933,7 @@ WINDOWS["2181"] = {
          "        }\n" + RACE_2181_MARK),
         ("kernel/process.tkb", RACE_2181_IS_CHILD,
          RACE_2181_IS_CHILD +
-         f"    if (test_reverted_control == {REVERTED_2181_UNLOCKED}) {{\n"
+         f"    if (atomic_word_load(&test_reverted_control) == {REVERTED_2181_UNLOCKED}) {{\n"
          "        return scheduled_process_record_current(current_authority).has_parent ||\n"
          "            scheduled_process_record_current(current_authority).orphaned;\n"
          "    }\n"),

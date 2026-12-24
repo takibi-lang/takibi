@@ -50,14 +50,6 @@ from pass_line import report_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ALLOWLIST = ROOT / "scripts" / "global_protection_allowlist.tsv"
-# 2026-11-08 #1159 (3A): a scalar global that only a debugger writes is
-# protected by having no program writer, which buildcheck_unread_globals.py
-# refuses for every row of this table. Listing it is what grants the class.
-# 2026-12-24 #2138: only for a plain `usize`. A word that starts at zero is an
-# AtomicWord; test_reverted_control starts at another value, to be file-backed
-# for the image patch, and no other file can give an AtomicWord one.
-DEBUGGER_SET = ROOT / "scripts" / "debugger_set_globals.tsv"
-DEBUGGER_SET_TYPES = {"usize"}
 FORMAT = 4
 USES_MARK = "# uses"
 USE_COLUMNS = ("file", "line", "name", "kind", "function")
@@ -67,7 +59,7 @@ HEADER = "# takibi globals, format "
 COLUMNS = ("file", "line", "name", "visibility", "qualifier", "type", "protection")
 PROTECTED = {"atomic", "lock", "per_cpu", "region", "place", "dma_fixed",
              "protocol", "boot_once", "set_once", "stop", "composite", "slot_owned",
-             "debugger_set", "handle", "publish", "boot_default", "boot_root_initializer"}
+             "handle", "publish", "boot_default", "boot_root_initializer"}
 SCOPED = {"boot_root_initializer"}
 UNPROTECTED = {"none"}
 
@@ -171,11 +163,6 @@ def unprotected(row):
         row["qualifier"] == "scratch" and row["protection"] != "slot_owned")
 
 
-def debugger_set_names(path=DEBUGGER_SET):
-    lines = path.read_text(encoding="utf-8").splitlines()[1:]
-    return {line.split("\t")[0] for line in lines if line.strip()}
-
-
 def boot_root_initializer_admitted(row, origin, text):
     """Check the closed root-0 writer and the two-word secondary handoff."""
     import call_graph_table
@@ -276,18 +263,12 @@ def boot_root_initializer_admitted(row, origin, text):
         return False
 
 
-def globals_of(tables, debugger_set=None):
-    """(file, name) -> row, the union over the kernels. A scalar row named
-    in scripts/debugger_set_globals.tsv is classified `debugger_set`."""
-    if debugger_set is None:
-        debugger_set = debugger_set_names()
+def globals_of(tables):
+    """(file, name) -> row, the union over the kernels."""
     found = {}
     for origin, text in tables:
         for row in parse_table(text, origin):
             if production(row["file"]):
-                if (row["name"] in debugger_set and row["protection"] in UNPROTECTED
-                        and row["type"] in DEBUGGER_SET_TYPES):
-                    row = dict(row, protection="debugger_set")
                 if boot_root_initializer_admitted(row, origin, text):
                     row = dict(row, protection="boot_root_initializer")
                 key = (row["file"], row["name"])

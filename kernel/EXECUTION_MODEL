@@ -143,5 +143,5 @@ exempt kernel/net/tcp_isn.tkb  GitHub issue #1227: the ISN key words are BootOnc
 exempt kernel/kernel/syscall.tkb  syscall state is a ProcessRecord field, a linear SyscallSlot pool element or invocation-local ext2 registration; handlers run on any admitted CPU without a core-specific gate
 
 exempt kernel/arch/arm64/kernel/exception_evidence.tkb  own writes use per_cpu with the confined masked exception CpuHere mint; peer payload reads require MachineStopped or publish_copy; other state is atomic, guarded_by(kernel_world_stop), or externally debugger-set (global-protection still checks every global); no dependency on KERNEL_PREEMPTIBLE (#1486)
-exempt kernel/kernel/ddb_breakpoint_test.tkb  GitHub issue #1844: one bool written only by an external debugger while the machine is halted, read by the checkpoint; no core count is assumed
+exempt kernel/kernel/ddb_breakpoint_test.tkb  GitHub issue #1844: one AtomicWord written only by an external debugger while the machine is halted, read by the checkpoint; no core count is assumed
 exempt kernel/drivers/block/device_lock.tkb  one shared TaskMutex, with linear guards minted only after real blocking or one-shot acquisition; slot accounting remains outside the provider
