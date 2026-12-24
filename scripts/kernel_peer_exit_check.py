@@ -163,7 +163,7 @@ class ProcessReservation(gdb.Breakpoint):
         if successor is None:
             return False
         incoming = int(successor["fixed"]["pid"])
-        outgoing = int(current["pid"])
+        outgoing = int(current["fixed"]["pid"])
         if not incoming or not outgoing or outgoing == incoming:
             return False
         claim = int(gdb.parse_and_eval("kernel_process_claim")[cpu]["pid"])

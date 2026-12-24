@@ -31,7 +31,8 @@ A member chain rooted at a global (execution_state.current_handle.x) is
 resolved type by type through the DWARF. So is a subscript on a Python
 local assigned once from such a chain (execution =
 gdb.parse_and_eval("execution_state")[cpu]; execution["current_handle"]),
-through .dereference(), an index, or ARRAY_ITEM; a subscript whose base
+through .dereference(), an index, ARRAY_ITEM, a .cast() to a looked-up type,
+or a call of the helper's own def that returns such a value; a subscript whose base
 type is not known must be a member of some struct in the ELF -- weaker,
 but it still fails a rename or a removal.
 
@@ -640,35 +641,22 @@ class Checker:
                             if kind == "expression"}
         self._loop_values = loop_values
         self._file = file_name
+        self._type_calls = {call for call, kind in calls.items()
+                            if kind == "type"}
+        self._expression_calls = expression_calls
+        self._functions = {}
+        self._returns = {}
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef):
+                # Defined twice: which one a call reaches is not known.
+                self._functions[node.name] = None \
+                    if node.name in self._functions else node
+        self._scope_types = lambda scope: self.scope_types(
+            scope, parents, expression_calls, where)
         for scope in ast.walk(tree):
             if not isinstance(scope, (ast.Module, ast.FunctionDef)):
                 continue
-            body = [node for node in ast.walk(scope)
-                    if _scope_of(node, parents) is scope]
-            assigned = {}
-            for node in body:
-                if isinstance(node, (ast.Assign, ast.AugAssign,
-                                     ast.AnnAssign, ast.For)):
-                    targets = node.targets if isinstance(node, ast.Assign) \
-                        else [node.target]
-                    for target in targets:
-                        for item in ast.walk(target):
-                            if isinstance(item, ast.Name):
-                                assigned[item.id] = assigned.get(item.id,
-                                                                 0) + 1
-            local_types = {}
-            for node in sorted((n for n in body if isinstance(n, ast.Assign)),
-                               key=lambda n: n.lineno):
-                if len(node.targets) != 1 or not isinstance(
-                        node.targets[0], ast.Name):
-                    continue
-                target = node.targets[0].id
-                if assigned.get(target) != 1:
-                    continue  # rebound: its type is not one thing
-                typed = self.value_type(node.value, local_types,
-                                        expression_calls, where, check=False)
-                if typed is not None:
-                    local_types[target] = typed
+            body, local_types = self._scope_types(scope)
             for node in body:
                 # The outermost subscript of each chain, checked once.
                 if isinstance(node, ast.Subscript) and not (
@@ -676,6 +664,58 @@ class Checker:
                         and parents[node].value is node):
                     self.value_type(node, local_types, expression_calls,
                                     where, check=True)
+
+    def scope_types(self, scope, parents, expression_calls, where):
+        """The nodes of one scope, and the DWARF type of each local that
+        is assigned once from a value whose type is known."""
+        body = [node for node in ast.walk(scope)
+                if _scope_of(node, parents) is scope]
+        assigned = {}
+        for node in body:
+            if isinstance(node, (ast.Assign, ast.AugAssign,
+                                 ast.AnnAssign, ast.For)):
+                targets = node.targets if isinstance(node, ast.Assign) \
+                    else [node.target]
+                for target in targets:
+                    for item in ast.walk(target):
+                        if isinstance(item, ast.Name):
+                            assigned[item.id] = assigned.get(item.id,
+                                                             0) + 1
+        local_types = {}
+        for node in sorted((n for n in body if isinstance(n, ast.Assign)),
+                           key=lambda n: n.lineno):
+            if len(node.targets) != 1 or not isinstance(
+                    node.targets[0], ast.Name):
+                continue
+            target = node.targets[0].id
+            if assigned.get(target) != 1:
+                continue  # rebound: its type is not one thing
+            typed = self.value_type(node.value, local_types,
+                                    expression_calls, where, check=False)
+            if typed is not None:
+                local_types[target] = typed
+        return body, local_types
+
+    def return_type(self, name):
+        """The struct a helper's own top-level def returns (record =
+        current_record(cpu)), or None: every return that is not None must
+        have the same known type."""
+        if name in self._returns:
+            return self._returns[name]
+        self._returns[name] = None  # a recursive call: not known
+        function = self._functions.get(name)
+        if function is None:
+            return None
+        body, local_types = self._scope_types(function)
+        found = {self.value_type(node.value, local_types,
+                                 self._expression_calls, None, check=False)
+                 for node in body if isinstance(node, ast.Return)
+                 and node.value is not None
+                 and not (isinstance(node.value, ast.Constant)
+                          and node.value.value is None)}
+        if len(found) == 1:
+            self._returns[name] = found.pop()
+        return self._returns[name]
 
     def value_type(self, node, local_types, expression_calls, where, check):
         """The struct a GDB value expression has, checking each string
@@ -696,6 +736,25 @@ class Checker:
                 # A helper's own element read: the array's element type.
                 return self.value_type(node.args[0], local_types,
                                        expression_calls, where, check)
+            if called in self._type_calls and node.args and isinstance(
+                    node.args[0], ast.Constant) and isinstance(
+                    node.args[0].value, str):
+                # gdb.lookup_type("struct T"): a type, not a value of it.
+                return ("type", re.sub(r"^struct\s+", "",
+                                       node.args[0].value).strip())
+            if isinstance(node.func, ast.Attribute) and \
+                    node.func.attr == "pointer" and not node.args:
+                typed = self.value_type(node.func.value, local_types,
+                                        expression_calls, where, check)
+                return typed if isinstance(typed, tuple) else None
+            if isinstance(node.func, ast.Attribute) and \
+                    node.func.attr == "cast" and len(node.args) == 1:
+                typed = self.value_type(node.args[0], local_types,
+                                        expression_calls, where, check)
+                return typed[1] if isinstance(typed, tuple) else None
+            if isinstance(node.func, ast.Name) and \
+                    node.func.id in self._functions:
+                return self.return_type(node.func.id)
             return None
         if isinstance(node, ast.Subscript):
             base = self.value_type(node.value, local_types,
@@ -1117,6 +1176,11 @@ CONTROLS += [
     # of other structs, so the any-struct rule alone would let it pass.
     ("kernel_peer_exit_check.py", 'execution["current_live"]',
      'execution["pid"]', "pid"),
+    # The same through a helper's own def (current_record): "pid" left
+    # struct ProcessRecord for its "fixed" part, and the debugger lane was
+    # the only check that noticed (#2135).
+    ("kernel_peer_exit_check.py", 'outgoing = int(current["fixed"]["pid"])',
+     'outgoing = int(current["pid"])', "pid"),
     # A Takibi variant and case, which only the metadata JSON has.
     ("kernel_alloc_rollback.gdb",
      "takibi-force-variant-return AddressSpaceFreshBacking Unavailable",
