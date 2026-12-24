@@ -8121,6 +8121,44 @@ fn probe() {
           return t;
       }|});
 
+  (* GitHub issue #2312: a value derived from a stored field ends with the
+     content of that field, also when the holder stays live. *)
+  Alcotest.test_case "place: what a stored field gives ends when it is taken" `Quick (fun () ->
+    let base = {|private let mut lk: usize;
+      struct Rec { v: usize; }
+      private let mut rec: Rec;
+      private let mut raw: [u8; 16];
+      linear struct Tok[n: usize] { private id: usize @ n; }
+      linear struct Gd[l: addr] { private cpu: usize; }
+      linear struct Held[l: addr, d: usize] { private g: Gd[l]; private tok: Tok[d]; }
+      linear struct One[l: addr] { private g: Gd[l]; }
+      fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
+      fn drop(t: sink Tok[n]) { let i = t.id; }
+      fn take() -> Gd[&lk] { let mut g: Gd[&lk] = { 0 }; return g; }
+      fn give(g: sink Gd[&lk]) { let c = g.cpu; }
+      fn peek(g: borrow Gd[l]) -> &mut Rec @ l { return &rec; }
+      fn peek_raw(g: borrow Gd[l]) -> *Rec @ l { return &rec; }
+      fn part(g: borrow Gd[l]) -> [u8; 8..] @ l { return raw[0..<8]; }
+      |} in
+    let held body = base ^ "fn f() { let mut h: Held[&lk, 1] = { take(), tok() }; "
+                    ^ body ^ " drop(field_take(h.tok)); }" in
+    let one body = base ^ "fn f() { let mut h: One[&lk] = { take() }; " ^ body ^ " }" in
+    let gone = "is derived from linear value 'h.g' and cannot be used after 'h.g'" in
+    let refill = "cannot refill 'h.g' while derived value 's'" in
+    List.iter (fun (what, src) -> expect_type_error what src ())
+      [ gone, held "let s = peek(h.g); give(field_take(h.g)); s.v = 7;";
+        gone, held "let s = peek_raw(h.g); give(field_take(h.g)); unsafe { s.v = 7; }";
+        gone, held "let s = part(h.g); give(field_take(h.g)); s[0] = 7;";
+        (* Through a second name. *)
+        gone, held "let r = part(h.g); let s = r[1..<4]; give(field_take(h.g)); s[0] = 7;";
+        refill, one "let s = peek(h.g); give(field_take(h.g)); field_put(h.g, take()); s.v = 1; give(field_take(h.g));";
+        refill, held "let s = peek(h.g); give(field_take(h.g)); field_put(h.g, take()); s.v = 1; give(field_take(h.g));" ];
+    List.iter (fun src -> expect_ok src ())
+      [ held "let s = peek(h.g); s.v = 7; give(field_take(h.g));";
+        held "let s = part(h.g); drop(field_take(h.tok)); s[0] = 7; field_put(h.tok, tok()); give(field_take(h.g));";
+        held "{ let s = peek(h.g); s.v = 7; } give(field_take(h.g)); field_put(h.g, take()); let t = peek(h.g); t.v = 1; give(field_take(h.g));";
+        held "let g = field_take(h.g); let s = peek(g); s.v = 7; give(g);" ]);
+
   (* GitHub issue #131, first slice: a linear struct holding a pin. *)
   Alcotest.test_case "stored owner: held, borrowed, moved out once" `Quick
     (fun () -> ignore (infer_regions (stored_owner_use
@@ -42025,6 +42063,42 @@ fn main() -> i32 {
     (expect_scratch_tx_error ~sub:"park(gone);"
        ~by:"Tx_Ready_write(gone, 0, 1); park(gone);"
        "Tx_Unconfirmed vs Tx_Ready");
+  (* GitHub issue #2312: the CPU's bytes of a state that a holder stores end
+     when the state is taken out of it, before the device gets the buffer. *)
+  Alcotest.test_case "scratch tx: bytes of a stored state end when it is taken" `Quick (fun () ->
+    let proto = "struct Frame { bytes: [u8; 64]; }\n"
+      ^ List.fold_left (fun text (sub, by) -> replace_once ~sub ~by text) scratch_tx_protocol
+          [ "region(u8)[b, BUF]", "region(Frame)[b, BUF]"; "BUF: usize = 64", "BUF: usize = 1" ] in
+    (* Four device functions name the length. *)
+    let proto = List.fold_left (fun text _ ->
+      replace_once ~sub:"o, 64, r]" ~by:"o, 1, r]" text) proto [(); (); (); ()] in
+    let use order = {|private region let mut buf: [Frame; 1] align(64);
+linear struct Tok[n: usize] { private id: usize @ n; }
+fn tok() -> Tok[1] { let mut t: Tok[1] = { 1 }; return t; }
+fn drop(t: sink Tok[n]) { let i = t.id; }
+linear struct Held[b: addr, o: usize] { private ready: Tx_Ready[b, o, 1]; private tok: Tok[1]; }
+fn hold(ready: Tx_Ready[b, o, 1]) -> Held[b, o] {
+    let mut h: Held[b, o] = { ready, tok() };
+    return h;
+}
+fn main() -> i32 {
+    let RegionOf(Frame)::Taken(memory) = region_of(buf) else {
+        RegionOf(Frame)::Gone => { return 1; }
+    };
+    let h = hold(Tx_init(memory));
+    let bytes = Tx_Ready_bytes(h.ready, 0);
+|} ^ order ^ {|
+    drop(field_take(h.tok));
+    region_release(Tx_release(ready));
+    return 0;
+}|} in
+    let write = "bytes[0] = 7;" and take = "let ready = field_take(h.ready);" in
+    ignore (compile_device ~proto ~use:(use (write ^ take)) ());
+    match compile_device ~proto ~use:(use (take ^ write)) () with
+    | _ -> Alcotest.fail "expected a rejection"
+    | exception Types.TypeError (_, msg) ->
+        Alcotest.(check bool) msg true (contains_substring msg
+          "'bytes' is derived from linear value 'h.ready' and cannot be used after"));
   Alcotest.test_case "txrx: the packet shape compiles, each edge with its own cache work" `Quick
     (fun () ->
       ignore (compile_device ~proto:packet_protocol ~use:packet_consumer ());

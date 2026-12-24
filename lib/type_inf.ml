@@ -16835,6 +16835,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                Some path
            | _ -> None)
       | _ -> None in
+    (* What a value derived from [arg] depends on: the binding, and with a
+       stored field also that field, which `field_take` empties while the
+       holder stays live (GitHub issue #2312). *)
+    let derived_from arg path = match arg.Ast.desc, path with
+      | Ast.FieldGet (_, field), PVar (id, holder) ->
+          PathSet.of_list [path; PField (id, holder, field)]
+      | _ -> PathSet.singleton path in
     (* GitHub issue #2324: a shared borrow of a struct or an indexed owner
        is passed by value, so an inline field of that parameter lies in this
        call's copy, not in the caller's owner. Only the address of the copy
@@ -16945,7 +16952,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       | Ast.Call (name, (owner :: _))
         when Device_protocol_registry.is_span_function name ->
           (match authority_argument_path owner with
-           | Some path -> PathSet.singleton path
+           | Some path -> derived_from owner path
            | None -> raise (TypeError (owner.loc, Printf.sprintf
                "%s needs its device-state owner as a tracked binding" name)))
       | Ast.Call (name, args) ->
@@ -16958,7 +16965,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                  let arg = List.nth args i in
                  let sources = match authority_argument_path arg with
                    | Some path when is_tracked_path path ->
-                       PathSet.singleton (loan_origin path)
+                       PathSet.add (loan_origin path)
+                         (PathSet.remove path (derived_from arg path))
                    | _ -> checked_result_origins (expr_taint taints arg) in
                  PathSet.union paths sources) PathSet.empty indices
            | Some _ | None ->
@@ -16968,7 +16976,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                  match List.nth_opt args i with
                  | Some arg ->
                      (match authority_argument_path arg with
-                      | Some (PVar _ as path) -> PathSet.add path paths
+                      | Some (PVar _ as path) ->
+                          PathSet.union (derived_from arg path) paths
                       | _ when kind = RegionGuard ->
                           raise (TypeError (arg.loc,
                             "authority-derived guard returns require a directly tracked authority binding"))
@@ -17231,7 +17240,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       let t = active_origins origins in
       let transferred = match escape, loan_transfer_source with
         | `Return, Some source ->
-            if not (PathSet.equal t (PathSet.singleton source)) then
+            (* A stored field of the source is part of the source. *)
+            let whole = PathSet.map (function
+              | PField (id, holder, field)
+                when PVar (id, holder) = source
+                     && stored_owner_field_of id holder field -> source
+              | path -> path) t in
+            if not (PathSet.equal whole (PathSet.singleton source)) then
               raise (TypeError (loc,
                 "loan_transfer must return a pointer derived only from its source authority"));
             true
@@ -17453,6 +17468,14 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            | PVar (id, _) ->
                let fp = PField (id, holder, fld) in
                let moved = check_expr taints moved true value in
+               (* The place gets a new authority, so a value derived from the
+                  old one must not count as derived from it. *)
+               List.iter (fun dependent ->
+                 if PathSet.mem (pvar dependent) !active_declared then
+                   raise (TypeError (e.loc, Printf.sprintf
+                     "cannot refill '%s.%s' while derived value '%s' still \
+                      depends on its former content" holder fld dependent)))
+                 (TaintEnv.dependents fp taints);
                let moved = mv_clear hp (mv_clear fp moved) in
                if irq_source value = None && not
                     (Option.fold ~none:false ~some:may_hold_irq (expr_ast_type value))

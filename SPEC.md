@@ -2450,10 +2450,11 @@ fn swap_cpu(frame: sink Frame[desc], next: sink *GemRxCpu) -> *GemRxCpu {
   returned, borrowed or moved -- and the empty field cannot be read. Put it
   back first. A holder whose every stored field has been taken is
   discharged.
-- A value derived from a field borrowed in place (`dma_cpu_slice(h.f, ...)`)
-  is tied to `h` and to that field: it cannot be used after either is taken
-  or consumed. Through a `borrow` holder it may be returned with the
-  holder's `@` index.
+- A value derived from a field borrowed in place (`dma_cpu_slice(h.f, ...)`,
+  or a call of an accessor `-> &mut T @ n` with `h.f`) is tied to `h` and to
+  that field: it cannot be used after either is taken or consumed, and the
+  field cannot be refilled while such a value is in scope. Through a
+  `borrow` holder it may be returned with the holder's `@` index.
 - A borrowed holder's fields can only be borrowed. With one stored field,
   moving it out with a plain read (`return o.pin;`) still consumes the
   holder; with several, use `field_take` for each.
