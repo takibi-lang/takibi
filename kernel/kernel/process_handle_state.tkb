@@ -1,0 +1,84 @@
+// The handles of a process's fd context and image record, kept in its
+// ProcessRecord (GitHub issue #2135; process_signal_state.tkb has the rule).
+// The run lock protects them: another CPU reads them by the process's slot,
+// for /proc, a fault or a descriptor. So each function below takes the
+// lock's guard, or the proof that no CPU runs, and finds the record itself:
+// a caller passes a slot or an owner, never a view beside the guard. No part
+// leaves this file, only copies.
+//
+// Current limitations, which nothing here enforces: a function that has the
+// guard can name any slot. All records are under that one lock, so this is
+// not a race; naming the right process stays with the caller.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/mm/address_space.tkb";
+
+// Which of the two handles. fd_table.tkb and process_image.tkb own the pools
+// that the handles name.
+const PROCESS_HANDLE_FD_CONTEXT: usize = 0;
+const PROCESS_HANDLE_IMAGE: usize = 1;
+const PROCESS_HANDLES: usize = 2;
+
+// Each one: the pool address (0: none) and generation (#672).
+struct ProcessHandleCell {
+    private words: [ProcessPoolHandleWords; PROCESS_HANDLES];
+}
+
+// Whether the words landed is the answer: a publisher whose process is gone
+// holds the only reference to what it allocated (#1312).
+must_use variant ProcessHandleStore {
+    Stored;
+    Absent;
+}
+
+// {0, 0} for a slot without a record, as for a process without the handle.
+fn process_handle_read(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                       slot: ProcessSlot, which: {0..<PROCESS_HANDLES as usize})
+        -> ProcessPoolHandleWords !{unsafe} {
+    let mut words: ProcessPoolHandleWords = { 0, 0 };
+    match scheduled_process_record_locked(guard, slot) {
+        ProcessRecordLookup::Absent => {}
+        ProcessRecordLookup::Found(found) => {
+            words = scheduled_process_record_found(found, guard).handles.words[which];
+        }
+    }
+    return words;
+}
+
+fn process_handle_store(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                        slot: ProcessSlot, which: {0..<PROCESS_HANDLES as usize},
+                        words: ProcessPoolHandleWords) -> ProcessHandleStore !{unsafe} {
+    match scheduled_process_record_locked(guard, slot) {
+        ProcessRecordLookup::Absent => { return ProcessHandleStore::Absent; }
+        ProcessRecordLookup::Found(found) => {
+            scheduled_process_record_found(found, guard).handles.words[which] = words;
+            return ProcessHandleStore::Stored;
+        }
+    }
+}
+
+// For whoever gives the record back: the read and the clear are one hold,
+// so no other CPU can reach the handle after its releaser has it.
+fn process_handle_take(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                       slot: ProcessSlot, which: {0..<PROCESS_HANDLES as usize})
+        -> ProcessPoolHandleWords !{unsafe} {
+    let mut words: ProcessPoolHandleWords = { 0, 0 };
+    let mut none: ProcessPoolHandleWords = { 0, 0 };
+    match scheduled_process_record_locked(guard, slot) {
+        ProcessRecordLookup::Absent => {}
+        ProcessRecordLookup::Found(found) => {
+            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+            words = record.handles.words[which];
+            record.handles.words[which] = none;
+        }
+    }
+    return words;
+}
+
+// For the debugger: no CPU runs, so none is in a hold of the run lock.
+fn process_handle_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+                          cell: borrow &ProcessHandleCell,
+                          which: {0..<PROCESS_HANDLES as usize}) -> ProcessPoolHandleWords {
+    let mut words: ProcessPoolHandleWords = cell.words[which];
+    return words;
+}

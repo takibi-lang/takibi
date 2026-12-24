@@ -838,28 +838,19 @@ private fn process_image_pool_grow(
 // is cleared first, then the record is retired; the last pin frees it.
 fn process_image_record_release(root: usize) !{unsafe} {
     if (root == 0) { return; }
-    process_image_record_release_words(root,
-        scheduled_process_image_record_handle(root));
+    process_image_record_release_words(scheduled_process_take_image_record(root));
 }
 
-// The reaper derives both selectors from its exclusive process owner.
+// The reaper names the record by its exclusive process owner.
 fn process_image_record_release_owned(owner: borrow ScheduledProcessOwner[process])
         !{unsafe} {
-    let root: usize = process_slot_address(scheduled_process_owner_slot(owner));
-    process_image_record_release_words(root, scheduled_process_image_record_handle_owned(owner));
+    process_image_record_release_words(scheduled_process_take_image_record_owned(owner));
 }
 
-private fn process_image_record_release_words(root: usize,
-                                              words: ProcessPoolHandleWords) !{unsafe} {
-    if (root == 0) { return; }
+// The words are the caller's alone: it took them out of the process's record.
+private fn process_image_record_release_words(words: ProcessPoolHandleWords) !{unsafe} {
     if (words.address == 0) { return; }
-    let pinned = process_image_record_pin_words(&process_image_pool, words);
-    match scheduled_process_set_image_record(root, 0, 0) {
-        ProcessHandleStore::Stored => {}
-        // No record left to name the handle being cleared.
-        ProcessHandleStore::Absent => {}
-    }
-    match pinned {
+    match process_image_record_pin_words(&process_image_pool, words) {
         RegionPinned(ProcessImageRecord)::Stale => {
             kernel_boot_log("process image: releasing a stale root record handle\n");
         }

@@ -30,6 +30,7 @@ use "kernel/kernel/process_signal_state.tkb";
 use "kernel/kernel/process_exec_state.tkb";
 use "kernel/kernel/process_fixed_state.tkb";
 use "kernel/kernel/process_backing_state.tkb";
+use "kernel/kernel/process_handle_state.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
 // A process slot remains the temporary address-space key, but process.tkb
 // owns no table details. scheduled_process_alloc/reap are the lifecycle
@@ -518,15 +519,10 @@ struct ProcessRecord {
     // is not nameable here -- but a function is (functions resolve
     // globally regardless of file order), which is how this file can
     // ensure and release a context it cannot describe.
-    // The fd context's pool address (0: none) and generation (#672).
-    fd_context: usize;
-    fd_context_generation: usize;
     // GitHub issue #392: and this process's image record, by the same
     // rule and for the same reason -- kernel/mm/process_image.tkb is
     // parsed after this file, so its struct is not nameable here.
-    // The image record's pool address (0: none) and generation (#672).
-    image_record: usize;
-    image_record_generation: usize;
+    handles: ProcessHandleCell;
 }
 
 // GitHub issue #392: THE PARKING LOT IS GONE, as issue #257's went.
@@ -1914,8 +1910,8 @@ fn scheduled_process_fd_context_handle_stopped(
             return words;
         }
         ProcessRecordStopped::Present(inspected) => {
-            let record = scheduled_process_stopped_transfer(inspected, stopped);
-            let mut words: ProcessPoolHandleWords = process_fd_context_words(record);
+            let record = scheduled_process_stopped_transfer_read(inspected, stopped);
+            let mut words: ProcessPoolHandleWords = process_handle_stopped(stopped, &record.handles, PROCESS_HANDLE_FD_CONTEXT);
             scheduled_process_stopped_view_drop(inspected);
             return words;
         }
@@ -2770,6 +2766,7 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
     let found: bool = match scheduled_process_slot_for_pid_locked(guard, pid) {
         ProcessSlotForPidResult::Missing => { false }
         ProcessSlotForPidResult::Found(slot) => {
+            words = process_handle_read(guard, slot, PROCESS_HANDLE_IMAGE);
             let present: bool = match scheduled_process_record_locked(guard, slot) {
                 ProcessRecordLookup::Absent => { false }
                 ProcessRecordLookup::Found(looked) => {
@@ -2778,7 +2775,6 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
                     let mut parent_pid: usize = 0;
                     let has_parent: bool = record.has_parent;
                     let mut parent: ProcessHandle = record.parent;
-                    words = process_image_record_words(record);
                     if (has_parent && scheduled_process_handle_matches(parent)) {
                         parent_pid = process_fixed_pid(
                             &scheduled_process_record_live_locked(guard, parent).fixed);
@@ -2844,7 +2840,7 @@ private fn scheduled_process_diagnostic_fill_stopped(
             ProcessImageDiagnosticCount::Busy => true,
             ProcessImageDiagnosticCount::Stale => true
         } {
-    let mut words: ProcessPoolHandleWords = process_image_record_words(record);
+    let mut words: ProcessPoolHandleWords = process_handle_stopped(stopped, &record.handles, PROCESS_HANDLE_IMAGE);
     let pages: usize = match process_image_active_page_count_stopped(stopped, words) {
         ProcessImageDiagnosticCount::Busy => { return ProcessImageDiagnosticCount::Busy; }
         ProcessImageDiagnosticCount::Stale => { return ProcessImageDiagnosticCount::Stale; }
@@ -3036,115 +3032,88 @@ private fn scheduled_process_copy_affinity_mask(parent: borrow ProcessCurrent[p,
 // ProcessPoolHandleWords is defined in kernel/mm/address_space.tkb, which
 // is parsed first and holds one in AddressSpaceRoot.
 
-// The one place each pair is read; every authority below passes the
-// record it reached.
-private fn process_fd_context_words(record: borrow &mut ProcessRecord)
-        -> ProcessPoolHandleWords !{unsafe} {
-    let mut words: ProcessPoolHandleWords =
-        { record.fd_context, record.fd_context_generation };
-    return words;
-}
-
-private fn process_image_record_words(record: borrow &mut ProcessRecord)
-        -> ProcessPoolHandleWords !{unsafe} {
-    let mut words: ProcessPoolHandleWords =
-        { record.image_record, record.image_record_generation };
-    return words;
-}
-
-fn scheduled_process_fd_context_handle(key: usize) -> ProcessPoolHandleWords
-        !{unsafe} {
-    let mut slot: ProcessSlot = process_slot_from_pool(key);
+fn scheduled_process_fd_context_handle(key: usize) -> ProcessPoolHandleWords !{unsafe} {
     let guard = process_run_lock();
-    let mut words: ProcessPoolHandleWords = { 0, 0 };
-    match scheduled_process_record_locked(guard, slot) {
-        ProcessRecordLookup::Absent => {}
-        ProcessRecordLookup::Found(found) => {
-            words = process_fd_context_words(scheduled_process_record_found(found, guard));
-        }
-    }
+    let mut words: ProcessPoolHandleWords =
+        process_handle_read(guard, process_slot_from_pool(key), PROCESS_HANDLE_FD_CONTEXT);
     process_run_unlock(guard);
     return words;
 }
 
-// GitHub issue #693 step 5: the three handle setters write both words under
+// GitHub issue #693 step 5: the handle setters write both words under
 // the run lock, which is what the self-locking readers above hold: a reader
 // on another CPU sees the pair before or after the write, never half of it.
 // A writer already holding the run guard is rejected at compile time (#694).
-// Whether the words landed is the answer: a publisher whose process is gone
-// holds the only reference to what it allocated (#1312).
-must_use variant ProcessHandleStore {
-    Stored;
-    Absent;
-}
-
 fn scheduled_process_set_fd_context(key: usize, address: usize,
                                     generation: usize) -> ProcessHandleStore !{unsafe} {
-    let mut slot: ProcessSlot = process_slot_from_pool(key);
+    let mut words: ProcessPoolHandleWords = { address, generation };
     let guard = process_run_lock();
-    let mut stored: bool = false;
-    match scheduled_process_record_locked(guard, slot) {
-        ProcessRecordLookup::Absent => {}
-        ProcessRecordLookup::Found(found) => {
-            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-            record.fd_context = address;
-            record.fd_context_generation = generation;
-            stored = true;
-        }
-    }
+    let stored = process_handle_store(guard, process_slot_from_pool(key), PROCESS_HANDLE_FD_CONTEXT, words);
     process_run_unlock(guard);
-    if (stored) { return ProcessHandleStore::Stored; }
-    return ProcessHandleStore::Absent;
+    return stored;
 }
 
-// Reaping reads the handle through its exclusive process owner.
-fn scheduled_process_fd_context_handle_owned(
-        owner: borrow ScheduledProcessOwner[process])
-        -> ProcessPoolHandleWords !{unsafe} {
-    return process_fd_context_words(scheduled_process_record_owned(owner));
+// For the release: whoever asks by the slot afterwards finds none.
+fn scheduled_process_take_fd_context(key: usize) -> ProcessPoolHandleWords !{unsafe} {
+    let guard = process_run_lock();
+    let mut words: ProcessPoolHandleWords =
+        process_handle_take(guard, process_slot_from_pool(key), PROCESS_HANDLE_FD_CONTEXT);
+    process_run_unlock(guard);
+    return words;
+}
+
+// Reaping names the record by its exclusive process owner.
+fn scheduled_process_take_fd_context_owned(
+        owner: borrow ScheduledProcessOwner[process]) -> ProcessPoolHandleWords !{unsafe} {
+    let mut slot: ProcessSlot = scheduled_process_owner_slot(owner);
+    let guard = process_run_lock();
+    let mut words: ProcessPoolHandleWords = process_handle_take(guard, slot, PROCESS_HANDLE_FD_CONTEXT);
+    process_run_unlock(guard);
+    return words;
+}
+
+// The image record's, as the fd context's.
+fn scheduled_process_image_record_handle(key: usize) -> ProcessPoolHandleWords !{unsafe} {
+    let guard = process_run_lock();
+    let mut words: ProcessPoolHandleWords =
+        process_handle_read(guard, process_slot_from_pool(key), PROCESS_HANDLE_IMAGE);
+    process_run_unlock(guard);
+    return words;
 }
 
 fn scheduled_process_image_record_handle_owned(
-        owner: borrow ScheduledProcessOwner[process])
-        -> ProcessPoolHandleWords !{unsafe} {
-    return process_image_record_words(scheduled_process_record_owned(owner));
-}
-
-// As the fd context's: the slot form reads under the run lock, which a
-// caller already holding the run guard cannot reach (#694); the reap reads
-// through its owner instead.
-fn scheduled_process_image_record_handle(key: usize) -> ProcessPoolHandleWords
-        !{unsafe} {
-    let mut slot: ProcessSlot = process_slot_from_pool(key);
+        owner: borrow ScheduledProcessOwner[process]) -> ProcessPoolHandleWords !{unsafe} {
+    let mut slot: ProcessSlot = scheduled_process_owner_slot(owner);
     let guard = process_run_lock();
-    let mut words: ProcessPoolHandleWords = { 0, 0 };
-    match scheduled_process_record_locked(guard, slot) {
-        ProcessRecordLookup::Absent => {}
-        ProcessRecordLookup::Found(found) => {
-            words = process_image_record_words(scheduled_process_record_found(found, guard));
-        }
-    }
+    let mut words: ProcessPoolHandleWords = process_handle_read(guard, slot, PROCESS_HANDLE_IMAGE);
     process_run_unlock(guard);
     return words;
 }
 
 fn scheduled_process_set_image_record(key: usize, address: usize,
-                                      generation: usize) -> ProcessHandleStore !{unsafe} {
-    let mut slot: ProcessSlot = process_slot_from_pool(key);
+                                    generation: usize) -> ProcessHandleStore !{unsafe} {
+    let mut words: ProcessPoolHandleWords = { address, generation };
     let guard = process_run_lock();
-    let mut stored: bool = false;
-    match scheduled_process_record_locked(guard, slot) {
-        ProcessRecordLookup::Absent => {}
-        ProcessRecordLookup::Found(found) => {
-            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-            record.image_record = address;
-            record.image_record_generation = generation;
-            stored = true;
-        }
-    }
+    let stored = process_handle_store(guard, process_slot_from_pool(key), PROCESS_HANDLE_IMAGE, words);
     process_run_unlock(guard);
-    if (stored) { return ProcessHandleStore::Stored; }
-    return ProcessHandleStore::Absent;
+    return stored;
+}
+
+fn scheduled_process_take_image_record(key: usize) -> ProcessPoolHandleWords !{unsafe} {
+    let guard = process_run_lock();
+    let mut words: ProcessPoolHandleWords =
+        process_handle_take(guard, process_slot_from_pool(key), PROCESS_HANDLE_IMAGE);
+    process_run_unlock(guard);
+    return words;
+}
+
+fn scheduled_process_take_image_record_owned(
+        owner: borrow ScheduledProcessOwner[process]) -> ProcessPoolHandleWords !{unsafe} {
+    let mut slot: ProcessSlot = scheduled_process_owner_slot(owner);
+    let guard = process_run_lock();
+    let mut words: ProcessPoolHandleWords = process_handle_take(guard, slot, PROCESS_HANDLE_IMAGE);
+    process_run_unlock(guard);
+    return words;
 }
 
 // GitHub issue #858: the fd-context and image-record tables

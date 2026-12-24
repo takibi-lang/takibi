@@ -598,6 +598,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/process_exec_state.tkb \
 	kernel/kernel/process_fixed_state.tkb \
 	kernel/kernel/process_backing_state.tkb \
+	kernel/kernel/process_handle_state.tkb \
 	kernel/kernel/process_test_evidence.tkb \
 	kernel/kernel/process_wait.tkb \
 	kernel/kernel/task_mutex_wait.tkb \

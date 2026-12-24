@@ -65,6 +65,8 @@ def main() -> int:
             parts, "struct ProcessBackingSharedCell {", "private words:", "words:"),
         "public own backing": replace_in_function(
             parts, "struct ProcessBackingOwnCell {", "private words:", "words:"),
+        "public handle": replace_in_function(
+            parts, "struct ProcessHandleCell {", "private words:", "words:"),
         "public pid": replace_in_function(
             parts, "struct ProcessFixedCell {", "private pid:", "pid:"),
         "backing accessor": parts +

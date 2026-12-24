@@ -5,7 +5,7 @@
 # fix a `ref` row by adding the `use` it lacks, then delete the row.
 # ref<TAB>file<TAB>name<TAB>kind<TAB>declared_in | cycle<TAB>files
 cycle	kernel/arch/arm64/kernel/console.tkb,kernel/drivers/serial/pl011.tkb,kernel/printk/log.tkb
-cycle	kernel/kernel/process.tkb,kernel/kernel/process_backing_state.tkb,kernel/kernel/process_exec_state.tkb,kernel/kernel/process_fixed_state.tkb,kernel/kernel/process_signal_state.tkb,kernel/mm/address_space.tkb
+cycle	kernel/kernel/process.tkb,kernel/kernel/process_backing_state.tkb,kernel/kernel/process_exec_state.tkb,kernel/kernel/process_fixed_state.tkb,kernel/kernel/process_handle_state.tkb,kernel/kernel/process_signal_state.tkb,kernel/mm/address_space.tkb
 cycle	kernel/mm/memory_map.tkb,kernel/mm/page.tkb
 ref	kernel/arch/arm64/kernel/arch_frame.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
 ref	kernel/arch/arm64/kernel/exception_evidence.tkb	ExceptionFrame	type	kernel/arch/arm64/kernel/exception_frame.tkb
