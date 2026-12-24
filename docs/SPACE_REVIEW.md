@@ -2672,8 +2672,8 @@ element count and size, and an entry is now an atomic word. Adopted.
 On the sources before both changes, the compiler before and after them gives
 the same object for every one of 204 compile commands (the slides program of
 the board is one of them). With the new sources and the new compiler, the arm64
-kernel objects, the native programs and the four objects of the riscv32 kernel
-lists are the same again; the two debug objects differ, and they contain the
+kernel objects, the native programs and the riscv32 kernel for QEMU are the
+same again; the two debug objects differ, and they contain the
 path of their tree. Three test mains of the riscv32 board differ on purpose:
 they stop in a function of their own when there is no console, and attach the
 framebuffer after that check. Their text grows by 56, 56 and 64 bytes, with no
