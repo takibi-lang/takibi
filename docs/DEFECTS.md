@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2610 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2616 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 293 |
+| class `worker-slip` (a slip in a worker's own procedure) | 294 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 497 |
+| compiler | 502 |
 | kernel | 685 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 786 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1532 |
+| review | 1537 |
 | design | 11 |
 
 ### Prevention rung
@@ -109,10 +109,10 @@ every total and trend below leaves them out.
 | rung | counted rows |
 | --- | --- |
 | type system | 450 |
-| compiler lint | 20 |
+| compiler lint | 21 |
 | model check | 69 |
 | build check | 797 |
-| test | 578 |
+| test | 582 |
 | none | 630 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 244 | 136 | 6 | 10 | 124 | 237 | 26 | 5 | 9 | 0 | 0 | 797 |
+| 2026-12 | 249 | 136 | 6 | 10 | 124 | 237 | 26 | 5 | 9 | 0 | 0 | 802 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 6 | 2 | 173 | 7 | 21 | 577 | 1 | 797 |
+| 2026-12 | 10 | 6 | 2 | 173 | 7 | 21 | 582 | 1 | 802 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 184 | 9 | 12 | 247 | 199 | 146 | 797 |
+| 2026-12 | 184 | 10 | 12 | 247 | 203 | 146 | 802 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -657,4 +657,10 @@ every total and trend below leaves them out.
 | D3621 | 2026-12-24 | kernel | mmu_process_stack_window_init stated the unsafe effect on riscv32 and not on arm64, so neutral code compiled for arm64 could call it where riscv32 refuses the call | type system | #2209 |
 | D3622 | 2026-12-24 | tooling | source_scan.function_header matched a declaration without a body, so about a hundred script scans would read the next function's body as its own; one of them crashed | test | #2209 |
 | D3623 | 2026-12-24 | compiler | the first version of the interface comparison refused two refined bounds with the same value when different constants spelled them | test | #2209 |
+| D3660 | 2026-12-24 | compiler | a store through *align(N) T or *T @ place fell to a wildcard in code generation: it wrote 32 bits over the neighbours of a narrow pointee and dropped the volatile flag of an io pointee | test | #2281 |
+| D3661 | 2026-12-24 | compiler | a read through *T @ place type-checked and then stopped in code generation without a location | test | #2130 |
+| D3662 | 2026-12-24 | compiler | LLVM took a program's own memcmp or bcmp for the C library function and replaced the call by an inline comparison, so the result left the range proved from the body | test | #2343 |
+| D3663 | 2026-12-24 | compiler | a program's own __udivdi3, memcpy, memmove or memset received the calls that LLVM makes by itself, whatever its body did | compiler lint | #2343 |
+| D3664 | 2026-12-24 | compiler | publish_begin cleared the commit word with a release and no store barrier after it, so on AArch64 and riscv32 another core could copy the new payload under the old sequence | test | #2048 |
+| D3665 | 2026-12-24 | worker-slip | two new tests of emitted instructions counted a frame save as a store of the record and looked for a call target that is only a relocation | test | #2343,#2048 |
 | D3702 | 2026-12-24 | compiler | with two rules together no program could publish a record behind a raw pointer in place: `publish_begin(&p.record)` asked for `unsafe`, which was called unnecessary around the argument and hid the token from the commit check around the call | test | #2137,#2159 |
