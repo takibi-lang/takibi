@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "437d5a3a31e6804145379ed88eacb8537e7847906787e129afccb926af9b3f0c",
-  "workload": "The compiler branches of issues #2185, #2301, #2288, #2136 step 1, #2227, #2209, #2137 slice 1, #2272, #2281, #2343 and #2048 in one tree on 6a3ec4c32, which has #2308. Two of them edit kernel sources: #2227 and #2272.",
+  "source_sha256": "97814b72e119a03e927691a4bbd6a7c4d3c7b4c2034e655fc400f1758178272e",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 217fb153: this branch's review, rebound to the merged sources (upstream's record was 2026-12-24 incremental/reuse). Issue #1533: a host script replaces the Makefile recipe that downloads the four pinned packages, and tries the project's release before Alpine. Previous review: issue #1533, the collector of the packages' source.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The pool measurement is reused. Of 205 compile commands 146 give the same object as main and six native programs have new sources. The 53 arm64 kernel objects differ by the 24-byte accessor of #2227, by #2272 (16 bytes move from bss to data, 8 bytes of read-only data are new and two boot functions are gone) and by one store barrier in each of two functions for #2048 (4 bytes of text on QEMU, 16 on RPi5, with alignment). No allocation changes.",
+  "assessment": "The URLs and sha256 pins are the same, so the packages in the root filesystem are the same bytes. No kernel or compiler source changes, so the r35 measurement is reused. Nothing was measured again.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
