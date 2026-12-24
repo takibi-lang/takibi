@@ -862,7 +862,7 @@ condition below applies, and reports the land afterwards.
 - 2026-11-08 Re-examining whether a formal method applies is evidence-driven, not calendar-driven: defect-followup question 10 per defect, the #954 stage reviews, #955's decision point, and a stall of the ratchets over a quarter (the #954 guards, scripts/invariant_stop_sites.tsv, docs/UNSAFE_INVENTORY.md, scripts/raw_deref_budget.tsv); a quarterly review by the maintainer, started from the #13 table, is the fallback when none of these fired. [active] #1456 #955
 - 2026-11-08 #1159 (1a): a protocol action's value argument may be a borrowed guard `g: borrow G[&L]`, so its lowering reaches guarded_by(L) fields with guarded_ref; owned or sink guards are rejected. Applied to the xHCI transport words under block_device_lock. [active] #1159
 - 2026-11-08 #1159 (2): a guarded_ref place of array type may decay to a slice or be sub-sliced only as a call argument to a borrow / borrow mut parameter or to slice_copy / slice_eq; it is never bound, returned or stored. The usb_provision buffers become UsbProvisionBuffers guarded_by(block_device_lock). [active] #1159
-- 2026-11-08 #1159 (3): exception_evidence.tkb rows: debugger-set arms get a `debugger_set` class from scripts/debugger_set_globals.tsv; crash-path words become AtomicWord; per-core words become per_cpu (with stopped_read), crash_snapshot_per_core through a published copy; DDB records become DdbState guarded_by(kernel_world_stop), reached by guarded_ref with a borrowed MachineStopped. Debugger support may compromise; do not over-engineer it. [active] #1159
+- 2026-11-08 #1159 (3): exception_evidence.tkb rows: debugger-set arms get a `debugger_set` class from scripts/debugger_set_globals.tsv; crash-path words become AtomicWord; per-core words become per_cpu (with stopped_read), crash_snapshot_per_core through a published copy; DDB records become DdbState guarded_by(kernel_world_stop), reached by guarded_ref with a borrowed MachineStopped. Debugger support may compromise; do not over-engineer it. [active, except the `debugger_set` class: since #2138 those words are AtomicWord] #1159 #2138
 - 2026-11-08 #638 stage 9 stand-ins (ext2 like gem): the ext2 fixture runs from kernel_test_driver_run after boot_phase_end and CPU_ON, not before boot_phase_mint (the earlier line's premise was wrong), so it is treated like the gem_tx fixtures: both borrow the #1462 test-driver-phase token, and BootPhase keeps its meaning. The three static_assert(KERNEL_PREEMPTIBLE == 0) stand-ins are removed. [active] #638 #1462
 - 2026-11-08 #1462 TestDriverPhase: a linear TestDriverPhase[&flag] (kernel/kernel/test_driver_phase.tkb), begun once in kernel_test_driver_run and consumed by kernel_process_boot_handoff (or ended where the driver gives up before PID 1 is built); borrowed by the ext2 and gem_tx fixtures. Its premise is checked at the begin by run-time stops (CPU 0, not handed off, the current record is the boot thread) plus one TRUSTED_BASE row; no ProcessCurrent witness (it cannot cross the driver's second execution reset and proves nothing more). The NIC SPI pin is out of scope. [active] #1462 #638
 
@@ -1048,3 +1048,39 @@ condition below applies, and reports the land afterwards.
   loads ET_EXEC as well as ET_DYN, as Linux does; Takibi's riscv32 programs
   are linked at fixed addresses, which gives slightly smaller code. arm64 stays
   position independent. [active] #2495
+- 2026-12-24 #2135 #2509 a lock and its data (maintainer): the guard type names
+  the lock field that it guards, once (`guards(LockedCell.lock)`), and its
+  index tells which object. Signatures do not change; a struct with two locks
+  has two guard types. Rejected: the lock field in each signature, which shows
+  a private field to every caller. A lock in another struct is not covered.
+  [active] #2135 #2509
+- 2026-12-24 #2158 from `&T` to `*T` (maintainer): the step stays free and a
+  write through `*T` needs `unsafe`. Later a direct write through a pointer
+  made from `&T` is refused for a field not marked as changeable while shared
+  (a cell type or `guarded_by`), as only UnsafeCell allows it in Rust.
+  [active] #2158 #2137
+- 2026-12-24 #2160 packed structs (maintainer): a `struct packed` without
+  `align(N)` has alignment 1 and its fields are accessed so. A pointer, a slice
+  or an atomic on a field needs a proven alignment, and an `io` field needs
+  `align(N)`. Rejected: natural alignment as a silent precondition.
+  [active] #2160
+- 2026-12-24 #2519 index names (maintainer): the name of a constant is refused
+  as a new index name now. Later a signature declares each index name with its
+  type, a refinement there is optional, and an undeclared name is a constant
+  or an error; today a misspelt name silently means "any". [active] #2519
+- 2026-12-24 #2511 no keyword to save work (maintainer): a new keyword or key
+  is not added when only the effort of changing code speaks for it. So riscv32
+  has no stack_guard key of its own; in S-mode `tp` holds the byte offset of
+  the hart's stack group, as TPIDR_EL1 does on arm64. [active] #2511
+- 2026-12-24 #2391 #2104 #2251 #2311 ownership holes (maintainer): a cast from
+  a plain pointer to one over a no_copy, guarded_by or publish record needs
+  `unsafe`; a plain read of an affine value from a global, a slice element or
+  through a reference is refused; one slots array lent to two parameters is
+  refused when the callee borrows an element in place; a place reached through
+  a mutable global pointer stays refused. [active] #2391 #2104 #2251 #2311
+- 2026-12-24 #2494 #1171 register types (maintainer): the type of a register
+  may be a struct with one private u32 field, checked to be exactly one u32.
+  [active] #2494 #1171
+- 2026-12-24 #2368 random bytes without a seed (maintainer): getrandom answers
+  with bytes that can be predicted, the boot log warns, and
+  /proc/takibi/security lists `random-key`. [active] #2368
