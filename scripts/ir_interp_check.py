@@ -29,6 +29,7 @@ REFUSED = {
     "protocol_tx": "device memory",
     "protocol_txrx": "device memory",
     "publish": "a published record",
+    "range_words": "external function 'linux_alignment_check'",
     "virtio_net_reply": "device memory",
     "virtio_net_tx": "device memory",
     "wait_status": "external function 'linux_syscall'",
