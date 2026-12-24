@@ -36904,13 +36904,14 @@ let definite_init_tests =
     t "issue #203: a padding-free struct needs only its fields for a byte view"
       (expect_ok (flat ^ "fn f() -> usize { let mut v: Flat203; v.a = 1; v.b = 2;
          return &v as usize; }"));
-    t "issue #203: whole-struct assignment copies the source's padding state"
+    t "issue #203: whole-struct assignment undoes a zero_fill of the padding"
       (expect_type_error "padding of 'w' is uninitialized"
          (padded ^ "fn f() -> usize { let mut v: Pad203; v.a = 1; v.b = 2;
             let mut w: Pad203; zero_fill(&w); w = v; return &w as usize; }"));
-    t "issue #203: whole-struct assignment from a zeroed source carries init padding"
-      (expect_ok (padded ^ "fn f() -> usize { let mut v: Pad203; zero_fill(&v);
-         let mut w: Pad203; w = v; return &w as usize; }"));
+    t "issue #2288: whole-struct assignment from a zeroed source leaves padding uninit"
+      (expect_type_error "padding of 'w' is uninitialized"
+         (padded ^ "fn f() -> usize { let mut v: Pad203; zero_fill(&v);
+            let mut w: Pad203; w = v; return &w as usize; }"));
     t "issue #203: a struct literal leaves padding uninit"
       (expect_type_error "padding of 'w' is uninitialized"
          (padded ^ "fn f() -> usize { let mut w: Pad203 = {1, 2};
@@ -45840,6 +45841,131 @@ fn f(c: bool) -> u8 {
 }|});
   ]
 
+(* GitHub issues #2288, #1754, #2336, #2416: a struct value brings no padding,
+   a variant has bytes that its case does not write, and a reference does not
+   say whether padding was written. *)
+let value_padding_tests =
+  let base = {|struct P { a: u8; b: u64; }
+struct A { a: u8; b: u32; c: [u8; 4]; }
+struct Named { a: u8; pad: [u8; 7]; b: u64; }
+struct packed Tight { a: u8; b: u64; }
+struct Outer { n: usize; p: P; }
+variant W { Ok(usize); No; }
+variant Tag { A; B; }
+variant One { A(i32); }
+variant Low { A(u8); }
+variant R { Y(P); N; }
+generic variant Opt(T: type) { Y(T); N; }
+struct S { v: W; }
+struct T { v: Tag; }
+struct O { v: One; }
+struct L { v: Low; }
+fn bytes(v: borrow []const u8) -> u8 { if (1 < v.len) { return v[1]; } return 0; }
+fn writable(v: []u8) -> u8 { if (1 < v.len) { return v[1]; } return 0; }
+fn mk() -> P { let mut s: P; s.a = 1; s.b = 2; return s; }
+fn clear(o: borrow uninit []u8) { zero_fill(o); }
+|} in
+  let case name check src = Alcotest.test_case name `Quick (check (base ^ src)) in
+  let bad name = case (name ^ " has undefined padding")
+      (expect_type_error "is used as bytes here, but the padding of") in
+  let through name = case (name ^ " says nothing of the padding")
+      (expect_type_error "viewed as bytes through a reference here") in
+  let ok name = case (name ^ " is accepted") expect_ok in
+  [ bad "#2288: a struct assigned from a cleared one"
+      "fn f() -> u8 { let mut v: P; zero_fill(&v as []u8); let mut w: P; w = v;
+         return bytes(&w as []const u8); }";
+    bad "#2288: a struct declared with the value of a cleared one"
+      "fn f() -> u8 { let mut v: P; zero_fill(&v as []u8); let mut w: P = v;
+         return bytes(&w as []const u8); }";
+    bad "#2288: a struct with an array assigned from a cleared one"
+      "fn f() -> u8 { let mut v: A; zero_fill(&v as []u8); let mut w: A; w = v;
+         return bytes(&w as []const u8); }";
+    bad "#2288: a nested struct assigned over a cleared one"
+      "fn f() -> u8 { let mut w: Outer; zero_fill(&w as []u8); w.p = mk();
+         return bytes(&w as []const u8); }";
+    bad "#1754: a call result"
+      "fn f() -> u8 { let mut t: P = mk(); return bytes(&t as []const u8); }";
+    bad "#1754: a call result assigned over a cleared struct"
+      "fn f() -> u8 { let mut t: P; zero_fill(&t as []u8); t = mk();
+         return bytes(&t as []const u8); }";
+    bad "#1754: a by-value parameter"
+      "fn f(p: P) -> u8 { return bytes(&p as []const u8); }";
+    bad "#1754: a copy of a by-value parameter"
+      "fn f(p: P) -> u8 { let mut t: P = p; return bytes(&t as []const u8); }";
+    bad "#1754: a copy made through a reference"
+      "fn f(p: borrow &P) -> u8 { let mut t: P = *p; return bytes(&t as []const u8); }";
+    bad "#1754: a variant payload"
+      "fn f(r: R) -> u8 { match (r) { R::Y(mut p) => { return bytes(&p as []const u8); }
+         R::N => { return 0; } } }";
+    bad "#1754: the payload of a generic variant"
+      "fn f() -> u8 { let r: Opt(P) = Opt::Y(mk()); match (r) {
+         Opt::Y(mut p) => { return bytes(&p as []const u8); } Opt::N => { return 0; } } }";
+    bad "#1754: a call result bound again by the next iteration"
+      "fn f(n: usize) -> u8 { let mut x: u8 = 0; for i in 0..<n { let mut t: P = mk();
+         if (0 < i) { x = bytes(&t as []const u8); } zero_fill(&t as []u8); } return x; }";
+    case "#1754: an output parameter assigned from a call lacks its padding"
+      (expect_type_error "but the padding of 'o' may still be uninitialized here")
+      "fn f(o: borrow uninit &mut P) { *o = mk(); }";
+    ok "#1754: an output parameter that promises its fields"
+      "fn f(o: borrow uninit &mut P) ensures init_fields(o) { *o = mk(); }";
+    bad "#2336: a variant case without payload"
+      "fn f() -> u8 { let mut s: S; s.v = W::No; return bytes(&s as []const u8); }";
+    bad "#2336: a variant case with a gap before its payload"
+      "fn f() -> u8 { let mut s: S; s.v = W::Ok(0); return bytes(&s as []const u8); }";
+    bad "#2336: a struct literal with a variant"
+      "fn f() -> u8 { let mut s: S = { W::No }; return bytes(&s as []const u8); }";
+    bad "#2336: a variant with one case and bytes after the payload"
+      "fn f() -> u8 { let mut s: L; s.v = Low::A(0); return bytes(&s as []const u8); }";
+    bad "#2336: a variant filled by a callee"
+      "fn put(o: borrow uninit &mut S) ensures init_fields(o) { o.v = W::No; }
+       fn f() -> u8 { let mut s: S; put(&s); return bytes(&s as []const u8); }";
+    case "#2336: the message does not advise zero_fill for a variant"
+      (expect_type_error "zero_fill cannot clear it")
+      "fn f() -> u8 { let mut s: S; s.v = W::No; return bytes(&s as []const u8); }";
+    ok "#2336: a variant without payloads"
+      "fn look(s: borrow &T) -> u8 { return bytes(s as []const u8); }
+       fn f() -> u8 { let mut s: T; s.v = Tag::B; look(&s); return bytes(&s as []const u8); }";
+    ok "#2336: a variant that writes all of its bytes"
+      "fn look(s: borrow &O) -> u8 { return bytes(s as []const u8); }
+       fn f() -> u8 { let mut s: O; s.v = One::A(1); look(&s); return bytes(&s as []const u8); }";
+    through "#2416: a shared reference parameter"
+      "fn f(s: borrow &P) -> u8 { return bytes(s as []const u8); }";
+    through "#2416: an init reference parameter"
+      "fn f(s: borrow init &P) -> u8 { return bytes(s as []const u8); }";
+    through "#2416: a mutable reference parameter"
+      "fn f(s: borrow &mut P) -> u8 { return writable(s as []u8); }";
+    through "#2416: a copy of the reference"
+      "fn f(s: borrow &P) -> u8 { let r = s; return bytes(r as []const u8); }";
+    through "#2416: a struct inside the one referred to"
+      "fn f(s: borrow &mut Outer) -> u8 { return bytes(&s.p as []const u8); }";
+    through "#2416: a payload matched through a reference"
+      "fn f(r: borrow &R) -> u8 { match *r { R::Y(p) => { return bytes(p as []const u8); }
+         R::N => { return 0; } } }";
+    through "#2336: a variant behind a reference"
+      "fn f(s: borrow &S) -> u8 { return bytes(s as []const u8); }";
+    through "#2416: a slice_copy source"
+      "fn f(d: borrow uninit []u8, s: borrow &P) -> usize ensures init(d[0..<result]) {
+         let n = slice_copy(d, s as []const u8); return n; }";
+    ok "a struct cleared, filled and viewed in one function"
+      "fn f() -> u8 { let mut s: P; zero_fill(&s as []u8); s.a = 1; s.b = 2;
+         return bytes(&s as []const u8); }";
+    ok "a call result cleared, filled and viewed"
+      "fn f() -> u8 { let mut s: P = mk(); zero_fill(&s as []u8); s.a = 1;
+         return bytes(&s as []const u8); }";
+    ok "a struct with named padding behind a reference"
+      "fn f(s: borrow &Named) -> u8 { return bytes(s as []const u8); }";
+    ok "a packed struct behind a reference"
+      "fn f(s: borrow &Tight) -> u8 { return bytes(s as []const u8); }";
+    ok "a struct without padding taken from a value"
+      "fn f(s: Named) -> u8 { let mut t: Named = s; return bytes(&t as []const u8); }";
+    ok "a borrow uninit parameter cleared, filled and viewed"
+      "fn f(s: borrow uninit &mut P) -> u8 { zero_fill(s as []u8); s.a = 1; s.b = 2;
+         return bytes(s as []const u8); }";
+    ok "bytes behind a reference that are only written"
+      "fn f(s: borrow &mut P, b: borrow []const u8) { zero_fill(s as []u8);
+         clear(s as []u8); slice_copy(s as []u8, b); }";
+  ]
+
 (* GitHub issues #2283 and #2342: a callee's write counts for what the
    contract and the pointer cover, not for the whole place. *)
 let partial_fill_tests =
@@ -46015,6 +46141,7 @@ fn main() -> i32 { dirty(); return f(); }|};
 let named_groups_unisolated = [
   "partial-fill", partial_fill_tests;
   "padding-loss", padding_loss_tests;
+  "value-padding", value_padding_tests;
   "binding-names", binding_name_tests;
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;

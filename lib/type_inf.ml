@@ -10776,11 +10776,17 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                             (match struct_instance (repr payload_ty) with
                              | Some _ -> TRef payload_ty
                              | None -> payload_ty) in
-                      (match struct_instance (repr payload_ty) with
-                       | Some (packet, _) when Init_state.owner_prefix packet <> None ->
-                           let id = Option.bind !active_local_bindings (fun bindings ->
-                             Local_bindings.id_for_arm bindings s.loc arm_index) in
-                           Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty) id
+                      let note_payload_type payload_ty =
+                        let id = Option.bind !active_local_bindings (fun bindings ->
+                          Local_bindings.id_for_arm bindings s.loc arm_index) in
+                        Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty) id in
+                      (* Init_flow asks for the type of a payload that it
+                         tracks, or that is a reference. *)
+                      (match struct_instance (repr payload_ty), repr payload_ty with
+                       | Some (packet, _), _
+                         when is_mutable || Init_state.owner_prefix packet <> None ->
+                           note_payload_type payload_ty
+                       | _, (TRef _ | TRefMut _) -> note_payload_type payload_ty
                        | _ -> ());
                       locally_bound_names := StringSet.add name !locally_bound_names;
                       Expr_types.record_arm s.loc arm_index payload_ty;

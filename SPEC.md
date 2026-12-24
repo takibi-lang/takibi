@@ -936,12 +936,16 @@ and it changes no representation.
 
 A tracked place splits into leaves. A scalar, pointer, slice, variant or
 array is one leaf. A struct is the leaves of its fields plus one padding leaf
-when its layout has bytes between or after its fields. Tracked places are:
+when its layout has bytes between or after its fields. A variant has a
+padding leaf besides its own when some case leaves bytes of it unwritten: the
+gap between tag and payload, and the payload of another case (GitHub issue
+#2336). A variant without payloads has none. Tracked places are:
 
 - a local declared without an initializer, including a fixed array: all of
   its leaves start `uninit`;
-- a local initialized by a struct literal: its fields are `init`, its padding
-  `uninit`;
+- a local initialized by a struct literal, and a local, a `mut` payload binder
+  or a by-value parameter whose type is a struct or an array with padding:
+  its fields are `init`, its padding `uninit`;
 - a `borrow uninit` parameter (below): `uninit` on entry;
 - a `scratch` global (below): `uninit` at the entry of every function.
 
@@ -953,10 +957,22 @@ Rules:
   a typed address `&p`. Reinterpreting a place with `as` -- `p as []T`,
   `&p as *u8`, `&p as usize` -- or sub-slicing it `p[lo..<hi]` exposes its
   bytes and also requires its padding.
-- Assigning a place makes every field leaf under it `init`. Padding takes the
-  source's padding state when the source is a tracked place, and counts as
-  `init` for any other value (a call result, a parameter). A field store never
-  writes padding.
+- Assigning a place makes every field leaf under it `init` and its padding
+  `uninit`, whatever the value is: another place, a call result or a
+  parameter (GitHub issues #2288, #1754). Copying a struct copies its fields,
+  so a struct whose bytes are viewed is cleared first and then filled field by
+  field. A field store never writes padding, and does not undo a clear, except
+  that storing a variant leaves the padding of that variant `uninit`.
+- A slice view of a struct reached through a `&T` or `&mut T` reference, such
+  as `s as []const u8` with `s: borrow &S` or `s: borrow init &S`, is an error
+  when the struct has padding (GitHub issue #2416): the reference does not say
+  whether the padding was written. Clear, fill and view the struct in one
+  function, or name the padding as a field, or declare the struct `packed`. A
+  `borrow uninit` parameter is a tracked place, so its padding is known.
+  `zero_fill`, the destination of `slice_copy` and a `borrow uninit` argument
+  only write the bytes, so they accept such a view. Views through a raw
+  pointer, of an element of an untracked slice and of a global that is not
+  `scratch` are not checked for padding.
 - An array or slice leaf that is `uninit` also carries the set of its
   elements known `init` (GitHub issue #954). A slice leaf is a pointer/length
   descriptor, so only a `borrow uninit` slice parameter, whose descriptor the
@@ -1072,6 +1088,9 @@ fn bytes() -> usize {
     let mut v: Pair;
     v.a = 9; v.b = 1;
     return &v as usize;  // error: the padding of 'v' is uninitialized
+}
+fn view(s: borrow &Pair) -> usize {
+    return (s as []const u8).len;  // error: 'Pair' has padding
 }
 fn fill(dst: borrow uninit []u8) { zero_fill(dst); }   // init on return
 ```
@@ -1242,7 +1261,9 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
   such as `init_fields(records[0..<n])`. A range initializes the typed
   fields of each covered element, not its padding. Typed aggregate element
   stores and `slice_copy` conservatively discard destination padding facts;
-  `zero_fill` and audited `assume_init` cover both fields and padding.
+  `zero_fill` and audited `assume_init` cover both fields and padding. A
+  parameter that is assigned a whole struct, or a variant with padding, needs
+  `init_fields`: the default promise of `borrow uninit` includes padding.
   It works in `requires`, unconditional `ensures`, and bool/variant-conditional
   `ensures`. Parameters named by either predicate in a pre/postcondition must be
   `borrow uninit`, so the body tracks and checks their state. An unchecked

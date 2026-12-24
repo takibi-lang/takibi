@@ -3,14 +3,17 @@
 
    The model is a static, erased init state on storage, the compile-time
    counterpart of Place(T)'s runtime Empty/Full. A tracked place is split
-   into LEAVES: a scalar, pointer, slice or array is one leaf; a struct is
-   the leaves of its fields plus one padding leaf `#pad` when its layout has
-   bytes between or after its fields. The state at a program point is the
-   set of leaves that may be uninitialized there ("maybe uninit"), so a
-   merge of two paths is a union, the dual of C#/Swift definite assignment.
+   into LEAVES: a scalar, pointer, slice, variant or array is one leaf; a
+   struct is the leaves of its fields. A struct whose layout has bytes
+   between or after its fields, and a variant with bytes that some case does
+   not write, have one padding leaf `#pad` more. The state at a program point
+   is the set of leaves that may be uninitialized there ("maybe uninit"), so
+   a merge of two paths is a union, the dual of C#/Swift definite assignment.
 
    Tracked roots:
    - a local declared without an initializer, including fixed-size arrays;
+   - a local, payload binder or by-value parameter that holds a value whose
+     type has padding: only the padding is uninitialized;
    - a `borrow uninit` parameter, whose checked output contract describes
      the initialized fields or ranges at return;
    - a `scratch` global, uninitialized at function entry. Array elements
@@ -23,11 +26,11 @@
      excepted (a whole struct value copies fields), and so does taking its
      typed address `&p`; reinterpreting it with `as` (`p as []u8`,
      `&p as *u8`, `&p as usize`) or sub-slicing it needs padding too;
-   - assigning a place initializes every field leaf under it; padding
-     takes the source's padding state (a tracked place) or stays as it was
-     marked: a struct literal (only ever a `let` initializer) leaves
-     padding uninit, an untracked value
-     (a call result, a parameter) counts as initialized;
+   - a slice view of a struct reached through a reference needs a type
+     without padding: nothing here says whether its padding was written;
+   - assigning a place initializes every field leaf under it and leaves its
+     padding uninit, whatever the value is: a struct value brings no padding
+     (GitHub issues #2288, #1754);
    - an array element store adds its singleton interval; counted-loop
      coverage and checked API contracts can establish larger intervals;
    - zero_fill(p) and unsafe assume_init(p) establish byte initialization
@@ -86,9 +89,6 @@ let rec is_prefix a b = match a, b with
   | [], _ -> true
   | x :: a', y :: b' -> x = y && is_prefix a' b'
   | _ :: _, [] -> false
-
-let rec drop n l = if n = 0 then l else match l with
-  | [] -> [] | _ :: t -> drop (n - 1) t
 
 let is_pad path = match List.rev path with p :: _ -> p = pad | [] -> false
 
@@ -246,12 +246,32 @@ let check
                leaves_of (prefix @ [f]) (n :: seen) fty) fields
              @ (if has_padding n fields then [(prefix @ [pad], Ast.TypeVoid)]
                 else [])
-         | None -> [(prefix, ty)])
+         | None -> variant_leaves prefix seen n ty (variant_cases n))
+    | Ast.TypeVariant (n, _, _) as t ->
+        variant_leaves prefix seen n t
+          (Some (Option.value ~default:["", true] (variant_cases n)))
     | (Ast.TypeArray (element, _) | Ast.TypeSlice (element, _, _)) as t ->
         let element_leaves = leaves_of [] seen element in
         (prefix, t) :: (if List.exists (fun (path, _) -> is_pad path) element_leaves
           then [(prefix @ [pad], t)] else [])
     | t -> [(prefix, t)]
+  (* GitHub issue #2336: storing a case writes the tag and that payload. The
+     gap between them and the payloads of other cases are padding, which only
+     a variant with one case can be without. *)
+  and variant_leaves prefix seen n ty cases =
+    let padded = match cases with
+      | Some [case, true] ->
+          (match variant_payload n case with
+           | Some payload ->
+               List.exists (fun (path, _) -> is_pad path)
+                 (leaves_of [] (n :: seen) payload)
+               || (match size_of ty, size_of payload with
+                   | Some total, Some size -> size_of Ast.TypeI32 <> Some (total - size)
+                   | _ -> true)
+           | None -> true)
+      | Some cases -> List.exists snd cases
+      | None -> false in
+    (prefix, ty) :: (if padded then [(prefix @ [pad], Ast.TypeVoid)] else [])
   in
   let roots : (string, root) Hashtbl.t = Hashtbl.create 8 in
   let all_leaves key =
@@ -1182,6 +1202,13 @@ let check
                          iv = List.filter (fun (l', _) -> l' <> l) st.iv }
              end else st)
   in
+  let rec holds_variant ty = match strip ty with
+    | Ast.TypeVariant _ -> true
+    | Ast.TypeNamed n | Ast.TypeIndexed (n, _) when struct_fields n = None ->
+        Option.fold ~none:false ~some:(List.exists snd) (variant_cases n)
+    | Ast.TypeArray (el, _) ->
+        List.exists (fun (_, ty) -> holds_variant ty) (leaves_of [] [] el)
+    | _ -> false in
   let check_read st p ~bytes loc =
     let st = touch_root st p.root in
     record_leaf_coverage st p ~bytes loc (if bytes then "byte read" else "field read");
@@ -1193,10 +1220,18 @@ let check
     | Some (_, l) ->
         let whole = path_to_string (root_display p) p.path in
         if is_pad l then
+          let holds_variant = match Hashtbl.find_opt roots p.root with
+            | Some r -> List.exists (fun (path, ty) ->
+                is_prefix p.path path && holds_variant ty) r.leaves
+            | None -> false in
           error loc (Printf.sprintf
             "'%s' is used as bytes here, but the padding of '%s' is \
-             uninitialized; zero_fill it first (a field store never writes \
-             padding)" whole (path_to_string (root_display p) (List.rev (List.tl (List.rev l)))))
+             uninitialized; %s" whole (path_to_string (root_display p) l)
+            (if holds_variant then
+               "a variant leaves the bytes that its case does not use \
+                unwritten, and zero_fill cannot clear it: store the fields \
+                one by one instead"
+             else "zero_fill it first (a field store never writes padding)"))
         else
           error loc (Printf.sprintf
             "'%s' is %s here, but '%s' is uninitialized on some path to \
@@ -2115,6 +2150,37 @@ let check
     | Ast.Call (f, _) -> Option.map whole_param (callee_ret f)
     | _ -> None in
   let padded ty = List.exists (fun (path, _) -> is_pad path) (leaves_of [] [] ty) in
+  (* A binding of a value (GitHub issues #1754, #2288): the fields are
+     written, the padding is not. Without padding there is nothing to track. *)
+  let bind_value st name id ty =
+    match Option.map whole_param ty with
+    | Some (Ast.TypeNamed _ | Ast.TypeIndexed _ | Ast.TypeArray _ as ty) when padded ty ->
+        let key = "L" ^ string_of_int id in
+        let leaves = leaves_of [] [] ty in
+        Hashtbl.replace roots key
+          { display = name; leaves; array_root = false; out_param = false };
+        { st with u = List.fold_left (fun u (path, _) ->
+            if is_pad path then Leaves.add (key, path) u else u) st.u leaves }
+    | _ -> st in
+  (* GitHub issue #2416: the struct with padding that a slice view of [e]
+     shows through a reference. A `borrow uninit` parameter is a place of
+     its own, so its padding is tracked instead. *)
+  let padded_behind_reference (e : Ast.expr) =
+    let reference (b : Ast.expr) = match expr_ty b with
+      | Some (Ast.TypeRef t | Ast.TypeRefMut t)
+        when not (match place b with
+          | Some { path = []; inside = false; root } -> (Hashtbl.find roots root).out_param
+          | _ -> false) -> Some t
+      | _ -> None in
+    let rec reached (b : Ast.expr) = match b.desc with
+      | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.Deref b ->
+          reference b <> None || reached b
+      | Ast.Unsafe b -> reached b
+      | _ -> false in
+    let shown = match e.desc with
+      | Ast.AddrOf b -> if reached b then expr_ty b else None
+      | _ -> reference e in
+    match shown with Some ty when padded ty -> Some ty | _ -> None in
   (* The types a callee can store through an argument of this type. *)
   let rec stored seen ty = match whole_param ty with
     | Ast.TypeRefMut t | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t)
@@ -2278,9 +2344,24 @@ let check
            element and establishes no initialization fact. *)
         incr unsafe_uses;
         place_subexprs_view st inner
-    | Ast.Cast (_, { desc = Ast.AddrOf inner; _ }) | Ast.Cast (_, inner) ->
+    | Ast.Cast (target, ({ desc = Ast.AddrOf inner; _ } as viewed))
+    | Ast.Cast (target, (inner as viewed)) ->
         (* Reinterpreting a place (or its address) with `as` exposes its
            bytes, padding included. *)
+        (match strip target, padded_behind_reference viewed with
+         | Ast.TypeSlice _, Some ty ->
+             error e.loc (Printf.sprintf
+               "a struct is viewed as bytes through a reference here, but %s \
+                has padding, and a reference does not say that it was \
+                written; clear, fill and view the struct in the function that \
+                holds it, or name the padding as a field%s"
+               (match ty with
+                | Ast.TypeNamed n | Ast.TypeIndexed (n, _) -> "'" ^ n ^ "'"
+                | _ -> "the type")
+               (if List.exists (fun (_, ty) -> holds_variant ty) (leaves_of [] [] ty)
+                then " (the bytes of a variant that its case does not use are \
+                      padding, and have no name)" else ""))
+         | _ -> ());
         (match place inner with
          | Some p ->
              let st = place_subexprs st inner in
@@ -2354,7 +2435,7 @@ let check
         let st = expr st rhs in
         check_field_store st e rhs;
         (match target with
-         | Some p when not p.inside -> assign st p rhs
+         | Some p when not p.inside -> assign st p
          | _ -> stored_through st lhs)
     | Ast.VariantCtor (_, _, x) | Ast.Bnot x | Ast.Deref x | Ast.FieldGet (x, _) ->
         expr st x
@@ -2464,24 +2545,18 @@ let check
         (match view_of st a with
          | Some ({ len = Some n; _ } as v) ->
              add_bytes_iv (place_subexprs_view st a) v.vp (v.off, Init_pred.add v.off n)
-         | _ -> expr st a)
-  and assign st p (rhs : Ast.expr) =
-    let src = match rhs.desc with
-      | Ast.StructLit _ -> `Literal
-      | _ -> (match place rhs with
-          | Some q when not q.inside -> `Place q
-          | _ -> `Untracked) in
+         | _ -> written_arg st a)
+  and assign st p =
     let pads = List.filter (fun (r, l) -> r = p.root && is_prefix p.path l && is_pad l)
         (all_leaves p.root) in
-    let st0 = st in
-    let st = fill st p in
-    List.fold_left (fun st (r, l) ->
-      let suffix = drop (List.length p.path) l in
-      let uninit = match src with
-        | `Literal -> true
-        | `Untracked -> false
-        | `Place q -> Leaves.mem (q.root, q.path @ suffix) st0.u in
-      if uninit then lose_padding st [(r, l)] else st) st pads
+    lose_padding (fill st p) pads
+  (* An argument that the callee only writes. Its bytes are not read, so what
+     lies behind a reference may have padding. *)
+  and written_arg st (a : Ast.expr) = match a.desc with
+    | Ast.Cast (_, viewed) ->
+        let inner = match viewed.desc with Ast.AddrOf b -> b | _ -> viewed in
+        if place inner = None then expr st inner else expr st a
+    | _ -> expr st a
   (* A call: arguments, then the callee's contract. Returns the state after
      the call and the facts that hold only for some results. [result] is
      the term the caller binds the result to, if any. *)
@@ -2563,7 +2638,7 @@ let check
                     | `Whole (_, inner) | `Element (_, inner) | `Short (_, inner) -> (place_subexprs st inner, fills)
                     | `Partial inner -> (place_subexprs_any st inner, fills)
                     | `Other when has_view_base st a -> (place_subexprs_view st a, fills)
-                    | `Other -> (expr st a, fills)))
+                    | `Other -> (written_arg st a, fills)))
           | `Out ->
               (match fill_target a with
                | `Whole (p, inner) -> (place_subexprs st inner, (`P p) :: fills)
@@ -2583,7 +2658,8 @@ let check
                         (place_subexprs_view st a,
                          (`V (v, (v.off, Init_pred.add v.off n))) :: fills)
                     | _ when has_view_base st a -> (place_subexprs_view st a, fills)
-                    | _ -> (expr st a, fills)))
+                    | _ -> (written_arg st a, fills)))
+          | `No when name = "slice_copy" && i = 0 -> (written_arg st a, fills)
           | `No -> (expr st a, fills))
           (st, []) (List.mapi (fun i a -> (i, a)) args) in
         if not !in_trial then
@@ -3004,8 +3080,12 @@ let check
           let r = Hashtbl.find roots key in
           error loc (Printf.sprintf
             "borrow uninit parameter '%s' must be initialized on every \
-             return, but '%s' may still be uninitialized here"
-            r.display (path_to_string r.display l))) out_keys
+             return, but %s'%s' may still be uninitialized here%s"
+            r.display (if is_pad l then "the padding of " else "")
+            (path_to_string r.display l)
+            (if is_pad l then Printf.sprintf
+               "; `ensures init_fields(%s)` promises the fields only" r.display
+             else ""))) out_keys
   in
   let arm_body = function
     | Ast.ArmVariant (_, _, _, b) | Ast.ArmWild b | Ast.ArmMiss b
@@ -3148,6 +3228,12 @@ let check
      | _ -> ());
     let before = !unsafe_uses in
     let r = stmt_inner st s in
+    let bind st name id = bind_value st name id (id_type id) in
+    let r = match s.desc, Local_bindings.ids_for_stmt bindings s with
+      | (Ast.Let (_, name, _, Some _, _) | Ast.LetMatch (_, name, _, _, _)), id :: _ ->
+          bind (fst r) name id, snd r
+      | Ast.LetTuple (names, _), ids -> List.fold_left2 bind (fst r) names ids, snd r
+      | _ -> r in
     let r = if not prove_affine_paths then r else
       match s.desc, Local_bindings.ids_for_stmt bindings s with
       | Ast.Let (false, name, _, Some _, _), [id] when immutable_var name id ->
@@ -3195,7 +3281,7 @@ let check
               Option.fold ~none:st ~some:(fun ty -> check_owner_prefix_literal st ty values e.loc)
                 (id_type id)
           | [] -> st in
-        (* A struct literal writes every field and no padding. *)
+        (* A struct literal writes every field and no padding, see [stmt]. *)
         let st = expr st e in
         (match Local_bindings.ids_for_stmt bindings s with
          | id :: _ ->
@@ -3219,8 +3305,7 @@ let check
                   let leaves = leaves_of [] [] ty in
                   Hashtbl.replace roots key
                     { display = name; leaves; array_root = false; out_param = false };
-                  ({ st with u = List.fold_left (fun s (p, _) ->
-                       if is_pad p then Leaves.add (key, p) s else s) st.u leaves }, false)
+                  (st, false)
               | None -> (st, false))
          | [] -> (st, false))
     | Ast.Let (false, _, _, Some e, _)
@@ -3451,6 +3536,10 @@ let check
            | Ast.ArmVariant (vname, case, Some (Ast.PayloadBind (_, false)), _), Some id ->
                Option.iter (Hashtbl.replace arm_types id) (variant_payload vname case)
            | _ -> ());
+          let st = match a, Local_bindings.id_for_arm bindings s.loc i with
+            | Ast.ArmVariant (_, _, Some (Ast.PayloadBind (name, true)), _), Some id ->
+                bind_value st name id (id_type id)
+            | _ -> st in
           let st = match a with
             | Ast.ArmVariant (_, case, payload, _) ->
                 let st = match Local_bindings.id_for_arm bindings s.loc i with
@@ -3696,6 +3785,9 @@ let check
       entry_owners [] in
   let entry = { extras = {empty_extras with owners = entry_owners}; u = entry_u; iv = entry_iv; eqs = []; facts = Init_pred.no_facts;
                 vers = Types.IntMap.empty } in
+  let entry = List.fold_left (fun st (name, id) ->
+    if Hashtbl.mem roots ("L" ^ string_of_int id) then st
+    else bind_value st name id (id_type id)) entry param_ids in
   let entry = if not prove_affine_paths then entry else
     List.fold_left (fun st (name, id) ->
       if immutable_var name id then add_declared_bounds st id (v_atom id)
