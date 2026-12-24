@@ -31,8 +31,13 @@ runs it, so that a gate that skips riscvcheck compiles them too (#1973).
 
 --soc runs another root of the same core, soc_i9_slides.tkb, in the
 takibi-hardware SoC's simulation with its framebuffer (#1628): three slides,
-changed by typed keys, each line compared with the slide file. Its controls
-are a wrong sum and a UART receive interrupt left off.
+changed by typed keys, each line compared with the slide file. Before that it
+runs a third root there, soc_i9_program.tkb, which starts the same program:
+SCREEN_SOURCE simulates the SoC, decodes what its HDMI pins send, and the frame
+that begins after the program's end must be fb_picture's to the pixel. Nobody
+cleans a cache in between, so a store of the program that stayed in one would
+be missing there. The controls are a wrong sum, a UART receive interrupt left
+off, and FB_PLANTS' fb-lost, which only the decoded frame can see.
 
 --controls also plants, in core_boot.tkb, a round that does not reset the
 table, a slot count left low, an event at every idle pass so that the hart
@@ -47,6 +52,7 @@ linked image, which must be refused before it runs."""
 import json
 import os
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -127,9 +133,21 @@ TIMEOUT = 60.0
 # The SoC (--soc): the slides root in takibi-hardware's Verilator simulation.
 SOC_LANE = "riscv32-core-soc-slides"
 SLIDES_MAIN = CORE + "soc_i9_slides.tkb"
+SOC_PROGRAM_MAIN = CORE + "soc_i9_program.tkb"
 SLIDES_FILE = os.path.join(ROOT, "kernel", "build", "slides", "core.tks")
 SOC_CYCLES = 240000000
 SOC_TIMEOUT = 3600.0
+# The program on the SoC (soc_i9_program.tkb): the driver that decodes the
+# HDMI pins, what it links from the pinned takibi-hardware checkout, and a
+# cycle bound. Both keys are typed as soon as the program has its geometry.
+SCREEN_SOURCE = CORE + "soc_screen.ml"
+SCREEN_DUNE = """(executable
+ (name soc_screen)
+ (libraries soc soc_bench soc_model fb dvi dvi_bench testlib hardcaml
+  hardcaml_verilator stdio))
+"""
+SCREEN_CYCLES = 300000000  # a limit; the run takes 193 million
+SCREEN_PROMPT = FB_LINE_SEEN.strip().decode()
 PLANTS = [
     # name, what, the text to replace, its replacement, the FAIL line's
     # reason (None: the kernel cannot say), the PASS line that must be gone
@@ -230,14 +248,51 @@ def fb_fault(registers, window):
     return None
 
 
+def ppm(pixels, palette):
+    """What a display shows of the pixels; palette: 16 colours, 3 bytes each."""
+    return b"P6 %d %d 255\n" % (FB_WIDTH, FB_HEIGHT) + b"".join(
+        palette[byte & 15] + palette[byte >> 4] for byte in pixels)
+
+
 def fb_image(path, registers, window):
     """The device's memory as a display would show it, for a person."""
     palette = [registers[at:at + 3][::-1] for at in range(
         FB_PALETTE, FB_PALETTE + 64, 4)]
     with open(path, "wb") as f:
-        f.write(b"P6 %d %d 255\n" % (FB_WIDTH, FB_HEIGHT))
-        f.write(b"".join(palette[byte & 15] + palette[byte >> 4]
-                         for byte in window[:FB_BYTES]))
+        f.write(ppm(window[:FB_BYTES], palette))
+
+
+def frame_fault(frame):
+    """What is wrong with a frame that the HDMI pins sent, or None."""
+    pixels, palette = fb_picture()
+    want = ppm(pixels, [colour.to_bytes(3, "big") for colour in palette])
+    if frame == want:
+        return None
+    if len(frame) != len(want):
+        return "a wrong size"
+    head = len(want) - 3 * FB_WIDTH * FB_HEIGHT
+    bad = [i for i in range(FB_WIDTH * FB_HEIGHT)
+           if frame[head + 3 * i:head + 3 * i + 3]
+           != want[head + 3 * i:head + 3 * i + 3]]
+    if not bad:
+        return "a wrong header"
+    at = head + 3 * bad[0]
+    return "a wrong pixel: the first of %d is (%d, %d), %s, not %s" % (
+        len(bad), bad[0] % FB_WIDTH, bad[0] // FB_WIDTH,
+        frame[at:at + 3].hex(), want[at:at + 3].hex())
+
+
+def planted_texts(files):
+    """{path: text} of a plant's files, {path: (text, replacement)}."""
+    texts = {}
+    for path, (needle, plant) in files.items():
+        with open(os.path.join(ROOT, path)) as f:
+            source = f.read()
+        if source.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (LANE, needle, path))
+        texts[path] = source.replace(needle, plant)
+    return texts
 
 
 def planted_tree(tmp, planted):
@@ -326,8 +381,9 @@ def compile_only(takibi, out):
     compile_core(takibi, os.path.join(out, "kernel"), MAIN)
     slides_write()
     compile_core(takibi, os.path.join(out, "slides"), SLIDES_MAIN)
-    report_pass("riscv32-core-compile", "the riscv32 core compiles with both "
-                "of its roots, and so does its program", compiles=3)
+    compile_core(takibi, os.path.join(out, "soc-program"), SOC_PROGRAM_MAIN)
+    report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
+                "of its roots, and so does its program", compiles=4)
     return 0
 
 
@@ -348,11 +404,119 @@ def slides_lines(deck):
     return lines[:-len(b"> \n")]
 
 
+def hardware_run(hardware, script, args, **options):
+    """A bash script in the hardware toolchain's environment, which does not
+    reach this repository's builds; "$1" is the checkout."""
+    return subprocess.run(
+        ["bash", "-c", "unset DUNE_ROOT DUNE_INVOCATION_LOCK MAKEFLAGS MFLAGS "
+         "MAKELEVEL OPAMSWITCH OPAMROOT OCAMLPATH CAML_LD_LIBRARY_PATH "
+         'OCAML_TOPLEVEL_PATH; cd "$1" && eval "$(scripts/toolchain.sh env)" '
+         "&& " + script, "soc-screen", hardware] + args,
+        stdin=subprocess.DEVNULL, capture_output=True, **options)
+
+
+def screen_build(hardware, out):
+    """SCREEN_SOURCE against the checkout's libraries, in a workspace of
+    symlinks outside both checkouts: neither gets a file."""
+    os.makedirs(out, exist_ok=True)
+    exe = os.path.join(out, "soc_screen.exe")
+    with tempfile.TemporaryDirectory(prefix="soc-screen-") as tmp:
+        for name in ("dune-project", "ip", "models", "testlib"):
+            os.symlink(os.path.join(hardware, name), os.path.join(tmp, name))
+        own = os.path.join(tmp, "screen")
+        os.mkdir(own)
+        shutil.copy(os.path.join(ROOT, SCREEN_SOURCE), own)
+        with open(os.path.join(own, "dune"), "w") as f:
+            f.write(SCREEN_DUNE)
+        done = hardware_run(hardware, 'cd "$2" && dune build --root . '
+                            "./screen/soc_screen.exe", [tmp])
+        if done.returncode:
+            sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
+            raise SystemExit("FAIL %s: %s does not build" % (SOC_LANE, SCREEN_SOURCE))
+        if os.path.exists(exe):
+            os.remove(exe)
+        shutil.copy(os.path.join(
+            tmp, "_build", "default", "screen", "soc_screen.exe"), exe)
+    return exe
+
+
+def screen_boot(hardware, exe, image):
+    """(refusal or None, UART text, frame or None, seconds) of the SoC program
+    image, up to the first whole frame after the program's end."""
+    from run_riscv32_bare_qemutest import lockstep_line
+    frame = image + ".ppm"
+    if os.path.exists(frame):
+        os.remove(frame)
+    start = time.monotonic()
+    try:
+        done = hardware_run(
+            hardware, 'exec "$2" "${@:3}"',
+            [exe, os.path.join(hardware, "_build/default/sw/linux/boot/boot.bin"),
+             os.path.join(hardware, "build/linux/boot/soc.dtb"), image,
+             "--until", END.decode(), "--frame", frame, "--max",
+             str(SCREEN_CYCLES), "--cache", os.path.join(os.path.dirname(exe), "model"),
+             "--prompt", SCREEN_PROMPT, "--input", b"".join(KEYS).decode()],
+            timeout=SOC_TIMEOUT)
+    except subprocess.TimeoutExpired as e:
+        return ("simulator did not finish within %.0fs" % SOC_TIMEOUT,
+                e.stdout or b"", None, SOC_TIMEOUT)
+    seconds = time.monotonic() - start
+    with open(image + ".sim.log", "wb") as f:
+        f.write(done.stdout + b"\n--- stderr ---\n" + done.stderr)
+    # The model's build prints first.
+    text = done.stdout.replace(b"\r", b"")
+    text = text[max(0, text.find(b"takibi kernel: ")):]
+    lockstep = lockstep_line(done.stderr)
+    if done.returncode or b"[sim] OK" not in done.stderr or lockstep is None:
+        return ("simulator exit %d: %s" % (
+            done.returncode, " | ".join(done.stderr.decode(
+                errors="replace").strip().splitlines()[-3:])), text, None, seconds)
+    print(lockstep)
+    with open(frame, "rb") as f:
+        return None, text, f.read(), seconds
+
+
+def soc_program(takibi, out, controls):
+    """/dev/fb0 on the SoC: whether the program's picture leaves the chip."""
+    from run_riscv32_bare_qemutest import hardware_checkout
+    hardware = hardware_checkout()
+    program_build(takibi, os.path.join(out, "program"))
+    exe = screen_build(hardware, os.path.join(out, "screen"))
+    name, what, files, line, fault = [p for p in FB_PLANTS if p[0] == "fb-lost"][0]
+    runs = [(None, build(takibi, os.path.join(out, "soc-program"),
+                         main=SOC_PROGRAM_MAIN, soc=True))]
+    if controls:
+        with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+            runs.append((what, build(
+                takibi, os.path.join(out, "soc-" + name), main=SOC_PROGRAM_MAIN,
+                soc=True, cwd=planted_tree(tmp, planted_texts(files)))))
+    for plant, image in runs:
+        bad, text, frame, seconds = screen_boot(hardware, exe, image)
+        sys.stdout.write(text.decode(errors="replace") + "\n")
+        seen = None if bad else frame_fault(frame)
+        if not bad and (FAIL in text or not all(
+                want in text for want in (PROGRAM_UP, line) + PROGRAM_KEYS + (END,))):
+            bad = "a required line is missing or a FAIL line is there"
+        if bad or (seen or "").startswith(fault) != (plant is not None) or (
+                plant is None and seen):
+            print("FAIL %s: %s: %s" % (SOC_LANE, plant or "/dev/fb0", bad or (
+                "the HDMI pins sent " + (seen or "the right picture"))),
+                  file=sys.stderr)
+            return False
+        print("control: %s: refused: %s" % (plant, seen) if plant else
+              "/dev/fb0: the HDMI pins sent the program's picture to the pixel "
+              "in %.2fs" % seconds)
+        sys.stdout.flush()
+    return True
+
+
 def main_soc(takibi, out, controls):
     from run_riscv32_bare_qemutest import OUT_OF_CYCLES, WRONG_LINES, boot_soc
     if os.environ.get("TAKIBI_SLIDES"):
         raise SystemExit("FAIL %s: runs on the test slides; unset "
                          "TAKIBI_SLIDES" % SOC_LANE)
+    if not soc_program(takibi, out, controls):
+        return 1
     typed = "".join(keys + "\\r" for keys, _ in harness.SLIDES_TYPED)
     kernel = slides_build(takibi, os.path.join(out, "kernel"))
     want = slides_lines(slides.test_deck())
@@ -366,10 +530,11 @@ def main_soc(takibi, out, controls):
         print("FAIL %s: %s" % (SOC_LANE, bad), file=sys.stderr)
         return 1
     if not controls:
-        report_pass(SOC_LANE, "the linked kernel drew three slides on the "
-                    "SoC, changed by typed keys that came as interrupts, and "
-                    "read back what the slide file holds, in %.2fs" % seconds,
-                    boots=1)
+        report_pass(SOC_LANE, "a program in U drew through /dev/fb0 and the "
+                    "SoC's HDMI pins sent its picture; the linked kernel drew "
+                    "three slides, changed by typed keys that came as "
+                    "interrupts, and read back what the slide file holds, in "
+                    "%.2fs" % seconds, boots=2)
         return 0
     with open(os.path.join(ROOT, SLIDES_MAIN)) as f:
         source = f.read()
@@ -393,8 +558,8 @@ def main_soc(takibi, out, controls):
                   file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
-    report_pass(SOC_LANE + "-controls", "a wrong sum and a deaf UART are "
-                "refused", boots=3)
+    report_pass(SOC_LANE + "-controls", "a wrong sum, a deaf UART and writes "
+                "to /dev/fb0 that never reach their pixels are refused", boots=5)
     return 0
 
 
@@ -572,14 +737,7 @@ def main(argv):
                           source.replace(needle, plant))
             planted.append((what, reason, broken, image))
         for name, what, files, line, fault in FB_PLANTS:
-            texts = {}
-            for path, (needle, plant) in files.items():
-                with open(os.path.join(ROOT, path)) as f:
-                    source = f.read()
-                if source.count(needle) != 1:
-                    raise SystemExit("FAIL %s-controls: %r not once in %s"
-                                     % (LANE, needle, path))
-                texts[path] = source.replace(needle, plant)
+            texts = planted_texts(files)
             with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
                 fb_planted.append((what, line, fault, build(
                     takibi, os.path.join(out, name), cwd=planted_tree(tmp, texts))))

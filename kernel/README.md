@@ -261,8 +261,10 @@ pool accounting rows matched that base.
 the takibi-hardware contract: `kernel/drivers/video/fb.tkb` is the device,
 `kernel/drivers/video/fbdev.tkb` the ioctls, and `kernel/kernel/syscall.tkb`
 the descriptor and `mmap` (`kernel/SYSCALLS.md`, rows 29 and 222). It exists
-where a platform calls `fbdev_attach` at boot, which today is the riscv32 image
-of `riscv32-core-qemu`; arm64 links
+where a platform calls `fbdev_attach` at boot, which today are two riscv32
+images: that of `riscv32-core-qemu`, whose device is made of memory, and
+`kernel/tests/riscv32_core/soc_i9_program.tkb` on the takibi-hardware SoC,
+whose HDMI pins `riscv32-core-soc-slides` decodes; arm64 links
 `kernel/drivers/video/framebuffer_absent.tkb` (`kernel/arch/@/kernel/framebuffer.tkb`
 chooses) and has no such name.
 

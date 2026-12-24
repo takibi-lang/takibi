@@ -1,0 +1,39 @@
+// The program of kernel/tests/riscv32_core/program/ as PID 1, for the images
+// of the linked riscv32 core that run one: core_boot.tkb on QEMU and
+// soc_i9_program.tkb on the takibi-hardware SoC (GitHub issues #1563, #1628).
+//
+// Current limitations (2026-12-24):
+// - Run once, last, by the boot thread: it hands the machine to the program
+//   and idles.
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/test_driver_phase.tkb";
+use "kernel/init/init_process.tkb";
+use "kernel/init/init_program.tkb";
+use "kernel/kernel/syscall.tkb";
+use "kernel/arch/@/kernel/user_entry_extern.tkb";
+
+// Written by the runner before every compile.
+private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
+
+#[test_only]
+fn core_program_run() !{unsafe} {
+    let mut driver_phase =
+        test_driver_phase_begin(kernel_test_driver_phase_premise());
+    let mut started: bool = false;
+    match kernel_process_init_create() {
+        InitProcessCreateResult::Full => {}
+        InitProcessCreateResult::Created(init) => {
+            match kernel_init_program_start(
+                    init, program_file as []const u8, bs"first\0", 1) {
+                KernelInitStartResult::NotStarted => {}
+                KernelInitStartResult::Published => { started = true; }
+            }
+        }
+    }
+    if (started == false) {
+        kernel_boot_log("FAIL riscv32 core: the program was not started\n");
+    }
+    kernel_process_boot_handoff(driver_phase);
+    kernel_boot_log("core: idle\n");
+    kernel_idle_boot_enter();
+}
