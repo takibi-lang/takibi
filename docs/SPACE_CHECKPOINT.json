@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "413dcd97fbd982675606ab327cd38241852de62eef29857b9faef9ef43198896",
-  "workload": "Issues #2227, #2209, #2137 slice 1 and #2272 in one tree, on the five compiler branches reviewed before them. The last one gives the UART receive handler its first value in the image and removes the boot code that wrote it.",
+  "source_sha256": "d333bc86fb1d0d99e44ff4ff33bf1dba5cc2705c2583bba8314b9641935a15c6",
+  "workload": "Issues #2281, #2343 and #2048: compiler sources only, on 50075199d. Previous review: issues #2308, #2185, #2301, #2288 and #2136 step 1.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The pool measurement is reused. Of 205 compile commands 148 give the same object and four native programs have new sources. The 53 arm64 kernel objects differ by the 24-byte accessor of #2227 and by #2272: 16 bytes move from bss to data, 8 bytes of read-only data are new and two boot functions are gone. No allocation changes.",
+  "assessment": "The pool measurement is reused. The compilers before and after were compared on 205 compile commands. #2281 and #2343 change no kernel object. #2048 changes two functions of the kernel, crash_snapshot_publish and diagnostic_trace_record: one dmb ishst each, and different alignment padding. The production object grows by 4 bytes of text on one platform and 16 on the other. No data and no allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }

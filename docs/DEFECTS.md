@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2616 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2617 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 294 |
+| class `worker-slip` (a slip in a worker's own procedure) | 295 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -663,4 +663,5 @@ every total and trend below leaves them out.
 | D3663 | 2026-12-24 | compiler | a program's own __udivdi3, memcpy, memmove or memset received the calls that LLVM makes by itself, whatever its body did | compiler lint | #2343 |
 | D3664 | 2026-12-24 | compiler | publish_begin cleared the commit word with a release and no store barrier after it, so on AArch64 and riscv32 another core could copy the new payload under the old sequence | test | #2048 |
 | D3665 | 2026-12-24 | worker-slip | two new tests of emitted instructions counted a frame save as a store of the record and looked for a call target that is only a relocation | test | #2343,#2048 |
+| D3666 | 2026-12-24 | worker-slip | a new test in linux_user/mem printed numbers without the use line of the print file | build check | #2343 |
 | D3702 | 2026-12-24 | compiler | with two rules together no program could publish a record behind a raw pointer in place: `publish_begin(&p.record)` asked for `unsafe`, which was called unnecessary around the argument and hid the token from the commit check around the call | test | #2137,#2159 |
