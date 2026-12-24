@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "ed5a5bbffed1360777179edc92da0e93818e95c2b8c9f8439d1bbab8283e5e9d",
-  "workload": "Issue #2209: declarations without a body for the kernel/arch/@/mm operations that neutral code calls, and the compiler rule that compares each implementation with them. Previous review: issue #1841 slice 25.",
+  "source_sha256": "588dd78f54809c968698a6ba4c89e2fc32c77d903a44cc39e8166d0d5989eb22",
+  "workload": "Issue #2137 slice 1: a reference or a slice made through a raw pointer needs unsafe. Type checker only. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The arm64 pool measurement is reused. A declaration generates no code or data: all 99 object files and images that make kernelbuild produces for QEMU and the RPi5 have the same SHA-256 as at the base commit.",
+  "assessment": "The arm64 pool measurement is reused. Every kernel object is byte for byte the same with the old and the new compiler. No data and no allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }

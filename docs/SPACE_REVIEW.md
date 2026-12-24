@@ -2529,3 +2529,12 @@ diagnostics and object are the same for 204. The other is
 `linux_user/wire_endian`, which has new lines for #2351; its old source gives
 one object with both compilers. No kernel source changes, so the pool
 measurement of the previous review is reused.
+
+## #2137 slice 1 `unsafe` for references and slices through a raw pointer (object comparison)
+
+A rule of the type checker and two native programs. No kernel source changes.
+The compile commands of both arm64 kernels, their test and fixture roots, the
+EL0 programs, the riscv32 checks and linux_user were run with the compiler
+before and after: 179 of 181 objects are byte for byte the same, and the other
+two are the native programs whose source changed. The pool measurement of the
+previous review is reused.
