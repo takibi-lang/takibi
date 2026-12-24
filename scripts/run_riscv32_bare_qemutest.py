@@ -7,7 +7,8 @@ run_riscv32_bare_qemutest.py qemu|soc|soc-fb --compile-only <takibi> <build-dir>
 
 run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     Compile kernel/tests/riscv32_bare/virt.tkb (which uses hello.tkb and
-    atomic_test.tkb, the AtomicWord operations) for riscv32 with +a, assemble start.S, link with link.ld, boot the image
+    atomic_test.tkb, the AtomicWord operations, and range_words_test.tkb, the
+    word loops of slice_copy and zero_fill, #2517) for riscv32 with +a, assemble start.S, link with link.ld, boot the image
     on QEMU virt riscv32 (-M virt -bios none), and require exactly the
     expected UART transcript and a clean exit (the SiFive test finisher's
     pass command) within the timeout. The guest takes one vCPU through
@@ -66,6 +67,8 @@ EXPECTED = ATOMIC_PASS + HELLO
 WRONG = ATOMIC_PASS + b"takibi riscv32 hellO\n"
 # QEMU only (#1934): the ns16550 console check prints first.
 CONSOLE_PASS = b"PASS ns16550 iir lsr break ier\n"
+# QEMU only (#2517): the second line of every boot, range_words_test.tkb's.
+RANGE_PASS = b"PASS range_words copy clear overlap u8 u16 u32\n"
 # The SoC's UART has no line-status source, so its check has no BREAK
 # part (#1942); it prints first there too.
 SOC_CONSOLE_PASS = b"PASS ns16550 iir ier thre\n"
@@ -110,6 +113,7 @@ _start:
 3:  j 3b
 line:
     .ascii "PASS ns16550 iir lsr break ier\\n"
+    .ascii "PASS range_words copy clear overlap u8 u16 u32\\n"
     .ascii "PASS atomic_word load store cas fetch-add\\n"
     .asciz "takibi riscv32 hello\\n"
 """
@@ -232,7 +236,8 @@ def compile_main(takibi, platform, out, main_path=None):
                   os.path.join(os.path.dirname(main_path), ATOMIC_SRC)]
         if platform == "qemu":
             # The SoC uses only console_test_tx (#1942).
-            unused.append(os.path.join(SRC, "console_test.tkb"))
+            unused += [os.path.join(SRC, name) for name in
+                       ("console_test.tkb", "range_words_test.tkb")]
     run([takibi, main_path, "--target", TRIPLE,
          # soc_i9's core is RV32IMA; the framebuffer driver multiplies
         "--features", "+m,+a" if platform == "soc-fb" else "+a",
@@ -266,6 +271,8 @@ def boot_qemu(image, expected, timeout, send_break=True):
     """Return (refusal or None, transcript, seconds)."""
     env = dict(os.environ, TAKIBI_QEMU_ARCH="riscv32")
     expected = CONSOLE_PASS + expected if send_break else expected
+    first, rest = expected.split(b"\n", 1)
+    expected = first + b"\n" + RANGE_PASS + rest
     t0 = time.monotonic()
     try:
         proc = subprocess.run(

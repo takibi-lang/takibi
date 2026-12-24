@@ -4142,6 +4142,13 @@ length mismatch shows up only in the return value, never as a trap);
 `slice_eq(a, b) -> bool` is `false` on a length mismatch, `true` iff
 every element matches. Both names are reserved (defining a `fn`/`extern
 fn` with either name is a compile error).
+The result is that of the element by element loop also when the two ranges
+overlap. How many bytes one access moves is not specified for `slice_copy`
+and `zero_fill`: elements that are integers narrower than a machine word may
+move a word at a time (GitHub issue #2517; not on AArch64). No such access
+is misaligned or touches memory outside the slices, and an `io` element keeps
+its own width. A reader on another core can therefore see any mixture of old
+and new elements, as before.
 
 **Subtyping**: a slice with a larger proven minimum is a subtype of one
 with a smaller minimum (passable wherever the smaller minimum is

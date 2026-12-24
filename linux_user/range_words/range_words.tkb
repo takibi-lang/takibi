@@ -1,0 +1,22 @@
+// GitHub issue #2517: slice_copy and zero_fill over every pair of offsets
+// within a word and every short length, run on the host, where a machine word
+// is 8 bytes. The checks are riscv32-bare-qemu's own.
+//
+// x86-64 completes a misaligned access silently, and a core that traps on one
+// is the reason for the rule. So the checks run with the processor's alignment
+// check on: a misaligned load or store ends the program with SIGBUS.
+//
+// Expected output (linux_user/range_words/range_words.expected): one line.
+
+use "linux_user/common_linux/uart.tkb";
+use "kernel/tests/riscv32_bare/range_words_test.tkb";
+
+// linux_user/common_linux/syscall.S
+extern fn linux_alignment_check(on: usize);
+
+fn app_main() {
+    linux_alignment_check(1);
+    let line = range_words_line();
+    linux_alignment_check(0);
+    for index: usize in 0..<line.len { uart_putc(line[index]); }
+}

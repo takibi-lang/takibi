@@ -5,6 +5,7 @@
 use "kernel/tests/riscv32_bare/hello.tkb";
 use "kernel/tests/riscv32_bare/atomic_test.tkb";
 use "kernel/tests/riscv32_bare/console_test.tkb";
+use "kernel/tests/riscv32_bare/range_words_test.tkb";
 
 io struct TestFinisherRegs {
     word: u32 at 0x00;
@@ -40,6 +41,7 @@ fn main() !{unsafe} {
     // First: the BREAK the runner sent is latched only until an LSR read.
     let console_line: []const u8 = console_test_line();
     uart_puts(console_line);
+    uart_puts(range_words_line());
     uart_puts(atomic_test_line());
     uart_puts(hello_line());
     uart_drain();

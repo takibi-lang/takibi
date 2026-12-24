@@ -1496,6 +1496,104 @@ let usize_lltype () =
 
 let isize_lltype () = usize_lltype ()
 
+let rec is_io_element = function
+  | TypeIo _ -> true
+  | TypeSingleton (t, _) | TypeRefined (_, _, t, _) -> is_io_element t
+  | _ -> false
+
+(* The loops of slice_copy ([src] given) and zero_fill ([src] absent) over [n]
+   elements of [el] at [dst]. Phi loops, not allocas, so that one inside a
+   while loop does not grow the stack; explicit loops, not llvm.memcpy or
+   llvm.memset, because with a dynamic length those become libcalls, a link
+   error on bare metal, and because a memcpy may not overlap.
+
+   GitHub issue #2517: elements that are integers narrower than the machine
+   word move a word at a time where that needs no luck: at least two words
+   long, and source and destination at the same offset within a word. Both are
+   tested at run time. The elements before the first aligned address and after
+   the last whole word move one by one, so no access is misaligned and none
+   leaves the slice. The result is that of the element loop even when the two
+   overlap: at the same offset their distance is 0 or at least a word.
+   AArch64 keeps the element loop: its images were measured and accepted with
+   it. So does an element of an io type, which is accessed by its own width.
+   [unaligned] is zero_fill's own aarch64 case. *)
+let emit_element_loop ?src ?(unaligned = false) ?(io = false) prefix el dst n =
+  let usz = usize_lltype () in
+  let name s = prefix ^ "_" ^ s in
+  let loop ~start ~stop ~step ty ~align =
+    let cur_f   = block_parent (insertion_block builder) in
+    let pre_bb  = insertion_block builder in
+    let cond_bb = append_block context (name "cond") cur_f in
+    let body_bb = append_block context (name "body") cur_f in
+    let exit_bb = append_block context (name "exit") cur_f in
+    ignore (build_br cond_bb builder);
+    position_at_end cond_bb builder;
+    let i_phi = build_phi [ (start, pre_bb) ] (name "i") builder in
+    let cmp = build_icmp Icmp.Ult i_phi stop (name "cmp") builder in
+    ignore (build_cond_br cmp body_bb exit_bb builder);
+    position_at_end body_bb builder;
+    let aligned i = Option.iter (fun a -> set_alignment a i) align in
+    let v = match src with
+      | None -> const_null ty
+      | Some src ->
+          let sp = build_gep el src [| i_phi |] (name "sp") builder in
+          let v = build_load ty sp (name "v") builder in
+          aligned v; v in
+    let dp = build_gep el dst [| i_phi |] (name "dp") builder in
+    aligned (build_store v dp builder);
+    let i_next = build_add i_phi (const_int usz step) (name "next") builder in
+    add_incoming (i_next, insertion_block builder) i_phi;
+    ignore (build_br cond_bb builder);
+    position_at_end exit_bb builder in
+  let elements start stop =
+    loop ~start ~stop ~step:1 el ~align:(if unaligned then Some 1 else None) in
+  let zero = const_int usz 0 in
+  let word_bits = integer_bitwidth usz in
+  let narrow = match classify_type el with
+    | TypeKind.Integer ->
+        let bits = integer_bitwidth el in
+        bits >= 8 && bits < word_bits && bits land (bits - 1) = 0
+    | _ -> false in
+  if io || not narrow || starts_with (target_triple !the_module) "aarch64" then
+    elements zero n
+  else begin
+    let bytes = word_bits / 8 and size = integer_bitwidth el / 8 in
+    let per_word = bytes / size in
+    let mask = const_int usz (bytes - 1) in
+    let long = build_icmp Icmp.Uge n (const_int usz (2 * per_word))
+      (name "long") builder in
+    let at = build_ptrtoint dst usz (name "at") builder in
+    let by_words = match src with
+      | None -> long
+      | Some src ->
+          let from = build_ptrtoint src usz (name "from") builder in
+          let apart = build_and (build_xor at from (name "xor") builder) mask
+            (name "apart") builder in
+          build_and long (build_icmp Icmp.Eq apart zero (name "same") builder)
+            (name "by_words") builder in
+    let pre_bb  = insertion_block builder in
+    let cur_f   = block_parent pre_bb in
+    let word_bb = append_block context (name "words") cur_f in
+    let rest_bb = append_block context (name "rest") cur_f in
+    ignore (build_cond_br by_words word_bb rest_bb builder);
+    position_at_end word_bb builder;
+    (* The elements before the first word boundary: fewer than per_word. *)
+    let head = build_udiv
+      (build_and (build_neg at (name "neg") builder) mask (name "gap") builder)
+      (const_int usz size) (name "head") builder in
+    elements zero head;
+    let whole = build_and (build_sub n head (name "left") builder)
+      (const_int usz (- per_word)) (name "whole") builder in
+    let words_end = build_add head whole (name "words_end") builder in
+    loop ~start:head ~stop:words_end ~step:per_word usz ~align:(Some bytes);
+    let done_bb = insertion_block builder in
+    ignore (build_br rest_bb builder);
+    position_at_end rest_bb builder;
+    let start = build_phi [ (zero, pre_bb); (words_end, done_bb) ]
+      (name "start") builder in
+    elements start n
+  end
+
 type dma_cache_op = CacheClean | CacheInvalidate
 
 (* Cortex-M7 exposes cache-line maintenance through the memory-mapped SCB
@@ -6043,42 +6141,21 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
   | Call ("slice_copy", [d_e; s_e]) ->
       (* Builtin (see type_inf.ml's Call case for the full semantics
          contract): copy min(dst.len, src.len) elements forward, return the
-         count as usize. The loop is built with a phi, NOT an alloca, so a
-         slice_copy inside a while loop does not grow the stack per
-         iteration. An explicit loop rather than llvm.memcpy: with a
-         dynamic length the intrinsic lowers to a memcpy libcall, a link
-         error on bare-metal (same reason run_optimizations excludes the
-         loop-idiom pass). *)
+         count as usize. *)
       let (dt, dv) = gen_expr locals d_e in
-      let (_,  sv) = gen_expr locals s_e in
+      let (st, sv) = gen_expr locals s_e in
       let elem_ty = match dt with
         | TypeSlice (el, _, _) -> el
         | _ -> raise (Error "BUG: slice_copy on non-slice (type_inf should reject)")
       in
-      let usz  = usize_lltype () in
       let dptr = slice_ptr dv and dlen = slice_len dv in
       let sptr = slice_ptr sv and slen = slice_len sv in
       let lt = build_icmp Icmp.Ult dlen slen "sc_lt" builder in
       let n  = build_select lt dlen slen "sc_n" builder in
-      let cur_f   = block_parent (insertion_block builder) in
-      let pre_bb  = insertion_block builder in
-      let cond_bb = append_block context "sc_cond" cur_f in
-      let body_bb = append_block context "sc_body" cur_f in
-      let exit_bb = append_block context "sc_exit" cur_f in
-      ignore (build_br cond_bb builder);
-      position_at_end cond_bb builder;
-      let i_phi = build_phi [ (const_int usz 0, pre_bb) ] "sc_i" builder in
-      let cmp = build_icmp Icmp.Ult i_phi n "sc_cmp" builder in
-      ignore (build_cond_br cmp body_bb exit_bb builder);
-      position_at_end body_bb builder;
-      let sp = build_gep (ltype_of_ast elem_ty) sptr [| i_phi |] "sc_sp" builder in
-      let v  = build_load (ltype_of_ast elem_ty) sp "sc_v" builder in
-      let dp = build_gep (ltype_of_ast elem_ty) dptr [| i_phi |] "sc_dp" builder in
-      ignore (build_store v dp builder);
-      let i_next = build_add i_phi (const_int usz 1) "sc_next" builder in
-      add_incoming (i_next, insertion_block builder) i_phi;
-      ignore (build_br cond_bb builder);
-      position_at_end exit_bb builder;
+      let io = is_io_element elem_ty || (match st with
+        | TypeSlice (el, _, _) -> is_io_element el
+        | _ -> false) in
+      emit_element_loop ~src:sptr ~io "sc" (ltype_of_ast elem_ty) dptr n;
       (TypeUsize, n)
 
   | Call ("assume_init", [_]) ->
@@ -6090,9 +6167,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
   | Call ("zero_fill", [d_e]) ->
       (* GitHub issue #203 (sync rule with type_inf.ml's Call case): store
          zero over every byte of the destination, padding included. A
-         slice is cleared element by element in a phi loop, as slice_copy
-         is, so a dynamic length never becomes a memset libcall on bare
-         metal; a pointee is one store of its LLVM zero value.
+         slice is cleared by emit_element_loop, as slice_copy copies; a
+         pointee is one store of its LLVM zero value.
          GitHub issue #2282: such a store writes the fields only. A type
          with bytes between or after its fields is cleared by integer
          stores of its alignment's width over its whole size instead. *)
@@ -6115,28 +6191,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
             Some (integer_type context (8 * width),
                   Int64.div (Llvm_target.DataLayout.abi_size t dl) (Int64.of_int width))
         | _ -> None in
-      let clear_loop el dptr n ~unaligned =
-        let usz = usize_lltype () in
-        let cur_f   = block_parent (insertion_block builder) in
-        let pre_bb  = insertion_block builder in
-        let cond_bb = append_block context "zf_cond" cur_f in
-        let body_bb = append_block context "zf_body" cur_f in
-        let exit_bb = append_block context "zf_exit" cur_f in
-        ignore (build_br cond_bb builder);
-        position_at_end cond_bb builder;
-        let i_phi = build_phi [ (const_int usz 0, pre_bb) ] "zf_i" builder in
-        let cmp = build_icmp Icmp.Ult i_phi n "zf_cmp" builder in
-        ignore (build_cond_br cmp body_bb exit_bb builder);
-        position_at_end body_bb builder;
-        let dp = build_gep el dptr [| i_phi |] "zf_dp" builder in
-        let zero_store = build_store (const_null el) dp builder in
-        (* Slicing makes no new alignment promise. The backend can
-           split the store in the existing MMU-off strict-align closure. *)
-        if unaligned then set_alignment 1 zero_store;
-        let i_next = build_add i_phi (const_int usz 1) "zf_next" builder in
-        add_incoming (i_next, insertion_block builder) i_phi;
-        ignore (build_br cond_bb builder);
-        position_at_end exit_bb builder in
+      (* Slicing makes no new alignment promise. The backend can split an
+         unaligned store in the existing MMU-off strict-align closure. *)
+      let clear_loop ?io el dptr n ~unaligned =
+        emit_element_loop ~unaligned ?io "zf" el dptr n in
       (match strip dt with
        | TypeSlice (elem_ty, min_len, access) ->
            let usz = usize_lltype () in
@@ -6180,6 +6238,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                       word, build_mul (slice_len dv) (const_of_int64 usz count false)
                         "zf_words" builder) in
            clear_loop el dptr n ~unaligned:(Option.is_some words)
+             ~io:(is_io_element elem_ty)
        | TypePtr t | TypeRefMut t ->
            let whole = ltype_of_ast t in
            (match units whole with

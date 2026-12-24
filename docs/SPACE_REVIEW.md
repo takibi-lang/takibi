@@ -3196,3 +3196,17 @@ arm64: no source of the four linked kernels changes. riscv32: `entry.S` grows by
 nine instructions; no data, BSS, stack or allocation changes, and the core image
 on QEMU keeps its 943 allocator pages and 108 processes. The measurements of the
 section before are reused.
+
+## #2517 word loops for slice_copy and zero_fill (linked riscv32 images)
+
+arm64: code generation is unchanged there, so the four linked kernels stay as
+they are. riscv32: a copy of bytes takes about 120 bytes of text more at each of
+its places. The text of the core image grows by 6916 bytes and that of the
+slides image by 7044, 0.4 percent of an image that may have 6225920 bytes in the
+flash. No data, BSS or stack object changes size. The core image keeps its 943
+allocator pages; in the slides image the longer text carries the stack block
+over its 32 KiB alignment again, and the allocator has 791 pages where it had
+799. One shared routine would be smaller and was not chosen: it costs a call for
+the many short copies and a symbol that the call graph and stack checks would
+have to know. For that, boot and five slides take 61.0 million instructions on
+QEMU where they took 90.1. Adopted.

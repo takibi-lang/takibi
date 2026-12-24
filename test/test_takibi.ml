@@ -20758,6 +20758,51 @@ let codegen_tests = [
            (contains_substring body "store i8 0" &&
             not (contains_substring body "store i64 0"))) ["tail"; "dynamic"; "shadow"]);
 
+  (* GitHub issue #2517: the byte loops were half of the riscv32 kernel's
+     instructions. What the loops do is linux_user/range_words' question. *)
+  Alcotest.test_case "slice_copy and zero_fill move narrow integers by words" `Quick
+    (fun () ->
+       let shapes ~triple ~features word =
+         ignore (Llvm_gen.setup_target ~triple ~features ());
+         ignore (gen_codegen {|
+           struct Pair { a: u16; b: u8; }
+           fn bytes(d: []u8, s: []const u8) { slice_copy(d, s); }
+           fn halves(d: []u16, s: []const u16) { slice_copy(d, s); }
+           fn ranged(d: []{0..<9 as u8}, s: []const {0..<9 as u8}) { slice_copy(d, s); }
+           fn wides(d: []u64, s: []const u64) { slice_copy(d, s); }
+           fn bools(d: []bool, s: []const bool) { slice_copy(d, s); }
+           fn pairs(d: []Pair, s: []const Pair) { slice_copy(d, s); }
+           fn devices(d: []io u8, s: []const io u8) { slice_copy(d, s); }
+           fn clear_bytes(d: []u8) { zero_fill(d); }
+           fn clear_halves(d: []u16) { zero_fill(d); }
+           fn clear_wides(d: []u64) { zero_fill(d); }
+           fn clear_devices(d: []io u8) { zero_fill(d); }
+         |});
+         let ir name =
+           match Hashtbl.find_opt Llvm_gen.functions name with
+           | Some (_, fn) -> Llvm.string_of_llvalue fn
+           | None -> Alcotest.failf "missing function %s" name in
+         (* The word access says its alignment, and a test stands before it. *)
+         let words name =
+           let body = ir name in
+           contains_substring body (Printf.sprintf "store i%d " word) &&
+           contains_substring body (Printf.sprintf ", align %d" (word / 8)) &&
+           contains_substring body "_long = icmp uge" in
+         let check expected name =
+           Alcotest.(check bool) (triple ^ " " ^ name) expected (words name) in
+         let by_words = not (String.starts_with ~prefix:"aarch64" triple) in
+         List.iter (check by_words)
+           ["bytes"; "halves"; "ranged"; "clear_bytes"; "clear_halves"];
+         List.iter (check false)
+           ["wides"; "bools"; "pairs"; "devices"; "clear_wides"; "clear_devices"];
+         List.iter (fun name ->
+           Alcotest.(check bool) (triple ^ " offsets compared: " ^ name) by_words
+             (contains_substring (ir name) "sc_same = icmp eq"))
+           ["bytes"; "halves"; "ranged"] in
+       shapes ~triple:"riscv32-unknown-none-elf" ~features:"+m,+a" 32;
+       shapes ~triple:"x86_64-pc-linux-gnu" ~features:"" 64;
+       shapes ~triple:"aarch64-none-elf" ~features:"" 64);
+
   Alcotest.test_case
     "offsetof uses the target DataLayout for normal and packed structs"
     `Quick

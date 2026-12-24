@@ -210,6 +210,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/protocol_snapshot/proto
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/protocol_tx/protocol_tx.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/protocol_txrx/protocol_txrx.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/publish/publish.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/range_words/range_words.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/record_loans/record_loans.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/ref_type/ref_type.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/refcount_slotmap/refcount_slotmap.tkb

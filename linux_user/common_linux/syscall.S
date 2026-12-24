@@ -18,6 +18,19 @@ linux_syscall:
     syscall
     ret
 
+    // GitHub issue #2517: linux_alignment_check(on) sets or clears the
+    // processor's alignment check (EFLAGS.AC). While it is on, a misaligned
+    // load or store ends the program with SIGBUS.
+    .global linux_alignment_check
+linux_alignment_check:
+    pushfq
+    andq $~0x40000, (%rsp)
+    test %rdi, %rdi
+    jz 1f
+    orq $0x40000, (%rsp)
+1:  popfq
+    ret
+
     .global linux_exit
 linux_exit:
     mov $60, %rax
