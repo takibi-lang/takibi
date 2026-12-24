@@ -44,3 +44,27 @@ The longest hold seen is 27 us with the change. In the base the linking hold
 reached 16 us; the longest pid hold was not recorded. Most of the time is the
 walk that checks that the pid is free. The hold is longer on purpose: a signal
 sent during a fork must find either no child or a complete one.
+
+## Fixed fields, handles and the backing handle's two copies (2026-12-24)
+
+The pid, start time, kind and stack base, the handles of the fd context and
+the image record, and the address-space backing's handle move into cells that
+are private to `process_fixed_state.tkb`, `process_handle_state.tkb` and
+`process_backing_state.tkb`. The backing's handle is kept twice, once for the
+run lock and once for the process itself. Base: `f29a8f597`, the change above.
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | ---: | ---: | ---: | ---: |
+| text, production | 713612 | 714540 | 4158704 | 4159696 |
+| text, test root | 960820 | 961620 | 4406740 | 4407748 |
+| data, production | 3152 | 3152 | 4232 | 4232 |
+| bss, production | 1343488 | 1343488 | 1748992 | 1748992 |
+
+No data, BSS or read-only symbol changes its size, and the start of usable
+RAM does not move. `ProcessRecord` grows from 2760 to 2784 bytes, 16 of them
+the second copy of the handle. A chunk still holds five records.
+
+The end of a process takes the run lock once more than before: its teardown
+reads the image record's handle in a hold, where it read it without the lock.
+The two releases read and clear their handle in the one hold that used to
+clear it. No program was timed on the RPi5 for this step.
