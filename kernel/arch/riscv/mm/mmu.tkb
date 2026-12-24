@@ -12,15 +12,16 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 // are in mm/mmu_space.tkb, since the harness links this file without
 // kernel/mm; the process stack window's slots are in mm/stack_slot.tkb.
 //
-// Current limitations (2026-12-22):
-// - mmu_asid_bits may only run with translation on. The privileged spec
-//   leaves a nonzero satp field with MODE = Bare UNSPECIFIED, but
-//   kernel/mm/asid.tkb's asid_init calls it before the first root exists;
-//   no riscv image runs asid_init yet.
-// - The takibi-hardware core implements no ASID bits (ASIDLEN 0), and
-//   kernel/mm/asid.tkb has no mode for that yet. mmu_activate_root is
-//   ready for it: it flushes when satp did not keep the ASID, and always
-//   for ASID 0. mm/mmu_space.tkb names what else such a mode must settle.
+// Current limitations (2026-12-24):
+// - kernel/mm/asid.tkb's asid_init calls mmu_asid_bits before the first root
+//   exists. The privileged spec leaves a nonzero satp field with MODE = Bare
+//   UNSPECIFIED, so the width it reads there is what QEMU and the
+//   takibi-hardware core do, not what the spec promises.
+// - On a hart without ASID bits (ASIDLEN 0, the takibi-hardware core) the
+//   numbers are software's only and every switch flushes this hart's TLB. A
+//   hart with exactly one ASID bit has no number to give a second root:
+//   kernel/mm/asid.tkb starts at 2, so its first process start would ask for
+//   a rollover for ever. No hart this kernel runs on has one.
 // - The static stacks have no guard pages: no riscv linker script lays out
 //   the stack runs arm64's mmu_identity_page_is_stack_guard names.
 // - Every flush here is THIS hart only (mmu_tlb_invalidate_all, the
@@ -34,28 +35,41 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 //   them all; on riscv each stopped hart must sfence.vma before it runs
 //   user code again (D58: a remote fence is an IPI plus a local
 //   sfence.vma). That step belongs to the riscv world-stop path (#1841
-//   plan slice 8) and is not built yet; no riscv image runs asid.tkb.
+//   plan slice 8) and is not built yet; the riscv images
+//   that run asid.tkb have one hart.
 
 private const SV32_SATP_ASID_SHIFT: usize = 22;
 private const SV32_SATP_ASID_MASK: usize = 0x1FF;
+private const SV32_SATP_ASID_BITS: usize = 9;
 
-// The ASID width this hart implements, from 0 to 9 bits on Sv32 (ASIDLEN):
-// write ones to satp.ASID, read back which bits stuck, restore satp, as
-// Linux's riscv asids_init does. The root and mode are unchanged, so the
-// translation in use is the same; the flush drops entries the probe's
-// ASID may have tagged.
-fn mmu_asid_bits() -> usize {
-    let old: usize = csrr_satp();
-    csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT));
-    let mut field: usize = (csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK;
-    csrw_satp(old);
-    sfence_vma();
+// The width of the numbers kernel/mm/asid.tkb hands out, from the satp.ASID
+// bits that stuck. A hart that keeps none still gets the full field's
+// numbers: with a width of 0 the allocator had no number for any process, and
+// each start asked for a rollover until the stack ran into .bss (defect
+// D3644). Such a number never reads back from satp, so mmu_activate_root
+// flushes on every switch, as Linux does when it has too few ASIDs.
+fn sv32_asid_number_bits(kept: usize) -> usize {
+    if (kept == 0) { return SV32_SATP_ASID_BITS; }
+    let mut field: usize = kept;
     let mut bits: usize = 0;
     while ((field & 1) != 0) {
         bits = bits + 1;
         field = field >> 1;
     }
     return bits;
+}
+
+// Write ones to satp.ASID, read back which bits stuck, restore satp, as
+// Linux's riscv asids_init does. The root and mode are unchanged, so the
+// translation in use is the same; the flush drops entries the probe's
+// ASID may have tagged.
+fn mmu_asid_bits() -> usize {
+    let old: usize = csrr_satp();
+    csrw_satp(old | (SV32_SATP_ASID_MASK << SV32_SATP_ASID_SHIFT));
+    let kept: usize = (csrr_satp() >> SV32_SATP_ASID_SHIFT) & SV32_SATP_ASID_MASK;
+    csrw_satp(old);
+    sfence_vma();
+    return sv32_asid_number_bits(kept);
 }
 
 // Every TLB entry on this hart, every ASID (see the limitation above).

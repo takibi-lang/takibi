@@ -1142,7 +1142,10 @@ fn mmu_check() {
     let satp: usize = csrr_satp();
     if (mmu_root_table_of(satp) != sv32_root_physical()
             || ((satp >> 22) & 0x1FF) != HARNESS_ASID
-            || mmu_asid_bits() != QEMU_ASID_BITS || csrr_satp() != satp) {
+            || mmu_asid_bits() != QEMU_ASID_BITS || csrr_satp() != satp
+            // D3644: QEMU keeps all nine bits, the takibi-hardware core none.
+            || sv32_asid_number_bits(0) != 9 || sv32_asid_number_bits(0x1FF) != 9
+            || sv32_asid_number_bits(0xF) != 4) {
         uart_puts(mmu_satp_fail_line());
         stop();
     }

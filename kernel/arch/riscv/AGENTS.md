@@ -53,7 +53,9 @@ tables. A device needs its megapage in
 a driver touches it with translation on.
 
 The takibi-hardware core implements no ASID bits (ASIDLEN 0); QEMU has all
-nine. Code that depends on an ASID must hold on both.
+nine. Code that depends on an ASID must hold on both. On the core
+`mmu_asid_bits` still reports nine: `kernel/mm/asid.tkb`'s numbers are then
+software's only, and `mmu_activate_root` flushes on every switch.
 
 ## Assembly is a leaf
 
