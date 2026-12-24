@@ -31284,7 +31284,7 @@ fn check() {
             noinline fn other(p: *u8) -> i32 { return memcmp(p, p, 1) + bcmp(p, p, 1); }" ();
          let has name attr = match Llvm.lookup_function name !Llvm_gen.the_module with
            | Some f -> Array.exists (fun a -> Llvm.repr_of_attr a = attr)
-                         (Llvm.function_attrs f Llvm.AttrIndex.Function)
+                         (Llvm_ext.Safe.function_attrs f Llvm.AttrIndex.Function)
            | None -> Alcotest.failf "no function %s" name in
          let own_calls = Llvm.AttrRepr.String ("no-builtins", "")
          and kept = Llvm.AttrRepr.Enum (Llvm.enum_attr_kind "nobuiltin", 0L) in

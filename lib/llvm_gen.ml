@@ -8603,7 +8603,7 @@ let refuse_llvm_callee_names prog =
   let refuse loc what name hint =
     (* The compiler's own source has the names it needs (__region_claim). *)
     if llvm_calls_by_name name
-       && not (String.starts_with ~prefix:"<" loc.Lexing.pos_fname) then
+       && not (String.starts_with ~prefix:"<" (Ast.source_file_of_loc loc)) then
       raise (Types.TypeError (loc, Printf.sprintf
         "%s cannot be named '%s': LLVM emits calls of that name by itself, \
          and they would run this definition; use another name%s"
