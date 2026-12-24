@@ -126,7 +126,7 @@ fn asid_init() !{mmu_off, unsafe} {
     // No mutex_init for the cell's lock; see kernel/lib/mutex.tkb.
     // 1 << 16 is 65536 numbers, of which 65535 are assignable.
     asid_boot_config_initialize(mmu_asid_bits());
-    // locked_cell_load_boot, not locked_cell_value: this runs with the
+    // locked_cell_load_boot, not locked_cell_load: this runs with the
     // MMU off, where spin_lock is unavailable by architecture rather than
     // by choice (no exclusives on Device-typed memory) and unnecessary
     // besides -- PSCI has not been asked for a second core yet.

@@ -37,7 +37,7 @@
 //      since `locks` is rejected on an `!{interrupt}` function -- but that
 //      rejection fires only on the ANNOTATION, and no function in this
 //      kernel declares `!{locks}`. An interrupt handler calling
-//      pool_lock_acquire today compiles. GitHub issue #449 owns both the
+//      mutex_acquire today compiles. GitHub issue #449 owns both the
 //      rule and the annotations that would give it teeth.
 //
 // Legs 1 and 2 are numbers, declared here, asserted at every site whose

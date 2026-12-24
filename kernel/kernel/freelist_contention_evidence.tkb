@@ -37,7 +37,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/peer_tick_window.tkb";
 use "kernel/lib/peer_round.tkb";
 use "kernel/lib/freelist.tkb";
-use "kernel/lib/pool_lock.tkb";
+use "kernel/lib/locked_cell.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/number.tkb";
 
@@ -54,7 +54,15 @@ must_use variant FreelistProbeRendezvousResult {
     TimedOut;
 }
 
-private let mut freelist_probe: FreelistCore(FREELIST_CONTENTION_SLOTS);
+// The chain and phase 2's lock. The primitive still has none -- that is
+// deliberate, see freelist.tkb -- so what phase 2 demonstrates is the CALLER
+// holding one, which is the arrangement kernel/mm/page.tkb uses for the free
+// chain that matters (GitHub issue #479). Phase 1 takes the unlocked guard
+// (GitHub issue #2476): no lock, every core at once, the race is expected.
+struct FreelistProbeChain {
+    private core: FreelistCore(FREELIST_CONTENTION_SLOTS);
+}
+private let mut freelist_probe: LockedCell(FreelistProbeChain);
 private let mut freelist_probe_ready: AtomicWord;
 // Bit zero opens admission; each other bit records a registered peer.
 // The zero-initialized gate starts closed and empty.
@@ -92,11 +100,6 @@ enum FreelistProbeProgress {
 // double hand-out this probe exists to catch.
 private let mut freelist_probe_held: [AtomicWord; FREELIST_CONTENTION_SLOTS];
 
-// Phase 2's lock. The primitive still has none -- that is deliberate, see
-// freelist.tkb -- so what phase 2 demonstrates is the CALLER holding one,
-// which is the arrangement kernel/mm/page.tkb now uses for the free chain
-// that matters (GitHub issue #479).
-private let mut freelist_probe_lock: Mutex;
 // 0 = phase 1, no lock, the race is expected. 1 = phase 2, locked.
 private let mut freelist_probe_locked_phase: AtomicWord;
 
@@ -243,7 +246,8 @@ private fn freelist_probe_rendezvous(cpu: usize, sequence: usize,
     return FreelistProbeRendezvousResult::TimedOut;
 }
 
-private fn freelist_probe_record_pop(result: FreelistPopResult,
+private fn freelist_probe_record_pop(core: &mut FreelistCore(FREELIST_CONTENTION_SLOTS),
+                                     result: FreelistPopResult,
                                      cpu: usize, sequence: usize)
         -> bool !{unsafe} {
     match result {
@@ -280,7 +284,7 @@ private fn freelist_probe_record_pop(result: FreelistPopResult,
                 atomic_word_store(
                     freelist_probe_held_address(index), 0);
             }
-            freelist_core_remove(&freelist_probe, owner);
+            freelist_core_remove(core, owner);
             return true;
         }
     }
@@ -295,16 +299,19 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
                 cpu, sequence, &freelist_probe_arrived) {
             FreelistProbeRendezvousResult::TimedOut => {}
             FreelistProbeRendezvousResult::Met => {
-                let flags: usize =
-                    pool_lock_acquire(0, &freelist_probe_lock);
-                taken = freelist_probe_record_pop(
-                    freelist_core_insert(&freelist_probe),
-                    cpu, sequence);
-                pool_lock_release(0, &freelist_probe_lock, flags);
+                let guard = locked_cell_take(&freelist_probe);
+                let chain = locked_cell_record(guard, &freelist_probe);
+                let core: &mut FreelistCore(FREELIST_CONTENTION_SLOTS) = &chain.core;
+                let popped = freelist_core_insert(core);
+                taken = freelist_probe_record_pop(core, popped, cpu, sequence);
+                locked_cell_give(&freelist_probe, guard);
             }
         }
     } else {
-        match freelist_core_insert_probe_begin(&freelist_probe) {
+        let unlocked = locked_cell_take_unlocked(&freelist_probe);
+        let chain = locked_cell_record_unlocked(unlocked, &freelist_probe);
+        let core: &mut FreelistCore(FREELIST_CONTENTION_SLOTS) = &chain.core;
+        match freelist_core_insert_probe_begin(core) {
             FreelistPopProbeBeginResult::Empty => {
                 match freelist_probe_rendezvous(
                         cpu, sequence, &freelist_probe_arrived) {
@@ -312,7 +319,7 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
                     FreelistProbeRendezvousResult::Met => {}
                 }
                 taken = freelist_probe_record_pop(
-                    FreelistPopResult::Empty, cpu, sequence);
+                    core, FreelistPopResult::Empty, cpu, sequence);
             }
             FreelistPopProbeBeginResult::Pending(pending) => {
                 match freelist_probe_rendezvous(
@@ -321,14 +328,13 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
                         freelist_core_insert_probe_cancel(pending);
                     }
                     FreelistProbeRendezvousResult::Met => {
-                        taken = freelist_probe_record_pop(
-                            freelist_core_insert_probe_commit(
-                                &freelist_probe, pending),
-                            cpu, sequence);
+                        let popped = freelist_core_insert_probe_commit(core, pending);
+                        taken = freelist_probe_record_pop(core, popped, cpu, sequence);
                     }
                 }
             }
         }
+        locked_cell_give_unlocked(&freelist_probe, unlocked);
     }
     // Outside the lock in phase 2, and in the same place in phase 1 so the
     // two phases differ by exactly one thing.
@@ -395,7 +401,11 @@ private fn freelist_probe_open(proof: sink FreelistProbeQuiesced[&freelist_probe
     atomic_word_store(freelist_probe_overlap_address(), 0);
     peer_round_reset(&freelist_probe_arrived);
     peer_round_reset(&freelist_probe_marked);
-    freelist_core_init(&freelist_probe);
+    let guard = locked_cell_take(&freelist_probe);
+    let chain = locked_cell_record(guard, &freelist_probe);
+    let core: &mut FreelistCore(FREELIST_CONTENTION_SLOTS) = &chain.core;
+    freelist_core_init(core);
+    locked_cell_give(&freelist_probe, guard);
     if (locked) {
         atomic_word_store(freelist_probe_locked_phase_address(), 1);
     } else {

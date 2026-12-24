@@ -636,7 +636,7 @@ must_use variant IntrusivePoolGrowResult {
 // a lock and said in a comment that the lock covered it; nothing checked
 // that, and a new read anywhere in this 2000-line file would have
 // compiled. The count is a private field of LockedCell, so the only way
-// to reach it is locked_cell_value, which needs the guard.
+// to reach it is locked_cell_load or locked_cell_store, which needs the guard.
 //
 // A LEAF lock, and the earlier note in this file guessing it would need
 // the pool's own was wrong: the count is touched in exactly one place,
@@ -676,9 +676,8 @@ private let mut intrusive_pool_tag_cell: LockedCell(usize);
 // reported it, which is how the mistake was found rather than shipped.
 private fn intrusive_pool_mint_tag() -> usize {
     let guard = locked_cell_take(&intrusive_pool_tag_cell);
-    let minted = locked_cell_value(guard, &intrusive_pool_tag_cell);
-    let tag: usize = *minted + 1;
-    *minted = tag;
+    let tag: usize = locked_cell_load(guard, &intrusive_pool_tag_cell) + 1;
+    locked_cell_store(guard, &intrusive_pool_tag_cell, tag);
     locked_cell_give(&intrusive_pool_tag_cell, guard);
     return tag;
 }
@@ -696,16 +695,14 @@ private fn intrusive_pool_mint_tag() -> usize {
 // expressible anyway.
 fn intrusive_pool_tag_counter() -> usize {
     let guard = locked_cell_take(&intrusive_pool_tag_cell);
-    let minted = locked_cell_value(guard, &intrusive_pool_tag_cell);
-    let count: usize = *minted;
+    let count: usize = locked_cell_load(guard, &intrusive_pool_tag_cell);
     locked_cell_give(&intrusive_pool_tag_cell, guard);
     return count;
 }
 
 fn intrusive_pool_tag_counter_restore(value: usize) {
     let guard = locked_cell_take(&intrusive_pool_tag_cell);
-    let minted = locked_cell_value(guard, &intrusive_pool_tag_cell);
-    *minted = value;
+    locked_cell_store(guard, &intrusive_pool_tag_cell, value);
     locked_cell_give(&intrusive_pool_tag_cell, guard);
 }
 

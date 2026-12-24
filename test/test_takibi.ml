@@ -43190,6 +43190,38 @@ let unlocked_cell_guard_tests =
       "fn f() !{unsafe} { let mut g: LockedCellUnlocked[&cell] = { 0 }; locked_cell_give_unlocked(&cell, g); }";
   ]
 
+(* GitHub issue #2476: locked_cell_record lends a cell's struct as `&mut`. Its
+   one cast is inside the cell's file; the compiler ties the result to the
+   guard of that cell. *)
+let locked_cell_record_tests =
+  let files code =
+    List.filter (fun (file, _) ->
+      file <> "kernel/drivers/serial/platform_uart_common.tkb")
+      (production_uart_registration_files "")
+    @ [("record-probe.tkb",
+        "struct Links { next: [usize; 4]; }\nstruct Rec { count: usize; links: Links; }\n\
+         let mut cell: LockedCell(Rec);\nlet mut other: LockedCell(Rec);\n\
+         fn bump(l: &mut Links) { l.next[2] = 7; }\n" ^ code)] in
+  let on name run = Alcotest.test_case name `Quick
+    (fun () -> with_codegen_target "aarch64-none-elf" run) in
+  let good name code = on name (fun () -> ignore (infer_files (files code))) in
+  let bad name message code =
+    on name (expect_type_error_files message (files code)) in
+  [
+    good "a part of the record goes to a callee by &mut"
+      "fn f() -> usize !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); bump(&r.links); r.count = 1; let n = r.links.next[2]; locked_cell_give(&cell, g); return n; }";
+    good "the same under the unlocked guard"
+      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); let r = locked_cell_record_unlocked(g, &cell); bump(&r.links); locked_cell_give_unlocked(&cell, g); }";
+    bad "another cell's guard is refused" "static value mismatch: &other vs &cell"
+      "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &other); r.count = 1; locked_cell_give(&cell, g); }";
+    bad "the record is not used after the give" "pointer 'r' is derived from linear value 'g'"
+      "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); locked_cell_give(&cell, g); r.count = 1; }";
+    bad "a part of the record is not used after the give" "is derived from linear value 'g'"
+      "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); let l: &mut Links = &r.links; locked_cell_give(&cell, g); bump(l); }";
+    bad "the unlocked guard does not open the locked record" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
+      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); let r = locked_cell_record(g, &cell); r.count = 1; locked_cell_give_unlocked(&cell, g); }";
+  ]
+
 (* GitHub issue #1567: an untyped constant expression beside a 64-bit
    operand with no width hint (a comparison's operands) lowered at i32 and
    was zero-extended beside an unsigned sibling, so `v > (0 - 4)` on a usize
@@ -47695,6 +47727,7 @@ let named_groups_unisolated = [
   "held-guard", held_guard_tests;
   "irq-guard-order", irq_order_tests;
   "unlocked-cell-guard", unlocked_cell_guard_tests;
+  "locked-cell-record", locked_cell_record_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;

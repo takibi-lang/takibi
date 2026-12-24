@@ -27,6 +27,10 @@ kernel/drivers/net/virtio_net.tkb
 # virtio_net: 1 site left, DDB used-index read, #1164 (its queues are a
 # typed global written through checked indexes since 2026-10-28, #637).
 kernel/kernel/stack_poison.tkb
+kernel/lib/locked_cell.tkb
+# locked_cell: the value of a cell as a `&mut` record under its guard, one
+# site for the lock and one for the unlocked guard (#2476). The two casts of
+# memory_map.tkb and the freelist probe go through them.
 kernel/mm/memory_map.tkb
 kernel/mm/user_memory.tkb
 kernel/platform/qemu/device_map.tkb

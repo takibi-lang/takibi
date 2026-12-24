@@ -76,27 +76,33 @@ fn locked_cell_roundtrip() -> i32 !{unsafe} {
 }
 
 // A guarded three-word record copy survives unlock without retaining storage.
-struct LockedRecord { value: usize; words: [usize; 2]; }
+struct LockedWords { pair: [usize; 2]; }
+struct LockedRecord { value: usize; words: LockedWords; }
+fn locked_record_touch(words: &mut LockedWords) { words.pair[1] = 5; }
 private let mut record_cell: LockedCell(LockedRecord);
 
 fn locked_record_roundtrip() -> usize !{unsafe} {
     let guard = locked_cell_take(&record_cell);
-    let mut source: LockedRecord = { 42, { 11, 13 } };
+    let mut source: LockedRecord = { 42, { { 11, 13 } } };
     locked_cell_store(guard, &record_cell, source);
     let mut value: LockedRecord = locked_cell_load(guard, &record_cell);
     // The API exposes only the payload, not the lock's representation.
-    let payload = locked_cell_value(guard, &record_cell);
+    let record = locked_cell_record(guard, &record_cell);
     // The guard holds this cell's lock until locked_cell_give below, and
     // nothing else here lends the payload.
-    let bytes = unsafe { payload as []u8 };
+    let bytes = unsafe { (record as *LockedRecord) as []u8 };
     zero_fill(bytes);
     let mut cleared: LockedRecord = locked_cell_load(guard, &record_cell);
-    if (cleared.value != 0 || cleared.words[0] != 0 || cleared.words[1] != 0) {
+    if (cleared.value != 0 || cleared.words.pair[0] != 0 || cleared.words.pair[1] != 0) {
         linux_exit(96);
     }
+    // A part of the record goes on by `&mut` (GitHub issue #2476).
+    locked_record_touch(&record.words);
+    let mut touched: LockedRecord = locked_cell_load(guard, &record_cell);
+    if (touched.words.pair[1] != 5 || touched.value != 0) { linux_exit(90); }
     if (locked_cell_is_held(&record_cell) == false) { linux_exit(97); }
     locked_cell_give(&record_cell, guard);
-    return value.value + value.words[0] + value.words[1];
+    return value.value + value.words.pair[0] + value.words.pair[1];
 }
 
 // Field operations copy scalars under the caller's guard without exporting

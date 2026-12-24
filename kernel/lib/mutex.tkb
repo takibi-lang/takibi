@@ -59,8 +59,8 @@ fn mutex_initial() -> Mutex {
     return { atomic_word_initial(SPIN_LOCK_FREE) };
 }
 
-// mutex_irq_save/mutex_irq_restore are supplied by the FILE LIST, the same
-// way pool_lock_acquire is (GitHub issue #364). The kernel gives them
+// mutex_irq_save/mutex_irq_restore are supplied by the FILE LIST
+// (GitHub issue #364). The kernel gives them
 // DAIF; linux_user, which has no interrupt mask to save, gives them
 // nothing to do. Keeping the mask outside this file is what lets the
 // Mutex itself be compiled and exercised host-natively -- and it is the

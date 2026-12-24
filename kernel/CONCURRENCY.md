@@ -1030,6 +1030,8 @@ type:
   also excludes typed bulk operations and byte views of the whole cell.
   Ordinary payload-only bytes remain usable through the guarded accessor,
   subject to the payload's type and the guard's lifetime. The `unsafe`
+  locked_cell_record lends a struct value as `&mut` under the same guard, for
+  a value whose parts are passed on. The `unsafe`
   locked_cell_take_unlocked returns `LockedCellUnlocked[id]`, for boot and
   terminal reports: it holds no lock and is no proof of masked interrupts.
 - Private `guarded_by(lock)` fields plus `GuardedFieldGuard[&lock]` -- one

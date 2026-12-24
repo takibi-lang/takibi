@@ -20,8 +20,8 @@
 // WHAT THIS CHANGES
 //
 // The value moves INSIDE a struct whose field is private to this file, so
-// no other file can name that field. The typed field API obtains its
-// pointer through locked_cell_value, needing `borrow LockedCellGuard[id]`,
+// no other file can name that field. The API copies the value in and out, or
+// lends it as a `&mut` record, and needs `borrow LockedCellGuard[id]`,
 // and the only way to obtain one of those is locked_cell_take on THAT
 // cell. Three separate compile errors follow, none of which needed a
 // convention:
@@ -30,7 +30,7 @@
 //   - reaching it with ANOTHER cell's guard is a static value mismatch,
 //     because `[cell: addr]` carries the identity of the cell that minted
 //     it (issue #351's mechanism, unchanged);
-//   - using the returned pointer after locked_cell_give is "pointer 'v'
+//   - using the lent record after locked_cell_give is "pointer 'v'
 //     is derived from linear value 'g' and cannot be used after 'g' is
 //     consumed", which is the half a `private` marker alone never gave.
 //
@@ -76,17 +76,15 @@
 //   struct of everything the lock covers -- that is the shape
 //   kernel/mm/asid.tkb uses.
 // - NO READER/WRITER DISTINCTION. Guarded load/store take the same exclusion,
-//   and locked_cell_value hands out a mutable
-//   `*T`; a read-only holder gets the same exclusion a writer does.
-// - locked_cell_value_boot IS AN ESCAPE HATCH and is `!{unsafe}` so that
+//   and locked_cell_record hands out a `&mut T`; a read-only holder gets the same exclusion a writer does.
+// - THE _boot COPIES ARE AN ESCAPE HATCH and are `!{unsafe}` so that
 //   every use is visible in the trusted-base inventory. It exists for the
 //   MMU-off window, where a lock cannot be taken at all (spin_lock is
 //   `!{requires_mmu}`: AArch64 has no exclusives on Device-typed memory)
 //   and does not need to be, since that code runs before PSCI has been
 //   asked for a second core. Nothing checks that a caller is really in
 //   that window.
-// - locked_cell_value_reporter and locked_cell_load_reporter are
-//   DEBUG/TERMINAL-REPORT ESCAPE HATCHES. A copied result avoids an escaping
+// - locked_cell_load_reporter IS A DEBUG/TERMINAL-REPORT ESCAPE HATCH. A copied result avoids an escaping
 //   alias but is not a coherent snapshot. It
 //   may observe fields from different moments unless its caller holds a
 //   complete world-stop proof, and must never decide a kernel mutation or
@@ -139,10 +137,15 @@ fn locked_cell_give(T: type, cell: &LockedCell(T) @ id,
     mutex_release(&(*cell).lock, g.flags);
 }
 
-// The typed pointer accessor. The returned pointer dies with the guard.
-fn locked_cell_value(T: type, g: borrow LockedCellGuard[id],
-                     cell: &mut LockedCell(T) @ id) -> *T @ id {
-    return &(*cell).value;
+// The value as a record (GitHub issue #2476), for a T that is a struct whose
+// parts are passed on by `&mut`. A field access through it is not a raw
+// access. The compiler ties the result to the guard, so it cannot be used
+// after the give, and refuses another cell's guard. The cast is trusted for
+// one thing: the reference is exclusive while it is used. The lock excludes
+// other CPUs; that the holder makes no second reference is its own part.
+inline fn locked_cell_record(T: type, g: borrow LockedCellGuard[id],
+                             cell: *LockedCell(T) @ id) -> &mut T @ id !{unsafe} {
+    return unsafe { &(*cell).value };
 }
 
 // A guard without the lock, for the windows that cannot take it: the
@@ -165,6 +168,13 @@ fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
 
 fn locked_cell_give_unlocked(T: type, cell: &LockedCell(T) @ id,
                              g: sink LockedCellUnlocked[id]) !{unsafe} {}
+
+// The value as a record under a guard taken without the lock. What excludes
+// other CPUs is whatever justified locked_cell_take_unlocked.
+inline fn locked_cell_record_unlocked(T: type, g: borrow LockedCellUnlocked[id],
+                                      cell: *LockedCell(T) @ id) -> &mut T @ id !{unsafe} {
+    return unsafe { &(*cell).value };
+}
 
 // Value operations do not export an alias. Both the guard and its cell are
 // borrowed for the operation, and their static cell identities must agree.
@@ -223,28 +233,6 @@ fn guarded_field_give(g: sink GuardedFieldGuard[id], m: &TaskMutex @ id) {
     task_mutex_release(m);
 }
 
-// The MMU-off window's way in, and the only one. See the limitation above
-// for why it is `unsafe` rather than merely documented.
-//
-// A plain `*T`, with no `@ id`: there is no guard here for a pointer to
-// be tied to, and saying so is the point. The compiler agrees -- a return
-// annotation naming a region needs a borrow parameter that supplies it,
-// so writing `@ id` on this one does not type-check. What a caller gets
-// is an ordinary pointer with an ordinary lifetime, which is exactly the
-// weaker thing an escape hatch should hand back.
-fn locked_cell_value_boot(T: type, cell: &mut LockedCell(T) @ id)
-        -> *T !{unsafe} {
-    return &(*cell).value;
-}
-
-// Debug and terminal reporting cannot acquire: the failed or stopped CPU may
-// be the holder. The unsafe effect keeps every use in the trusted-base audit;
-// this accessor alone proves no stable snapshot.
-fn locked_cell_value_reporter(T: type, cell: &mut LockedCell(T) @ id)
-        -> *T !{unsafe} {
-    return &(*cell).value;
-}
-
 // Unlocked value copies retain the boot accessor's explicit unsafe contract.
 // The PID contention fixture also uses them for its deliberate unlocked
 // negative control; ordinary PID minting uses guarded load/store instead.
@@ -259,8 +247,8 @@ fn locked_cell_store_boot(T: type, cell: borrow &mut LockedCell(T) @ id,
 }
 
 // A reporter copies values without locking. This is not a consistent snapshot
-// if a mutator is running; it carries the same explicit unsafe contract as
-// locked_cell_value_reporter and exports no alias.
+// if a mutator is running; it carries an explicit unsafe contract
+// and exports no alias.
 fn locked_cell_load_reporter(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
     return (*cell).value;

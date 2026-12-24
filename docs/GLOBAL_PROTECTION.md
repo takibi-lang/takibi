@@ -1307,7 +1307,7 @@ it from the caches; and its second part is written after the MMU is on.
 `kernel_identity_text_leaf` and `stack_window_leaves` are `[AtomicWord; N]`,
 and `stack_slots_open` is an `AtomicWord` (#2138). The page-table walker reads
 the first one, so a table entry is a word that another agent reads, which is
-what the type says. Three rows leave the allow-list; `freelist_probe` stays.
+what the type says. Three rows leave the allow-list.
 
 The build check does not read `kernel/tests`, but its globals follow the rule
 too. The harness's Sv32 tables are `Sv32Table`s, whose entries are atomic
@@ -1346,7 +1346,14 @@ With `--require-global-protection` the compiler refuses a global of the class
 cannot move: it is accepted when every use is inside `unsafe`. Its class stays
 `none`.
 
-The kernel is not compiled with the flag. `address_space_backing_root0` and
-`freelist_probe` would need the `unsafe` form, and `unsafe` is confined to the
-files of `kernel/RAW_MINT_FILES`, which hold neither. The flag goes when those
-two have a form: then the rule holds in every program.
+The kernel is not compiled with the flag. `address_space_backing_root0` would
+need the `unsafe` form, and `unsafe` is confined to the files of
+`kernel/RAW_MINT_FILES`, which do not hold it. The flag goes when that global
+has a form: then the rule holds in every program.
+
+### The last row (2026-12-24)
+
+`freelist_probe` is a `LockedCell` (#2476), so the allow-list has no row. Its
+chain is lent as `&mut` by `locked_cell_record`, which the page allocator's
+pool uses too. The probe's first phase races on purpose: it takes the guard
+that holds no lock, whose type is another one.

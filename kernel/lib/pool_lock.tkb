@@ -1,5 +1,6 @@
-// GitHub issue #351: the kernel's lock backend for kernel/lib/'s pool
-// primitives.
+// GitHub issue #351: the interrupt mask under every kernel lock, and as a
+// guard of its own. It was the lock backend of the pool primitives; they are
+// native tests now, with a backend of their own (linux_user/intrusive_pool).
 //
 // Current limitations (2026-08-27). Keep this list current as call sites
 // change; a limitation that goes stale here is worse than none, since it
@@ -52,8 +53,7 @@ use "kernel/lib/mutex.tkb";
 // GitHub issue #451: the interrupt-mask half of every Mutex in this
 // kernel, kept here rather than in kernel/lib/mutex.tkb so that the Mutex
 // itself stays host-compilable -- linux_user substitutes this file and
-// gives these two nothing to do, which is the same boundary
-// pool_lock_acquire already lives on (issue #364), not a second one.
+// gives these two nothing to do (issue #364).
 //
 // Returns 1 if IRQs were already masked, 0 if they were enabled. The
 // caller keeps it, in a linear guard, because restoring the value FOUND is
@@ -90,27 +90,4 @@ fn irq_mask_take() -> IrqMaskGuard[0] !{irq_masking_guard} {
 #[test_only]
 fn irq_mask_give(guard: sink IrqMaskGuard[0]) {
     mutex_irq_restore(guard.flags);
-}
-
-// Returns the state a matching pool_lock_release must restore: 1 if IRQs
-// were already masked when this was called, 0 if they were enabled.
-//
-// `tag` identifies the pool for the checking backend linux_user
-// substitutes here; this one has no use for it, and says so rather than
-// dropping it from the signature -- a stand-in whose shape differs from
-// the real thing stops catching drift. `lock` is the address of that
-// pool's own lock word, which is the half a tag cannot supply.
-#[test_only]
-fn pool_lock_acquire(tag: usize, lock: *Mutex @ id) -> usize
-        !{locks, unsafe, acquires_lock_40_pool} {
-    return mutex_acquire(lock);
-}
-
-// Gives the lock back, then restores what the matching acquire found.
-// Enables ONLY if this acquire is the one that masked -- never
-// unconditionally, which is the whole difference between this and a bare
-// enable_irq().
-#[test_only]
-fn pool_lock_release(tag: usize, lock: *Mutex @ id, flags: usize) !{locks, unsafe} {
-    mutex_release(lock, flags);
 }
