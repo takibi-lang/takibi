@@ -51,8 +51,9 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
 | `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.11 s boot (one leased vCPU) |
 | `riscv32-kernel-qemu-controls` | yes | yes | 9.3 s (three 3 s timeouts) |
-| `riscv32-core-qemu` (#1841) | yes | yes | 2.8 s boot; 34 to 37 s wall and 32 to 36 CPU-s with its compiles, 51 CPU-s on a busy host (2026-12-24, one leased vCPU) |
-| `riscv32-core-qemu-controls` | yes | yes | 356 CPU-s, 8 min 38 s wall (nine images, twelve boots; 2026-12-24) |
+| `riscv32-core-qemu` (#1841) | yes | yes | 2.8 s boot; with `riscv32-kernel-qemu` 32 s wall and 33.5 CPU-s, each image compiled once and before the vCPU lease (#2486, 2026-12-24) |
+| `riscv32-core-qemu-controls` | yes | yes | 356 CPU-s, 8 min 38 s wall (nine images, twelve boots; 2026-12-24, when each image was still compiled twice) |
+| `riscv32-core-soc-slides` (Verilator, #1628) | no | no | in no aggregate; the slides about 28 min, then a program that draws through `/dev/fb0`, 25 min (193 million cycles; 2026-12-24) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
 | `riscv32-bare-soc-controls` | no | yes | 78 s |
@@ -207,8 +208,8 @@ nearly all the compiler build that the prebuild does once. Against the
 Since #1841 slice 26 the lane also runs `riscv32-core-qemu`. Its receipt went
 from 6.2 to 49.4 CPU-s (2026-12-24), nearly all of it compiling the linked core;
 with `/dev/fb0` in the image the whole lane measured 43 CPU-s and 39 s wall.
-langcheck's `riscv32-roots-compile` also compiles the core's two roots and its
-program, 25 CPU-s, so that a gate that skips `riscvcheck` compiles them too.
+langcheck's `riscv32-roots-compile` also compiles the core's three roots and its
+program, 25 CPU-s with two roots, so that a gate that skips `riscvcheck` compiles them too.
 
 `riscvcheck` is not in the lane cache allowlist (#1555), so it runs on
 every land whose tier is not none. It compiles its program with the
