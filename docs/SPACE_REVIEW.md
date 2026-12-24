@@ -2518,3 +2518,14 @@ common IR, and the position of one error. Both trees were built with
 for byte, except the RPi5 debug object, which holds the path of its tree and is
 the same when both compilers run in one directory. No storage, layout or
 allocation changes, so the pool measurement of the previous review is reused.
+
+## #2308, #2185, #2301, #2288 and #2136 together (object comparison)
+
+The five compiler branches above, reviewed as one tree on eccdbe430. The
+compilers of eccdbe430 and of this tree ran the same 205 compile commands: the
+kernel roots, the net-wake and 37 race-window overlays, the nine fixture
+kernels, the riscv32 kernels and the linux_user programs. Exit code,
+diagnostics and object are the same for 204. The other is
+`linux_user/wire_endian`, which has new lines for #2351; its old source gives
+one object with both compilers. No kernel source changes, so the pool
+measurement of the previous review is reused.
