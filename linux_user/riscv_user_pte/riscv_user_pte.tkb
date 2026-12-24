@@ -89,4 +89,9 @@ fn app_main() {
     // An allocator's page, whatever its state, is not device.
     show_bool(user_pte_is_device(rw) || user_pte_is_device(cow) ||
               user_pte_is_device(shared));
+    // The page of kernel text that a signal handler returns to (#1563).
+    let kernel_page: usize = user_kernel_text_leaf(0x80123000);
+    show_protection(user_pte_protection(kernel_page));
+    show_bool(user_pte_is_device(kernel_page));
+    show_bool(user_pte_physical(kernel_page) == 0x80123000);
 }

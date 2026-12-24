@@ -8,6 +8,7 @@ use "kernel/fs/elf_plan.tkb";
 use "kernel/lib/user_abi.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/user_abi_current.tkb";
+use "kernel/arch/@/mm/user_sigreturn.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -1310,7 +1311,7 @@ private fn process_image_clone_vm_begin(
         let leaf_table_index: usize = branch * USER_LEAF_ENTRY_COUNT + entry;
         let parent_pte: usize = address_space_pte_read(parent.root, leaf_table_index);
         if (user_pte_is_device(parent_pte)) {
-            match address_space_copy_device(parent.root, dest_space, leaf_table_index) {
+            match address_space_copy_device(dest_space, leaf_table_index, parent_pte) {
                 AddressSpacePteWriteResult::Invalid => {
                     process_clone_vm_rollback(dest_space);
                     return ProcessCloneVmResult::OutOfMemory;

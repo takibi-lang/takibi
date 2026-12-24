@@ -188,9 +188,11 @@ FAMILY_PLANTS = [
          "match syscall_waitid_info_write(resuming, wait4_status_ptr, reaped_pid, end) {",
          "match syscall_waitid_info_write(resuming, wait4_status_ptr, 0, end) {")},
      b"family: fork copies failed at 8\n"),
-    ("device-fork", "a fork that does not copy a device's leaf",
+    ("device-fork", "a fork that copies no device leaf but the return page",
      {"kernel/mm/process_image.tkb": (
-         "if (user_pte_is_device(parent_pte)) {", "if (false) {")},
+         "if (user_pte_is_device(parent_pte)) {",
+         "if (user_pte_is_device(parent_pte) &&\n"
+         "            leaf_table_index == USER_SPACE_PAGE_COUNT - 1) {")},
      b"family: fork shares a device failed at 3\n"),
     ("lost-register", "a return from a handler that forgets a register",
      {"kernel/arch/riscv/kernel/signal_frame.tkb": (
@@ -218,8 +220,8 @@ FAMILY_PLANTS = [
      b"family: blocked signals wait failed at 9\n"),
     ("write-page", "a page that handlers return to and a program can write",
      {"kernel/arch/riscv/mm/user_pte.tkb": (
-         "SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS));",
-         "0xDF | SV32_USER_DEVICE_BITS));")},
+         "SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS);",
+         "0xDF | SV32_USER_DEVICE_BITS);")},
      b"family: default actions kill failed at 5\n"),
     ("any-record", "a frame with a record that no one wrote, taken as good",
      {"kernel/arch/riscv/kernel/signal_frame.tkb": (

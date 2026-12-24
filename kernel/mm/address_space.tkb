@@ -7,6 +7,7 @@ use "kernel/kernel/cpu_authority.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/mm/asid.tkb";
 use "kernel/arch/@/mm/user_pte.tkb";
+use "kernel/arch/@/mm/user_sigreturn.tkb";
 use "kernel/printk/number.tkb";
 use "kernel/kernel/process_backing_state.tkb";
 
@@ -1825,9 +1826,7 @@ fn address_space_map_device(root: AddressSpaceRoot, index: usize,
     match user_device_pte_flags(writable) {
         UserDevicePteFlags::NoMemoryType => { return AddressSpacePteWriteResult::Invalid; }
         UserDevicePteFlags::Flags(flags) => {
-            // A leaf that is there may hold a reference, which would be lost.
-            if (page_physical_is_managed(physical) ||
-                address_space_pte_read(root, index) != 0) {
+            if (page_physical_is_managed(physical)) {
                 return AddressSpacePteWriteResult::Invalid;
             }
             return address_space_device_leaf_write(root, index,
@@ -1838,6 +1837,10 @@ fn address_space_map_device(root: AddressSpaceRoot, index: usize,
 
 private fn address_space_device_leaf_write(root: AddressSpaceRoot, index: usize,
         value: usize) -> AddressSpacePteWriteResult {
+    // A leaf that is there may hold a reference, which would be lost.
+    if (address_space_pte_read(root, index) != 0) {
+        return AddressSpacePteWriteResult::Invalid;
+    }
     let reservation = page_allocation_ordinary();
     let mut slots: AddressSpaceLeafTableExecSlots[0] =
         address_space_leaf_table_slots_ordinary();
@@ -1858,22 +1861,16 @@ fn address_space_map_sigreturn(root: AddressSpaceRoot, index: usize)
     match user_sigreturn_leaf() {
         UserSigreturnLeaf::Restorer => { return AddressSpacePteWriteResult::Written; }
         UserSigreturnLeaf::Page(leaf) => {
-            if (address_space_pte_read(root, index) != 0) {
-                return AddressSpacePteWriteResult::Invalid;
-            }
             return address_space_device_leaf_write(root, index, leaf);
         }
     }
 }
 
-// GitHub issue #1563: a fork gives the child the parent's device leaf as it
-// is, as Linux does with a shared mapping. There is no reference to count.
-fn address_space_copy_device(source: AddressSpaceRoot, dest: AddressSpaceRoot,
-        index: usize) -> AddressSpacePteWriteResult {
-    let pte: usize = address_space_pte_read(source, index);
-    if (user_pte_is_device(pte) == false || address_space_pte_read(dest, index) != 0) {
-        return AddressSpacePteWriteResult::Invalid;
-    }
+// GitHub issue #1563: a fork gives the child the parent's device leaf `pte` as
+// it is, as Linux does with a shared mapping. There is no reference to count.
+fn address_space_copy_device(dest: AddressSpaceRoot, index: usize,
+        pte: usize) -> AddressSpacePteWriteResult {
+    if (user_pte_is_device(pte) == false) { return AddressSpacePteWriteResult::Invalid; }
     return address_space_device_leaf_write(dest, index, pte);
 }
 

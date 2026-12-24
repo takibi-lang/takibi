@@ -89,9 +89,6 @@ inline fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags {
 
 inline fn user_pte_is_device(pte: usize) -> bool { return false; }
 
-// arm64's struct sigaction has sa_restorer, and rt_sigaction asks for one.
-inline fn user_sigreturn_leaf() -> UserSigreturnLeaf { return UserSigreturnLeaf::Restorer; }
-
 // GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for
 // a frame with an attribute word. Neutral code no longer masks or ORs a
 // descriptor itself: an Sv32 PTE holds the frame number at bit 10, not the

@@ -81,13 +81,11 @@ inline fn user_pte_is_device(pte: usize) -> bool {
 }
 
 // GitHub issue #1563: rv32's struct sigaction has no sa_restorer, so a handler
-// returns to a page of the kernel's text (user_sigreturn.S), read-execute in U.
-// The page is not the allocator's, so its leaf has the device mark.
-extern symbol riscv_user_sigreturn_page;
-
-inline fn user_sigreturn_leaf() -> UserSigreturnLeaf {
-    return UserSigreturnLeaf::Page(user_pte_compose(riscv_user_sigreturn_page,
-        SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS));
+// returns to a page of the kernel's text (user_sigreturn.tkb), whose leaf
+// this is: read-execute in U, with the device mark, since it is not the
+// allocator's.
+inline fn user_kernel_text_leaf(page: usize) -> usize {
+    return user_pte_compose(page, SV32_USER_RX_FLAGS | SV32_USER_DEVICE_BITS);
 }
 
 // GitHub issue #1841 slice 5: the frame a user leaf names, and the leaf for

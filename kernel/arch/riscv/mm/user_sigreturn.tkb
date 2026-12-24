@@ -1,0 +1,13 @@
+// GitHub issue #1563: where a signal handler returns to on riscv32, whose
+// struct sigaction has no sa_restorer: a page of the kernel's text
+// (kernel/arch/riscv/kernel/user_sigreturn.S), the same in every process.
+//
+// Current limitations (2026-12-24): none known.
+use "kernel/mm/user_protection.tkb";
+use "kernel/arch/riscv/mm/user_pte.tkb";
+
+extern symbol riscv_user_sigreturn_page;
+
+inline fn user_sigreturn_leaf() -> UserSigreturnLeaf {
+    return UserSigreturnLeaf::Page(user_kernel_text_leaf(riscv_user_sigreturn_page));
+}

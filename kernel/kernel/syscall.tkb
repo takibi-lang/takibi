@@ -7121,9 +7121,6 @@ private fn kernel_syscall_exit_current_process_maybe_frame(
 // first one woke would silently overwrite the first parent's still-pending
 // status pointer with its own. scheduled_process_record_wait4_status_ptr
 // is keyed by parent_slot the same way reaped_pid/parent_slot already are.
-// GitHub issue #652: every value wait4 returns from the syscall itself
-// passes the lifecycle trace on its way to syscall_finish_current; the
-// blocked case is traced in kernel_syscall_wait4_deliver.
 // GitHub issue #1563: waitid(2), where the user ABI has it instead of wait4;
 // the two share one handler. On arm64 waitid is not implemented (#1824).
 inline fn syscall_is_waitid(number: usize) -> bool {
@@ -7135,18 +7132,6 @@ const LINUX_P_PID: usize = 1;
 const LINUX_WEXITED: usize = 4;
 // Up to si_status.
 const WAITID_INFO_BYTES: usize = 32;
-
-// What the arms of wait4 and waitid ask their shared handler: the child's pid
-// or ~0, wait4's options, and where the answer goes, a status word or, by_info,
-// a siginfo_t.
-struct SyscallWaitCall {
-    asked: bool;
-    by_info: bool;
-    upid: usize;
-    options: usize;
-    address: usize;
-    rusage: usize;
-}
 
 // The child waitid asks for, ~0 for any, and wait4's options word.
 must_use variant SyscallWaitidRequest { Refused; Asked((usize, usize)); }
@@ -7195,12 +7180,233 @@ private fn syscall_waitid_info_write(current: borrow ProcessCurrent[process, Pro
     }
 }
 
+// WNOHANG and no child has ended: zeros and 0, or ECHILD without a child.
+private fn syscall_waitid_none_ended(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, has_live_child: bool) -> usize !{unsafe} {
+    if (has_live_child == false) { return LINUX_ECHILD; }
+    match syscall_waitid_info_write(current, address, 0, ProcessEnd::Exited(0)) {
+        UserWriteResult::Fault => { return LINUX_EFAULT; }
+        UserWriteResult::Written => { return 0; }
+    }
+}
+
+// The answer about the ended child `pid`, before it is reaped: wait4's status
+// word, or waitid's siginfo.
+private fn syscall_wait_answer_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        by_info: bool, address: usize, pid: usize, status_word: u32)
+        -> UserWriteResult !{unsafe} {
+    if (by_info) {
+        return syscall_waitid_info_write(current, address, pid,
+            kernel_process_child_exit_status_for(kernel_syscall_process_slot(), pid));
+    }
+    if (address == 0) { return UserWriteResult::Written; }
+    match user_range_check_write(current, address, 4) {
+        UserWriteRangeResult::Fault => { return UserWriteResult::Fault; }
+        UserWriteRangeResult::Ok(range) => {
+            return user_write_u32(current, range, 0, status_word);
+        }
+    }
+}
+
+// A zeroed struct rusage at `address`, unless it is null.
+private fn syscall_wait_rusage_clear(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize) -> UserWriteResult !{unsafe} {
+    if (address == 0) { return UserWriteResult::Written; }
+    match user_range_check_write(current, address, user_abi_rusage_bytes(user_abi_current())) {
+        UserWriteRangeResult::Fault => { return UserWriteResult::Fault; }
+        UserWriteRangeResult::Ok(range) => { return user_zero_fill(current, range); }
+    }
+}
+
+// GitHub issue #652: every value wait4 returns from the syscall itself
+// passes the lifecycle trace on its way to syscall_finish_current; the
+// blocked case is traced in kernel_syscall_wait4_deliver.
 private fn syscall_wait4_resume(frame: MaybeFrame, value: usize,
         current_authority: ProcessCurrent[process, ProcessState::Running],
         status: usize) -> SyscallAction !{unsafe} {
     kernel_process_trace_wait4_return(value, status);
     return syscall_finish_current(frame, SyscallAction::Resume(value),
                                   current_authority);
+}
+
+// wait4 and waitid, for the child `upid` or any (~0) and wait4's options word.
+// The answer goes to `address`: a status word or, by_info, a siginfo_t.
+private fn syscall_wait_child(frame: MaybeFrame,
+        current_authority: ProcessCurrent[process, ProcessState::Running],
+        by_info: bool, upid: usize, options: usize, stat_addr: usize,
+        ru: usize) -> SyscallAction !{unsafe} {
+    // GitHub issue #244: x0's expected pid is the live child's own
+    // pid if it hasn't exited yet, or the last reaped child's pid if
+    // it has -- the live child's pid alone would wrongly read back
+    // 0 once reaped (has_child cleared), and a fixed
+    // literal (this used to be the literal 2, the only pid the old
+    // two-process model could ever produce) is wrong for any process
+    // other than the original root.
+    // GitHub issue #437: a SEARCH, not a comparison. This asked
+    // first_child's pid and fell back to the last reaped one, which
+    // was exact while a parent could have one child. With several,
+    // wait4(pid) for any of them but the newest would have been
+    // -EINVAL.
+    let selecting: bool = upid != ~(0 as usize);
+    let known_child: bool =
+        kernel_process_current_has_child_pid(upid) ||
+        (upid != 0 &&
+         upid == kernel_process_last_reaped_pid(current_authority));
+    // GitHub issue #248: no longer rejects a child-status caller here
+    // (kernel_process_is_child() used to gate this to the tree root
+    // only) -- kernel_process_current_has_child_pid()/_last_reaped_pid()
+    // above are already relative to whichever slot is calling, and
+    // kernel/kernel/process.tkb's own child-exit/wait bookkeeping is
+    // now per-slot too, so any live process may legitimately wait4()
+    // for its own live child, not just the root.
+    if (by_info && selecting && known_child == false) {
+        return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
+    }
+    if ((selecting && known_child == false) ||
+        (options != 0 && options != LINUX_WNOHANG)) {
+        return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
+    }
+    // GitHub issue #1314: a non-null rusage (ru) gets a zeroed
+    // struct rusage, written before any wait so the blocked wake path
+    // needs no second pointer. An unwritable one is EFAULT here, with
+    // nothing reaped, where Linux reaps first and then faults.
+    match syscall_wait_rusage_clear(current_authority, ru) {
+        UserWriteResult::Fault => {
+            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
+        }
+        UserWriteResult::Written => {}
+    }
+    // GitHub issue #571: ONE decision, not two unlocked walks with a gap
+    // between them. "Is there a zombie to collect" and "is there a live
+    // child to wait for" are separate walks of the same child list, and
+    // kernel_process_child_exit moves a child from Running to Exited
+    // under this lock on another CPU. A child that crossed that
+    // transition between the two walks was a zombie to neither question
+    // -- the first walk saw it Running, so not collectable, and the
+    // second saw it Exited, so not live -- and this arm answered ECHILD
+    // for a child that a second wait4 collected a few instructions
+    // later. Under the lock the peer's exit lands wholly before both
+    // walks or wholly after them, so the "neither" answer does not
+    // exist: Running means block, exactly as before, and Exited means
+    // reap. No case that used to block answers differently.
+    let decision_guard = process_run_lock();
+    let mut collectable: bool = kernel_process_child_waitable(decision_guard);
+    if (selecting) {
+        collectable = kernel_process_child_waitable_pid(decision_guard,
+                                                        upid);
+    }
+    let has_live_child: bool =
+        kernel_process_current_has_live_child(decision_guard);
+    let mut requested_for_held: usize = ~(0 as usize);
+    if (selecting) { requested_for_held = upid; }
+    let zombie_stack_held: bool =
+        kernel_process_current_child_zombie_stack_held(decision_guard,
+                                                       requested_for_held);
+    process_run_unlock(decision_guard);
+    // GitHub issue #609: the awaited child has exited, but its CPU has
+    // not yet left its stack. Neither collectable nor worth sleeping
+    // for; ask again after an interrupt, by which time it has.
+    if (collectable == false && zombie_stack_held) {
+        return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
+    }
+    if (collectable) {
+        // GitHub issue #633: one zombie, named once. Its status is written
+        // before it is reaped, so a faulting status pointer loses no child,
+        // and the pid returned is the pid reaped -- not last_child_pid read
+        // afterwards, which another child's exit on a peer can overwrite.
+        match kernel_process_current_zombie_pick(selecting, upid) {
+            ProcessChildZombieResult::Missing => {
+                // Decided collectable above, in an earlier hold; a deferred
+                // reap of an ignored child can have taken it since. Ask again.
+                return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
+            }
+            ProcessChildZombieResult::Found(picked) => {
+                let (zombie_pid, status_word) = picked;
+                match syscall_wait_answer_write(current_authority, by_info, stat_addr,
+                                                zombie_pid, status_word) {
+                    UserWriteResult::Fault => {
+                        return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
+                    }
+                    UserWriteResult::Written => {}
+                }
+                let reaped_status: ProcessEnd =
+                    kernel_process_current_reap_pid(zombie_pid);
+                // GitHub issue #270: PID 1 reaping its first child is where
+                // the bounded boot fixture ends now. The hook is a no-op for
+                // every other reaper and after the first one.
+                kernel_init_boot_fixture_reaped(kernel_process_current_pid(),
+                                                reaped_status);
+                workload_peer_wait_note(false);
+                if (by_info) {
+                    return syscall_wait4_resume(frame, 0, current_authority, status_word as usize);
+                }
+                return syscall_wait4_resume(frame, zombie_pid, current_authority, status_word as usize);
+            }
+        }
+    }
+    if (options == LINUX_WNOHANG) {
+        if (by_info) {
+            return syscall_wait4_resume(frame,
+                syscall_waitid_none_ended(current_authority, stat_addr, has_live_child),
+                current_authority, 0);
+        }
+        return syscall_wait4_resume(frame, 0, current_authority, 0);
+    }
+    // GitHub issue #244: block for real instead of returning
+    // -ECHILD immediately -- only reached when the scheduler
+    // preempted the child and switched back to this parent
+    // before the child's own exit did so on its own. A parent
+    // with no child at all (never forked, or already reaped and
+    // not waited on again) still fails fast.
+    if (has_live_child) {
+        // GitHub issue #244 bug fix: the block/wake trampoline
+        // (kernel_syscall_block_return) only injects a return
+        // value via el0_context_set_x0 -- there is no way back
+        // into this handler's own code once the syscall took the
+        // Block path (a one-way tail branch, same as the UART-wait
+        // syscall this trampoline was built for). stat_addr (the status
+        // pointer) has to be remembered here and re-applied at wake
+        // time by kernel_syscall_wait4_deliver() -- issue #302
+        // moved that memory into the blocking parent's own
+        // ProcessRecord (kernel/kernel/process.tkb) instead of a
+        // module global, or a woken wait4() would resume with a
+        // stale x0/no status written.
+        // GitHub issue #448: blocking with no runnable successor
+        // used to fail-stop, and until this kernel had more than
+        // one thing wanting the CPU it could not happen -- the
+        // process this one is waiting for was always either
+        // running or spinning inside the kernel. Now that a UART
+        // waiter really yields, "every process is blocked" is a
+        // state a healthy boot reaches: the shell waits for a
+        // keystroke and its parent waits for the shell. Wait for
+        // an interrupt and ask again instead.
+        // GitHub issue #550: and now it blocks with or without a
+        // successor. A block with none publishes Blocked and idles
+        // this CPU, as every other wait already did; the child's
+        // exit re-check in kernel_process_block_would_miss is what
+        // made that safe for ChildExit.
+        kernel_process_current_set_pending_block(current_authority,
+            ProcessWaitReason::ChildExit, stat_addr);
+        kernel_process_current_set_wait4_pid(current_authority, upid);
+        workload_peer_wait_note(true);
+        return syscall_finish_current(frame, SyscallAction::Block, current_authority);
+    }
+    return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
+}
+
+private fn syscall_waitid(frame: MaybeFrame,
+        current_authority: ProcessCurrent[process, ProcessState::Running],
+        which: usize, upid: usize, infop: usize, options: usize,
+        ru: usize) -> SyscallAction !{unsafe} {
+    match syscall_waitid_request(which, upid, options) {
+        SyscallWaitidRequest::Refused => {
+            return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
+        }
+        SyscallWaitidRequest::Asked(asked) => {
+            let (child, nohang) = asked;
+            return syscall_wait_child(frame, current_authority, true, child, nohang, infop, ru);
+        }
+    }
 }
 
 fn kernel_syscall_wait4_deliver(
@@ -13800,229 +14006,20 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
     }
-    let mut wait: SyscallWaitCall = { false, false, 0, 0, 0, 0 };
     if (number == AARCH64_NR_WAITID && user_abi_waits_by_waitid(user_abi_current())) {
         let which: usize = x0;
         let upid: usize = x1;
         let infop: usize = x2;
         let options: usize = x3;
         let ru: usize = x4;
-        match syscall_waitid_request(which, upid, options) {
-            SyscallWaitidRequest::Refused => {
-                return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
-            }
-            SyscallWaitidRequest::Asked(asked) => {
-                let (child, nohang) = asked;
-                let mut call: SyscallWaitCall = { true, true, child, nohang, infop, ru };
-                wait = call;
-            }
-        }
+        return syscall_waitid(frame, current_authority, which, upid, infop, options, ru);
     }
     if (number == AARCH64_NR_WAIT4) {
         let upid: usize = x0;
         let stat_addr: usize = x1;
         let options: usize = x2;
         let ru: usize = x3;
-        let mut call: SyscallWaitCall = { true, false, upid, options, stat_addr, ru };
-        wait = call;
-    }
-    if (wait.asked) {
-        let by_info: bool = wait.by_info;
-        let upid: usize = wait.upid;
-        let options: usize = wait.options;
-        let stat_addr: usize = wait.address;
-        let ru: usize = wait.rusage;
-        // GitHub issue #244: x0's expected pid is the live child's own
-        // pid if it hasn't exited yet, or the last reaped child's pid if
-        // it has -- the live child's pid alone would wrongly read back
-        // 0 once reaped (has_child cleared), and a fixed
-        // literal (this used to be the literal 2, the only pid the old
-        // two-process model could ever produce) is wrong for any process
-        // other than the original root.
-        // GitHub issue #437: a SEARCH, not a comparison. This asked
-        // first_child's pid and fell back to the last reaped one, which
-        // was exact while a parent could have one child. With several,
-        // wait4(pid) for any of them but the newest would have been
-        // -EINVAL.
-        let selecting: bool = upid != ~(0 as usize);
-        let known_child: bool =
-            kernel_process_current_has_child_pid(upid) ||
-            (upid != 0 &&
-             upid == kernel_process_last_reaped_pid(current_authority));
-        // GitHub issue #248: no longer rejects a child-status caller here
-        // (kernel_process_is_child() used to gate this to the tree root
-        // only) -- kernel_process_current_has_child_pid()/_last_reaped_pid()
-        // above are already relative to whichever slot is calling, and
-        // kernel/kernel/process.tkb's own child-exit/wait bookkeeping is
-        // now per-slot too, so any live process may legitimately wait4()
-        // for its own live child, not just the root.
-        if (by_info && selecting && known_child == false) {
-            return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
-        }
-        if ((selecting && known_child == false) ||
-            (options != 0 && options != LINUX_WNOHANG)) {
-            return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
-        }
-        // GitHub issue #1314: a non-null rusage (ru) gets a zeroed 144-byte
-        // struct rusage, written before any wait so the blocked wake path
-        // needs no second pointer. An unwritable one is EFAULT here, with
-        // nothing reaped, where Linux reaps first and then faults.
-        if (ru != 0) {
-            match user_range_check_write(current_authority, ru,
-                                         user_abi_rusage_bytes(user_abi_current())) {
-                UserWriteRangeResult::Fault => {
-                    return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                }
-                UserWriteRangeResult::Ok(range) => {
-                    match user_zero_fill(current_authority, range) {
-                        UserWriteResult::Fault => {
-                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                        }
-                        UserWriteResult::Written => {}
-                    }
-                }
-            }
-        }
-        // GitHub issue #571: ONE decision, not two unlocked walks with a gap
-        // between them. "Is there a zombie to collect" and "is there a live
-        // child to wait for" are separate walks of the same child list, and
-        // kernel_process_child_exit moves a child from Running to Exited
-        // under this lock on another CPU. A child that crossed that
-        // transition between the two walks was a zombie to neither question
-        // -- the first walk saw it Running, so not collectable, and the
-        // second saw it Exited, so not live -- and this arm answered ECHILD
-        // for a child that a second wait4 collected a few instructions
-        // later. Under the lock the peer's exit lands wholly before both
-        // walks or wholly after them, so the "neither" answer does not
-        // exist: Running means block, exactly as before, and Exited means
-        // reap. No case that used to block answers differently.
-        let decision_guard = process_run_lock();
-        let mut collectable: bool = kernel_process_child_waitable(decision_guard);
-        if (selecting) {
-            collectable = kernel_process_child_waitable_pid(decision_guard,
-                                                            upid);
-        }
-        let has_live_child: bool =
-            kernel_process_current_has_live_child(decision_guard);
-        let mut requested_for_held: usize = ~(0 as usize);
-        if (selecting) { requested_for_held = upid; }
-        let zombie_stack_held: bool =
-            kernel_process_current_child_zombie_stack_held(decision_guard,
-                                                           requested_for_held);
-        process_run_unlock(decision_guard);
-        // GitHub issue #609: the awaited child has exited, but its CPU has
-        // not yet left its stack. Neither collectable nor worth sleeping
-        // for; ask again after an interrupt, by which time it has.
-        if (collectable == false && zombie_stack_held) {
-            return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
-        }
-        if (collectable == false) {
-            if (options == LINUX_WNOHANG) {
-                if (by_info && has_live_child) {
-                    match syscall_waitid_info_write(current_authority, stat_addr, 0,
-                                                    ProcessEnd::Exited(0)) {
-                        UserWriteResult::Fault => {
-                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                        }
-                        UserWriteResult::Written => {}
-                    }
-                }
-                if (by_info && has_live_child == false) {
-                    return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
-                }
-                return syscall_wait4_resume(frame, 0, current_authority, 0);
-            }
-            // GitHub issue #244: block for real instead of returning
-            // -ECHILD immediately -- only reached when the scheduler
-            // preempted the child and switched back to this parent
-            // before the child's own exit did so on its own. A parent
-            // with no child at all (never forked, or already reaped and
-            // not waited on again) still fails fast.
-            if (has_live_child) {
-                // GitHub issue #244 bug fix: the block/wake trampoline
-                // (kernel_syscall_block_return) only injects a return
-                // value via el0_context_set_x0 -- there is no way back
-                // into this handler's own code once the syscall took the
-                // Block path (a one-way tail branch, same as the UART-wait
-                // syscall this trampoline was built for). stat_addr (the status
-                // pointer) has to be remembered here and re-applied at wake
-                // time by kernel_syscall_wait4_deliver() -- issue #302
-                // moved that memory into the blocking parent's own
-                // ProcessRecord (kernel/kernel/process.tkb) instead of a
-                // module global, or a woken wait4() would resume with a
-                // stale x0/no status written.
-                // GitHub issue #448: blocking with no runnable successor
-                // used to fail-stop, and until this kernel had more than
-                // one thing wanting the CPU it could not happen -- the
-                // process this one is waiting for was always either
-                // running or spinning inside the kernel. Now that a UART
-                // waiter really yields, "every process is blocked" is a
-                // state a healthy boot reaches: the shell waits for a
-                // keystroke and its parent waits for the shell. Wait for
-                // an interrupt and ask again instead.
-                // GitHub issue #550: and now it blocks with or without a
-                // successor. A block with none publishes Blocked and idles
-                // this CPU, as every other wait already did; the child's
-                // exit re-check in kernel_process_block_would_miss is what
-                // made that safe for ChildExit.
-                kernel_process_current_set_pending_block(current_authority,
-                    ProcessWaitReason::ChildExit, stat_addr);
-                kernel_process_current_set_wait4_pid(current_authority, upid);
-                workload_peer_wait_note(true);
-                return syscall_finish_current(frame, SyscallAction::Block, current_authority);
-            }
-            return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
-        }
-        // GitHub issue #633: one zombie, named once. Its status is written
-        // before it is reaped, so a faulting status pointer loses no child,
-        // and the pid returned is the pid reaped -- not last_child_pid read
-        // afterwards, which another child's exit on a peer can overwrite.
-        match kernel_process_current_zombie_pick(selecting, upid) {
-            ProcessChildZombieResult::Missing => {
-                // Decided collectable above, in an earlier hold; a deferred
-                // reap of an ignored child can have taken it since. Ask again.
-                return syscall_finish_current(frame, SyscallAction::WaitInterrupt, current_authority);
-            }
-            ProcessChildZombieResult::Found(picked) => {
-                let (zombie_pid, status_word) = picked;
-                if (by_info) {
-                    let end: ProcessEnd = kernel_process_child_exit_status_for(
-                        kernel_syscall_process_slot(), zombie_pid);
-                    match syscall_waitid_info_write(current_authority, stat_addr,
-                                                    zombie_pid, end) {
-                        UserWriteResult::Fault => {
-                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                        }
-                        UserWriteResult::Written => {}
-                    }
-                } else if (stat_addr != 0) {
-                    match user_range_check_write(current_authority, stat_addr, 4) {
-                        UserWriteRangeResult::Fault => {
-                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                        }
-                        UserWriteRangeResult::Ok(range) => {
-                            match user_write_u32(current_authority, range, 0, status_word) {
-                                UserWriteResult::Fault => {
-                                    return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
-                                }
-                                UserWriteResult::Written => {}
-                            }
-                        }
-                    }
-                }
-                let reaped_status: ProcessEnd =
-                    kernel_process_current_reap_pid(zombie_pid);
-                // GitHub issue #270: PID 1 reaping its first child is where
-                // the bounded boot fixture ends now. The hook is a no-op for
-                // every other reaper and after the first one.
-                kernel_init_boot_fixture_reaped(kernel_process_current_pid(),
-                                                reaped_status);
-                workload_peer_wait_note(false);
-                let mut answer: usize = zombie_pid;
-                if (by_info) { answer = 0; }
-                return syscall_wait4_resume(frame, answer, current_authority, status_word as usize);
-            }
-        }
+        return syscall_wait_child(frame, current_authority, false, upid, options, stat_addr, ru);
     }
     if (number == AARCH64_NR_GETCWD) {
         // This kernel exposes only the root cwd. The raw syscall's result
