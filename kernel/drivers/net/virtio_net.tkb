@@ -151,7 +151,7 @@ struct packed VirtqDesc {
 
 struct packed VirtqAvail {
     flags: u16;
-    idx: VirtioRingIndex;
+    idx: VirtioAvailIndex;
     ring: [u16; QNUM];
 }
 
@@ -344,7 +344,9 @@ fn avail_ring_set(guard: borrow BlockDeviceGuard[&block_device_lock], queue: {0.
 }
 
 fn avail_publish(guard: borrow BlockDeviceGuard[&block_device_lock], queue: {0..<2 as usize}, new_idx: VirtioRingIndex) {
-    guarded_ref(guard, virtio_net_queues.queues)[queue].avail.idx = new_idx;
+    guarded_ref(guard, virtio_net_queues.queues)[queue].avail.idx =
+        virtio_avail_index_after_entries(new_idx);
+    // idx before the caller's notify register write.
     dma_publish();
 }
 

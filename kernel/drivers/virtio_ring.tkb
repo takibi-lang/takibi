@@ -1,5 +1,7 @@
 // Shared nominal type for virtio's modulo-2^16 queue indices.
 
+use "kernel/arch/@/kernel/barrier.tkb";
+
 enum VirtioRingIndex: u16 { Zero = 0; _; }
 
 // A modern (Version 2) virtio-mmio transport's registers (virtio 1.x,
@@ -48,4 +50,28 @@ fn virtio_ring_index_next(index: VirtioRingIndex) -> VirtioRingIndex {
     let raw: u16 = index as u16;
     if (raw == 0xFFFF) { return virtio_ring_index_zero(); }
     return (raw + 1) as VirtioRingIndex;
+}
+
+// GitHub issue #2047: the available ring's idx as the device reads it. A
+// device may read idx at any time, not only after a notify, and then uses
+// the ring entries and descriptors before it, so a barrier must stand between
+// their stores and idx's (virtio 1.x, "Updating idx"). The value can be made
+// only here, after that barrier: a driver assigns the call's result to
+// avail.idx and has no other value of the type to store. It cannot read the
+// index back out, so it keeps its own next index, as it does for used.idx.
+//
+// Current limitations (2026-12-24):
+// - The type does not see a value kept in a local while an entry is written
+//   after the call; both drivers make it in the assignment itself, and
+//   buildcheck_kernel_asm_invariants.py checks the linked code for that.
+// - The barrier orders memory for a device that is a coherent observer, as
+//   a hypervisor's is. A device behind a non-coherent bus would need cache
+//   maintenance of the ring, which neither driver does.
+struct VirtioAvailIndex { private value: VirtioRingIndex; }
+
+// Not inline: the link check looks for the barrier in this symbol.
+fn virtio_avail_index_after_entries(next: VirtioRingIndex) -> VirtioAvailIndex {
+    memory_barrier_full();
+    let mut index: VirtioAvailIndex = { next };
+    return index;
 }

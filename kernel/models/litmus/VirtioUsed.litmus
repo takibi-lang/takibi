@@ -1,0 +1,12 @@
+AArch64 VirtioUsed
+"virtqueue used ring (#2047): the device writes an entry, then idx; the driver reads idx, barrier, entry"
+{
+0:X1=entry; 0:X3=idx;
+1:X1=entry; 1:X3=idx;
+}
+ P0          | P1          ;
+ MOV X0,#1   | LDR X2,[X3] ;
+ STR X0,[X1] | DSB SY      ;
+ DMB ISHST   | LDR X0,[X1] ;
+ STR X0,[X3] |             ;
+exists (1:X2=1 /\ 1:X0=0)

@@ -42,7 +42,7 @@ struct packed VirtioBlkDesc {
 }
 struct packed VirtioBlkAvail {
     flags: u16;
-    idx: VirtioRingIndex;
+    idx: VirtioAvailIndex;
     ring: [u16; VIRTIO_QNUM];
 }
 // Descriptor table (8 x 16 B) and avail ring (20 B), padded to 256 B and
@@ -106,11 +106,13 @@ linear struct VirtioBlkState[unit: usize] {
     ready: bool;
     disabled: bool;
     used_seen: VirtioRingIndex;
+    avail_next: VirtioRingIndex;
 }
 struct VirtioBlkStatus {
     ready: bool;
     disabled: bool;
     used_seen: VirtioRingIndex;
+    avail_next: VirtioRingIndex;
 }
 struct VirtioBlkStateStore {
     private state: Place(VirtioBlkState[0]) guarded_by(block_device_lock);
@@ -122,13 +124,15 @@ private fn virtio_blk_state_retire(state: sink VirtioBlkState[0]) {}
 // A copy of the record; Empty (never stored) reads as the boot state.
 fn virtio_blk_status(guard: borrow BlockDeviceGuard[&block_device_lock])
         -> VirtioBlkStatus {
-    let mut status: VirtioBlkStatus = { false, false, virtio_ring_index_zero() };
+    let mut status: VirtioBlkStatus = { false, false, virtio_ring_index_zero(),
+                                     virtio_ring_index_zero() };
     match place_take(guard, virtio_blk_store.state) {
         Place::Empty => {}
         Place::Full(state) => {
             status.ready = state.ready;
             status.disabled = state.disabled;
             status.used_seen = state.used_seen;
+            status.avail_next = state.avail_next;
             let Place::Empty = place_put(guard, virtio_blk_store.state, state);
         }
     }
@@ -138,7 +142,7 @@ fn virtio_blk_status(guard: borrow BlockDeviceGuard[&block_device_lock])
 fn virtio_blk_status_store(guard: borrow BlockDeviceGuard[&block_device_lock],
                            status: VirtioBlkStatus) {
     let mut state: VirtioBlkState[0] = {
-        status.ready, status.disabled, status.used_seen };
+        status.ready, status.disabled, status.used_seen, status.avail_next };
     match place_put(guard, virtio_blk_store.state, state) {
         Place::Empty => {}
         Place::Full(previous) => { virtio_blk_state_retire(previous); }
@@ -289,7 +293,8 @@ fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
         guarded_ref(guard, virtio_blk_queue.queue).avail.ring[i] = 0;
     }
     guarded_ref(guard, virtio_blk_queue.queue).avail.flags = 0;
-    guarded_ref(guard, virtio_blk_queue.queue).avail.idx = virtio_ring_index_zero();
+    guarded_ref(guard, virtio_blk_queue.queue).avail.idx =
+        virtio_avail_index_after_entries(virtio_ring_index_zero());
     let base_status: i32 = VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER;
     virtio_blk_regs.status = VIRTIO_STATUS_ACKNOWLEDGE;
     virtio_blk_regs.status = base_status;
@@ -307,6 +312,7 @@ fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
                              VIRTIO_STATUS_DRIVER_OK;
     status = virtio_blk_status(guard);
     status.used_seen = virtio_ring_index_zero();
+    status.avail_next = virtio_ring_index_zero();
     status.ready = true;
     virtio_blk_status_store(guard, status);
     return true;
@@ -421,10 +427,14 @@ private inline fn virtio_blk_submit_status(guard: borrow BlockDeviceGuard[&block
 // The whole chain is written: make it available, publish, and notify.
 private inline fn virtio_blk_submit_notify(guard: borrow BlockDeviceGuard[&block_device_lock], ready: sink VirtioBlkChainReady[0]) {
     let stage: usize = ready.stage;
-    let avail_idx: VirtioRingIndex = guarded_ref(guard, virtio_blk_queue.queue).avail.idx;
-    let slot: {0..<8 as usize} = ((avail_idx as u16) as usize) % 8;
+    let mut status: VirtioBlkStatus = virtio_blk_status(guard);
+    let slot: {0..<8 as usize} = ((status.avail_next as u16) as usize) % 8;
     guarded_ref(guard, virtio_blk_queue.queue).avail.ring[slot] = 0;
-    guarded_ref(guard, virtio_blk_queue.queue).avail.idx = virtio_ring_index_next(avail_idx);
+    status.avail_next = virtio_ring_index_next(status.avail_next);
+    virtio_blk_status_store(guard, status);
+    guarded_ref(guard, virtio_blk_queue.queue).avail.idx =
+        virtio_avail_index_after_entries(status.avail_next);
+    // idx before the notify register.
     dma_publish();
     virtio_blk_regs.queue_notify = 0;
 }
@@ -470,7 +480,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
             // No used entry was observed. Only a completed reset, not the
             // timeout, returns the receive range to the CPU.
             let mut snapshot: VirtioBlkTimeoutSnapshot = {
-                (guarded_ref(guard, virtio_blk_queue.queue).avail.idx as u16) as usize,
+                (virtio_blk_status(guard).avail_next as u16) as usize,
                 virtio_blk_used_index(),
                 (virtio_blk_status(guard).used_seen as u16) as usize,
                 virtio_blk_regs.status as usize,

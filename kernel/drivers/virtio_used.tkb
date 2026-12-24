@@ -177,7 +177,23 @@ must_use variant VirtioUsedSeen {
     Seen(VirtqUsedRing);
 }
 
-// One snapshot of queue `i`'s live used ring.
+// The idx of a live ring, from a snapshot of its own.
+private fn virtio_used_live_index(live: borrow VirtioUsed_Live[b, o, 1, r]) -> Place(VirtioRingIndex) {
+    match VirtioUsed_virtio_used_peek(live, 0) {
+        VirtioUsed_virtio_used_peek_Outcome::UsedCopy(entry) => {
+            let mut copy: VirtqUsedRing = VirtioUsed_UsedCopy_value(entry);
+            VirtioUsed_UsedCopy_release(live, entry);
+            return Place::Full(copy.idx);
+        }
+        VirtioUsed_virtio_used_peek_Outcome::UsedUnread => { return Place::Empty; }
+    }
+}
+
+// Queue `i`'s live used ring: idx, and entries at least as new as idx.
+// The device writes an entry and then idx, but the loads of one copy have no
+// order among them, so one copy can pair the new idx with the old entry
+// (GitHub issue #2047). The idx is therefore read first, and the entries come
+// from a second copy, whose cache maintenance has the barrier between.
 fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
     let Place::Full(held) = virtio_used_take(i) else {
         Place::Empty => { return VirtioUsedSeen::Unavailable; }
@@ -188,9 +204,16 @@ fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
             return VirtioUsedSeen::Unavailable;
         }
     };
+    let Place::Full(index) = virtio_used_live_index(live) else {
+        Place::Empty => {
+            virtio_used_park(i, VirtioUsedHeld::Live(live));
+            return VirtioUsedSeen::Unavailable;
+        }
+    };
     match VirtioUsed_virtio_used_peek(live, 0) {
         VirtioUsed_virtio_used_peek_Outcome::UsedCopy(entry) => {
             let mut copy: VirtqUsedRing = VirtioUsed_UsedCopy_value(entry);
+            copy.idx = index;
             VirtioUsed_UsedCopy_release(live, entry);
             virtio_used_park(i, VirtioUsedHeld::Live(live));
             return VirtioUsedSeen::Seen(copy);
