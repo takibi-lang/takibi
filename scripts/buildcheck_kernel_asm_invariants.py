@@ -1598,6 +1598,39 @@ def check_virtio_used_order(insns, debug=False):
     return failures
 
 
+# GitHub issue #2492: the same order for the xHCI event ring, on the RPi5
+# only. One copy sees the Cycle bit, a later one gives the TRB.
+EVENT_NEXT = "xhci_event_next"
+EVENT_WRITTEN = "xhci_event_written"
+EVENT_READY = "XhciEvents_xhci_evt_ready"
+EVENT_POLL = "XhciEvents_xhci_evt_poll"
+# The controller is behind PCIe, outside the inner shareable domain.
+DEVICE_LOAD_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ld)")
+
+
+def check_xhci_event_order(insns):
+    """#2492: the Cycle bit from one copy, a barrier, then the TRB's copy."""
+    body = linked_function_body(insns, EVENT_NEXT)
+    if not body:
+        return [f"{EVENT_NEXT} is not in this image: the event ring order (#2492) is unverified"]
+    failures = []
+    first, second = linked_calls(body, EVENT_WRITTEN), linked_calls(body, EVENT_POLL)
+    if (len(first) != 1 or len(second) != 1
+            or not check_l3_linked_order(body, set(first), set(second), set())):
+        failures.append(f"{EVENT_NEXT} must call {EVENT_WRITTEN} before {EVENT_POLL}: "
+                        "the Cycle bit is read before the TRB (#2492)")
+    for callee, caller in ((EVENT_READY, EVENT_WRITTEN), (EVENT_POLL, EVENT_NEXT)):
+        callers = [fn for _, text, fn in insns if text.endswith(f"<{callee}>")]
+        if callers != [caller]:
+            failures.append(f"{callee} must be called once, by {caller}, found {callers} (#2492)")
+    poll = list(linked_function_body(insns, EVENT_POLL).values())
+    load = next((i for i, text in enumerate(poll) if SHARED_LOAD_RE.match(text)), None)
+    if load is None or not any(DEVICE_LOAD_BARRIER_RE.fullmatch(text) for text in poll[:load]):
+        failures.append(f"{EVENT_POLL} loads the TRB with no barrier before it: the "
+                        "pointer may be older than the Cycle bit (#2492)")
+    return failures
+
+
 def linked_function_body(insns, name):
     return {pc: " ".join(text.split("//", 1)[0].split())
             for pc, text, fn in insns if fn == name}
@@ -2992,6 +3025,7 @@ def main():
         + check_firmware_request_cleaned(insns, elf_path)
         + check_virtio_avail_order(insns)
         + check_virtio_used_order(insns, debug="debug" in elf_path)
+        + (check_xhci_event_order(insns) if "rpi5" in elf_path else [])
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
         + check_crash_snapshot_output(insns)
@@ -3024,7 +3058,7 @@ def main():
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the user window opening with an ISB (#2106), the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
-          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047) and between its used.idx and the entries (#2484), mapped stack retirement "
+          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047) and between its used.idx and the entries (#2484), the RPi5 xHCI event's Cycle bit read before its TRB (#2492), mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
           "the exact crash snapshot output extent, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "

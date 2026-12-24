@@ -971,10 +971,14 @@ fn xhci_input_submit(device: borrow BlockDeviceGuard[&block_device_lock],
 // at a time through snapshot observations: the generated read invalidates
 // that element's lines and copies it, and the lowerings below decide from
 // the copy alone.
-//   - xhci_evt_poll trusts the Cycle bit: an event TRB whose Cycle bit
-//     equals the consumer cycle state was completely written by the
-//     controller (xHCI 1.2, 4.9.4). Its release advances the dequeue index
-//     and ERDP past exactly the entry that was copied.
+//   - xhci_evt_ready and xhci_evt_poll trust the Cycle bit: an event TRB
+//     whose Cycle bit equals the consumer cycle state was completely written
+//     by the controller (xHCI 1.2, 4.9.4). That holds for loads made after
+//     the one that saw the bit, and the loads of one copy have no order. So
+//     xhci_evt_ready only looks at the bit, and the TRB comes from the copy
+//     of a later xhci_evt_poll, which executes a barrier before it loads
+//     (GitHub issue #2492). Only the poll's release advances the dequeue
+//     index and ERDP, past exactly the entry that was copied.
 //   - xhci_out_read trusts nothing about validity: the driver reads the
 //     slot and EP0 contexts after Address Device completes, when the
 //     controller has written them (xHCI 1.2, 4.6.5); the release tells the
@@ -990,6 +994,7 @@ protocol XhciEvents[inst: usize] retains region(Trb)[b, XHCI_RING_TRBS] rx {
     state Live[req] device { idx: usize = 0; cycle: u32 = 1; }
     init Ready;
     transition xhci_evt_publish(Ready) -> Live[fresh req];
+    observe xhci_evt_ready(Live[req]) -> EvtWritten snapshot | EvtUnwritten;
     observe xhci_evt_poll(Live[req]) -> Event snapshot | NoEvent;
     observe xhci_evt_reset(Live[req], device: borrow BlockDeviceGuard[&block_device_lock]) -> EvtQuiet[req] quiesces | EvtLive;
     transition xhci_evt_reclaim(Live[req], EvtQuiet[req]) -> Ready;
@@ -1013,6 +1018,15 @@ private region let mut xhci_evt_ring: [Trb; 16] align(64);
 private region let mut xhci_device_ctx: [CtxWord; 512] align(64);
 
 fn xhci_evt_publish(s: borrow XhciEvents_Live[b, o, 16, r]) {}
+fn xhci_evt_ready(s: borrow XhciEvents_Live[b, o, 16, r], value: Trb)
+        -> XhciEvents_xhci_evt_ready_Raw {
+    if ((value.dw3 & 1) == XhciEvents_Live_cycle(s)) {
+        return XhciEvents_xhci_evt_ready_Raw::EvtWritten;
+    }
+    return XhciEvents_xhci_evt_ready_Raw::EvtUnwritten;
+}
+// Nothing is consumed: the poll that follows reads the same entry.
+fn xhci_evt_ready_release(s: borrow mut XhciEvents_Live[b, o, 16, r]) {}
 fn xhci_evt_poll(s: borrow XhciEvents_Live[b, o, 16, r], value: Trb)
         -> XhciEvents_xhci_evt_poll_Raw {
     if ((value.dw3 & 1) == XhciEvents_Live_cycle(s)) {
@@ -1151,6 +1165,19 @@ variant XhciEventPoll {
     NoEvent;
 }
 
+// Whether the controller has written entry `index`, from a copy of its own
+// that nothing else is taken from.
+private fn xhci_event_written(live: borrow mut XhciEvents_Live[b, o, 16, r],
+        index: {0..<16 as usize}) -> bool {
+    match XhciEvents_xhci_evt_ready(live, index) {
+        XhciEvents_xhci_evt_ready_Outcome::EvtWritten(snap) => {
+            XhciEvents_EvtWritten_release(live, snap);
+            return true;
+        }
+        XhciEvents_xhci_evt_ready_Outcome::EvtUnwritten => { return false; }
+    }
+}
+
 // The entry at the dequeue index if the controller has written it, copied
 // and consumed (ERDP advanced past it); NoEvent otherwise.
 fn xhci_event_next() -> XhciEventPoll {
@@ -1166,26 +1193,27 @@ fn xhci_event_next() -> XhciEventPoll {
                 xhci_events_park(live);
                 return XhciEventPoll::NoEvent;
             }
-            match XhciEvents_xhci_evt_poll(live, index) {
-                XhciEvents_xhci_evt_poll_Outcome::Event(snap) => {
-                    let mut trb: Trb = XhciEvents_Event_value(snap);
-                    XhciEvents_Event_release(live, snap);
-                    xhci_events_park(live);
-                    return XhciEventPoll::Event(trb);
-                }
-                XhciEvents_xhci_evt_poll_Outcome::NoEvent => {
-                    // GitHub issue #830: the interrupt handler no longer
-                    // clears EHB, so the consumer does before it waits. An
-                    // event it consumed before the controller set EHB would
-                    // otherwise leave EHB set and the next event silent. The
-                    // value is the consumer's own dequeue pointer, not a
-                    // read-modify-write, so no other core's write is lost.
-                    let mut span: DmaDeviceSpan = XhciEvents_Live_span(live);
-                    xhci_event_dequeue_release(rp1_span_bus_address(span) + index * 16);
-                    xhci_events_park(live);
-                    return XhciEventPoll::NoEvent;
+            if (xhci_event_written(live, index)) {
+                match XhciEvents_xhci_evt_poll(live, index) {
+                    XhciEvents_xhci_evt_poll_Outcome::Event(snap) => {
+                        let mut trb: Trb = XhciEvents_Event_value(snap);
+                        XhciEvents_Event_release(live, snap);
+                        xhci_events_park(live);
+                        return XhciEventPoll::Event(trb);
+                    }
+                    XhciEvents_xhci_evt_poll_Outcome::NoEvent => {}
                 }
             }
+            // GitHub issue #830: the interrupt handler no longer
+            // clears EHB, so the consumer does before it waits. An
+            // event it consumed before the controller set EHB would
+            // otherwise leave EHB set and the next event silent. The
+            // value is the consumer's own dequeue pointer, not a
+            // read-modify-write, so no other core's write is lost.
+            let mut span: DmaDeviceSpan = XhciEvents_Live_span(live);
+            xhci_event_dequeue_release(rp1_span_bus_address(span) + index * 16);
+            xhci_events_park(live);
+            return XhciEventPoll::NoEvent;
         }
     }
 }

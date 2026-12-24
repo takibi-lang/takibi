@@ -80,6 +80,44 @@ def virtqueue_order_controls():
         assert len(found[side]) == 1 and diagnostic in found[side][0], (changes, found)
 
 
+def xhci_event_order_controls():
+    """GitHub issue #2492: each planted order must be refused."""
+    written, ready, poll = checker.EVENT_WRITTEN, checker.EVENT_READY, checker.EVENT_POLL
+    good = {
+        checker.EVENT_NEXT: [f"bl 0x1 <{written}>", "tbz w0, #0x0, 0x100c <xhci_event_next+0xc>",
+                             f"bl 0x1 <{poll}>", "ret"],
+        written: [f"bl 0x1 <{ready}>", "ret"],
+        ready: ["ldr w8, [x0]", "ret"],
+        poll: ["ldp x8, x9, [sp, #0x10]", "dsb sy", "ldp w23, w24, [x0]", "ret"],
+    }
+
+    def problems(changes):
+        CASES.note()
+        insns, pc = [], 0x1000
+        for name, texts in dict(good, **changes).items():
+            for text in texts:
+                insns.append((pc, text, name))
+                pc += 4
+        return checker.check_xhci_event_order(insns)
+
+    assert problems({}) == [], problems({})
+    for changes, diagnostic in (
+            ({poll: ["nop", "ldp w23, w24, [x0]", "dsb sy", "ret"]}, "no barrier before it"),
+            ({poll: ["dsb ish", "ldp w23, w24, [x0]", "ret"]}, "no barrier before it"),
+            ({poll: ["dsb st", "ldp w23, w24, [x0]", "ret"]}, "no barrier before it"),
+            ({checker.EVENT_NEXT: [f"bl 0x1 <{poll}>", f"bl 0x1 <{written}>", "ret"]},
+             "is read before the TRB"),
+            ({checker.EVENT_NEXT: ["tbz w0, #0x0, 0x1008 <xhci_event_next+0x8>",
+                                   f"bl 0x1 <{written}>", f"bl 0x1 <{poll}>", "ret"]},
+             "is read before the TRB"),
+            ({checker.EVENT_NEXT: [f"bl 0x1 <{poll}>", "ret"]}, "is read before the TRB"),
+            ({checker.EVENT_NEXT: []}, "is not in this image"),
+            ({"other_reader": [f"bl 0x1 <{poll}>", "ret"]}, "must be called once"),
+            ({written: ["ret"]}, "must be called once")):
+        found = problems(changes)
+        assert any(diagnostic in problem for problem in found), (changes, found)
+
+
 def check_ext2_reader_drop_controls():
     name = checker.READER_DROP
     prologue = ["adrp x8, 0x2000 <counter>", "nop", "nop"]
@@ -747,6 +785,7 @@ def main():
         assert checker.check_invariant_stop_capture(mutated), replacement
 
     virtqueue_order_controls()
+    xhci_event_order_controls()
     check_ext2_reader_drop_controls()
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
@@ -763,8 +802,9 @@ def main():
         "a mapped stack release bypassing its broadcast, a boot identity-table "
         "return bypassing its post-write barrier, and an L3 return "
         "bypassing its ASID guard, a reader drop bypassing its decrement/barrier, "
-        "a crash output lacking its exact extent, or a virtqueue without the barrier "
-        "before avail.idx (#2047) or after used.idx (#2484) are refused; both close-caller "
+        "a crash output lacking its exact extent, a virtqueue without the barrier "
+        "before avail.idx (#2047) or after used.idx (#2484), or an xHCI event taken "
+        "before its Cycle bit (#2492) are refused; both close-caller "
         "debug frame shapes are accepted and four weakened ones refused",
         cases=CASES.ran)
     return 0

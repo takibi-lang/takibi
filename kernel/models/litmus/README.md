@@ -88,3 +88,10 @@ forbidden outcome is the new idx with the old entry.
 Each `+unfixed-driver` control removes the driver's barrier and is allowed.
 The device's own barriers are what the virtio specification asks of it; the
 model assumes them. QEMU's TCG on an x86-64 host shows neither defect.
+
+VirtioUsed also stands for the RPi5 xHCI event ring (GitHub issue #2492):
+the controller writes a TRB and then its Cycle bit, and `xhci_event_next`
+sees the bit in the copy of `xhci_evt_ready`, executes the barrier of
+`xhci_evt_poll` and loads the TRB from that second copy. The entry is the
+TRB's pointer and the idx is its Cycle bit. The order of the controller's own
+writes is xHCI 1.2, 4.9.4; the model assumes it.
