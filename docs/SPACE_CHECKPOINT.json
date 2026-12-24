@@ -1,12 +1,12 @@
 {
   "date": "2026-12-24",
   "event": "incremental",
-  "decision": "measured",
-  "source_sha256": "b5d87f43dd1c837c42716c1634a759d75aaf7c85f51bc265a5230e3984db9941",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto a7d4164a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1533: the rootfs fixture's BusyBox packages go from r32 to r35. The two ext2 images and their LZ4 containers were built with both pairs and compared. Previous review: issue #1841 slice 25.",
+  "decision": "reuse",
+  "source_sha256": "2fac14c5e6df521d56a4ae000a3a8714f7388d94d56531366fea972783163e24",
+  "workload": "Issue #2185 with #2329, #2194, #2189 and #2159: the compiler refuses more programs in the protocol and publication checks. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Each ext2 image keeps 8,388,608 bytes and 143 free blocks. Each LZ4 container, which the RPi5 kernel embeds, grows by 335 bytes. The linked memory-map check passes with unchanged rows. No kernel source, storage or pool changes, so the pool measurement is reused.",
+  "assessment": "The arm64 pool measurement is reused. The QEMU and RPi5 kernel objects, normal, debug (RPi5) and production, are byte-identical when built by the compiler before and after the change. No data and no allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
