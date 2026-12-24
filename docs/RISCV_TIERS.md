@@ -51,8 +51,8 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-bare-qemu-controls` | yes | yes | 4.0 s (3 s hang timeout) |
 | `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.11 s boot (one leased vCPU) |
 | `riscv32-kernel-qemu-controls` | yes | yes | 9.3 s (three 3 s timeouts) |
-| `riscv32-core-qemu` (#1841) | yes | yes | 2.8 s boot; 66 s wall and 62 CPU-s with its compile (one leased vCPU) |
-| `riscv32-core-qemu-controls` | yes | yes | 8 min wall, 351 CPU-s (five compiles, seven boots) |
+| `riscv32-core-qemu` (#1841) | yes | yes | 2.8 s boot; 38 s wall and 35 CPU-s with its compiles (2026-12-24, one leased vCPU) |
+| `riscv32-core-qemu-controls` | yes | yes | 322 CPU-s (six core compiles, nine boots; 2026-12-24) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
 | `riscv32-bare-soc-controls` | no | yes | 78 s |
@@ -206,6 +206,8 @@ nearly all the compiler build that the prebuild does once. Against the
 15000 CPU-s budget (recent lands about 13500) the addition is about 1 CPU-s.
 Since #1841 slice 26 the lane also runs `riscv32-core-qemu`. Its receipt went
 from 6.2 to 49.4 CPU-s (2026-12-24), nearly all of it compiling the linked core.
+langcheck's `riscv32-roots-compile` also compiles the core's two roots and its
+program, 25 CPU-s, so that a gate that skips `riscvcheck` compiles them too.
 
 `riscvcheck` is not in the lane cache allowlist (#1555), so it runs on
 every land whose tier is not none. It compiles its program with the
