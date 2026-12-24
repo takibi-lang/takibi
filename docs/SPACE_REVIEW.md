@@ -2748,3 +2748,25 @@ of every data symbol stay. The changes of the race windows are in test
 overlays only. No record, pool or lifetime changes, so the pool measurement of
 the previous review is reused. The compiler allocates 1006.7 M words for the
 QEMU kernel, 97 % of its budget, and 1106.9 M for the RPi5. Adopted.
+
+## #536, #2165 and #2368: block groups, stat times and random bytes (linked images)
+
+Pull requests #2505, #2506 and #2507 joined, against `8997e99bc` (linked
+images, `scripts/space_delta.py`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +9976 | +14752 |
+| text, production | +9328 | +13952 |
+| data | +48 | +48 |
+| bss, `kernel.elf` | 0 | -16384 |
+| `usable_ram_start` | 0 | 0 |
+
+The ext2 mutation state grows by 600 bytes for one more undo row and for the
+release that spans several block groups. Four random key words take 64 bytes,
+and the request count and the clock base 8 each. On the RPi5 4731 bytes of the
+text are the USB provisioning image that the kernel carries. The fall of the
+RPi5 bss is alignment padding before a segment, not a smaller object. No page
+pool or record changes its size, and none of the new state is per process, so
+the pool measurement of the previous review is reused. The text pays for
+volumes over 8 MiB, real file times and getrandom. Adopted.

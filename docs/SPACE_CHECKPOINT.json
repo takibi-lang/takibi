@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "8f31243b71f30f1e3782ed4c1579cb098c25a6ce6f1dd0e7311f2e51e8d53c37",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 967bc159: this branch's review, rebound to the merged sources (upstream's record was 2026-12-24 incremental/reuse). The snapshot read orders of #2493 and the publish fence of #2485 joined with the ownership rules on the common IR: the linked QEMU and RPi5 kernels against those of b06020d0f.",
+  "source_sha256": "2da020bfd2b6069b951a80a6d3aa5e9f640f5b11b0aed9f11dfca5eb5eeab7b1",
+  "workload": "Pull requests #2505, #2506 and #2507 joined: ext2 volumes with several block groups, stat times and getrandom. The linked QEMU and RPi5 kernels against those of 8997e99bc.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. Text falls by 384 to 712 bytes in each image; data, BSS and usable_ram_start do not change. The pool measurement of the previous review is reused, because no record, pool or lifetime changes.",
+  "assessment": "Accepted. Text grows by 9 to 15 KiB in each image, data by 48 bytes and the ext2 mutation state by 600 bytes; usable_ram_start does not change. No pool or per-process record changes, so the pool measurement of the previous review is reused.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
