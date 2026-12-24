@@ -68,6 +68,16 @@ memory and has `sscratch` as its only spare register; keep it so. A new
 kernel stack must be the upper half of a 0x8000-aligned run, or every trap on
 it is reported as an overflow.
 
+## RAM is not 0 at power-on
+
+The board's SDRAM holds anything when the kernel starts; only `.bss` is
+cleared, and `entry.S` zeroes the preempt word at the top of every static
+stack run (#2514). A new `NOLOAD` section, or a word kept in `.stack`, needs
+its own write before the first read. Both riscv32 QEMU lanes start in RAM
+without a zero byte (`used_ram` in `scripts/run_riscv32_kernel_qemutest.py`).
+The SoC simulation starts in zeroed RAM, so a pass there says nothing about
+this.
+
 ## Assembly is a leaf
 
 As on arm64: assembly called from Takibi returns to its caller, and a path

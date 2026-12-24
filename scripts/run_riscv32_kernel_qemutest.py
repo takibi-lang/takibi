@@ -87,9 +87,12 @@ scripts/buildcheck_riscv32_asm_invariants.py (#1676): the sret return
 interval and assembly's declared entries, checked on the disassembled
 image. --controls also runs that check's own planted shapes.
 """
+import functools
 import os
+import random
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -755,6 +758,49 @@ def hart_dump(kernel, sock, smp):
     return "\n".join(["hart state at the timeout (gdbstub):"] + lines + rest)
 
 
+# QEMU's RAM is all 0 at power-on; the board's SDRAM is not, and a kernel that
+# read a word before writing it stopped there alone (GitHub issue #2514).
+RAM_BASE, RAM_BYTES = 0x80000000, 8 << 20
+DTB_AT = 0x80600000     # where QEMU 8.2 puts its DTB with -m 8M
+DTB_ROOM = 0x4000       # QEMU refuses to start if a loader's file reaches it
+
+
+@functools.lru_cache(maxsize=1)
+def used_bytes():
+    """What each byte of RAM holds at the start; none is 0."""
+    return random.Random(2514).randbytes(RAM_BYTES).replace(b"\0", b"\xa5")
+
+
+def used_ram(kernel):
+    """QEMU arguments that start the ELF `kernel` in RAM that has been used:
+    no byte is 0 from the end of what the file holds, so in .bss, the stacks
+    and every page above, except near QEMU's DTB (used_bytes). The ELF that is booted is a copy whose segments end with the
+    file's bytes, since QEMU zeroes the rest of a segment itself."""
+    with open(kernel, "rb") as f:
+        image = bytearray(f.read())
+    phoff, = struct.unpack_from("<I", image, 28)
+    phentsize, phnum = struct.unpack_from("<HH", image, 42)
+    end = 0
+    for at in range(phoff, phoff + phnum * phentsize, phentsize):
+        kind, _, _, paddr, filesz, _ = struct.unpack_from("<6I", image, at)
+        if kind == 1:  # PT_LOAD
+            struct.pack_into("<I", image, at + 20, filesz)
+            end = max(end, paddr + filesz)
+    if not RAM_BASE < end < DTB_AT:
+        raise SystemExit("FAIL riscv32: %s ends at %#x" % (kernel, end))
+    booted = kernel + ".used-ram"
+    with open(booted, "wb") as f:
+        f.write(image)
+    arguments = []
+    for low, high in ((end, DTB_AT), (DTB_AT + DTB_ROOM, RAM_BASE + RAM_BYTES)):
+        path = "%s.%x" % (booted, low)
+        with open(path, "wb") as f:
+            f.write(used_bytes()[low - RAM_BASE:high - RAM_BASE])
+        arguments += ["-device", "loader,file=%s,addr=%#x,force-raw=on"
+                      % (path, low)]
+    return arguments + ["-kernel", booted]
+
+
 def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
          smp=SMP, cpu=CPU):
     """Return (refusal or None, transcript, seconds). With parks, the
@@ -768,7 +814,7 @@ def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
     t0 = time.monotonic()
     proc = subprocess.Popen(
         [QEMU, "-machine", machine, "-cpu", cpu,
-         "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom, "-kernel", kernel,
+         "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom] + used_ram(kernel) + [
          "-nographic", "-monitor", "none", "-serial", "stdio",
          "-chardev", "socket,id=gdb0,path=%s,server=on,wait=off" % sock,
          "-gdb", "chardev:gdb0"],

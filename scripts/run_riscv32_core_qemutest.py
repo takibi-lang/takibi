@@ -76,7 +76,10 @@ segment whose size wraps 2^32, both of which must be refused before they run.
 Both runs also boot the kernel with a DTB that asks it to overflow its boot
 stack, and one that asks for a process's (#2501): each must end in the report
 that names the stack and the hart. --controls plants a static stack without its
-guard page and a trap entry that does not look at sp."""
+guard page and a trap entry that does not look at sp.
+
+Every boot starts in RAM that is not 0 (harness.used_ram, #2514); --controls
+plants an entry that leaves the static stacks' preempt words as they are."""
 import json
 import os
 import re
@@ -319,6 +322,9 @@ WROTE_THROUGH = b"a stack overflow wrote through the guard page\n"
 STACK_SYMBOLS = "kernel/kernel/stack_symbols.tkb"
 KERNEL_TRAP = "kernel/arch/riscv/kernel/kernel_trap.S"
 STACK_TEST = "    bgez    sp, 2f\n"
+ENTRY = "kernel/arch/riscv/boot/entry.S"
+PREEMPT_CLEAR = "    sw    zero, -16(t0)\n"
+PREEMPT_STOP = b"riscv invariant stop: origin=1 "
 NOT_NAMED = b"riscv exception: scause="
 PLANTS = [
     # name, what, the text to replace, its replacement, the FAIL line's
@@ -524,9 +530,10 @@ def fb_picture():
     return pixels, palette
 
 
-def fb_fault(registers, window, picture=None):
-    """What is wrong with the device's memory, or None. picture: the pixels and
-    the palette it must hold, by default the first program's."""
+def fb_fault(registers, window, rest, picture=None):
+    """What is wrong with the device's memory, or None. rest: what lay past the
+    picture before the boot. picture: the pixels and the palette it must hold,
+    by default the first program's."""
     pixels, palette = picture or fb_picture()
 
     def word(offset):
@@ -545,7 +552,7 @@ def fb_fault(registers, window, picture=None):
                 "%02x, not %02x" % (
                     sum(a != b for a, b in zip(window, pixels)),
                     at % FB_LINE * 2, at // FB_LINE, window[at], pixels[at]))
-    if any(window[FB_BYTES:]):
+    if window[FB_BYTES:] != rest:
         return "a write past the picture"
     return None
 
@@ -556,7 +563,7 @@ def ppm(pixels, palette):
         palette[byte & 15] + palette[byte >> 4] for byte in pixels)
 
 
-def fb_image(path, registers, window):
+def fb_image(path, registers, window, rest):
     """The device's memory as a display would show it, for a person."""
     palette = [registers[at:at + 3][::-1] for at in range(
         FB_PALETTE, FB_PALETTE + 64, 4)]
@@ -636,9 +643,9 @@ def compile_core(takibi, out, main, cwd=ROOT):
 
 
 def build(takibi, out, main_text=None, main=MAIN, soc=False, cwd=ROOT,
-          obj=None, trap_text=None):
+          obj=None, asm=None):
     """The linked ELF; for the SoC the flat image its boot ROM copies. obj: a
-    compiled core to link, trap_text: another KERNEL_TRAP."""
+    compiled core to link, asm: {ENTRY or KERNEL_TRAP: another text}."""
     os.makedirs(out, exist_ok=True)
     if main_text is not None:
         main = os.path.relpath(os.path.join(out, "planted_main.tkb"), ROOT)
@@ -646,17 +653,17 @@ def build(takibi, out, main_text=None, main=MAIN, soc=False, cwd=ROOT,
             f.write(main_text)
     obj = obj or compile_core(takibi, out, main, cwd)
     objects = []
-    for source in (["kernel/arch/riscv/boot/entry.S", KERNEL_TRAP]
+    for source in ([ENTRY, KERNEL_TRAP]
                    + compile_check.ARCH_ASM + [CORE + "core_probe.S"]
                    + ([harness.SOC_HEADER] if soc else [])):
         name = os.path.splitext(os.path.basename(source))[0] + ".o"
         objects.append(os.path.join(out, name))
-        harness.assemble(os.path.join(ROOT, source), objects[-1])
-    if trap_text is not None:
-        objects[1] = os.path.join(out, "planted_trap.o")
-        with open(objects[1][:-1] + "S", "w") as f:
-            f.write(trap_text)
-        harness.assemble(objects[1][:-1] + "S", objects[1])
+        path = os.path.join(ROOT, source)
+        if source in (asm or {}):
+            path = os.path.join(out, "planted_" + os.path.basename(source))
+            with open(path, "w") as f:
+                f.write(asm[source])
+        harness.assemble(path, objects[-1])
     elf = os.path.join(out, "core.elf")
     harness.run(["ld.lld-20", "-T", os.path.join(ROOT, CORE, "link_core_soc_i9.ld" if soc
                                                else "link_core_qemu.ld")]
@@ -938,7 +945,10 @@ def write_dtb(out, name, uart_source, overflow=None):
 # the printed lines, and a count of idle passes that does not depend on time.
 def device_memory(path, elf):
     """The stand-in's registers and pixels, written out by QEMU, over its QMP
-    socket at path. The guest is stopped meanwhile."""
+    socket at path, and what lay past the picture before the boot. The guest is
+    stopped meanwhile."""
+    past = harness.symbol_address(elf, "fb_standin_pixels") - harness.RAM_BASE
+    rest = harness.used_bytes()[past + FB_BYTES:past + FB_WINDOW]
     out = path + ".memory"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
         qmp.settimeout(QMP_TIMEOUT)
@@ -966,7 +976,7 @@ def device_memory(path, elf):
         ask("qmp_capabilities")
         ask("stop")
         seen = (memory("fb_standin_registers", FB_REGISTERS),
-                memory("fb_standin_pixels", FB_WINDOW))
+                memory("fb_standin_pixels", FB_WINDOW), rest)
         ask("cont")
         return seen
 
@@ -982,7 +992,7 @@ PROGRAM_PLANTS = [
 
 def boot(rom, elf, dtb, end=END):
     """The transcript up to end, or until the kernel is silent too long, and
-    the framebuffer's registers and pixels, None before end.
+    the framebuffer as device_memory gives it, None before end.
     dtb: the blob in the flash window, or None for an erased one."""
     def ready(text, sent):
         return WAITS[sent] in text
@@ -1071,8 +1081,8 @@ def session(rom, elf, dtb, ready, keys, after, end, every=False):
         process = subprocess.Popen(
             [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
              "-m", "8M", "-smp", "1"]
-            + loader + ["-bios", rom, "-kernel", elf, "-nographic", "-monitor",
-                        "none", "-qmp", "unix:%s,server=on,wait=off" % qmp,
+            + loader + ["-bios", rom] + harness.used_ram(elf)
+            + ["-nographic", "-monitor", "none", "-qmp", "unix:%s,server=on,wait=off" % qmp,
                         "-serial", "stdio"],
             env=dict(os.environ, TAKIBI_QEMU_ARCH="riscv32"),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -1207,10 +1217,11 @@ def build_images(takibi, out, controls):
                             cwd=planted_tree(tmp, planted_texts(files)))
         images[name] = other_program_image(
             planted, other, programs["viewer"], programs[other])
-    images["no-stack-test"] = build(
-        takibi, os.path.join(out, "no-stack-test"),
-        obj=os.path.join(out, "kernel", "core.o"),
-        trap_text=planted_texts({KERNEL_TRAP: (STACK_TEST, "")})[KERNEL_TRAP])
+    for name, files in (("no-stack-test", {KERNEL_TRAP: (STACK_TEST, "")}),
+                        ("no-preempt-word", {ENTRY: (PREEMPT_CLEAR, "")})):
+        images[name] = build(takibi, os.path.join(out, name),
+                             obj=os.path.join(out, "kernel", "core.o"),
+                             asm=planted_texts(files))
     return images
 
 
@@ -1361,6 +1372,13 @@ def main(argv):
                   % (LANE, what, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
+    # GitHub issue #2514: passes when RAM starts as 0, as the board's does not.
+    text = boot_overflow(rom, images["no-preempt-word"], good, PREEMPT_STOP)
+    if MODE not in text or PREEMPT_STOP not in text or PASS_KEY in text:
+        print("FAIL %s-controls: static stacks whose preempt word is not zeroed "
+              "were not refused: %r" % (LANE, text[-1500:]), file=sys.stderr)
+        return 1
+    print("control: static stacks whose preempt word is not zeroed: refused")
     for name, what, _ in PROGRAM_PLANTS:
         text, _, _ = boot(rom, images[name], good)
         if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
@@ -1370,8 +1388,8 @@ def main(argv):
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                   + sum(len(plants) for _, plants, _ in OTHERS) + len(wrong_decks()) + 4),
-                boots=9 + sum(len(plants) for _, plants, _ in OTHERS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                   + sum(len(plants) for _, plants, _ in OTHERS) + len(wrong_decks()) + 5),
+                boots=10 + sum(len(plants) for _, plants, _ in OTHERS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                 + len(wrong_decks()))
     return 0
 

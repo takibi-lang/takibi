@@ -49,6 +49,20 @@ s_mode_ok:
     j     1b
 2:  la    t0, boot_dtb_address  /* after the clear: it is in .bss */
     sw    s1, 0(t0)
+    /* GitHub issues #638, #2514: zero the preempt word of every static
+     * stack, 16 bytes below the end of its 0x8000-aligned run, before
+     * anything stands on one. RAM is not 0 at power-on. The runs are
+     * contiguous (kernel/kernel/stack_symbols.tkb), so this covers the
+     * secondary harts' too; a kernel whose stacks have no runs defines an
+     * empty block. */
+    la    t0, boot_stack_run_bottom
+    la    t1, percpu_stack_end
+    li    t2, 0x8000
+4:  bgeu  t0, t1, 5f
+    add   t0, t0, t2
+    sw    zero, -16(t0)
+    j     4b
+5:
     la    sp, stack_top
     mv    a0, s0
     mv    a1, s1

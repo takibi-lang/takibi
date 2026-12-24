@@ -3189,3 +3189,10 @@ and are there once now. On the SoC 32 slides fit in the image and its flash
 slot, where 17 was the number by calculation before; the linker refuses 33. On
 QEMU it stays at 10, where its loader puts the device tree. The image of 32
 slides was linked and not run. Adopted.
+
+## #2514 the riscv32 preempt words of the static stacks (reused evidence)
+
+arm64: no source of the four linked kernels changes. riscv32: `entry.S` grows by
+nine instructions; no data, BSS, stack or allocation changes, and the core image
+on QEMU keeps its 943 allocator pages and 108 processes. The measurements of the
+section before are reused.

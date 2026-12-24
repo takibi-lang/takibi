@@ -52,7 +52,7 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.11 s boot (one leased vCPU) |
 | `riscv32-kernel-qemu-controls` | yes | yes | 9.3 s (three 3 s timeouts) |
 | `riscv32-core-qemu` (#1841) | yes | yes | eight boots of two compiled images: the first 2.8 s, the slide viewer (#1628), programs that fork (4.1 s), use files (0.3 s) and run others (5.6 s) (#1563), one of the other ELF type, two stack overflows (#2501); 55 s wall and 54 CPU-s on a busy host, each image compiled before the vCPU lease (#2486, 2026-12-24) |
-| `riscv32-core-qemu-controls` | yes | yes | thirty-five planted faults; 10 min 49 s wall with the thirty of 2026-12-24 (#1563) |
+| `riscv32-core-qemu-controls` | yes | yes | thirty-six planted faults; 10 min 49 s wall with the thirty of 2026-12-24 (#1563) |
 | `riscv32-core-soc-slides` (Verilator, #1628) | no | no | in no aggregate; 56 min: a program that draws through `/dev/fb0`, 28 min (193 million cycles), then the slides, 28 min (2026-12-24, with the slides drawn by the kernel; the viewer in U has not run there) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
