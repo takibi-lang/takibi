@@ -14,6 +14,7 @@
 use "kernel/arch/@/kernel/trap_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
 use "kernel/arch/@/kernel/csr_bits.tkb";
+use "kernel/lib/atomic_word.tkb";
 
 exception_restore el0_context_resume {
     frame: TrapFrame;
@@ -22,10 +23,10 @@ exception_restore el0_context_resume {
 
 // context_probe.S: depart with known registers. `word` is where the context
 // is published; `target` the context to run next, or the close slot.
-extern fn rv_context_idle(word: *usize, target: usize) -> usize;
-extern fn rv_context_swap(word: *usize, target: usize) -> usize;
-extern fn rv_context_close(word: *usize, target: usize) -> usize;
-extern fn rv_context_swap_from_idle(word: *usize, target: usize) -> usize;
+extern fn rv_context_idle(word: &AtomicWord, target: usize) -> usize;
+extern fn rv_context_swap(word: &AtomicWord, target: usize) -> usize;
+extern fn rv_context_close(word: &AtomicWord, target: usize) -> usize;
+extern fn rv_context_swap_from_idle(word: &AtomicWord, target: usize) -> usize;
 extern fn ordinary_resume_from_irq(target: usize) !{noreturn};
 extern fn kernel_stack_read_sp_riscv() -> usize;
 extern fn el1_resume_probe_run(frame_address: usize, results: *usize);
@@ -39,15 +40,16 @@ const CONTEXT_MARK_RA: usize = 0x5c25b020;
 // A frame as a tick in S saves it: SPP and SPIE.
 const CONTEXT_FRAME_STATE: usize = 0x120;
 
-let mut context_step: usize;
-let mut context_task: usize;
-let mut context_idle: usize;
-let mut context_idle_ok: bool;
-let mut context_hook_frame: usize;
-let mut context_hook_ok: bool;
-let mut context_slot: [usize; 24] align(16);
-let mut context_frame_stack: [usize; 1024] align(16);
-let mut context_seen: [usize; 6];
+// Shared between contexts, and written by the assembly, so atomic words
+// (#2138). The flags are 0 or 1.
+let mut context_step: AtomicWord;
+let mut context_task: AtomicWord;
+let mut context_idle: AtomicWord;
+let mut context_idle_ok: AtomicWord;
+let mut context_hook_frame: AtomicWord;
+let mut context_hook_ok: AtomicWord;
+let mut context_slot: [AtomicWord; 24] align(16);
+let mut context_frame_stack: [AtomicWord; 1024] align(16);
 
 fn context_masked() -> bool {
     return (csrr_sstatus() & RISCV_SSTATUS_SIE) == 0;
@@ -58,20 +60,24 @@ fn context_on(sp: usize, top: usize) -> bool {
 }
 
 fn context_after_switch(frame_sp: usize) {
-    context_hook_frame = frame_sp;
-    context_hook_ok = context_masked() && context_on(kernel_stack_read_sp_riscv(), frame_sp);
+    atomic_word_store(&context_hook_frame, frame_sp);
+    if (context_masked() && context_on(kernel_stack_read_sp_riscv(), frame_sp)) {
+        atomic_word_store(&context_hook_ok, 1);
+    }
 }
 
 // Where the departures to idle arrive. The first step also leaves the idle
 // context itself for the task and is resumed once the task swaps back.
 fn kernel_idle_block_reenter() !{noreturn} {
-    context_idle_ok = context_idle_ok && context_masked() &&
-        context_on(kernel_stack_read_sp_riscv(), boot_stack_top);
-    if (context_step == CONTEXT_STEP_SWAP) {
-        context_idle_ok = context_idle_ok &&
-            rv_context_swap_from_idle(&context_idle, context_task) == 0;
+    if (context_masked() == false ||
+            context_on(kernel_stack_read_sp_riscv(), boot_stack_top) == false) {
+        atomic_word_store(&context_idle_ok, 0);
     }
-    ordinary_resume_from_irq(context_task);
+    if (atomic_word_load(&context_step) == CONTEXT_STEP_SWAP &&
+            rv_context_swap_from_idle(&context_idle, atomic_word_load(&context_task)) != 0) {
+        atomic_word_store(&context_idle_ok, 0);
+    }
+    ordinary_resume_from_irq(atomic_word_load(&context_task));
 }
 
 // The other idle entries lead to nothing here.
@@ -85,26 +91,29 @@ fn context_stray() !{noreturn} {
 
 // Each departure and its way back; the caller runs with interrupts open once.
 fn context_departures_ok() -> bool {
-    context_idle_ok = true;
-    context_step = CONTEXT_STEP_SWAP;
+    atomic_word_store(&context_idle_ok, 1);
+    atomic_word_store(&context_step, CONTEXT_STEP_SWAP);
     // Out to idle, back because idle swapped to this context.
     if (rv_context_idle(&context_task, 0) != 0) { return false; }
     // Out to the idle context, back by its interrupt return.
-    if (rv_context_swap(&context_task, context_idle) != 1) { return false; }
-    context_step = CONTEXT_STEP_CLOSE;
-    let slot: usize = (context_slot as *usize) as usize;
+    if (rv_context_swap(&context_task, atomic_word_load(&context_idle)) != 1) { return false; }
+    atomic_word_store(&context_step, CONTEXT_STEP_CLOSE);
+    let slot: usize = (&context_slot[0]) as usize;
     if (rv_context_close(&context_task, slot) != 1) { return false; }
-    return context_task == slot + 1 && context_idle_ok;
+    return atomic_word_load(&context_task) == slot + 1 && atomic_word_load(&context_idle_ok) == 1;
 }
 
 fn context_frame_ok() -> bool !{unsafe} {
-    let top: usize = (context_frame_stack as *usize) as usize + 4096;
+    let top: usize = (&context_frame_stack[0]) as usize + 4096;
     let frame: usize = top - RISCV_TRAP_FRAME_BYTES;
     frame_handmade_kernel(frame, 1, el1_resume_probe_landing_address(),
                           CONTEXT_FRAME_STATE, CONTEXT_MARK_A0, CONTEXT_MARK_RA);
-    el1_resume_probe_run(frame, context_seen as *usize);
-    return context_hook_ok && context_hook_frame == frame &&
-        context_seen[0] == top && context_seen[1] == CONTEXT_MARK_A0 && context_seen[2] == CONTEXT_MARK_RA &&
-        (context_seen[3] & RISCV_SSTATUS_SIE) != 0 && context_seen[4] == 0 && context_seen[5] == read_tp() &&
+    let mut seen: [usize; 6];
+    zero_fill(seen as []usize);
+    el1_resume_probe_run(frame, seen as *usize);
+    return atomic_word_load(&context_hook_ok) == 1 &&
+        atomic_word_load(&context_hook_frame) == frame &&
+        seen[0] == top && seen[1] == CONTEXT_MARK_A0 && seen[2] == CONTEXT_MARK_RA &&
+        (seen[3] & RISCV_SSTATUS_SIE) != 0 && seen[4] == 0 && seen[5] == read_tp() &&
         context_masked();
 }

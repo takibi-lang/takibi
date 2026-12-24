@@ -245,8 +245,9 @@ SPIN_REGISTER = EVENT_PASS + (b"FAIL riscv32 spin: a register did not "
 # boot.tkb plant: the timer is never armed for the spin. el1_preempt_spin.S
 # plants: the loop changes t4, as a trap path that lost it would; the begin
 # address is the end's, so no sepc is inside.
-SPIN_ARM = "    riscv_timer_arm(tick_interval / SPIN_TICKS_PER_INTERVAL);\n"
-SPIN_NO_ARM = "    // riscv_timer_arm(tick_interval / SPIN_TICKS_PER_INTERVAL);\n"
+SPIN_ARM = ("    riscv_timer_arm(atomic_word_load(&tick_interval) / "
+            "SPIN_TICKS_PER_INTERVAL);\n")
+SPIN_NO_ARM = "    // " + SPIN_ARM.lstrip()
 SPIN_TURN = "    bnez  a0, el1_preempt_spin_begin\n"
 SPIN_TURN_T4 = "    li    t4, 0\n" + SPIN_TURN
 SPIN_BEGIN = "    la    a0, el1_preempt_spin_begin\n"
@@ -277,8 +278,8 @@ MMU_SATP_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: satp does not name the root "
 # (the satp check must), one store to the kernel text and one jump into
 # kernel data (the hart must refuse both; probes.S has the probes).
 MMU_ACTIVATE = "    kernel_mmu_activate(root_physical, HARNESS_ASID);\n"
-MMU_PLANT_RWX = ("    sv32_mapped(sv32_map_megapage(sv32_root as [usize; "
-                 "1024..], 0x80400000, 0x80400000, Sv32Mapping::KernelRwx));\n"
+MMU_PLANT_RWX = ("    sv32_mapped(sv32_map_megapage(&sv32_root, "
+                 "0x80400000, 0x80400000, Sv32Mapping::KernelRwx));\n"
                  + MMU_ACTIVATE)
 MMU_PLANT_ASID = "    kernel_mmu_activate(root_physical, 2);\n"
 # A bare write of the same satp value in place of the second activation: no

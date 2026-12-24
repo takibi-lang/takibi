@@ -98,12 +98,14 @@ const USER_WRITE_MAX: usize = 64;
 // The user's tp: anything but hart 0's id, so a missing reload shows.
 const USER_TP: usize = 0x7E57;
 
-let mut sv32_root: [usize; 1024] align(4096);
-let mut sv32_user_leaf: [usize; 1024] align(4096);
-let mut user_code_page: [u32; 1024] align(4096);
-let mut user_stack_page: [u8; 4096] align(4096);
+// Another agent reads or writes each of these pages, the page-table walker or
+// the user program, so they are words with atomic accesses (#2138).
+let mut sv32_root: Sv32Table align(4096);
+let mut sv32_user_leaf: Sv32Table align(4096);
+let mut user_code_page: [AtomicWord; 1024] align(4096);
+let mut user_stack_page: [AtomicWord; 1024] align(4096);
 // The kernel stack a trap from U lands on (sscratch's value while in U).
-let mut user_trap_stack: [u8; 8192] align(16);
+let mut user_trap_stack: [AtomicWord; 2048] align(16);
 
 // The user program, assembled from this source with llvm-mc-20
 // (--mattr=+m,+a, no C extension) and linked at USER_BASE:
@@ -403,7 +405,7 @@ fn user_write(fd: usize, buf: usize, count: usize) -> usize {
         // index proof.
         let word_index: usize = byte_offset / 4;
         if (word_index >= 1024) { return EFAULT_RESULT; }
-        let word: u32 = user_code_page[word_index];
+        let word: u32 = atomic_word_load(&user_code_page[word_index]) as u32;
         uart_putc(((word >> (((byte_offset % 4) * 8) as u32)) & 0xFF) as u8);
     }
     return count;
@@ -432,15 +434,15 @@ fn riscv_user_syscall(number: usize, a0: usize, a1: usize, a2: usize) -> usize {
 // its ebreak; the sampled-PC walk starts from the frame's saved s0 through
 // arch_frame.tkb's frame_interrupted_frame_pointer, which must return it.
 const PROBE_BREAKPOINT_S0: usize = 0x5eed5000;
-let mut breakpoint_frame_pointer: usize;
+let mut breakpoint_frame_pointer: AtomicWord;
 // GitHub issue #1894: the probe traps from S (SPP set) with interrupts off
 // (SPIE clear) and SUM set across its ebreak; frame_saved_state must return
 // those bits, and frame_return_address the ebreak's address.
 // SPP 0x100 | SPIE 0x20 | SUM 0x40000, and SPP | SUM (folded: #1645).
 const PROBE_BREAKPOINT_STATE_MASK: usize = 0x40120;
 const PROBE_BREAKPOINT_STATE: usize = 0x40100;
-let mut breakpoint_return_address: usize;
-let mut breakpoint_saved_state: usize;
+let mut breakpoint_return_address: AtomicWord;
+let mut breakpoint_saved_state: AtomicWord;
 // frame_ref.tkb's stack-word readers name the process core's kernel stack
 // size (kernel/kernel/process.tkb), which the harness does not link; the
 // same value, for them to compile (the harness never calls them).
@@ -458,14 +460,14 @@ fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
     }
     match frame_ref_from_entry(frame_sp, 0) {
         LeveledFrame::El1(frame) => {
-            breakpoint_frame_pointer = frame_interrupted_frame_pointer(frame);
-            breakpoint_return_address = frame_return_address(frame);
-            breakpoint_saved_state = frame_saved_state(frame);
+            atomic_word_store(&breakpoint_frame_pointer, frame_interrupted_frame_pointer(frame));
+            atomic_word_store(&breakpoint_return_address, frame_return_address(frame));
+            atomic_word_store(&breakpoint_saved_state, frame_saved_state(frame));
         }
         LeveledFrame::El0(frame) => {
-            breakpoint_frame_pointer = 0;
-            breakpoint_return_address = 0;
-            breakpoint_saved_state = 0;
+            atomic_word_store(&breakpoint_frame_pointer, 0);
+            atomic_word_store(&breakpoint_return_address, 0);
+            atomic_word_store(&breakpoint_saved_state, 0);
         }
     }
 }
@@ -477,21 +479,22 @@ fn traps_check(dtb: usize) {
         FdtTimebaseResult::NotFound => {}
         FdtTimebaseResult::Invalid => {}
     }
-    tick_interval = ticks;
+    atomic_word_store(&tick_interval, ticks);
     if (ticks == 0) {
         uart_puts(timebase_fail_line());
         stop();
     }
     rv_probe_breakpoint();
-    if (breakpoint_frame_pointer != PROBE_BREAKPOINT_S0) {
+    if (atomic_word_load(&breakpoint_frame_pointer) != PROBE_BREAKPOINT_S0) {
         uart_puts(trap_s0_fail_line());
         stop();
     }
-    if (breakpoint_return_address != rv_probe_breakpoint_address()) {
+    if (atomic_word_load(&breakpoint_return_address) != rv_probe_breakpoint_address()) {
         uart_puts(trap_return_address_fail_line());
         stop();
     }
-    if ((breakpoint_saved_state & PROBE_BREAKPOINT_STATE_MASK) != PROBE_BREAKPOINT_STATE) {
+    if ((atomic_word_load(&breakpoint_saved_state) & PROBE_BREAKPOINT_STATE_MASK)
+            != PROBE_BREAKPOINT_STATE) {
         uart_puts(trap_saved_state_fail_line());
         stop();
     }
@@ -552,9 +555,8 @@ fn frames_check() !{unsafe} {
 // hart 3's goes back to hart 0. A hart writes ring_trace only after its
 // IPI arrived and before it sends the next, so the writes never overlap;
 // riscv_ipi_send's fence publishes them and the receiver fences on wake.
-let mut ring_trace: [usize; 3];
-let mut ring_count: usize;
-let mut ipi_ready: bool;
+let mut ring_trace: [AtomicWord; 3];
+let mut ring_count: AtomicWord;
 // How long hart 0 waits for the ring: 100 ms of timebase ticks.
 const RING_WAIT_PER_SECOND: usize = 10;
 // Per-hart timers (#1675): each hart takes this many 1 ms ticks from its
@@ -562,14 +564,14 @@ const RING_WAIT_PER_SECOND: usize = 10;
 // the others. tick_interval is set by hart 0 before it releases anyone.
 const TICKS_PER_HART: usize = 3;
 const TICKS_WAIT_LIMIT: usize = 100;
-let mut tick_interval: usize;
+let mut tick_interval: AtomicWord;
 
 // Take TICKS_PER_HART interrupts from this hart's own timer.
 fn own_ticks(hart: {0..<RISCV_MAX_HARTS as usize}) {
     riscv_timer_interrupt_enable();
     while (riscv_trap_timer_count(hart) < TICKS_PER_HART) {
         let before: usize = riscv_trap_timer_count(hart);
-        riscv_timer_arm(tick_interval);
+        riscv_timer_arm(atomic_word_load(&tick_interval));
         while (riscv_trap_timer_count(hart) == before) {
             riscv_wait_then_take_interrupt();
         }
@@ -592,7 +594,7 @@ fn timers_check() {
             return;
         }
         let before: usize = riscv_trap_timer_count(0);
-        riscv_timer_arm(tick_interval);
+        riscv_timer_arm(atomic_word_load(&tick_interval));
         while (riscv_trap_timer_count(0) == before) {
             riscv_wait_then_take_interrupt();
         }
@@ -614,7 +616,7 @@ const SPIN_ROUNDS: usize = 200000;
 fn preempt_spin_check() {
     let before: usize = riscv_trap_timer_count(0);
     riscv_timer_interrupt_enable();
-    riscv_timer_arm(tick_interval / SPIN_TICKS_PER_INTERVAL);
+    riscv_timer_arm(atomic_word_load(&tick_interval) / SPIN_TICKS_PER_INTERVAL);
     riscv_interrupts_on();
     let survived: usize = el1_preempt_spin(SPIN_ROUNDS);
     riscv_interrupts_off();
@@ -666,10 +668,11 @@ fn riscv_trap_stop_requested(reasons: usize) {
 
 // Spins until `word` is `value`, at most 100 ms of guest time.
 fn stop_await(word: &AtomicWord, value: usize) -> bool {
+    let limit: usize = atomic_word_load(&tick_interval) * TICKS_WAIT_LIMIT;
     let (start, start_hi) = riscv_time_now_lo_hi();
     while (atomic_word_load(word) != value) {
         let (now, now_hi) = riscv_time_now_lo_hi();
-        if (now - start > tick_interval * TICKS_WAIT_LIMIT) { return false; }
+        if (now - start > limit) { return false; }
     }
     return true;
 }
@@ -739,12 +742,13 @@ const EVENT_SLEEPS: usize = 3;
 const EVENT_SLEEPS_OPEN: usize = 4;
 const EVENT_DONE: usize = 5;
 let mut event_phase: AtomicWord;
-// Written by hart 1 before it stores EVENT_DONE.
-let mut event_before_ok: bool;
-let mut event_asleep_ok: bool;
-let mut event_stop_ok: bool;
-let mut event_trap_ok: bool;
-let mut event_sie_ok: bool;
+// Which cases passed, one bit each. Hart 1 stores it before EVENT_DONE.
+const EVENT_OK_BEFORE: usize = 1;
+const EVENT_OK_ASLEEP: usize = 2;
+const EVENT_OK_STOP: usize = 4;
+const EVENT_OK_TRAP: usize = 8;
+const EVENT_OK_SIE: usize = 16;
+let mut event_passed: AtomicWord;
 
 // Leaves this hart with no event: sets its own, and a wait consumes it.
 // Call with sstatus.SIE clear, or a trap may set another.
@@ -754,7 +758,7 @@ fn event_drain() {
 }
 
 fn event_wait_was_short() -> bool {
-    let limit: usize = tick_interval * EVENT_WATCHDOG_TICKS;
+    let limit: usize = atomic_word_load(&tick_interval) * EVENT_WATCHDOG_TICKS;
     riscv_timer_arm(limit);
     let (start, start_hi) = riscv_time_now_lo_hi();
     interrupt_wait();
@@ -774,13 +778,14 @@ fn event_target() {
     event_drain();
     atomic_word_store(&event_phase, EVENT_READY);
     stop_await(&event_phase, EVENT_SENT);
-    event_before_ok = event_wait_was_short();
-    event_sie_ok = event_sie_is(false);
+    let mut passed: usize = 0;
+    if (event_wait_was_short()) { passed = passed | EVENT_OK_BEFORE; }
+    let mut sie_ok: bool = event_sie_is(false);
 
     event_drain();
     atomic_word_store(&event_phase, EVENT_SLEEPS);
-    event_asleep_ok = event_wait_was_short();
-    event_sie_ok = event_sie_ok && event_sie_is(false);
+    if (event_wait_was_short()) { passed = passed | EVENT_OK_ASLEEP; }
+    sie_ok = sie_ok && event_sie_is(false);
     // Take the notify's SSWI, still pending.
     riscv_interrupts_on();
     riscv_interrupts_off();
@@ -790,24 +795,28 @@ fn event_target() {
     event_drain();
     riscv_interrupts_on();
     atomic_word_store(&event_phase, EVENT_SLEEPS_OPEN);
-    event_stop_ok = event_wait_was_short();
-    event_sie_ok = event_sie_ok && event_sie_is(true);
+    let stop_short: bool = event_wait_was_short();
+    sie_ok = sie_ok && event_sie_is(true);
     riscv_interrupts_off();
-    event_stop_ok = event_stop_ok &&
-        atomic_word_load(&stop_debug_served) == stops + 1;
+    if (stop_short && atomic_word_load(&stop_debug_served) == stops + 1) {
+        passed = passed | EVENT_OK_STOP;
+    }
 
     // One timer interrupt, taken before the wait. Its handler disarms.
     event_drain();
     let ticks: usize = riscv_trap_timer_count(1);
     riscv_timer_arm(1);
+    let interval: usize = atomic_word_load(&tick_interval);
     riscv_interrupts_on();
     let (start, start_hi) = riscv_time_now_lo_hi();
     while (riscv_trap_timer_count(1) == ticks) {
         let (now, now_hi) = riscv_time_now_lo_hi();
-        if (now - start > tick_interval) { break; }
+        if (now - start > interval) { break; }
     }
     riscv_interrupts_off();
-    event_trap_ok = event_wait_was_short();
+    if (event_wait_was_short()) { passed = passed | EVENT_OK_TRAP; }
+    if (sie_ok) { passed = passed | EVENT_OK_SIE; }
+    atomic_word_store(&event_passed, passed);
     atomic_word_store(&event_phase, EVENT_DONE);
 }
 
@@ -815,15 +824,16 @@ fn event_target() {
 // comes a few instructions before the wfi, so give it a tenth of a tick.
 fn event_await_asleep(phase: usize) {
     stop_await(&event_phase, phase);
+    let interval: usize = atomic_word_load(&tick_interval);
     let (start, start_hi) = riscv_time_now_lo_hi();
     while (riscv_event_is_sleeping(1) == false) {
         let (now, now_hi) = riscv_time_now_lo_hi();
-        if (now - start > tick_interval) { return; }
+        if (now - start > interval) { return; }
     }
     let (seen, seen_hi) = riscv_time_now_lo_hi();
     while (true) {
         let (now, now_hi) = riscv_time_now_lo_hi();
-        if (now - seen > tick_interval / 10) { return; }
+        if (now - seen > interval / 10) { return; }
     }
 }
 
@@ -840,13 +850,14 @@ fn event_check() {
     event_drain();
     interrupt_notify();
     let own_ok: bool = event_wait_was_short();
-    if (done == false || event_before_ok == false || own_ok == false) {
+    let passed: usize = atomic_word_load(&event_passed);
+    if (done == false || (passed & EVENT_OK_BEFORE) == 0 || own_ok == false) {
         stops_fail(event_before_fail_line());
     }
-    if (event_asleep_ok == false) { stops_fail(event_asleep_fail_line()); }
-    if (event_stop_ok == false) { stops_fail(event_stop_fail_line()); }
-    if (event_trap_ok == false) { stops_fail(event_trap_fail_line()); }
-    if (event_sie_ok == false || event_sie_is(false) == false) {
+    if ((passed & EVENT_OK_ASLEEP) == 0) { stops_fail(event_asleep_fail_line()); }
+    if ((passed & EVENT_OK_STOP) == 0) { stops_fail(event_stop_fail_line()); }
+    if ((passed & EVENT_OK_TRAP) == 0) { stops_fail(event_trap_fail_line()); }
+    if ((passed & EVENT_OK_SIE) == 0 || event_sie_is(false) == false) {
         stops_fail(event_sie_fail_line());
     }
     uart_puts(event_pass_line());
@@ -890,7 +901,7 @@ fn ipi_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
     }
 }
 
-fn ring_check(dtb: usize) {
+fn ring_check(dtb: usize, ipi_ready: bool) {
     if (ipi_ready == false) {
         uart_puts(ipi_no_sswi_line());
         stop();
@@ -921,8 +932,9 @@ fn ring_check(dtb: usize) {
     }
     riscv_timer_disarm();
     fence();
-    if (atomic_word_load(&riscv_trap_software_interrupts) == 1 && ring_count == 3 &&
-            ring_trace[0] == 1 && ring_trace[1] == 2 && ring_trace[2] == 3) {
+    if (atomic_word_load(&riscv_trap_software_interrupts) == 1 &&
+            atomic_word_load(&ring_count) == 3 && atomic_word_load(&ring_trace[0]) == 1 &&
+            atomic_word_load(&ring_trace[1]) == 2 && atomic_word_load(&ring_trace[2]) == 3) {
         uart_puts(ipi_pass_line());
     } else {
         uart_puts(ipi_ring_fail_line());
@@ -936,13 +948,13 @@ fn ring_check(dtb: usize) {
 // nothing else runs on these harts yet.
 fn secondary_main(hartid: usize) !{unsafe} {
     fence();
-    let index: usize = ring_count;
+    let index: usize = atomic_word_load(&ring_count);
     // A return parks the hart in entry.S.
     if (hartid == 0 || hartid >= RISCV_MAX_HARTS || index >= 3) {
         return;
     }
-    ring_trace[index] = hartid;
-    ring_count = index + 1;
+    atomic_word_store(&ring_trace[index], hartid);
+    atomic_word_store(&ring_count, index + 1);
     let next: usize = (hartid + 1) % RISCV_MAX_HARTS;
     riscv_ipi_send(next);
     // #1675: this hart's own timer, armed here, never by another hart.
@@ -970,18 +982,15 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
 // harness has no device for; their encoding is checked by the #1867
 // Alcotest. A missed invalidation is only observable on the FPGA
 // (takibi-hardware#65).
-let mut dma_probe: [u8; 64] align(DMA_CACHE_LINE);
-
 fn dma_check() {
+    let mut dma_probe: [u8; 64] align(DMA_CACHE_LINE);
+    zero_fill(dma_probe as []u8);
     dma_prepare_tx(dma_probe, 64);
     uart_puts(dma_pass_line());
 }
 
 // GitHub issue #1844 slice 4: QEMU virt wires UART0 to PLIC source 10.
 const PLIC_UART_SOURCE: usize = 10;
-
-let mut plic_ready: bool;
-let mut plic_dtb: usize;
 
 fn plic_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
@@ -1000,7 +1009,7 @@ fn plic_attach(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe} {
 // and a second claim must find nothing. (QEMU 8.2's PLIC latches pending
 // on the line's rising edge, so the second claim does not show that the
 // silence came first; the RISC-V PLIC spec's gateway would re-pend.)
-fn plic_check() !{unsafe} {
+fn plic_check(plic_ready: bool, plic_dtb: usize) !{unsafe} {
     if (plic_ready == false) {
         uart_puts(plic_missing_line());
         stop();
@@ -1060,27 +1069,27 @@ fn plic_silence() {
 // The harness runs identity-mapped, so a table's address is its physical
 // address.
 fn sv32_root_physical() -> usize {
-    return (sv32_root as *usize) as usize;
+    return (&sv32_root) as usize;
 }
 
 // Build a root through the arch mmu API, map the finisher and the user
 // window in it, turn Sv32 on.
 fn sv32_setup() -> bool !{unsafe} {
     let root_physical: usize = sv32_root_physical();
-    let leaf_physical: usize = (sv32_user_leaf as *usize) as usize;
-    let code_physical: usize = (user_code_page as *u32) as usize;
-    let stack_physical: usize = (user_stack_page as *u8) as usize;
+    let leaf_physical: usize = (&sv32_user_leaf) as usize;
+    let code_physical: usize = (&user_code_page[0]) as usize;
+    let stack_physical: usize = (&user_stack_page[0]) as usize;
     mmu_init_kernel_identity_tables();
     mmu_stack_window_link(0, stack_test_page(STACK_TEST_LEAVES));
     mmu_init_root_physical(root_physical);
-    if (sv32_mapped(sv32_map_megapage(sv32_root as [usize; 1024..], DEVICE_LOW_BASE,
+    if (sv32_mapped(sv32_map_megapage(&sv32_root, DEVICE_LOW_BASE,
                                       DEVICE_LOW_BASE,
                                       Sv32Mapping::KernelDevice)) == false
-        || sv32_mapped(sv32_map_leaf_table(sv32_root as [usize; 1024..], USER_BASE,
+        || sv32_mapped(sv32_map_leaf_table(&sv32_root, USER_BASE,
                                            leaf_physical)) == false
-        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_BASE, code_physical,
+        || sv32_mapped(sv32_map_page(&sv32_user_leaf, USER_BASE, code_physical,
                                      USER_CODE_MAPPING)) == false
-        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_STACK_VA,
+        || sv32_mapped(sv32_map_page(&sv32_user_leaf, USER_STACK_VA,
                                      stack_physical,
                                      Sv32Mapping::UserData)) == false) {
         return false;
@@ -1108,7 +1117,7 @@ fn kernel_identity_ok() -> bool {
     let mut text_pages: usize = 0;
     let mut leaf_tables: usize = 0;
     for i: usize in 512..<768 {
-        let entry: usize = sv32_root[i];
+        let entry: usize = sv32_table_entry(&sv32_root, i);
         let va: usize = i << 22;
         if ((entry & (SV32_PTE_V | SV32_PTE_R | SV32_PTE_W | SV32_PTE_X)) == SV32_PTE_V) {
             leaf_tables = leaf_tables + 1;
@@ -1158,10 +1167,10 @@ const STACK_TEST_SLOTS: usize = 129;
 const STACK_TEST_BACKING: usize = 7;
 // Seven backing pages, then the two leaf tables.
 const STACK_TEST_LEAVES: usize = 7;
-let mut stack_test_pages: [usize; 9216] align(4096);
+let mut stack_test_pages: [AtomicWord; 9216] align(4096);
 
 fn stack_test_page(page: usize) -> usize {
-    return (stack_test_pages as *usize) as usize + page * USER_PAGE_BYTES;
+    return (&stack_test_pages[0]) as usize + page * USER_PAGE_BYTES;
 }
 
 fn stack_window_pass_line() -> []const u8 {
@@ -1177,7 +1186,7 @@ fn stack_window_fail_line() -> []const u8 {
 // at the slot's.
 fn stack_test_mapping_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
     for page: usize in 0..<STACK_TEST_BACKING {
-        stack_test_pages[(page * 1024) % 9216] = 0x51A0 + page;
+        atomic_word_store(&stack_test_pages[(page * 1024) % 9216], 0x51A0 + page);
         if (stack_slot_map_page(slot, page, stack_test_page(page)) == false) { return false; }
         // A second mapping of the same entry is refused.
         if (stack_slot_map_page(slot, page, stack_test_page(page))) { return false; }
@@ -1233,8 +1242,9 @@ const ASID0_PROBE_VA: usize = 0x40002000;
 
 // The probe page names the frame of another user leaf entry.
 fn asid0_probe_map(user_entry: usize) {
-    sv32_user_leaf[2] = ((user_entry >> SV32_PPN_SHIFT) << SV32_PPN_SHIFT)
-        | SV32_PTE_V | SV32_PTE_R | SV32_PTE_A;
+    sv32_table_entry_set(&sv32_user_leaf, 2,
+                         ((user_entry >> SV32_PPN_SHIFT) << SV32_PPN_SHIFT)
+                         | SV32_PTE_V | SV32_PTE_R | SV32_PTE_A);
 }
 
 // #1841 slice 18: every root shares ASID 0 on a hart without ASID bits, so
@@ -1247,15 +1257,15 @@ fn asid0_probe_map(user_entry: usize) {
 // its place, which must print the FAIL line.
 fn mmu_asid0_flushes() -> bool {
     let root: usize = sv32_root_physical();
-    asid0_probe_map(sv32_user_leaf[0]);  // the user program's page
+    asid0_probe_map(sv32_table_entry(&sv32_user_leaf, 0));  // the user program's page
     kernel_mmu_activate(root, 0);
     let before: usize = rv_probe_load(ASID0_PROBE_VA);
-    asid0_probe_map(sv32_user_leaf[1]);  // its stack page, still zero
+    asid0_probe_map(sv32_table_entry(&sv32_user_leaf, 1));  // its stack page, still zero
     mmu_activate_root(root, 0);
     let after: usize = rv_probe_load(ASID0_PROBE_VA);
-    sv32_user_leaf[2] = 0;
+    sv32_table_entry_set(&sv32_user_leaf, 2, 0);
     kernel_mmu_activate(root, HARNESS_ASID);
-    return before == user_code_page[0] as usize && after == 0;
+    return before == atomic_word_load(&user_code_page[0]) && after == 0;
 }
 
 // The boot ROM's a0/a1, passed on unchanged by entry.S (D58).
@@ -1277,9 +1287,8 @@ fn context_check() !{unsafe} {
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
-    ipi_ready = ipi_attach(phase, dtb);
-    plic_ready = plic_attach(phase, dtb);
-    plic_dtb = dtb;
+    let ipi_ready: bool = ipi_attach(phase, dtb);
+    let plic_ready: bool = plic_attach(phase, dtb);
     boot_phase_end(phase);
     if (attached == false) {
         // No console or no finisher: the runner's timeout reports it.
@@ -1288,15 +1297,15 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     uart_puts(boot_line());
     frames_check();
     traps_check(dtb);
-    ring_check(dtb);
+    ring_check(dtb, ipi_ready);
     timers_check();
     stops_check();
     event_check();
     preempt_spin_check();
     dma_check();
-    plic_check();
+    plic_check(plic_ready, dtb);
     for i: usize in 0..<16 {
-        user_code_page[i] = USER_PROGRAM[i];
+        atomic_word_store(&user_code_page[i], USER_PROGRAM[i] as usize);
     }
     if (sv32_setup() == false) {
         uart_puts(sv32_fail_line());
@@ -1306,7 +1315,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     stack_window_check();
     memory_check(dtb);
     context_check();
-    let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
+    let kernel_top: usize = (&user_trap_stack[0]) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,
                                             USER_TP));

@@ -48,12 +48,14 @@ const USER_WRITE_MAX: usize = 64;
 // The user's tp: anything but hart 0's id, so a missing reload shows.
 const USER_TP: usize = 0x7E57;
 
-let mut sv32_root: [usize; 1024] align(4096);
-let mut sv32_user_leaf: [usize; 1024] align(4096);
-let mut user_code_page: [u32; 1024] align(4096);
-let mut user_stack_page: [u8; 4096] align(4096);
+// Another agent reads or writes each of these pages, the page-table walker or
+// the user program, so they are words with atomic accesses (#2138).
+let mut sv32_root: Sv32Table align(4096);
+let mut sv32_user_leaf: Sv32Table align(4096);
+let mut user_code_page: [AtomicWord; 1024] align(4096);
+let mut user_stack_page: [AtomicWord; 1024] align(4096);
 // The kernel stack a trap from U lands on (sscratch's value while in U).
-let mut user_trap_stack: [u8; 8192] align(16);
+let mut user_trap_stack: [AtomicWord; 2048] align(16);
 
 // The user program, assembled from this source with llvm-mc-20
 // (--mattr=+m,+a, no C extension) and linked at USER_BASE:
@@ -188,7 +190,7 @@ fn user_write(fd: usize, buf: usize, count: usize) -> usize {
         // index proof.
         let word_index: usize = byte_offset / 4;
         if (word_index >= 1024) { return EFAULT_RESULT; }
-        let word: u32 = user_code_page[word_index];
+        let word: u32 = atomic_word_load(&user_code_page[word_index]) as u32;
         uart_putc(((word >> (((byte_offset % 4) * 8) as u32)) & 0xFF) as u8);
     }
     return count;
@@ -257,17 +259,17 @@ fn sv32_mapped(result: Sv32MapResult) -> bool {
 // window in it, turn Sv32 on. The harness runs identity-mapped, so a
 // table's address is its physical address.
 fn sv32_setup() -> bool !{unsafe} {
-    let root_physical: usize = (sv32_root as *usize) as usize;
-    let leaf_physical: usize = (sv32_user_leaf as *usize) as usize;
-    let code_physical: usize = (user_code_page as *u32) as usize;
-    let stack_physical: usize = (user_stack_page as *u8) as usize;
+    let root_physical: usize = (&sv32_root) as usize;
+    let leaf_physical: usize = (&sv32_user_leaf) as usize;
+    let code_physical: usize = (&user_code_page[0]) as usize;
+    let stack_physical: usize = (&user_stack_page[0]) as usize;
     mmu_init_kernel_identity_tables();
     mmu_init_root_physical(root_physical);
-    if (sv32_mapped(sv32_map_leaf_table(sv32_root as [usize; 1024..], USER_BASE,
+    if (sv32_mapped(sv32_map_leaf_table(&sv32_root, USER_BASE,
                                         leaf_physical)) == false
-        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_BASE, code_physical,
+        || sv32_mapped(sv32_map_page(&sv32_user_leaf, USER_BASE, code_physical,
                                      USER_CODE_MAPPING)) == false
-        || sv32_mapped(sv32_map_page(sv32_user_leaf as [usize; 1024..], USER_STACK_VA,
+        || sv32_mapped(sv32_map_page(&sv32_user_leaf, USER_STACK_VA,
                                      stack_physical,
                                      Sv32Mapping::UserData)) == false) {
         return false;
@@ -290,13 +292,13 @@ fn harness_start(dtb: usize) {
 // Sv32 and the user program; the user exit parks the hart.
 fn harness_user() !{unsafe} {
     for i: usize in 0..<16 {
-        user_code_page[i] = USER_PROGRAM[i];
+        atomic_word_store(&user_code_page[i], USER_PROGRAM[i] as usize);
     }
     if (sv32_setup() == false) {
         uart_puts(sv32_fail_line());
         stop();
     }
-    let kernel_top: usize = (user_trap_stack as *u8) as usize + 8192;
+    let kernel_top: usize = (&user_trap_stack[0]) as usize + 8192;
     riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,
                                             USER_TP));

@@ -17,11 +17,13 @@
 //   the user walk over raw physical tables, the kernel identity and the
 //   root register (#1841). The rest of that API joins when the neutral
 //   kernel compiles for riscv.
-// - Tables are caller-owned 4 KiB-aligned arrays whose physical address
+// - Tables are caller-owned 4 KiB-aligned globals whose physical address
 //   equals their virtual address (the identity-mapped harness); there is
 //   no frame allocator yet.
 // - No flush: the harnesses fill their tables before kernel_mmu_activate
 //   (mm/mmu.tkb) turns translation on.
+
+use "kernel/lib/atomic_word.tkb";
 
 const SV32_ENTRIES: usize = 1024;
 const SV32_PTE_V: usize = 0x1;
@@ -36,6 +38,19 @@ const SV32_PAGE_SHIFT: usize = 12;
 const SV32_PPN_SHIFT: usize = 10;
 const SV32_MEGAPAGE_MASK: usize = 0x3FFFFF;
 const SV32_PAGE_MASK: usize = 0xFFF;
+
+// One table. The hardware reads the entries while the kernel writes them, so
+// each is an atomic word (#2138). A global of this type is `align(4096)`.
+struct no_copy Sv32Table { private entries: [AtomicWord; SV32_ENTRIES]; }
+
+fn sv32_table_entry(table: &Sv32Table, index: {0..<1024 as usize}) -> usize {
+    return atomic_word_load(&table.entries[index]);
+}
+
+// Any entry, also one that no Sv32Mapping names. No flush.
+fn sv32_table_entry_set(table: &Sv32Table, index: {0..<1024 as usize}, entry: usize) {
+    atomic_word_store(&table.entries[index], entry);
+}
 
 enum Sv32Mapping {
     // Kernel memory: read, write, execute, global, supervisor only. Only
@@ -88,34 +103,34 @@ fn sv32_vpn0(va: usize) -> {0..<1024 as usize} {
 }
 
 // A 4 MiB megapage in the root.
-fn sv32_map_megapage(root: borrow [usize; 1024..], va: usize, pa: usize,
+fn sv32_map_megapage(root: &Sv32Table, va: usize, pa: usize,
                      mapping: Sv32Mapping) -> Sv32MapResult {
     if ((va & SV32_MEGAPAGE_MASK) != 0 || (pa & SV32_MEGAPAGE_MASK) != 0) {
         return Sv32MapResult::Misaligned;
     }
-    root[sv32_vpn1(va)] = ((pa >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
-        | sv32_mapping_flags(mapping);
+    sv32_table_entry_set(root, sv32_vpn1(va), ((pa >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
+                         | sv32_mapping_flags(mapping));
     return Sv32MapResult::Mapped;
 }
 
 // A root entry pointing at a leaf table (V only: a pointer, not a leaf).
-fn sv32_map_leaf_table(root: borrow [usize; 1024..], va: usize,
+fn sv32_map_leaf_table(root: &Sv32Table, va: usize,
                        leaf_physical: usize) -> Sv32MapResult {
     if ((va & SV32_MEGAPAGE_MASK) != 0 || (leaf_physical & SV32_PAGE_MASK) != 0) {
         return Sv32MapResult::Misaligned;
     }
-    root[sv32_vpn1(va)] = ((leaf_physical >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
-        | SV32_PTE_V;
+    sv32_table_entry_set(root, sv32_vpn1(va),
+                         ((leaf_physical >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT) | SV32_PTE_V);
     return Sv32MapResult::Mapped;
 }
 
 // A 4 KiB page in a leaf table.
-fn sv32_map_page(leaf: borrow [usize; 1024..], va: usize, pa: usize,
+fn sv32_map_page(leaf: &Sv32Table, va: usize, pa: usize,
                  mapping: Sv32Mapping) -> Sv32MapResult {
     if ((va & SV32_PAGE_MASK) != 0 || (pa & SV32_PAGE_MASK) != 0) {
         return Sv32MapResult::Misaligned;
     }
-    leaf[sv32_vpn0(va)] = ((pa >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
-        | sv32_mapping_flags(mapping);
+    sv32_table_entry_set(leaf, sv32_vpn0(va), ((pa >> SV32_PAGE_SHIFT) << SV32_PPN_SHIFT)
+                         | sv32_mapping_flags(mapping));
     return Sv32MapResult::Mapped;
 }

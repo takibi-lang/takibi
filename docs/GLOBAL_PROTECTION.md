@@ -1301,3 +1301,18 @@ keep their size, their place in the file and their initial values 8 and 255.
 `address_space_backing_root0` does not fit and keeps its build admission. It
 is a record, not a word; assembly takes the address of its first part to clean
 it from the caches; and its second part is written after the MMU is on.
+
+### The three riscv32 rows, and the test kernels (2026-12-24)
+
+`kernel_identity_text_leaf` and `stack_window_leaves` are `[AtomicWord; N]`,
+and `stack_slots_open` is an `AtomicWord` (#2138). The page-table walker reads
+the first one, so a table entry is a word that another agent reads, which is
+what the type says. Three rows leave the allow-list; `freelist_probe` stays.
+
+The build check does not read `kernel/tests`, but its globals follow the rule
+too. The harness's Sv32 tables are `Sv32Table`s, whose entries are atomic
+words. A page or a stack that only assembly or a user program touches is
+`[AtomicWord; N]`, named for its address. The registers of the block-driver
+fixture are reached through an `IoHandle`, as the driver reaches them. The
+word that arms a race window, `test_race_window`, has the first value
+`atomic_word_initial(REVERTED_CONTROL_NONE)`, as `test_reverted_control` has.

@@ -1,4 +1,5 @@
 use "kernel/arch/@/arch.tkb";
+use "kernel/lib/atomic_word.tkb";
 use "kernel/arch/@/mm/mmu.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
@@ -47,7 +48,7 @@ private const STACK_SLOT_WORDS: usize = 512;
 // back a release, so whoever takes it next sees its leaves cleared.
 private let mut stack_slots_taken: [AtomicWord; STACK_SLOT_WORDS];
 // How many slots are open. Written at boot, before a second hart runs.
-private let mut stack_slots_open: usize;
+private let mut stack_slots_open: AtomicWord;
 
 linear struct StackSlot[slot: usize] {
     private number: usize @ slot;
@@ -84,7 +85,7 @@ private fn stack_slot_take_in(word: {0..<STACK_SLOT_WORDS as usize}, open: usize
 
 // The lowest free slot.
 fn stack_slot_alloc() -> StackSlotAlloc {
-    let open: usize = stack_slots_open;
+    let open: usize = atomic_word_load(&stack_slots_open);
     for word: usize in 0..<STACK_SLOT_WORDS {
         if (word * 32 >= open) { break; }
         let number: usize = stack_slot_take_in(word, open);
@@ -136,7 +137,7 @@ fn stack_window_leaves_for(slots: usize) -> usize {
 // Make the first `slots` slots available. Called once at boot, after the
 // leaf tables behind them are linked.
 fn stack_window_open(slots: usize) {
-    stack_slots_open = slots;
+    atomic_word_store(&stack_slots_open, slots);
 }
 
 // The index of the leaf entry that maps `va`, in the table

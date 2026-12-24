@@ -1,4 +1,5 @@
 use "kernel/arch/@/arch.tkb";
+use "kernel/lib/atomic_word.tkb";
 use "kernel/platform/soc_i9/mmu_layout.tkb";
 module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arch.tkb
 
@@ -146,18 +147,19 @@ private const SV32_KERNEL_ROOT_FIRST: usize = KERNEL_RAM_VA / 0x400000;
 // part of it the machine has, as on arm64.
 private const SV32_KERNEL_ROOT_END: usize = KERNEL_STACK_ALIAS_BASE / 0x400000;
 
-private let mut kernel_identity_text_leaf: [usize; 1024] align(4096);
+// The page-table walker reads it.
+private let mut kernel_identity_text_leaf: [AtomicWord; 1024] align(4096);
 
 // The leaf tables of the process stack window (mm/stack_slot.tkb), one per
 // root entry from SV32_KERNEL_ROOT_END, 0 where none is linked. Written at
 // boot only, and shared by every root.
 private const SV32_STACK_ROOT_COUNT: usize = KERNEL_STACK_ALIAS_BYTES / 0x400000;
-private let mut stack_window_leaves: [usize; SV32_STACK_ROOT_COUNT];
+private let mut stack_window_leaves: [AtomicWord; SV32_STACK_ROOT_COUNT];
 
 private fn mmu_stack_window_leaf(va: usize) -> usize {
     let index: usize = (va - KERNEL_STACK_ALIAS_BASE) >> 22;
     if (index >= SV32_STACK_ROOT_COUNT) { return 0; }
-    return stack_window_leaves[index];
+    return atomic_word_load(&stack_window_leaves[index]);
 }
 
 // Link one zeroed leaf table, in the root this hart runs on and in every
@@ -165,7 +167,7 @@ private fn mmu_stack_window_leaf(va: usize) -> usize {
 // only one: the others would not get the entry.
 fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
     if (index >= SV32_STACK_ROOT_COUNT) { return; }
-    stack_window_leaves[index] = leaf_physical;
+    atomic_word_store(&stack_window_leaves[index], leaf_physical);
     let running: usize = csrr_satp();
     if ((running & SV32_SATP_MODE_SV32) != 0) {
         sv32_entry_write(mmu_root_table_of(running),
@@ -181,9 +183,9 @@ fn mmu_init_kernel_identity_tables() {
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
         let pa: usize = block + (i << 12);
         if (pa >= kernel_text_start && pa < kernel_text_end) {
-            kernel_identity_text_leaf[i] = (pa >> 2) | SV32_KERNEL_RX_FLAGS;
+            atomic_word_store(&kernel_identity_text_leaf[i], (pa >> 2) | SV32_KERNEL_RX_FLAGS);
         } else {
-            kernel_identity_text_leaf[i] = (pa >> 2) | SV32_KERNEL_RW_FLAGS;
+            atomic_word_store(&kernel_identity_text_leaf[i], (pa >> 2) | SV32_KERNEL_RW_FLAGS);
         }
     }
 }
@@ -200,7 +202,7 @@ fn mmu_init_root_physical(root_physical: usize) {
                   SV32_KERNEL_ROOT_END + SV32_STACK_ROOT_COUNT <= SV32_TABLE_ENTRY_COUNT,
                   "the kernel identity follows the user window, and the stack window it, inside the root");
     let text_index: usize = kernel_text_start >> 22;
-    let text_leaf: usize = (kernel_identity_text_leaf as *usize) as usize;
+    let text_leaf: usize = (&kernel_identity_text_leaf[0]) as usize;
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
         if (i == text_index) {
             sv32_entry_write(root_physical, i, (text_leaf >> 2) | SV32_ENTRY_VALID);
@@ -212,9 +214,10 @@ fn mmu_init_root_physical(root_physical: usize) {
         }
     }
     for i: usize in 0..<SV32_STACK_ROOT_COUNT {
-        if (stack_window_leaves[i] != 0) {
+        let window_leaf: usize = atomic_word_load(&stack_window_leaves[i]);
+        if (window_leaf != 0) {
             sv32_entry_write(root_physical, (SV32_KERNEL_ROOT_END + i) % SV32_TABLE_ENTRY_COUNT,
-                             (stack_window_leaves[i] >> 2) | SV32_ENTRY_VALID);
+                             (window_leaf >> 2) | SV32_ENTRY_VALID);
         }
     }
     sfence_vma();
