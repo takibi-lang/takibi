@@ -132,21 +132,21 @@ GDB_COMMANDS=(
     -ex "target remote 127.0.0.1:$GDB_PORT"
     -ex "break kernel_ddb_breakpoint_test_checkpoint"
     -ex "continue"
-    -ex "set *(char *)&kernel_ddb_memory_fault_test_enabled = 1"
-    -ex "set *(char *)&kernel_ddb_backtrace_test_enabled = 1"
-    -ex "set *(char *)&kernel_ddb_wait_test_enabled = 1"
-    -ex "set *(char *)&kernel_ddb_log_test_enabled = 1"
-    -ex "set *(char *)&diagnostic_trace_test_enabled = 1"
+    -ex "set *(unsigned long *)&kernel_ddb_memory_fault_test_enabled = 1"
+    -ex "set *(unsigned long *)&kernel_ddb_backtrace_test_enabled = 1"
+    -ex "set *(unsigned long *)&kernel_ddb_wait_test_enabled = 1"
+    -ex "set *(unsigned long *)&kernel_ddb_log_test_enabled = 1"
+    -ex "set *(unsigned long *)&diagnostic_trace_test_enabled = 1"
     -ex "disable 1"
 )
 if [ "$BREAK_SOURCE" = software ]; then
     GDB_COMMANDS+=(
-        -ex "set *(char *)&kernel_ddb_breakpoint_test_enabled = 1"
+        -ex "set *(unsigned long *)&kernel_ddb_breakpoint_test_enabled = 1"
     )
 else
     # Retain the peer writer; the driver arms its actual guard hold late.
     GDB_COMMANDS+=(
-        -ex "set *(char *)&kernel_ddb_console_test_enabled = 1"
+        -ex "set *(unsigned long *)&kernel_ddb_console_test_enabled = 1"
         -ex "source $REPO_ROOT/scripts/kernel_peer_exit_check.py"
     )
 fi

@@ -331,15 +331,19 @@ private let mut ddb_state: DdbState;
 // sub-snapshot is present. A reader accepts the object only when this equals
 // ddb_snapshot.sequence before and after its read.
 private let mut ddb_snapshot_published_sequence: AtomicWord;
-let mut kernel_ddb_memory_fault_test_enabled: bool;
-let mut kernel_ddb_backtrace_test_enabled: bool;
-let mut kernel_ddb_wait_test_enabled: bool;
-let mut kernel_ddb_log_test_enabled: bool;
+// The debugger sets each of these to 1 from a stopped CPU; no
+// program write exists (scripts/debugger_set_globals.tsv). A one-byte write
+// of the low byte (rpi5_set_kernel_byte.sh) gives the same word, because the
+// target is little-endian and the word starts at zero.
+let mut kernel_ddb_memory_fault_test_enabled: AtomicWord;
+let mut kernel_ddb_backtrace_test_enabled: AtomicWord;
+let mut kernel_ddb_wait_test_enabled: AtomicWord;
+let mut kernel_ddb_log_test_enabled: AtomicWord;
 // DDB lanes retain the peer writer after its ordinary ordering verdict.
 // The host arms the finite console hold only after its UART wake and other
 // prerequisites; ordinary boots never take that fixture hold.
-let mut kernel_ddb_console_test_enabled: bool;
-let mut kernel_ddb_console_hold_armed: bool;
+let mut kernel_ddb_console_test_enabled: AtomicWord;
+let mut kernel_ddb_console_hold_armed: AtomicWord;
 // GitHub issue #456: the guarded read's arming, per core.
 //
 // It used to be three machine-global words, and DDB's world stop was the
@@ -3013,10 +3017,10 @@ private fn kernel_ddb_enter_stopped(
                         ddb_render_trace(stopped_world);
                     } else if (ddb_command_starts_with(line as []u8, length, bs"trace ")) {
                         ddb_command_trace(ddb_parse_trace(line as []u8, length));
-                    } else if (kernel_ddb_backtrace_test_enabled &&
+                    } else if (atomic_word_load(&kernel_ddb_backtrace_test_enabled) != 0 &&
                             ddb_command_is(line as []u8, length, bs"bttest")) {
                         ddb_render_backtrace_test(stopped_world);
-                    } else if (kernel_ddb_memory_fault_test_enabled &&
+                    } else if (atomic_word_load(&kernel_ddb_memory_fault_test_enabled) != 0 &&
                             ddb_command_is(line as []u8, length, bs"xkfault")) {
                         // Test-only bypass of the ordinary-RAM classifier:
                         // exercise a real translation fault and prompt return.
@@ -3040,12 +3044,12 @@ private fn kernel_ddb_enter_stopped(
                         ddb_guarded_fault_verdict("unarmed", false,
                                                   0x800000000, 0x25 << 26,
                                                   0x800000000);
-                    } else if (kernel_ddb_log_test_enabled &&
+                    } else if (atomic_word_load(&kernel_ddb_log_test_enabled) != 0 &&
                             ddb_command_is(line as []u8, length, bs"logtest")) {
                         // Test-only: #613's in-flight slot, classified by the
                         // live view's code without stopping a writer.
                         ddb_render_log_test();
-                    } else if (kernel_ddb_wait_test_enabled &&
+                    } else if (atomic_word_load(&kernel_ddb_wait_test_enabled) != 0 &&
                             ddb_command_is(line as []u8, length, bs"waittest")) {
                         // Test-only: issue #524's topology from records this
                         // file wrote, so the presentation is compared by a

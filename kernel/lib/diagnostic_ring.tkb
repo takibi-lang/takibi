@@ -57,7 +57,7 @@ struct DiagnosticTraceCopyResult {
 private let mut diagnostic_trace_next: [AtomicWord; DIAGNOSTIC_TRACE_CPUS];
 private let mut diagnostic_trace_records:
     [DiagnosticEvent; DIAGNOSTIC_TRACE_SLOTS];
-let mut diagnostic_trace_test_enabled: bool;
+let mut diagnostic_trace_test_enabled: AtomicWord;
 
 // Which record a (cpu, sequence) pair lands in. One function, so the ring's
 // only piece of address arithmetic has one home -- the writer and the
@@ -80,7 +80,7 @@ private fn diagnostic_trace_slot(cpu: {0..<DIAGNOSTIC_TRACE_CPUS as usize},
 
 fn diagnostic_trace_record(event: usize, a: usize, b: usize,
                            c: usize, d: usize) !{interrupt, unsafe} {
-    if (diagnostic_trace_test_enabled == false &&
+    if (atomic_word_load(&diagnostic_trace_test_enabled) == 0 &&
         event != DiagnosticEventDdbStopBusy &&
         event != DiagnosticEventDdbStopPartial) { return; }
     let cpu: usize = cpu_id();

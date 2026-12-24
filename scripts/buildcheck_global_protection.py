@@ -53,8 +53,11 @@ ALLOWLIST = ROOT / "scripts" / "global_protection_allowlist.tsv"
 # 2026-11-08 #1159 (3A): a scalar global that only a debugger writes is
 # protected by having no program writer, which buildcheck_unread_globals.py
 # refuses for every row of this table. Listing it is what grants the class.
+# 2026-12-24 #2138: only for a plain `usize`. A word that starts at zero is an
+# AtomicWord; test_reverted_control starts at another value, to be file-backed
+# for the image patch, and no other file can give an AtomicWord one.
 DEBUGGER_SET = ROOT / "scripts" / "debugger_set_globals.tsv"
-DEBUGGER_SET_TYPES = {"bool", "u8", "u16", "u32", "u64", "usize"}
+DEBUGGER_SET_TYPES = {"usize"}
 FORMAT = 3
 USES_MARK = "# uses"
 USE_COLUMNS = ("file", "line", "name", "kind", "function")

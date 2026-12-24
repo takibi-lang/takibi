@@ -1297,7 +1297,7 @@ fn workload_peer_console_progress(first: usize, total: usize) -> usize {
         // GitHub issue #640: the boot's last stretch, so a number any earlier
         // stage reached is in the table by now.
         syscall_unimplemented_report();
-        if (kernel_ddb_console_test_enabled == false) {
+        if (atomic_word_load(&kernel_ddb_console_test_enabled) == 0) {
             atomic_word_store(&workload_busy_pair.peer_console_reported, 1);
             process_run_unlock(guard);
             return 2;
@@ -1311,7 +1311,7 @@ fn workload_peer_console_progress(first: usize, total: usize) -> usize {
         process_run_unlock(guard);
         return 0;
     }
-    if (kernel_ddb_console_hold_armed == false) {
+    if (atomic_word_load(&kernel_ddb_console_hold_armed) == 0) {
         process_run_unlock(guard);
         return 4;
     }

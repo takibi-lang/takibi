@@ -59,7 +59,7 @@ def problems(tree: dict[str, str]) -> list[str]:
             result.append(f"verdict no longer rejects missing {condition}")
     # The DDB lanes keep the writer past its view; every other boot must
     # release it at its first verdict, or it spins on the peer forever.
-    if "if (kernel_ddb_console_test_enabled == false) {" not in evidence:
+    if "if (atomic_word_load(&kernel_ddb_console_test_enabled) == 0) {" not in evidence:
         result.append("writer outlives its view on boots without a DDB lane")
     if "kernel_ddb_console_test_enabled = 1" not in \
             tree["scripts/run_kernel_ddb_qemutest.sh"]:
@@ -213,8 +213,8 @@ def main() -> int:
                       "        (atomic_word_load(&workload_busy_pair.peer_console_reported) != 0) ||\n"
                       "        cpu_id() == SECONDARY_CORE_ID"),
         "ddb gate": ("kernel/kernel/workload_evidence.tkb",
-                     "kernel_ddb_console_test_enabled == false",
-                     "kernel_ddb_console_test_enabled == true"),
+                     "atomic_word_load(&kernel_ddb_console_test_enabled) == 0",
+                     "atomic_word_load(&kernel_ddb_console_test_enabled) != 0"),
         "qemu ddb hold": ("scripts/run_kernel_ddb_qemutest.sh",
                           "kernel_ddb_console_test_enabled = 1",
                           "kernel_ddb_console_test_enabled = 0"),

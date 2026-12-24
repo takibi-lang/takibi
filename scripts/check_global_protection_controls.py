@@ -99,15 +99,18 @@ def main():
            any("now protected" in e for e in errors(
                table(row("kernel/a.tkb", "h", "handle")), "kernel/a.tkb\th\treader\n")))
 
-    # 2026-11-08 #1159 (3A): a listed scalar is debugger_set; an aggregate
-    # or an unlisted name is not.
+    # 2026-11-08 #1159 (3A): a listed usize is debugger_set; an aggregate,
+    # an unlisted name or, since #2138, a listed bool is not.
     arms = table(row("kernel/a.tkb", "arm"), row("kernel/a.tkb", "free"),
+                 ("kernel/a.tkb", "1", "flag", "private", "-", "bool", "none"),
                  ("kernel/a.tkb", "1", "big", "private", "-", "Rec", "none"))
-    armed = g.globals_of([("t", arms)], debugger_set={"arm", "big"})
+    armed = g.globals_of([("t", arms)], debugger_set={"arm", "big", "flag"})
     expect("a listed scalar is debugger_set",
            armed[("kernel/a.tkb", "arm")]["protection"] == "debugger_set")
     expect("an unlisted scalar stays unprotected",
            armed[("kernel/a.tkb", "free")]["protection"] == "none")
+    expect("a listed bool stays unprotected",
+           armed[("kernel/a.tkb", "flag")]["protection"] == "none")
     expect("a listed aggregate stays unprotected",
            armed[("kernel/a.tkb", "big")]["protection"] == "none")
 

@@ -27,7 +27,7 @@ release = Path(os.environ["KERNEL_CONSOLE_HOLD_RELEASE"])
 # Restore the caller's mode before detach: QEMU retains it across attachments.
 with physical():
     hold = gdb.Breakpoint("console_ddb_hold_checkpoint")
-    gdb.execute("set *(char *)&kernel_ddb_console_hold_armed = 1")
+    gdb.execute("set *(unsigned long *)&kernel_ddb_console_hold_armed = 1")
     threads = all_threads()
     # gdb-stage-span: armed by the ddb driver after the peer reader sleeps; reached within DDB_HOLD_PARK_SECONDS of guest time (#1858)
     outcome, ticks = continue_by_ticks(lambda: hold.hit_count > 0, threads, HOLD_TICKS)

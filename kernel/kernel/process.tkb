@@ -6389,10 +6389,12 @@ fn kernel_process_stack_idle_blocked() {
 // wake path writes x0 into the blocked child's frame, so using valid fixed
 // storage here proves that path without touching a raw numeric address.
 const KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS: usize = EXC_CONTEXT_SIZE / sizeof(usize);
+// The frame code reaches them by address, as it reaches a frame on a kernel
+// stack: plain accesses, on the one CPU that runs the boot probes.
 private let mut kernel_process_trace_probe_parent_frame:
-    [usize; KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS] align(16);
+    [AtomicWord; KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS] align(16);
 private let mut kernel_process_trace_probe_child_frame:
-    [usize; KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS] align(16);
+    [AtomicWord; KERNEL_PROCESS_TRACE_PROBE_FRAME_WORDS] align(16);
 
 // GitHub issue #992: the scheduler probe's two parked frames. They used to
 // be the bare numbers 0x1000 and 0x2000, never read; a saved frame's level
@@ -6402,7 +6404,7 @@ private let mut kernel_process_trace_probe_child_frame:
 
 #[test_only]
 private fn kernel_process_scheduler_probe_frame_a() -> usize {
-    return (kernel_process_trace_probe_parent_frame as *usize) as usize;
+    return (&kernel_process_trace_probe_parent_frame[0]) as usize;
 }
 
 // FRAME_KERNEL_TICK_STATE (frame_ref.tkb) is what a frame saved by a tick in
@@ -6423,12 +6425,13 @@ private fn kernel_process_probe_tick_state() -> usize {
 
 #[test_only]
 private fn kernel_process_scheduler_probe_frame_a_spsr(spsr: usize) {
-    kernel_process_trace_probe_parent_frame[FRAME_SAVED_STATE_WORD] = spsr;
+    atomic_word_store(
+        &kernel_process_trace_probe_parent_frame[FRAME_SAVED_STATE_WORD], spsr);
 }
 
 #[test_only]
 private fn kernel_process_scheduler_probe_frame_b() -> usize {
-    return (kernel_process_trace_probe_child_frame as *usize) as usize;
+    return (&kernel_process_trace_probe_child_frame[0]) as usize;
 }
 
 // GitHub issue #1194: a frame on the current process's own kernel stack, at
@@ -13040,10 +13043,10 @@ fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
     kernel_process_trace_enable();
     process_test_evidence_set_uart_block_logged(true);
     let parent_frame = frame_ref_from_el0_entry(
-        (kernel_process_trace_probe_parent_frame as *usize) as usize,
+        kernel_process_scheduler_probe_frame_a(),
         kernel_process_entry_generation());
     let child_frame = frame_ref_from_el0_entry(
-        (kernel_process_trace_probe_child_frame as *usize) as usize,
+        kernel_process_scheduler_probe_frame_b(),
         kernel_process_entry_generation());
     let mut setup_ok: bool = false;
     // The boot context's pid, 0 since #831, and its first child's.

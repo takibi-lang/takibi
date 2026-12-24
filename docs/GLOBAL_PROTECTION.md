@@ -1278,3 +1278,21 @@ rows join the allow-list, all written at boot by one hart:
 `stack_window_leaves` holds the physical addresses of others, and
 `stack_slots_open` is a count. The list goes from 4 to 7 because the check
 sees more code, not because code lost its protection.
+
+### Words a debugger sets (2026-12-24)
+
+The seven `kernel_ddb_*` arms and `diagnostic_trace_test_enabled` were
+`bool`s of the class `debugger_set`; they are `AtomicWord`s (#2138). Each
+is still a row of `scripts/debugger_set_globals.tsv`, so a program write is
+still refused. The QEMU lane stores the whole word. The RPi5 scripts store
+one byte at the symbol, which is the word's low byte on a little-endian
+target, and every other byte is zero from the start of the boot.
+
+`test_reverted_control` stays a plain `usize` and is the one global left in
+the class. It starts at a value other than zero so that the image patch finds
+bytes in the file, and a struct with a private field cannot be given an
+initial value outside the file that declares it.
+
+The two stand-in frames of the boot trace probes are `[AtomicWord; N]`; the
+frame code reaches them by address, as it reaches a frame on a kernel stack.
+Two rows leave the allow-list.
