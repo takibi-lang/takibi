@@ -304,7 +304,7 @@ WINDOWS["651-no-peer"] = {
     ] + [('kernel/occupancy_drain_evidence.tkb',
   '    match world_stop_begin(\n'
   '            &kernel_world_stop, online, WORLD_STOP_PROBE_SPINS) {\n',
-  '    let chosen_stop = match world_stop_resume_control {\n'
+  '    let chosen_stop = match atomic_word_load(&world_stop_resume_control) {\n'
   '        0 => { world_stop_begin_nonack_probe(\n'
   '            &kernel_world_stop, online, WORLD_STOP_PROBE_SPINS) }\n'
   '        _ => { world_stop_begin(\n'
@@ -313,13 +313,13 @@ WINDOWS["651-no-peer"] = {
   '    match chosen_stop {\n'),
  ('kernel/occupancy_drain_evidence.tkb',
   'fn world_stop_probe() -> bool !{unsafe} {\n',
-  'let mut world_stop_resume_control: usize;\n'
-  'let mut world_stop_resume_control_before: usize;\n'
-  'let mut world_stop_resume_control_observed: usize;\n'
+  'let mut world_stop_resume_control: AtomicWord;\n'
+  'let mut world_stop_resume_control_before: AtomicWord;\n'
+  'let mut world_stop_resume_control_observed: AtomicWord;\n'
   'fn world_stop_probe() -> bool !{unsafe} {\n'
-  '    world_stop_resume_control_before = secondary_tick_value();\n'
-  '    if (world_stop_resume_control == 1) {\n'
-  '        while (secondary_tick_value() == world_stop_resume_control_before) {}\n'
+  '    atomic_word_store(&world_stop_resume_control_before, secondary_tick_value());\n'
+  '    if (atomic_word_load(&world_stop_resume_control) == 1) {\n'
+  '        while (secondary_tick_value() == atomic_word_load(&world_stop_resume_control_before)) {}\n'
   '    }\n'),
  ('lib/peer_tick_window.tkb',
   'fn peer_tick_stamp_changed(',
@@ -332,34 +332,34 @@ WINDOWS["651-no-peer"] = {
   'fn peer_tick_stamp_changed('),
  ('lib/occupancy.tkb',
   '    let mut baseline: PeerTickStamp[p] = peer_tick_stamp(peer);\n',
-  '    world_stop_resume_control_observed = kernel_tick_count_of(peer);\n'
+  '    atomic_word_store(&world_stop_resume_control_observed, kernel_tick_count_of(peer));\n'
   '    let mut baseline: PeerTickStamp[p] = peer_tick_stamp(peer);\n'),
  ('lib/occupancy.tkb',
   '    let mut now: PeerTickStamp[p] = peer_tick_stamp(ticket.core);\n',
   '    let mut now: PeerTickStamp[p] = peer_tick_stamp(ticket.core);\n'
-  '    if (world_stop_resume_control == 1) {\n'
+  '    if (atomic_word_load(&world_stop_resume_control) == 1) {\n'
   '        now = peer_tick_stamp_control(ticket.core, '
-  'world_stop_resume_control_observed);\n'
+  'atomic_word_load(&world_stop_resume_control_observed));\n'
   '    }\n'),
  ('kernel/signal_contention_evidence.tkb',
   'private fn signal_probe_round(round: usize, locked: bool) -> usize\n'
   '        !{unsafe} {\n',
-  'let mut signal_round_control: usize;\n'
+  'let mut signal_round_control: AtomicWord;\n'
   'private fn signal_probe_round(round: usize, locked: bool) -> usize\n'
   '        !{unsafe} {\n'
-  '    signal_round_control = signal_round_control + 1;\n'),
+  '    atomic_word_fetch_add(&signal_round_control, 1);\n'),
  ('init/contention_probes.tkb',
   '        kernel_boot_log("world stop from a peer: failed\\n");\n    }\n}\n',
   '        kernel_boot_log("world stop from a peer: failed\\n");\n'
   '    }\n'
-  '    world_stop_resume_control = 1;\n'
+  '    atomic_word_store(&world_stop_resume_control, 1);\n'
   '    if (world_stop_probe() == false) {\n'
   '        kernel_boot_log("world stop resume control: refused\\n");\n'
   '    } else {\n'
   '        kernel_boot_log("world stop resume control: admitted\\n");\n'
   '    }\n'
   '    kernel_boot_log("signal phase control attempts: ");\n'
-  '    uart_put_udec(signal_round_control);\n'
+  '    uart_put_udec(atomic_word_load(&signal_round_control));\n'
   '    kernel_boot_log("\\n");\n'
   '    kernel_boot_log("probe-ticks: missing-peer controls complete\\n");\n'
   '    while (true) { cpu_wait_for_interrupt(); }\n'
@@ -412,7 +412,7 @@ WINDOWS["651-resume-old"] = {
     "check": WINDOWS["651-no-peer"]["check"] + [('lib/occupancy.tkb',
   '    let mut baseline: PeerTickStamp[p] = peer_tick_stamp(peer);\n',
   '    let mut baseline: PeerTickStamp[p] = peer_tick_stamp_control(\n'
-  '        peer, world_stop_resume_control_before);\n'),
+  '        peer, atomic_word_load(&world_stop_resume_control_before));\n'),
  ('kernel/signal_contention_evidence.tkb',
   '        if (missed == false) {\n'
   '            let mut verdict: usize = 0;\n',
