@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "9a29be0bbafd1e777b5f84f7aac3f075229266bb49184f325d6dbdb6b55a311b",
+  "source_sha256": "413dcd97fbd982675606ab327cd38241852de62eef29857b9faef9ef43198896",
   "workload": "Issue #2272: a global that holds a function pointer needs an initializer; the UART receive registration starts with its value in the image. Linked kernels on both arm64 targets, test and production. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"

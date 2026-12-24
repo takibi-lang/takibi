@@ -2569,4 +2569,6 @@ that wrote its first value is gone. `scripts/space_delta.py` against main:
 No symbol changes its size, and no pool or allocation changes, so the pool
 measurement of the previous review is reused. The compiler gives the same
 objects as before for the 152 arm64 kernel and linux_user compile commands on
-main's sources.
+main's sources. The later change of
+the unused-function check decides only whether a program is accepted, so these
+measurements stand for it too.
