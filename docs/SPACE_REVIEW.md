@@ -2863,3 +2863,21 @@ the linked production images hold neither function and keep every function's
 size (.eh_frame differs by 4 bytes). The native programs are byte-identical but the three that got the same line. The
 compiler allocates 898.5 M words for the QEMU kernel, 888.2 M before, and
 994.2 M for the RPi5, 983.2 M before. Adopted.
+
+## #2151, #2212 and #2026 (linked images)
+
+The privilege checks, the profiler's throttle and the ASID commit in one hold,
+against `d86c91575`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | +1760 | +2960 |
+| text, production | +1728 | +2960 |
+| data and `usable_ram_start` | 0 | 0 |
+| bss | 0 | -8192, -4096 in production: alignment |
+
+Of the RPi5's text 1302 bytes are the larger EL0 probe in the provisioning
+container. One symbol grows: `profile_core_state`, 256 to 288 bytes, by a
+counter for each core. The six ids of a process moved from one part of its
+record to another; no record, pool or lifetime was added, so the pool
+measurement of an earlier review is reused. Adopted.
