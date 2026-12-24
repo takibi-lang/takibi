@@ -3287,3 +3287,11 @@ BSS, 8296 are the one set of block_store that main keeps there, and 1544 are
 file_lock_cell. Main brought all of it. The deepest path of the RPi5 debug
 kernel is 10160 bytes of a budget of 10208. The join adds no page pool,
 allocation class or lifetime. Adopted.
+
+## Issue 2525: io behind a pointer, and exact constants (object comparison)
+
+The change is in the compiler, SPEC.md and tests. main.o and main-production.o
+of both kernels, and every object of linux_user, are byte-identical with the
+compiler before and after it, so the review above is reused; the RPi5 debug
+object differs in the path of the worktree only. The compiler allocates
+909.5 M words for the QEMU kernel, 903.6 M before. Adopted.
