@@ -26,7 +26,10 @@ let roots : (string, root) Hashtbl.t = Hashtbl.create 4
 let decls : (string, string * Lexing.position) Hashtbl.t = Hashtbl.create 8
 let files_with_items : (string, Lexing.position) Hashtbl.t = Hashtbl.create 64
 let file_module : (string, string) Hashtbl.t = Hashtbl.create 64
-let grants : (string, string list * Lexing.position) Hashtbl.t = Hashtbl.create 8
+(* One entry for each declaration: a function's name can have several, and a
+   grant opens the one that it is written on (GitHub issue #2162). *)
+let grants : (string, Lexing.position * string list * Lexing.position) Hashtbl.t =
+  Hashtbl.create 8
 let private_consts : (string, string) Hashtbl.t = Hashtbl.create 8
 let const_refs : (string * Lexing.position) list ref = ref []
 let pending_grant : (string list * Lexing.position) option ref = ref None
@@ -81,13 +84,13 @@ let set_pending_grant mods pos =
   pending_grant := Some (mods, pos)
 
 (* The item just parsed carries the pending grant, if any. *)
-let attach_grant (name : string option) =
+let attach_grant (declared : (string * Lexing.position) option) =
   match !pending_grant with
   | None -> ()
   | Some (mods, pos) ->
       pending_grant := None;
-      (match name with
-       | Some n -> Hashtbl.replace grants n (mods, pos)
+      (match declared with
+       | Some (n, at) -> Hashtbl.add grants n (at, mods, pos)
        | None -> fail pos "a module grant `private(M)` applies only to a fn, let or const")
 
 let note_private_const name (pos : Lexing.position) =
@@ -97,15 +100,21 @@ let note_const_ref name pos = const_refs := (name, pos) :: !const_refs
 
 let module_of file = Hashtbl.find_opt file_module (canonical file)
 
-let visible ?name ~decl_file (use_loc : Lexing.position) =
+(* [name] says which grants may open the declaration, and [at], for a
+   function, which of the declarations of that name it is. *)
+let visible ?name ?at ~decl_file (use_loc : Lexing.position) =
   let use_file = file_of use_loc in
   decl_file = use_file
   || (match module_of decl_file, module_of use_file with
       | Some a, Some b -> a = b | _ -> false)
   || (match name, module_of use_file with
       | Some n, Some m ->
-          (match Hashtbl.find_opt grants n with
-           | Some (ms, _) -> List.mem m ms | None -> false)
+          List.exists (fun (granted, ms, _) ->
+            List.mem m ms && (match at with
+              | None -> true
+              | Some (at : Lexing.position) ->
+                  file_of at = file_of granted && at.pos_cnum = granted.Lexing.pos_cnum))
+            (Hashtbl.find_all grants n)
       | _ -> false)
 
 (* How a refusal names the declaration's scope. *)
@@ -188,9 +197,8 @@ let stale_module_entries ~list_name ~no_grant ~granted_files entries =
 
 (* After parsing: check membership both ways, fill [file_module], check
    grants and the constant references the parser resolved. [files] are
-   the source files of the compile set. [decl_file_of] maps a granted name
-   to its declaring file. *)
-let check ~(files : string list) ~(decl_file_of : string -> string option) =
+   the source files of the compile set. *)
+let check ~(files : string list) =
   Hashtbl.reset file_module;
   let in_set = Hashtbl.create 64 in
   List.iter (fun f -> Hashtbl.replace in_set (canonical f) f) files;
@@ -227,8 +235,8 @@ let check ~(files : string list) ~(decl_file_of : string -> string option) =
           fail pos (Printf.sprintf
             "'%s' declares module '%s' but its root '%s' does not list it" file name r.r_file);
         Hashtbl.replace file_module (canonical file) name) decls;
-  Hashtbl.iter (fun n (mods, pos) ->
-    let own = Option.bind (decl_file_of n) module_of in
+  Hashtbl.iter (fun n (at, mods, pos) ->
+    let own = module_of (file_of at) in
     List.iter (fun m ->
       (* A module whose root is not in this compile set has no members
          here, so the grant opens nothing: it fails safe, and a partial

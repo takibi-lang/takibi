@@ -398,15 +398,15 @@ entry:
        | `Test_only at -> Test_only.record at it) attrs;
       (match it with Ast.UseDef _ -> () | _ -> Module_scope.note_item $startpos(it));
       Module_scope.attach_grant (match it with
-        | Ast.FuncDef f -> Some f.Ast.name
-        | Ast.LetDef (n, _, _, _, _, _, _) -> Some n
+        | Ast.FuncDef f -> Some (f.Ast.name, f.Ast.def_loc)
+        | Ast.LetDef (n, _, _, _, _, _, loc) -> Some (n, loc)
         | _ -> None);
       [it] }
   | it = item
     { (match it with Ast.UseDef _ -> () | _ -> Module_scope.note_item $symbolstartpos);
       Module_scope.attach_grant (match it with
-        | Ast.FuncDef f -> Some f.Ast.name
-        | Ast.LetDef (n, _, _, _, _, _, _) | Ast.ConstDef (n, _, _, _) -> Some n
+        | Ast.FuncDef f -> Some (f.Ast.name, f.Ast.def_loc)
+        | Ast.LetDef (n, _, _, _, _, _, loc) | Ast.ConstDef (n, _, _, loc) -> Some (n, loc)
         | _ -> None);
       [it] }
   | fn_declaration
@@ -1625,7 +1625,7 @@ base_type_expr:
     { TypeTuple (t1 :: t2 :: ts) }
   | name = IDENT LBRACKET args = separated_nonempty_list(COMMA, index_static_arg) RBRACKET
     { TypeIndexed (name, args) }
-  | name = IDENT LPAREN ts = separated_nonempty_list(COMMA, type_expr) RPAREN
+  | name = IDENT LPAREN ts = separated_nonempty_list(COMMA, generic_arg) RPAREN
     LBRACKET args = separated_nonempty_list(COMMA, index_static_arg) RBRACKET
     (* `region(Node)[b, n]`: a built-in instantiated for an element type and
        carrying static indices (#672). One type argument only. *)
@@ -1637,7 +1637,7 @@ base_type_expr:
           else TypeIndexed (mangled, args)
       | _ -> raise (Types.TypeError ($symbolstartpos,
                "a built-in instance takes one type argument")) }
-  | name = IDENT LPAREN args = separated_nonempty_list(COMMA, type_expr) RPAREN
+  | name = IDENT LPAREN args = separated_nonempty_list(COMMA, generic_arg) RPAREN
     %prec BRACKET_ELSEWHERE
     { match name, args with
       | ("RegionHandle" | "RegionPool" | "IoHandle" | "RegionTyped"
@@ -1662,6 +1662,18 @@ base_type_expr:
        other base_type_expr alternative, so no conflict), but semantically
        meaningful only as a generic value-argument -- Monomorphize.run
        rejects it anywhere else. *)
+
+(* `Box(SECRET)` is replaced by its instance before the checker sees the name,
+   so a name that can be a constant is noted here for the check of private
+   constants (GitHub issue #2202). A type name is noted too, and matches none. *)
+generic_arg:
+  | t = type_expr
+    { (match t with
+       | TypeNamed n when Const_env.find n <> None
+                          || not (Generic_scope.mem n || Generic_scope.mem_type n) ->
+           Module_scope.note_const_ref n $symbolstartpos
+       | _ -> ());
+      t }
 
 static_arg:
   | name = IDENT { StaticName name }

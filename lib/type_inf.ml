@@ -3318,24 +3318,40 @@ let check_private_global_access (use_loc : Ast.loc) (name : string) : unit =
               name (Module_scope.scope_text decl_file)))
         | _ -> ()
 
-(* GitHub issue #269: `private fn` name -> the source file it was declared
-   in, same discipline as private_globals above. Populated once in
-   infer_program, consulted by check_private_function_access at every
-   direct-call site (Call's own fname) and function-pointer reference (a
-   bare function name used as a value, Var's fenv fallback). *)
-let private_functions : (string, string) Hashtbl.t = Hashtbl.create 8
+(* Every definition of a function by its name: for a `private fn` (GitHub issue
+   #269) the file that it is private to, and where it is. Overloads share a
+   name and not their visibility (#2162). *)
+let function_visibility : (string, (string option * Ast.loc)) Hashtbl.t = Hashtbl.create 64
+(* The same by definition key, filled where the keys are made. *)
+let private_overloads : (string, string * Ast.loc) Hashtbl.t = Hashtbl.create 8
 
+let refuse_private_function use_loc name decl_file =
+  raise (TypeError (use_loc, Printf.sprintf
+    "'%s' is a private function declared in %s; it may only be \
+     referenced from that same file or module" name
+    (Module_scope.scope_text decl_file)))
+
+(* Asked wherever a function is named: a call, a value, and a declaration that
+   takes a function's name. The name is refused when none of its definitions
+   is visible; [check_private_overload] judges the chosen one. *)
 let check_private_function_access (use_loc : Ast.loc) (name : string) : unit =
   if StringSet.mem name !locally_bound_names then ()
   else if Per_cpu_registry.is_preempt_off_call name use_loc then ()
   else
-    match Hashtbl.find_opt private_functions name with
-    | Some decl_file when not (Module_scope.visible ~name ~decl_file use_loc) ->
-        raise (TypeError (use_loc, Printf.sprintf
-          "'%s' is a private function declared in %s; it may only be \
-           referenced from that same file or module" name
-           (Module_scope.scope_text decl_file)))
+    let visible = function
+      | None, _ -> true
+      | Some decl_file, at -> Module_scope.visible ~name ~at ~decl_file use_loc in
+    match Hashtbl.find_all function_visibility name with
+    | (Some decl_file, _) :: _ as all when not (List.exists visible all) ->
+        refuse_private_function use_loc name decl_file
     | _ -> ()
+
+let check_private_overload (use_loc : Ast.loc) name key =
+  match Hashtbl.find_opt private_overloads key with
+  | Some (decl_file, at) when not (Per_cpu_registry.is_preempt_off_call name use_loc)
+                           && not (Module_scope.visible ~name ~at ~decl_file use_loc) ->
+      refuse_private_function use_loc name decl_file
+  | _ -> ()
 
 (* OWNERSHIP_KERNEL.md Stage 2 (GitHub issue #108) tables, populated once
    per infer_program run, same discipline as private_globals above. *)
@@ -8444,6 +8460,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               | found -> found in
             (match chosen with
              | [(target, ft)] ->
+                 check_private_overload e.loc fname target;
                  record_call_target e.loc fname target;
                  Some ft
              | [] ->
@@ -11557,6 +11574,8 @@ let validate_owned_by (prog : Ast.toplevel list) =
           "owned_by(%s.%s, ..) on '%s' needs '%s' to be a linear struct with \
            a private field '%s', so only its declaring file mints one"
           d.token d.field name d.token d.field);
+      (match d.stride_expr.desc with
+       | Var c -> check_private_global_access d.stride_expr.loc c | _ -> ());
       (match Owned_by_registry.stride d with
        | Some n when Init_state.is_scratch name && n <> 1 ->
            fail d.decl_loc (Printf.sprintf
@@ -11891,7 +11910,8 @@ let reset_compilation_state () =
   reset_table indexed_struct_kinds;
   reset_table stored_owner_fields;
   reset_table private_globals;
-  reset_table private_functions;
+  reset_table function_visibility;
+  reset_table private_overloads;
   reset_table private_opaque_types;
   reset_table private_struct_fields;
   reset_table private_struct_lit;
@@ -11916,7 +11936,8 @@ let reset_compilation_state () =
     "indexed_struct_params", Hashtbl.length indexed_struct_params;
     "indexed_struct_kinds", Hashtbl.length indexed_struct_kinds;
     "private_globals", Hashtbl.length private_globals;
-    "private_functions", Hashtbl.length private_functions;
+    "function_visibility", Hashtbl.length function_visibility;
+    "private_overloads", Hashtbl.length private_overloads;
     "private_opaque_types", Hashtbl.length private_opaque_types;
     "private_struct_fields", Hashtbl.length private_struct_fields;
     "private_struct_lit", Hashtbl.length private_struct_lit;
@@ -12318,20 +12339,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   ) StringMap.empty prog;
   (* GitHub issue #1008 (D52): module membership, grants and the parser's
      constant references, before any privacy table is read. *)
-  (let decl_file = Hashtbl.create 64 in
-   let files = Hashtbl.create 64 in
-   List.iter (fun item ->
-     let note name loc =
-       let f = Ast.source_file_of_loc loc in
-       Hashtbl.replace files f ();
-       Option.iter (fun n -> Hashtbl.replace decl_file n f) name in
-     match item with
-     | Ast.FuncDef f -> note (Some f.name) f.def_loc
-     | Ast.LetDef (n, _, _, _, _, _, loc) | Ast.ConstDef (n, _, _, loc) -> note (Some n) loc
+  (let files = Hashtbl.create 64 in
+   let note loc = Hashtbl.replace files (Ast.source_file_of_loc loc) () in
+   List.iter (function
+     | Ast.FuncDef f -> note f.def_loc
+     | Ast.LetDef (_, _, _, _, _, _, loc) | Ast.ConstDef (_, _, _, loc) -> note loc
      | _ -> ()) prog;
-   Module_scope.check
-     ~files:(Hashtbl.fold (fun f () acc -> f :: acc) files [])
-     ~decl_file_of:(Hashtbl.find_opt decl_file));
+   Module_scope.check ~files:(Hashtbl.fold (fun f () acc -> f :: acc) files []));
   Hashtbl.reset private_globals;
   List.iter (function
     | Ast.LetDef (name, _, _, _, _, true, loc) ->
@@ -12397,13 +12411,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           "global '%s' cannot carry fixed DMA authority" name))
     | _ -> ()) prog;
   Initializer_function.register prog;
-  Hashtbl.reset private_functions;
+  Hashtbl.reset function_visibility;
+  Hashtbl.reset private_overloads;
+  let private_file (f : Ast.func) =
+    if not f.is_private then None
+    else match Device_protocol_registry.private_file_of_setter f.name with
+      | Some _ as declaring -> declaring
+      | None -> Some (Ast.source_file_of_loc f.def_loc) in
   List.iter (function
-    | Ast.FuncDef { name; is_private = true; def_loc; _ } ->
-        let file = match Device_protocol_registry.private_file_of_setter name with
-          | Some declaring -> declaring
-          | None -> Ast.source_file_of_loc def_loc in
-        Hashtbl.replace private_functions name file
+    | Ast.FuncDef f -> Hashtbl.add function_visibility f.name (private_file f, f.def_loc)
     | _ -> ()
   ) prog;
   let_match_binder_entries := [];
@@ -12583,7 +12599,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         (match Hashtbl.find_opt private_globals name with
          | Some file when not (Module_scope.visible ~name ~decl_file:file use_loc) ->
              raise (TypeError (use_loc, Printf.sprintf
-               "'%s' is a private global declared in '%s'; it may only be referenced from that same file"
+               "'%s' is a private global declared in '%s'; it may only be referenced from that same file or module"
                name file))
          | _ -> ())
     | Ast.StaticInt n -> check_static_const loc sort n
@@ -13675,6 +13691,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                       "guarded_by on '%s.%s': a Place field guarded by a lock \
                        holds linear content" sname fname))
                 | _ -> ());
+               check_private_global_access sloc lock;
                if not (StringSet.mem lock !global_address_names) then
                  raise (TypeError (sloc, Printf.sprintf
                    "guarded_by on '%s.%s' names '%s', which is not a global \
@@ -14021,6 +14038,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             raise (TypeError (loc, Printf.sprintf
               "vector_table slot %d is listed more than once" slot));
           Hashtbl.add seen slot ();
+          check_private_function_access loc target;
           (match Hashtbl.find_opt toplevel_names target with
            | Some ("function" | "symbol") -> ()
            | Some other -> raise (TypeError (loc, Printf.sprintf
@@ -14111,7 +14129,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           | None -> raise (TypeError (loc, Printf.sprintf
               "exception_entry '%s' is missing required key 'frame'" name))
         in
-        let check_fn_target key target = match Hashtbl.find_opt toplevel_names target with
+        let check_fn_target key target =
+          check_private_function_access loc target;
+          match Hashtbl.find_opt toplevel_names target with
           | Some "function" -> ()
           | Some other -> raise (TypeError (loc, Printf.sprintf
               "exception_entry '%s' %s target '%s' is %s %s, not a function"
@@ -14129,6 +14149,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            expression. Naming a constant rather than writing the number
            here keeps the fact in the kernel that owns the stack size. *)
         Option.iter (fun c ->
+          check_private_global_access loc c;
           match Const_env.find c with
           | Some v when v >= 0 && v < 64 -> ()
           | Some v -> raise (TypeError (loc, Printf.sprintf
@@ -14175,6 +14196,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "exception_restore '%s' is missing required key 'frame'" name))
         in
         Option.iter (fun target ->
+          check_private_function_access loc target;
           match Hashtbl.find_opt toplevel_names target with
           | Some "function" -> ()
           | Some other -> raise (TypeError (loc, Printf.sprintf
@@ -14414,6 +14436,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let rt  = ret_of_ast_opt_in_decl_scope scope fdef.ret_type in
         let key = overload_key fdef.name fdef.params in
         register_definition fdef.def_loc key fdef.name;
+        Option.iter (fun file -> Hashtbl.replace private_overloads key (file, fdef.def_loc))
+          (private_file fdef);
         check_overload_pair fdef.def_loc fdef.name fdef.params;
         (match Option.bind fdef.ret_type region_return_annotation with
          | Some (_, holder, _) ->
@@ -14638,6 +14662,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
              genv
          | Some { desc = Ast.Var vname; loc }
            when StringMap.mem vname genv || not (StringMap.mem vname fenv) ->
+             check_private_global_access loc vname;
              (* Bypass infer_expr's ordinary Var case here: it decays array
                 types to a pointer (the right behavior for array VALUES used
                 as ordinary expressions, e.g. passed to a function), but a
@@ -18917,9 +18942,9 @@ let infer_program (prog : Ast.toplevel list) : program_types =
 
 (* A refusal names bindings as the source wrote them. *)
 let infer_program prog =
-  let written (loc, message) = (loc, Binding_name.source_text message) in
+  let written (loc, message) = (loc, Unique_names.refusal_text prog loc message) in
   try infer_program prog with
   | TypeError (loc, message) ->
-      raise (TypeError (loc, Binding_name.source_text message))
+      let loc, message = written (loc, message) in raise (TypeError (loc, message))
   | Types.MultiTypeError errors ->
       raise (Types.MultiTypeError (List.map written errors))

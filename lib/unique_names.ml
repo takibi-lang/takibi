@@ -39,7 +39,8 @@ let called_beside (e : Ast.expr) written =
   | Some name -> name
   | None -> written
 
-let run_func ~taken (fdef : Ast.func) : Ast.func =
+(* [note] is told each binding, by its present name, with its position. *)
+let run_func ?(note = fun _ (_ : Ast.loc) -> ()) ~taken (fdef : Ast.func) : Ast.func =
   let used : (string, int) Hashtbl.t = Hashtbl.create 16 in
   let changed = ref false in
   let look env name =
@@ -80,7 +81,7 @@ let run_func ~taken (fdef : Ast.func) : Ast.func =
         | IntLit _ | BoolLit _ | StringLit _ | ByteSliceLit _ | EnumVariant _
         | EmbedFile _) as d -> d in
     { e with desc } in
-  let bind env name =
+  let bind loc env name =
     let name' =
       if Const_env.find name <> None || Region_backing.is_marked name
          || not (Hashtbl.mem used name || StringMap.mem name taken) then name
@@ -97,6 +98,7 @@ let run_func ~taken (fdef : Ast.func) : Ast.func =
     Hashtbl.replace used name
       (1 + Option.value ~default:(if name' = name then 0 else 1)
              (Hashtbl.find_opt used name));
+    note name' loc;
     (StringMap.add name name' env, name') in
   let rec stmts env = function
     | [] -> []
@@ -112,7 +114,7 @@ let run_func ~taken (fdef : Ast.func) : Ast.func =
           s :: go env rest
       | s :: rest -> let (env, s) = stmt env s in s :: go env rest in
     go entry body
-  and arm env (a : Ast.match_arm) : Ast.match_arm = match a with
+  and arm loc env (a : Ast.match_arm) : Ast.match_arm = match a with
     | Ast.ArmVariant (v, c, Some (Ast.PayloadBind (n, m)), body) ->
         (match StringMap.find_opt n env with
          | Some outer ->
@@ -121,7 +123,7 @@ let run_func ~taken (fdef : Ast.func) : Ast.func =
              (* A payload with a global's name is refused there. *)
              ArmVariant (v, c, Some (PayloadBind (n, m)), arm_stmts env body)
          | None ->
-             let (env, n) = bind env n in
+             let (env, n) = bind loc env n in
              ArmVariant (v, c, Some (PayloadBind (n, m)), arm_stmts env body))
     | ArmVariant (v, c, p, body) -> ArmVariant (v, c, p, stmts env body)
     | ArmWild body -> ArmWild (stmts env body)
@@ -139,13 +141,13 @@ let run_func ~taken (fdef : Ast.func) : Ast.func =
     | UnsafeBlock body -> same (UnsafeBlock (stmts env body))
     | Let (m, n, t, init, align) ->
         let init = Option.map go init in
-        let (env, n) = bind env n in
+        let (env, n) = bind s.loc env n in
         (env, { s with desc = Let (m, n, t, init, align) })
     | LetTuple (names, rhs) ->
         let rhs = go rhs in
         let (after, _) = List.fold_left (fun (after, seen) n ->
           if List.mem n seen then (after, seen)
-          else (fst (bind after n), n :: seen)) (env, []) names in
+          else (fst (bind s.loc after n), n :: seen)) (env, []) names in
         (after, { s with
           desc = LetTuple (List.map (fun n -> StringMap.find n after) names, rhs) })
     | If (c, a, b) ->
@@ -156,42 +158,73 @@ let run_func ~taken (fdef : Ast.func) : Ast.func =
     | For (n, t, lo, hi, body) ->
         let lo = go lo in
         let hi = go hi in
-        let (inner, n) = bind env n in
+        let (inner, n) = bind s.loc env n in
         same (For (n, t, lo, hi, stmts inner body))
     | ForEach (n, sequence, body) ->
         let sequence = go sequence in
-        let (inner, n) = bind env n in
+        let (inner, n) = bind s.loc env n in
         same (ForEach (n, sequence, stmts inner body))
     | Match (disc, arms) ->
         let disc = go disc in
-        same (Match (disc, List.map (arm env) arms))
+        same (Match (disc, List.map (arm s.loc env) arms))
     | LetMatch (m, n, t, disc, arms) ->
         let disc = go disc in
         (* The new binding has no value inside the arms, so a name that is
            visible there already means the outer value (#2082). *)
         let hides = StringMap.mem n env || StringMap.mem n taken in
-        let (after, n) = bind env n in
+        let (after, n) = bind s.loc env n in
         let inside = if hides then env else after in
         (after, { s with
-          desc = LetMatch (m, n, t, disc, List.map (arm inside) arms) })
+          desc = LetMatch (m, n, t, disc, List.map (arm s.loc inside) arms) })
     | Break | Continue -> (env, s)
     | StaticAssert (c, m) -> same (StaticAssert (go c, m)) in
   let env = List.fold_left (fun env (n, _) ->
-    Hashtbl.replace used n 1; StringMap.add n n env)
+    Hashtbl.replace used n 1; note n fdef.def_loc; StringMap.add n n env)
     StringMap.empty fdef.params in
   let body = stmts env fdef.body in
   if !changed then { fdef with body } else fdef
 
-let run (prog : Ast.toplevel list) =
-  reset ();
+let names_taken (prog : Ast.toplevel list) =
   let taken = List.fold_left (fun taken -> function
     | Ast.FuncDef f -> StringMap.add f.name `Function taken
     | ExternFuncDef (n, _, _, _, _) -> StringMap.add n `Function taken
     | LetDef (n, _, _, _, _, _, _) | ExternSymbolDef (n, _) ->
         StringMap.add n `Global taken
     | _ -> taken) StringMap.empty prog in
-  let taken = Hashtbl.fold (fun n _ taken -> StringMap.add n `Function taken)
-      Generic_scope.functions taken in
+  Hashtbl.fold (fun n _ taken -> StringMap.add n `Function taken)
+    Generic_scope.functions taken
+
+let run (prog : Ast.toplevel list) =
+  reset ();
+  let taken = names_taken prog in
   List.map (function
     | Ast.FuncDef f -> Ast.FuncDef (run_func ~taken f)
     | item -> item) prog
+
+(* The text of a refusal at [loc], with the names as they were written. When it
+   has two bindings of one name, the line of each follows: `&s[i].m vs
+   &s[i].m` alone does not say what is different (GitHub issue #2443). The
+   lines are looked for here, so that a program with no error pays nothing. *)
+let refusal_text prog (loc : Ast.loc) text =
+  let plain = Binding_name.source_text text in
+  match Binding_name.bound_twice text with
+  | [] -> plain
+  | pairs ->
+      let taken = names_taken prog in
+      let lines = Hashtbl.create 16 in
+      let here (f : Ast.func) =
+        Ast.source_file_of_loc f.def_loc = Ast.source_file_of_loc loc
+        && f.def_loc.pos_cnum <= loc.pos_cnum in
+      let last = List.fold_left (fun best -> function
+        | Ast.FuncDef f when here f
+            && Option.fold ~none:true best ~some:(fun (b : Ast.func) ->
+                 b.def_loc.pos_cnum <= f.def_loc.pos_cnum) -> Some f
+        | _ -> best) None prog in
+      Option.iter (fun f ->
+        ignore (run_func ~taken f ~note:(fun name at ->
+          Hashtbl.replace lines name at.Lexing.pos_lnum))) last;
+      List.fold_left (fun plain (a, b) ->
+        match Hashtbl.find_opt lines a, Hashtbl.find_opt lines b with
+        | Some la, Some lb ->
+            Printf.sprintf "%s ('%s' is two variables, from line %d and from line %d)" plain (Binding_name.source_name a) la lb
+        | _ -> plain) plain pairs

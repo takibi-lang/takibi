@@ -3643,7 +3643,8 @@ private(net) fn shared_helper() -> u64 { ... }
 - `private(M, ...)` on a `fn`, `let` or `const` also opens it to the
   named modules. It is allowed in a file with no module. A named module
   whose root is not in the compile set opens nothing there (the grant
-  fails safe). A declaration may not grant to its own module or name a
+  fails safe). A grant opens the declaration that it is written on: another
+  overload of the name keeps its own privacy. A declaration may not grant to its own module or name a
   module twice.
 - `private const` hides a compile-time constant from every other file or
   module. This covers expressions, array sizes, refined bounds and
@@ -3665,7 +3666,10 @@ OWNERSHIP_KERNEL.md Stage 2): a narrow, human-reviewed file can force
 everything outside it to go through its functions. `private` appears in
 six places, all checked at compile time against the referencing
 expression's own source file (or module, above), with zero runtime/layout
-footprint:
+footprint. A name in a declaration is a reference as one in an expression is:
+a target of `vector_table`, `exception_entry` or `exception_restore`, the lock
+of `guarded_by`, the stride of `owned_by`, a generic argument, and the global
+that an initializer copies:
 
 ```
 private let mut conn_state: ConnState = ConnState::Listen;   // global
@@ -3684,7 +3688,8 @@ private const USER_COW_BIT: usize = 0x0080000000000000;      // constant (#1649)
   a `private let` global must come from its declaring file.
 - **Function** (GitHub issue #269): every direct call and every use of the
   function's bare name as a value (function pointer) must come from its
-  declaring file. The function's own body, and any file that already holds
+  declaring file. Of several overloads, the one that the argument types
+  choose is judged. The function's own body, and any file that already holds
   a value the function returned, are unaffected -- privacy gates the
   reference to the function itself, the same "construction-only" shape the
   opaque-type and struct-field rules below already have. Pairs naturally

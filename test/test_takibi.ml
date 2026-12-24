@@ -46167,6 +46167,142 @@ fn f(c: bool) -> u32 { let mut s: V = {0}; let mut p: &V = &s; while (c) { let m
 (* One rule for each question, and the programs of the issues that it answers:
    who may write a place, which types may be copied, what an enum is. The text
    is a part of the error, or None for a correct program. *)
+(* Who may name a private declaration: one answer for every place that takes
+   a name (GitHub issues #2162, #2202, #2302). *)
+let private_name_tests =
+  let secret = "secret.tkb", {|
+private const SIZE: usize = 8;
+private let word: usize = 5;
+private let mut lock: i32;
+private fn stop() !{noreturn} { while (true) { } }
+private fn on_entry(frame: usize) -> usize { return frame; }
+private fn hook() { }
+let open_word: usize = 6;
+|} in
+  let constant = "'SIZE' is a private constant" in
+  let refused number name fragment text =
+    Alcotest.test_case (Printf.sprintf "#%d: %s" number name) `Quick
+      (expect_type_error_files fragment [secret; "other.tkb", text]) in
+  let accepted number name text =
+    Alcotest.test_case (Printf.sprintf "#%d: %s" number name) `Quick (fun () ->
+      ignore (infer_files [secret; "other.tkb", text])) in
+  let on_aarch64 f () =
+    Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+    Fun.protect ~finally:Target_info.reset f in
+  let table slot3 =
+    "\nfn park() !{noreturn} { while (true) { } }\nvector_table { "
+    ^ String.concat " " (List.init 16 (fun n ->
+        Printf.sprintf "%d => %s;" n (if n = 3 then slot3 else "park"))) ^ " }" in
+  let machine name target text =
+    Alcotest.test_case ("#2202: " ^ name) `Quick (on_aarch64
+      (expect_type_error_files ("'" ^ target ^ "' is a private function")
+         [secret; "other.tkb", exc_frame_src ^ text])) in
+  let guard = "exception_entry entry { frame: ExcFrame; dispatch: mine; stack_guard_shift: " in
+  let overloads = "g.tkb", {|
+private(net) fn poke(x: u8) { }
+private fn poke(x: u16) { }
+fn both() { poke(3 as u8); poke(3 as u16); }
+|} in
+  let member text = "member.tkb", "module net;\n" ^ text in
+  (* Module_scope finds the members of a root beside it. *)
+  let in_module files check () =
+    let dir = Filename.temp_dir "takibi-private-" "" in
+    let path name = Filename.concat dir name in
+    let files = ("net.tkb", "module net { \"member.tkb\" }\n") :: files in
+    List.iter (fun (name, text) ->
+      Out_channel.with_open_bin (path name) (fun oc -> output_string oc text)) files;
+    Fun.protect ~finally:(fun () ->
+        List.iter (fun (name, _) -> Sys.remove (path name)) files; Sys.rmdir dir)
+      (fun () -> check (List.map (fun (name, text) -> (path name, text)) files)) in
+  let refused_files fragment files = expect_type_error_files fragment files () in
+  let accepted_files files = ignore (infer_files files) in
+  [
+    refused 2302 "a scalar constant copied by a global's initializer" constant
+      "let copy: usize = SIZE;";
+    refused 2302 "the same for a mutable global" constant "let mut copy: usize = SIZE;";
+    refused 2302 "the same without a type" constant "let copy = SIZE;";
+    refused 2302 "a private global copied by an initializer" "'word' is a private global"
+      "let copy: usize = word;";
+    accepted 2302 "a public global copied by an initializer" "let copy: usize = open_word;";
+    Alcotest.test_case "#2302: the declaring file copies its own constant" `Quick (fun () ->
+      ignore (infer_files [fst secret, snd secret ^ "let copy: usize = SIZE;"]));
+
+    refused 2202 "a generic argument" constant
+      "generic struct Box(N: usize) { a: [u8; N]; }\nlet mut box: Box(SIZE);";
+    refused 2202 "a generic argument in sizeof" constant
+      "generic struct Box(N: usize) { a: [u8; N]; }\nfn f() -> usize { return sizeof(Box(SIZE)); }";
+    accepted 2202 "a generic argument of the file itself"
+      "private const MINE: usize = 8;\ngeneric struct Box(N: usize) { a: [u8; N]; }\n\
+       let mut box: Box(MINE);\nfn f() -> usize { return sizeof(Box(MINE)); }";
+    refused 2202 "the stride of owned_by" constant
+      "linear struct Token[n: usize] { private q: usize; }\n\
+       let mut table: [u8; 8] owned_by(Token.q, SIZE);";
+    refused 2202 "the lock of guarded_by" "'lock' is a private global"
+      "struct G { private q: usize guarded_by(lock); }";
+    machine "a slot of vector_table" "stop" (table "stop");
+    machine "the dispatch of exception_entry" "on_entry"
+      "exception_entry entry { frame: ExcFrame; dispatch: on_entry; }";
+    machine "the before of exception_entry" "hook"
+      "fn mine(f: usize) -> usize { return f; }\n\
+       exception_entry entry { frame: ExcFrame; dispatch: mine; before: hook; }";
+    machine "the after_switch of exception_restore" "hook"
+      "exception_restore resume { frame: ExcFrame; after_switch: hook; }";
+    machine "the stack_guard_handler of exception_entry" "stop"
+      ("fn mine(f: usize) -> usize { return f; }\nextern symbol top;\n"
+       ^ guard ^ "SIZE; stack_guard_stack: top; stack_guard_handler: stop; }");
+    Alcotest.test_case "#2202: public names in the same places" `Quick (on_aarch64 (fun () ->
+      ignore (infer_files [secret; "other.tkb", exc_frame_src
+        ^ "fn mine(f: usize) -> usize { return f; }\nfn ready() { }\n\
+           exception_entry entry { frame: ExcFrame; dispatch: mine; before: ready; }"
+        ^ table "entry"])));
+
+    refused 2162 "a private overload beside a public one of another file"
+      "'hook' is a private function"
+      "fn hook(x: u16) { }\nfn f() { hook(); }";
+    accepted 2162 "a file's own overload, though another file has a private one"
+      "fn hook(x: u16) { }\nfn f() { hook(3 as u16); }";
+    Alcotest.test_case "#2162: a grant opens the overload that it is written on" `Quick
+      (in_module [overloads; member "fn f() { poke(1 as u8); }"] accepted_files);
+    Alcotest.test_case "#2162: and no other overload of the name" `Quick
+      (in_module [overloads; member "fn f() { poke(1 as u16); }"]
+         (refused_files "'poke' is a private function"));
+    Alcotest.test_case "#2162: a file outside the module may call neither" `Quick
+      (in_module [overloads; member ""; "far.tkb", "fn f() { poke(1 as u8); }"]
+         (refused_files "'poke' is a private function"));
+  ]
+
+let two_bindings_tests =
+  let lock_use inner = {|
+linear struct Held[lock: addr] { private id: usize; }
+struct Mu { w: i32; }
+struct Slot { m: Mu; }
+let mut slots: [Slot; 8];
+fn take(m: *Mu @ l) -> Held[l] { let mut r: Held[l] = {0}; return r; }
+fn drop(g: sink Held[l], m: *Mu @ l) { let x = g.id; }
+fn before(i: usize) -> usize { let i = i; return i; }
+fn f(c: {0..<8 as usize}, d: {0..<8 as usize}) {
+    let i = c;
+    let g = take(&slots[i].m);
+|} ^ inner ^ "}" in
+  let message src = match infer src with
+    | _ -> Alcotest.fail "expected a refusal"
+    | exception Types.TypeError (_, m) -> m
+    | exception Types.MultiTypeError l -> String.concat "\n" (List.map snd l) in
+  let one = "static value mismatch: &slots[i].m vs &slots[i].m" in
+  [ Alcotest.test_case "#2443: two bindings of one name are told apart by their lines" `Quick
+      (fun () ->
+        Alcotest.(check string) "message"
+          (one ^ " ('i' is two variables, from line 12 and from line 10)")
+          (message (lock_use "    let i = d;\n    drop(g, &slots[i].m);\n")));
+    Alcotest.test_case "#2443: two names need no line" `Quick (fun () ->
+      Alcotest.(check string) "message" "static value mismatch: &slots[j].m vs &slots[i].m"
+        (message (lock_use "    let j = d;\n    drop(g, &slots[j].m);\n")));
+    Alcotest.test_case "#2443: a word of the sentence is no binding" `Quick (fun () ->
+      Alcotest.(check (list (pair string string))) "article" []
+        (Binding_name.bound_twice "cannot use a value 'a%2' here");
+      Alcotest.(check (list (pair string string))) "pair" ["a", "a%2"]
+        (Binding_name.bound_twice "a vs a%2")) ]
+
 let value_rule_tests =
   let ro = "cannot write to a part of immutable" in
   let slice = "cannot write through readonly slice" in
@@ -49195,6 +49331,8 @@ let named_groups_unisolated = [
   "ir-borrow", ir_borrow_tests;
   "issue-programs", issue_program_tests;
   "value-rules", value_rule_tests;
+  "private-names", private_name_tests;
+  "two-bindings", two_bindings_tests;
   "ir-ownership", ir_ownership_tests;
   "ir-guards", ir_guard_tests;
   "ir-places", ir_place_tests;
