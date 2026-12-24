@@ -1025,3 +1025,14 @@ condition below applies, and reports the land afterwards.
   two-copy form that authors got wrong; a load-acquire, which orders loads but
   leaves the stale line; and a rule that `unordered` needs a snapshot with no
   other outcome, which is stricter than what was decided. [active] #2493
+- 2026-12-24 #1357 where the rootfs programs come from (maintainer): in this
+  order. (1) The BusyBox r35 pins and the CI cache. (2) The project keeps the
+  exact packages it uses, in GitHub Releases of this repository, with their
+  corresponding source; packages for CPython join when they are first used.
+  (3) Beside the CPython milestone, BusyBox, musl and the util-linux part are
+  built here from pinned upstream sources without distribution patches. (4)
+  After CPython passes L3, Debian programs: static glibc, then dynamic, then
+  Debian's python3. (5) Then a Debian rootfs with dpkg and apt. CPython stays
+  on Alpine's musl build until L3, because its gaps were measured with it.
+  Rejected: a change to Debian now, which mixes glibc's needs into the CPython
+  work. [active] #1357 #1533 #1711
