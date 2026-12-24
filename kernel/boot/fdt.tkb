@@ -225,11 +225,23 @@ private(riscv_fdt) fn fdt_read_be32(base: usize, total: usize, offset: usize) ->
            fdt_read_u8(base, total, offset + 3);
 }
 
-private fn fdt_read_be64(base: usize, total: usize, offset: usize) -> usize
+private fn fdt_read_be64(base: usize, total: usize, offset: usize) -> u64
         !{unsafe} {
     if (fdt_range_valid(total, offset, 8) == false) { return 0; }
-    return (((fdt_read_be32(base, total, offset) as u64) << 32) |
-            (fdt_read_be32(base, total, offset + 4) as u64)) as usize;
+    return ((fdt_read_be32(base, total, offset) as u64) << 32) |
+           (fdt_read_be32(base, total, offset + 4) as u64);
+}
+
+// How much of the memory [address, address + size) a usize can name, from its
+// start: 0 when the start is out of reach. With a 32-bit usize RAM or a
+// reservation may lie above 4 GiB or reach there (#2201). A range that ends at
+// the very top loses its last byte, because its end must be a usize too. The
+// caller has checked that address + size fits a u64.
+private fn fdt_reachable_size(address: u64, size: u64) -> usize {
+    let limit: u64 = ~(0 as usize) as u64;
+    if (address > limit) { return 0; }
+    if (size > limit - address) { return (limit - address) as usize; }
+    return size as usize;
 }
 
 private fn fdt_scan_reservations(base: usize, total: usize, wanted: usize)
@@ -244,24 +256,27 @@ private fn fdt_scan_reservations(base: usize, total: usize, wanted: usize)
     let mut wanted_size: usize = 0;
     let mut wanted_found: bool = false;
     while (fdt_range_valid(total, cursor, 16)) {
-        let address: usize = fdt_read_be64(base, total, cursor);
-        let size: usize = fdt_read_be64(base, total, cursor + 8);
+        let address: u64 = fdt_read_be64(base, total, cursor);
+        let size: u64 = fdt_read_be64(base, total, cursor + 8);
         if (address == 0 && size == 0) {
             let mut scan: FdtReservationScan = {
                 count, wanted_base, wanted_size, wanted_found
             };
             return FdtReservationScanResult::Found(scan);
         }
-        if (size == 0 || address > ~(0 as usize) - size ||
+        if (size == 0 || address > ~(0 as u64) - size ||
             count == ~(0 as usize)) {
             return FdtReservationScanResult::Invalid;
         }
-        if (count == wanted) {
-            wanted_base = address;
-            wanted_size = size;
-            wanted_found = true;
+        let reachable: usize = fdt_reachable_size(address, size);
+        if (reachable != 0) {
+            if (count == wanted) {
+                wanted_base = address as usize;
+                wanted_size = reachable;
+                wanted_found = true;
+            }
+            count = count + 1;
         }
-        count = count + 1;
         cursor = cursor + 16;
     }
     return FdtReservationScanResult::Invalid;
@@ -330,15 +345,21 @@ private fn fdt_node_is_reserved_memory(base: usize, total: usize,
     return suffix == 0 || suffix == '@' as usize;
 }
 
+private fn fdt_cells_u64(base: usize, total: usize, offset: usize,
+                         cells: usize) -> u64 !{unsafe} {
+    if (cells == 1) { return fdt_read_be32(base, total, offset) as u64; }
+    if (cells == 2) { return fdt_read_be64(base, total, offset); }
+    return 0;
+}
+
+// A device's address or size. A value that a 32-bit usize cannot hold becomes
+// the largest one (#2201), never its low half: no region of a byte or more
+// starts there, so the callers' range tests refuse an address out of reach.
 private fn fdt_cells_value(base: usize, total: usize, offset: usize,
                            cells: usize) -> usize !{unsafe} {
-    if (cells == 1) { return fdt_read_be32(base, total, offset); }
-    if (cells == 2) {
-        let high: u64 = fdt_read_be32(base, total, offset) as u64;
-        let low: u64 = fdt_read_be32(base, total, offset + 4) as u64;
-        return ((high << 32) | low) as usize;
-    }
-    return 0;
+    let value: u64 = fdt_cells_u64(base, total, offset, cells);
+    if (value > ~(0 as usize) as u64) { return ~(0 as usize); }
+    return value as usize;
 }
 
 private fn fdt_reg_length_valid(length: usize, address_cells: usize,
@@ -452,26 +473,32 @@ private fn fdt_scan_memory(base: usize, wanted: usize)
                         (address_cells + size_cells) * 4;
                     let mut relative: usize = 0;
                     while (relative <= candidate_length - tuple_bytes) {
-                        let region_base: usize = fdt_cells_value(
+                        let region_base: u64 = fdt_cells_u64(
                             base, total, candidate_offset + relative,
                             address_cells);
-                        let region_size: usize = fdt_cells_value(
+                        let region_size: u64 = fdt_cells_u64(
                             base, total,
                             candidate_offset + relative + address_cells * 4,
                             size_cells);
-                        if (region_size != 0) {
-                            if (region_base > ~(0 as usize) - region_size ||
-                                total_size > ~(0 as usize) - region_size ||
+                        if (region_base > ~(0 as u64) - region_size) {
+                            return FdtScanResult::Invalid;
+                        }
+                        let reachable: usize =
+                            fdt_reachable_size(region_base, region_size);
+                        if (reachable != 0) {
+                            if (total_size > ~(0 as usize) - reachable ||
                                 region_count == ~(0 as usize)) {
                                 return FdtScanResult::Invalid;
                             }
-                            if (region_count == 0) { first_base = region_base; }
+                            if (region_count == 0) {
+                                first_base = region_base as usize;
+                            }
                             if (region_count == wanted) {
-                                wanted_base = region_base;
-                                wanted_size = region_size;
+                                wanted_base = region_base as usize;
+                                wanted_size = reachable;
                                 wanted_found = true;
                             }
-                            total_size = total_size + region_size;
+                            total_size = total_size + reachable;
                             region_count = region_count + 1;
                         }
                         relative = relative + tuple_bytes;
@@ -628,24 +655,28 @@ private fn fdt_scan_tree_reservations(base: usize, wanted: usize)
                         (address_cells + size_cells) * 4;
                     let mut relative: usize = 0;
                     while (relative <= candidate_length - tuple_bytes) {
-                        let address: usize = fdt_cells_value(
+                        let address: u64 = fdt_cells_u64(
                             base, total, candidate_offset + relative,
                             address_cells);
-                        let size: usize = fdt_cells_value(
+                        let size: u64 = fdt_cells_u64(
                             base, total,
                             candidate_offset + relative + address_cells * 4,
                             size_cells);
                         if (size == 0 ||
-                            address > ~(0 as usize) - size ||
+                            address > ~(0 as u64) - size ||
                             count == ~(0 as usize)) {
                             return FdtReservationScanResult::Invalid;
                         }
-                        if (count == wanted) {
-                            wanted_base = address;
-                            wanted_size = size;
-                            wanted_found = true;
+                        let reachable: usize =
+                            fdt_reachable_size(address, size);
+                        if (reachable != 0) {
+                            if (count == wanted) {
+                                wanted_base = address as usize;
+                                wanted_size = reachable;
+                                wanted_found = true;
+                            }
+                            count = count + 1;
                         }
-                        count = count + 1;
                         relative = relative + tuple_bytes;
                     }
                 }
@@ -2270,8 +2301,8 @@ fn fdt_memory_map_verify(map: FdtMemoryMap) -> bool !{unsafe} {
 // rotation, so every seed byte reaches the key. A seed shorter than 8
 // bytes, or all zero, counts as missing.
 struct FdtBootSeed {
-    word0: usize;
-    word1: usize;
+    word0: u64;
+    word1: u64;
 }
 
 must_use variant FdtBootSeedResult {
@@ -2285,7 +2316,7 @@ private fn fdt_seed_fold(base: usize, total: usize, offset: usize,
     let mut word1: u64 = 0;
     let mut chunk: usize = 0;
     while (chunk < length / 8) {
-        let word: u64 = fdt_read_be64(base, total, offset + chunk * 8) as u64;
+        let word: u64 = fdt_read_be64(base, total, offset + chunk * 8);
         if ((chunk & 1) == 0) {
             word0 = ((word0 << 7) | (word0 >> 57)) ^ word;
         } else {
@@ -2293,7 +2324,7 @@ private fn fdt_seed_fold(base: usize, total: usize, offset: usize,
         }
         chunk = chunk + 1;
     }
-    let mut seed: FdtBootSeed = { word0 as usize, word1 as usize };
+    let mut seed: FdtBootSeed = { word0, word1 };
     return seed;
 }
 

@@ -577,5 +577,7 @@ fn virtio_blk_capacity_sectors(guard: borrow BlockDeviceGuard[&block_device_lock
     if (virtio_blk_init(guard) == false) { return 0; }
     let low: u32 = virtio_blk_regs.config_word[0];
     let high: u32 = virtio_blk_regs.config_word[1];
-    return ((low as u64) | ((high as u64) << 32)) as usize;
+    let sectors: u64 = (low as u64) | ((high as u64) << 32);
+    if (sectors > ~(0 as usize) as u64) { return ~(0 as usize); }
+    return sectors as usize;
 }

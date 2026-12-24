@@ -36,8 +36,8 @@ private let mut tcp_isn_key1: BootOnce(u64);
 fn tcp_isn_key_init(phase: borrow BootPhase[boot]) !{unsafe} {
     match fdt_find_boot_seed(boot_dtb_address_read()) {
         FdtBootSeedResult::Found(seed) => {
-            boot_once_set(&tcp_isn_key0, phase, seed.word0 as u64);
-            boot_once_set(&tcp_isn_key1, phase, seed.word1 as u64);
+            boot_once_set(&tcp_isn_key0, phase, seed.word0);
+            boot_once_set(&tcp_isn_key1, phase, seed.word1);
             kernel_boot_log("tcp isn: key from the boot DTB's /chosen seed\n");
         }
         FdtBootSeedResult::Missing => {

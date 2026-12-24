@@ -1250,6 +1250,13 @@ let setup_target ?(triple = "") ?(cpu = "") ?(features = "") () =
   let machine = Llvm_target.TargetMachine.create ~triple ~cpu ~features target in
   (* The maintained AArch64 kernel build checks the final static frame sizes. *)
   if triple = "aarch64-none-elf" then Llvm_ext.enable_stack_size_section machine;
+  (* #2155: LLVM 20's RISC-V back end turns a 32-bit multiplication by
+     2^32 - 2^k into a shift by 32 when ConstantHoisting has hidden the
+     constant from the folds that run first; a u64 one contains such parts.
+     That pass is the only source of hidden constants. Repaired in LLVM by
+     d361f7b3f594 (2026-11-21), which 20.1.2 lacks. *)
+  Llvm_ext.set_constant_hoisting
+    (not (String.starts_with ~prefix:"riscv32" triple));
   let layout  = Llvm_target.TargetMachine.data_layout machine in
   (* GitHub issue #1547: the checker's usize width is the data layout's. *)
   Target_info.configure

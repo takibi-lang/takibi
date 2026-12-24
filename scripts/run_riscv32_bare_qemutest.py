@@ -7,8 +7,10 @@ run_riscv32_bare_qemutest.py qemu|soc|soc-fb --compile-only <takibi> <build-dir>
 
 run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     Compile kernel/tests/riscv32_bare/virt.tkb (which uses hello.tkb and
-    atomic_test.tkb, the AtomicWord operations, and range_words_test.tkb, the
-    word loops of slice_copy and zero_fill, #2517) for riscv32 with +a, assemble start.S, link with link.ld, boot the image
+    atomic_test.tkb, the AtomicWord operations, range_words_test.tkb, the
+    word loops of slice_copy and zero_fill, #2517, mul_const_test.tkb, u64
+    products by constants, #2155, and fdt_high_test.tkb, addresses above 4 GiB
+    in a device tree, #2201) for riscv32 with +m,+a, assemble start.S, link with link.ld, boot the image
     on QEMU virt riscv32 (-M virt -bios none), and require exactly the
     expected UART transcript and a clean exit (the SiFive test finisher's
     pass command) within the timeout. The guest takes one vCPU through
@@ -69,6 +71,10 @@ WRONG = ATOMIC_PASS + b"takibi riscv32 hellO\n"
 CONSOLE_PASS = b"PASS ns16550 iir lsr break ier\n"
 # QEMU only (#2517): the second line of every boot, range_words_test.tkb's.
 RANGE_PASS = b"PASS range_words copy clear overlap u8 u16 u32\n"
+# QEMU only (#2155): the third line, mul_const_test.tkb's.
+MUL_PASS = b"PASS mul_const u64 by 2^32 - 2^k in both halves\n"
+# QEMU only (#2201): the fourth line, fdt_high_test.tkb's.
+FDT_PASS = b"PASS fdt above 4 GiB: ram device reservation seed\n"
 # The SoC's UART has no line-status source, so its check has no BREAK
 # part (#1942); it prints first there too.
 SOC_CONSOLE_PASS = b"PASS ns16550 iir ier thre\n"
@@ -114,6 +120,8 @@ _start:
 line:
     .ascii "PASS ns16550 iir lsr break ier\\n"
     .ascii "PASS range_words copy clear overlap u8 u16 u32\\n"
+    .ascii "PASS mul_const u64 by 2^32 - 2^k in both halves\\n"
+    .ascii "PASS fdt above 4 GiB: ram device reservation seed\\n"
     .ascii "PASS atomic_word load store cas fetch-add\\n"
     .asciz "takibi riscv32 hello\\n"
 """
@@ -237,10 +245,12 @@ def compile_main(takibi, platform, out, main_path=None):
         if platform == "qemu":
             # The SoC uses only console_test_tx (#1942).
             unused += [os.path.join(SRC, name) for name in
-                       ("console_test.tkb", "range_words_test.tkb")]
+                       ("console_test.tkb", "range_words_test.tkb",
+                        "mul_const_test.tkb", "fdt_high_test.tkb")]
     run([takibi, main_path, "--target", TRIPLE,
-         # soc_i9's core is RV32IMA; the framebuffer driver multiplies
-        "--features", "+m,+a" if platform == "soc-fb" else "+a",
+         # The core is RV32IMA; the framebuffer driver and the QEMU image's
+         # mul_const_test.tkb multiply
+        "--features", "+a" if platform == "soc" else "+m,+a",
         "--regions", "--external-entry", "main"]
         + [a for u in unused for a in ("--check-unused-file", u)]
         + ["-o", obj])
@@ -272,7 +282,7 @@ def boot_qemu(image, expected, timeout, send_break=True):
     env = dict(os.environ, TAKIBI_QEMU_ARCH="riscv32")
     expected = CONSOLE_PASS + expected if send_break else expected
     first, rest = expected.split(b"\n", 1)
-    expected = first + b"\n" + RANGE_PASS + rest
+    expected = first + b"\n" + RANGE_PASS + MUL_PASS + FDT_PASS + rest
     t0 = time.monotonic()
     try:
         proc = subprocess.run(
