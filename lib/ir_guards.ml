@@ -709,7 +709,14 @@ let concerns p reach (f : func) =
        | Call { callee = Direct key; _ } -> List.mem key reach.interrupt
        | _ -> false) b.instrs) f.blocks
 
-type result = { findings : finding list; sites : site list }
+type result = {
+  findings : finding list;
+  sites : site list;
+  changes : (string * (string, unit) Hashtbl.t Lazy.t) list;
+      (* what may change a witness: the borrow list asks, too *)
+}
+
+let witness_changes program = (reach_of program).changes
 
 (* [sites]: list every call, too, with the lock guards that are held there. *)
 let check ?(sites = false) (program : Ir.program) =
@@ -730,7 +737,7 @@ let check ?(sites = false) (program : Ir.program) =
       | Some state -> ignore (List.fold_left step state b.instrs)) f.blocks
     end) program.functions;
   { findings = List.sort compare (Hashtbl.fold (fun x () all -> x :: all) found []);
-    sites = List.sort_uniq compare !calls }
+    sites = List.sort_uniq compare !calls; changes = reach.changes }
 
 let errors result =
   List.sort_uniq compare (List.map (fun x -> (x.loc, x.message)) result.findings)

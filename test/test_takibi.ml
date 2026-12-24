@@ -45547,6 +45547,12 @@ let ir_guard_tests =
       "fn f() { let t = try_take(); match t { Try::Live(g) => { put(g); } Try::Missing => { middle(); } } }"
       [] ["try_take: "; "put: g High held"; "middle: "] ]
 
+(* The rows and the errors of the borrow list. *)
+let borrow_rows program =
+  Ir_borrow.findings ~changes:(Ir_guards.witness_changes program) program
+let borrow_errors program =
+  Ir_borrow.errors ~changes:(Ir_guards.witness_changes program) program
+
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
 (* GitHub issue #2136, step 1: owners on the common IR. Each planted program
    loses an owner or uses one twice and must be listed; its control must not
@@ -45881,7 +45887,7 @@ let ir_ownership_tests =
       "fn f(c: bool) { let t = tok(); while (true) { if (c) { break; } } done(t); }";
     Alcotest.test_case "#2135: a write under a guard is no write through a shared borrow" `Quick (fun () ->
       let rows body = List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) -> x.rule)
-        (Ir_borrow.findings (lower (own_lock_base ^ "
+        (borrow_rows (lower (own_lock_base ^ "
           fn put(out: borrow []u8) { if (out.len > 0) { out[0] = 1; } }
           fn f() -> usize { let c: &Pipe2135 = &p2135; let other: &Pipe2135 = &p2135;
             let g = take2135(&c.lock); " ^ body ^ " give2135(&c.lock, g); return other.plain; }")))) in
@@ -45894,7 +45900,7 @@ let ir_ownership_tests =
         fn f() -> u8 { let mut s: [u8; 4..] = bytes[0..<4]; let mut n: u8 = 0;
           for i: usize in 0..<2 { let t = tok(); s = part(t); " ^ body ^ " } return n; }" in
       let borrows src = List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) ->
-        x.rule ^ " " ^ Ir_borrow.access_text x.access) (Ir_borrow.findings (lower src))) in
+        x.rule ^ " " ^ Ir_borrow.access_text x.access) (borrow_rows (lower src))) in
       let kept = "fn g() -> u8 { let mut s: [u8; 4..] = bytes[0..<4];
           for i: usize in 0..<2 { let t = tok(); s = part(t); done(t); } return s[0]; }" in
       Alcotest.(check (list string)) "kept" ["B3 end"; "B9 move"] (borrows (turn "n = s[0]; done(t);" ^ kept));
@@ -46112,7 +46118,7 @@ let ir_borrow_tests =
       Printf.sprintf "%s %s, %s%s" x.rule x.form
         (if x.certain then "certain" else "unproven")
         (if x.through = "-" then "" else ", " ^ x.through))
-      (Ir_borrow.findings program)) in
+      (borrow_rows program)) in
   let case ?regions ?riscv32 name expected src =
     Alcotest.test_case name `Quick (fun () ->
       Alcotest.(check (list string)) name expected (listed ?regions ?riscv32 src)) in
@@ -46162,6 +46168,29 @@ let ir_borrow_tests =
     Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
       Alcotest.(check (list string)) name expected (listed src))) in
   let one_line src = String.concat " " (String.split_on_char '\n' src) in
+  (* What a call or the end of a scope does to a value made from an owner. *)
+  let derived text = "linear struct Own1748[n: usize] { private id: {0..<4 as usize} @ n; }
+    affine struct Aff1748[n: usize] { private id: {0..<4 as usize} @ n; }
+    linear struct Slot1748[u: usize] { private index: {0..<2 as usize} @ u; }
+    linear view Seen1748[k: usize];
+    struct Row1748 { bytes: [u8; 8]; }
+    private let mut bytes: [u8; 16];
+    private let mut rows: [Row1748; 2] owned_by(Slot1748.index, 1);
+    fn own(id: {0..<4 as usize} @ n) -> Own1748[n] { let mut o: Own1748[n] = { id }; return o; }
+    fn aff(id: {0..<4 as usize} @ n) -> Aff1748[n] { let mut o: Aff1748[n] = { id }; return o; }
+    fn slot(index: {0..<2 as usize} @ u) -> Slot1748[u] {
+      let mut s: Slot1748[u] = { index }; return s; }
+    fn part(o: borrow Own1748[n]) -> [u8; 8..] @ n { return bytes[0..<8]; }
+    fn aff_part(o: borrow Aff1748[n]) -> [u8; 8..] @ n { return bytes[0..<8]; }
+    fn seen(k: usize @ n) -> Seen1748[n] { return view Seen1748[n]; }
+    fn seen_part(s: borrow Seen1748[k]) -> [u8; 8..] @ k { return bytes[0..<8]; }
+    fn unseen(s: sink Seen1748[k]) { }
+    fn change() !{changes_witness_Seen1748} { }
+    fn change_below() { change(); }
+    fn done(o: sink Own1748[n]) { }
+    fn slot_done(s: sink Slot1748[u]) { }
+    fn kill(o: sink Own1748[n]) !{record_mutates_Own1748} { }
+    " ^ text in
   let guarded_batch = "struct Lock { private word: usize; } let mut lock: Lock;
     linear struct Guard[l: addr] { private cpu: usize; }
     struct State { private batch: [u8; 8] guarded_by(lock); } private let mut state: State;
@@ -46174,7 +46203,7 @@ let ir_borrow_tests =
     Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
       Alcotest.(check (list string)) name expected
         (List.map (fun ((at : Lexing.position), text) ->
-           Printf.sprintf "%d: %s" at.pos_lnum text) (Ir_borrow.errors (lowered src))))) in
+           Printf.sprintf "%d: %s" at.pos_lnum text) (borrow_errors (lowered src))))) in
   let record_2510 text = "struct Rec { v: usize; }\n\nfn f() {\nlet mut x: Rec = { 1 };\n"
     ^ text ^ " }" in
   let row text = "struct Row { bytes: [u8; 2]; } let mut kept: []u8; let mut kept_row: *Row;
@@ -46328,6 +46357,32 @@ let ir_borrow_tests =
       "cw(buf as []const u8, buf as []u8);";
     body "B6 control: two places" [] "both(&v, &u); mix(&v, &u);";
     body "B6 control: one place shared twice" [] "u.len = read_two(&v, &v);";
+    case "B3: an affine authority's scope ends (#2487)" ["B3 outlives its place, certain, authority"]
+      (derived "fn f() -> u8 { let mut s: []const u8 = bytes[0..<8];
+         { let a = aff(1); s = aff_part(a); } if (s.len > 0) { return s[0]; } return 0; }");
+    case "B3 control: the last use is in the scope" []
+      (derived "fn f() -> u8 { let mut r: u8 = 0; { let a = aff(1); let s = aff_part(a); r = s[0]; } return r; }");
+    refused "B3: an address kept as a number" "cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain, authority"]
+      (derived "fn f() -> usize { let o = own(1); let n: usize = (part(o) as *u8) as usize;
+         let m = n + 1; done(o); let k = m & 7; return 3; }");
+    case "B3 control: a number lends nothing" []
+      (derived "fn f() -> usize { let o = own(1); let n: usize = (part(o) as *u8) as usize;
+         let p = part(o); p[0] = 1; let k = n + 1; done(o); return 3; }");
+    case "B3 control: a comparison of an address is no address" []
+      (derived "fn f() -> bool { let o = own(1); let n: usize = (part(o) as *u8) as usize;
+         let b = n == 0; done(o); return b; }");
+    refused "B9: a record ends while an element of a slot is used" "may invalidate live derived value"
+      ["B9 callee ends the record, unproven, token"]
+      (derived "fn f() -> u8 { let o = own(1); let s = slot(1); let r = &rows[s.index]; kill(o);
+         let x = r.bytes[0]; slot_done(s); return x; }");
+    refused "B9: a record ends while an alias of a lent slice is used"
+      "may invalidate live derived value" ["B9 callee ends the record, unproven"]
+      (derived "fn f(p: borrow []u8) -> u8 { let q = p; let o = own(1); kill(o);
+         if (q.len > 0) { return q[0]; } return 0; }");
+    refused "B9: a witness changes while what it gave is used" "witness change 'change_below'"
+      ["B9 callee changes the witness, unproven, authority"]
+      (derived "fn f(s: borrow Seen1748[k]) -> u8 { let p = seen_part(s); change_below(); return p[0]; }");
     (* GitHub issue #1747. *)
     verdict "#2136: one call is lent an owner and consumes it"
       ["4: linear value 'o' was already consumed when the call that is lent it runs: \

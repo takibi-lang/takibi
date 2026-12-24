@@ -758,9 +758,10 @@ let () =
         List.iter (fun (loc, message) -> report_error (Ast.source_loc loc) message) errors;
         if errors <> [] then exit 1 in
       refuse (Ir_check.missing_errors missing);
-      if !ir_borrows <> "" then Ir_borrow.write !ir_borrows program;
       if !ir_ownership <> "" then Ir_ownership.write !ir_ownership program;
       let guards = Ir_guards.check ~sites:facts_on program in
+      if !ir_borrows <> "" then
+        Ir_borrow.write ~changes:guards.changes !ir_borrows program;
       if !ir_guards <> "" then Ir_guards.write !ir_guards guards;
       refuse (Ir_check.errors ~guards program);
       if facts_on then Ir_guards.write_sites (fact "heldguards.tsv") guards;

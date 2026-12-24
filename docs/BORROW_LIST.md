@@ -24,6 +24,7 @@ Each row is one conflict:
 | at, access | the access that conflicts. `end`: the lent place ends here. `store`, `return`: the borrow leaves here |
 | made, loan | the borrow it conflicts with, and its kind |
 | function, places | the accessed place and the lent one. `~` means some part of it |
+| later | when an owner, a record or a witness ends: the name that is used later, where that use is, and what ends |
 
 One borrow often gives several rows. Count distinct pairs of `function` and
 `made`, not rows.
@@ -41,6 +42,7 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 | signature does not name it | the result refers to a `borrow` parameter or an authority that the signature does not name (B3). The caller cannot know how long it may use the result. The same for a guard, also one that came in as a parameter |
 | guard outlives its authority | a guard or a span is not consumed yet when what it depends on ends (B3): the authority is consumed, also by the call that takes the guard, it is overwritten, its scope ends, or it never had a name |
 | callee ends the record | a call can end records (`record_mutates_KIND`, in the callee, below it, or behind a function pointer) while a pointer into such a record is still used (B9) |
+| callee changes the witness | the same for `changes_witness_KIND` and a value that a witness of that kind gave (B9) |
 
 ## What is refused
 
@@ -121,8 +123,9 @@ the variable is used again.
   made from a place behind another raw pointer, and one to plain data that has
   its own lock or atomic word beside it, as a pool. For the last, the rule is
   an open question of #2135.
-- An address kept as a number is followed no further. Making a pointer from a
-  computed number needs `unsafe`.
+- An address kept as a number is a value from the owner, through arithmetic,
+  too: a use after the owner ended is listed. It conflicts with nothing else.
+  A comparison of it is no address.
 - The list compares the places that pointers name, not how far they reach:
   `p[3]` with `p` made from `&buf[0]` has no row. The interpreter reports it.
 - A reference stored outside of the function's locals counts as live to the
@@ -139,7 +142,6 @@ the variable is used again.
 - An authority that nothing uses any more may end, although a pointer from it is
   still in scope. Whether a linear authority is lost is a matter of ownership,
   and is not listed here.
-- An address that became an integer is no longer followed.
 - Two parameters are taken not to overlap. The caller is checked for that.
 - A summary with more than 24 parts of one global becomes the whole global.
 - Other cores and handlers are not looked at. A place without a conflict here
