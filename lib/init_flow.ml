@@ -599,7 +599,7 @@ let check
     && not (Hashtbl.mem addr_taken id) in
   let next_ver = ref 0 in
   let fresh_ver () = incr next_ver; !next_ver in
-  let ver_name id k = Printf.sprintf "v%d@%d" id k in
+  let ver_name id k = String.concat "" ["v"; string_of_int id; "@"; string_of_int k] in
   let ver_of vers id = match Types.IntMap.find_opt id vers with Some k -> k | None -> 0 in
   let ver_atom st id = Init_pred.atom (ver_name id (ver_of st.vers id)) in
   let rec record_fields ty = match strip ty with
@@ -2056,7 +2056,12 @@ let check
         let counters = if leaves = [] then [] else List.filter_map (fun (id, k) ->
           if not (unsigned_id id) then None else
           let bound = Init_pred.atom (ver_name id k) in
-          Some (bound, List.map (fun s -> Init_pred.normalize s.eqs bound) all))
+          (* A counter that is zero names no endpoint. *)
+          let zero (t : Init_pred.lin) = t.c = 0 && Init_pred.SMap.is_empty t.m in
+          match List.filter (fun t -> not (zero t))
+                  (List.map (fun s -> Init_pred.normalize s.eqs bound) all) with
+          | [] -> None
+          | normalized -> Some (bound, normalized))
           (Types.IntMap.bindings vers) in
         let prefixes = List.concat_map (fun leaf ->
           (* Guess aliases of observed endpoints, not arbitrary expressions
@@ -2069,9 +2074,7 @@ let check
               (ivs_of s leaf)) all in
           List.filter_map (fun (bound, normalized) ->
             let related = List.exists (fun normalized ->
-              List.exists (fun endpoint ->
-                not (Init_pred.equal normalized (Init_pred.const 0)) &&
-                Init_pred.equal normalized endpoint) endpoints) normalized in
+              List.exists (Init_pred.equal normalized) endpoints) normalized in
             if related then Some (leaf, (Init_pred.const 0, bound)) else None)
             counters) leaves in
         let cands = List.sort_uniq compare (existing @ prefixes) in
