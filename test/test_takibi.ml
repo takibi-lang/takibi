@@ -45557,6 +45557,43 @@ let ir_ownership_tests =
   [ Alcotest.test_case "a protocol's witness is discarded, then used" `Quick (fun () ->
       Alcotest.(check (list string)) "rows" ["used after move: c, all paths"]
         (rows (sealed "Ring_Confirmed_spend(c); let h = Ring_halt(u, c);")));
+    (* GitHub issues #2493 and #2136 together: with either read order the entry
+       is one owner, and the wrapper's own loads are in no row of either list. *)
+    Alcotest.test_case "a snapshot's entry, with both read orders" `Quick (fun () ->
+      let unordered = replace_once ~sub:"snapshot first d" ~by:"snapshot unordered"
+          (replace_once ~sub:"first: u32) -> Evt_evt_poll_Raw {\n    if ((first & 1)"
+             ~by:"value: Ev) -> Evt_evt_poll_Raw {\n    if ((value.d & 1)"
+             snapshot_protocol) in
+      let release = "                Evt_Entry_release(live, snap);\n                return v.a;" in
+      let program ?(by = release) proto =
+        Protocol_decl.device_semantics_files := ["ring.tkb"];
+        Type_inf.fault_ownership := true;
+        Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false;
+            Protocol_decl.device_semantics_files := []) (fun () ->
+          lower_program (sealed_program ~proto
+            ~use:(replace_once ~sub:release ~by snapshot_consumer) ())) in
+      let refresh = "cache" and field = "load d" and element = "load" in
+      List.iter (fun (order, proto, steps) ->
+        let good = program proto in
+        Alcotest.(check (list string)) (order ^ ": ownership") [] (rows good);
+        Alcotest.(check int) (order ^ ": borrows") 0
+          (List.length (Ir_borrow.findings good));
+        Alcotest.(check (list string)) (order ^ ": released twice")
+          ["used after move: snap, all paths"]
+          (rows (program proto ~by:("                Evt_Entry_release(live, snap);\n" ^ release)));
+        Alcotest.(check (list string)) (order ^ ": never released")
+          ["lost: return: snap, all paths"]
+          (rows (program proto ~by:"                return v.a;"));
+        let poll = List.find (fun (f : Ir.func) -> f.key = "Evt_evt_poll") good.Ir.functions in
+        Alcotest.(check (list string)) (order ^ ": the wrapper's steps") steps
+          (List.concat_map (fun (b : Ir.block) -> List.filter_map (fun (i : Ir.instr) ->
+             match i.op with
+             | Ir.Dma (Region_cache { work = Finish_rx; element = Some _; _ }) -> Some refresh
+             | Load ({ root = Pointee _; path = [Ir.Field { field = f; _ }]; _ }, _, _) -> Some ("load " ^ f)
+             | Load ({ root = Pointee _; path = []; _ }, _, _) -> Some element
+             | _ -> None) b.instrs) poll.blocks))
+        [ "first", snapshot_protocol, [refresh; field; refresh; element];
+          "unordered", unordered, [refresh; element] ]);
     Alcotest.test_case "control: a witness is discarded and another one is used" `Quick (fun () ->
       let program = sealed "Ring_Confirmed_spend(c); let h = match Ring_reset(u) {
         Ring_reset_Outcome::Confirmed(d) => { Ring_halt(u, d) } };" in
