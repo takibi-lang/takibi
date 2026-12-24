@@ -234,7 +234,7 @@ def main():
     out = defect_rebase.rebuild(base + [ROW1.rstrip("\n")], base, base + [ROW1.rstrip("\n")], {})[0]
     if out != base:
         failures.append(f"the relog restored a row the branch removed: {out[1:]}")
-    # D3751: a renumbered row's duplicate_of follows the row it names.
+    # D3745: a renumbered row's duplicate_of follows the row it names.
     CASES.note()
     copy = ROW2.rstrip("\n").replace("D0002", "D0003")
     mine = base + [copy, "\t".join(["D0004"] + copy.split("\t")[1:-1] + ["D0003"])]

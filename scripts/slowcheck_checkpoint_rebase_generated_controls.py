@@ -113,7 +113,7 @@ def main():
         assert repo.git('status', '--porcelain').stdout == ''
         cases += 1
     with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
-        # D3750: a stop by hand after the digests conflict does not lose the restamp.
+        # D3744: a stop by hand after the digests conflict does not lose the restamp.
         repo = digests_scenario(tmp, hand=True)
         result = repo.run(HELPER, '--onto', 'main')
         assert result.returncode == 4, result.stdout + result.stderr

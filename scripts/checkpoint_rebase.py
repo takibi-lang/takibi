@@ -290,7 +290,7 @@ def rebase(onto, env, cut=None, resume=False, state=None):
     """Run the rebase; return (checkpoint stops resolved, model map stops resolved).
 
     A stop by hand returns None and adds the model map stops so far to STATE,
-    so that the restamp still follows after --continue (D3750).
+    so that the restamp still follows after --continue (D3744).
 
     With RESUME, pick up a stopped rebase whose hand-resolved paths are staged
     (#1900): the current stop goes through the same rules, and an empty

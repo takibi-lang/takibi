@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2622 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2684 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 299 |
+| class `worker-slip` (a slip in a worker's own procedure) | 309 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -79,13 +79,13 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 502 |
-| kernel | 685 |
-| linux_user | 24 |
+| compiler | 524 |
+| kernel | 696 |
+| linux_user | 25 |
 | model | 53 |
-| test | 525 |
-| tooling | 612 |
-| docs | 102 |
+| test | 534 |
+| tooling | 620 |
+| docs | 103 |
 | hardware | 13 |
 | other | 34 |
 | worker-slip | 0 |
@@ -96,24 +96,24 @@ every total and trend below leaves them out.
 | found_by | counted rows |
 | --- | --- |
 | type-error | 73 |
-| compiler-lint | 22 |
+| compiler-lint | 26 |
 | runtime-check | 11 |
-| test | 786 |
-| qemu | 52 |
-| hardware | 57 |
-| review | 1538 |
+| test | 796 |
+| qemu | 55 |
+| hardware | 60 |
+| review | 1570 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 450 |
+| type system | 469 |
 | compiler lint | 21 |
 | model check | 69 |
-| build check | 798 |
-| test | 582 |
-| none | 630 |
+| build check | 805 |
+| test | 606 |
+| none | 632 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 249 | 136 | 6 | 10 | 124 | 238 | 26 | 5 | 9 | 0 | 0 | 803 |
+| 2026-12 | 271 | 147 | 7 | 10 | 133 | 246 | 27 | 5 | 9 | 0 | 0 | 855 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 6 | 2 | 173 | 7 | 21 | 583 | 1 | 803 |
+| 2026-12 | 10 | 10 | 2 | 183 | 10 | 24 | 615 | 1 | 855 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 184 | 10 | 12 | 248 | 203 | 146 | 803 |
+| 2026-12 | 203 | 10 | 12 | 255 | 227 | 148 | 855 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -670,3 +670,65 @@ every total and trend below leaves them out.
 | D3704 | 2026-12-24 | worker-slip | the first draft of fixture_sources.py read an .apk with tarfile's stream mode, which reads only the first of its gzip streams, and refused every package as without .PKGINFO | test | #1533 |
 | D3705 | 2026-12-24 | worker-slip | a new control patched its text with str.replace(..., 1), which can move to another place without notice, instead of replace_once | build check | #1533 |
 | D3706 | 2026-12-24 | worker-slip | a loop in check_pinned_downloads.py main() reused the name of the variable that held the text of fetch_pinned.sh, so the control that takes out its sha256 check patched another script; the first round of hand-made mutations then counted that crash as a refusal | test | #1533 |
+| D3707 | 2026-12-24 | kernel | fcntl F_DUPFD and F_DUPFD_CLOEXEC of any socket and dup3 of a listener answered EBADF, and dup3 onto a listener, or of a file or a terminal onto a connected socket, was refused, where Linux duplicates any open file and closes any target | test | #1986 |
+| D3708 | 2026-12-24 | kernel | execve and execveat answered ENOENT for every relative path, and execveat did not look at its directory descriptor or flags, so a closed descriptor and an unknown flag were ENOENT too | test | #2007 |
+| D3709 | 2026-12-24 | kernel | the trap handler of any riscv32 hart added to three counters, and hart 0 read the timer counts of the others, with plain loads and stores, so a count could be lost; the check that refuses unprotected globals never saw RISC-V code | build check | #2418,#2138 |
+| D3710 | 2026-12-24 | compiler | region_of and region_table_of tested and set a plain flag, so two cores that claimed one array together could both get its region without unsafe | type system | #2419,#2138 |
+| D3711 | 2026-12-24 | kernel | a ProcessRecord view made without the run lock was accepted by callees that assume the lock, so code without unsafe could write a lock-protected signal field | type system | #2325 |
+| D3712 | 2026-12-24 | kernel | Ctrl-C during fork missed the new child, and kill could reach a child before it had its signal mask and actions | test | #2401 |
+| D3713 | 2026-12-24 | kernel | a process wrote its signal actions and its SIGCHLD-ignored flag without the run lock under which other CPUs read them | type system | #2402 |
+| D3714 | 2026-12-24 | kernel | an exiting process resumed a process asleep in the kernel while the reap of the exiting one was still owed to that CPU, and the sleeper's landing, which runs no reap, stopped the kernel; on the RPi5 a run of plain HTTP GETs met it | type system | #1768 |
+| D3715 | 2026-12-24 | worker-slip | the first version of the new sigaction contention probe reported a signal left pending although it had sent none, because core 0 had no process yet | test | #2402 |
+| D3716 | 2026-12-24 | worker-slip | a new rule in check_process_record_bare_uses.py matched function headers with its own pattern instead of source_scan.function_header | build check | #2135 |
+| D3717 | 2026-12-24 | test | the address-space probe set its verdict on the two roots after the last place that read it, so a wrong active root after the probe passed | test | #2135,#2467 |
+| D3718 | 2026-12-24 | worker-slip | a commit made from an export of an older tree put the hand-written function header pattern back into check_process_record_bare_uses.py | build check | #2135 |
+| D3719 | 2026-12-24 | kernel | EL1 opened the user access window and used a user descriptor it had just stored with only a DSB in between; without FEAT_ETS2 the access may still take the old invalid translation, a fatal EL1 fault | build check | #2106 |
+| D3720 | 2026-12-24 | kernel | the virtio block and net drivers stored avail.idx with no barrier after the ring entry and the descriptor, so on a weakly ordered host the device could see the new index with an old descriptor and write into a buffer the kernel had taken back | type system | #2047 |
+| D3721 | 2026-12-24 | kernel | the used ring was read with one copy whose loads have no order among them and in the linked code took some entries before idx, so a new idx could be paired with a stale entry and a completion taken for the wrong descriptor | type system | #2484,#2493 |
+| D3722 | 2026-12-24 | kernel | the RPi5 xHCI event poll took a TRB with one copy whose loads have no order among them and in the linked code loaded the pointer before the Cycle bit, so a new Cycle bit could be paired with a stale pointer | type system | #2492,#2493 |
+| D3723 | 2026-12-24 | compiler | the new proof that a place is empty took two different constant indices for two different places whatever they index, so with p = &a[1] a put through p[0] did not end the fact about a[1] | test | #2136,#2249 |
+| D3724 | 2026-12-24 | worker-slip | a helper in the shared base of the new test group had a finding of its own, so every case saw one row too many | none | #2136 |
+| D3725 | 2026-12-24 | compiler | a linear value that a loop body assigned over the value of the turn before was accepted: the pass entered the body once, with the value already consumed | type system | #1746,#2136 |
+| D3726 | 2026-12-24 | compiler | a handle kept its witness by the name of a local, so the local vouched for the handle again after it had got another witness | type system | #1779,#2136 |
+| D3727 | 2026-12-24 | compiler | a `_` arm on a generic variant with a linear payload was accepted: the check read the kind of the generic name, not of its instance | type system | #2088,#2136 |
+| D3728 | 2026-12-24 | compiler | a loop could take or fill a stored field of a holder from outside of it: the rule for loops looked for whole locals only | type system | #2332,#2136 |
+| D3729 | 2026-12-24 | compiler | a new value in a holder left the marks of its stored fields, so a field_put over a full field was accepted and a correct use refused | type system | #2315,#2136 |
+| D3730 | 2026-12-24 | compiler | a loop whose condition consumes what its body makes was refused: the condition was checked again with the state of its own first run | type system | #2268,#2136 |
+| D3731 | 2026-12-24 | compiler | a place taken in the bound or the condition of a loop stayed known empty in every turn | type system | #2334,#2136 |
+| D3732 | 2026-12-24 | compiler | a place reached through a global pointer stayed known empty after the pointer changed | type system | #2311,#2136 |
+| D3733 | 2026-12-24 | compiler | a place stayed known empty after its guard was moved away and another value came back into the same local | type system | #2310,#2136 |
+| D3734 | 2026-12-24 | compiler | the claim that a place is empty was judged before the operands of the put ran, and place_is_full did not see that its index gave the guard away | type system | #2306,#2136 |
+| D3735 | 2026-12-24 | compiler | a put through a second accessor or a second owner did not end the fact about the same place under its first name | type system | #2249,#2136 |
+| D3736 | 2026-12-24 | test | a test gave three sources one file name and the same line numbers, so the checker, which keys what it resolved by position, took a call for another one | none | #2136 |
+| D3737 | 2026-12-24 | compiler | the first version of the refusal for a value lent and consumed in one call missed a slice that depends on the value through a guarded access | test | #2136 |
+| D3738 | 2026-12-24 | compiler | the list of owners let a handle keep its witness after a store into one of its fields, so a handle of another object was accepted; the older rule had it right | test | #2136 |
+| D3739 | 2026-12-24 | compiler | the list of owners named a second local of one name with its internal number, `t%2` | test | #2136 |
+| D3740 | 2026-12-24 | compiler | judging borrows in every compile doubled the words that the QEMU main.o compile allocates: every function was analysed twice, with the work for rows that refuse nothing | build check | #2136 |
+| D3741 | 2026-12-24 | worker-slip | the claim that the maintained tree has no refused program rested on a list of 204 compile commands without the bare riscv32 programs, one of which held an owner in an endless loop | build check | #2136 |
+| D3742 | 2026-12-24 | worker-slip | the compiler fuzzer and one kernel control look for text that moved with the rules: a line of lib/type_inf.ml, and the older words for a span that ends before its walk | test | #2136 |
+| D3743 | 2026-12-24 | tooling | the trust entry of the compiler stack had no built counts although a file of RAW_MINT_FILES gained a raw site, so its land would have been refused by the raw-site growth check | build check | #2409 |
+| D3744 | 2026-12-24 | tooling | a stop of checkpoint_rebase.py for a conflict to resolve by hand forgot that it had already taken upstream's model digests, so --continue finished without the restamp and said nothing | test | #1659 |
+| D3745 | 2026-12-24 | tooling | defect_rebase.py renumbered the rows of a rebased branch but left a duplicate_of column that names one of them with the old id, which the ledger check refuses | test | #1852 |
+| D3746 | 2026-12-24 | tooling | kernel_peer_exit_check.py read the outgoing process's pid at its old place after the pid moved into the record's fixed part, so the debugger lane saw no schedule reservation | build check | #2135 |
+| D3747 | 2026-12-24 | compiler | since every compile builds the common IR, a global initializer that code generation refuses was reported as a construct with no lowering, so the message named the compiler and not the mistake in the program | test | #2136 |
+| D3748 | 2026-12-24 | tooling | six native programs compile kernel/lib/locked_cell.tkb through the pool library, but their Makefile rules did not name it, so an incremental linuxbuild kept objects of the old file | build check | #2476 |
+| D3749 | 2026-12-24 | linux_user | a test program lent a cell's record as an exclusive reference, read the whole cell, and used the first reference again; the read had ended it | test | #2135,#2476 |
+| D3750 | 2026-12-24 | test | the controls of the global protection check reported the rows of the allow-list as what they had examined, so they failed when the list reached its goal of no row | test | #2476 |
+| D3751 | 2026-12-24 | compiler | a value derived from a stored field of an owner, part(h.a), was tied to nothing, so it could be used after field_take(h.a) gave the field to another owner | type system | #2312,#2135 |
+| D3752 | 2026-12-24 | worker-slip | the first form of the rule for a stored field refused three correct loan_transfer functions of process.tkb, because it compared the field with the owner it belongs to | none | #2312,#2135 |
+| D3753 | 2026-12-24 | compiler | on RISC-V dma_consume was `fence i, r`, whose predecessor set has device input only, so a completion word read from main memory was not ordered before the later reads of the buffer or the invalidate of its lines | test | #2179 |
+| D3754 | 2026-12-24 | compiler | on RISC-V dma_publish was `fence w, o`, whose successor set has device output only, so a ring entry was not ordered before an index stored in main memory | test | #2485 |
+| D3755 | 2026-12-24 | docs | SPEC.md said that a RISC-V target has no DMA cache contract, which is true for riscv64 only since riscv32 got its Zicbom lowering | none | #2493 |
+| D3756 | 2026-12-24 | test | the first form of the linked read-order check took a debug kernel's load through a register set from sp for a load of the ring, and refused a correct kernel | test | #2493 |
+| D3757 | 2026-12-24 | compiler | the first fix of the RISC-V dma_publish made it `fence w, ow`, whose predecessor set has no device output, so a store to a device register before it was not ordered | test | #2485 |
+| D3758 | 2026-12-24 | tooling | the RPi5 loader kept the core it writes through halted until the end of its command list, after a DDB checkpoint that lies behind the secondaries' bring-up, so core 3 failed and the probes waited out the 90 s | build check | #2503 |
+| D3759 | 2026-12-24 | test | the reaper of race window 2181 held for a fixed 62 ms while the reverted child had to read inside it, so a child whose vCPU did not run in that time passed | test | #2502 |
+| D3760 | 2026-12-24 | tooling | the race-window runner read the reverted signature from a UART log that an earlier run could have left, so a run that failed before QEMU started was a PASS | test | #2502 |
+| D3761 | 2026-12-24 | worker-slip | a loop that repeated a lane reported the status of a later command and left no time for the ports to be free, so runs that never booted were first counted | none | #2502 |
+| D3762 | 2026-12-24 | test | the first event form of race window 2181 let the child take a tick while the reaper held the run lock and waited for the child, which fits the one run in three on two host CPUs that missed | test | #2502 |
+| D3763 | 2026-12-24 | test | the reverted controls of race windows 678 and 1211 held for a fixed 31 and 62 ms while their peers had to act inside the hold, so a peer whose vCPU did not run in that time let the control pass | test | #2512 |
+| D3764 | 2026-12-24 | test | the #1339 control of the profile session widened the gap between a load and a store by a time, so on a loaded host no round had two winners and the lane was red without a defect | test | #1833,#2512 |
+| D3765 | 2026-12-24 | test | race window 609 held a core for 31 ms at every idle entry, longer than a tick; every tick wakes an in-place ppoll, so the poller was always Ready again when the hold ended, the idle loop took it first, and the process it waited for did not run on that core | test | #609,#1768 |
+| D3766 | 2026-12-24 | worker-slip | nine starved control runs were started with a vCPU budget computed from two host CPUs, which no guest of four vCPUs fits, so none booted | none | #2512 |
+| D3767 | 2026-12-24 | worker-slip | the window builder imported two strings from the script that starts the profile session, so the port check gave every race lane that session's ports | build check | #2512 |
+| D3768 | 2026-12-24 | tooling | the gem-tx fixture printed the whole status word of an xHCI event as a completion code after usb_bulk_xfer began to return the word (f0f715153), so the board lane refused transfers that had succeeded | test | #1268 |

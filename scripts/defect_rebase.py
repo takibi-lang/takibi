@@ -187,7 +187,7 @@ def rebuild(base, mine, upstream_rows, mapping):
             cells[1] = last_date
         out.append('\t'.join(cells))
     if renamed and 'duplicate_of' in columns:
-        # The branch's own rows may name one of its renumbered ids (D3751).
+        # The branch's own rows may name one of its renumbered ids (D3745).
         at = columns.index('duplicate_of')
         for index, line in enumerate(out[1:], 1):
             cells = line.split('\t')
