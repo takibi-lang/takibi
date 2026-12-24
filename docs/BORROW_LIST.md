@@ -3,7 +3,7 @@
 `lib/ir_borrow.ml` reads a program's common IR ([COMMON_IR.md](COMMON_IR.md))
 and lists the places that break the rules for borrows of
 [MEMORY_MODEL.md](MEMORY_MODEL.md), B1 to B9, E4 and F5, on every path. It changes no
-generated code. Two forms are errors, see "What is refused"; the others are
+generated code. Some rows are errors, see "What is refused"; the others are
 step 1 of GitHub issue #2135: the list says what must change before the
 compiler can reject these places too.
 
@@ -19,7 +19,7 @@ Each row is one conflict:
 | --- | --- |
 | rule | the rule that is broken |
 | form | the shape of the conflict, below |
-| overlap | `certain`: the two places are the same or overlap. `unproven`: they may overlap, and none of the four forms of B5 shows that they do not |
+| overlap | `certain`: the two places are the same or overlap. `unproven`: they may overlap, and none of the four forms of B5 shows that they do not. Or the access goes through a variable that was given one of several borrows, and may go through this borrow itself |
 | through | `pool`: a record or element of a pool or region. `guard`: `guarded_ref`. `authority`: what another owner, guard or token gives. `token`: an `owned_by` element. `-`: an ordinary place |
 | at, access | the access that conflicts. `end`: the lent place ends here. `store`, `return`: the borrow leaves here |
 | made, loan | the borrow it conflicts with, and its kind |
@@ -45,7 +45,7 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 ## What is refused
 
 `Ir_borrow.refused` says which rows are errors of every compile (GitHub issue
-#2136). The maintained tree has none of them.
+#2136, #2510). The maintained tree has none of them.
 
 - **One call is lent a value and the value is consumed for it**, `two(t, t)`
   with `two(keep: borrow Tok[a], last: sink Tok[b])`, or
@@ -54,6 +54,27 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   statement is only listed.
 - **An authority ends before a guard that depends on it**: the form "guard
   outlives its authority".
+- **A place is used while a reference or slice to it is still in use**, and the
+  overlap is `certain`. After `let a: &mut Rec = &x; let b: &mut Rec = &x;` a
+  use of `a` is an error, which names the line of `b` and the line of `a`. The
+  forms are "call conflict", "local reborrow", "subslice overlap", "place used
+  by name" and "callee uses the place". For one borrow the first conflict is
+  reported.
+
+These are only listed:
+
+- a conflict that is `unproven`, as two elements with indices that are not
+  constants. B5 rejects them; that is a later step of #2135
+- a conflict with a raw pointer, `&x` as a `*T`, or with a call result that
+  holds only raw pointers. `linux_user/index_base_order` writes a slice through
+  such a pointer on purpose
+- "view plus owner", "write through a shared borrow", "outlives its place",
+  "signature does not name it" and "callee ends the record". The type checker
+  rejects many of these programs by its own rules
+
+`certain` speaks of the places, not of the path. When a variable has a borrow of
+`x` on only one of two paths, a use of `x` after the paths join is an error if
+the variable is used again.
 
 ## What it follows
 

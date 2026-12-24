@@ -4808,12 +4808,24 @@ fn f() {
   Returning a local address or its aliases, or relabelling an unindexed
   reference parameter with an unrelated authority, is rejected. Raw-pointer
   to reference conversion remains an explicit unsafe mint assertion.
-- **Exclusivity is a rule that is not checked yet.** While a place is lent
-  as `&mut T`, nothing else may access it; while it is lent as `&T`, nobody
-  may write it, except cells through atomic operations.
-  [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 3 states the rules.
-  The compiler does not enforce them in general: `two(&p, &p)` compiles.
-  Code must follow them, and #2135 makes a violation a compile error.
+- **Exclusivity.** While a place is lent as `&mut T`, nothing else may access
+  it; while it is lent as `&T`, nobody may write it, except cells through
+  atomic operations. A borrow lasts until its last use, not to the end of its
+  scope. [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 3 states the
+  rules, also for slices. A conflict between places that certainly overlap is a
+  compile error that names both places (#2510):
+
+  ```text
+  let a: &mut Rec = &x;
+  let b: &mut Rec = &x;  // error: the borrow in a is still in use
+  b.v = 2;
+  a.v = 3;
+  ```
+
+  With `a.v = 3;` before `b` is made the program is accepted. `two(&p, &p)` is
+  an error too. Not checked yet: places that only may overlap, as
+  `two(&rows[i], &rows[j])`, and raw pointers made from a place. Code must
+  follow the rules there as well; #2135 has the rest.
 - **Codegen: identical to `*T`.** Same bare pointer representation, same
   calling convention, zero runtime cost -- the distinction is entirely in
   the OCaml-side type checker.

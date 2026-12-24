@@ -23906,15 +23906,15 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
      zero trap sites (the 'depth-1 difference constraint suffices' \
      hypothesis)" `Quick
     (expect_trap_sites 0
-       "fn ftp4_read16(s: [u8; 2..]) -> i32 {
+       "fn ftp4_read16(s: [const u8; 2..]) -> i32 {
           return (s[0] as i32) * 256 + (s[1] as i32);
         }
-        fn ftp4_sum(s: []u8) -> i32 {
+        fn ftp4_sum(s: []const u8) -> i32 {
           let mut t: i32 = 0;
           for x in s { t = t + (x as i32); }
           return t;
         }
-        fn ftp4_probe(frame: [u8; 1514..], len: usize) -> i32 {
+        fn ftp4_probe(frame: [const u8; 1514..], len: usize) -> i32 {
           if (len >= 54 && len <= 1514) {
             let ip = frame[14..<34];
             let ihl: usize = ((ip[0] as usize) & 0x0f) * 4;
@@ -38302,7 +38302,7 @@ private let mut arena_a: Arena;
 private let mut arena_b: Arena;
 linear struct Live[pool: addr, g: usize] { private generation: usize @ g; }
 linear view Destination[g: usize];
-fn payload_at(pool: &mut Arena @ p, live: borrow Live[p, g]) -> *Arena @ g { return &arena_a; }
+fn payload_at(pool: *Arena @ p, live: borrow Live[p, g]) -> *Arena @ g { return &arena_a; }
 fn live_drop(live: sink Live[p, g]) {}
 fn destination_drop(destination: sink Destination[g]) {}
 private fn transfer_allocation(source: borrow Live[&arena_a, g], destination: borrow Destination[g]) -> *Arena @ g !{unsafe, loan_transfer} {
@@ -44556,7 +44556,7 @@ fn elem() -> usize { let mut s: S; set9(&s.r[fill(&s)]); return g[1].x as usize;
     {|struct R { x: u8; y: u8; }
 struct S { r: [R; 8..]; n: usize; }
 private let mut g: [R; 8];
-fn fill(s: borrow uninit &mut S) -> {0..<8 as usize} { s.r = g[0..<8]; s.n = 3; g[1].x = 7; return 1; }
+fn fill(s: borrow uninit &mut S) -> {0..<8 as usize} { g[1].x = 7; s.r = g[0..<8]; s.n = 3; return 1; }
 fn set9(p: &mut R) { p.x = 9; }
 fn store() -> usize { let mut s: S; let i = fill(&s); s.r[i].x = 8; return g[1].x as usize; }|};
   bad "#2271: part of an element of an unset slice (branch)" "is uninitialized on some path to this point"
@@ -46043,9 +46043,6 @@ let ir_borrow_tests =
         program) in
   let listed ?regions ?riscv32 src =
     let program = lowered ?regions ?riscv32 src in
-    (* The verdict leaves out the work for rows that refuse nothing. *)
-    if Ir_borrow.errors program <> Ir_borrow.errors ~verdict:false program then
-      Alcotest.fail "the verdict differs from the list";
     List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) ->
       Printf.sprintf "%s %s, %s%s" x.rule x.form
         (if x.certain then "certain" else "unproven")
@@ -46113,6 +46110,8 @@ let ir_borrow_tests =
       Alcotest.(check (list string)) name expected
         (List.map (fun ((at : Lexing.position), text) ->
            Printf.sprintf "%d: %s" at.pos_lnum text) (Ir_borrow.errors (lowered src))))) in
+  let record_2510 text = "struct Rec { v: usize; }\n\nfn f() {\nlet mut x: Rec = { 1 };\n"
+    ^ text ^ " }" in
   let row text = "struct Row { bytes: [u8; 2]; } let mut kept: []u8; let mut kept_row: *Row;
     let mut still: Row; extern fn unknown(row: &mut Row); extern fn known(row: borrow &mut Row);
     fn keep(row: &mut Row) { kept_row = row as *Row; }
@@ -46285,8 +46284,61 @@ let ir_borrow_tests =
       (one_line (scope "") ^ "\nfn f() { let p = scope_phase(); let g = scope_begin(p); scope_end(p); scope_close(g); }");
     verdict "#2136 control: the guard ends first" []
       (scope "fn f() { let p = scope_phase(); let g = scope_begin(p); scope_close(g); scope_end(p); }");
-    verdict "#2136: the other forms do not refuse a program yet" []
+    verdict "#2136: a borrow that outlives its owner is only listed here" []
       (base ^ "fn f() -> usize { let o = make(1); let r = inside(o); done(o); return r.v; }");
+    (* A certain conflict with a reference or a slice that is still in use. *)
+    verdict "#2510: an exclusive reference is used after it ended"
+      ["6: 'x' is borrowed exclusively here while the exclusive borrow of 'x' made at \
+        line 5 is still in use: a borrow lasts until its last use"]
+      (record_2510 "let a: &mut Rec = &x;\nlet b: &mut Rec = &x; b.v = 2; a.v = 3;\n\
+                    let mut c: Rec = x; a.v = 4;");
+    verdict "#2510 control: the reference is used before the next one is made" []
+      (record_2510 "let a: &mut Rec = &x; a.v = 3;\nlet b: &mut Rec = &x; b.v = 2;\n\
+                    let mut c: Rec = x;");
+    verdict "#2510: the place is read while it is lent"
+      ["6: 'x' is read here while the exclusive borrow of 'x' made at line 5 is still \
+        in use: a borrow lasts until its last use"]
+      (record_2510 "let a: &mut Rec = &x;\nlet mut c: Rec = x; a.v = 4;");
+    verdict "#2510: a source is used before its reborrow ended"
+      ["7: 'x.v' is written here while the exclusive borrow of 'x' made at line 6 is \
+        still in use: a borrow lasts until its last use"]
+      (record_2510 "let a: &mut Rec = &x;\nlet b: &mut Rec = a;\na.v = 1; b.v = 2;");
+    verdict "#2510: a place is written while it is borrowed for reading"
+      ["6: 'x.v' is written here while the shared borrow of 'x' made at line 5 is still \
+        in use: a borrow lasts until its last use"]
+      (record_2510 "let a: &Rec = &x;\nx.v = 1; let n: usize = a.v;");
+    verdict "#2510: two ranges that overlap"
+      ["3: 'bytes[4..<8]' is borrowed exclusively here while the exclusive borrow of \
+        'bytes[0..<6]' made at line 2 is still in use: a borrow lasts until its last use"]
+      "let mut bytes: [u8; 8];\nfn f() { let a = bytes[0..<6];\n\
+       let b = bytes[4..<8]; b[0] = 1; a[0] = 2; }";
+    verdict "#2510: a callee writes the place"
+      ["5: 'kept.v' is written by this call while the exclusive borrow of 'kept' made at \
+        line 4 is still in use: a borrow lasts until its last use"]
+      "struct Rec { v: usize; } let mut kept: Rec;\nfn set() { kept.v = 1; }\n\
+       fn f() {\nlet a: &mut Rec = &kept;\nset(); a.v = 2; }";
+    verdict "#2510: one place as two exclusive operands"
+      ["3: one call may not use a place in conflicting ways: 'x' is an operand, and so is \
+        the exclusive borrow of 'x' made at line 3"]
+      "struct Rec { v: usize; } fn both(a: &mut Rec, b: &mut Rec) { a.v = 1; b.v = 2; }\n\
+       fn f() { let mut x: Rec = { 1 };\nboth(&x, &x); }";
+    verdict "#2510 control: two places that may overlap are only listed" []
+      "struct Rec { v: usize; } let mut rows: [Rec; 4];
+       fn both(a: &mut Rec, b: &mut Rec) { a.v = 1; b.v = 2; }
+       fn f(i: {0..<4 as usize}, j: {0..<4 as usize}) { both(&rows[i], &rows[j]); }";
+    verdict "#2510 control: a raw pointer is only listed" []
+      "let mut b: [u8; 8];
+       fn f() !{unsafe} { let p: *u8 = &b[0]; b[0] = 2; unsafe { *p = 3; } }";
+    verdict "#2510 control: a call result that holds only a raw pointer" []
+      "struct At[l: addr] { m: *i32 @ l; } let mut n: i32;
+       fn at(m: *i32 @ l) -> At[l] { let mut r: At[l] = { m }; return r; }
+       fn both(a: *i32, b: *i32) {} fn f() { let x = at(&n); let y = at(&n); both(x.m, y.m); }";
+    case "#2510 control: a variable that has one of two borrows"
+      ["B1 local reborrow, unproven"]
+      "fn size(s: borrow []u8) -> usize { return s.len; }
+       fn f() -> usize { let mut bytes: [u8; 2]; bytes[0] = 1; bytes[1] = 2;
+         let mut s: []u8 = bytes as []u8; for i: usize in 0..<2 { s = bytes as []u8; }
+         let mut n: usize = 0; for b in s { n = n + (b as usize); } return n + size(s); }";
     owner_twice "B6: one owner as borrow and as sink"
       (base ^ "fn f() { let o = make(1); keep_and_end(o, o); }");
     body "B6 control: two owners" []
@@ -47350,9 +47402,9 @@ private linear struct O[k: usize] {
   private s: [usize; 8..]; private a: [[usize; 8..]; 2];
 }
 private let mut src: In;
-private let mut buf: [usize; 8];
+private let mut buf: [usize; 24];
 fn mk() -> O[1] {
-  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } };
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
@@ -47371,9 +47423,9 @@ private linear struct O[k: usize] {
   private s: [usize; 8..]; private a: [[usize; 8..]; 2];
 }
 private let mut src: In;
-private let mut buf: [usize; 8];
+private let mut buf: [usize; 24];
 fn mk() -> O[1] {
-  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } };
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
@@ -47392,9 +47444,9 @@ private linear struct O[k: usize] {
   private s: [usize; 8..]; private a: [[usize; 8..]; 2];
 }
 private let mut src: In;
-private let mut buf: [usize; 8];
+private let mut buf: [usize; 24];
 fn mk() -> O[1] {
-  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } };
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
@@ -47413,9 +47465,9 @@ private linear struct O[k: usize] {
   private s: [usize; 8..]; private a: [[usize; 8..]; 2];
 }
 private let mut src: In;
-private let mut buf: [usize; 8];
+private let mut buf: [usize; 24];
 fn mk() -> O[1] {
-  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } };
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
@@ -47434,9 +47486,9 @@ private linear struct O[k: usize] {
   private s: [usize; 8..]; private a: [[usize; 8..]; 2];
 }
 private let mut src: In;
-private let mut buf: [usize; 8];
+private let mut buf: [usize; 24];
 fn mk() -> O[1] {
-  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } };
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
@@ -47455,9 +47507,9 @@ private linear struct O[k: usize] {
   private s: [usize; 8..]; private a: [[usize; 8..]; 2];
 }
 private let mut src: In;
-private let mut buf: [usize; 8];
+private let mut buf: [usize; 24];
 fn mk() -> O[1] {
-  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } };
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
@@ -47476,9 +47528,9 @@ private linear struct O[k: usize] {
   private s: [usize; 8..]; private a: [[usize; 8..]; 2];
 }
 private let mut src: In;
-private let mut buf: [usize; 8];
+private let mut buf: [usize; 24];
 fn mk() -> O[1] {
-  let mut o: O[1] = { 1, src, buf[0..<8], { buf[0..<8], buf[0..<8] } };
+  let mut o: O[1] = { 1, src, buf[0..<8], { buf[8..<16], buf[16..<24] } };
   return o;
 }
 fn end(o: sink O[k]) -> usize { return o.id; }
