@@ -2886,8 +2886,43 @@ file may also publish mints that bypass a block. Each such mint must be
 `private` or `private(M)` (a result borrowed from a parameter, such as
 `preempt_span_start_cpu`, mints nothing and is exempt), and its exact
 callers are `direct` rows of `scripts/allowed_callers.tsv` (#1008). Reading another CPU's element (a debugger walking every CPU's
-diagnostics) is not expressible; such diagnostic arrays stay ordinary
-arrays.
+diagnostics) is not expressible; such a diagnostic array holds atomic words.
+
+## Mutable Globals (GitHub issue #2138)
+
+Any core and any interrupt can reach a `let mut` global, so its type or its
+declaration must state what protects it. With `--require-global-protection`,
+anything else is a compile error at the declaration. `linux_user` is compiled
+with it. The kernel is not yet: two of its globals have no agreed form, and its
+build check covers the rest (docs/GLOBAL_PROTECTION.md).
+
+```takibi
+let mut ticks: usize;                         // error: nothing protects it
+let mut dr: io u8;                            // error: volatile is not atomic
+
+let mut ticks: AtomicWord;                    // ok
+private let mut state: LockedCell(State);     // ok
+private region let mut ring: [Desc; 64];      // ok
+```
+
+- These protect a global: `AtomicWord` and `Atomic(E)`; `LockedCell(T)`,
+  `RegionPool(T)` and `InitOnce`; `Place(T)`; `BootOnce(T)` and `SetOnce(T)`;
+  `StopCell(T)`; `IoHandle(T)`; a `struct per_cpu`; a `struct dma_fixed`;
+  a `protocol` record; `region let mut`; `owned_by`. So does an array of a
+  protected type, and a struct whose every field is protected or `guarded_by`
+  a lock.
+- A `struct publish` global is protected when it is `private` and only
+  `publish_begin`, the source of `publish_copy`, and `dma_prepare_tx` reach it.
+- A `scratch` global needs `owned_by` as well.
+- A global that assembly or a debugger must see, and that no form above fits,
+  is accepted when it is used and every use is inside `unsafe`. The use is
+  then a reason for that `unsafe`.
+- What one function uses is a local. What one flow uses is a local struct,
+  passed by `&mut`. What nothing writes is a `let`.
+
+`--facts DIR` writes the class of each global to `globals.tsv`
+(docs/GLOBAL_PROTECTION.md). The words that `region_of` generates to claim an
+array are the compiler's own, and only its atomic claim reaches them.
 
 ## Slot-Owned Globals (GitHub issue #1159)
 
@@ -4757,7 +4792,8 @@ project's usual practice.
   with an interrupt handler or another core: a volatile access is neither
   atomic nor ordered with other memory, so it does not prevent a data race.
   Use an atomic cell (`AtomicWord`) for a flag, or a lock guard that masks
-  the interrupt. The compiler does not reject an `io` global yet (#2138).
+  the interrupt. An `io` type protects nothing, so a mutable `io` global is
+  refused as any unprotected global is ("Mutable Globals").
 - `p.field` where `p: *io Struct` is a volatile field load.
 - An integer literal can be assigned directly to an MMIO pointer type
   (`let dr: *io u8 = unsafe { 0x09000000 };`) -- coerces via `inttoptr`.

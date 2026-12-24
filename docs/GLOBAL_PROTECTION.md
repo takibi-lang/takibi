@@ -1316,3 +1316,17 @@ words. A page or a stack that only assembly or a user program touches is
 fixture are reached through an `IoHandle`, as the driver reaches them. The
 word that arms a race window, `test_race_window`, has the first value
 `atomic_word_initial(REVERTED_CONTROL_NONE)`, as `test_reverted_control` has.
+
+### The compile error (2026-12-24)
+
+With `--require-global-protection` the compiler refuses a global of the class
+`none`, and a `scratch` one without `owned_by` (#2138,
+`Global_protection.errors`; the rule is SPEC.md, "Mutable Globals"). Every
+`linux_user` program is compiled with it. One form is left for a global that
+cannot move: it is accepted when every use is inside `unsafe`. Its class stays
+`none`.
+
+The kernel is not compiled with the flag. `address_space_backing_root0` and
+`freelist_probe` would need the `unsafe` form, and `unsafe` is confined to the
+files of `kernel/RAW_MINT_FILES`, which hold neither. The flag goes when those
+two have a form: then the rule holds in every program.

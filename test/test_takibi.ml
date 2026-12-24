@@ -5555,6 +5555,50 @@ let infer_tests = [
           "guarded", "none"; "counted", "composite";
           "fixed", "absent"; "owned", "slot_owned" ]);
 
+  (* GitHub issue #2138: a mutable global that states no protection is refused
+     unless each use of it is inside `unsafe`. bin/main.ml reports these errors
+     with --require-global-protection. *)
+  Alcotest.test_case "issue #2138: a mutable global states what protects it, or is used only inside unsafe" `Quick
+    (fun () ->
+      let atomic = "struct no_copy AtomicWord { private value: usize; } " in
+      let errors src = Global_protection.errors (parse (atomic ^ src)) in
+      let refused what ?(says = "nothing protects the mutable global 'g'") src =
+        match errors src with
+        | [ (loc, message) ] ->
+            Alcotest.(check bool) (what ^ ": " ^ message) true
+              (Text_search.contains message says && loc.Lexing.pos_lnum = 1)
+        | found -> Alcotest.failf "%s: %d errors, not one" what (List.length found) in
+      let accepted what src =
+        Alcotest.(check (list string)) what [] (List.map snd (errors src)) in
+      refused "a word" "let mut g: usize; fn f() { g = 1; }";
+      refused "a word without a use" "let mut g: usize;";
+      refused "an io word" ~says:"of type io u8" "let mut g: io u8; fn f() { g = 1; }";
+      refused "an array" "let mut g: [u8; 4]; fn f() { g[0] = 1; }";
+      refused "a pointer" "let mut g: *u8; fn f() -> *u8 { return g; }";
+      refused "a type left out" "let mut g = 1; fn f() { g = 2; }";
+      refused "one plain field"
+        "struct S { a: AtomicWord; b: usize; } let mut g: S; fn f() { g.b = 1; }";
+      refused "a public record" ~says:"must be `private`"
+        "struct publish R { seq: usize; v: usize; } let mut g: R; \
+         fn f() { let w = publish_begin(&g); w.v = 1; publish_commit(w, 1); }";
+      refused "a scratch global" ~says:"owned_by"
+        "scratch let mut g: [u8; 4]; fn f() { zero_fill(g as []u8); }";
+      refused "one use outside unsafe" ~says:"is outside `unsafe`"
+        "let mut g: usize; fn f() -> usize !{unsafe} { unsafe { g = 1; } return g; }";
+      refused "a callee that writes the index (#1715)"
+        "private let mut words: [AtomicWord; 4]; let mut g: usize; \
+         fn clobber() { g = 9; } \
+         fn f() -> usize { if (g < 4) { clobber(); return atomic_word_load(&words[g]); } return 0; }";
+      accepted "a shadowing local"
+        "let mut g: AtomicWord; fn f() -> usize { let mut g: usize = 1; g = 2; return g; }";
+      accepted "an unsafe block, nested statements included"
+        "let mut g: usize; fn f(b: bool) !{unsafe} { unsafe { if (b) { g = 1; } g = 2; } }";
+      accepted "an unsafe expression"
+        "let mut g: usize; fn f() -> usize !{unsafe} { return unsafe { g }; }";
+      accepted "an immutable global" "let g: [u8; 2] = { 1, 2 }; fn f() -> u8 { return g[0]; }";
+      Alcotest.(check int) "every global is reported" 2
+        (List.length (errors "let mut a: usize; let mut b: bool;")));
+
   (* GitHub issue #2138: a `struct publish` global is protected only when it is
      private and nothing but the publication built-ins reaches it. *)
   Alcotest.test_case "issue #2138: the publish class needs a private record that only the publish built-ins reach" `Quick

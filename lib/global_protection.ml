@@ -37,7 +37,9 @@
      copy's destination included, or a public global -> none;
    - a plain struct with at least one field, every field of which is
      protected or declared `guarded_by(L)` -> composite (Mutex, TaskMutex
-     and the lock words are this: one AtomicWord);
+     and the lock words are this: one AtomicWord). A generic struct is this
+     when it holds for every instance, so a field of a parameter's own type
+     is not protected (GitHub issue #2138);
    - anything else -> none.
 
    A `region let mut` backing is `region` whatever its element type, and an
@@ -112,16 +114,26 @@ let uses_columns = [ "file"; "line"; "name"; "kind"; "function" ]
 
 module S = Set.Make (String)
 
-type use = { file : string; line : int; name : string; kind : string; fn : string }
+type use = { file : string; line : int; name : string; kind : string; fn : string;
+             loc : loc;
+             (* What `unsafe` marks around the use, innermost first: the
+                expression, or the statements of the block. [] is outside. *)
+             marks : loc list }
 
 let collect_uses (prog : toplevel list) : use list =
   let found = ref [] in
+  let marks = ref [] and in_block = ref false in
+  let marked block loc f =
+    let before = !marks and before_block = !in_block in
+    marks := loc :: before; in_block := block;
+    Fun.protect f ~finally:(fun () -> marks := before; in_block := before_block) in
   let globals = List.fold_left (fun acc -> function
     | LetDef (name, _, _, _, _, _, _) -> S.add name acc
     | _ -> acc) S.empty prog in
   let row fn (e : expr) name kind =
     found := { file = Call_graph.relative (source_file_of_loc e.loc);
-               line = e.loc.Lexing.pos_lnum; name; kind; fn } :: !found in
+               line = e.loc.Lexing.pos_lnum; name; kind; fn;
+               loc = e.loc; marks = !marks } :: !found in
   let rec root (e : expr) = match e.desc with
     | Var n -> Some (n, e)
     | FieldGet (b, _) | Index (b, _) | SliceOf (b, _, _) -> root b
@@ -221,7 +233,8 @@ let collect_uses (prog : toplevel list) : use list =
     | Cast (_, inner) ->
         (match inner.desc with Var _ -> expr fn locals "cast" inner | _ -> sub inner)
     | FieldGet (b, _) -> expr fn locals kind b
-    | VariantCtor (_, _, a) | Bnot a | Deref a | Unsafe a -> sub a
+    | VariantCtor (_, _, a) | Bnot a | Deref a -> sub a
+    | Unsafe a -> marked false e.loc (fun () -> expr fn locals kind a)
     | BinOp (_, a, b) -> sub a; sub b
     | StructLit es | TupleLit es -> List.iter sub es
     | _ -> ()
@@ -244,6 +257,9 @@ let collect_uses (prog : toplevel list) : use list =
     | ArmVariant (_, _, _, body) | ArmWild body | ArmMiss body
     | ArmIntLit (_, body) | ArmByteSliceLit (_, body) -> stmts fn locals body)
   and stmt fn locals (s : stmt) =
+    if !in_block then marked true s.loc (fun () -> stmt_uses fn locals s)
+    else stmt_uses fn locals s
+  and stmt_uses fn locals (s : stmt) =
     let e = expr fn locals "read" in
     match s.desc with
     | Expr { desc = Call (("atomic_word_store" | "atomic_word_fetch_add"
@@ -260,7 +276,8 @@ let collect_uses (prog : toplevel list) : use list =
         locals
     | Return (Some x) | Expr x | Yield x | StaticAssert (x, _) -> e x; locals
     | Return None | Break | Continue -> locals
-    | Block b | UnsafeBlock b -> stmts fn locals b; locals
+    | Block b -> stmts fn locals b; locals
+    | UnsafeBlock b -> marked true s.loc (fun () -> stmts fn locals b); locals
     | Let (_, name, _, init, _) -> Option.iter e init; S.add name locals
     | LetTuple (names, init) -> e init; List.fold_left (fun l n -> S.add n l) locals names
     | If (c, a, b) -> e c; stmts fn locals a; stmts fn locals b; locals
@@ -295,10 +312,15 @@ let published_only (uses : use list) =
     | _ -> S.add u.name acc) S.empty uses in
   fun name -> not (S.mem name other)
 
-let write_table (out : out_channel) (prog : toplevel list) =
+type entry = { name : string; private_ : bool; qualifier : string;
+               ty : type_expr; protection : string; at : loc }
+
+(* Every `let mut` global of the program with its class. *)
+let classify (prog : toplevel list) : entry list =
   let published_only = published_only (collect_uses prog) in
   (* Plain struct fields by name, and the structs a protocol generated. *)
   let fields = Hashtbl.create 256 and protocol = Hashtbl.create 16 in
+  let generics = Hashtbl.create 16 in
   let init_once_here = ref false and boot_default_here = ref false in
   let handles = ref HandleNames.empty in
   List.iter (function
@@ -322,6 +344,8 @@ let write_table (out : out_channel) (prog : toplevel list) =
         if String.starts_with ~prefix:Device_protocol_registry.prefix
              (source_file_of_loc loc)
         then Hashtbl.replace protocol name ()
+    | GenericStructDef (name, params, fs, _, _, _, _) ->
+        Hashtbl.replace generics name (List.map fst params, fs)
     | _ -> ()) prog;
   let rec protection seen = function
     | TypeArray (t, _) | TypeArraySym (t, _) | TypeMultiple (_, t)
@@ -335,8 +359,16 @@ let write_table (out : out_channel) (prog : toplevel list) =
     | TypeGenericInst ("SetOnce", _) -> "set_once"
     (* #1159 (2026-11-08): written only under a borrowed MachineStopped. *)
     | TypeGenericInst ("StopCell", _) -> "stop"
-    | TypeNamed n | TypeIndexed (n, _) -> named seen n
+    | TypeGenericInst (n, _) when not (List.mem n seen) ->
+        (match Hashtbl.find_opt generics n with
+         | Some (params, fs) -> composite (n :: params @ seen) n fs
+         | None -> "none")
+    | TypeNamed n | TypeIndexed (n, _) when not (List.mem n seen) -> named seen n
     | _ -> "none"
+  and composite seen n fs =
+    if fs <> [] && List.for_all (fun (f, t) ->
+         Guarded_registry.lock_of n f <> None || protection seen t <> "none") fs
+    then "composite" else "none"
   and named seen n =
     if n = "AtomicWord" then "atomic"
     else if HandleNames.mem n !handles then "handle"
@@ -347,22 +379,15 @@ let write_table (out : out_channel) (prog : toplevel list) =
     else if n = "InitOnce" && !init_once_here then "lock"
     else if n = "BootDefaultWord" && !boot_default_here then "boot_default"
     else if Hashtbl.mem protocol n then "protocol"
-    else if List.mem n seen then "none"
     else match Hashtbl.find_opt fields n with
-      | Some ((_ :: _) as fs)
-        when List.for_all (fun (f, t) ->
-               Guarded_registry.lock_of n f <> None
-               || protection (n :: seen) t <> "none") fs -> "composite"
-      | _ -> "none"
+      | Some fs -> composite (n :: seen) n fs
+      | None -> "none"
   in
   let rec is_record = function
     | TypeArray (t, _) | TypeArraySym (t, _) -> is_record t
     | TypeNamed n -> Publish_registry.is_publish n
     | _ -> false in
-  Printf.fprintf out "# takibi globals, format %d; see docs/GLOBAL_PROTECTION.md\n"
-    format_version;
-  output_string out (String.concat "\t" columns ^ "\n");
-  List.iter (function
+  List.filter_map (function
     | LetDef (name, ty, _, _, true, priv, loc) ->
         let ty = Option.value ty ~default:TypeVoid in
         let qualifier =
@@ -374,10 +399,65 @@ let write_table (out : out_channel) (prog : toplevel list) =
           else if is_record ty then
             (if priv && qualifier = "-" && published_only name then "publish" else "none")
           else protection [] ty in
-        Printf.fprintf out "%s\t%d\t%s\t%s\t%s\t%s\t%s\n"
-          (Call_graph.relative (source_file_of_loc loc)) loc.Lexing.pos_lnum name
-          (if priv then "private" else "public") qualifier (spell ty) prot
-    | _ -> ()) prog
+        Some { name; private_ = priv; qualifier; ty; protection = prot; at = loc }
+    | _ -> None) prog
+
+let write_table (out : out_channel) (prog : toplevel list) =
+  Printf.fprintf out "# takibi globals, format %d; see docs/GLOBAL_PROTECTION.md\n"
+    format_version;
+  output_string out (String.concat "\t" columns ^ "\n");
+  List.iter (fun g ->
+    Printf.fprintf out "%s\t%d\t%s\t%s\t%s\t%s\t%s\n"
+      (Call_graph.relative (source_file_of_loc g.at)) g.at.Lexing.pos_lnum g.name
+      (if g.private_ then "private" else "public") g.qualifier (spell g.ty)
+      g.protection) (classify prog)
+
+(* The rule (GitHub issue #2138): a mutable global says what protects it, by
+   its class above, or every use of it is inside `unsafe`. The second form is
+   for a global that cannot move, because assembly or a debugger reads it; its
+   class stays `none`, so the kernel's list still names it.
+
+   A `scratch` global is reset for each call and shared by every core, so it
+   needs `owned_by` as well. The claim words the region builtins generate are
+   the compiler's own, and only the claim's atomic exchange reaches them
+   (GitHub issue #2419). *)
+let errors (prog : toplevel list) : (loc * string) list =
+  let unprotected = List.filter (fun g ->
+    (g.protection = "none" || (g.qualifier = "scratch" && g.protection <> "slot_owned"))
+    && source_file_of_loc g.at <> Ast.builtin_region_file) (classify prog) in
+  if unprotected = [] then [] else begin
+    let uses = Hashtbl.create 64 in
+    List.iter (fun (u : use) -> Hashtbl.add uses u.name u) (collect_uses prog);
+    List.filter_map (fun g ->
+      let here = Hashtbl.find_all uses g.name in
+      match List.filter (fun u -> u.marks = []) (List.rev here) with
+      | [] when here <> [] ->
+          (* These uses are what the `unsafe` around them is for. *)
+          List.iter (fun u -> List.iter (fun loc ->
+            Hashtbl.replace Type_inf.type_checker_consumed_unsafe_at loc ()) u.marks) here;
+          None
+      | outside ->
+          let where = match outside with
+            | u :: _ when List.length outside < List.length here ->
+                Printf.sprintf "; the use at %s:%d is outside `unsafe`" u.file u.line
+            | _ -> "" in
+          let why = match g.ty with
+            | _ when g.qualifier = "scratch" ->
+                "a `scratch` global needs `owned_by(Token.field, 1)`"
+            | TypeNamed n | TypeArray (TypeNamed n, _) when Publish_registry.is_publish n ->
+                "a `struct publish` global must be `private` and reached only \
+                 through publish_begin, the source of publish_copy, and dma_prepare_tx"
+            | _ ->
+                "give it a protected type: AtomicWord or Atomic(E); LockedCell(T), \
+                 or a struct whose fields are protected or `guarded_by(lock)`; \
+                 `struct per_cpu`; `region let mut` or RegionPool(T); Place(T); \
+                 BootOnce(T) or SetOnce(T); IoHandle(T) for device registers" in
+          Some (g.at, Printf.sprintf
+            "nothing protects the mutable global '%s' of type %s: %s. Otherwise use \
+             a local passed by `&mut`, or `let` if nothing writes it. A global that \
+             assembly or a debugger must see is touched only inside `unsafe`%s \
+             (GitHub issue #2138)" g.name (spell g.ty) why where)) unprotected
+  end
 
 (* GitHub issue #1265: `--facts fields.tsv`, one row per field of a struct
    declared in the program, with how many expressions anywhere read and write a
