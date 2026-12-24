@@ -3170,3 +3170,22 @@ With the code of waitid and of the frame, the text segment is 8 KiB longer, and
 that carries the stack block over its 32 KiB alignment: `usable_ram_start` moves
 by 32 KiB in the slides image, whose allocator has 831 pages where it had 839.
 Adopted.
+
+## #1563 files and execve on riscv32 (linked images)
+
+arm64: no data, BSS or read-only symbol changes size, and text grows by 100
+bytes in each of the four images: rt_sigaction is a function of its own, and
+openat, access and the like ask whether the root is read-only, which is false
+there. The frame of the dispatcher is 32 bytes smaller in the debug kernels.
+
+riscv32: exec.tkb is linked, which costs the core image about 10.8 KB of text and
+8.2 KB of BSS, the four path and argument windows of exec. The ext2 image lies
+once in the kernel's read-only data and is read through the block caches that
+were there: their 256 KiB of read-ahead gain nothing over memory, and stay
+because the block layer is shared.
+
+The slides were in RAM twice, in the kernel's image and in the viewer's pages,
+and are there once now. On the SoC 32 slides fit in the image and its flash
+slot, where 17 was the number by calculation before; the linker refuses 33. On
+QEMU it stays at 10, where its loader puts the device tree. The image of 32
+slides was linked and not run. Adopted.
