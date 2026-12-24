@@ -35,7 +35,9 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     A fifth has program/files.tkb there: it reads the files of an ext2 image
     that root_image makes and the kernel embeds, asks for their status, and is
     refused whatever would change one, with the errors of a Linux whose root is
-    mounted read only.
+    mounted read only. A sixth has program/exec.tkb: a child that it forks runs
+    program/second.tkb of that image by path, which checks what it was left, and
+    each file that execve must refuse is refused to PID 1, which goes on.
     Requires the boot line
     that names S-mode (#2434), "core: boot thread ready", the three PASS lines,
     the program's lines and no FAIL line.
@@ -65,7 +67,7 @@ mapping whose every page is the buffer's last one, which only the comparison of
 the pixels can see; with twelve faults in fork, waitid and signals
 (FAMILY_PLANTS), each of which must stop program/family.tkb at the step that
 looks for it; with a root that files open for writing on and a disk that is a
-block off (FILES_PLANTS); with a slide file in the viewer that has one pixel changed
+block off (FILES_PLANTS); with three faults in execve (EXEC_PLANTS); with a slide file in the viewer that has one pixel changed
 which the viewer's sum does not cover, with two slides exchanged, with a wrong
 magic number and with slides of another shape; and with the first program linked at LOW_BASE, where a
 linker puts it when nobody says otherwise, below the user window, and with a
@@ -262,6 +264,25 @@ FILES_PLANTS = [
                      "let start: usize = (sector as usize ^ 2) * 512;")},
      b"FAIL riscv32 core: no root file system\n"),
 ]
+# The same for program/exec.tkb, which runs others by path.
+EXEC_LINES = [b"exec: %s\n" % part for part in (
+    b"a program by its path", b"one that places itself",
+    b"refusals leave the caller", b"execs come back")]
+EXEC_PLANTS = [
+    ("cloexec", "an exec that closes no descriptor",
+     {"kernel/kernel/syscall.tkb": (
+         "    unified_fd_close_exec_descriptors(kernel_syscall_process_key());\n", "")},
+     b"exec: a program by its path failed at 115\n"),
+    ("keep-handler", "an exec that keeps the old program's handlers",
+     {"kernel/kernel/process.tkb": (
+         "            process_signal_actions_exec_reset(own,\n"
+         "                scheduled_process_run_live_locked(guard, current_task));\n", "")},
+     b"exec: a program by its path failed at 117\n"),
+    ("no-mode", "an exec that does not look at the execute bits",
+     {"kernel/kernel/syscall.tkb": (
+         "if (syscall_inode_mode_allows(mode, 1) == false) {", "if (false) {")},
+     b"exec: refusals leave the caller failed at 3\n"),
+]
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 ROOT_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "root.ext2")
 VIEWER_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "viewer.elf")
@@ -350,8 +371,9 @@ def program_build(takibi, out):
     PROGRAM_BASE with slides_deck() in it. The kernel's sources embed the first and the viewer."""
     os.makedirs(out, exist_ok=True)
     slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
-    first, viewer, family, files = [program_object(takibi, name, out)
-                                    for name in ("first", "viewer", "family", "files")]
+    first, viewer, family, files, runs, second = [
+        program_object(takibi, name, out)
+        for name in ("first", "viewer", "family", "files", "exec", "second")]
     start, moving, handler = [os.path.join(out, name + ".s.o")
                               for name in ("start", "moving", "family")]
     for name, obj in (("start", start), ("moving", moving), ("family", handler)):
@@ -365,12 +387,15 @@ def program_build(takibi, out):
     programs["viewer"] = fixed(viewer, "viewer", PROGRAM_BASE)
     programs["family"] = fixed(family, "family", PROGRAM_BASE, handler)
     programs["files"] = fixed(files, "files", PROGRAM_BASE)
+    programs["exec"] = fixed(runs, "exec", PROGRAM_BASE)
+    programs["second"] = fixed(second, "second", PROGRAM_BASE)
+    programs["second-low"] = fixed(second, "second-low", LOW_BASE)
     programs[None] = program_link([moving], os.path.join(out, "moving.elf"),
                                   ["-pie", "--no-dynamic-linker"], ET_DYN)
     # write_file: two lanes of one tree may build at once.
     slides.write_file(PROGRAM_FILE, programs[PROGRAM_BASE])
     slides.write_file(VIEWER_FILE, programs["viewer"])
-    root_build(out)
+    root_build(out, programs)
     return programs
 
 
@@ -419,28 +444,42 @@ def root_image(out, files, blocks):
         return f.read()
 
 
-def root_files():
+def root_files(programs):
+    """The files that program/files.tkb and program/exec.tkb name. After moving
+    in /bin come the ones that execve must refuse, though they may be executed."""
+    second = programs["second"]
     return [("/data", 0o644, data_file()), ("/dir", 0o755, None),
-            ("/dir/inner", 0o644, b"inner\n")]
+            ("/dir/inner", 0o644, b"inner\n"), ("/bin", 0o755, None),
+            ("/bin/second", 0o755, second), ("/bin/moving", 0o755, programs[None]),
+            ("/bin/text", 0o755, b"no program\n"), ("/bin/empty", 0o755, b""),
+            ("/bin/low", 0o755, programs["second-low"]),
+            ("/bin/wraps", 0o755, last_segment(second, 0xFFFFF000)),
+            ("/bin/large", 0o755, last_segment(second, 0x700000)),
+            ("/bin/wide", 0o755, second[:4] + b"\2" + second[5:])]
 
 
-def root_build(out):
+def root_build(out, programs):
     """Writes ROOT_FILE, which the kernel's roots embed."""
-    image = root_image(out, root_files(), ROOT_BLOCKS)
-    if root_image(out, root_files(), ROOT_BLOCKS) != image:
+    image = root_image(out, root_files(programs), ROOT_BLOCKS)
+    if root_image(out, root_files(programs), ROOT_BLOCKS) != image:
         raise SystemExit("FAIL %s: two builds of the root file system differ" % LANE)
     slides.write_file(ROOT_FILE, image)
+
+
+def last_segment(program, bytes_in_memory):
+    """The program with another p_memsz in its last PT_LOAD."""
+    data = bytearray(program)
+    table, count = data[28] | data[29] << 8, data[44]
+    last = [at for at in range(table, table + 32 * count, 32) if data[at] == 1][-1]
+    data[last + 20:last + 24] = bytes_in_memory.to_bytes(4, "little")
+    return bytes(data)
 
 
 def wrapping_program(program):
     """The program with its last PT_LOAD so long that its end wraps 2^32: the
     kernel's sum would be under the segment's start. Only a 32-bit kernel can
     make that mistake, so linux_user/elf32_validate cannot show it."""
-    data = bytearray(program)
-    table, count = data[28] | data[29] << 8, data[44]
-    last = [at for at in range(table, table + 32 * count, 32) if data[at] == 1][-1]
-    data[last + 20:last + 24] = (0xFFFFF000).to_bytes(4, "little")
-    return bytes(data)
+    return last_segment(program, 0xFFFFF000)
 
 
 def other_program_image(elf, name, program, other):
@@ -945,14 +984,14 @@ def boot_slides(rom, elf, dtb):
 
 
 def boot_lines(rom, elf, dtb, end=VIEWER_END):
-    """(transcript, seconds) of family.tkb or files.tkb, up to the line end."""
+    """(transcript, seconds) of a program in OTHERS, up to the line end."""
     text, seconds, _ = session(rom, elf, dtb, None, (), 0.0, end)
     return text, seconds
 
 
 def lines_fault(text, lines, status):
-    """What is wrong with a run of family.tkb or files.tkb, or None. lines: one
-    for each part; status: what the program ends with."""
+    """What is wrong with a run of family.tkb, files.tkb or exec.tkb, or None. lines:
+    one for each part; status: what the program ends with."""
     for line in (MODE, *lines, VIEWER_END + b"%d" % status):
         if line not in text:
             return "no %r" % line
@@ -965,6 +1004,15 @@ def family_fault(text):
 
 def files_fault(text):
     return lines_fault(text, FILES_LINES, 61)
+
+
+def exec_fault(text):
+    return lines_fault(text, EXEC_LINES, 62)
+
+
+# Programs that take the viewer's place: name, plants, judge.
+OTHERS = [("family", FAMILY_PLANTS, family_fault), ("files", FILES_PLANTS, files_fault),
+          ("exec", EXEC_PLANTS, exec_fault)]
 
 
 def boot_overflow(rom, elf, dtb, end):
@@ -1098,6 +1146,8 @@ def build_images(takibi, out, controls):
         images["slides"], "family", programs["viewer"], programs["family"])
     images["files"] = other_program_image(
         images["slides"], "files", programs["viewer"], programs["files"])
+    images["exec"] = other_program_image(
+        images["slides"], "exec", programs["viewer"], programs["exec"])
     images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
     images["source10.dtb"] = write_dtb(out, "source10.dtb", 10)
     for which, _, _ in OVERFLOWS:
@@ -1129,11 +1179,11 @@ def build_images(takibi, out, controls):
         with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
             images[name] = build(takibi, os.path.join(out, name),
                                  cwd=planted_tree(tmp, texts))
-    for name, _, files, _ in FAMILY_PLANTS + FILES_PLANTS:
+    for other, name, files in [(other, plant[0], plant[2]) for other, plants, _
+                               in OTHERS for plant in plants]:
         with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
             planted = build(takibi, os.path.join(out, name), main=SLIDES_QEMU_MAIN,
                             cwd=planted_tree(tmp, planted_texts(files)))
-        other = "files" if name in [plant[0] for plant in FILES_PLANTS] else "family"
         images[name] = other_program_image(
             planted, other, programs["viewer"], programs[other])
     images["no-stack-test"] = build(
@@ -1196,6 +1246,12 @@ def main(argv):
         sys.stdout.write(text.decode(errors="replace"))
         print("FAIL %s: the program that uses files: %s" % (LANE, fault), file=sys.stderr)
         return 1
+    text, exec_seconds = boot_lines(rom, images["exec"], good)
+    fault = exec_fault(text)
+    if fault:
+        sys.stdout.write(text.decode(errors="replace"))
+        print("FAIL %s: the program that runs others: %s" % (LANE, fault), file=sys.stderr)
+        return 1
     for which, what, name in OVERFLOWS:
         text = boot_overflow(rom, kernel, images["overflow%d.dtb" % which], name)
         fault = overflow_fault(text, name)
@@ -1217,12 +1273,12 @@ def main(argv):
                     "picture is in the framebuffer to the pixel, in "
                     "%.2fs; the slide viewer in U showed %d slides on keys, "
                     "each to the pixel; a program forked and waited in %.2fs; "
-                    "one read files from an ext2 image in memory in %.2fs; "
+                    "one read files from an ext2 image in memory in %.2fs and one ran others from there in %.2fs; "
                     "one of the other ELF type ran too; "
                     "%d stack overflows were reported from their guard pages"
-                    % (seconds, len(screens), family_seconds, files_seconds,
+                    % (seconds, len(screens), family_seconds, files_seconds, exec_seconds,
                        len(OVERFLOWS)),
-                    boots=5 + len(OVERFLOWS))
+                    boots=6 + len(OVERFLOWS))
         return 0
     for name, what, _, _, reason, broken in PLANTS:
         text, _, _ = boot(rom, images[name], good)
@@ -1263,10 +1319,10 @@ def main(argv):
                   % (LANE, what, fault, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused: %s" % (what, fault))
-    for name, what, _, line in FAMILY_PLANTS + FILES_PLANTS:
+    for judge, name, what, line in [(judge, plant[0], plant[1], plant[3]) for _, plants,
+                                    judge in OTHERS for plant in plants]:
         text, _ = boot_lines(rom, images[name], good, line or VIEWER_END)
-        fault = (files_fault if name in [plant[0] for plant in FILES_PLANTS]
-                 else family_fault)(text)
+        fault = judge(text)
         if MODE not in text or fault is None or (line or VIEWER_END) not in text:
             print("FAIL %s-controls: %s was not refused (%s): %r"
                   % (LANE, what, fault, text[-1500:]), file=sys.stderr)
@@ -1293,8 +1349,8 @@ def main(argv):
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                   + len(FAMILY_PLANTS) + len(FILES_PLANTS) + len(wrong_decks()) + 4),
-                boots=8 + len(FAMILY_PLANTS) + len(FILES_PLANTS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                   + sum(len(plants) for _, plants, _ in OTHERS) + len(wrong_decks()) + 4),
+                boots=9 + sum(len(plants) for _, plants, _ in OTHERS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                 + len(wrong_decks()))
     return 0
 

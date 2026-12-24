@@ -6,7 +6,6 @@ use "kernel/arch/@/kernel/cpu_stop_extern.tkb";
 use "kernel/mm/page.tkb";
 fn uart_irq_hang_active_cpu() -> usize { return 0; }
 fn platform_shutdown() {}
-fn kernel_process_child_exec_reap() {}
 fn kernel_ext2_reclaim_drained_note() {
 }
 fn kernel_init_boot_fixture_poll(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) {
@@ -26,8 +25,11 @@ fn syscall_test_lifecycle_listener_ready_label() -> ListenerReadyLabel {
 }
 fn syscall_test_lifecycle_persistent_shell_clear() {
 }
-fn kernel_process_child_exec_prepare(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        args_page: sink PageOwner[page]) -> KernelChildExecPrepareResult {
-    page_free(args_page); return KernelChildExecPrepareResult::ImageAlreadyInstalled; }
+fn kernel_syscall_persistent_shell_checkpoint_exec_prepare(pid: usize) {
+}
+fn kernel_syscall_persistent_shell_checkpoint_exec_commit(pid: usize) {
+}
+fn syscall_test_lifecycle_extras_exec() {
+}
 fn kernel_syscall_persistent_shell_checkpoint_fork(pid: usize) {
 }

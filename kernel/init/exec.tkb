@@ -21,8 +21,9 @@ use "kernel/printk/log.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 // What the platform entry used to reach only through the test driver's own
-// `use` lines, and every image needs (GitHub issue #1630).
-use "kernel/kernel/uart_irq_affinity.tkb";
+// `use` lines, and every image needs (GitHub issue #1630). The two files that
+// only an arm64 image has are named by production.tkb and test_driver.tkb
+// (#1563).
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/profile_session.tkb";
 use "kernel/mm/asid.tkb";
@@ -30,7 +31,6 @@ use "kernel/net/tcp.tkb";
 use "kernel/net/socket_capability.tkb";
 use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/arch/@/kernel/exception_evidence.tkb";
-use "kernel/arch/@/kernel/vector_table.tkb";
 
 // ELF validation needs only the header and program table. PID 1 and
 // ordinary exec use one window, while a dynamic application/interpreter

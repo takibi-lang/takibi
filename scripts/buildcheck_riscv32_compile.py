@@ -771,6 +771,8 @@ CORE_SET = [
     "kernel/platform/soc_i9/net_absent.tkb",
     "kernel/platform/soc_i9/fan_absent.tkb",
     "kernel/kernel/syscall.tkb",
+    # #1563 slice 34: execve's image from ext2.
+    "kernel/init/exec.tkb",
     # #1841 slice 25: what user_entry.S and the generated entries call.
     "kernel/arch/riscv/kernel/user_entry.tkb",
 ]
@@ -786,10 +788,10 @@ CORE_FRONTIER = ("type-check", "Undefined function: "
 # exec.tkb define; the second is the platform's shutdown and the hang report.
 CORE_UNDEFINED = frozenset("""
 kernel_ext2_reclaim_drained_note kernel_init_boot_fixture_poll
-kernel_process_child_exec_prepare kernel_process_child_exec_reap
 kernel_syscall_persistent_shell_active
 kernel_syscall_persistent_shell_checkpoint_selected
 kernel_syscall_private
+syscall_test_lifecycle_extras_exec
 syscall_test_lifecycle_listener_ready_label
 syscall_test_lifecycle_persistent_shell_clear
 

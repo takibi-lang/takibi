@@ -33,6 +33,8 @@ const SYS_CLONE: usize = 220;
 const SIGCHLD: usize = 17;
 
 private let mut termios: [u32; 9];
+// siginfo_t, as waitid fills it.
+private let mut ended_info: [u32; 32];
 private let mut key: [u8; 1];
 // The longer record of the framebuffer has 160 bytes.
 private let mut fb_record: [u32; 64];
@@ -95,6 +97,22 @@ fn fork() -> usize !{unsafe} { return user_syscall(SYS_CLONE, SIGCHLD, 0, 0); }
 
 fn leave(status: usize) !{unsafe} {
     let never: usize = user_syscall(SYS_EXIT_GROUP, status, 0, 0);
+}
+
+// Waits until the child has ended. Its exit status, or 1000 and more when it was
+// not a child or did not exit by itself.
+fn child_status(pid: usize) -> usize !{unsafe} {
+    if (user_syscall6(SYS_WAITID, 1, pid, (ended_info as *u32) as usize, 4, 0, 0) != 0) {
+        return 1000;
+    }
+    // si_code CLD_EXITED, si_pid and si_status.
+    if (ended_info[2] != 1 || ended_info[3] != pid as u32) { return 1000 + (ended_info[5] as usize); }
+    return ended_info[5] as usize;
+}
+
+// A descriptor, or an error's number.
+fn file_open(path: *u8, flags: usize) -> usize !{unsafe} {
+    return user_syscall6(SYS_OPENAT, AT_FDCWD, path as usize, flags, 0x1ED, 0, 0);
 }
 
 // ICANON (2) and ECHO (8) of c_lflag off.

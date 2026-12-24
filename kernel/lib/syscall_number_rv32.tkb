@@ -24,22 +24,22 @@
 // in its offset unit, which an anonymous-only mmap never reads. llseek (62)
 // shares lseek's handler, which takes its arguments and writes the result
 // per user_abi_seek_arguments. waitid stands where arm64 has wait4, which rv32
-// Linux lacks. execve is not listed yet (#1563).
+// Linux lacks, and statx where arm64 has fstat and newfstatat.
 //
 // Current limitations (2026-12-24):
 // - riscv32-core-qemu's programs (kernel/tests/riscv32_core/program/) use the
 //   terminal's, the framebuffer's, pipe2, sched_yield, getpid, clone, waitid and
-//   exit_group. linux_user/syscall_rv32 checks the table. AArch64's map is the identity
+//   exit_group, and execve and the calls for files. linux_user/syscall_rv32 checks the table. AArch64's map is the identity
 //   (kernel/arch/arm64/kernel/syscall_number.tkb).
 // - The list is hand-maintained against asm-generic/unistd.h; the test
 //   checks that no rv32 or canonical number appears twice and that the
 //   colliding and time32 numbers are Absent, not that the list is complete.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 55;
+const SYSCALL_RV32_ENTRIES: usize = 56;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 110] = {
+let SYSCALL_RV32_TABLE: [u16; 112] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -87,6 +87,7 @@ let SYSCALL_RV32_TABLE: [u16; 110] = {
     214, 214,    // brk
     215, 215,    // munmap
     220, 220,    // clone(flags, stack, ptid, tls, ctid)
+    221, 221,    // execve (argv is an array of user words)
     222, 222,    // mmap2: its offset is in pages, not bytes
                  // (user_abi_mmap_offset)
     226, 226,    // mprotect
