@@ -1,7 +1,7 @@
 // GitHub issue #1844 slice 3 (#1841 D6): the riscv32 exception evidence,
 // the riscv counterpart of kernel/arch/arm64/kernel/exception_evidence.tkb.
 //
-// Two fail-stop reporters, each printing one line through
+// Two fail-stop reporters and one line for a third, printed through
 // kernel/kernel/ddb_output.tkb (the ns16550's uart_debug_putc on riscv)
 // and then parking the hart. Both arrive with sstatus.SIE clear: the trap
 // entry clears it, and kernel_invariant_stop clears it before branching
@@ -10,9 +10,12 @@
 // - riscv_exception_evidence: an S-mode trap the trap path does not handle
 //   (scause, sepc, stval);
 // - kernel_invariant_evidence: kernel_invariant_stop's target
-//   (cpu_stop.S), the same name and arguments as arm64's.
+//   (cpu_stop.S), the same name and arguments as arm64's;
+// - riscv_stack_overflow_evidence: which hart trapped with sp below its
+//   stack, and where (#2501). The caller goes on to the report that names the
+//   stack, kernel/kernel/process.tkb's.
 //
-// Current limitations (2026-12-20):
+// Current limitations (2026-12-24):
 // - No snapshot, no DDB command loop, no world stop: the line is the whole
 //   report, and peers keep running.
 // - NOT SERIALIZED: two harts stopping at once interleave their bytes.
@@ -36,6 +39,21 @@ fn riscv_exception_evidence(scause: usize, sepc: usize, stval: usize) !{noreturn
     ddb_put_hex(stval);
     ddb_write(bs"\n");
     riscv_evidence_park();
+}
+
+fn riscv_stack_overflow_evidence(hart: usize, sp: usize, scause: usize,
+                                 sepc: usize, stval: usize) !{unsafe} {
+    ddb_write(bs"riscv stack overflow: hart=");
+    ddb_put_udec(hart);
+    ddb_write(bs" sp=");
+    ddb_put_hex(sp);
+    ddb_write(bs" scause=");
+    ddb_put_hex(scause);
+    ddb_write(bs" sepc=");
+    ddb_put_hex(sepc);
+    ddb_write(bs" stval=");
+    ddb_put_hex(stval);
+    ddb_write(bs"\n");
 }
 
 // kernel_invariant_stop (cpu_stop.S) masks SIE and branches here with

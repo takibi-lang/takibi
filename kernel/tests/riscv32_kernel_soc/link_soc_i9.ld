@@ -41,5 +41,8 @@ SECTIONS {
     /* entry.S's secondary harts; the SoC run has one hart. */
     . += 0x3000;
     secondary_stacks = stack_top;
+    /* No guarded stack (#2501): these have no 0x8000 runs. */
+    boot_stack_run_bottom = .;
+    percpu_stack_end = .;
     ASSERT(. <= 0x807FF000, "kernel image reaches the ROM mailbox")
 }

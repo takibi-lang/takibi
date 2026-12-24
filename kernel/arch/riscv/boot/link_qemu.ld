@@ -37,5 +37,8 @@ SECTIONS {
      * secondary_stacks + N * 4096. */
     . += 0x3000;
     secondary_stacks = stack_top;
+    /* No guarded stack (#2501): these have no 0x8000 runs. */
+    boot_stack_run_bottom = .;
+    percpu_stack_end = .;
     ASSERT(. <= 0x80700000, "kernel image too large for -m 8M")
 }

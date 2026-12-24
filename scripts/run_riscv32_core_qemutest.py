@@ -60,7 +60,12 @@ the pixels can see; with a slide file in the viewer that has one pixel changed
 which the viewer's sum does not cover, with two slides exchanged, with a wrong
 magic number and with slides of another shape; and with the first program linked at LOW_BASE, where a
 linker puts it when nobody says otherwise, below the user window, and with a
-segment whose size wraps 2^32, both of which must be refused before they run."""
+segment whose size wraps 2^32, both of which must be refused before they run.
+
+Both runs also boot the kernel with a DTB that asks it to overflow its boot
+stack, and one that asks for a process's (#2501): each must end in the report
+that names the stack and the hart. --controls plants a static stack without its
+guard page and a trap entry that does not look at sp."""
 import json
 import os
 import select
@@ -85,13 +90,17 @@ MAIN = CORE + "core_boot.tkb"
 SLIDES_QEMU_MAIN = CORE + "slides_boot.tkb"
 ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
            "riscv_trap_exception", "riscv_trap_interrupt",
+           "riscv_stack_overflow",
            "__udivdi3", "__umoddi3"] + [
     "kernel_idle_%s_reenter" % why
     for why in ("exit", "block", "yield", "tick", "boot")]
 # What the assembly enters, and where a wfi may stand: the kernel harness's
 # names, the two trap roots, and neutral code's park.
-ASM_ENTRIES = (harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
-               + " riscv_trap_exception riscv_trap_interrupt")
+# The generated trap entry; riscv_trap_entry is kernel_trap.S's test before it.
+TRAP_ENTRY = "riscv_trap_frame_entry"
+ASM_ENTRIES = (harness.ASM_ENTRIES.replace(harness.TRAP_ENTRY, TRAP_ENTRY)
+               + harness.USER_ENTRY_ENTRIES + " riscv_trap_exception "
+               "riscv_trap_interrupt riscv_stack_overflow")
 WFI_SYMBOLS = (harness.WFI_SYMBOLS + " cpu_wait_for_interrupt")
 MODE = b"takibi kernel: S-mode\n"
 READY = b"core: boot thread ready"
@@ -176,6 +185,19 @@ SCREEN_DUNE = """(executable
 """
 SCREEN_CYCLES = 300000000  # a limit; the run takes 193 million
 SCREEN_PROMPT = FB_LINE_SEEN.strip().decode()
+# The kernel stacks that core_boot.tkb overflows when the DTB asks (#2501):
+# number, what, the report's name for it. Then the lines of the two controls: a
+# trap entry that does not look at sp comes out below the guard page, its frames
+# written over what lies there, and reports some other fault from there.
+OVERFLOWS = [(1, "the boot stack", b"below the boot stack\n"),
+             (2, "a process's kernel stack", b"below a process kernel stack\n")]
+OVERFLOW_FROM = b"riscv stack overflow: hart=0 sp="
+OVERFLOW_REPORT = b"kernel stack: OVERFLOW at exception entry (issue #377) sp="
+WROTE_THROUGH = b"a stack overflow wrote through the guard page\n"
+STACK_SYMBOLS = "kernel/kernel/stack_symbols.tkb"
+KERNEL_TRAP = "kernel/arch/riscv/kernel/kernel_trap.S"
+STACK_TEST = "    bgez    sp, 2f\n"
+NOT_NAMED = b"riscv exception: scause="
 PLANTS = [
     # name, what, the text to replace, its replacement, the FAIL line's
     # reason (None: the kernel cannot say), the PASS line that must be gone
@@ -392,22 +414,28 @@ def compile_core(takibi, out, main, cwd=ROOT):
     return obj
 
 
-def build(takibi, out, main_text=None, main=MAIN, soc=False, cwd=ROOT):
-    """The linked ELF; for the SoC the flat image its boot ROM copies."""
+def build(takibi, out, main_text=None, main=MAIN, soc=False, cwd=ROOT,
+          obj=None, trap_text=None):
+    """The linked ELF; for the SoC the flat image its boot ROM copies. obj: a
+    compiled core to link, trap_text: another KERNEL_TRAP."""
     os.makedirs(out, exist_ok=True)
     if main_text is not None:
         main = os.path.relpath(os.path.join(out, "planted_main.tkb"), ROOT)
         with open(os.path.join(ROOT, main), "w") as f:
             f.write(main_text)
-    obj = compile_core(takibi, out, main, cwd)
+    obj = obj or compile_core(takibi, out, main, cwd)
     objects = []
-    for source in (["kernel/arch/riscv/boot/entry.S"] + compile_check.ARCH_ASM
-                   + ["kernel/arch/riscv/kernel/kernel_trap.S",
-                      CORE + "core_probe.S"]
+    for source in (["kernel/arch/riscv/boot/entry.S", KERNEL_TRAP]
+                   + compile_check.ARCH_ASM + [CORE + "core_probe.S"]
                    + ([harness.SOC_HEADER] if soc else [])):
         name = os.path.splitext(os.path.basename(source))[0] + ".o"
         objects.append(os.path.join(out, name))
         harness.assemble(os.path.join(ROOT, source), objects[-1])
+    if trap_text is not None:
+        objects[1] = os.path.join(out, "planted_trap.o")
+        with open(objects[1][:-1] + "S", "w") as f:
+            f.write(trap_text)
+        harness.assemble(objects[1][:-1] + "S", objects[1])
     elf = os.path.join(out, "core.elf")
     harness.run(["ld.lld-20", "-T", os.path.join(ROOT, CORE, "link_core_soc_i9.ld" if soc
                                                else "link_core_qemu.ld")]
@@ -416,7 +444,7 @@ def build(takibi, out, main_text=None, main=MAIN, soc=False, cwd=ROOT):
     harness.run([sys.executable, os.path.join(
         ROOT, "scripts", "buildcheck_riscv32_asm_invariants.py"), elf,
         "--takibi-object", obj, "--asm-entries", ASM_ENTRIES, "--trap-entry",
-        harness.TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS] + objects)
+        TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS] + objects)
     if soc:
         image = os.path.join(out, "kernel.bin")
         harness.run(["llvm-objcopy-20", "-O", "binary", elf, image])
@@ -613,9 +641,10 @@ def main_soc(takibi, out, controls):
     return 0
 
 
-def soc_dtb(uart_source=1):
+def soc_dtb(uart_source=1, overflow=None):
     """The nodes and numbers of takibi-hardware's models/soc_model/src/gen.ml
-    (read at its commit 5ca9c34) that this kernel looks at, as a blob."""
+    (read at its commit 5ca9c34) that this kernel looks at, as a blob. overflow: a number of OVERFLOWS, in
+    a node of this test's own."""
     b = Builder()
     cells = b.cells
     b.begin("")
@@ -663,15 +692,20 @@ def soc_dtb(uart_source=1):
     b.prop("interrupt-parent", cells(2))
     b.prop("interrupts", cells(uart_source))
     b.end()
+    if overflow is not None:
+        b.begin("stack-overflow")
+        b.prop("compatible", b"takibi-test,stack-overflow\0")
+        b.prop("reg", cells(overflow, 1))
+        b.end()
     b.end()
     b.end()
     return b.finish([])
 
 
-def write_dtb(out, name, uart_source):
+def write_dtb(out, name, uart_source, overflow=None):
     path = os.path.join(out, name)
     with open(path, "wb") as f:
-        f.write(soc_dtb(uart_source))
+        f.write(soc_dtb(uart_source, overflow))
     return path
 
 
@@ -744,6 +778,26 @@ def boot_slides(rom, elf, dtb):
     keys = [typed.encode() for typed, _ in harness.SLIDES_TYPED] + [b""]
     text, _, screens = session(rom, elf, dtb, ready, keys, 0.0, VIEWER_END, True)
     return text, screens
+
+
+def boot_overflow(rom, elf, dtb, end):
+    """The transcript of a boot whose DTB asks for a stack overflow, up to
+    end."""
+    text, _, _ = session(rom, elf, dtb, None, (), 0.0, end)
+    return text
+
+
+def overflow_fault(text, name):
+    """What is wrong with a report of a stack overflow, or None. name: the
+    stack's in the report."""
+    for line in (MODE, READY, OVERFLOW_FROM, OVERFLOW_REPORT, name):
+        if line not in text:
+            return "no %r" % line
+    if FAIL in text or text.count(OVERFLOW_REPORT) != 1:
+        return "a FAIL line or a second report"
+    # The guard page is the run's lowest: the sp that trapped lies in it.
+    sp = int(text.split(OVERFLOW_FROM)[1].split()[0], 16)
+    return None if sp % 0x8000 < 0x1000 else "sp %#x is in no guard page" % sp
 
 
 def session(rom, elf, dtb, ready, keys, after, end, every=False):
@@ -848,6 +902,9 @@ def build_images(takibi, out, controls):
                              main=SLIDES_QEMU_MAIN)
     images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
     images["source10.dtb"] = write_dtb(out, "source10.dtb", 10)
+    for which, _, _ in OVERFLOWS:
+        name = "overflow%d.dtb" % which
+        images[name] = write_dtb(out, name, 1, which)
     if not controls:
         images["moving"] = other_program_image(
             images["kernel"], "moving", programs[PROGRAM_BASE], programs[None])
@@ -867,11 +924,17 @@ def build_images(takibi, out, controls):
                              % (LANE, needle, MAIN))
         images[name] = build(takibi, os.path.join(out, name),
                              source.replace(needle, plant))
-    for name, _, files, _, _ in FB_PLANTS:
+    guardless = {STACK_SYMBOLS: ("return pa >= low &&", "return pa > high &&")}
+    for name, files in [(name, files) for name, _, files, _, _ in FB_PLANTS] + [
+            ("no-guard", guardless)]:
         texts = planted_texts(files)
         with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
             images[name] = build(takibi, os.path.join(out, name),
                                  cwd=planted_tree(tmp, texts))
+    images["no-stack-test"] = build(
+        takibi, os.path.join(out, "no-stack-test"),
+        obj=os.path.join(out, "kernel", "core.o"),
+        trap_text=planted_texts({KERNEL_TRAP: (STACK_TEST, "")})[KERNEL_TRAP])
     return images
 
 
@@ -916,6 +979,14 @@ def main(argv):
         sys.stdout.write(text.decode(errors="replace"))
         print("FAIL %s: the slide viewer: %s" % (LANE, fault), file=sys.stderr)
         return 1
+    for which, what, name in OVERFLOWS:
+        text = boot_overflow(rom, kernel, images["overflow%d.dtb" % which], name)
+        fault = overflow_fault(text, name)
+        if fault:
+            sys.stdout.write(text.decode(errors="replace"))
+            print("FAIL %s: the overflow of %s: %s" % (LANE, what, fault),
+                  file=sys.stderr)
+            return 1
     if not controls:
         text, _, _ = boot(rom, images["moving"], good, MOVING_LINES[-1])
         if FAIL in text or not all(
@@ -928,8 +999,10 @@ def main(argv):
                     "woken by two keys and gave them to a program in U, whose "
                     "picture is in the framebuffer to the pixel, in "
                     "%.2fs; the slide viewer in U showed %d slides on keys, "
-                    "each to the pixel; a program of the other ELF type ran too"
-                    % (seconds, len(screens)), boots=3)
+                    "each to the pixel; a program of the other ELF type ran too; "
+                    "%d stack overflows were reported from their guard pages"
+                    % (seconds, len(screens), len(OVERFLOWS)),
+                    boots=3 + len(OVERFLOWS))
         return 0
     for name, what, _, _, reason, broken in PLANTS:
         text, _, _ = boot(rom, images[name], good)
@@ -970,6 +1043,18 @@ def main(argv):
                   % (LANE, what, fault, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused: %s" % (what, fault))
+    # Without its guard a stack writes into the run below it and goes on; a
+    # trap entry that does not look at sp cannot report from a guard page.
+    for name, what, line in (
+            ("no-guard", "a static stack without its guard page",
+             FAIL + WROTE_THROUGH),
+            ("no-stack-test", "a trap entry without the stack test", NOT_NAMED)):
+        text = boot_overflow(rom, images[name], images["overflow1.dtb"], line)
+        if line not in text or OVERFLOW_REPORT in text:
+            print("FAIL %s-controls: %s was not refused: %r"
+                  % (LANE, what, text[-1500:]), file=sys.stderr)
+            return 1
+        print("control: %s: refused" % what)
     for name, what, _ in PROGRAM_PLANTS:
         text, _, _ = boot(rom, images[name], good)
         if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
@@ -979,8 +1064,8 @@ def main(argv):
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                   + len(wrong_decks()) + 2),
-                boots=4 + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                   + len(wrong_decks()) + 4),
+                boots=6 + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                 + len(wrong_decks()))
     return 0
 

@@ -3,6 +3,7 @@
 // lies in this image as PID 1 (#1563, program/first.tkb) and idles; keys wake
 // it through the PLIC (#1844 slice 27), and the program reads them. Before
 // that the program draws through /dev/fb0 on a framebuffer made of memory.
+// When the DTB asks for it, a kernel stack overflows instead (#2501).
 use "kernel/tests/riscv32_core/core_start.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/tests/riscv32_core/core_program.tkb";
@@ -86,6 +87,37 @@ fn soc_dtb_check() !{unsafe} {
     uart_puts(" harts "); uart_put_udec(harts);
     uart_puts("\n");
     kernel_log_end_fragment();
+}
+
+// core_probe.S.
+extern fn core_stack_descend(sp: usize, low: usize) !{unsafe};
+
+// GitHub issue #2501: overflow the stack that the DTB in the flash window asks
+// for, down to the middle of its guard page: 1 is the boot stack, from where it
+// stands, 2 a process's, whose run is the window's first slot, since a new
+// stack takes the lowest free one. The trap must end in the overflow report, so
+// a return is the failure.
+#[test_only]
+fn stack_overflow_asked() !{unsafe} {
+    let FdtDeviceRegionResult::Found(node) =
+        fdt_find_compatible_reg(SOC_DTB_ADDRESS, bs"takibi-test,stack-overflow") else {
+        FdtDeviceRegionResult::NotFound => { return; }
+        FdtDeviceRegionResult::Invalid => { return; }
+    };
+    if (node.base == 1) {
+        core_stack_descend(kernel_stack_read_sp(), boot_stack_run_bottom + PAGE_SIZE / 2);
+    } else {
+        match kernel_process_init_create() {
+            InitProcessCreateResult::Full => {}
+            InitProcessCreateResult::Created(init) => {
+                core_stack_descend(KERNEL_STACK_ALIAS_BASE + KERNEL_STACK_RUN_BYTES
+                                       - KERNEL_STACK_TOP_RESERVE,
+                                   KERNEL_STACK_ALIAS_BASE + PAGE_SIZE / 2);
+            }
+        }
+    }
+    kernel_boot_log("FAIL riscv32 core: a stack overflow wrote through the guard page\n");
+    while (true) {}
 }
 
 // Create processes until one is refused.
@@ -201,6 +233,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     kernel_process_execution_reset();
     kernel_boot_log("core: boot thread ready\n");
     soc_dtb_check();
+    stack_overflow_asked();
     let mut ok: bool = stack_round("first", RoundEnd::Pages, false);
     ok = stack_round("pages", RoundEnd::Pages, true) && ok;
     let (open, taken) = stack_window_counts();

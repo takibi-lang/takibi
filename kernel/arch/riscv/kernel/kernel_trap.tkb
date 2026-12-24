@@ -2,7 +2,8 @@
 // what each cause does once the memory and process core is linked. The
 // riscv32 harness, which has no process, uses trap.tkb instead; an image
 // links one of the two, since both define riscv_trap_entry, where entry.S
-// points stvec (direct mode).
+// points stvec (direct mode). Here that is kernel_trap.S's stack test, which
+// goes on to the generated riscv_trap_frame_entry.
 //
 // One vector takes both kinds of trap: the SoC's stvec is direct mode only.
 // kernel_trap.S parts them by scause's top bit, so that interrupts have a
@@ -14,11 +15,14 @@
 // process's kernel stack for a trap from U. No interrupt switches processes
 // yet, so every return is to the frame that came in.
 //
-// Current limitations (2026-12-23):
+// Current limitations (2026-12-24):
 // - No tick: the timer interrupt only disarms the timer.
 // - No world stop: one hart runs, so a stop reason stops the kernel.
 // - A trap from S that is not an interrupt is fatal and is reported from the
-//   stack it was taken on, so a kernel stack overflow faults again.
+//   stack it was taken on, unless sp is below that stack (#2501).
+// - A frame larger than a stack's reserved half (16 KiB) can step over the
+//   guard page into the next run, where the stack test sees a good sp. Before
+//   Sv32 is on, only the test stands, and only once something traps.
 use "kernel/arch/@/kernel/trap_frame.tkb";
 use "kernel/arch/@/kernel/csr_bits.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
@@ -30,12 +34,24 @@ use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/arch/@/kernel/user_entry.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/platform/soc_i9/intc.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/cpu_authority.tkb";
 
-exception_entry riscv_trap_entry {
+exception_entry riscv_trap_frame_entry {
     frame: TrapFrame;
     dispatch: riscv_trap_split;
 }
 extern fn riscv_trap_split(frame_sp: usize) -> usize;
+
+// kernel_trap.S enters here on this hart's overflow stack, with interrupts
+// masked, for a trap from S whose sp was below its stack. The CSRs still hold
+// that trap: nothing has trapped since.
+fn riscv_stack_overflow(sp: usize) !{unsafe} {
+    static_assert(KERNEL_STACK_SHIFT == 14 && PERCPU_STACK_GROUP_SHIFT == 16,
+                  "kernel_trap.S has these two shifts as numbers");
+    riscv_stack_overflow_evidence(read_tp(), sp, csrr_scause(), csrr_sepc(), csrr_stval());
+    kernel_stack_overflow_fail_stop(sp);
+}
 
 const SCAUSE_S_SOFTWARE_INTERRUPT: usize = 0x80000001;
 const SCAUSE_S_TIMER_INTERRUPT: usize = 0x80000005;

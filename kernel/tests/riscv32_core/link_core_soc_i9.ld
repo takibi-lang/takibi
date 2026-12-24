@@ -57,6 +57,13 @@ SECTIONS {
         . += 3 * 0x10000;
         percpu_stack_end = .;
     }
+    /* GitHub issue #2501: the lowest page of each run is a guard, which
+     * mm/mmu.tkb leaves unmapped in the text's megapage and the next one. */
+    ASSERT(boot_stack_run_bottom % 0x8000 == 0 &&
+           (percpu_stack_end - boot_stack_run_bottom) % 0x8000 == 0,
+           "the stack block must be whole 0x8000 runs for the guards")
+    ASSERT(((percpu_stack_end - 1) >> 22) <= (kernel_text_start >> 22) + 1,
+           "the stacks must end in the text's megapage or the next one")
     /* Harts 1-3 are never released in this image. */
     secondary_stacks = secondary_stack_base;
     . = ALIGN(4096);

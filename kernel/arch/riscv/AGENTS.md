@@ -57,6 +57,17 @@ nine. Code that depends on an ASID must hold on both. On the core
 `mmu_asid_bits` still reports nine: `kernel/mm/asid.tkb`'s numbers are then
 software's only, and `mmu_activate_root` flushes on every switch.
 
+## A trap with a bad sp
+
+The generated trap entry stores its frame through `sp` at once. With `sp` in
+a stack's unmapped guard page it would trap in itself, frame by frame, until
+`sp` has left the page. So in the linked kernel `stvec` points at
+`kernel_trap.S`'s stack test, which looks at bit 14 of `sp` for a trap from S
+and moves to the hart's overflow stack when it is clear (#2501). It touches no
+memory and has `sscratch` as its only spare register; keep it so. A new
+kernel stack must be the upper half of a 0x8000-aligned run, or every trap on
+it is reported as an overflow.
+
 ## Assembly is a leaf
 
 As on arm64: assembly called from Takibi returns to its caller, and a path
