@@ -2737,3 +2737,14 @@ One fence of the RISC-V lowering names more accesses: `fence ow, ow` for
 `fence w, ow`, four bytes as before. No riscv32 image has a DMA driver, so none
 contains it. The linked QEMU and RPi5 kernels are byte-identical to those of
 `b615412b7`, whose measurement stands. Adopted.
+
+## #2493 and #2485 joined with the ownership rules (linked images)
+
+The join of the two branches above against `b06020d0f`, the branch with the
+ownership rules on the common IR. Text falls by 384 bytes in the QEMU test
+image and 392 in the production image, and by 712 and 704 on the RPi5: the
+change of #2493, within alignment. Data, BSS, `usable_ram_start` and the size
+of every data symbol stay. The changes of the race windows are in test
+overlays only. No record, pool or lifetime changes, so the pool measurement of
+the previous review is reused. The compiler allocates 1006.7 M words for the
+QEMU kernel, 97 % of its budget, and 1106.9 M for the RPi5. Adopted.
