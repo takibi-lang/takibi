@@ -2711,3 +2711,22 @@ the tree before the change, so no image, storage class, pool or lifetime
 changes, and the pool measurement of the previous review is reused. The
 compiler allocates 1006.98 M words for the QEMU kernel, 0.02 % more, and
 1107.4 M for the RPi5.
+
+## #2493: the declared read order of device snapshots (linked images)
+
+Against `5489b005c` (linked images, `scripts/space_delta.py`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | -392 | -704 |
+| text, production | -392 | -704 |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+No data, BSS or read-only symbol changes its size. In the production images the
+used-ring snapshot shrinks from four functions of 1132 bytes to two of 820 on
+QEMU (1140 to 816 on the RPi5). On the RPi5 the xHCI event poll shrinks from
+888 bytes in seven functions to 588 in two, and each GEM descriptor peek grows
+from 216 to 280 bytes for its second refresh. No record, pool or lifetime
+changes, so there is nothing to measure at run time. An empty poll loads one
+field instead of an element. A found GEM descriptor costs one more invalidate;
+that cost was not timed. Adopted.
