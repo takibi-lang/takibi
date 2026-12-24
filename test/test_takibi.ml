@@ -45227,7 +45227,7 @@ let ir_interp_tests =
       "while (w < 3) { w = w + 1; if (w < 9 || yes(w < 9 && w != 7)) { continue; } }";
     short_circuit "control: the first operand has the temporary"
       "while (yes(w < 9 && w != 7) && w < 3) { w = w + 1; }";
-   
+
     (* GitHub issue #2274: the counter of `for x in slice` is a usize, not
        a value of the element's type. *)
     (* #2135: two shared borrows of one struct, and writes under its guard. *)
