@@ -3096,3 +3096,23 @@ riscv32, the test image of 8 MiB on QEMU: 845 KB of text, 34 KB of constants,
 framebuffer. 951 pages are left for the allocator, 8 more than before the
 rebase, and 109 processes fit, one more. After each reset every page and stack
 slot is back. Adopted.
+
+## #2495 riscv32 programs at fixed addresses (linked images)
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | -68 | -60 |
+| text, production | -68 | -60 |
+| data and BSS | 0 | 0 |
+
+arm64: six functions of the ELF loader change size; the largest change is
+`distro_elf_validate_with_length`, 68 bytes less on QEMU. No storage, pool or
+allocation changes, so the measurements of the sections before are reused.
+
+riscv32: the kernel's text grows by 1740 bytes, for the base of a file at fixed
+addresses and the search for the program header table; constants and unwind
+tables change by 12 bytes in sum. 951 pages for the allocator and 109 processes
+in 8 MiB are as before, and every page and stack slot comes back. The first
+program's own text and constants are 3526 bytes instead of 3881, although it
+does one check more: its strings and data need no functions that return their
+addresses. Its 12 KiB of pages stay.
