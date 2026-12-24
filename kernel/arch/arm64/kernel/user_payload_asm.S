@@ -192,6 +192,20 @@ shared_probe_mmap:
     svc     #0
     ret
 
+/* GitHub issue #2371: mmap(2) with all six arguments, in their order. */
+    .global file_probe_mmap
+    .type file_probe_mmap, %function
+file_probe_mmap:
+    mov     x8, #222
+    svc     #0
+    ret
+
+/* Runs the code at x0, which returns to the caller. */
+    .global file_probe_call
+    .type file_probe_call, %function
+file_probe_call:
+    br      x0
+
 /* Synchronous user faults for the signal conformance probe. A child
  * enters each helper, and its parent checks the signal in the wait status. */
     .global fault_probe_load_low

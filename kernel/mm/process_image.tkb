@@ -1002,19 +1002,19 @@ fn process_stack_top_page() -> usize {
 // on the fault of a page an mmap holds, the stack's on the fault of a page
 // inside its reservation (#198).
 //
-// The mmap region: 4096 pages (16 MiB) at a fixed base three quarters into
+// The mmap region: 16384 pages (64 MiB, #2371) at a fixed base three quarters into
 // the window, above the largest image pair DISTRO_ELF_SPAN_MAX admits and
-// its heap. Its pages are taken and given back one bit each in a per-root
-// bitmap (MmapRegionBitmap, below); brk never reaches it.
+// its heap. Its pages are taken and given back by bits in a per-root
+// record (MmapRegionBitmap, below); brk never reaches it.
 const MMAP_REGION_FIRST_PAGE: usize = 196608;
-const MMAP_REGION_PAGES: usize = 4096;
+const MMAP_REGION_PAGES: usize = 16384;
 // The lowest page the stack may ever occupy, one guard page above the mmap
 // region: MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES + 1 (asserted below).
 // The same for every image -- the static and dynamic paths used to differ
 // here (448 and 504) only because their heaps ended at different pages,
 // which a floor above every heap no longer cares about. Seeds
 // ProcessImageRecord.stack_low_page, which every reader goes through.
-const PROCESS_STACK_LOW: usize = 200705;
+const PROCESS_STACK_LOW: usize = 212993;
 
 fn process_layout_assumption() {
     static_assert(PROCESS_STACK_LOW == MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES + 1,
@@ -3224,11 +3224,15 @@ fn process_image_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     return sample;
 }
 
-// GitHub issue #1151: the mmap region's bitmap, one bit per region page
-// (bit k of word k / 64 is page MMAP_REGION_FIRST_PAGE + k), set while an
-// mmap holds the page. A held page with no PTE has not been touched yet and
-// reads as zero; the fault, or a syscall's user range, maps it then
-// (mmap_region_fault_in). munmap clears the bit and the PTE.
+// GitHub issue #1151: the mmap region's bitmaps, one bit per region page
+// (bit k of word k / 64 is page MMAP_REGION_FIRST_PAGE + k). `held` is set
+// while an mmap holds the page. A held page with no PTE has not been touched
+// yet and reads as zero; the fault, or a syscall's user range, maps it then
+// (mmap_region_fault_in). munmap clears the bits and the PTE.
+//
+// GitHub issue #2371: `from_file` is set beside `held` for a page of a file
+// mapping. Its bytes were copied when the mapping was made, so a missing PTE
+// is a page past the end of the file and is never filled with zeros.
 //
 // Current limitations (2026-10-28). Keep this list current as call sites
 // change.
@@ -3245,13 +3249,19 @@ fn process_image_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 // - A SHARED MAPPING IS POPULATED AT MMAP. Its pages must exist before a
 //   fork so that both roots map the same physical page; a page first
 //   touched after the fork would be private to each.
-const MMAP_REGION_WORDS: usize = 64;
+// - A FILE MAPPING IS A COPY MADE AT MMAP (#2371), one private page for each
+//   page of the file, whether it is touched or not. A later change of the
+//   file does not show in it, which Linux leaves unspecified. The fault path
+//   cannot read a disk: it runs with IRQs masked.
+// - A PAGE PAST THE END OF THE FILE is SIGSEGV when touched, not SIGBUS.
+const MMAP_REGION_WORDS: usize = 256;
 struct MmapRegionBitmap {
-    word: [u64; MMAP_REGION_WORDS]; // 64 pages a word on every target (#1931)
+    held: [u64; MMAP_REGION_WORDS]; // 64 pages a word on every target (#1931)
+    from_file: [u64; MMAP_REGION_WORDS];
 }
 private let mut mmap_region_pool: RegionPool(MmapRegionBitmap);
-// Eight 512-byte bitmaps to a page.
-const MMAP_REGION_CHUNK_PAGES: usize = 1;
+// Three records, of two 2 KiB bitmaps each, beside the pool's own words.
+const MMAP_REGION_CHUNK_PAGES: usize = 4;
 
 private fn mmap_region_pool_lock(pool: *RegionPool(MmapRegionBitmap) @ bitmaps)
         -> RegionPoolGuard(MmapRegionBitmap)[bitmaps] !{unsafe, acquires_lock_39_mmap_region_pool, single_instance_lock, no_handler_lock,
@@ -3435,18 +3445,28 @@ inline fn mmap_region_contains(page: usize) -> bool {
 private fn mmap_bitmap_held(bitmap: borrow &mut MmapRegionBitmap, offset: usize) -> bool {
     let at: usize = offset / 64;
     if (at < MMAP_REGION_WORDS) {
-        return ((bitmap.word[at] >> ((offset % 64) as u64)) & 1) == 1;
+        return ((bitmap.held[at] >> ((offset % 64) as u64)) & 1) == 1;
+    }
+    return false;
+}
+
+private fn mmap_bitmap_from_file(bitmap: borrow &mut MmapRegionBitmap, offset: usize) -> bool {
+    let at: usize = offset / 64;
+    if (at < MMAP_REGION_WORDS) {
+        return ((bitmap.from_file[at] >> ((offset % 64) as u64)) & 1) == 1;
     }
     return false;
 }
 
 private fn mmap_bitmap_set(bitmap: borrow &mut MmapRegionBitmap, offset: usize,
-                           held: bool) {
+                           held: bool, from_file: bool) {
     let at: usize = offset / 64;
     if (at < MMAP_REGION_WORDS) {
         let bit: u64 = (1 as u64) << ((offset % 64) as u64);
-        if (held) { bitmap.word[at] = bitmap.word[at] | bit; }
-        else { bitmap.word[at] = bitmap.word[at] & ~bit; }
+        bitmap.held[at] = bitmap.held[at] & ~bit;
+        bitmap.from_file[at] = bitmap.from_file[at] & ~bit;
+        if (held) { bitmap.held[at] = bitmap.held[at] | bit; }
+        if (from_file) { bitmap.from_file[at] = bitmap.from_file[at] | bit; }
     }
 }
 
@@ -3469,7 +3489,7 @@ must_use variant MmapRegionTake {
 
 // Takes `pages` contiguous free region pages, as high as they fit (Linux
 // maps top-down too). The pages hold no PTE: munmap and exec cleared them.
-fn mmap_region_take(root: usize @ identity, pages: usize) -> MmapRegionTake !{unsafe} {
+fn mmap_region_take(root: usize @ identity, pages: usize, from_file: bool) -> MmapRegionTake !{unsafe} {
     if (pages == 0 || pages > MMAP_REGION_PAGES) { return MmapRegionTake::Full; }
     let evidence = match process_image_record_ensure(root) {
         ProcessImageRecordReady::Missing => { return MmapRegionTake::Full; }
@@ -3492,10 +3512,8 @@ fn mmap_region_take(root: usize @ identity, pages: usize) -> MmapRegionTake !{un
         } else {
             run = run + 1;
             if (run == pages) {
-                for k: usize in 0..<MMAP_REGION_PAGES {
-                    if (k >= offset && k < offset + pages) {
-                        mmap_bitmap_set(bitmap, k, true);
-                    }
+                for k: usize in 0..<pages {
+                    mmap_bitmap_set(bitmap, offset + k, true, from_file);
                 }
                 mmap_region_unpin(pin);
                 return MmapRegionTake::Taken(MMAP_REGION_FIRST_PAGE + offset);
@@ -3510,7 +3528,8 @@ fn mmap_region_take(root: usize @ identity, pages: usize) -> MmapRegionTake !{un
 // held, whatever held them before (the caller cleared their PTEs, as
 // Linux's MAP_FIXED unmaps what it replaces). False when the range leaves
 // the region or no bitmap can be had.
-fn mmap_region_take_fixed(root: usize @ identity, first: usize, pages: usize) -> bool !{unsafe} {
+fn mmap_region_take_fixed(root: usize @ identity, first: usize, pages: usize,
+                          from_file: bool) -> bool !{unsafe} {
     if (pages == 0 || mmap_region_contains(first) == false ||
         pages > MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES - first) {
         return false;
@@ -3527,26 +3546,49 @@ fn mmap_region_take_fixed(root: usize @ identity, first: usize, pages: usize) ->
     };
     let bitmap: &mut MmapRegionBitmap = region_pin_record(pin);
     let offset: usize = first - MMAP_REGION_FIRST_PAGE;
-    for k: usize in 0..<MMAP_REGION_PAGES {
-        if (k >= offset && k < offset + pages) { mmap_bitmap_set(bitmap, k, true); }
-    }
+    for k: usize in 0..<pages { mmap_bitmap_set(bitmap, offset + k, true, from_file); }
     mmap_region_unpin(pin);
     return true;
 }
 
-// Whether an mmap holds region page `page` of this root.
-fn mmap_region_holds(root: usize, page: usize) -> bool !{unsafe} {
-    if (mmap_region_contains(page) == false) { return false; }
+// What an mmap holds region page `page` of this root for.
+must_use variant MmapRegionPage { Free; Anonymous; File; }
+
+fn mmap_region_page_of(root: usize, page: usize) -> MmapRegionPage !{unsafe} {
+    if (mmap_region_contains(page) == false) { return MmapRegionPage::Free; }
     let mut words: ProcessPoolHandleWords = mmap_region_words_of(root);
-    if (words.address == 0) { return false; }
+    if (words.address == 0) { return MmapRegionPage::Free; }
     let RegionPinned(MmapRegionBitmap)::Pinned(pin) =
             mmap_region_pin_words(&mmap_region_pool, words) else {
-        RegionPinned(MmapRegionBitmap)::Stale => { return false; }
+        RegionPinned(MmapRegionBitmap)::Stale => { return MmapRegionPage::Free; }
     };
     let bitmap: &mut MmapRegionBitmap = region_pin_record(pin);
     let held: bool = mmap_bitmap_held(bitmap, page - MMAP_REGION_FIRST_PAGE);
+    let from_file: bool = mmap_bitmap_from_file(bitmap, page - MMAP_REGION_FIRST_PAGE);
     mmap_region_unpin(pin);
-    return held;
+    if (held == false) { return MmapRegionPage::Free; }
+    if (from_file) { return MmapRegionPage::File; }
+    return MmapRegionPage::Anonymous;
+}
+
+fn mmap_region_holds(root: usize, page: usize) -> bool !{unsafe} {
+    match mmap_region_page_of(root, page) {
+        MmapRegionPage::Free => { return false; }
+        MmapRegionPage::Anonymous => { return true; }
+        MmapRegionPage::File => { return true; }
+    }
+}
+
+// The part of user pages [first, last] in the region, as offsets into it:
+// the first, and one past the last. Equal when there is none.
+private fn mmap_region_overlap(first: usize, last: usize) -> (usize, usize) {
+    let end: usize = MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES;
+    if (last < MMAP_REGION_FIRST_PAGE || first >= end || first > last) { return (0, 0); }
+    let mut from: usize = 0;
+    let mut to: usize = MMAP_REGION_PAGES;
+    if (first > MMAP_REGION_FIRST_PAGE) { from = first - MMAP_REGION_FIRST_PAGE; }
+    if (last < end) { to = last - MMAP_REGION_FIRST_PAGE + 1; }
+    return (from, to);
 }
 
 // munmap of region pages [first, last]: each held page's PTE goes (its
@@ -3562,11 +3604,11 @@ fn mmap_region_unmap(target: AddressSpaceRoot, first: usize, last: usize) !{unsa
         RegionPinned(MmapRegionBitmap)::Stale => { return; }
     };
     let bitmap: &mut MmapRegionBitmap = region_pin_record(pin);
-    for k: usize in 0..<MMAP_REGION_PAGES {
-        let page: usize = MMAP_REGION_FIRST_PAGE + k;
-        if (page >= first && page <= last && mmap_bitmap_held(bitmap, k)) {
-            address_space_pte_clear(target, page);
-            mmap_bitmap_set(bitmap, k, false);
+    let (from, to) = mmap_region_overlap(first, last);
+    for k: usize in from..<to {
+        if (mmap_bitmap_held(bitmap, k)) {
+            address_space_pte_clear(target, MMAP_REGION_FIRST_PAGE + k);
+            mmap_bitmap_set(bitmap, k, false, false);
         }
     }
     mmap_region_unpin(pin);
@@ -3615,7 +3657,8 @@ fn mmap_region_clone(source: usize, dest: usize @ identity,
     let source_bitmap: &mut MmapRegionBitmap = region_pin_record(from_pin);
     let dest_bitmap: &mut MmapRegionBitmap = region_pin_record(to_pin);
     for w: usize in 0..<MMAP_REGION_WORDS {
-        dest_bitmap.word[w] = source_bitmap.word[w];
+        dest_bitmap.held[w] = source_bitmap.held[w];
+        dest_bitmap.from_file[w] = source_bitmap.from_file[w];
     }
     mmap_region_unpin(to_pin);
     mmap_region_unpin(from_pin);
@@ -3628,6 +3671,7 @@ private fn mmap_region_page_in(target: AddressSpaceRoot,
         bitmap: borrow &mut MmapRegionBitmap, page: usize) -> bool {
     if (mmap_region_contains(page) == false ||
         mmap_bitmap_held(bitmap, page - MMAP_REGION_FIRST_PAGE) == false ||
+        mmap_bitmap_from_file(bitmap, page - MMAP_REGION_FIRST_PAGE) ||
         process_image_pte_read(target, page) != 0) {
         return false;
     }
@@ -3637,6 +3681,66 @@ private fn mmap_region_page_in(target: AddressSpaceRoot,
             let bytes = page_bytes(fresh);
             for i: usize in 0..<4096 { bytes[i] = 0; }
             return process_image_install_page_ordinary(target, fresh, page, user_protection_pte_flags(UserProtection::RwXn));
+        }
+    }
+}
+
+must_use variant MmapFileFill { Filled; PastEnd; NoMemory; Unreadable; }
+
+// Maps at region page `page`, which a file mapping holds and which has no
+// PTE, a copy of the file's bytes from `offset`, zeros after its end. This is
+// the one place a file's page comes from: a page cache (#1406) replaces it.
+// An executable page is made coherent before it is published.
+fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
+        mount: borrow &Ext2Mount, inode: usize, offset: usize,
+        protection: UserProtection) -> MmapFileFill !{unsafe} {
+    match page_alloc(PageOwnerTag::UserPage) {
+        PageAllocResult::OutOfMemory => { return MmapFileFill::NoMemory; }
+        PageAllocResult::Allocated(fresh) => {
+            let bytes = page_bytes(fresh);
+            for i: usize in 0..<PAGE_SIZE { bytes[i] = 0; }
+            let mut block: [u8; KERNEL_BLOCK_SIZE];
+            let mut copied: usize = 0;
+            let mut readable: bool = true;
+            let mut ended: bool = false;
+            while (readable && ended == false && copied < PAGE_SIZE) {
+                let at: usize = copied;
+                match ext2_read_file_chunk(mount, inode, offset + at, block as []u8) {
+                    Ext2ReadResult::Invalid => { readable = false; }
+                    Ext2ReadResult::Read(count) => {
+                        if (count > KERNEL_BLOCK_SIZE || count > PAGE_SIZE - at) {
+                            readable = false;
+                        } else {
+                            for i: usize in 0..<KERNEL_BLOCK_SIZE {
+                                let place: usize = at + i;
+                                if (i < count && place < PAGE_SIZE) {
+                                    bytes[place] = block[i];
+                                }
+                            }
+                            copied = at + count;
+                            ended = count == 0;
+                        }
+                    }
+                }
+            }
+            if (readable == false) {
+                page_free(fresh);
+                return MmapFileFill::Unreadable;
+            }
+            if (copied == 0) {
+                page_free(fresh);
+                return MmapFileFill::PastEnd;
+            }
+            match protection {
+                UserProtection::Rx => { user_code_sync_page(fresh); }
+                UserProtection::R => {}
+                UserProtection::RwXn => {}
+            }
+            if (process_image_install_page_ordinary(target, fresh, page,
+                    user_protection_pte_flags(protection))) {
+                return MmapFileFill::Filled;
+            }
+            return MmapFileFill::NoMemory;
         }
     }
 }
@@ -3679,10 +3783,10 @@ private fn mmap_region_populate(target: AddressSpaceRoot, address: usize,
     };
     let bitmap: &mut MmapRegionBitmap = region_pin_record(pin);
     let mut complete: bool = true;
-    for k: usize in 0..<MMAP_REGION_PAGES {
+    let (from, to) = mmap_region_overlap(first, last);
+    for k: usize in from..<to {
         let page: usize = MMAP_REGION_FIRST_PAGE + k;
-        if (complete && page >= first && page <= last &&
-            mmap_bitmap_held(bitmap, k) &&
+        if (complete && mmap_bitmap_held(bitmap, k) &&
             process_image_pte_read(target, page) == 0) {
             complete = mmap_region_page_in(target, bitmap, page);
         }

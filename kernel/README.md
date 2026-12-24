@@ -108,7 +108,7 @@ The current RPi5 kernel includes:
   the allocator's normalized runtime extent inventory);
 - ELF64 validation, static PIE loading, interpreter-aware PIE plus musl
   loading, initial Linux stack and auxv construction, `brk`, and bounded
-  anonymous `mmap` behavior;
+  `mmap` behavior, anonymous and of a private file copy;
 - the Linux AArch64 syscall subset reached by the current BusyBox, file, and
   socket workloads, plus a typed user-memory boundary (`kernel/mm/
   user_memory.tkb`) enforcing non-RWX process mappings -- see `SYSCALLS.md`
@@ -2072,8 +2072,9 @@ run, not a specification.
   handler and a terminating signal reach a process computing without
   syscalls at the return from its next timer interrupt
   (`kernel/SYSCALLS.md`).
-- **Memory.** `mmap` is anonymous-only through a heap-break cursor rather
-  than a real independent mapping. `mprotect` performs exactly one
+- **Memory.** `mmap` maps anonymous memory, and a file only privately, as a
+  copy made at `mmap` (#2371): there is no page cache (#1406) and no shared
+  file mapping. `mprotect` performs exactly one
   permission transition (`RW+XN` <-> `R+XN` on data, heap, and stack) and
   returns a real error for anything else. `munmap` is unsupported by
   design: the process arena is reclaimed as a unit.
