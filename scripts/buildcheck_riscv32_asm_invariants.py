@@ -30,6 +30,11 @@ user's tp), and every sret symbol stores it with `sw tp, K(sp)` after its
 dispatch call (if any) and before its return interval, with the same K: the frame's compiler-generated
 kernel_tp offset.
 
+User memory (#2065): before it calls dispatch, the trap entry clears
+sstatus.SUM, which a trap leaves as it was. A load reservation (#2064): every
+sret symbol executes an sc.w between its last call and its return interval,
+since neither a trap nor sret need end one.
+
 wfi (#1881, the #1875 lost wakeup): a wait loop that sets sstatus.SIE,
 tests a flag a trap handler sets, then runs wfi sleeps for good when the
 interrupt is taken between the test and the wfi. So
@@ -69,6 +74,7 @@ BRANCHES = {"bnez", "beqz", "beq", "bne", "blt", "bge", "bltu", "bgeu"}
 CALLS = {"jal", "jalr", "j", "tail", "call", "jr"}
 RETURN_CSRS = {"sepc", "sstatus", "sscratch"}
 SIE_BIT = 0x2
+SUM_BIT = 0x40000
 
 
 def disassemble(elf):
@@ -284,6 +290,8 @@ def sret_problems(insns, trap_entry):
     if srets == 0:
         problems.append("no sret in the image")
     problems += tp_problems(insns, trap_entry)
+    problems += window_problems(insns, trap_entry)
+    problems += reservation_problems(insns)
     return problems, srets
 
 
@@ -425,13 +433,64 @@ def tp_problems(insns, trap_entry):
     return problems
 
 
+def leaves_symbol(mnemonic, ops_text, sym):
+    target = TARGET_RE.search(ops_text)
+    return mnemonic in CALLS and target and target.group(1) != sym
+
+
+def window_problems(insns, trap_entry):
+    """The trap entry clears SUM before the dispatch call."""
+    loaded = {}
+    for _, mn, ops_text, sym in insns:
+        if sym != trap_entry:
+            continue
+        if leaves_symbol(mn, ops_text, sym):
+            break
+        ops = operands(ops_text)
+        if (mn == "csrrc" and ops[1:2] == ["sstatus"]
+                and loaded.get(ops[2], 0) & SUM_BIT):
+            return []
+        if mn == "lui":
+            loaded[ops[0]] = int(ops[1], 0) << 12
+        elif dest(mn, ops):
+            loaded[dest(mn, ops)] = 0
+    return ["%s calls dispatch without clearing sstatus.SUM: its handler "
+            "would run with user memory open" % trap_entry]
+
+
+def reservation_problems(insns):
+    """An sc.w between the last call and each return interval."""
+    problems = []
+    for i, (addr, mn, _, sym) in enumerate(insns):
+        if mn != "sret":
+            continue
+        ended = False
+        for _, m2, ops_text, s2 in insns[:i]:
+            if s2 != sym:
+                continue
+            if leaves_symbol(m2, ops_text, sym):
+                ended = False
+            elif m2.startswith("sc.w"):
+                ended = True
+            elif m2.startswith("lr.w"):
+                ended = False
+        if not ended:
+            problems.append("sret at %#x in %s: no sc.w after the last call, "
+                            "so a load reservation of the interrupted context "
+                            "may outlive the trap" % (addr, sym))
+    return problems
+
+
 GOOD = """\
 80000000 <trap_entry>:
 80000000:	csrrw	sp, sscratch, sp
+80000001:	lui	t1, 0x40
+80000002:	csrrc	t1, sstatus, t1
 80000004:	sw	t0, 0x10(sp)
 80000006:	lw	tp, 0x90(sp)
 80000008:	jal	0x80000100 <dispatch>
 8000000c:	mv	sp, a0
+8000000e:	sc.w	zero, t0, (sp)
 80000010:	lw	t0, 0x7c(sp)
 80000012:	sw	tp, 0x90(sp)
 80000014:	csrw	sepc, t0
@@ -449,6 +508,7 @@ GOOD = """\
 80000044:	mv	sp, a0
 80000045:	jal	0x80000100 <dispatch>
 80000046:	sw	tp, 0x90(sp)
+80000047:	sc.w	zero, t0, (sp)
 80000048:	lw	t0, 0x7c(sp)
 8000004c:	csrw	sepc, t0
 80000050:	lw	t0, 0x80(sp)
@@ -491,6 +551,14 @@ PLANTS = [
      ("80000006:	lw	tp, 0x90(sp)\n", "80000006:	nop\n")),
     ("the resume stores tp at another offset",
      ("80000046:	sw	tp, 0x90(sp)\n", "80000046:	sw	tp, 0x8c(sp)\n")),
+    ("a trap entry that leaves SUM as it was",
+     ("80000002:	csrrc	t1, sstatus, t1\n", "80000002:	csrr	t1, sstatus\n")),
+    ("a trap entry that clears another bit",
+     ("80000001:	lui	t1, 0x40\n", "80000001:	lui	t1, 0x80\n")),
+    ("a trap entry without an sc.w",
+     ("8000000e:	sc.w	zero, t0, (sp)\n", "8000000e:	nop\n")),
+    ("a resume without an sc.w",
+     ("80000047:	sc.w	zero, t0, (sp)\n", "80000047:	nop\n")),
     ("sp written twice",
      ("80000050:	lw	t0, 0x80(sp)\n", "80000050:	lw	sp, 0x80(sp)\n")),
 ]
@@ -617,7 +685,8 @@ def controls():
                 "SIE set again, a dispatch or an after_switch hook "
                 "reaching a SIE writer, a dispatch reaching an "
                 "indirect call, a foreign csrw, a branch out of the interval, "
-                "sp written twice, a missing tp reload, a tp store at "
+                "sp written twice, a handler with user memory open, a load "
+                "reservation that outlives the trap, a missing tp reload, a tp store at "
                 "another offset and an undeclared assembly entry are refused; "
                 "a flag loop calling the wait helper through a backward "
                 "auipc call is accepted, and SIE set in or under the loop, a "

@@ -61,10 +61,10 @@ software's only, and `mmu_activate_root` flushes on every switch.
 
 The generated trap entry stores its frame through `sp` at once. With `sp` in
 a stack's unmapped guard page it would trap in itself, frame by frame, until
-`sp` has left the page. So in the linked kernel `stvec` points at
-`kernel_trap.S`'s stack test, which looks at bit 14 of `sp` for a trap from S
-and moves to the hart's overflow stack when it is clear (#2501). It touches no
-memory and has `sscratch` as its only spare register; keep it so. A new
+`sp` has left the page. So the linked kernel's `exception_entry` has the
+stack_guard keys (#2511): the entry looks at bit 14 of `sp` less the frame for a
+trap from S, before any store, and moves to the hart's overflow stack when it is
+clear. A new
 kernel stack must be the upper half of a 0x8000-aligned run, or every trap on
 it is reported as an overflow.
 

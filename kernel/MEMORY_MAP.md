@@ -316,9 +316,9 @@ scripts of `kernel/tests/riscv32_core/` (#2501). `kernel/arch/riscv/mm/mmu.tkb`
 leaves the guard pages out of the leaf tables of the text's 4 MiB megapage and
 of the next one, which the block may reach into; the scripts assert that it
 ends there. The guards take no RAM of their own, since each run's lower half is
-reserved anyway, and the second leaf table is 4 KiB of BSS. The compiler has no
-stack test for the riscv32 trap entry, so `kernel_trap.S` tests bit 14 of `sp`
-before it and moves to the hart's overflow stack. The stacks of the riscv32
+reserved anyway, and the second leaf table is 4 KiB of BSS. The trap
+entry's stack guard (`kernel/arch/riscv/kernel/kernel_trap.tkb`) tests bit 14
+of `sp` and moves to the hart's overflow stack. The stacks of the riscv32
 harness images are smaller, have no runs and are not guarded.
 
 Process stacks use L1 indices 8 through 15, shared by every root (arm64; for

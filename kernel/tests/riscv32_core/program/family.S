@@ -1,7 +1,8 @@
 /* GitHub issue #1563: what family.tkb cannot say in Takibi: a system call with
  * a known word in every register, and a signal handler that overwrites every
  * register it may. Both leave what they saw in signal_area, whose word offsets
- * family.tkb repeats. */
+ * family.tkb repeats. GitHub issues #2063, #2064: also a system call without a
+ * stack, and one between a load-reserved and its store. */
     .equ AREA_COUNT, 0          /* handler runs */
     .equ AREA_SPOIL, 4          /* a word for the frame's end record, or 0 */
     .equ AREA_ENTRY, 8          /* a0, a1, a2, sp and ra at the handler */
@@ -88,3 +89,37 @@ signal_handler:
     .endr
     ret
     .size signal_handler, . - signal_handler
+
+/* call_without_stack(seen, hart): getpid with sp 0 and `hart` in tp, which is
+ * where the kernel keeps its own hart id. seen[0] and seen[1] are sp and tp
+ * after the call. The answer is getpid's. */
+    .global call_without_stack
+    .type call_without_stack, %function
+call_without_stack:
+    mv      t0, sp
+    mv      t1, tp
+    mv      t2, a0
+    mv      tp, a1
+    li      sp, 0
+    li      a7, 172
+    ecall
+    sw      sp, 0(t2)
+    sw      tp, 4(t2)
+    mv      sp, t0
+    mv      tp, t1
+    ret
+    .size call_without_stack, . - call_without_stack
+
+/* reservation_after_call(word): adds 1 to the word with LR and SC, and calls
+ * getpid between the two. 0 when the store was done. */
+    .global reservation_after_call
+    .type reservation_after_call, %function
+reservation_after_call:
+    mv      t0, a0
+    li      a7, 172
+    lr.w    t1, (t0)
+    addi    t1, t1, 1
+    ecall
+    sc.w    a0, t1, (t0)
+    ret
+    .size reservation_after_call, . - reservation_after_call

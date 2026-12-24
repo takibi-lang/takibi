@@ -120,8 +120,8 @@ let interrupt_event_asm ~notify triple =
    kind has a lowering.  Like [interrupt_event_asm], one function decides
    it for the type checker (which rejects the declaration on a configured
    target without one) and for codegen.  GitHub issue #1671 adds riscv32:
-   x1-x31 and sepc/sstatus/scause/stval, ending in sret, with only the
-   frame, dispatch and after_switch keys (Riscv32_frame). *)
+   x1-x31 and sepc/sstatus/scause/stval, ending in sret, with the frame,
+   dispatch, after_switch and stack_guard keys (Riscv32_frame). *)
 type exception_frame_kind = Aarch64_frame | Riscv32_frame
 
 let exception_frame_kind ~what triple =
@@ -137,8 +137,17 @@ let exception_frame_kind ~what triple =
    the others; codegen asserts the same decision. *)
 let exception_frame_key_lowered kind key =
   match kind with
-  | Aarch64_frame -> true
-  | Riscv32_frame -> List.mem key ["frame"; "dispatch"; "after_switch"]
+  | Aarch64_frame -> key <> "stack_guard_hart_shift"
+  | Riscv32_frame ->
+      List.mem key ["frame"; "dispatch"; "after_switch"; "stack_guard_shift";
+                    "stack_guard_stack"; "stack_guard_handler";
+                    "stack_guard_hart_shift"]
+
+(* Every kernel stack holds a word, so its size is at least one bit position
+   below the address's width. *)
+let exception_frame_address_bits = function
+  | Aarch64_frame -> 64
+  | Riscv32_frame -> 32
 
 let exception_frame_lowering ~what triple =
   Result.map (fun _ -> ()) (exception_frame_kind ~what triple)

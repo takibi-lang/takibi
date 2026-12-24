@@ -9264,8 +9264,8 @@ let gen_aarch64_exception_restore name frame after_switch =
     a "\tmov\tx0, sp\n\tbl\t%s\n" hook) after_switch;
   emit_exception_restore off total
 
-(* GitHub issue #1671: the riscv32 lowering, frame, dispatch and after_switch
-   (the type checker refuses every other key on riscv32). The trap has already
+(* GitHub issue #1671: the riscv32 lowering: frame, dispatch, after_switch and
+   the stack guard (the type checker refuses every other key on riscv32). The trap has already
    cleared sstatus.SIE; dispatch may set it (a syscall runs with interrupts
    open), so the entry clears it again before it leaves dispatch's stack. x2 (sp) is saved as the interrupted value (sp + total) and
    restored last, since every other load is sp-relative; t0 (x5) is the
@@ -9275,7 +9275,7 @@ let gen_aarch64_exception_restore name frame after_switch =
    the csrw of sepc and sstatus, and only loads follow them before sret.
    The saved sstatus was captured with SIE = 0 (the trap cleared it; SPIE
    holds the interrupted value), so writing it back keeps the mask. *)
-let riscv32_frame_csrs = ["sepc"; "sstatus"; "scause"; "stval"]
+let riscv32_frame_csrs = ["sepc"; "scause"; "stval"]
 
 (* GitHub issue #1675: tp is the hart's kernel tp (its hart id) while the
    hart runs in S. A return to U leaves it in the frame's kernel_tp word --
@@ -9284,6 +9284,11 @@ let riscv32_frame_csrs = ["sepc"; "sstatus"; "scause"; "stval"]
    before the return interval, which stays loads-only. *)
 let emit_riscv32_exception_restore name off total =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  (* GitHub issue #2064: end a load reservation of the interrupted context.
+     sret need not do it, and whoever ran since may have stored to the word;
+     an SC to any address does. If this one succeeds, it writes what is
+     there. *)
+  a "\tlw\tt0, 0(sp)\n\tsc.w\tzero, t0, (sp)\n";
   a "\tlw\tt0, %d(sp)\n\tandi\tt0, t0, 0x100\n\tbnez\tt0, .L%s_keep_tp\n"
     (off "sstatus") name;
   a "\tsw\ttp, %d(sp)\n.L%s_keep_tp:\n" (off "kernel_tp") name;
@@ -9312,19 +9317,36 @@ let emit_riscv32_after_switch after_switch =
    runs in U and 0 while it runs in S. The first swap gives a trap from U
    its kernel stack; a trap from S finds 0 and swaps back. After the save,
    sscratch is read and zeroed in one csrrw: it holds the interrupted user
-   sp (from U) or 0 (from S, where the interrupted sp is the frame's top). *)
-let gen_riscv32_exception_entry name frame dispatch after_switch =
+   sp (from U) or 0 (from S, where the interrupted sp is the frame's top).
+
+   GitHub issue #2063: that value is no test for "from U": a program may set
+   sp to 0. The second question is put to sstatus.SPP, which the trap sets.
+
+   GitHub issue #2511: the stack guard, as gen_aarch64_exception_entry has
+   it: bit [shift] of sp less the frame is set on a stack and clear below
+   one. A trap from U starts at the top of its stack and needs no test. From
+   S sp itself is the scratch register while sscratch holds it, so nothing is
+   written to memory. *)
+let gen_riscv32_exception_entry name frame dispatch after_switch guard =
   let (off, total) = exception_frame_offsets ~word:4 "exception_entry" name frame in
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n" name name;
   a "\tcsrrw\tsp, sscratch, sp\n\tbnez\tsp, .L%s_from_u\n" name;
-  a "\tcsrrw\tsp, sscratch, sp\n.L%s_from_u:\n\taddi\tsp, sp, -%d\n" name total;
+  Option.iter (fun (shift, _, _, _) ->
+    a "\tcsrr\tsp, sscratch\n\taddi\tsp, sp, -%d\n" total;
+    a "\tslli\tsp, sp, %d\n\tbgez\tsp, .L%s_stack_overflow\n" (31 - shift) name) guard;
+  a "\tcsrrw\tsp, sscratch, zero\n.L%s_from_u:\n\taddi\tsp, sp, -%d\n" name total;
   for i = 1 to 31 do
     if i <> 2 then a "\tsw\tx%d, %d(sp)\n" i (off (Printf.sprintf "x%d" i))
   done;
+  (* GitHub issue #2065: a trap leaves SUM as it was, so an interrupt in a
+     user copy would run its handler with user pages open. One csrrc closes
+     them and reads the interrupted value, which the frame keeps and the
+     return writes back. *)
+  a "\tli\tt1, 0x40000\n\tcsrrc\tt1, sstatus, t1\n\tsw\tt1, %d(sp)\n" (off "sstatus");
   (* From U (t0 is the user sp): reload the kernel tp the return to U left
      in kernel_tp (#1675). From S, tp already is the kernel's. *)
-  a "\tcsrrw\tt0, sscratch, zero\n\tbeqz\tt0, .L%s_from_s\n" name;
+  a "\tcsrrw\tt0, sscratch, zero\n\tandi\tt1, t1, 0x100\n\tbnez\tt1, .L%s_from_s\n" name;
   a "\tlw\ttp, %d(sp)\n\tj\t.L%s_sp_saved\n" (off "kernel_tp") name;
   a ".L%s_from_s:\n\taddi\tt0, sp, %d\n.L%s_sp_saved:\n\tsw\tt0, %d(sp)\n"
     name total name (off "x2");
@@ -9338,7 +9360,16 @@ let gen_riscv32_exception_entry name frame dispatch after_switch =
      here. An interrupt after the csrw of sepc would overwrite it. *)
   a "\tcsrci\tsstatus, 2\n\tmv\tsp, a0\n";
   emit_riscv32_after_switch after_switch;
-  emit_riscv32_exception_restore name off total
+  emit_riscv32_exception_restore name off total;
+  (* Nothing is resumed from here, so a0 and t0 are free. The trap cleared
+     SIE. The handler gets the sp that failed the test, and runs on this
+     hart's copy of the named stack: tp is the hart id, since the trap came
+     from S. If it ever returned, there would be nothing to go back to. *)
+  Option.iter (fun (_, stack, handler, hart_shift) ->
+    a ".L%s_stack_overflow:\n\tcsrrw\ta0, sscratch, zero\n\taddi\ta0, a0, -%d\n"
+      name total;
+    a "\tslli\tt0, tp, %d\n\tlla\tsp, %s\n\tadd\tsp, sp, t0\n" hart_shift stack;
+    a "\tmv\ts0, zero\n\tcall\t%s\n\tj\t.\n" handler) guard
 
 (* Reached by an ordinary call with the frame address in a0. SIE is masked
    before sp moves to the frame, for the same reason the AArch64 restore
@@ -9357,7 +9388,7 @@ let exception_frame_kind what =
   | Ok kind -> kind
   | Error message -> raise (Error message)
 
-let gen_exception_entry name frame dispatch tail before after_switch guard dispatch_stack =
+let gen_exception_entry name frame dispatch tail before after_switch guard hart_shift dispatch_stack =
   match exception_frame_kind "exception_entry" with
   | Target_info.Aarch64_frame ->
       gen_aarch64_exception_entry name frame dispatch tail before after_switch guard dispatch_stack
@@ -9366,12 +9397,18 @@ let gen_exception_entry name frame dispatch tail before after_switch guard dispa
       if (tail <> None && not (lowered "tail"))
          || (before <> None && not (lowered "before"))
          || (after_switch <> None && not (lowered "after_switch"))
-         || (guard <> None && not (lowered "stack_guard_shift"))
          || (dispatch_stack <> None && not (lowered "dispatch_stack")) then
         raise (Error (Printf.sprintf
           "BUG: exception_entry '%s' uses a key riscv32 has no lowering for \
            -- type_inf.ml should have already rejected this" name));
-      gen_riscv32_exception_entry name frame dispatch after_switch
+      let guard = match guard, hart_shift with
+        | Some (shift, stack, handler), Some hart ->
+            Some (shift, stack, handler, hart)
+        | None, None -> None
+        | _ -> raise (Error (Printf.sprintf
+            "BUG: exception_entry '%s' has a part of a stack guard -- \
+             type_inf.ml should have already rejected this" name)) in
+      gen_riscv32_exception_entry name frame dispatch after_switch guard
 
 let gen_exception_restore name frame after_switch =
   match exception_frame_kind "exception_restore" with
@@ -9908,7 +9945,8 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
         and before = ref None
         and after_switch = ref None in
         let guard_shift = ref None and guard_stack = ref None
-        and guard_handler = ref None and dispatch_stack = ref None in
+        and guard_handler = ref None and dispatch_stack = ref None
+        and guard_hart_shift = ref None in
         List.iter (function
           | ("frame", v) -> frame := v
           | ("dispatch", v) -> dispatch := v
@@ -9919,12 +9957,13 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
           | ("stack_guard_shift", v) -> guard_shift := Const_env.find v
           | ("stack_guard_stack", v) -> guard_stack := Some v
           | ("stack_guard_handler", v) -> guard_handler := Some v
+          | ("stack_guard_hart_shift", v) -> guard_hart_shift := Const_env.find v
           | _ -> ()) fields;
         let guard = match (!guard_shift, !guard_stack, !guard_handler) with
           | (Some sh, Some st, Some h) -> Some (sh, st, h)
           | _ -> None
         in
-        gen_exception_entry name !frame !dispatch !tail !before !after_switch guard !dispatch_stack
+        gen_exception_entry name !frame !dispatch !tail !before !after_switch guard !guard_hart_shift !dispatch_stack
     | ExceptionRestoreDef (name, fields, _) ->
         let frame = ref "" and after_switch = ref None in
         List.iter (function

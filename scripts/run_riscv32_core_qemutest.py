@@ -31,7 +31,8 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     (#1628), and which carries an ext2 image with the slide file: keys change its slides, and QEMU writes out the device's memory at
     each of its prompts, which must be that slide of the slide file, to the
     pixel. A fourth has program/family.tkb in the viewer's place (#1563): it
-    forks, waits and takes signals, and says a line for each part that passed.
+    forks, waits and takes signals, traps with sp 0 and another hart's number in
+    tp (#2063), and says a line for each part that passed.
     A fifth has program/files.tkb there: it reads the files of an ext2 image
     that root_image makes and the kernel embeds, asks for their status, and is
     refused whatever would change one, with the errors of a Linux whose root is
@@ -76,7 +77,8 @@ segment whose size wraps 2^32, both of which must be refused before they run.
 Both runs also boot the kernel with a DTB that asks it to overflow its boot
 stack, and one that asks for a process's (#2501): each must end in the report
 that names the stack and the hart. --controls plants a static stack without its
-guard page and a trap entry that does not look at sp.
+guard page, a trap entry that does not look at sp, and a kernel that keeps the
+tp of a program without a stack.
 
 Every boot starts in RAM that is not 0 (harness.used_ram, #2514); --controls
 plants an entry that leaves the static stacks' preempt words as they are."""
@@ -111,17 +113,13 @@ BLOCK_ABSENT = "kernel/platform/soc_i9/block_absent.tkb"
 BLOCK_MEMORY = "kernel/platform/soc_i9/block_memory.tkb"
 ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
            "riscv_trap_exception", "riscv_trap_interrupt",
-           "riscv_stack_overflow",
            "__udivdi3", "__umoddi3"] + [
     "kernel_idle_%s_reenter" % why
     for why in ("exit", "block", "yield", "tick", "boot")]
 # What the assembly enters, and where a wfi may stand: the kernel harness's
 # names, the two trap roots, and neutral code's park.
-# The generated trap entry; riscv_trap_entry is kernel_trap.S's test before it.
-TRAP_ENTRY = "riscv_trap_frame_entry"
-ASM_ENTRIES = (harness.ASM_ENTRIES.replace(harness.TRAP_ENTRY, TRAP_ENTRY)
-               + harness.USER_ENTRY_ENTRIES + " riscv_trap_exception "
-               "riscv_trap_interrupt riscv_stack_overflow")
+ASM_ENTRIES = (harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
+               + " riscv_trap_exception riscv_trap_interrupt")
 WFI_SYMBOLS = (harness.WFI_SYMBOLS + " cpu_wait_for_interrupt")
 MODE = b"takibi kernel: S-mode\n"
 READY = b"core: boot thread ready"
@@ -190,7 +188,8 @@ FAMILY_LINES = [b"family: %s\n" % part for part in (
     b"fork shares a device", b"a handler returns", b"a handler in a child",
     b"a handler on another stack", b"blocked signals wait",
     b"default actions kill", b"a wait is interrupted",
-    b"a child's end is a signal")]
+    b"a child's end is a signal", b"a reservation ends at a trap",
+    b"a call without a stack")]
 # Faults in the kernel's sources: name, what, {file: (text, replacement)}, and
 # what the transcript must hold.
 FAMILY_PLANTS = [
@@ -324,7 +323,19 @@ OVERFLOW_REPORT = b"kernel stack: OVERFLOW at exception entry (issue #377) sp="
 WROTE_THROUGH = b"a stack overflow wrote through the guard page\n"
 STACK_SYMBOLS = "kernel/kernel/stack_symbols.tkb"
 KERNEL_TRAP = "kernel/arch/riscv/kernel/kernel_trap.S"
-STACK_TEST = "    bgez    sp, 2f\n"
+# The trap entry's stack guard is the compiler's; the control declares none.
+TRAP_DECLARATION = "kernel/arch/riscv/kernel/kernel_trap.tkb"
+STACK_GUARD = """    stack_guard_shift: KERNEL_STACK_SHIFT;
+    stack_guard_stack: overflow_stack_top;
+    stack_guard_hart_shift: PERCPU_STACK_GROUP_SHIFT;
+    stack_guard_handler: riscv_stack_overflow;
+"""
+# GitHub issue #2063: what the generated entry did for a trap from U with sp 0,
+# done by the dispatch that it calls: the program's tp stays.
+SPLIT = "riscv_trap_split:\n"
+KEPT_TP = (SPLIT + "    lw      t0, 4(a0)\n    bnez    t0, 9f\n"
+           "    lw      tp, 12(a0)\n9:\n")
+WRONG_HART = b"family: a reservation ends at a trap\n"
 ENTRY = "kernel/arch/riscv/boot/entry.S"
 PREEMPT_CLEAR = "    sw    zero, -16(t0)\n"
 PREEMPT_STOP = b"riscv invariant stop: origin=1 "
@@ -595,15 +606,18 @@ def frame_fault(frame):
 
 
 def planted_texts(files):
-    """{path: text} of a plant's files, {path: (text, replacement)}."""
+    """{path: text} of a plant's files, {path: (text, replacement)}, or a
+    list of such pairs."""
     texts = {}
-    for path, (needle, plant) in files.items():
+    for path, changes in files.items():
         with open(os.path.join(ROOT, path)) as f:
             source = f.read()
-        if source.count(needle) != 1:
-            raise SystemExit("FAIL %s-controls: %r not once in %s"
-                             % (LANE, needle, path))
-        texts[path] = source.replace(needle, plant)
+        for needle, plant in changes if isinstance(changes, list) else [changes]:
+            if source.count(needle) != 1:
+                raise SystemExit("FAIL %s-controls: %r not once in %s"
+                                 % (LANE, needle, path))
+            source = source.replace(needle, plant)
+        texts[path] = source
     return texts
 
 
@@ -675,7 +689,7 @@ def build(takibi, out, main_text=None, main=MAIN, soc=False, cwd=ROOT,
     harness.run([sys.executable, os.path.join(
         ROOT, "scripts", "buildcheck_riscv32_asm_invariants.py"), elf,
         "--takibi-object", obj, "--asm-entries", ASM_ENTRIES, "--trap-entry",
-        TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS] + objects)
+        harness.TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS] + objects)
     if soc:
         image = os.path.join(out, "kernel.bin")
         harness.run(["llvm-objcopy-20", "-O", "binary", elf, image])
@@ -1207,8 +1221,12 @@ def build_images(takibi, out, controls):
         images[name] = build(takibi, os.path.join(out, name),
                              source.replace(needle, plant))
     guardless = {STACK_SYMBOLS: ("return pa >= low &&", "return pa > high &&")}
+    # riscv_stack_overflow is then nobody's callee: the plant removes it too.
+    with open(os.path.join(ROOT, TRAP_DECLARATION)) as f:
+        handler = re.search(r"^fn riscv_stack_overflow\(.*?^}\n", f.read(), re.S | re.M)
+    testless = {TRAP_DECLARATION: [(STACK_GUARD, ""), (handler.group(), "")]}
     for name, files in [(name, files) for name, _, files, _, _ in FB_PLANTS] + [
-            ("no-guard", guardless)]:
+            ("no-guard", guardless), ("no-stack-test", testless)]:
         texts = planted_texts(files)
         with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
             images[name] = build(takibi, os.path.join(out, name),
@@ -1220,11 +1238,14 @@ def build_images(takibi, out, controls):
                             cwd=planted_tree(tmp, planted_texts(files)))
         images[name] = other_program_image(
             planted, other, programs["viewer"], programs[other])
-    for name, files in (("no-stack-test", {KERNEL_TRAP: (STACK_TEST, "")}),
-                        ("no-preempt-word", {ENTRY: (PREEMPT_CLEAR, "")})):
+    for name, core, files in (
+            ("no-preempt-word", "kernel", {ENTRY: (PREEMPT_CLEAR, "")}),
+            ("kept-tp", "slides", {KERNEL_TRAP: (SPLIT, KEPT_TP)})):
         images[name] = build(takibi, os.path.join(out, name),
-                             obj=os.path.join(out, "kernel", "core.o"),
+                             obj=os.path.join(out, core, "core.o"),
                              asm=planted_texts(files))
+    images["kept-tp"] = other_program_image(
+        images["kept-tp"], "family", programs["viewer"], programs["family"])
     return images
 
 
@@ -1375,6 +1396,13 @@ def main(argv):
                   % (LANE, what, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
+    # GitHub issue #2063: the kernel takes the program's tp for its hart id.
+    text, _ = boot_lines(rom, images["kept-tp"], good, PREEMPT_STOP)
+    if WRONG_HART not in text or PREEMPT_STOP not in text:
+        print("FAIL %s-controls: a kernel that keeps the tp of a program without "
+              "a stack was not refused: %r" % (LANE, text[-1500:]), file=sys.stderr)
+        return 1
+    print("control: a kernel that keeps the tp of a program without a stack: refused")
     # GitHub issue #2514: passes when RAM starts as 0, as the board's does not.
     text = boot_overflow(rom, images["no-preempt-word"], good, PREEMPT_STOP)
     if MODE not in text or PREEMPT_STOP not in text or PASS_KEY in text:
@@ -1391,8 +1419,8 @@ def main(argv):
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                   + sum(len(plants) for _, plants, _ in OTHERS) + len(wrong_decks()) + 5),
-                boots=10 + sum(len(plants) for _, plants, _ in OTHERS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                   + sum(len(plants) for _, plants, _ in OTHERS) + len(wrong_decks()) + 6),
+                boots=11 + sum(len(plants) for _, plants, _ in OTHERS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                 + len(wrong_decks()))
     return 0
 

@@ -180,6 +180,12 @@ TRAP_RETURN_ADDRESS_FAIL = BOOT + (b"FAIL riscv32 frames: frame_return_address"
                                    b" is not the ebreak\n")
 TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
                                 b" is not the trapped sstatus\n")
+# GitHub issue #2065: the breakpoint hook planted to open the user-access
+# window, as a trap entry that leaves SUM alone would hand it over.
+WINDOW_READ = "    breakpoint_live_state = csrr_sstatus();\n"
+WINDOW_OPEN = "    csrw_sstatus(csrr_sstatus() | PROBE_WINDOW_OPEN);\n" + WINDOW_READ
+TRAP_WINDOW_FAIL = BOOT + (b"FAIL riscv32 frames: a trap left the user-access"
+                           b" window open\n")
 RING_PASS = TRAPS_PASS + b"PASS riscv32 ipi: ring 0 1 2 3 0\n"
 TIMERS_PASS = RING_PASS + b"PASS riscv32 timers: every hart ticked on its own timer\n"
 TIMERS_FAIL = RING_PASS + b"FAIL riscv32 timers: a hart did not tick on its own timer\n"
@@ -1079,6 +1085,11 @@ def main(argv):
     sepc_next = build_planted_arch(takibi, lane, out, "frame-resume-sepc",
                                    FRAME_RESUME, FRAME_RESUME_USE, main_text,
                                    FRAME_RESUME_SEPC, FRAME_RESUME_SEPC_NEXT)
+    if main_text.count(WINDOW_READ) != 1:
+        raise SystemExit("FAIL %s-controls: %r not once in %s"
+                         % (lane, WINDOW_READ, MAIN))
+    window_open = build_kernel(takibi, os.path.join(out, "window-open"),
+                               main_text=main_text.replace(WINDOW_READ, WINDOW_OPEN))
     sstatus_next = build_planted_arch(takibi, lane, out,
                                       "frame-resume-sstatus", FRAME_RESUME,
                                       FRAME_RESUME_USE, main_text,
@@ -1164,6 +1175,8 @@ def main(argv):
              sepc_next, TRAP_RETURN_ADDRESS_FAIL, TIMEOUT, False),
             ("a saved state read from s0 prints its FAIL line", rom,
              sstatus_next, TRAP_SAVED_STATE_FAIL, TIMEOUT, False),
+            ("a handler with the user-access window open prints its FAIL line",
+             rom, window_open, TRAP_WINDOW_FAIL, TIMEOUT, False),
             ("an unhandled S-mode access fault prints the exception "
              "evidence and parks", rom, access_fault, access_fault_evidence,
              TIMEOUT, True),

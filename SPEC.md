@@ -6540,7 +6540,8 @@ moved across functions.
   hand-written assembly body. `after_switch` is optional and has the same
   masked, post-SP-switch `fn(usize)` contract as on `exception_entry`.
 - On `riscv32*` targets (GitHub issue #1671) `exception_entry` takes only
-  `frame`, `dispatch` and `after_switch`, and `exception_restore` takes
+  `frame`, `dispatch`, `after_switch` and the stack-guard keys (below), and
+  `exception_restore` takes
   `frame` and `after_switch`; every other key is a type error naming the
   target. The frame struct must be `struct
   packed` with exactly the `usize` fields `x1`..`x31` (x0 is hardwired
@@ -6551,7 +6552,12 @@ moved across functions.
   (#1844), moves `sp` to the returned frame, writes `sepc` and
   `sstatus` back, reloads the registers with `x2` last, and executes
   `sret`. The trap already cleared `sstatus.SIE`, and the saved `sstatus`
-  carries SIE = 0, so the save and the restore run masked. With
+  carries SIE = 0, so the save and the restore run masked. The entry also
+  clears `sstatus.SUM`, which a trap leaves as it was, so `dispatch` never
+  runs with user pages open; the frame keeps the interrupted value and the
+  restore writes it back (#2065). Every restore begins with an `sc.w` to the
+  frame, which ends a load reservation of the interrupted context: `sret`
+  need not end it (#2064). With
   `after_switch`, the entry calls the hook with the new `sp`, clears SIE
   once more and restores (#1841). `exception_restore` takes
   the frame address in `a0`, clears `sstatus.SIE` before moving `sp`, calls
@@ -6560,7 +6566,8 @@ moved across functions.
   in S. The entry swaps `sp` with `sscratch` and swaps back if the result
   is 0 (a trap from S); after the save it reads and zeroes `sscratch`, so
   the `x2` field is the interrupted user `sp` (from U) or the kernel `sp`
-  above the frame (from S). A restore whose saved `sstatus.SPP` is 0 (a
+  above the frame (from S). The saved `sstatus.SPP` tells the two apart
+  there, since a program may trap with `sp` = 0 (#2063). A restore whose saved `sstatus.SPP` is 0 (a
   return to U) first writes the address just above the frame into
   `sscratch`, so a frame resumed into U must sit at the top of its kernel
   stack. Boot code sets `sscratch` to 0 before the first trap. `tp` is the
@@ -6569,6 +6576,14 @@ moved across functions.
   the return interval, and an entry from U reloads `tp` from the new
   frame's `kernel_tp`, which is the same word because both frames sit at
   the top of the kernel stack. Boot code sets `tp` before the first trap.
+  The stack guard (#2511) has the three keys and the stack discipline
+  described above, and a fourth, `stack_guard_hart_shift: CONST_NAME;`:
+  hart `tp` runs the handler on the stack whose top is `stack_guard_stack +
+  (tp << stack_guard_hart_shift)`. The four are given together or not at all
+  (AArch64 finds a core's stack through `TPIDR_EL1` and refuses the fourth),
+  and both shifts must be bit positions in a 32-bit address. Only a trap from
+  S is tested, before anything is stored: a trap from U starts at the top of
+  its kernel stack. The handler runs with `sstatus.SIE` clear.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding

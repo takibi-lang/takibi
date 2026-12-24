@@ -497,6 +497,35 @@ private fn child_signal() -> usize !{unsafe} {
     return 0;
 }
 
+extern fn call_without_stack(seen: usize, hart: usize) -> usize;
+extern fn reservation_after_call(word: usize) -> usize;
+private let mut seen: [u32; 2];
+
+// GitHub issue #2063: a trap is from U whatever sp the program has. The kernel
+// must run on its own stack with its own hart id, in this call and in the next
+// one, and must not leave its stack's address in sp.
+private fn call_with_no_stack() -> usize !{unsafe} {
+    let pid: usize = me();
+    for hart: usize in 1..<4 {
+        if (call_without_stack((seen as *u32) as usize, hart) != pid) { return 1; }
+        if (seen[0] != 0) { return 2; }
+        if (seen[1] != hart as u32) { return 3; }
+        let child: usize = fork();
+        if (child == 0) { leave(90); }
+        if (wait_for(P_PID, child, WEXITED) != 0 || ended(child, 90) == false) { return 4; }
+    }
+    return 0;
+}
+
+// GitHub issue #2064: a reservation does not outlive a trap, during which
+// another process may have run and stored to the word.
+private fn reservation_ends() -> usize !{unsafe} {
+    page[0] = 5;
+    if (reservation_after_call((page as *u32) as usize) == 0) { return 1; }
+    if (page[0] != 5) { return 2; }
+    return 0;
+}
+
 fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "fork copies", fork_copies()) == false) { return 1; }
     if (part("family", "wait refusals", wait_refusals()) == false) { return 2; }
@@ -510,5 +539,7 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "default actions kill", default_kills()) == false) { return 10; }
     if (part("family", "a wait is interrupted", wait_interrupted()) == false) { return 11; }
     if (part("family", "a child's end is a signal", child_signal()) == false) { return 12; }
+    if (part("family", "a reservation ends at a trap", reservation_ends()) == false) { return 13; }
+    if (part("family", "a call without a stack", call_with_no_stack()) == false) { return 14; }
     return 60;
 }
