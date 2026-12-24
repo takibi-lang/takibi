@@ -44499,7 +44499,7 @@ let ir_ownership_tests =
     accepted "undecided: held in a loop without an exit"
       ["held in a loop without an exit: t, all paths"]
       "fn f(c: bool) { let t = tok(); if (c) { while (true) { } } done(t); }";
-    refused "undecided: a loop is left while an outer owner is held"
+    refused "accepted from the switch on: a loop is left while an outer owner is held"
       "still pending at this break" []
       "fn f(c: bool) { let t = tok(); while (true) { if (c) { break; } } done(t); }";
     (* A slice that outlives its owner is a matter of borrows; the list of

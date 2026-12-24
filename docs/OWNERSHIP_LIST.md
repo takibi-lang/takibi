@@ -33,8 +33,8 @@ main.exe FILES ... --internal-ir-ownership list.tsv -o out.o
 | lost: overwritten | another value is stored over it |
 | lost: scope ends, lost: return | its storage ends while it is still there |
 | lost: result not used | a call's result that nothing takes |
-| held at a call that does not return | undecided, see below |
-| held in a loop without an exit | undecided, see below |
+| held at a call that does not return | right only at a stop of the kernel, see below |
+| held in a loop without an exit | see below |
 
 Only linear and `must_use` values can be lost. An affine value may be dropped.
 
@@ -87,22 +87,25 @@ rules for ownership and for handles are compared.
 | one call borrows a value and consumes it | refuses | no row; the borrow list has it | belongs to borrows |
 | `let Place::Empty = place_put(...)` where the place may be full | refuses | no row | not followed: the content of a place |
 | a linear `let` without a value, an assignment to a `sink` parameter, a missing `return` | refuses | no row | a rule of form, which stays in the type checker |
-| code after a call that does not return | checks it | does not: it is never reached | undecided |
+| code after a call that does not return | checks it | does not: it is never reached | decided, see below |
 
 In the maintained tree (both kernels, their production images, the riscv32
-kernels, the EL0 programs and `linux_user`) the list has rows only for the
-undecided forms below. A planted #1746 is listed in both kernels, and a
+kernels, the EL0 programs and `linux_user`) the list has rows only for
+"held at a call that does not return" and "held in a loop without an exit". A planted #1746 is listed in both kernels, and a
 planted #1779 with the handle of a process in the QEMU kernel.
 
-## Undecided
+## Decided for the switch
 
-| Program | The compiler today | This list | In the maintained tree |
-| --- | --- | --- | --- |
-| an owner from outside of a loop is consumed and the loop is left | refused, as `SPEC.md` says | no row | cannot be there |
-| a loop is left by `break` while an owner from outside is held | refused, as `SPEC.md` says | no row | cannot be there |
-| an owner is held at a call that does not return | accepted when it comes from an outer block; refused when it was declared in the same block, or is a parameter and the function ends there | a row | every one calls `kernel_invariant_stop` or `kernel_invariant_stop_with_frame` |
-| an owner is held in a loop without an exit | the same | a row | the framebuffer in the main of a riscv32 test kernel, when there is no console |
-| code after a call that does not return, or after a loop without an exit | checked | no row, it is never reached | returns, and values made only for them, after a stop or after such a loop |
+The maintainer decided these four on 2026-12-24 (GitHub issue #2136). The
+compiler still behaves as the second column says, and the list still has its
+rows: they hold when this analysis refuses programs.
+
+| Program | The compiler today | This list | Decided | In the maintained tree |
+| --- | --- | --- | --- | --- |
+| an owner is held at a call that does not return | accepted when it comes from an outer block; refused when it was declared in the same block, or is a parameter and the function ends there | a row | accepted only at a declared stop of the kernel | every one calls `kernel_invariant_stop` or `kernel_invariant_stop_with_frame` |
+| an owner is held in a loop without an exit | the same | a row | refused | the framebuffer in the main of a riscv32 test kernel, when there is no console |
+| an owner from outside of a loop is consumed and the loop is left, or a `break` is taken while one is held | refused, as `SPEC.md` says | no row | accepted when it is right on every path | cannot be there |
+| code after a call that does not return, or after a loop without an exit | checked | no row, it is never reached | not judged | returns, and values made only for them, after a stop or after such a loop |
 
 ## The content of a place
 
