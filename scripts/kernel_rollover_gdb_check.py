@@ -22,6 +22,14 @@ would meet while another core's rollover held the stop. The repaired kernel
 retries, rolls over, prints how many Busy answers it waited out, and the boot
 goes on to finish. The kernel that fail-stopped prints an oops instead.
 
+GitHub issue #2026, the third answer: the prepare succeeded, and another core
+finished a rollover before the commit. In up to COMMIT_ROLLS commits of each
+caller, until the boot's shell is there, gdb advances the generation at the commit's entry, which is all that the commit
+can see of such a rollover; no number is given out twice, because the
+counter is left alone. Every caller has to prepare again, or give the process
+back with the outgoing one still Running. The kernel that took the answer for
+an error stopped in the first one that keeps its process.
+
 GitHub issue #1946, staged first in the same boot because gdb is attached
 before the secondaries start: core 0 waits up to one second of wall time for
 core 1 to report, for its first tick, and for a tick while core 0's IRQs are
@@ -84,6 +92,22 @@ WAITS = (
     ("masked tick", "secondary_tick_value_for",
      "secondary_ticks_independent_for", "disable_irq", 2),
 )
+
+# Who commits an activation, and through which function. Each one meets a
+# generation that moved after its prepare, up to COMMIT_ROLLS times and at least
+# once: the first ones come from the boot's fixtures, and the scheduler's and
+# the blocking switch are rare once the machine is idle.
+COMMIT_ROLLS = 8
+COMMITS = {
+    "process_image_commit_current_activation": (
+        "kernel_process_activate_stable_root",
+        "kernel_process_activate_current_root"),
+    "process_image_commit_activation": (
+        "kernel_process_secondary_start_reserved",
+        "kernel_process_schedule_reserved",
+        "kernel_process_block_reserved",
+        "kernel_process_exit_reserved"),
+}
 
 output = bytearray()
 output_lock = threading.Lock()
@@ -174,8 +198,36 @@ class ReturnTo(gdb.Breakpoint):
         return self.reached
 
 
+class RolledOverCommit(gdb.Breakpoint):
+    """Advances the ASID generation at the first commits of each caller."""
+
+    rolls: dict[str, int] = {name: 0 for callers in COMMITS.values()
+                             for name in callers}
+
+    def __init__(self, commit: str):
+        super().__init__(commit, internal=True)
+
+    def stop(self) -> bool:
+        where = gdb.execute(f"info symbol {int(gdb.parse_and_eval('$x30')):#x}",
+                            to_string=True).split(" ")[0]
+        if self.rolls.get(where, COMMIT_ROLLS) < COMMIT_ROLLS:
+            # AsidState's second word; the lock follows the state.
+            cell = int(gdb.parse_and_eval("(unsigned long)&asid_cell")) + 8
+            inferior = gdb.selected_inferior()
+            generation = int.from_bytes(inferior.read_memory(cell, 8).tobytes(), "little")
+            inferior.write_memory(cell, (generation + 1).to_bytes(8, "little"))
+            self.rolls[where] += 1
+            print(f"generation {generation} -> {generation + 1} at {where}'s commit",
+                  flush=True)
+        return False
+
+
 class FalseReport(Exception):
     """Core 0 reported a core 1 that started and ticks as one that did not."""
+
+
+class FailStop(Exception):
+    """The kernel stopped after a commit that met a new generation."""
 
 
 def refuse_false_report() -> None:
@@ -228,6 +280,34 @@ def hold_core0_in_waits() -> None:
         print(f"held core 0 in the {name} wait for {ticks} ticks of core 1")
 
 
+def roll_over_in_commits() -> None:
+    """Run to the shell while commits meet new generations."""
+    breakpoints = [RolledOverCommit(commit) for commit in COMMITS]
+
+    def booted() -> bool:
+        with output_lock:
+            return BOOT_DONE in bytes(output).replace(b"\r", b"")
+
+    while True:
+        with output_lock:
+            written = len(output)
+        # gdb-stage-span: spans the boot's fixtures and init, so each renews while the guest writes UART (#1855)
+        outcome, _ = continue_by_ticks(booted, (CORE0_THREAD,), STEP_TICKS)
+        with output_lock:
+            text, advanced = bytes(output), len(output) > written
+        if FAILED in text:
+            raise FailStop
+        if outcome == DONE:
+            break
+        if not advanced or capture_timeout.expired(time.monotonic()):
+            raise RuntimeError("the boot stalled while commits met new generations")
+    for breakpoint_ in breakpoints:
+        breakpoint_.delete()
+    missing = [name for name, rolls in RolledOverCommit.rolls.items() if rolls == 0]
+    if missing:
+        raise RuntimeError(f"no commit from {', '.join(missing)}")
+
+
 def main() -> None:
     global capture_timeout
     started = time.monotonic()
@@ -235,7 +315,7 @@ def main() -> None:
     timing = AwaitTiming(
         f"{UART_LOG}.await-rollover.jsonl", started, BATCH_CEILING, (), (),
         label=LABEL, origin=f"GDB batch start (UART inactivity {BOOT_TIMEOUT:g}s)",
-        milestones=("bring-up holds", "exec retry", "clone retry", "shell after retries"))
+        milestones=("bring-up holds", "rolled-over commits", "exec retry", "clone retry", "shell after retries"))
     try:
         run(timing)
     finally:
@@ -254,6 +334,8 @@ def run(timing) -> None:
     gdb.execute(f"set *(unsigned long *)&kernel_process_clone_rollover_busy_injections = {BUSY_STOPS}")
     hold_core0_in_waits()
     timing.record("bring-up holds", True, time.monotonic())
+    roll_over_in_commits()
+    timing.record("rolled-over commits", True, time.monotonic())
     gdb.execute("detach")
     while not capture_timeout.expired(time.monotonic()):
         with output_lock:
@@ -263,7 +345,7 @@ def run(timing) -> None:
                 timing.record(name, True, time.monotonic())
         refuse_false_report()
         if FAILED in text:
-            verdict(False, "an activation that met a Busy world stop "
+            verdict(False, "an activation that met a Busy world stop or a rollover "
                            "fail-stopped the kernel instead of retrying")
             return
         if (CORE1_OK in text and RETRIED in text and CLONE_RETRIED in text and
@@ -273,6 +355,8 @@ def run(timing) -> None:
             verdict(True, f"an exec and a fork child activation each met "
                           f"{BUSY_STOPS} Busy world stops, retried, rolled "
                           "the ASID counter over, and the boot finished; "
+                          f"so did {sum(map(len, COMMITS.values()))} callers whose "
+                          "commit met a rollover finished after its prepare; "
                           f"core 0 held for {HOLD_TICKS} ticks in each of "
                           f"{len(WAITS)} bring-up waits still reported core 1")
             return
@@ -290,5 +374,8 @@ try:
 except FalseReport as report:
     verdict(False, "core 0 lost a second inside a bring-up wait and reported "
                    f"a core 1 that started and ticks as `{report}`")
+except FailStop:
+    verdict(False, "a commit that met a rollover finished after its prepare "
+                   f"fail-stopped the kernel: {RolledOverCommit.rolls}")
 except Exception as error:  # pylint: disable=broad-except
     verdict(False, f"check error: {error}")

@@ -82,7 +82,7 @@ kernel/kernel/process.tkb	kernel_process_stack_idle_yield	frame	3	-	#1017	the yi
 kernel/kernel/process.tkb	kernel_process_stack_idle_blocked	frame	2	-	#1017	the block-to-idle stack handoff called from assembly: execution state and the outgoing record disagree
 kernel/kernel/process.tkb	kernel_process_spread_timer_progress	ladder	1	-	#1050	fixture: its own process is never pinned; an affinity write without a Pinned arm for fixture-owned processes would make it static
 kernel/kernel/process.tkb	kernel_process_spread_timer_enter	ladder	1	-	#1050	fixture's own process is never pinned, as kernel_process_spread_timer_progress
-kernel/kernel/process.tkb	kernel_process_activate_stable_root	unmodelled	2	-	#1031	the address-space root fails prepare (Invalid) or commit: a page-table and ASID fact no model covers
+kernel/kernel/process.tkb	kernel_process_activate_stable_root	unmodelled	2	-	#1031	the address-space root fails prepare or commit as Invalid: a page-table fact no model covers; a rollover finished in between is a retry (#2026)
 kernel/kernel/process.tkb	kernel_process_tick_leave_excluded	frame	1	-	#1017	the yield publication fails while leaving on the timer frame
 kernel/kernel/process.tkb	kernel_process_block_reserved	ladder	1	-	#652	another core stands on the stack this CPU blocked on: the scheduled_process_start rule, StackOwnership.tla
 kernel/kernel/process.tkb	kernel_process_exit_waiter_probe	ladder	1	-	#1050	fixture's own process is never pinned, as kernel_process_spread_timer_progress

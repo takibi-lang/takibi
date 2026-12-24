@@ -7903,7 +7903,7 @@ private fn kernel_process_secondary_start_reserved(
                     }
                 };
                 match process_image_commit_activation(owner, running, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
+                    AddressSpaceActivationCommitResult::Refused(_) => {
                         process_resume_discard(admitted);
                         let ready = scheduled_process_yield(owner, running);
                         scheduled_process_release(owner, ready);
@@ -8219,26 +8219,38 @@ private fn kernel_process_schedule_reserved(
                     }
                 };
                 scheduled_process_record_live_locked(guard, from).saved_sp = frame_ref_address(current);
-                if (kernel_process_yield_handle(guard, from) == false) {
-                    process_resume_discard(admitted);
-                    process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(owner, running);
-                    scheduled_process_release(owner, ready);
-                    process_run_unlock(guard);
-                    preempt_span_end(span);
-                    return FrameSwitch::Stay;
-                }
-                match process_image_commit_activation(owner, running, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
+                match scheduled_process_running_take(guard, from) {
+                    ScheduledProcessRunningTakeResult::Missing => {
                         process_resume_discard(admitted);
-                        if (kernel_process_start_handle(guard, from, execution_cpu)) {}
+                        process_image_cancel_activation(prepared);
                         let ready = scheduled_process_yield(owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
                         return FrameSwitch::Stay;
                     }
-                    AddressSpaceActivationCommitResult::Activated(_) => {}
+                    ScheduledProcessRunningTakeResult::Running(from_resources) => {
+                        let (from_owner, from_running) = from_resources;
+                        // GitHub issue #2026: the outgoing process stops being
+                        // Running only once the incoming root is installed. A
+                        // refused commit then has nothing to undo: this CPU
+                        // stands on the outgoing process's stack, where
+                        // scheduled_process_ready_take refuses to restart it.
+                        match process_image_commit_activation(owner, running, prepared) {
+                            AddressSpaceActivationCommitResult::Refused(_) => {
+                                scheduled_process_release(from_owner, from_running);
+                                process_resume_discard(admitted);
+                                let ready = scheduled_process_yield(owner, running);
+                                scheduled_process_release(owner, ready);
+                                process_run_unlock(guard);
+                                preempt_span_end(span);
+                                return FrameSwitch::Stay;
+                            }
+                            AddressSpaceActivationCommitResult::Activated(_) => {}
+                        }
+                        let from_ready = scheduled_process_yield(from_owner, from_running);
+                        scheduled_process_release(from_owner, from_ready);
+                    }
                 }
                 execution_current_set_handle(guard, execution_cpu, to);
                 profile_timeline_schedule(
@@ -8343,15 +8355,21 @@ fn kernel_process_activate_current_root(current_authority: borrow ProcessCurrent
             }
             let committed: AddressSpaceActivationCommitResult = process_image_commit_current_activation(current_authority, prepared);
             process_run_unlock(guard);
+            match committed {
+                AddressSpaceActivationCommitResult::Activated(_) => {}
+                AddressSpaceActivationCommitResult::Refused(reason) => {
+                    match reason {
+                        AddressSpaceCommitRefusal::RolledOver => { continue; }
+                        AddressSpaceCommitRefusal::Invalid => { return CurrentRootActivationResult::Invalid; }
+                    }
+                }
+            }
             if (injected_busy != 0) {
                 kernel_boot_log("asid rollover: clone activation retried ");
                 uart_put_udec(injected_busy);
                 kernel_boot_log(" busy world stops, then rolled over\n");
             }
-            match committed {
-                AddressSpaceActivationCommitResult::Activated(_) => { return CurrentRootActivationResult::Activated; }
-                AddressSpaceActivationCommitResult::Invalid => { return CurrentRootActivationResult::Invalid; }
-            }
+            return CurrentRootActivationResult::Activated;
         }
     }
     }
@@ -8373,6 +8391,11 @@ fn kernel_process_activate_current_root(current_authority: borrow ProcessCurrent
 // ASID counter's first wrap during a real workload: exec is the one caller
 // with no scheduler to hand the work back to, and it has already committed
 // the new image, so it cannot fail either.
+//
+// GitHub issue #2026: a rollover that another core finished between this
+// preparation and its commit is the third outcome, and the loop prepares
+// again. It ends: each further round needs one more whole rollover, some
+// 65,500 assignments on the other cores, inside that window.
 //
 // The wait between attempts leaves this core's interrupt mask as it is, so
 // it must be entered with interrupts open, as the syscall paths are (user_entry.S
@@ -8429,8 +8452,11 @@ fn kernel_process_activate_stable_root(
             }
             AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                 match process_image_commit_current_activation(current_authority, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
-                        kernel_invariant_stop();
+                    AddressSpaceActivationCommitResult::Refused(reason) => {
+                        match reason {
+                            AddressSpaceCommitRefusal::RolledOver => { continue; }
+                            AddressSpaceCommitRefusal::Invalid => { kernel_invariant_stop(); }
+                        }
                     }
                     AddressSpaceActivationCommitResult::Activated(_) => {}
                 }
@@ -8485,8 +8511,11 @@ fn kernel_process_activate_stable_owned_root(
             }
             AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                 match process_image_commit_activation(owner, running, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
-                        kernel_invariant_stop();
+                    AddressSpaceActivationCommitResult::Refused(reason) => {
+                        match reason {
+                            AddressSpaceCommitRefusal::RolledOver => { continue; }
+                            AddressSpaceCommitRefusal::Invalid => { kernel_invariant_stop(); }
+                        }
                     }
                     AddressSpaceActivationCommitResult::Activated(_) => {}
                 }
@@ -10050,7 +10079,7 @@ private fn kernel_process_block_reserved(
                 kernel_process_trace_handle(
                     ProcessTraceBlock, from, to, trace_aux);
                 match process_image_commit_activation(owner, running, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
+                    AddressSpaceActivationCommitResult::Refused(_) => {
                         process_resume_discard(admitted);
                         match scheduled_process_blocked_take(guard, from) {
                             ScheduledProcessBlockedTakeResult::Missing => {}
@@ -14682,11 +14711,22 @@ private fn kernel_process_exit_reserved(
                 }
             }
             match process_image_commit_activation(owner, running, prepared) {
-                AddressSpaceActivationCommitResult::Invalid => {
-                    let ready = scheduled_process_yield(owner, running);
-                    scheduled_process_release(owner, ready);
-                    process_run_unlock(guard);
-                    return ExitSwitch::Idle(span);
+                AddressSpaceActivationCommitResult::Refused(reason) => {
+                    match reason {
+                        // The successor is still reserved: prepare it again.
+                        AddressSpaceCommitRefusal::RolledOver => {
+                            process_run_unlock(guard);
+                            return kernel_process_exit_reserved(
+                                child, parent, owner, running, deliver_wait4,
+                                auto_reap, span);
+                        }
+                        AddressSpaceCommitRefusal::Invalid => {
+                            let ready = scheduled_process_yield(owner, running);
+                            scheduled_process_release(owner, ready);
+                            process_run_unlock(guard);
+                            return ExitSwitch::Idle(span);
+                        }
+                    }
                 }
                 AddressSpaceActivationCommitResult::Activated(_) => {}
             }

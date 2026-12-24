@@ -180,6 +180,29 @@ fn asid_next_value() -> usize {
     return next;
 }
 
+// GitHub issue #2026: a number is current, and stays so until the hold ends.
+// A rollover runs under the world stop and this cell's lock, so none falls
+// between the comparison and what the caller does with the number.
+must_use variant AsidCurrentHold {
+    RolledOver;
+    Current(LockedCellGuard[&asid_cell]);
+}
+
+fn asid_hold_current(generation: usize) -> AsidCurrentHold {
+    let guard = locked_cell_take(&asid_cell);
+    let mut state: AsidState = locked_cell_load(guard, &asid_cell);
+    // A stamp of 0 is "never assigned"; the generation starts at 1.
+    if (state.generation != generation) {
+        locked_cell_give(&asid_cell, guard);
+        return AsidCurrentHold::RolledOver;
+    }
+    return AsidCurrentHold::Current(guard);
+}
+
+fn asid_hold_end(guard: sink LockedCellGuard[&asid_cell]) {
+    locked_cell_give(&asid_cell, guard);
+}
+
 // Does this recorded stamp still name the generation the hardware's TLB is
 // tagged for? A stamp of 0 is "never assigned" and is never current.
 fn asid_generation_is_current(generation: usize) -> bool {

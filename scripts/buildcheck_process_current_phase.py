@@ -168,7 +168,7 @@ private fn root_entry_control(
         AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match process_image_commit_activation(other, other_running, prepared) {
-                AddressSpaceActivationCommitResult::Invalid => { return false; }
+                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
         }
@@ -184,7 +184,7 @@ private fn root_entry_control(
         AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match process_image_commit_activation(owner, running, prepared) {
-                AddressSpaceActivationCommitResult::Invalid => { return false; }
+                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
         }
@@ -216,7 +216,7 @@ private fn root_entry_control(
                     process_run_unlock(removal);
                     let committed: AddressSpaceActivationCommitResult = process_image_commit_activation(reaper, reaping, prepared);
                     match committed {
-                        AddressSpaceActivationCommitResult::Invalid => { return false; }
+                        AddressSpaceActivationCommitResult::Refused(_) => { return false; }
                         AddressSpaceActivationCommitResult::Activated(_) => { return true; }
                     }
                 }
@@ -234,7 +234,7 @@ private fn root_boot_control() -> bool {
         AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match address_space_commit_boot_activation(prepared) {
-                AddressSpaceActivationCommitResult::Invalid => { return false; }
+                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
                 AddressSpaceActivationCommitResult::Activated(root) => {
                     return root_slot_word(address_space_root_slot(root)) == 0;
                 }
@@ -252,7 +252,7 @@ private fn root_boot_control(
         AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match address_space_commit_boot_activation(prepared) {
-                AddressSpaceActivationCommitResult::Invalid => { return false; }
+                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
                 AddressSpaceActivationCommitResult::Activated(root) => { return true; }
             }
         }
@@ -269,7 +269,7 @@ private fn root_current_commit_control(
         AddressSpaceActivationPrepareResult::RolloverNeeded => { return false; }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             match process_image_commit_current_activation(current, prepared) {
-                AddressSpaceActivationCommitResult::Invalid => { return false; }
+                AddressSpaceActivationCommitResult::Refused(_) => { return false; }
                 AddressSpaceActivationCommitResult::Activated(_) => { return true; }
             }
         }

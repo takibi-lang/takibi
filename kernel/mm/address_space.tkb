@@ -1015,8 +1015,14 @@ private fn address_space_prepare_held(held: borrow RootHeld[source], root: Addre
         address_space_activation_prepared_new(held, checked, root));
 }
 
+// GitHub issue #2026: RolledOver is no error. Another core finished an ASID
+// rollover after the prepare, whose number is void with every other one: a
+// new prepare takes a number of the new generation. A caller that keeps its
+// process has to do that; a scheduler may give the process back instead.
+variant AddressSpaceCommitRefusal { Invalid; RolledOver; }
+
 must_use variant AddressSpaceActivationCommitResult {
-    Invalid;
+    Refused(AddressSpaceCommitRefusal);
     Activated(AddressSpaceRoot);
 }
 
@@ -1028,21 +1034,36 @@ private fn address_space_commit_held(held: borrow RootHeld[source],
     if (target.slot != slot ||
         target.backing.address != root.backing.address ||
         target.backing.generation != root.backing.generation) {
-        return AddressSpaceActivationCommitResult::Invalid;
+        return AddressSpaceActivationCommitResult::Refused(
+            AddressSpaceCommitRefusal::Invalid);
     }
     if (address_space_root_key_valid(slot) == false) {
-        return AddressSpaceActivationCommitResult::Invalid;
+        return AddressSpaceActivationCommitResult::Refused(
+            AddressSpaceCommitRefusal::Invalid);
     }
     let checked: usize = slot;
     let mut backing: AddressSpaceBacking = address_space_backing_read_existing(root);
     if (backing.live == false) {
-        return AddressSpaceActivationCommitResult::Invalid;
+        return AddressSpaceActivationCommitResult::Refused(
+            AddressSpaceCommitRefusal::Invalid);
     }
-    if (checked != 0 &&
-            asid_generation_is_current(backing.asid_generation) == false) {
-        return AddressSpaceActivationCommitResult::Invalid;
+    // Root 0 keeps its number for ever.
+    if (checked == 0) {
+        address_space_install_here(backing.l1_physical, backing.asid, checked);
+        return AddressSpaceActivationCommitResult::Activated(root);
     }
-    address_space_install_here(backing.l1_physical, backing.asid, checked);
+    // Compared and installed in one hold: a rollover in between would leave
+    // this core on a number that the next assignments give away.
+    match asid_hold_current(backing.asid_generation) {
+        AsidCurrentHold::RolledOver => {
+            return AddressSpaceActivationCommitResult::Refused(
+                AddressSpaceCommitRefusal::RolledOver);
+        }
+        AsidCurrentHold::Current(hold) => {
+            address_space_install_here(backing.l1_physical, backing.asid, checked);
+            asid_hold_end(hold);
+        }
+    }
     return AddressSpaceActivationCommitResult::Activated(root);
 }
 
@@ -2638,7 +2659,7 @@ fn address_space_asid_rollover_probe() -> bool {
                 AddressSpaceActivationPrepareResult::RolloverNeeded => { ok = false; }
                 AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                     match address_space_commit_boot_activation(prepared) {
-                        AddressSpaceActivationCommitResult::Invalid => { ok = false; }
+                        AddressSpaceActivationCommitResult::Refused(_) => { ok = false; }
                         AddressSpaceActivationCommitResult::Activated(root) => {
                             if (root_slot_word(address_space_root_slot(root)) != active_before) { ok = false; }
                         }
@@ -2652,7 +2673,7 @@ fn address_space_asid_rollover_probe() -> bool {
                 AddressSpaceActivationPrepareResult::RolloverNeeded => { ok = false; }
                 AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                     match address_space_commit_current_activation(current, prepared) {
-                        AddressSpaceActivationCommitResult::Invalid => { ok = false; }
+                        AddressSpaceActivationCommitResult::Refused(_) => { ok = false; }
                         AddressSpaceActivationCommitResult::Activated(root) => {
                             if (root_slot_word(address_space_root_slot(root)) != active_before) { ok = false; }
                         }
