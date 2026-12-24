@@ -46356,6 +46356,17 @@ let ir_borrow_tests =
       "let r: &mut V = &g; set_g(); r.len = 2;";
     body "control: the callee runs after the last use" []
       "let r: &mut V = &g; r.len = 2; set_g();";
+    case "a callee's callee writes another element than the caller's index names" []
+      "struct V { x: usize; } let mut g: [V; 8];
+       fn inner(slot: {0..<8 as usize}) { g[slot].x = 1; }
+       fn outer(k: {0..<8 as usize}) -> usize { inner(5); return k; }
+       fn f() { let r: &mut V = &g[1]; let n = outer(1); r.x = n; }";
+    case "control: a callee's callee writes the lent element"
+      ["B1 callee uses the place, certain"]
+      "struct V { x: usize; } let mut g: [V; 8];
+       fn inner(slot: {0..<8 as usize}) { g[slot].x = 1; }
+       fn outer(k: {0..<8 as usize}) { inner(k); }
+       fn f() { let r: &mut V = &g[1]; outer(1); r.x = 2; }";
     case "a header over a slice and the slice" ["B1 place used by name, certain"]
       "struct packed Hdr { a: u8; b: u8; c: u16; }
        fn f(s: borrow [u8; 8..]) { let h: &mut Hdr = s as &mut Hdr; h.a = 1;

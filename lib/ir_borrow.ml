@@ -1497,17 +1497,16 @@ let analyse p (f : func) ~verdict ~ended ~report =
     end) f.blocks in
   finish ();
   if verdict then { touches = []; returns = !returned; keeps = !keeps; ends = [] } else
-  (* A callee's own callees count too. *)
-  let seen = Hashtbl.create 16 in
-  List.iter (fun b -> List.iter (fun (i : instr) -> match i.op with
-    | Call { callee = Direct key; _ } | Pool { body = key; _ } | Protocol { body = key; _ }
-      when not (Hashtbl.mem seen key) ->
-        Hashtbl.replace seen key ();
+  (* What a pool operation's body touches counts too. An index that is a
+     parameter of the body names nothing here. *)
+  let () = List.iter (fun b -> List.iter (fun (i : instr) -> match i.op with
+    | Pool { body; _ } ->
         Option.iter (fun s -> List.iter (fun ((place : place), written) ->
           match place.base with
-          | Of_global _ -> note_touch touched place written | _ -> ()) s.touches)
-          (Hashtbl.find_opt p.summaries key)
-    | _ -> ()) b.instrs) f.blocks;
+          | Of_global _ -> note_touch touched (map_symbols (function
+              | Number n -> Number n | _ -> Any) place) written
+          | _ -> ()) s.touches) (Hashtbl.find_opt p.summaries body)
+    | _ -> ()) b.instrs) f.blocks in
   (* Many parts of one global are the whole of it. *)
   let per_global = Hashtbl.create 16 in
   Hashtbl.iter (fun place written ->
