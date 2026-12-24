@@ -413,7 +413,7 @@ const TCP_CONNECTION_CHUNK_PAGES: usize = 1;
 private fn tcp_connection_pool_lock(
         pool: *RegionPool(TcpConnection) @ conns)
         -> RegionPoolGuard(TcpConnection)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
-          lock_guard_40_tcp_connection_pool} {
+          lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::TcpConnection); }
     return region_pool_lock_saving(pool, flags);
@@ -1828,7 +1828,7 @@ fn tcp_pin_cost_clock() -> i64 {
 private fn tcp_connection_pool_lock_uncounted(
         pool: *RegionPool(TcpConnection) @ conns)
         -> RegionPoolGuard(TcpConnection)[conns] !{unsafe, acquires_lock_40_tcp_connection_pool, single_instance_lock,
-          lock_guard_40_tcp_connection_pool} {
+          lock_guard_40_tcp_connection_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     return region_pool_lock_saving(pool, flags);
 }

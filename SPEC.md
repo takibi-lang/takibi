@@ -3174,6 +3174,38 @@ exempt a shadowed outer guard. With
 no guard marked, nothing is checked: a local save and conditional restore
 with no outer guard is unaffected. Both words are checker-only.
 
+Guards that save the interrupt mask are given back newest first (GitHub issue
+#2227). Each one restores the state it found, so giving back the older of two
+first can unmask interrupts under the newer:
+
+```takibi
+let a = irq_mask_take();
+let b = irq_mask_take();
+irq_mask_give(a);   // error: 'b' was taken later and is still held
+```
+
+The rule covers the types that an `irq_masking_guard` function returns and the
+structs that hold one. Locks that save no mask may be released in any order,
+also under such a guard.
+- To give a guard back is to pass it to a call that takes it, whatever the call
+  does with it. What a call returns counts as the newest guard.
+- A guard that moves without a call (`let`, assignment, a struct, a tuple, a
+  variant, a `match` arm, `field_take` and `field_put`) keeps its place in the
+  order.
+- The order is followed on every path. Where paths join and at the head of a
+  loop, "taken later on some path" is enough to refuse.
+- Refused, because the order would be lost: a value, a parameter list or a
+  result with more than one such guard, and such a guard in a `Place`. The
+  cases of a variant count one by one.
+- A function that may return a linear value while a save of the mask
+  (`mrs_daif`) is not yet restored must declare `irq_masking_guard`; otherwise
+  its guard would escape the rule.
+
+Trusted: the file that declares a guard type, which builds it from the saved
+state and reads that state back. A saved state in a plain integer, with no
+guard, is not followed either. A target that saves the mask without `mrs_daif`
+gets no error for a missing word.
+
 The IRQ mask the kernel uses need not be `DAIF.I` (GitHub issue #920). With
 a priority-mask pseudo-NMI, masking is a store to the interrupt controller's
 priority-mask register, which nothing here can recognise from its body. A

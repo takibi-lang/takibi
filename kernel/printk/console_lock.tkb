@@ -79,7 +79,8 @@ must_use variant ConsoleTry[lock: addr] {
     Taken(ConsoleGuard[lock]);
 }
 
-fn console_try_lock() -> ConsoleTry[&console_tx_lock] !{unsafe} {
+fn console_try_lock() -> ConsoleTry[&console_tx_lock]
+        !{unsafe, irq_masking_guard} {
     match mutex_try_acquire(&console_tx_lock) {
         MutexTry::Busy => { return ConsoleTry::Busy; }
         MutexTry::Taken(flags) => {

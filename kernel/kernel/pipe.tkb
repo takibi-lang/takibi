@@ -118,7 +118,7 @@ must_use variant PipeAllocResult {
 
 private fn pipe_pool_lock(pool: *RegionPool(Pipe) @ pipes)
         -> RegionPoolGuard(Pipe)[pipes] !{unsafe, acquires_lock_40_pipe_pool, single_instance_lock,
-          lock_guard_40_pipe_pool} {
+          lock_guard_40_pipe_pool, irq_masking_guard} {
     let flags: usize = mutex_irq_save();
     if (region_pool_lock_contended_hint(pool)) { pool_lock_wait_contended(PoolLockWaitPool::Pipe); }
     return region_pool_lock_saving(pool, flags);

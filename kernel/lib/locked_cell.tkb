@@ -119,7 +119,8 @@ private linear struct LockedCellGuard[cell: addr] {
 // holds it. See kernel/lib/mutex.tkb for the zero-initialization contract.
 fn locked_cell_take(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellGuard[id]
-        !{acquires_lock_40_locked_cell, lock_guard_40_locked_cell} {
+        !{acquires_lock_40_locked_cell, lock_guard_40_locked_cell,
+          irq_masking_guard} {
     let mut g: LockedCellGuard[id] = { mutex_acquire(&(*cell).lock) };
     return g;
 }

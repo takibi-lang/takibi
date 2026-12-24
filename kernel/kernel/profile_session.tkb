@@ -148,7 +148,8 @@ private linear struct ProfileBufferGuard[lock: addr] {
 }
 
 private fn profile_buffer_lock(lock: *Mutex @ address) -> ProfileBufferGuard[address]
-        !{acquires_lock_90_profile_buffer, lock_guard_90_profile_buffer} {
+        !{acquires_lock_90_profile_buffer, lock_guard_90_profile_buffer,
+          irq_masking_guard} {
     let mut guard: ProfileBufferGuard[address] = { mutex_acquire(lock) };
     return guard;
 }
@@ -161,7 +162,7 @@ must_use variant ProfileBufferTry[lock: addr] {
 }
 
 private fn profile_buffer_try_lock(lock: *Mutex @ address)
-        -> ProfileBufferTry[address] !{unsafe} {
+        -> ProfileBufferTry[address] !{unsafe, irq_masking_guard} {
     match mutex_try_acquire(lock) {
         MutexTry::Busy => { return ProfileBufferTry::Busy; }
         MutexTry::Taken(flags) => {

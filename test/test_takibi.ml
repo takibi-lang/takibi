@@ -34378,6 +34378,189 @@ fn f() { want(row(%s)); }" index index expected actual in
     ok "h - k - 1 as 2" (row "h - k - 1" "4, 1" "2");
     ok "h * 2 * k - k as 7" (row "h * 2 * k - k" "4, 1" "7") ]
 
+(* GitHub issue #2227: guards that restore the interrupt mask are given back
+   newest first, on every path and through every form that carries one. Other
+   locks have no such order. *)
+let irq_order_tests =
+  let on name run = Alcotest.test_case name `Quick
+    (fun () -> with_codegen_target "aarch64-none-elf" run) in
+  let refused message name src =
+    on (name ^ " is refused") (expect_type_error message src) in
+  let bad = refused "(#2227)" in
+  let ok name src = on (name ^ " is accepted") (expect_ok src) in
+  let g = {|linear struct G[unit: usize] { private flags: usize; }
+fn restore(flags: usize) !{restores_saved_irq} { if (flags == 0) { msr_daifclr_irq(); } }
+fn take() -> G[0] !{irq_masking_guard} { msr_daifset_irq(); let mut g: G[0] = { 0 }; return g; }
+fn give(g: sink G[0]) { restore(g.flags); }
+fn look(g: borrow G[0]) { }
+fn swap(g: G[0]) -> G[0] { give(g); return take(); }
+fn cond() -> bool { return true; }
+linear struct L[unit: usize] { private n: usize; }
+fn ltake() -> L[0] !{lock_guard_30_x} { let mut g: L[0] = { 0 }; return g; }
+fn lgive(g: sink L[0]) { }
+must_use variant TryG { Busy; Taken(G[0]); }
+fn try_take() -> TryG { if (cond()) { return TryG::Busy; } return TryG::Taken(take()); }
+fn handler() !{interrupt} { }
+extern fn two(a: G[0], b: G[0]);
+|} in
+  let holders = {|linear struct H[unit: usize] { private held: G[0]; n: usize; }
+linear struct H2[unit: usize] { private inner: H[0]; }
+linear struct Late[unit: usize] { private inner: Early[0]; }
+linear struct Early[unit: usize] { private held: G[0]; }
+linear struct Ex[unit: usize] { private held: exists n: usize. G[n]; }
+linear struct Multi[unit: usize] { private a: G[0]; private b: L[0]; }
+linear struct Two[unit: usize] { private a: G[0]; private b: G[0]; }
+|} in
+  let saves = {|fn save() -> usize { let flags: usize = mrs_daif(); msr_daifset_irq(); return flags; }
+fn restore(flags: usize) !{restores_saved_irq} { if (flags == 0) { msr_daifclr_irq(); } }
+linear struct G[unit: usize] { private flags: usize; }
+fn cond() -> bool { return true; }
+must_use variant TryG { Busy; Taken(G[0]); }
+|} in
+  [
+    bad "the first guard given back under the second"
+      (g ^ {|fn f() { let a = take(); let b = take(); give(a); handler(); give(b); }|});
+    ok "newest first"
+      (g ^ {|fn f() { let a = take(); let b = take(); give(b); handler(); give(a); }|});
+    ok "one after the other"
+      (g ^ {|fn f() { let a = take(); give(a); let b = take(); give(b); }|});
+    bad "a wrong order in one branch"
+      (g ^ {|fn f() { let a = take(); let b = take(); if (cond()) { give(a); give(b); } else { give(b); give(a); } }|});
+    ok "both branches in order"
+      (g ^ {|fn f() { let a = take(); let b = take(); if (cond()) { give(b); give(a); } else { give(b); give(a); } }|});
+    ok "an inner guard in a loop"
+      (g ^ {|fn f() { let a = take(); while (cond()) { let b = take(); give(b); } give(a); }|});
+    bad "a wrong order in a loop body"
+      (g ^ {|fn f() { while (cond()) { let a = take(); let b = take(); give(a); give(b); } }|});
+    bad "an order that a while body turns round"
+      (g ^ {|fn f() { let mut a = take(); let mut b = take(); while (cond()) { give(b); give(a); b = take(); a = take(); } give(b); give(a); }|});
+    bad "an order that a for body turns round"
+      (g ^ {|fn f() { let mut a = take(); let mut b = take(); for i: i32 in 0..<1 { give(b); give(a); b = take(); a = take(); } give(b); give(a); }|});
+    ok "a loop that takes both again in order"
+      (g ^ {|fn f() { let mut a = take(); let mut b = take(); while (cond()) { give(b); give(a); a = take(); b = take(); } give(b); give(a); }|});
+    bad "a wrong order before a break"
+      (g ^ {|fn f() { while (true) { let a = take(); let b = take(); if (cond()) { give(a); give(b); break; } give(b); give(a); } }|});
+    ok "the right order before a break"
+      (g ^ {|fn f() { while (true) { let a = take(); let b = take(); if (cond()) { give(b); give(a); break; } give(b); give(a); } }|});
+    ok "both taken again the other way round"
+      (g ^ {|fn f() { let mut a = take(); let mut b = take(); give(b); give(a); b = take(); a = take(); give(a); give(b); }|});
+    bad "a guard taken again, then given back first"
+      (g ^ {|fn f() { let mut a = take(); let b = take(); let c = b; give(c); give(a); a = take(); let d = take(); give(a); give(d); }|});
+    bad "an order that depends on the path"
+      (g ^ {|fn f() { let mut a = take(); let mut b = take(); give(b); give(a); if (cond()) { a = take(); b = take(); } else { b = take(); a = take(); } give(b); give(a); }|});
+    bad "an older guard under a new name"
+      (g ^ {|fn f() { let a = take(); let b = take(); let c = a; give(c); give(b); }|});
+    ok "the older guard, renamed, last"
+      (g ^ {|fn f() { let a = take(); let b = take(); let c = a; give(b); give(c); }|});
+    bad "the older guard while the newer has a new name"
+      (g ^ {|fn f() { let a = take(); let b = take(); let c = b; give(a); give(c); }|});
+    ok "the older guard returned"
+      (g ^ {|fn f() -> G[0] { let a = take(); let b = take(); give(b); return a; }|});
+    bad "the newer guard returned after the older was given back"
+      (g ^ {|fn f() -> G[0] { let a = take(); let b = take(); give(a); return b; }|});
+    bad "an older guard in a struct"
+      (g ^ holders ^ {|fn f() { let a = take(); let b = take(); let mut h: H[0] = { a, 1 }; give(h.held); give(b); }|});
+    ok "the older guard in a struct, last"
+      (g ^ holders ^ {|fn f() { let a = take(); let b = take(); let mut h: H[0] = { a, 1 }; give(b); give(h.held); }|});
+    bad "the older guard while a struct has the newer"
+      (g ^ holders ^ {|fn f() { let a = take(); let b = take(); let mut h: H[0] = { b, 1 }; give(a); give(h.held); }|});
+    bad "a struct in a struct"
+      (g ^ holders ^ {|fn f() { let a = take(); let b = take(); let mut h: H[0] = { b, 1 }; let mut k: H2[0] = { h }; give(a); let j = k.inner; give(j.held); }|});
+    bad "the older guard while a variant may hold a newer"
+      (g ^ {|fn f() { let a = take(); let r = try_take(); give(a); match r { TryG::Busy => {} TryG::Taken(g) => { give(g); } } }|});
+    bad "the same in its arm"
+      (g ^ {|fn f() { let a = take(); match try_take() { TryG::Busy => { give(a); } TryG::Taken(g) => { give(a); give(g); } } }|});
+    ok "the payload first"
+      (g ^ {|fn f() { let a = take(); match try_take() { TryG::Busy => { give(a); } TryG::Taken(g) => { give(g); give(a); } } }|});
+    bad "an older guard through a variant"
+      (g ^ {|fn f() { let a = take(); let b = take(); let r = TryG::Taken(a); match r { TryG::Busy => {} TryG::Taken(g) => { give(g); } } give(b); }|});
+    bad "an older guard through a tuple"
+      (g ^ {|fn f() { let a = take(); let b = take(); let (n, c) = (1, a); give(c); give(b); }|});
+    ok "the newer guard through a tuple"
+      (g ^ {|fn f() { let a = take(); let b = take(); let (n, c) = (1, b); give(c); give(a); }|});
+    bad "two guards in a tuple"
+      (g ^ {|fn f() { let (a, b) = (take(), take()); give(b); give(a); }|});
+    bad "two guards returned"
+      (g ^ {|fn f() -> (G[0], G[0]) { return (take(), take()); }|});
+    bad "an older guard given to a function that returns one"
+      (g ^ {|fn f() { let a = take(); let b = take(); let c = swap(a); give(b); give(c); }|});
+    ok "the newer guard given to one"
+      (g ^ {|fn f() { let a = take(); let b = take(); let c = swap(b); give(c); give(a); }|});
+    bad "a function that is given two guards"
+      (g ^ {|fn f(a: G[0], b: G[0]) { give(b); give(a); }|});
+    bad "an external function that is given two"
+      (g ^ {|fn f() { let a = take(); let b = take(); two(a, b); }|});
+    bad "a parameter given back under a local guard"
+      (g ^ {|fn f(a: G[0]) { let b = take(); give(a); give(b); }|});
+    ok "a parameter given back last"
+      (g ^ {|fn f(a: G[0]) { let b = take(); give(b); give(a); }|});
+    ok "a borrowed older guard"
+      (g ^ {|fn f(a: borrow G[0]) { let b = take(); look(a); give(b); }|});
+    ok "two locks that save no mask, oldest first"
+      (g ^ {|fn f() { let a = ltake(); let b = ltake(); lgive(a); lgive(b); }|});
+    ok "a mask given back under such a lock"
+      (g ^ {|fn f() { let a = take(); let b = ltake(); give(a); lgive(b); }|});
+    bad "shadowed names"
+      (g ^ {|fn f() { let a = take(); { let a = take(); let b = take(); give(a); give(b); } give(a); }|});
+    bad "let-else, the older guard first"
+      (g ^ {|fn f() { let a = take(); let TryG::Taken(g) = try_take() else { TryG::Busy => { give(a); return; } }; give(a); give(g); }|});
+    ok "let-else in order"
+      (g ^ {|fn f() { let a = take(); let TryG::Taken(g) = try_take() else { TryG::Busy => { give(a); return; } }; give(g); give(a); }|});
+    bad "a guard given back under a newer operand"
+      (g ^ {|fn both(g: borrow G[0], n: usize) { }
+fn gv(g: G[0]) -> usize { give(g); return 0; }
+fn keep(n: usize, m: usize) { }
+fn three(g: G[0], n: usize) { give(g); }
+fn f() { let a = take(); three(take(), gv(a)); }|});
+    bad "a guard given back in a value"
+      (g ^ {|fn gv(g: G[0]) -> bool { give(g); return true; }
+fn f() { let a = take(); let b = take(); if (cond()) { let x = gv(a); } else { give(a); } give(b); }|});
+    bad "a holder declared before what it holds"
+      (g ^ holders ^ {|fn f() { let a = take(); let b = take(); let mut e: Early[0] = { b }; let mut k: Late[0] = { e }; give(a); let j = k.inner; give(j.held); }|});
+    bad "a guard stored under exists"
+      (g ^ holders ^ {|fn f() { let a = take(); let b = take(); let mut e: Ex[0] = { b }; give(a); let g = e.held; gany(g); }
+fn gany(g: sink G[i]) { restore(g.flags); }|});
+    ok "a guard out of its holder and back"
+      (g ^ holders ^ {|fn f() { let a = take(); let l = ltake(); let mut m: Multi[0] = { a, l }; let g = field_take(m.a); let b = take(); give(b); field_put(m.a, g); let c = take(); give(c); give(field_take(m.a)); lgive(field_take(m.b)); }|});
+    bad "a guard put back keeps its age"
+      (g ^ holders ^ {|fn f() { let a = take(); let l = ltake(); let mut m: Multi[0] = { a, l }; let g = field_take(m.a); let b = take(); field_put(m.a, g); give(field_take(m.a)); lgive(field_take(m.b)); give(b); }|});
+    bad "a newer guard put into an older holder"
+      (g ^ holders ^ {|fn f() { let a = take(); let l = ltake(); let mut m: Multi[0] = { a, l }; give(field_take(m.a)); let b = take(); field_put(m.a, take()); give(b); give(field_take(m.a)); lgive(field_take(m.b)); }|});
+    bad "a struct with two guards"
+      (g ^ holders ^ {|fn f() { let a = take(); let b = take(); let mut m: Two[0] = { a, b }; give(field_take(m.b)); give(field_take(m.a)); }|});
+    ok "a holder whose guard is gone"
+      (g ^ holders ^ {|fn f() { let x = take(); let l = ltake(); let a = take(); let mut m: Multi[0] = { a, l }; give(field_take(m.a)); give(x); lgive(field_take(m.b)); }|});
+    bad "an argument that gives back the older guard"
+      (g ^ {|fn gv(g: G[0]) -> bool { give(g); return true; }
+fn three(b: bool, g: G[0]) { give(g); }
+fn f() { let a = take(); let b = take(); three(gv(a), b); }|});
+    refused "cannot be kept in a place" "a guard in a place"
+      (g ^ {|private let mut lock: i32;
+linear view Pg[l: addr];
+struct Store { private kept: Place(G[0]) guarded_by(lock); }
+private let mut store: Store;
+fn f(l: borrow Pg[&lock]) { let a = take(); let old = place_put(l, store.kept, a);
+  match old { Place::Empty => {} Place::Full(o) => { give(o); } } }|});
+    refused "cannot be kept in a place" "a new guard in a place"
+      (g ^ {|private let mut lock: i32;
+linear view Pg[l: addr];
+struct Store { private kept: Place(G[0]) guarded_by(lock); }
+private let mut store: Store;
+fn f(l: borrow Pg[&lock]) { let old = place_put(l, store.kept, take());
+  match old { Place::Empty => {} Place::Full(o) => { give(o); } } }|});
+    refused "declare !{irq_masking_guard}" "a guard type without the word"
+      (saves ^ {|fn take() -> G[0] { let mut g: G[0] = { save() }; return g; }|});
+    refused "declare !{irq_masking_guard}" "an attempt without the word"
+      (saves ^ {|fn try_take() -> TryG { let flags = save(); if (cond()) { restore(flags); return TryG::Busy; }
+  let mut g: G[0] = { flags }; return TryG::Taken(g); }|});
+    ok "the word on both"
+      (saves ^ {|fn take() -> G[0] !{irq_masking_guard} { let mut g: G[0] = { save() }; return g; }
+fn try_take() -> TryG !{irq_masking_guard} { let flags = save(); if (cond()) { restore(flags); return TryG::Busy; }
+  let mut g: G[0] = { flags }; return TryG::Taken(g); }|});
+    ok "a linear value made under a save that is restored"
+      (saves ^ {|fn make() -> G[0] { let flags = save(); let mut g: G[0] = { 0 }; restore(flags); return g; }|});
+  ]
+
 (* GitHub issues #1776, #2317, #2226, #2041, #2265, #2246: which guard is held
    and what a function may reach. Each refused program has an accepted twin. *)
 let held_guard_tests =
@@ -34442,6 +34625,13 @@ fn unlock_cell(m: *Mutex @ address) !{locks, unsafe, releases(m)} { atomic_word_
       (locks ^ {|fn f() { let r: Try[2] = try_take(2); middle(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
     bad "a guard in a variant parameter" "lock order violation"
       (locks ^ {|fn f(r: sink Try[id]) { middle(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
+    bad "a guard in a holder declared before the one it holds (#2227)" "lock order violation"
+      (locks ^ {|linear struct Outer[id: usize] { private inner: Inner[id]; }
+linear struct Inner[id: usize] { private held: High[id]; }
+fn f() { let g = high_take(2); let mut i: Inner[2] = { g }; let mut o: Outer[2] = { i }; middle(); let k = o.inner; high_put(k.held); }|});
+    bad "a guard stored under exists (#2227)" "lock order violation"
+      (locks ^ {|linear struct Any[id: usize] { private held: exists n: usize. High[n]; }
+fn f() { let g = high_take(2); let mut a: Any[1] = { g }; middle(); let k = a.held; high_put(k); }|});
     ok "a higher rank under a guard in a variant"
       (locks ^ {|fn f() { let r = try_take(2); upper(); match r { Try::Missing => {} Try::Live(g) => { high_put(g); } } }|});
     bad "a guard in a tuple local" "lock order violation"
@@ -38679,8 +38869,10 @@ let production_machine_boundary_tests =
         machine_stop_release(stopped, &kernel_world_stop);
         native_fixture_end_ProcessImageRecord(inspected);
       |});
-    bad "native inspection retains IRQ exclusion after terminal stop consumption"
-      "IRQ" (full {|
+    (* GitHub issue #2227: the inspection is the newer mask guard, so the stop
+       cannot be given away first, also not for good. *)
+    bad "a terminal stop consumption under a live native inspection"
+      "newest first (#2227)" (full {|
         let inspected = native_fixture_FdBlock(stopped);
         machine_stop_keep_forever(stopped);
         msr_daifclr_irq(); native_fixture_end_FdBlock(inspected);
@@ -45099,6 +45291,11 @@ let common_ir_tests =
     | Ok f -> f
     | Error list -> Alcotest.failf "%s does not lower: %s" name
         (String.concat "; " (List.map (fun u -> u.Ir_lower.construct) list)) in
+  (* The checker refuses the program; the IR analyses still judge it. *)
+  let unchecked message src run =
+    expect_type_error message src ();
+    Type_inf.fault_ownership := true;
+    Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) run in
   (* The function's blocks, one line for each instruction, no positions. *)
   let body name src =
     let lines = String.split_on_char '\n' (Ir.func_text (lowered name src)) in
@@ -45294,8 +45491,10 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       check "what held before the guard" "fn f(c: Cpu) { msr_daifset_irq();
         let g = take(); s[c].v = 1; give(g); s[c].v = 2; }"
         ["by guard"; "by instruction"];
-      check "guards released out of order" "fn f(c: Cpu) { let a = take();
-        let b = take(); give(a); s[c].v = 1; give(b); }" ["not known"]));
+      let disorder = "fn f(c: Cpu) { let a = take();
+        let b = take(); give(a); s[c].v = 1; give(b); }" in
+      unchecked "newest first (#2227)" (per_cpu_ir ^ disorder) (fun () ->
+        check "guards released out of order" disorder ["not known"])));
     Alcotest.test_case "a call says how interrupts stand and what it does to them" `Quick
       (on_arm64 (fun () ->
         let notes key src =
@@ -45310,11 +45509,13 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         check "an exception function that unmasks" "f" (handler ^
           "fn f() !{exception} { handler(); msr_daifclr_irq(); }")
           ["masked by exception"; "masked by exception, unmasks"];
-        check "the first guard given back first" "f" (handler ^
-          "fn f() { let a = take(); let b = take(); give(a); handler(); give(b); }")
-          ["not known, acquires"; "masked by guard, acquires";
-           "masked by guard, releases, order not known";
-           "not known, releases, order not known"];
+        let disorder = handler ^
+          "fn f() { let a = take(); let b = take(); give(a); handler(); give(b); }" in
+        unchecked "newest first (#2227)" (per_cpu_ir ^ disorder) (fun () ->
+          check "the first guard given back first" "f" disorder
+            ["not known, acquires"; "masked by guard, acquires";
+             "masked by guard, releases, order not known";
+             "not known, releases, order not known"]);
         check "save, mask, restore" "f"
           "fn f() { let old = mrs_daif(); msr_daifset_irq(); restore(old); }"
           ["not known, saves"; "not known, masks";
@@ -46503,6 +46704,7 @@ let named_groups_unisolated = [
   "instance-layout", instance_layout_tests;
   "index-precedence", index_precedence_tests;
   "held-guard", held_guard_tests;
+  "irq-guard-order", irq_order_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
