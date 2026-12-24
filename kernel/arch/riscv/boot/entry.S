@@ -16,15 +16,21 @@
  * s_mode_ok never returns to the faulting instruction. It then points
  * stvec at riscv_trap_entry, which kernel/arch/riscv/kernel/trap.tkb
  * declares and the compiler generates (exception_entry). */
+    /* csr_bits.tkb's RISCV_HART_OFFSET_SHIFT. A link script that lays out
+     * per-core stacks asserts that their stride is riscv_hart_offset_stride. */
+    .equ HART_OFFSET_SHIFT, 16
+    .globl riscv_hart_offset_stride
+    .equ riscv_hart_offset_stride, 1 << HART_OFFSET_SHIFT
     .section .text.boot, "ax"
     .globl _start
 _start:
     li    t0, 4
     bgeu  a0, t0, park          /* past the harness's four harts */
     mv    s0, a0
-    /* tp is the hart id in S (#1675): read_tp() and the trap entry's
-     * reload from kernel_tp depend on it. */
-    mv    tp, a0
+    /* In S tp is this hart's byte offset between the per-core stack groups
+     * (#1675, #2511), as TPIDR_EL1 is on arm64: riscv_hart_id(),
+     * kernel_cpu_offset() and the generated trap entry depend on it. */
+    slli  tp, a0, HART_OFFSET_SHIFT
     mv    s1, a1
     la    t0, s_mode_ok
     csrw  stvec, t0

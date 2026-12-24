@@ -5115,7 +5115,7 @@ translation), `sfence_vma_asid(asid)` (one address space's non-global
 translations) and `sfence_vma_va(va)` (one page, every address space; #1841); and one CSR read `csrr_<csr>() -> usize` or write
 `csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
 `csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`, `csrw_sip`,
-`read_tp` (#1675: the hart id in `tp`), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
+`read_tp` (#1675: `tp`, which names the hart), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
 `csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`,
 `csrr_time`, `csrr_timeh`, `csrw_stimecmp`, `csrw_stimecmph` (Sstc, #1671).
 `csrw_satp`, `sfence_vma_asid` and `sfence_vma_va` are counted raw sites
@@ -6575,17 +6575,17 @@ moved across functions.
   return to U) first writes the address just above the frame into
   `sscratch`, so a frame resumed into U must sit at the top of its kernel
   stack. Boot code sets `sscratch` to 0 before the first trap. `tp` is the
-  hart's kernel value (its hart id, `read_tp()`) while it runs in S (#1675):
+  hart's kernel value (`read_tp()`) while it runs in S (#1675): the byte
+  distance of this hart's stacks from hart 0's, as `TPIDR_EL1` holds it on
+  AArch64 (#2511), from which a kernel also gets its hart id;
   a return to U first stores `tp` into the frame's `kernel_tp` word, before
   the return interval, and an entry from U reloads `tp` from the new
   frame's `kernel_tp`, which is the same word because both frames sit at
   the top of the kernel stack. Boot code sets `tp` before the first trap.
   The stack guard (#2511) has the three keys and the stack discipline
-  described above, and a fourth, `stack_guard_hart_shift: CONST_NAME;`:
-  hart `tp` runs the handler on the stack whose top is `stack_guard_stack +
-  (tp << stack_guard_hart_shift)`. The four are given together or not at all
-  (AArch64 finds a core's stack through `TPIDR_EL1` and refuses the fourth),
-  and both shifts must be bit positions in a 32-bit address. Only a trap from
+  described above: the handler runs on the stack whose top is
+  `stack_guard_stack + tp`. The shift must be a bit position in a 32-bit
+  address. Only a trap from
   S is tested, before anything is stored: a trap from U starts at the top of
   its kernel stack. The handler runs with `sstatus.SIE` clear.
 - `inline fn name(params) -> ret { ... }` marks a Takibi-defined function

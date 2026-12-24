@@ -44,6 +44,7 @@ SECTIONS {
         secondary_stack_top = . - 16;
         secondary_stack_group_end = .;
         . += 2 * (secondary_stack_group_end - secondary_stack_base);
+        percpu_stack_base = .;
         overflow_stack_run_bottom = .;
         . += 0x4000;
         overflow_stack_bottom = .;
@@ -54,9 +55,13 @@ SECTIONS {
         irq_stack_bottom = .;
         . += 0x4000;
         irq_stack_top = . - 16;
-        . += 3 * 0x10000;
+        percpu_stack_group_end = .;
+        . += 3 * (percpu_stack_group_end - percpu_stack_base);
         percpu_stack_end = .;
     }
+    /* tp is what hart k adds to an address in hart 0's group (#2511). */
+    ASSERT(percpu_stack_group_end - percpu_stack_base == riscv_hart_offset_stride,
+           "the per-core stack stride must be entry.S's 1 << HART_OFFSET_SHIFT")
     /* GitHub issue #2501: the lowest page of each run is a guard, which
      * mm/mmu.tkb leaves unmapped in the text's megapage and the next one. */
     ASSERT(boot_stack_run_bottom % 0x8000 == 0 &&

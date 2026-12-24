@@ -14116,7 +14116,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let frame_name = ref None and dispatch_name = ref None
         and before_name = ref None and guard_shift = ref None
         and guard_stack = ref None and guard_handler = ref None
-        and guard_hart_shift = ref None
         and dispatch_stack = ref None and after_switch = ref None
         and tail = ref None in
         List.iter (fun (key, value) -> match key with
@@ -14126,12 +14125,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           | "stack_guard_shift" -> guard_shift := Some value
           | "stack_guard_stack" -> guard_stack := Some value
           | "stack_guard_handler" -> guard_handler := Some value
-          | "stack_guard_hart_shift" -> guard_hart_shift := Some value
           | "dispatch_stack" -> dispatch_stack := Some value
           | "after_switch" -> after_switch := Some value
           | "tail" -> tail := Some value
           | other -> raise (TypeError (loc, Printf.sprintf
-              "exception_entry '%s' has unknown key '%s' (expected frame, dispatch, tail, before, after_switch, dispatch_stack, stack_guard_shift, stack_guard_stack, stack_guard_handler, or stack_guard_hart_shift)"
+              "exception_entry '%s' has unknown key '%s' (expected frame, dispatch, tail, before, after_switch, dispatch_stack, stack_guard_shift, stack_guard_stack, or stack_guard_handler)"
               name other))
         ) fields;
         (* GitHub issue #1671: the riscv32 lowering is frame, dispatch,
@@ -14141,12 +14139,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let kind = Target_info.configured_exception_frame_kind () in
         List.iter (fun (key, _) ->
           if not (Target_info.exception_frame_key_lowered kind key) then
-            raise (TypeError (loc, Printf.sprintf "exception_entry '%s' key '%s' %s"
-              name key (match kind with
-                | Target_info.Aarch64_frame ->
-                    "is for riscv32 only (AArch64 finds a core's stack through TPIDR_EL1)"
-                | Target_info.Riscv32_frame ->
-                    "has no riscv32 lowering (riscv32 takes only frame, dispatch, after_switch and the stack_guard keys)"))))
+            raise (TypeError (loc, Printf.sprintf
+              "exception_entry '%s' key '%s' has no riscv32 lowering (riscv32 takes only frame, dispatch, after_switch and the stack_guard keys)"
+              name key)))
           fields;
         (match (!dispatch_name, !tail) with
          | (Some _, None) | (None, Some _) -> ()
@@ -14171,14 +14166,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
          | _ -> raise (TypeError (loc, Printf.sprintf
              "exception_entry '%s' must give all three of stack_guard_shift, stack_guard_stack and stack_guard_handler, or none of them"
              name)));
-        (* GitHub issue #2511: a riscv32 hart finds its own overflow stack
-           from tp, its hart id, and the distance between two harts' stacks,
-           which only the kernel knows. *)
-        if kind = Target_info.Riscv32_frame
-           && (!guard_shift = None) <> (!guard_hart_shift = None) then
-          raise (TypeError (loc, Printf.sprintf
-              "exception_entry '%s' stack_guard_hart_shift and the other stack_guard keys come together on riscv32"
-              name));
         (* GitHub issue #920: the generated entry decides from the stack
            guard's discipline whether it is already on its dispatch stack
            (a nested exception), so the two come together. *)
@@ -14224,7 +14211,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "exception_entry '%s' %s '%s' is not a compile-time integer constant"
               name key c)) in
         Option.iter (check_bit_position "stack_guard_shift") !guard_shift;
-        Option.iter (check_bit_position "stack_guard_hart_shift") !guard_hart_shift;
         let check_symbol_target key sym =
           match Hashtbl.find_opt toplevel_names sym with
           | Some "symbol" -> ()

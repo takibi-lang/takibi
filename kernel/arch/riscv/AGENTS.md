@@ -49,9 +49,11 @@ code's `while (true)` parks and nothing else.
 
 ## Which hart: tp
 
-`tp` holds the hart id while a hart runs in S (#1675; the riscv cpu_id
-shape #1610 builds on). entry.S sets it from the ROM's a0; `read_tp()`
-reads it; the generated trap entry reloads it from the frame's `kernel_tp`
+In S `tp` holds the byte distance of this hart's stacks from hart 0's, its id
+shifted by `RISCV_HART_OFFSET_SHIFT`, as TPIDR_EL1 does on arm64 (#1675,
+#2511). entry.S sets it from the ROM's a0. `riscv_hart_id()`
+(`kernel/arch/riscv/kernel/csr_bits.tkb`) is the one place that makes a hart id
+of it; do not shift or mask `read_tp()` elsewhere. The generated trap entry reloads it from the frame's `kernel_tp`
 on a trap from U, and the generated return to U stores it there. Do not
 use `tp` for anything else in kernel code.
 

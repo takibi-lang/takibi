@@ -62,7 +62,7 @@ fn arch_event_notify() {
 fn arch_event_wait() !{may_block} {
     let found: usize = csrr_sstatus();
     riscv_interrupts_mask();
-    let hart: usize = read_tp() & 3;
+    let hart: {0..<RISCV_MAX_HARTS as usize} = riscv_hart_id();
     atomic_word_store(&event_sleeping[hart], 1);
     fence();
     if (atomic_word_load(&event_pending[hart]) == 0) { wfi(); }
@@ -75,7 +75,7 @@ fn arch_event_wait() !{may_block} {
 // Every trap return on this hart, as arm64's ERET does
 // (kernel/arch/riscv/kernel/trap.tkb).
 inline fn riscv_event_trap_return() {
-    atomic_word_store(&event_pending[read_tp() & 3], 1);
+    atomic_word_store(&event_pending[riscv_hart_id()], 1);
 }
 
 // Whether `hart` is between the two stores of `sleeping`.

@@ -165,7 +165,7 @@ let all = [
      msr_ttbr0_el1. *)
   { (csrr "sstatus") with role = Irq_save }; { (csrw "sstatus") with role = Irq_write };
   csrr "sie"; { (csrw "sie") with role = Irq_write };
-  (* GitHub issue #1675: the running hart's id, which entry.S puts in tp
+  (* GitHub issues #1675, #2511: which hart runs, as entry.S puts it in tp
      and the generated trap entry restores on a trap from U. LLVM never
      allocates tp, so it survives compiled code. *)
   rv_bare_read "read_tp" "mv $0, tp";

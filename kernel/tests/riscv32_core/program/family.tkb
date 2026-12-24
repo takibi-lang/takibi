@@ -499,9 +499,12 @@ private fn child_signal() -> usize !{unsafe} {
     return 0;
 }
 
-extern fn call_without_stack(seen: usize, hart: usize) -> usize;
+extern fn call_without_stack(seen: usize, offset: usize) -> usize;
 extern fn reservation_after_call(word: usize) -> usize;
 private let mut seen: [u32; 2];
+
+// What the kernel's tp is for hart 1 to 3: the id shifted by this (#2511).
+const HART_OFFSET_SHIFT: usize = 16;
 
 // GitHub issue #2063: a trap is from U whatever sp the program has. The kernel
 // must run on its own stack with its own hart id, in this call and in the next
@@ -509,9 +512,9 @@ private let mut seen: [u32; 2];
 private fn call_with_no_stack() -> usize !{unsafe} {
     let pid: usize = me();
     for hart: usize in 1..<4 {
-        if (call_without_stack((seen as *u32) as usize, hart) != pid) { return 1; }
+        if (call_without_stack((seen as *u32) as usize, hart << HART_OFFSET_SHIFT) != pid) { return 1; }
         if (seen[0] != 0) { return 2; }
-        if (seen[1] != hart as u32) { return 3; }
+        if (seen[1] != (hart << HART_OFFSET_SHIFT) as u32) { return 3; }
         let child: usize = fork();
         if (child == 0) { leave(90); }
         if (wait_for(P_PID, child, WEXITED) != 0 || ended(child, 90) == false) { return 4; }

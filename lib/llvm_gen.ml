@@ -9284,7 +9284,7 @@ let gen_aarch64_exception_restore name frame after_switch =
    holds the interrupted value), so writing it back keeps the mask. *)
 let riscv32_frame_csrs = ["sepc"; "scause"; "stval"]
 
-(* GitHub issue #1675: tp is the hart's kernel tp (its hart id) while the
+(* GitHub issue #1675: tp is the hart's kernel tp while the
    hart runs in S. A return to U leaves it in the frame's kernel_tp word --
    the frame at the top of the kernel stack, where the next trap from U
    builds its frame -- and that trap reloads tp from there. The store comes
@@ -9339,7 +9339,7 @@ let gen_riscv32_exception_entry name frame dispatch after_switch guard =
   let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
   a "\t.section .text, \"ax\"\n\t.balign 4\n\t.global %s\n%s:\n" name name;
   a "\tcsrrw\tsp, sscratch, sp\n\tbnez\tsp, .L%s_from_u\n" name;
-  Option.iter (fun (shift, _, _, _) ->
+  Option.iter (fun (shift, _, _) ->
     a "\tcsrr\tsp, sscratch\n\taddi\tsp, sp, -%d\n" total;
     a "\tslli\tsp, sp, %d\n\tbgez\tsp, .L%s_stack_overflow\n" (31 - shift) name) guard;
   a "\tcsrrw\tsp, sscratch, zero\n.L%s_from_u:\n\taddi\tsp, sp, -%d\n" name total;
@@ -9370,12 +9370,12 @@ let gen_riscv32_exception_entry name frame dispatch after_switch guard =
   emit_riscv32_exception_restore name off total;
   (* Nothing is resumed from here, so a0 and t0 are free. The trap cleared
      SIE. The handler gets the sp that failed the test, and runs on this
-     hart's copy of the named stack: tp is the hart id, since the trap came
-     from S. If it ever returned, there would be nothing to go back to. *)
-  Option.iter (fun (_, stack, handler, hart_shift) ->
+     hart's copy of the named stack: the trap came from S, so tp is this
+     hart's distance from hart 0's stacks. If it ever returned, there would be nothing to go back to. *)
+  Option.iter (fun (_, stack, handler) ->
     a ".L%s_stack_overflow:\n\tcsrrw\ta0, sscratch, zero\n\taddi\ta0, a0, -%d\n"
       name total;
-    a "\tslli\tt0, tp, %d\n\tlla\tsp, %s\n\tadd\tsp, sp, t0\n" hart_shift stack;
+    a "\tlla\tsp, %s\n\tadd\tsp, sp, tp\n" stack;
     a "\tmv\ts0, zero\n\tcall\t%s\n\tj\t.\n" handler) guard
 
 (* Reached by an ordinary call with the frame address in a0. SIE is masked
@@ -9395,7 +9395,7 @@ let exception_frame_kind what =
   | Ok kind -> kind
   | Error message -> raise (Error message)
 
-let gen_exception_entry name frame dispatch tail before after_switch guard hart_shift dispatch_stack =
+let gen_exception_entry name frame dispatch tail before after_switch guard dispatch_stack =
   match exception_frame_kind "exception_entry" with
   | Target_info.Aarch64_frame ->
       gen_aarch64_exception_entry name frame dispatch tail before after_switch guard dispatch_stack
@@ -9408,13 +9408,6 @@ let gen_exception_entry name frame dispatch tail before after_switch guard hart_
         raise (Error (Printf.sprintf
           "BUG: exception_entry '%s' uses a key riscv32 has no lowering for \
            -- type_inf.ml should have already rejected this" name));
-      let guard = match guard, hart_shift with
-        | Some (shift, stack, handler), Some hart ->
-            Some (shift, stack, handler, hart)
-        | None, None -> None
-        | _ -> raise (Error (Printf.sprintf
-            "BUG: exception_entry '%s' has a part of a stack guard -- \
-             type_inf.ml should have already rejected this" name)) in
       gen_riscv32_exception_entry name frame dispatch after_switch guard
 
 let gen_exception_restore name frame after_switch =
@@ -9952,8 +9945,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
         and before = ref None
         and after_switch = ref None in
         let guard_shift = ref None and guard_stack = ref None
-        and guard_handler = ref None and dispatch_stack = ref None
-        and guard_hart_shift = ref None in
+        and guard_handler = ref None and dispatch_stack = ref None in
         List.iter (function
           | ("frame", v) -> frame := v
           | ("dispatch", v) -> dispatch := v
@@ -9964,13 +9956,12 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
           | ("stack_guard_shift", v) -> guard_shift := Const_env.find v
           | ("stack_guard_stack", v) -> guard_stack := Some v
           | ("stack_guard_handler", v) -> guard_handler := Some v
-          | ("stack_guard_hart_shift", v) -> guard_hart_shift := Const_env.find v
           | _ -> ()) fields;
         let guard = match (!guard_shift, !guard_stack, !guard_handler) with
           | (Some sh, Some st, Some h) -> Some (sh, st, h)
           | _ -> None
         in
-        gen_exception_entry name !frame !dispatch !tail !before !after_switch guard !guard_hart_shift !dispatch_stack
+        gen_exception_entry name !frame !dispatch !tail !before !after_switch guard !dispatch_stack
     | ExceptionRestoreDef (name, fields, _) ->
         let frame = ref "" and after_switch = ref None in
         List.iter (function

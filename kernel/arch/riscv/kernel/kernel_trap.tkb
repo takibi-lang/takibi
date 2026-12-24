@@ -47,7 +47,6 @@ exception_entry riscv_trap_entry {
     dispatch: riscv_trap_split;
     stack_guard_shift: KERNEL_STACK_SHIFT;
     stack_guard_stack: overflow_stack_top;
-    stack_guard_hart_shift: PERCPU_STACK_GROUP_SHIFT;
     stack_guard_handler: riscv_stack_overflow;
 }
 extern fn riscv_trap_split(frame_sp: usize) -> usize;
@@ -56,7 +55,7 @@ extern fn riscv_trap_split(frame_sp: usize) -> usize;
 // interrupts masked, for a trap from S whose frame would lie below its stack.
 // sp is where. The CSRs still hold that trap: nothing has trapped since.
 fn riscv_stack_overflow(sp: usize) !{unsafe} {
-    riscv_stack_overflow_evidence(read_tp(), sp, csrr_scause(), csrr_sepc(), csrr_stval());
+    riscv_stack_overflow_evidence(riscv_hart_id(), sp, csrr_scause(), csrr_sepc(), csrr_stval());
     kernel_stack_overflow_fail_stop(sp);
 }
 

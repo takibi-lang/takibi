@@ -137,11 +137,10 @@ let exception_frame_kind ~what triple =
    the others; codegen asserts the same decision. *)
 let exception_frame_key_lowered kind key =
   match kind with
-  | Aarch64_frame -> key <> "stack_guard_hart_shift"
+  | Aarch64_frame -> true
   | Riscv32_frame ->
       List.mem key ["frame"; "dispatch"; "after_switch"; "stack_guard_shift";
-                    "stack_guard_stack"; "stack_guard_handler";
-                    "stack_guard_hart_shift"]
+                    "stack_guard_stack"; "stack_guard_handler"]
 
 (* Every kernel stack holds a word, so its size is at least one bit position
    below the address's width. *)

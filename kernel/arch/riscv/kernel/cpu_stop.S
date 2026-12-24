@@ -5,13 +5,12 @@
     .section .text
 
 /* kernel_cpu_offset() -> this hart's index times the per-core stack group
- * stride, 1 << PERCPU_STACK_GROUP_SHIFT (16, cpu_authority.tkb). tp is the
- * hart id in S (#1675; entry.S sets it, the generated trap entry reloads it
- * on a trap from U), so no per-CPU register is needed (#1841 D3 (b)). */
+ * stride. That is what tp holds in S (#2511; entry.S sets it, the generated
+ * trap entry reloads it on a trap from U), as TPIDR_EL1 does on arm64. */
     .global kernel_cpu_offset
     .type kernel_cpu_offset, %function
 kernel_cpu_offset:
-    slli    a0, tp, 16
+    mv      a0, tp
     ret
     .size kernel_cpu_offset, . - kernel_cpu_offset
 

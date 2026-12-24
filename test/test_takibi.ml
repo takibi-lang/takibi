@@ -31689,16 +31689,15 @@ fn check() {
 
   Alcotest.test_case "issue #2511: riscv32 exception_entry tests its stack before it writes to it" `Quick
     (fun () ->
-       let entry ?(shift = 12) ?(hart = 14) keys = Printf.sprintf
-         "%s const SHIFT: usize = %d; const HART: usize = %d;
+       let entry ?(shift = 12) keys = Printf.sprintf
+         "%s const SHIFT: usize = %d;
           extern symbol spare_top;
           fn d(frame_sp: usize) -> usize { return frame_sp; }
           fn over(sp: usize) {}
           exception_entry e { frame: RvFrame; dispatch: d; %s }"
-         rv_frame_src shift hart keys in
-       let three = "stack_guard_shift: SHIFT; stack_guard_stack: spare_top;
+         rv_frame_src shift keys in
+       let all = "stack_guard_shift: SHIFT; stack_guard_stack: spare_top;
           stack_guard_handler: over;" in
-       let all = three ^ " stack_guard_hart_shift: HART;" in
        with_codegen_target "riscv32-unknown-none-elf" (fun () ->
          ignore (gen_codegen (entry all));
          let asm = Buffer.contents Llvm_gen.raw_asm_buf in
@@ -31707,22 +31706,16 @@ fn check() {
            "bit 12 of sp less the frame, with no store before the test",
            "e:\n\tcsrrw\tsp, sscratch, sp\n\tbnez\tsp, .Le_from_u\n\tcsrr\tsp, sscratch\n\taddi\tsp, sp, -144\n\tslli\tsp, sp, 19\n\tbgez\tsp, .Le_stack_overflow\n\tcsrrw\tsp, sscratch, zero\n";
            "the hart's own spare stack, and the refused sp in a0",
-           ".Le_stack_overflow:\n\tcsrrw\ta0, sscratch, zero\n\taddi\ta0, a0, -144\n\tslli\tt0, tp, 14\n\tlla\tsp, spare_top\n\tadd\tsp, sp, t0\n\tmv\ts0, zero\n\tcall\tover\n\tj\t.\n" ];
+           ".Le_stack_overflow:\n\tcsrrw\ta0, sscratch, zero\n\taddi\ta0, a0, -144\n\tlla\tsp, spare_top\n\tadd\tsp, sp, tp\n\tmv\ts0, zero\n\tcall\tover\n\tj\t.\n" ];
          ignore (gen_codegen (entry ""));
          Alcotest.(check bool) "no keys, no test" false
            (contains_substring (Buffer.contents Llvm_gen.raw_asm_buf) "stack_overflow");
-         expect_type_error "come together on riscv32" (entry three) ();
-         expect_type_error "come together on riscv32"
-           (entry "stack_guard_hart_shift: HART;") ();
+         expect_type_error "must give all three"
+           (entry "stack_guard_shift: SHIFT;") ();
+         expect_type_error "unknown key 'stack_guard_hart_shift'"
+           (entry (all ^ " stack_guard_hart_shift: SHIFT;")) ();
          expect_type_error "not a bit position in a 32-bit address"
-           (entry ~shift:32 all) ();
-         expect_type_error "stack_guard_hart_shift 'HART' is 32"
-           (entry ~hart:32 all) ());
-       with_codegen_target "aarch64-none-elf" (fun () ->
-         expect_type_error "is for riscv32 only"
-           (exc_frame_src ^ "const HART: usize = 14;
-             fn d(frame_sp: usize) -> usize { return frame_sp; }
-             exception_entry e { frame: ExcFrame; dispatch: d; stack_guard_hart_shift: HART; }") ()));
+           (entry ~shift:32 all) ()));
 
   (* GitHub issue #1841: after_switch on riscv32 runs on the selected frame's
      stack with SIE clear -- cleared again after dispatch, which may have set

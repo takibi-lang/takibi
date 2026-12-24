@@ -11,6 +11,18 @@ const RISCV_SIE_ORDINARY: usize = 0x220;
 const RISCV_WORD_ONES: usize = 0xFFFFFFFF;
 // D58: the harts entry.S lets in; the others park.
 const RISCV_MAX_HARTS: usize = 4;
+// tp in S is the hart id shifted by this: the distance of the hart's stacks
+// from hart 0's (#2511). entry.S sets it with the same shift. boot/cpu.tkb holds
+// this equal to PERCPU_STACK_GROUP_SHIFT, the link scripts hold entry.S's equal
+// to the stacks they lay out, and riscv32-kernel-qemu's harts tell a difference
+// between the two.
+const RISCV_HART_OFFSET_SHIFT: usize = 16;
+
+// This hart's id, the one reader of it from tp. entry.S parks every hart past
+// the fourth, so for a hart that gets here the mask changes nothing.
+inline fn riscv_hart_id() -> {0..<RISCV_MAX_HARTS as usize} {
+    return (read_tp() >> RISCV_HART_OFFSET_SHIFT) & 3;
+}
 
 // Interrupts off on this hart (sstatus.SIE).
 inline fn riscv_interrupts_mask() !{masks_irq} {

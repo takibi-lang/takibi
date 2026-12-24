@@ -159,15 +159,19 @@ LEAF kernel_idle_exit_enter
     j       idle_stack_enter
     .size kernel_idle_exit_enter, . - kernel_idle_exit_enter
 
-/* sp = boot_stack_top + hart * the idle stacks' stride, as on arm64; s0 = 0
- * starts a new call chain. */
+/* sp = boot_stack_top + (tp / per-core stride) * the idle stacks' stride, as on
+ * arm64: the two strides differ. s0 = 0 starts a new call chain. */
     .type idle_stack_enter, %function
 idle_stack_enter:
     csrci   sstatus, 2
     lla     t0, secondary_stack_group_end
     lla     t1, secondary_stack_base
     sub     t0, t0, t1
-    mul     t0, t0, tp
+    lla     t1, percpu_stack_group_end
+    lla     t3, percpu_stack_base
+    sub     t1, t1, t3
+    divu    t1, tp, t1
+    mul     t0, t0, t1
     lla     t1, boot_stack_top
     add     sp, t1, t0
     mv      s0, zero

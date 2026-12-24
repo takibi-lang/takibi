@@ -332,7 +332,6 @@ KERNEL_TRAP = "kernel/arch/riscv/kernel/kernel_trap.S"
 TRAP_DECLARATION = "kernel/arch/riscv/kernel/kernel_trap.tkb"
 STACK_GUARD = """    stack_guard_shift: KERNEL_STACK_SHIFT;
     stack_guard_stack: overflow_stack_top;
-    stack_guard_hart_shift: PERCPU_STACK_GROUP_SHIFT;
     stack_guard_handler: riscv_stack_overflow;
 """
 # GitHub issue #2063: what the generated entry did for a trap from U with sp 0,

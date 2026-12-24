@@ -90,8 +90,8 @@ signal_handler:
     ret
     .size signal_handler, . - signal_handler
 
-/* call_without_stack(seen, hart): getpid with sp 0 and `hart` in tp, which is
- * where the kernel keeps its own hart id. seen[0] and seen[1] are sp and tp
+/* call_without_stack(seen, offset): getpid with sp 0 and `offset` in tp, which
+ * is where the kernel keeps its own hart's offset. seen[0] and seen[1] are sp and tp
  * after the call. The answer is getpid's. */
     .global call_without_stack
     .type call_without_stack, %function

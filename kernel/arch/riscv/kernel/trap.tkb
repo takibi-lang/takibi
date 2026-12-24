@@ -66,7 +66,7 @@ enum TrapCause {
 let mut riscv_trap_breakpoints: AtomicWord;
 let mut riscv_trap_illegal_instructions: AtomicWord;
 // Per hart (#1675): each hart takes its own Sstc timer, and the handler
-// counts it on the hart read_tp() names.
+// counts it on the hart tp names.
 let mut riscv_trap_timer_ticks: [AtomicWord; 4];
 let mut riscv_trap_software_interrupts: AtomicWord;
 
@@ -160,10 +160,7 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
             trap_frame_step_over(&frame);
         }
         TrapCause::SupervisorTimer => {
-            let hart: usize = read_tp();
-            if (hart < RISCV_MAX_HARTS) {
-                atomic_word_fetch_add(&riscv_trap_timer_ticks[hart], 1);
-            }
+            atomic_word_fetch_add(&riscv_trap_timer_ticks[riscv_hart_id()], 1);
             riscv_timer_disarm();
         }
         TrapCause::SupervisorSoftware => {
@@ -172,12 +169,9 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
             // (ipi_reason.tkb, ORDER).
             riscv_ipi_acknowledge();
             atomic_word_fetch_add(&riscv_trap_software_interrupts, 1);
-            let hart: usize = read_tp();
-            if (hart < RISCV_MAX_HARTS) {
-                let reasons: usize = riscv_ipi_reasons_take(
-                    hart, irq_ordinary_masked());
-                if (reasons != 0) { riscv_trap_stop_requested(reasons); }
-            }
+            let reasons: usize = riscv_ipi_reasons_take(
+                riscv_hart_id(), irq_ordinary_masked());
+            if (reasons != 0) { riscv_trap_stop_requested(reasons); }
         }
         TrapCause::UserEcall => {
             trap_frame_user_syscall(&frame);
