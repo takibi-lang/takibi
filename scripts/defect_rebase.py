@@ -37,6 +37,8 @@ TABLE = 'docs/defects.tsv'
 DOC = 'docs/DEFECTS.md'
 CHECK = 'scripts/check_defect_ledger.py'
 ID = re.compile(r'^D(\d{4})$')
+# Git abbreviates a hash to 7 digits or more; a shorter word is not one (#2473).
+HASH = re.compile(r'[0-9a-f]{7,40}')
 
 
 def git(*args, check=True, env=None):
@@ -77,7 +79,8 @@ def remap_commits(cell, mapping):
         return cell
     out = []
     for token in cell.split(','):
-        found = [new for old, new in mapping.items() if old.startswith(token)]
+        found = [new for old, new in mapping.items()
+                 if HASH.fullmatch(token) and old.startswith(token)]
         out.append(found[0][:len(token)] if len(found) == 1 else token)
     return ','.join(out)
 

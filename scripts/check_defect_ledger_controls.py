@@ -234,6 +234,13 @@ def main():
     out = defect_rebase.rebuild(base + [ROW1.rstrip("\n")], base, base + [ROW1.rstrip("\n")], {})[0]
     if out != base:
         failures.append(f"the relog restored a row the branch removed: {out[1:]}")
+    # GitHub issue #2473: only an abbreviated hash is remapped. A word such as
+    # a fixture's `a` is not one, though a rewritten commit begins with it.
+    CASES.note()
+    rewritten = {"abc1234" + "0" * 33: "3" * 40}
+    out = defect_rebase.remap_commits("a,abc123,abc1234,N/A", rewritten)
+    if out != "a,abc123,3333333,N/A":
+        failures.append(f"the relog's commit remap: {out!r}")
     # GitHub issue #1673: a commits entry that changes only the ledger or
     # the space checkpoint is not a fix.
     checkpoint_only = {"abc1234": frozenset({"docs/SPACE_CHECKPOINT.json"})}
