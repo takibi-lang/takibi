@@ -3154,3 +3154,19 @@ Of the 12 runs one hart uses two, the boot stack and the overflow stack. The
 other ten, 320 KiB or 80 pages of the SoC's 8 MiB, are kept for harts that these
 images never start and for interrupt stacks that riscv32 does not use yet. That
 is as before this change; giving them back is a decision of its own. Adopted.
+
+## #1563 more than one process and signals on riscv32 (linked images)
+
+arm64: no data, BSS or read-only symbol changes size and `usable_ram_start` does
+not move. Text grows by about 1.1 KiB in each image: waitid's code, which arm64
+does not reach (#1824), the ABI's offsets, and the copy of a device leaf in a
+fork. The deepest call path is the 10320 bytes that it was.
+
+riscv32: the page that signal handlers return to is one page of the kernel's
+text, mapped into every process under the leaf table that the stack has already,
+so a process costs no page more. The page's two instructions leave 4088 bytes of
+it unused, which is the price of showing a program nothing else of the kernel.
+With the code of waitid and of the frame, the text segment is 8 KiB longer, and
+that carries the stack block over its 32 KiB alignment: `usable_ram_start` moves
+by 32 KiB in the slides image, whose allocator has 831 pages where it had 839.
+Adopted.

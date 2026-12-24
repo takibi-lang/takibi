@@ -30,7 +30,9 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     slides_boot.tkb, whose program is the slide viewer, program/viewer.tkb
     (#1628): keys change its slides, and QEMU writes out the device's memory at
     each of its prompts, which must be that slide of the slide file, to the
-    pixel. Requires the boot line
+    pixel. A fourth has program/family.tkb in the viewer's place (#1563): it
+    forks, waits and takes signals, and says a line for each part that passed.
+    Requires the boot line
     that names S-mode (#2434), "core: boot thread ready", the three PASS lines,
     the program's lines and no FAIL line.
 
@@ -56,7 +58,9 @@ may print the line it breaks. The same for the unplanted kernel with a DTB
 that names source 10, and with none; with three faults in the kernel's own
 sources (FB_PLANTS): a wrong line length reported, no bound on a mapping, and a
 mapping whose every page is the buffer's last one, which only the comparison of
-the pixels can see; with a slide file in the viewer that has one pixel changed
+the pixels can see; with twelve faults in fork, waitid and signals
+(FAMILY_PLANTS), each of which must stop program/family.tkb at the step that
+looks for it; with a slide file in the viewer that has one pixel changed
 which the viewer's sum does not cover, with two slides exchanged, with a wrong
 magic number and with slides of another shape; and with the first program linked at LOW_BASE, where a
 linker puts it when nobody says otherwise, below the user window, and with a
