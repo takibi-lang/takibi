@@ -60,7 +60,7 @@ protocol VirtioUsed[inst: usize] retains region(VirtqUsedRing)[b, VIRTIO_USED_ON
     state Live[req] device;
     init Ready;
     transition virtio_used_publish(Ready) -> Live[fresh req];
-    observe virtio_used_peek(Live[req]) -> UsedCopy snapshot | UsedUnread;
+    observe virtio_used_peek(Live[req]) -> UsedCopy snapshot first idx | UsedUnread;
     observe virtio_used_quiet(Live[req], confirmation: sink VirtioUsedResetConfirmation[&virtio_blk_regs]) -> UsedQuiet[req] quiesces | UsedBusy;
     transition virtio_used_reclaim(Live[req], UsedQuiet[req]) -> Ready;
     property disjoint;
@@ -74,7 +74,7 @@ private linear struct VirtioUsedResetConfirmation[device: addr] {
 }
 
 fn virtio_used_publish(s: borrow VirtioUsed_Live[b, o, 1, r]) {}
-fn virtio_used_peek(s: borrow VirtioUsed_Live[b, o, 1, r], value: VirtqUsedRing)
+fn virtio_used_peek(s: borrow VirtioUsed_Live[b, o, 1, r], idx: VirtioRingIndex)
         -> VirtioUsed_virtio_used_peek_Raw {
     return VirtioUsed_virtio_used_peek_Raw::UsedCopy;
 }

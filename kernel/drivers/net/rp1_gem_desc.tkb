@@ -66,7 +66,7 @@ protocol GemRxRing[inst: usize] retains region(GemDesc)[b, GEM_DESC_COUNT] rx {
     state Armed[req] device { seen_filled: u8 = 0; }
     init Ready;
     transition gem_rx_ring_arm(Ready) -> Armed[fresh req];
-    observe gem_rx_ring_peek(Armed[req]) -> RxDesc snapshot | RxEmpty;
+    observe gem_rx_ring_peek(Armed[req]) -> RxDesc snapshot first addr_lo | RxEmpty;
     observe gem_rx_ring_filled(Armed[req]) -> RxFilled[req] completes | RxPending;
     transition gem_rx_ring_take(Armed[req], RxFilled[req]) -> Ready;
     property disjoint;
@@ -80,7 +80,7 @@ protocol GemTxRing[inst: usize] retains region(GemDesc)[b, GEM_DESC_COUNT] rx {
     state Sending[req] device { seen_used: u8 = 0; }
     init Ready;
     transition gem_tx_ring_start(Ready) -> Sending[fresh req];
-    observe gem_tx_ring_peek(Sending[req]) -> TxDesc snapshot | TxBusy;
+    observe gem_tx_ring_peek(Sending[req]) -> TxDesc snapshot first ctrl | TxBusy;
     observe gem_tx_ring_used(Sending[req]) -> TxUsed[req] completes | TxNotUsed;
     transition gem_tx_ring_done(Sending[req], TxUsed[req]) -> Ready;
     observe gem_tx_ring_halted(Sending[req]) -> TxHalted[req] quiesces | TxRunning;
@@ -97,9 +97,9 @@ private region let mut gem_tx_ring: [GemDesc; 4] align(64);
 private let mut gem_tx_halt_confirmed: AtomicWord;
 
 fn gem_rx_ring_arm(s: borrow GemRxRing_Armed[b, o, 4, r]) {}
-fn gem_rx_ring_peek(s: borrow GemRxRing_Armed[b, o, 4, r], value: GemDesc)
+fn gem_rx_ring_peek(s: borrow GemRxRing_Armed[b, o, 4, r], addr_lo: u32)
         -> GemRxRing_gem_rx_ring_peek_Raw {
-    if ((value.addr_lo & 1) != 0) {
+    if ((addr_lo & 1) != 0) {
         return GemRxRing_gem_rx_ring_peek_Raw::RxDesc;
     }
     return GemRxRing_gem_rx_ring_peek_Raw::RxEmpty;
@@ -121,9 +121,9 @@ fn gem_rx_ring_take(s: borrow GemRxRing_Armed[b, o, 4, r]) {}
 fn gem_tx_ring_start(s: borrow GemTxRing_Sending[b, o, 4, r]) {
     gem.ncr = gem.ncr | (1 << 9);
 }
-fn gem_tx_ring_peek(s: borrow GemTxRing_Sending[b, o, 4, r], value: GemDesc)
+fn gem_tx_ring_peek(s: borrow GemTxRing_Sending[b, o, 4, r], ctrl: u32)
         -> GemTxRing_gem_tx_ring_peek_Raw {
-    if ((value.ctrl & (1 << 31)) != 0) {
+    if ((ctrl & (1 << 31)) != 0) {
         return GemTxRing_gem_tx_ring_peek_Raw::TxDesc;
     }
     return GemTxRing_gem_tx_ring_peek_Raw::TxBusy;

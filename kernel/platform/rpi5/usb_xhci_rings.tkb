@@ -994,8 +994,8 @@ protocol XhciEvents[inst: usize] retains region(Trb)[b, XHCI_RING_TRBS] rx {
     state Live[req] device { idx: usize = 0; cycle: u32 = 1; }
     init Ready;
     transition xhci_evt_publish(Ready) -> Live[fresh req];
-    observe xhci_evt_ready(Live[req]) -> EvtWritten snapshot | EvtUnwritten;
-    observe xhci_evt_poll(Live[req]) -> Event snapshot | NoEvent;
+    observe xhci_evt_ready(Live[req]) -> EvtWritten snapshot first dw3 | EvtUnwritten;
+    observe xhci_evt_poll(Live[req]) -> Event snapshot first dw3 | NoEvent;
     observe xhci_evt_reset(Live[req], device: borrow BlockDeviceGuard[&block_device_lock]) -> EvtQuiet[req] quiesces | EvtLive;
     transition xhci_evt_reclaim(Live[req], EvtQuiet[req]) -> Ready;
     property disjoint;
@@ -1007,7 +1007,7 @@ protocol XhciOutput[inst: usize] retains region(CtxWord)[b, XHCI_OUTPUT_WORDS] r
     state Live[req] device;
     init Ready;
     transition xhci_out_publish(Ready) -> Live[fresh req];
-    observe xhci_out_read(Live[req]) -> OutWord snapshot;
+    observe xhci_out_read(Live[req]) -> OutWord snapshot unordered;
     observe xhci_out_reset(Live[req], device: borrow BlockDeviceGuard[&block_device_lock]) -> OutQuiet[req] quiesces | OutLive;
     transition xhci_out_reclaim(Live[req], OutQuiet[req]) -> Ready;
     property disjoint;
@@ -1018,18 +1018,18 @@ private region let mut xhci_evt_ring: [Trb; 16] align(64);
 private region let mut xhci_device_ctx: [CtxWord; 512] align(64);
 
 fn xhci_evt_publish(s: borrow XhciEvents_Live[b, o, 16, r]) {}
-fn xhci_evt_ready(s: borrow XhciEvents_Live[b, o, 16, r], value: Trb)
+fn xhci_evt_ready(s: borrow XhciEvents_Live[b, o, 16, r], control: u32)
         -> XhciEvents_xhci_evt_ready_Raw {
-    if ((value.dw3 & 1) == XhciEvents_Live_cycle(s)) {
+    if ((control & 1) == XhciEvents_Live_cycle(s)) {
         return XhciEvents_xhci_evt_ready_Raw::EvtWritten;
     }
     return XhciEvents_xhci_evt_ready_Raw::EvtUnwritten;
 }
 // Nothing is consumed: the poll that follows reads the same entry.
 fn xhci_evt_ready_release(s: borrow mut XhciEvents_Live[b, o, 16, r]) {}
-fn xhci_evt_poll(s: borrow XhciEvents_Live[b, o, 16, r], value: Trb)
+fn xhci_evt_poll(s: borrow XhciEvents_Live[b, o, 16, r], control: u32)
         -> XhciEvents_xhci_evt_poll_Raw {
-    if ((value.dw3 & 1) == XhciEvents_Live_cycle(s)) {
+    if ((control & 1) == XhciEvents_Live_cycle(s)) {
         return XhciEvents_xhci_evt_poll_Raw::Event;
     }
     return XhciEvents_xhci_evt_poll_Raw::NoEvent;

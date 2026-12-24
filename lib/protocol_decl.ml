@@ -65,7 +65,12 @@ type outcome = {
      observation and a transition may give one parameter different names. *)
   o_subject : string;
   o_effect : [ `Plain | `Completes | `Quiesces | `Snapshot ];
+  o_first : string option;
+  (* GitHub issue #2493: the element's field that a `snapshot first f`
+     observation reads before the rest; None for `snapshot unordered`. *)
 }
+
+let is_snapshot = function "snapshot" :: _ -> true | _ -> false
 
 type alt = { a_label : string option; a_target : string }
 
@@ -346,7 +351,14 @@ let validate (d : protocol_decl) : t =
             | [ "quiesces" ] -> `Quiesces
             (* GitHub issue #720 decision E1: a snapshot copies one element
                of a region the device still owns; it ends nothing. *)
-            | [ "snapshot" ] ->
+            | "snapshot" :: order ->
+                (match order with
+                 | [ "first"; _ ] | [ "unordered" ] -> ()
+                 | _ -> fail r.pr_loc "snapshot outcome '%s' must state its \
+                     read order: 'snapshot first <field>' names the field that \
+                     says the device has written the element, and it is read \
+                     before the rest; 'snapshot unordered' says that no order \
+                     is needed" r.pr_name);
                 if not s.s_device then
                   fail r.pr_loc "outcome '%s' is a snapshot, but state '%s' is \
                     not a device state" r.pr_name s.s_name;
@@ -363,7 +375,9 @@ let validate (d : protocol_decl) : t =
           { o_name = r.pr_name; o_args = List.map fst r.pr_args;
             o_positions = List.map (fun (a, _) ->
               Option.get (List.find_index (String.equal a) bound)) r.pr_args;
-            o_subject = s.s_name; o_effect = eff }) outs
+            o_subject = s.s_name; o_effect = eff;
+            o_first = (match mods with
+              | [ "snapshot"; "first"; f ] -> Some f | _ -> None) }) outs
     | _ -> []) d.proto_items in
   check_distinct loc "observation outcome" (List.map (fun o -> o.o_name) outcomes);
   let action_names = List.filter_map (function
@@ -406,7 +420,7 @@ let validate (d : protocol_decl) : t =
           Some (n, input, vs, List.map (fun a -> a.pa_state) alts, false)
       | PObserve (n, input, vs, outs, _) ->
           Some (n, input, vs, List.map fst outs,
-                List.exists (fun (_, m) -> m = [ "snapshot" ]) outs)
+                List.exists (fun (_, m) -> is_snapshot m) outs)
       | _ -> None) d.proto_items);
   let transitions = List.filter_map (function
     | PTransition (n, input, witness, _, alts, mods, tloc) ->
@@ -1021,6 +1035,50 @@ let element_bytes (prog : toplevel list) (d : protocol_decl) : int option =
         | _ -> None) prog
   | _ -> None
 
+(* GitHub issue #2493: the type of the field that `snapshot first f` reads
+   before the rest. One load must read it, or its parts have no order: it is
+   an integer or enum, no wider than a register and at its natural
+   alignment, so not in a packed struct. *)
+let first_field_type (prog : toplevel list) loc elem f =
+  let n, fields, packed, privates = match elem with
+    | TypeNamed n ->
+        (match List.find_map (function
+           | StructDef (n', fields, packed, _, privates, _) when n' = n ->
+               Some (n, fields, packed, privates)
+           | _ -> None) prog with
+         | Some s -> s
+         | None -> fail loc "'snapshot first %s': '%s' is not a struct" f n)
+    | _ -> fail loc "'snapshot first %s': the region's element has no fields; \
+             one element of a scalar type is 'snapshot unordered'" f in
+  let t = match List.assoc_opt f fields with
+    | Some t -> t
+    | None -> fail loc "'snapshot first %s': struct '%s' has no field '%s'" f n f in
+  if packed then
+    fail loc "'snapshot first %s': struct '%s' is packed, so one load need not \
+      read the field" f n;
+  if List.mem f privates then
+    fail loc "'snapshot first %s': the field is private to the file of '%s'" f n;
+  let scalar = function
+    | TypeU8 | TypeU16 | TypeU32 | TypeU64 | TypeUsize
+    | TypeI8 | TypeI16 | TypeI32 | TypeI64 | TypeIsize -> true
+    | _ -> false in
+  let base = match t with
+    | TypeNamed e ->
+        Option.value ~default:t (List.find_map (function
+          | EnumDef (e', base, _, _) when e' = e ->
+              Some (Option.value ~default:TypeI32 base)
+          | _ -> None) prog)
+    | _ -> t in
+  if not (scalar base) then
+    fail loc "'snapshot first %s': the field must be an integer or an enum, \
+      which one load can read" f;
+  (match base with
+   | (TypeU64 | TypeI64) when fst (Type_layout.ptr_size_align ()) < 8 ->
+       fail loc "'snapshot first %s': this target reads a 64-bit field with \
+         two loads, which have no order" f
+   | _ -> ());
+  t
+
 (* GitHub issue #1159: an action's value arguments (including sinks), appended to the
    generated wrapper's parameters and passed unchanged to its lowering. *)
 let value_params (d : protocol_decl) (vs : proto_arg list) =
@@ -1186,6 +1244,10 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
     add "variant %s_%s_Raw {" pn name;
     List.iter (fun o -> add "    %s;" o.o_name) outs;
     add "}";
+    (* GitHub issue #2493: the lowering of a `first` observation is given
+       that field alone, so the outcome cannot be decided from a value that
+       was read in another order. *)
+    let first = Option.bind snap (fun o -> o.o_first) in
     (* GitHub issue #720 decision E1: a snapshot is a copy of element i of
        the device-owned region, taken after invalidating that element's
        lines, carried with the region's identity so that its release -- the
@@ -1228,13 +1290,30 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
          add "fn %s_%s(s: borrow %s, i: usize @ k) -> %s where k < %s {" pn name
            (ty subj.pr_name args) outcome_ty count;
          add "    %s(s.memory, i);" Device_protocol_registry.refresh_at;
-         add "    let mut value: %s = *region_at(s.memory, i);" elem;
-         add "    match %s(s, value) {" name);
+         (match first with
+          | Some f ->
+              add "    let first = region_at(s.memory, i).%s;" f;
+              add "    match %s(s, first) {" name
+          | None ->
+              add "    let mut value: %s = *region_at(s.memory, i);" elem;
+              add "    match %s(s, value) {" name));
     List.iter (fun o ->
-      if o.o_effect = `Snapshot then
-        add "        %s_%s_Raw::%s => { let mut snap: %s_%s[%s] = { value, 0 }; \
-             return %s_%s_Outcome::%s(snap); }" pn name o.o_name pn o.o_name
-          (String.concat ", " snap_idx) pn name o.o_name
+      if o.o_effect = `Snapshot then begin
+        add "        %s_%s_Raw::%s => {" pn name o.o_name;
+        (* The device writes the first field last. The second refresh starts
+           with a load barrier, and it discards a line that was fetched
+           before the first field was read: on a target whose DMA is not
+           coherent a barrier alone would leave that line. The copy keeps
+           the field as the outcome saw it, never a newer one. *)
+        Option.iter (fun f ->
+          add "            %s(s.memory, i);" Device_protocol_registry.refresh_at;
+          add "            let mut value: %s = *region_at(s.memory, i);" elem;
+          add "            value.%s = first;" f) first;
+        add "            let mut snap: %s_%s[%s] = { value, 0 };" pn o.o_name
+          (String.concat ", " snap_idx);
+        add "            return %s_%s_Outcome::%s(snap);" pn name o.o_name;
+        add "        }"
+      end
       else if o.o_args = [] then
         add "        %s_%s_Raw::%s => { return %s_%s_Outcome::%s; }" pn name
           o.o_name pn name o.o_name
@@ -1389,9 +1468,19 @@ let check_lowering (prog : toplevel list) (d : protocol_decl) (p : t) =
     | _ -> None) d.proto_items in
   let snapshot_observe n = List.exists (function
     | PObserve (n', _, _, outs, _) when n' = n ->
-        List.exists (fun (_, mods) -> mods = [ "snapshot" ]) outs
+        List.exists (fun (_, mods) -> is_snapshot mods) outs
     | _ -> false) d.proto_items in
   let _, elem, _ = d.proto_region in
+  (* What a snapshot observation's lowering decides from: the field read
+     first, or the whole copy when no order is declared (#2493). *)
+  let first_of n =
+    List.find_map (function
+      | PObserve (n', _, _, outs, _) when n' = n ->
+          List.find_map (function
+            | (r : proto_ref), [ "snapshot"; "first"; f ] ->
+                Some (first_field_type prog r.pr_loc elem f)
+            | _ -> None) outs
+      | _ -> None) d.proto_items in
   (* A snapshot observation also needs its release lowering: what the
      consumer tells the device once it has read the entry. *)
   let actions = actions @ List.concat_map (fun (n, subj, _, _, l) ->
@@ -1435,12 +1524,16 @@ let check_lowering (prog : toplevel list) (d : protocol_decl) (p : t) =
                 && not (snapshot_observe n)
           | [ (_, Some (TypeBorrow (TypeIndexed (name, args)))); (_, Some t) ] ->
               name = owner && List.length args = arity
-                && snapshot_observe n && equal_protocol_type t elem
+                && snapshot_observe n && equal_protocol_type t (Option.value ~default:elem (first_of n))
           | _ -> false in
         if not param_ok then
           fail f.def_loc "protocol '%s' action '%s' must take exactly \
             'borrow %s[...]' with %d static argument(s)%s%s" p.name n owner arity
-            (if snapshot_observe n then ", then the element value" else "")
+            (if not (snapshot_observe n) then ""
+             else match first_of n with
+               | None -> ", then the element value"
+               | Some t -> Printf.sprintf ", then '%s', the field that is read first; \
+                        the outcome is decided from it alone" (type_source l t))
             (if vs = [] then "" else Printf.sprintf ", then the value argument(s) %s"
                (String.concat ", " (List.map (fun v ->
                   v.pv_name ^ ": " ^ type_source d.proto_loc v.pv_type) vs)));

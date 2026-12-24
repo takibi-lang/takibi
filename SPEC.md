@@ -6170,7 +6170,9 @@ that no other code can split:
   would leave nothing out is an error. A `snapshot` observation (GitHub
   issue #801) is one model step per held cell: the generated per-element
   invalidate, then the copy, which faults on a stale line; `refresh` is
-  its control. The model has one cache, not one per core: the generated
+  its control. The step says nothing about the order of the loads, so it is
+  the same for `first` and `unordered`; the litmus pair
+  `kernel/models/litmus/VirtioUsed` is the check of that order. The model has one cache, not one per core: the generated
   steps are by address and the per-core behaviour of each builtin is
   `kernel/models/DmaCacheVisibility.tla`'s.
 - Each `device` state S gets `P_S_span(s: borrow P_S[...]) -> DmaDeviceSpan`
@@ -6189,12 +6191,31 @@ that no other code can split:
 
 - An `rx` protocol may read a region the device still owns, one element
   at a time, through a snapshot observation (GitHub issue #720, decision
-  E1): `observe poll(Live[req]) -> Entry snapshot | Empty;` on a `device`
-  state. The generated `P_poll(s: borrow P_Live[...], i: usize @ k) where k
-  < N` invalidates element i's cache lines, copies the element, and calls
-  the lowering `fn poll(s: borrow P_Live[...], value: T) -> P_poll_Raw`,
-  which decides from the copy whether the entry is valid (for xHCI, its
-  Cycle bit). On `Entry` it returns a linear `P_Entry[b, b__off]` holding
+  E1): `observe poll(Live[req]) -> Entry snapshot first dw3 | Empty;` on a
+  `device` state. Every snapshot outcome states its read order (GitHub issue
+  #2493), and one that does not is an error. The device writes an element's
+  data before the field that says the element is written, and the CPU may
+  load the two in the other order.
+  - `snapshot first f`: the generated `P_poll(s: borrow P_Live[...], i: usize
+    @ k) where k < N` invalidates element i's cache lines, reads field `f`,
+    and calls the lowering `fn poll(s: borrow P_Live[...], first: F) ->
+    P_poll_Raw`, where F is the type of `f`. The lowering decides from that
+    field alone; it cannot take the element. On `Entry` the wrapper executes a
+    load barrier (`DSB SY` on AArch64, `fence ir, iorw` on riscv32), invalidates
+    the lines again and copies the element. The second invalidate discards a
+    line that the cache fetched before `f` was read. The copy holds `f` as the
+    lowering saw it, so every other field is at least as new as `f`. `f` is a
+    field of the element struct itself, an integer or an enum. One load must
+    read it: a 64-bit field on a 32-bit target, a field of a packed struct and a
+    private field are errors.
+  - `snapshot unordered`: no order is needed, for example because the element
+    is one word or because another observation already ended the device's
+    writes to it. `P_poll` invalidates the lines, copies the element once and
+    calls `fn poll(s: borrow P_Live[...], value: T) -> P_poll_Raw`.
+
+  The compiler cannot see whether `f` is the field that the device writes last,
+  nor whether `unordered` is true; compare both with the device's manual. On
+  `Entry` the wrapper returns a linear `P_Entry[b, b__off]` holding
   the copy: `P_Entry_value(e)` reads it, and `P_Entry_release(s, e)`, which
   must name an owner of the same region, consumes it and calls the lowering
   `fn poll_release(s: borrow P_Live[...])` -- the consumer's acknowledgement

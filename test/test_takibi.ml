@@ -274,10 +274,7 @@ let with_codegen_target triple f =
 (* GitHub issue #1548: compile [src] for [triple], emit an object through
    LLVM's integrated assembler, and return llvm-objdump's disassembly, so a
    test sees the encoded instruction, not the asm text. *)
-let disassemble ?(features = "") triple src =
-  Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
-    let machine = Llvm_gen.setup_target ~triple ~features () in
-    ignore (gen_codegen src);
+let disassemble_module ~features machine =
     let obj = Filename.temp_file "takibi-dis-" ".o" in
     Fun.protect ~finally:(fun () -> Sys.remove obj) (fun () ->
       Llvm_target.TargetMachine.emit_to_file !Llvm_gen.the_module
@@ -289,7 +286,13 @@ let disassemble ?(features = "") triple src =
       (match Unix.close_process_in ic with
        | Unix.WEXITED 0 -> ()
        | _ -> Alcotest.failf "llvm-objdump-20 failed on %s" obj);
-      text))
+      text)
+
+let disassemble ?(features = "") triple src =
+  Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+    let machine = Llvm_gen.setup_target ~triple ~features () in
+    ignore (gen_codegen src);
+    disassemble_module ~features machine)
 
 (* RV32IMA with Zicsr/Zifencei. *)
 let riscv32_disassemble ?(features = "+m,+a,+zicsr,+zifencei") src =
@@ -41577,14 +41580,15 @@ fn main() -> i32 {
 
 (* The whole pipeline through LLVM code generation, on AArch64 (64-byte
    lines) unless told otherwise; answers the module's IR text. *)
-let compile_device ?(triple = "aarch64-none-elf") ?(device_files = [ "dev.tkb" ])
-    ?(proto = device_protocol) ?(use = device_consumer) () =
+let compile_device_to emit ?(triple = "aarch64-none-elf") ?features
+    ?(device_files = [ "dev.tkb" ]) ?(proto = device_protocol)
+    ?(use = device_consumer) () =
   Compilation_state.reset ();
   Fun.protect ~finally:(fun () ->
       Protocol_decl.device_semantics_files := [];
       Llvm_gen.reset_target ())
     (fun () ->
-      ignore (Llvm_gen.setup_target ~triple ());
+      let machine = Llvm_gen.setup_target ~triple ?features () in
       Protocol_decl.device_semantics_files := device_files;
       let program = List.concat_map (fun (filename, src) ->
         let lexbuf = Lexing.from_string src in
@@ -41596,7 +41600,10 @@ let compile_device ?(triple = "aarch64-none-elf") ?(device_files = [ "dev.tkb" ]
              (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog)))) in
       let prog_types = Ir_check.infer_program prog in
       ignore (Llvm_gen.gen_program ~prog_types prog);
-      Llvm.string_of_llmodule !Llvm_gen.the_module)
+      emit machine)
+
+let compile_device =
+  compile_device_to (fun _ -> Llvm.string_of_llmodule !Llvm_gen.the_module)
 
 (* GitHub issue #1557: a device protocol's generated cache steps on a
    target with no DMA cache contract are refused at type check. riscv32 has
@@ -42315,7 +42322,7 @@ fn frame_back(f: sink Frame[pb, po]) -> Pk_Free[pb, po, 1] { return f.pkt; }
   Alcotest.test_case "txrx: no snapshot of a state the device only reads" `Quick
     (expect_packet_error ~in_proto:true
        ~sub:"observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;"
-       ~by:"observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;\n    observe peek(TxPosted[req]) -> Seen snapshot | Unseen;"
+       ~by:"observe tx_done(TxPosted[req]) -> Sent[req] completes | Pending;\n    observe peek(TxPosted[req]) -> Seen snapshot unordered | Unseen;"
        "which the device does not write");
 ]
 
@@ -42329,7 +42336,7 @@ protocol Evt[inst: usize] retains region(Ev)[b, EVENTS] rx {
     state Live[req] device;
     init Ready;
     transition evt_publish(Ready) -> Live[fresh req];
-    observe evt_poll(Live[req]) -> Entry snapshot | Empty;
+    observe evt_poll(Live[req]) -> Entry snapshot first d | Empty;
     observe evt_reset(Live[req]) -> Quiet[req] quiesces | Busy;
     transition evt_reclaim(Live[req], Quiet[req]) -> Ready;
     property disjoint;
@@ -42337,8 +42344,8 @@ protocol Evt[inst: usize] retains region(Ev)[b, EVENTS] rx {
 }
 private let mut resets: usize = 0;
 fn evt_publish(s: borrow Evt_Live[b, o, 4, r]) {}
-fn evt_poll(s: borrow Evt_Live[b, o, 4, r], value: Ev) -> Evt_evt_poll_Raw {
-    if ((value.d & 1) == 1) { return Evt_evt_poll_Raw::Entry; }
+fn evt_poll(s: borrow Evt_Live[b, o, 4, r], first: u32) -> Evt_evt_poll_Raw {
+    if ((first & 1) == 1) { return Evt_evt_poll_Raw::Entry; }
     return Evt_evt_poll_Raw::Empty;
 }
 fn evt_poll_release(s: borrow Evt_Live[b, o, 4, r]) {}
@@ -42411,6 +42418,109 @@ let expect_snapshot_error ?(in_proto = false) ~sub ~by fragment () =
       then Alcotest.failf "no entry contains %S: %s" fragment
           (String.concat " | " (List.map snd errors))
 
+(* GitHub issue #2493: the parts of an encoded instruction that the order of
+   a snapshot is judged by. [loaded] gives the offset of a load that does not
+   go through the stack or frame pointer. *)
+type snapshot_isa = {
+  loaded : string -> string option;
+  barrier : string;
+  invalidate : string;
+}
+
+let load_offset ~mnemonic ~base ~frame x =
+  if not (String.starts_with ~prefix:mnemonic x) then None
+  else match base x with
+    | Some (reg, off) when not (List.mem reg frame) -> Some off
+    | _ -> None
+
+let aarch64_snapshot_isa =
+  { loaded = load_offset ~mnemonic:"ld" ~frame:[ "sp"; "x29" ] ~base:(fun x ->
+      match String.index_opt x '[' with
+      | None -> None
+      | Some i ->
+          let a = String.sub x (i + 1) (String.length x - i - 2) in
+          match String.split_on_char ',' a with
+          | [ reg ] -> Some (reg, "0x0")
+          | reg :: off :: _ -> Some (reg, String.sub off 2 (String.length off - 2))
+          | [] -> None);
+    barrier = "dsb sy"; invalidate = "dc ivac" }
+
+let riscv32_snapshot_isa =
+  { loaded = load_offset ~mnemonic:"lw" ~frame:[ "sp"; "s0" ] ~base:(fun x ->
+      match String.index_opt x '(', String.rindex_opt x ' ' with
+      | Some i, Some b -> Some (String.sub x (i + 1) (String.length x - i - 2),
+                                String.sub x (b + 1) (i - b - 1))
+      | _ -> None);
+    barrier = "fence ir, iorw"; invalidate = "cbo.inval" }
+
+(* The instructions of one function, with single blanks. *)
+let function_instructions text name =
+  let lines = String.split_on_char '\n' text in
+  let head = Printf.sprintf "<%s>:" name in
+  let rec skip = function
+    | [] -> Alcotest.failf "no function %s in:\n%s" name text
+    | l :: rest -> if String.ends_with ~suffix:head l then rest else skip rest in
+  let rec body = function
+    | l :: rest when String.trim l <> "" -> l :: body rest
+    | _ -> [] in
+  List.map (fun i ->
+    String.concat " " (List.filter ((<>) "")
+      (String.split_on_char ' ' (String.map (fun c -> if c = '\t' then ' ' else c) i))))
+    (disassembled_instructions (String.concat "\n" (body (skip lines))))
+
+(* What is wrong with the order of the loads in the code of `Evt_evt_poll`,
+   whose protocol reads field d (offset 0xc) first; [] when it is right. Field
+   d is the first load of the element; a load barrier and then an invalidate
+   of the element's lines stand between it and the next load. *)
+let snapshot_order_problems isa code =
+  let rec split = function
+    | [] -> None
+    | x :: rest ->
+        match isa.loaded x with
+        | None -> split rest
+        | Some off -> Some (off, rest) in
+  match split code with
+  | None -> [ "the element is not read" ]
+  | Some (off, _) when off <> "0xc" -> [ "the first load is at " ^ off ]
+  | Some (_, rest) ->
+      let rec before = function
+        | x :: rest when isa.loaded x = None -> x :: before rest
+        | _ -> [] in
+      let between = before rest in
+      let rec after_barrier = function
+        | x :: rest -> if x = isa.barrier then rest else after_barrier rest
+        | [] -> [] in
+      if List.compare_lengths between rest = 0 then [ "the record is not read" ]
+      else if not (List.mem isa.barrier between) then [ "no barrier" ]
+      else if not (List.exists (String.starts_with ~prefix:isa.invalidate)
+                     (after_barrier between))
+      then [ "no invalidate after the barrier" ]
+      else []
+
+let check_snapshot_order ~triple ~features isa () =
+  let code = function_instructions
+      (compile_device_to (disassemble_module ~features) ~triple ~features
+         ~proto:snapshot_protocol ~use:snapshot_consumer ())
+      "Evt_evt_poll" in
+  Alcotest.(check (list string)) (String.concat "\n" code) []
+    (snapshot_order_problems isa code);
+  (* The judge refuses the code of a compiler that leaves a step out or
+     reads another field first. *)
+  let without p = List.filter (fun x -> not (p x)) code in
+  let is_load x = isa.loaded x <> None in
+  let loads = List.filter is_load code in
+  let first = List.hd loads in
+  List.iter (fun (what, planted, problem) ->
+    Alcotest.(check (list string)) what [ problem ]
+      (snapshot_order_problems isa planted))
+    [ "no barrier", without ((=) isa.barrier), "no barrier";
+      "no invalidate", without (String.starts_with ~prefix:isa.invalidate),
+        "no invalidate after the barrier";
+      "the first field only", without (fun x -> is_load x && x <> first),
+        "the record is not read";
+      "nothing is read", without is_load, "the element is not read";
+      "the record is read first", without ((=) first), "the first load is at 0x0" ]
+
 let snapshot_tests = [
   Alcotest.test_case "snapshot: emitted model reads after the generated refresh" `Quick
     (fun () ->
@@ -42454,8 +42564,8 @@ let snapshot_tests = [
        ~by:"region(Ev)[b, EVENTS] tx" "only an rx device protocol has");
   Alcotest.test_case "snapshot: only of a device state" `Quick
     (expect_snapshot_error ~in_proto:true
-       ~sub:"observe evt_poll(Live[req]) -> Entry snapshot | Empty;"
-       ~by:"observe evt_poll(Ready) -> Entry snapshot | Empty;" "is not a device state");
+       ~sub:"observe evt_poll(Live[req]) -> Entry snapshot first d | Empty;"
+       ~by:"observe evt_poll(Ready) -> Entry snapshot first d | Empty;" "is not a device state");
   Alcotest.test_case "snapshot: not a transition witness" `Quick
     (expect_snapshot_error ~in_proto:true
        ~sub:"transition evt_reclaim(Live[req], Quiet[req]) -> Ready;"
@@ -42465,11 +42575,79 @@ let snapshot_tests = [
     (expect_snapshot_error ~in_proto:true
        ~sub:"fn evt_poll_release(s: borrow Evt_Live[b, o, 4, r]) {}\n" ~by:""
        "action 'evt_poll_release' has no lowering");
-  Alcotest.test_case "snapshot: the lowering sees the value" `Quick
+  Alcotest.test_case "snapshot: aarch64 reads the declared field first" `Quick
+    (check_snapshot_order ~triple:"aarch64-none-elf" ~features:""
+       aarch64_snapshot_isa);
+  Alcotest.test_case "snapshot: riscv32 reads the declared field first" `Quick
+    (check_snapshot_order ~triple:"riscv32-unknown-none-elf"
+       ~features:"+m,+a,+zicsr,+zifencei,+zicbom" riscv32_snapshot_isa);
+  Alcotest.test_case "snapshot: unordered copies once" `Quick (fun () ->
+    let proto = replace_once ~sub:"snapshot first d" ~by:"snapshot unordered"
+        (replace_once ~sub:"first: u32) -> Evt_evt_poll_Raw {\n    if ((first & 1)"
+           ~by:"value: Ev) -> Evt_evt_poll_Raw {\n    if ((value.d & 1)"
+           snapshot_protocol) in
+    let code = function_instructions
+        (compile_device_to (disassemble_module ~features:"") ~proto
+           ~use:snapshot_consumer ()) "Evt_evt_poll" in
+    Alcotest.(check int) "one refresh" 1
+      (List.length (List.filter (String.starts_with ~prefix:"dc ivac") code)));
+  Alcotest.test_case "snapshot: no read order is refused" `Quick
+    (expect_snapshot_error ~in_proto:true ~sub:"snapshot first d"
+       ~by:"snapshot" "must state its read order");
+  Alcotest.test_case "snapshot: an unknown read order is refused" `Quick
+    (fun () ->
+      List.iter (fun by ->
+        expect_snapshot_error ~in_proto:true ~sub:"snapshot first d" ~by
+          "must state its read order" ())
+        [ "snapshot first"; "snapshot last d"; "snapshot first d a";
+          "snapshot unordered first d" ]);
+  Alcotest.test_case "snapshot: the first field must be one load" `Quick
+    (fun () ->
+      let bad ?triple ?features ~field fragment =
+        let proto = replace_once ~sub:"d: u32; }" ~by:field snapshot_protocol in
+        match compile_device ?triple ?features ~proto ~use:snapshot_consumer () with
+        | _ -> Alcotest.failf "accepted %s" field
+        | exception Types.TypeError (_, msg) ->
+            if not (contains_substring msg fragment) then
+              Alcotest.failf "error %S does not contain %S" msg fragment in
+      bad ~field:"e: u32; }" "has no field 'd'";
+      bad ~field:"d: [u16; 2]; }" "must be an integer or an enum";
+      bad ~field:"private d: u32; }" "is private to the file";
+      bad ~triple:"riscv32-unknown-none-elf"
+        ~features:"+m,+a,+zicsr,+zifencei,+zicbom" ~field:"d: u64; }"
+        "with two loads");
+  Alcotest.test_case "snapshot: no first field of a packed struct" `Quick
+    (expect_snapshot_error ~in_proto:true ~sub:"struct Ev {"
+       ~by:"struct packed Ev {" "is packed");
+  Alcotest.test_case "snapshot: no first field of a scalar element" `Quick
+    (expect_snapshot_error ~in_proto:true ~sub:"region(Ev)[b, EVENTS] rx"
+       ~by:"region(u8)[b, EVENTS] rx" "has no fields");
+  (* The outcome is not decided from the whole record. *)
+  Alcotest.test_case "snapshot: the lowering cannot take the record" `Quick
     (expect_snapshot_error ~in_proto:true
-       ~sub:"fn evt_poll(s: borrow Evt_Live[b, o, 4, r], value: Ev)"
+       ~sub:"r], first: u32) -> Evt_evt_poll_Raw {\n    if ((first & 1)"
+       ~by:"r], value: Ev) -> Evt_evt_poll_Raw {\n    if ((value.d & 1)"
+       "then 'u32', the field that is read first");
+  (* No other read of the region: not by an accessor, not by its memory. *)
+  Alcotest.test_case "snapshot: no plain read of the element" `Quick
+    (expect_snapshot_error
+       ~sub:"            let mut seen: u32 = 0;"
+       ~by:"            let mut seen: u32 = Evt_Live_read(live, 2).a;"
+       "Evt_Live_read");
+  Alcotest.test_case "snapshot: no plain read through the memory" `Quick
+    (fun () ->
+      expect_snapshot_error
+        ~sub:"            let mut seen: u32 = 0;"
+        ~by:"            let mut seen: u32 = region_at(live.memory, 2).a;"
+        "private" ();
+      expect_snapshot_error ~in_proto:true
+        ~sub:"    if ((first & 1) == 1)"
+        ~by:"    if ((region_at(s.memory, 0).d & 1) == 1)" "private" ());
+  Alcotest.test_case "snapshot: the lowering takes the first field" `Quick
+    (expect_snapshot_error ~in_proto:true
+       ~sub:"fn evt_poll(s: borrow Evt_Live[b, o, 4, r], first: u32)"
        ~by:"fn evt_poll(s: borrow Evt_Live[b, o, 4, r])"
-       "then the element value");
+       "then 'u32', the field that is read first");
 ]
 (* GitHub issue #917: the non-allocating search that replaced String.sub
    comparisons at every position must find exactly what that scan found,
