@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "45e43c0634b90a0fcccc7e1a36aebd48ca7b9da77843b27b8fbcc331006270d5",
-  "workload": "Issue #2227: the compiler refuses to give interrupt-mask guards back out of order, 15 kernel functions declare irq_masking_guard, a checker-only word, and the guard taken without a cell's lock has a type of its own.",
+  "source_sha256": "ed5a5bbffed1360777179edc92da0e93818e95c2b8c9f8439d1bbab8283e5e9d",
+  "workload": "Issue #2209: declarations without a body for the kernel/arch/@/mm operations that neutral code calls, and the compiler rule that compares each implementation with them. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The pool measurement is reused. The four arm64 kernel objects (QEMU and RPi5, test and production roots) are byte-equal between the compiler of eccdbe430 and this one. The new guard type adds one 24-byte accessor and its unwind entry to each object; no other function and no data changes. No storage or allocation is added.",
+  "assessment": "The arm64 pool measurement is reused. A declaration generates no code or data: all 99 object files and images that make kernelbuild produces for QEMU and the RPi5 have the same SHA-256 as at the base commit.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
