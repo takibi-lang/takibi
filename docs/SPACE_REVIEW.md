@@ -3132,3 +3132,25 @@ takibi-hardware SoC a calculation from the linked image, which agrees with both
 QEMU runs, gives 17; it was not run. With one copy the link script and the flash
 slot would each allow 33, also calculated. Accepted for this slice; another
 source for the slides is a decision of its own (#1628).
+
+## #2501 guard pages below the riscv32 static stacks (linked images)
+
+arm64: no function, data, BSS or read-only symbol changes size, and
+`usable_ram_start` does not move. The rule for a guard page moved to a file that
+both architectures use; on RPi5 the text section is 32 bytes shorter, which is
+padding.
+
+riscv32: the guards cost no RAM. Each of the 12 runs in the stack block, 384
+KiB, already keeps its lower 16 KiB free, and the guard is the lowest page of
+that. New are 4 KiB of BSS, a second leaf table for the megapage after the
+text's, and about 1.5 KB of text and constants, the test's code included. On
+QEMU the block spans two megapages and the second table is used; in the two SoC
+images it lies in the first. The 4 KiB fall into the gap before the block's
+32 KiB alignment in all four images, so `usable_ram_start` does not move there
+either: 951 pages for the allocator and 109 processes in 8 MiB, as before. An
+image whose gap is smaller would lose 32 KiB.
+
+Of the 12 runs one hart uses two, the boot stack and the overflow stack. The
+other ten, 320 KiB or 80 pages of the SoC's 8 MiB, are kept for harts that these
+images never start and for interrupt stacks that riscv32 does not use yet. That
+is as before this change; giving them back is a decision of its own. Adopted.
