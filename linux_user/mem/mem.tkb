@@ -22,6 +22,33 @@ fn print_buf(p: *u8, n: isize) {
     }
 }
 
+// GitHub issue #2343: a call runs this body and not LLVM's own comparison,
+// also with a constant length.
+let mut compares: i32;
+
+noinline fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} {
+    compares = compares + 1;
+    for i: usize in 0..<n {
+        if (a[i as isize] != b[i as isize]) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+fn test_memcmp(a: *u8, b: *u8) {
+    let same: i32 = memcmp(a, b, 1);
+    b[0] = 'z';
+    let differ: i32 = memcmp(a, b, 1);
+    uart_puts("memcmp: ");
+    uart_print(same);
+    uart_puts(" ");
+    uart_print(differ);
+    uart_puts(" calls ");
+    uart_print(compares);
+    uart_puts("\r\n");
+}
+
 fn test_mem() {
     uart_puts("=== memset/memcpy test ===\r\n");
 
@@ -37,6 +64,8 @@ fn test_mem() {
     uart_puts("memcpy: ");
     print_buf(buf_b, 5);
     uart_puts("\r\n");
+
+    test_memcmp(buf_a, buf_b);
 
     uart_puts("done\r\n");
 }

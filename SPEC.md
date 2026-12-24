@@ -6169,6 +6169,16 @@ moved across functions.
 - `fn name(params) -> ret;`, a function without a body, declares an
   interface that is implemented elsewhere in the program; see "Declarations
   Without a Body" below.
+
+- A function that has the name of a C library function, such as `memcmp`,
+  is not taken for it: a call runs the body, or the `extern` function, at
+  every optimization level (GitHub issue #2343). LLVM calls a few names
+  without a call in the program: `memcpy`, `memmove`, `memset` and names that
+  start with `__`, such as `__udivdi3` for a 64-bit division on riscv32. A
+  function, global or exception entry of such a name is a compile error. An
+  `extern fn` or `extern symbol` keeps the name, and so does a function
+  passed as `--external-entry`. LLVM's calls then run that function, so it
+  must do what C or the compiler's library specifies; this is not checked.
 - `extern symbol name;` declares a symbol defined elsewhere (hand-written
   assembly or the linker script) with no Takibi type at all -- there is
   nothing to read or write through it, only an address. Referencing the

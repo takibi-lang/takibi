@@ -1,4 +1,5 @@
 === memset/memcpy test ===
 memset: AAAAA
 memcpy: AAAAA
+memcmp: 0 1 calls 2
 done

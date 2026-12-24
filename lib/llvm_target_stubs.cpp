@@ -1,8 +1,10 @@
 // Enable the frame metadata option missing from LLVM 20's public C API.
 #include <llvm-c/Core.h>
 #include <llvm-c/TargetMachine.h>
+#include <llvm/Analysis/TargetLibraryInfo.h>
 #include <llvm/Config/llvm-config.h>
 #include <llvm/Target/TargetMachine.h>
+#include <llvm/TargetParser/Triple.h>
 
 #include <caml/custom.h>
 #include <caml/mlvalues.h>
@@ -30,4 +32,14 @@ extern "C" CAMLprim value takibi_llvm_linked_major(value unit) {
   unsigned major = 0, minor = 0, patch = 0;
   LLVMGetVersion(&major, &minor, &patch);
   return Val_int(major);
+}
+
+// #2343: whether LLVM knows this name as a function of the C library. LLVM's
+// own table answers, so no list of names is kept here.
+extern "C" CAMLprim value takibi_llvm_is_c_library_name(value triple,
+                                                        value name) {
+  llvm::TargetLibraryInfoImpl info{llvm::Triple(String_val(triple))};
+  llvm::LibFunc known;
+  return Val_bool(info.getLibFunc(
+      llvm::StringRef(String_val(name), caml_string_length(name)), known));
 }

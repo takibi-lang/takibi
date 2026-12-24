@@ -271,15 +271,14 @@ let with_codegen_target triple f =
       ignore (Llvm_gen.setup_target ~triple ~cpu ());
       f ())
 
-(* GitHub issue #1548: compile [src] for RV32IMA with Zicsr/Zifencei, emit
-   an object through LLVM's integrated assembler, and return llvm-objdump's
-   disassembly, so a test sees the encoded instruction, not the asm text. *)
-let riscv32_disassemble ?(features = "+m,+a,+zicsr,+zifencei") src =
+(* GitHub issue #1548: compile [src] for [triple], emit an object through
+   LLVM's integrated assembler, and return llvm-objdump's disassembly, so a
+   test sees the encoded instruction, not the asm text. *)
+let disassemble ?(features = "") triple src =
   Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
-    let machine = Llvm_gen.setup_target ~triple:"riscv32-unknown-none-elf"
-        ~features () in
+    let machine = Llvm_gen.setup_target ~triple ~features () in
     ignore (gen_codegen src);
-    let obj = Filename.temp_file "takibi-rv32-" ".o" in
+    let obj = Filename.temp_file "takibi-dis-" ".o" in
     Fun.protect ~finally:(fun () -> Sys.remove obj) (fun () ->
       Llvm_target.TargetMachine.emit_to_file !Llvm_gen.the_module
         Llvm_target.CodeGenFileType.ObjectFile obj machine;
@@ -291,6 +290,19 @@ let riscv32_disassemble ?(features = "+m,+a,+zicsr,+zifencei") src =
        | Unix.WEXITED 0 -> ()
        | _ -> Alcotest.failf "llvm-objdump-20 failed on %s" obj);
       text))
+
+(* RV32IMA with Zicsr/Zifencei. *)
+let riscv32_disassemble ?(features = "+m,+a,+zicsr,+zifencei") src =
+  disassemble ~features "riscv32-unknown-none-elf" src
+
+(* The instructions of a disassembly, without addresses and symbol lines. *)
+let disassembled_instructions text =
+  List.filter_map (fun l ->
+    match String.index_opt l ':' with
+    | Some i ->
+        let t = String.trim (String.sub l (i + 1) (String.length l - i - 1)) in
+        if t = "" then None else Some t
+    | None -> None) (String.split_on_char '\n' text)
 
 (* GitHub issue #315 follow-up: expect codegen to succeed AND to have
    recorded exactly [expected] "unnecessary unsafe" sites
@@ -31247,6 +31259,56 @@ fn check() {
             "rat", ["load i16,"; "sext i16"]; "rio", ["load volatile i32,"]])
          ["x86_64-pc-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
 
+  (* The replacement is made while LLVM selects instructions, after the IR,
+     so this looks at the object. The callee calls nothing: one call in all. *)
+  Alcotest.test_case "issue #2343: a call of a function named memcmp or bcmp stays a call in the object" `Quick
+    (fun () ->
+       List.iter (fun (triple, call) ->
+         List.iter (fun name ->
+           let text = disassemble triple (Printf.sprintf
+             "noinline fn %s(p: *u8, q: *u8, k: usize) -> i32 { return 9; }
+              noinline fn i2343(p: *u8, q: *u8) -> i32 { return %s(p, q, 1); }"
+             name name) in
+           Alcotest.(check int) (triple ^ " calls " ^ name) 1
+             (List.length (List.filter (String.starts_with ~prefix:call)
+                (disassembled_instructions text))))
+           ["memcmp"; "bcmp"])
+         ["x86_64-pc-linux-gnu", "callq\t"; "aarch64-none-elf", "bl\t"]);
+
+  Alcotest.test_case "issue #2343: C library names are marked, and names LLVM calls by itself are refused" `Quick
+    (fun () ->
+       with_codegen_target "aarch64-none-elf" (fun () ->
+         expect_codegen_ok
+           "noinline fn memcmp(p: *u8, q: *u8, k: usize) -> i32 { return 9; }
+            extern fn bcmp(p: *u8, q: *u8, k: usize) -> i32;
+            noinline fn other(p: *u8) -> i32 { return memcmp(p, p, 1) + bcmp(p, p, 1); }" ();
+         let has name attr = match Llvm.lookup_function name !Llvm_gen.the_module with
+           | Some f -> Array.exists (fun a -> Llvm.repr_of_attr a = attr)
+                         (Llvm.function_attrs f Llvm.AttrIndex.Function)
+           | None -> Alcotest.failf "no function %s" name in
+         let own_calls = Llvm.AttrRepr.String ("no-builtins", "")
+         and kept = Llvm.AttrRepr.Enum (Llvm.enum_attr_kind "nobuiltin", 0L) in
+         List.iter (fun n -> Alcotest.(check bool) n true (has n own_calls))
+           ["memcmp"; "bcmp"; "other"];
+         List.iter (fun (n, want) -> Alcotest.(check bool) n want (has n kept))
+           ["memcmp", true; "bcmp", true; "other", false]);
+       let refused name src =
+         match gen_codegen src with
+         | () -> Alcotest.failf "accepted: %s" src
+         | exception Types.TypeError (_, msg) ->
+             Alcotest.(check bool) msg true
+               (contains_substring msg
+                  (Printf.sprintf "cannot be named '%s': LLVM emits calls" name)) in
+       List.iter (fun name ->
+         let body = Printf.sprintf "fn %s(d: usize) -> usize { return d; }" name in
+         refused name body;
+         refused name ("private " ^ body);
+         refused name (Printf.sprintf "let mut %s: usize;" name);
+         expect_codegen_ok (Printf.sprintf "extern fn %s(d: usize) -> usize;" name) ();
+         Fun.protect ~finally:(fun () -> Llvm_gen.set_external_entries [])
+           (fun () -> Llvm_gen.set_external_entries [name]; expect_codegen_ok body ()))
+         ["memcpy"; "memmove"; "memset"; "__udivdi3"]);
+
   (* GitHub issue #1866: publication records lower on riscv32 with the
      atomics' RVWMO mapping. The commit word is released (fence rw,w; sw)
      by begin and commit, and copy reads it with an acquire (lw; fence
@@ -31264,13 +31326,7 @@ fn check() {
             publish_commit(w, n);
           }
           fn i1866_read() -> usize { return publish_copy(&slot, &out); }" in
-       let dis = riscv32_disassemble src in
-       let lines = List.filter_map (fun l ->
-         match String.index_opt l ':' with
-         | Some i ->
-             let t = String.trim (String.sub l (i + 1) (String.length l - i - 1)) in
-             if t = "" then None else Some t
-         | None -> None) (String.split_on_char '\n' dis) in
+       let lines = disassembled_instructions (riscv32_disassemble src) in
        let count p = List.length (List.filter p lines) in
        let starts pre l = String.length l >= String.length pre
                           && String.sub l 0 (String.length pre) = pre in

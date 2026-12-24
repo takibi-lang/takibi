@@ -46,6 +46,11 @@ let check_linked_major () =
   | None -> ()
   | Some msg -> prerr_endline msg; exit 2
 
+(* GitHub issue #2343: whether LLVM knows [name] as a C library function. *)
+external is_c_library_name_raw : string -> string -> bool
+  = "takibi_llvm_is_c_library_name"
+let is_c_library_name ~triple name = is_c_library_name_raw triple name
+
 (* GitHub issue #1887: the upstream bindings of these return arrays built
    with caml_alloc_small(0, 0) when empty, which corrupts the OCaml 5 heap.
    The same functions with a valid empty array; llvm_gen.ml opens this

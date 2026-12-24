@@ -8579,6 +8579,61 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
   attach_global_debug name ast_ty decl_loc gvar;
   Hashtbl.add global_vars name (ast_ty, gvar)
 
+(* Names that LLVM calls without a call in the program: the memory functions
+   that a copy or a clear can become, and the functions of the compiler's
+   own library, whose names all start with two underscores (__udivdi3 is a
+   64-bit division on riscv32). A definition of that name would receive
+   these calls, whatever its body does (GitHub issue #2343). `memcmp` is not
+   one of them: mark_no_c_library stops LLVM from making calls of it. *)
+let llvm_calls_by_name name =
+  String.starts_with ~prefix:"__" name
+  || List.mem name ["memcpy"; "memmove"; "memset"]
+
+(* An extern declaration and an --external-entry function keep such a name:
+   both say that the symbol is an interface to code outside Takibi. *)
+let refuse_llvm_callee_names prog =
+  let refuse loc what name hint =
+    (* The compiler's own source has the names it needs (__region_claim). *)
+    if llvm_calls_by_name name
+       && not (String.starts_with ~prefix:"<" loc.Lexing.pos_fname) then
+      raise (Types.TypeError (loc, Printf.sprintf
+        "%s cannot be named '%s': LLVM emits calls of that name by itself, \
+         and they would run this definition; use another name%s"
+        what name hint)) in
+  List.iter (function
+    | FuncDef f when not (Hashtbl.mem external_entry_names f.name) ->
+        refuse f.def_loc "a function" f.name (Printf.sprintf
+          ", or pass --external-entry %s if the function does what C \
+           specifies for it" f.name)
+    | LetDef (name, _, _, _, _, _, loc) | ConstDef (name, _, _, loc) ->
+        refuse loc "a global" name ""
+    | ExceptionEntryDef (name, _, loc) | ExceptionRestoreDef (name, _, loc) ->
+        refuse loc "an exception entry" name ""
+    | _ -> ()) prog
+
+(* GitHub issue #2343: LLVM knows a C library function by its name and
+   prototype, and replaces a call of it by what C says it does. No function
+   here is one, also not an extern one.
+   - `nobuiltin` on the callee keeps every call of it, including an indirect
+     call that LLVM makes direct later. It is set only for the names LLVM
+     knows (LLVM itself answers that): on every function it changes other
+     optimizations too, and bounds checks that LLVM had proven away came
+     back in the kernel.
+   - "no-builtins" on the caller, as clang -ffreestanding sets it, stops
+     LLVM from making a call of such a function itself, for example a memcmp
+     from a chain of compares. It changes no code that has none. *)
+let mark_no_c_library () =
+  let triple = target_triple !the_module in
+  iter_functions (fun fn ->
+    let name = value_name fn in
+    if not (starts_with name "llvm.") then begin
+      add_function_attr fn (create_string_attr context "no-builtins" "")
+        AttrIndex.Function;
+      if Llvm_ext.is_c_library_name ~triple name then
+        add_function_attr fn (create_enum_attr context "nobuiltin" 0L)
+          AttrIndex.Function
+    end) !the_module
+
 let declare_func ?prog_types fdef =
   let key = function_key prog_types fdef in
   if not (Hashtbl.mem functions key) then begin
@@ -9626,6 +9681,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
      program declares them in. A struct may hold a variant, a variant a
      struct, either one nested through the other at any depth. Pointers and
      function types hold no layout. A by-value cycle has no finite layout. *)
+  refuse_llvm_callee_names prog;
   let layout_defs = Hashtbl.create 64 in
   List.iter (function
     | StructDef (name, fields, is_packed, align_opt, _, _)
@@ -9809,6 +9865,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
     | _ -> None) prog;
   if starts_with (target_triple !the_module) "aarch64" then
     apply_mmu_off_strict_align ();
+  mark_no_c_library ();
   if !frame_pointers_enabled then
     iter_functions (fun fn ->
       add_function_attr fn
