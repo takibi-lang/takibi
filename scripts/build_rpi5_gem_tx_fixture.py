@@ -240,13 +240,15 @@ fn gem_fixture_xhci_bus(address: usize) -> usize {
 
 // The fixture sends the CBW by hand instead of through msc_run_command, so
 // it gives the header's MscCbw back itself (GitHub issue #752).
+// usb_bulk_xfer returns the event's whole status word, with the bytes that
+// were left; the completion code, 1 for success, is its top byte.
 fn gem_fixture_xhci_cbw_sent(cbw: sink MscCbw[0]) {}
 
 fn gem_fixture_xhci_cbw_out(guard: borrow BlockDeviceGuard[&block_device_lock]) -> u32 !{unsafe} {
     let cbw: MscCbw[0] = msc_cbw_header(guard, 512, true, 10);
     msc_scsi_lba_cdb(cbw, 0x28, 0, 1);
     let bus: usize = gem_fixture_xhci_cbw_bus();
-    let sent: u32 = usb_bulk_xfer(guard, false, bus, 31);
+    let sent: u32 = usb_bulk_xfer(guard, false, bus, 31) >> 24;
     gem_fixture_xhci_cbw_sent(cbw);
     return sent;
 }
@@ -254,8 +256,8 @@ fn gem_fixture_xhci_cbw_out(guard: borrow BlockDeviceGuard[&block_device_lock]) 
 fn gem_fixture_xhci_stage(guard: borrow BlockDeviceGuard[&block_device_lock], name: *u8, buffer: usize) !{unsafe} {
     gem_fixture_sentinel_arm(buffer);
     let cbw: u32 = gem_fixture_xhci_cbw_out(guard);
-    let data: u32 = usb_bulk_xfer(guard, true, gem_fixture_xhci_bus(buffer), 512);
-    let csw: u32 = usb_bulk_xfer(guard, true, gem_fixture_xhci_csw_bus(), 13);
+    let data: u32 = usb_bulk_xfer(guard, true, gem_fixture_xhci_bus(buffer), 512) >> 24;
+    let csw: u32 = usb_bulk_xfer(guard, true, gem_fixture_xhci_csw_bus(), 13) >> 24;
     let changed: usize = gem_fixture_sentinel_changed(buffer);
     kernel_boot_log("gem-tx fixture: xhci stage ");
     uart_puts(name);
