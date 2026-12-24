@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2594 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2599 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,11 +79,11 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 488 |
-| kernel | 683 |
+| compiler | 491 |
+| kernel | 684 |
 | linux_user | 24 |
 | model | 53 |
-| test | 524 |
+| test | 525 |
 | tooling | 610 |
 | docs | 102 |
 | hardware | 13 |
@@ -98,22 +98,22 @@ every total and trend below leaves them out.
 | type-error | 71 |
 | compiler-lint | 21 |
 | runtime-check | 11 |
-| test | 784 |
+| test | 786 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1524 |
+| review | 1527 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 441 |
+| type system | 445 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 797 |
 | test | 575 |
-| none | 629 |
+| none | 630 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 235 | 134 | 6 | 10 | 123 | 236 | 26 | 5 | 9 | 0 | 0 | 784 |
+| 2026-12 | 238 | 135 | 6 | 10 | 124 | 236 | 26 | 5 | 9 | 0 | 0 | 789 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 8 | 5 | 2 | 171 | 7 | 21 | 569 | 1 | 784 |
+| 2026-12 | 8 | 5 | 2 | 173 | 7 | 21 | 572 | 1 | 789 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 175 | 9 | 12 | 247 | 196 | 145 | 784 |
+| 2026-12 | 179 | 9 | 12 | 247 | 196 | 146 | 789 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -642,3 +642,8 @@ every total and trend below leaves them out.
 | D3520 | 2026-12-24 | worker-slip | a branch on an unlanded base was rebased with plain git rebase after that base had landed under new hashes, so commits of the base were replayed and conflicted | none | #2136 |
 | D3540 | 2026-12-24 | tooling | hosted jobs fetched the pinned BusyBox r32 packages from Alpine on every run, and Alpine had removed that revision: some CDN edges still served it and others answered 404, so jobs failed at random | test | #1533 |
 | D3541 | 2026-12-24 | tooling | the ledger rebase took a one-letter word of a test fixture for an abbreviated commit hash and replaced it | test | #2473 |
+| D3580 | 2026-12-24 | compiler | two guards that restore the interrupt mask could be given back oldest first, which can unmask interrupts under the newer one while it still counts as proof of masking | type system | #2227 |
+| D3581 | 2026-12-24 | kernel | 15 functions that take a masking guard did not declare irq_masking_guard, so the interrupt rules did not see LockedCell, the masked pools and the attempts on a lock | type system | #2227 |
+| D3582 | 2026-12-24 | compiler | a struct that holds a guard lost its lock order and interrupt rules when it was declared before the inner holder, or stored the guard under exists | type system | #2227 |
+| D3583 | 2026-12-24 | test | three unit tests gave two masking guards back oldest first and expected acceptance or another message | type system | #2227 |
+| D3584 | 2026-12-24 | compiler | a variant declared with the name T breaks the built-in Place(T) with an error that has no file and line | none | - |

@@ -78,7 +78,7 @@ production-machine-boundary	production resume rejects native AddressSpaceBacking
 production-machine-boundary	production resume rejects native ProcessFdContext inspection	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 production-machine-boundary	production resume rejects native FdBlock inspection	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 production-machine-boundary	production resume rejects native ProcessImageRecord inspection	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
-production-machine-boundary	native inspection retains IRQ exclusion after terminal stop consumption	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
+production-machine-boundary	a terminal stop consumption under a live native inspection	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 production-machine-boundary	production process record inspection ends before resume	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 production-machine-boundary	production resume rejects native ProcessRecord inspection	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
 production-machine-boundary	production reclamation rejects retained ProcessRecord inspection	type-checks AArch64 kernel source (hvc4/smc4) at the rerun's target (#1579)
