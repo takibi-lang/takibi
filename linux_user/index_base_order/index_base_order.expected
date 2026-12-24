@@ -5,11 +5,7 @@ slice field compound 94
 local slice load 7
 local slice store, index 94
 local slice store, value 94
-global slice load 7
-global slice store, value 94
 subslice 7
-global pointer load 7
-global pointer store 94
 element field load 7
 element field store 94
 element address 94

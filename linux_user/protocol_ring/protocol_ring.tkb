@@ -6,6 +6,8 @@
 // program walks a completed request and a timed-out, reset one.
 // What must not compile is in test/test_takibi.ml, "protocol-declarations".
 
+use "kernel/lib/atomic_word.tkb";
+
 // The ring's length is a declared constant, so every owner has exactly
 // that count and an index is proved against it at compile time.
 const RING_BYTES: usize = 64;
@@ -32,7 +34,7 @@ protocol Ring[inst: usize] retains region(u8)[b, RING_BYTES] {
 
 // Stand-ins for the device: the first request completes, the second does
 // not and is reset.
-private let mut submitted: usize = 0;
+private let mut submitted: AtomicWord;
 
 fn reserve(s: borrow Ring_Ready[b, o, 64]) -> Ring_reserve_Choice {
     return Ring_reserve_Choice::Reserved;
@@ -40,13 +42,13 @@ fn reserve(s: borrow Ring_Ready[b, o, 64]) -> Ring_reserve_Choice {
 // Preparation: only a writable state has a write function; the in-flight
 // states have none, so nothing can touch the ring while the device may.
 fn submit(s: borrow Ring_Reserved[b, o, 64, r]) {
-    submitted = submitted + 1;
-    Ring_Reserved_write(s, 0, submitted as u8);
+    atomic_word_fetch_add(&submitted, 1);
+    Ring_Reserved_write(s, 0, atomic_word_load(&submitted) as u8);
     Ring_Reserved_write(s, 63, 0x5a);
     uart_puts("submit\n");
 }
 fn completion(s: borrow Ring_InFlight[b, o, 64, r]) -> Ring_completion_Raw {
-    if (submitted == 1) { return Ring_completion_Raw::Matching; }
+    if (atomic_word_load(&submitted) == 1) { return Ring_completion_Raw::Matching; }
     return Ring_completion_Raw::Foreign;
 }
 fn resume(s: borrow Ring_InFlight[b, o, 64, r]) { uart_puts("completed\n"); }

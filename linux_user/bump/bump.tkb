@@ -1,33 +1,40 @@
 // Simple bump allocator demo. BumpAlloc struct contains a 256-byte heap.
-// bump_alloc(n) returns heap + offset and advances the offset by n.
+// bump_alloc(alloc, n) returns heap + offset and advances the offset by n.
+use "linux_user/common_linux/uart.tkb";
+
 struct BumpAlloc {
     heap:   [u8; 256];
     offset: isize;
 }
 
-let mut alloc: BumpAlloc;
-
-fn bump_alloc(size: isize) -> *u8 {
+fn bump_alloc(alloc: &mut BumpAlloc, size: isize) -> *u8 {
     let result: *u8 = alloc.heap + alloc.offset;
     alloc.offset = alloc.offset + size;
     return result;
 }
 
+fn print_text(s: borrow *u8) {
+    let mut i: isize = 0;
+    while (s[i] != 0) { uart_putc(s[i]); i = i + 1; }
+}
+
 fn app_main() {
-    let buf1: *u8 = bump_alloc(4);
+    let mut alloc: BumpAlloc;
+    zero_fill(&alloc);
+    let buf1: *u8 = bump_alloc(&alloc, 4);
     buf1[0] = 'A';
     buf1[1] = 'B';
     buf1[2] = 'C';
     buf1[3] = '\0';
-    uart_puts(buf1);
+    print_text(buf1);
     uart_puts("\r\n");
 
-    let buf2: *u8 = bump_alloc(4);
+    let buf2: *u8 = bump_alloc(&alloc, 4);
     buf2[0] = 'X';
     buf2[1] = 'Y';
     buf2[2] = 'Z';
     buf2[3] = '\0';
-    uart_puts(buf2);
+    print_text(buf2);
     uart_puts("\r\n");
 
     uart_puts("used: ");

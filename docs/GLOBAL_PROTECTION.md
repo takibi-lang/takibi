@@ -1317,6 +1317,26 @@ fixture are reached through an `IoHandle`, as the driver reaches them. The
 word that arms a race window, `test_race_window`, has the first value
 `atomic_word_initial(REVERTED_CONTROL_NONE)`, as `test_reverted_control` has.
 
+### linux_user (2026-12-24)
+
+Every program there states what protects its globals (#2138); none has the
+class `none`. A buffer that one flow uses is a local struct, passed by `&mut`.
+A counter that a hook shares with the code under test is an `AtomicWord`, and
+an embedded file is a `let`. A page array whose owner token names the page is
+`owned_by` that token.
+
+Some tests need bytes that no owner lends, because the slice they store must
+outlive the call that made it. Those bytes are a `region let mut` that is
+claimed once. The program keeps the address in an `AtomicWord` and reaches the
+bytes inside `unsafe`.
+
+`index_base_order` lost its four lines on a plain global slice and a plain
+global pointer, which the rule bans. The same evaluation order stays tested
+through a guarded field and a per-CPU field. `publish` no longer copies out of
+a staging record after a copy used it: that record is a local now, and the
+compiler refuses to read it there. The page provider that the pool tests share
+names its page bytes, which stand for RAM, only inside `unsafe`.
+
 ### The compile error (2026-12-24)
 
 With `--require-global-protection` the compiler refuses a global of the class

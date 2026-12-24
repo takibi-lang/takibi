@@ -36,11 +36,11 @@
 // exercises the real, current library directly instead of a frozen
 // prototype copy, so a future regression in FreelistCore itself shows up
 // here, not just in a full kernel/ boot.
+use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/freelist.tkb";
 
 const POOL_COUNT: usize = 4;
-private let mut pool: FreelistCore(POOL_COUNT);
-private let mut slot_payload: [usize; POOL_COUNT];
+private let mut slot_payload: [AtomicWord; POOL_COUNT];
 
 // freelist_owner_index() returns a plain usize, not a refined
 // {0..<POOL_COUNT as usize} (kernel/lib/freelist.tkb's FreelistOwner.index
@@ -55,7 +55,7 @@ fn payload_set(owner: borrow FreelistOwner[allocation], value: usize) {
     let index: usize = freelist_owner_index(owner);
     if (index < POOL_COUNT) {
         let checked: {0..<POOL_COUNT as usize} = index;
-        slot_payload[checked] = value;
+        atomic_word_store(&slot_payload[checked], value);
     }
 }
 
@@ -63,7 +63,7 @@ fn payload_get(owner: borrow FreelistOwner[allocation]) -> usize {
     let index: usize = freelist_owner_index(owner);
     if (index < POOL_COUNT) {
         let checked: {0..<POOL_COUNT as usize} = index;
-        return slot_payload[checked];
+        return atomic_word_load(&slot_payload[checked]);
     }
     return 0;
 }
@@ -106,6 +106,8 @@ fn check_generation_exhaustion() {
 }
 
 fn app_main() {
+    let mut pool: FreelistCore(POOL_COUNT);
+    zero_fill(&pool);
     freelist_core_init(&pool);
     uart_puts("freelist_pool\n");
 

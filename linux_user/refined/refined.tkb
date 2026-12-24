@@ -33,58 +33,60 @@
 //   0x00000080\r\n  (128 is a 64-byte multiple)
 //   0x00000007\r\n  (every usize is a multiple of one)
 
-let mut buf: [u8; 8];
+struct Buffer { bytes: [u8; 8]; }
 
 // --- Approach 1: manual {lo..<hi} annotation (Step 3.4) --------------------------
-fn fill_pair(i: {0..<7 as usize}, lo: u8, hi: u8) {
-    buf[i]   = lo;   // TypeRefined(0,7): hi=7 <= 8 -> check elided
-    buf[i+1] = hi;   // TypeRefined(1,8): hi=8 <= 8 -> check elided
+fn fill_pair(buffer: borrow &mut Buffer, i: {0..<7 as usize}, lo: u8, hi: u8) {
+    buffer.bytes[i]   = lo;   // TypeRefined(0,7): hi=7 <= 8 -> check elided
+    buffer.bytes[i+1] = hi;   // TypeRefined(1,8): hi=8 <= 8 -> check elided
 }
 
-fn fill_pairs() {
+fn fill_pairs(buffer: borrow &mut Buffer) {
     let i0: {0..<7 as usize} = 0;
     let i2: {0..<7 as usize} = 2;
     let i4: {0..<7 as usize} = 4;
     let i6: {0..<7 as usize} = 6;
-    fill_pair(i0, 'A', 'B');
-    fill_pair(i2, 'C', 'D');
-    fill_pair(i4, 'E', 'F');
-    fill_pair(i6, 'G', 'H');
+    fill_pair(buffer, i0, 'A', 'B');
+    fill_pair(buffer, i2, 'C', 'D');
+    fill_pair(buffer, i4, 'E', 'F');
+    fill_pair(buffer, i6, 'G', 'H');
 }
 
 // --- Approach 2: for loop (Step 3.5-for) -------------------------------
-fn fill_loop() {
+fn fill_loop(buffer: borrow &mut Buffer) {
     for i: usize in 0..<8 {
-        buf[i] = ('A' + i) as u8;  // i: {0..<8} -> check elided
+        buffer.bytes[i] = ('A' + i) as u8;  // i: {0..<8} -> check elided
     }
 }
 
 // --- Approach 3: if narrowing (Step 3.5-if) -------------------------------
-fn fill_cond(v: i32, c: u8) {
+fn fill_cond(buffer: borrow &mut Buffer, v: i32, c: u8) {
     if (v >= 0 && v < 8) {
-        buf[v as usize] = c;
+        buffer.bytes[v as usize] = c;
     }
 }
 
-fn fill_by_cond() {
+fn fill_by_cond(buffer: borrow &mut Buffer) {
     for i: i32 in 0..<8 {
-        fill_cond(i, ('A' + i) as u8);
+        fill_cond(buffer, i, ('A' + i) as u8);
     }
 }
 
 // --- Common: print results --------------------------------------------------------
-fn print_buf() {
+fn print_buf(buffer: borrow &mut Buffer) {
     for i: usize in 0..<8 {
-        uart_putc(buf[i]);
+        uart_putc(buffer.bytes[i]);
     }
     uart_putc('\r');
     uart_putc('\n');
 }
 
 fn test_refined() -> i32 {
-    fill_pairs();   print_buf();   // approach 1
-    fill_loop();    print_buf();   // approach 2
-    fill_by_cond(); print_buf();   // approach 3
+    let mut buffer: Buffer;
+    zero_fill(&buffer);
+    fill_pairs(&buffer);   print_buf(&buffer);   // approach 1
+    fill_loop(&buffer);    print_buf(&buffer);   // approach 2
+    fill_by_cond(&buffer); print_buf(&buffer);   // approach 3
     return 0;
 }
 

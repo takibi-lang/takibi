@@ -54,6 +54,8 @@
 // corrupted chains -- and keeping the suite free of trap sites under
 // the trap-site rejection.
 
+use "kernel/lib/atomic_word.tkb";
+
 // Enough for far more pools than any exerciser creates; a pool beyond it
 // is counted rather than silently skipped, so the checker never quietly
 // stops checking.
@@ -68,23 +70,23 @@ const POOL_LOCK_MAX_TAGS: usize = 32;
 // it happened to be. So the assumption is removed rather than the
 // property restored: tags are registered here on first sight and the
 // small dense number is this checker's own.
-private let mut pool_lock_tag_of_slot: [usize; POOL_LOCK_MAX_TAGS];
-private let mut pool_lock_tag_count: usize = 0;
+private let mut pool_lock_tag_of_slot: [AtomicWord; POOL_LOCK_MAX_TAGS];
+private let mut pool_lock_tag_count: AtomicWord;
 
 // The slot this tag is registered under, registering it if new.
 // POOL_LOCK_MAX_TAGS means "could not" -- the table is full -- and every
 // caller counts that as untracked rather than proceeding.
 private fn pool_lock_slot_of(tag: usize) -> usize {
     for i: usize in 0..<POOL_LOCK_MAX_TAGS {
-        if (i < pool_lock_tag_count && pool_lock_tag_of_slot[i] == tag) {
+        if (i < atomic_word_load(&pool_lock_tag_count) && atomic_word_load(&pool_lock_tag_of_slot[i]) == tag) {
             return i;
         }
     }
-    let next: usize = pool_lock_tag_count;
+    let next: usize = atomic_word_load(&pool_lock_tag_count);
     if (next < POOL_LOCK_MAX_TAGS) {
         let slot: {0..<POOL_LOCK_MAX_TAGS as usize} = next;
-        pool_lock_tag_of_slot[slot] = tag;
-        pool_lock_tag_count = next + 1;
+        atomic_word_store(&pool_lock_tag_of_slot[slot], tag);
+        atomic_word_store(&pool_lock_tag_count, next + 1);
         return next;
     }
     return POOL_LOCK_MAX_TAGS;
@@ -92,11 +94,11 @@ private fn pool_lock_slot_of(tag: usize) -> usize {
 
 // Bit b of order_edge[a] means "a was acquired while b was already held".
 // A pair with both directions set is the violation.
-private let mut pool_lock_order_edge: [usize; POOL_LOCK_MAX_TAGS];
-private let mut pool_lock_held: [usize; POOL_LOCK_MAX_TAGS];
-private let mut pool_lock_held_depth: usize = 0;
-private let mut pool_lock_reentrant: usize = 0;
-private let mut pool_lock_order_violations: usize = 0;
+private let mut pool_lock_order_edge: [AtomicWord; POOL_LOCK_MAX_TAGS];
+private let mut pool_lock_held: [AtomicWord; POOL_LOCK_MAX_TAGS];
+private let mut pool_lock_held_depth: AtomicWord;
+private let mut pool_lock_reentrant: AtomicWord;
+private let mut pool_lock_order_violations: AtomicWord;
 // GitHub issue #412: THREE counters, not one, because the three ways this
 // checker can fail to track an acquire need three different fixes.
 //
@@ -106,24 +108,24 @@ private let mut pool_lock_order_violations: usize = 0;
 // constant moves. Nesting deeper than the held array means the same about
 // the depth. One number cannot say which, and "untracked: 385" was
 // exactly that: the summary read as a pass and the cause took a bisect.
-private let mut pool_lock_untracked_tag_zero: usize = 0;
-private let mut pool_lock_untracked_table_full: usize = 0;
-private let mut pool_lock_untracked_too_deep: usize = 0;
-private let mut pool_lock_unbalanced: usize = 0;
+private let mut pool_lock_untracked_tag_zero: AtomicWord;
+private let mut pool_lock_untracked_table_full: AtomicWord;
+private let mut pool_lock_untracked_too_deep: AtomicWord;
+private let mut pool_lock_unbalanced: AtomicWord;
 
 fn pool_lock_check_reset() {
     for i: usize in 0..<POOL_LOCK_MAX_TAGS {
-        pool_lock_order_edge[i] = 0;
-        pool_lock_held[i] = 0;
+        atomic_word_store(&pool_lock_order_edge[i], 0);
+        atomic_word_store(&pool_lock_held[i], 0);
     }
-    pool_lock_held_depth = 0;
-    pool_lock_reentrant = 0;
-    pool_lock_order_violations = 0;
-    pool_lock_untracked_tag_zero = 0;
-    pool_lock_untracked_table_full = 0;
-    pool_lock_untracked_too_deep = 0;
-    pool_lock_unbalanced = 0;
-    pool_lock_tag_count = 0;
+    atomic_word_store(&pool_lock_held_depth, 0);
+    atomic_word_store(&pool_lock_reentrant, 0);
+    atomic_word_store(&pool_lock_order_violations, 0);
+    atomic_word_store(&pool_lock_untracked_tag_zero, 0);
+    atomic_word_store(&pool_lock_untracked_table_full, 0);
+    atomic_word_store(&pool_lock_untracked_too_deep, 0);
+    atomic_word_store(&pool_lock_unbalanced, 0);
+    atomic_word_store(&pool_lock_tag_count, 0);
 }
 
 // The pool calls this from intrusive_pool_lock. `tag` is the pool's own
@@ -139,43 +141,42 @@ fn pool_lock_check_reset() {
 fn pool_lock_acquire(tag: usize, lock: *Mutex @ id) -> usize !{locks} {
     let slot_value: usize = pool_lock_slot_of(tag);
     if (tag == 0) {
-        pool_lock_untracked_tag_zero = pool_lock_untracked_tag_zero + 1;
+        atomic_word_fetch_add(&pool_lock_untracked_tag_zero, 1);
         return 0;
     }
     if (slot_value >= POOL_LOCK_MAX_TAGS) {
-        pool_lock_untracked_table_full = pool_lock_untracked_table_full + 1;
+        atomic_word_fetch_add(&pool_lock_untracked_table_full, 1);
         return 0;
     }
     let slot: {0..<POOL_LOCK_MAX_TAGS as usize} = slot_value;
-    let mut depth: usize = pool_lock_held_depth;
+    let mut depth: usize = atomic_word_load(&pool_lock_held_depth);
     if (depth > POOL_LOCK_MAX_TAGS) { depth = POOL_LOCK_MAX_TAGS; }
     for i: usize in 0..<POOL_LOCK_MAX_TAGS {
         if (i < depth) {
-            let other: usize = pool_lock_held[i];
+            let other: usize = atomic_word_load(&pool_lock_held[i]);
             if (other == slot_value) {
                 // Already held by this very path: the acquire a real lock
                 // would deadlock on.
-                pool_lock_reentrant = pool_lock_reentrant + 1;
+                atomic_word_fetch_add(&pool_lock_reentrant, 1);
             } else if (other < POOL_LOCK_MAX_TAGS) {
                 let held_slot: {0..<POOL_LOCK_MAX_TAGS as usize} = other;
                 // Have we ever seen the opposite order? Check BEFORE
                 // recording this one, or a pair would report against
                 // itself.
-                if (((pool_lock_order_edge[held_slot] >> slot_value) & 1) == 1) {
-                    pool_lock_order_violations = pool_lock_order_violations + 1;
+                if (((atomic_word_load(&pool_lock_order_edge[held_slot]) >> slot_value) & 1) == 1) {
+                    atomic_word_fetch_add(&pool_lock_order_violations, 1);
                 }
-                pool_lock_order_edge[slot] =
-                    pool_lock_order_edge[slot] | (1 << other);
+                atomic_word_store(&pool_lock_order_edge[slot], atomic_word_load(&pool_lock_order_edge[slot]) | (1 << other));
             }
         }
     }
-    let top: usize = pool_lock_held_depth;
+    let top: usize = atomic_word_load(&pool_lock_held_depth);
     if (top < POOL_LOCK_MAX_TAGS) {
         let top_slot: {0..<POOL_LOCK_MAX_TAGS as usize} = top;
-        pool_lock_held[top_slot] = slot_value;
-        pool_lock_held_depth = top + 1;
+        atomic_word_store(&pool_lock_held[top_slot], slot_value);
+        atomic_word_store(&pool_lock_held_depth, top + 1);
     } else {
-        pool_lock_untracked_too_deep = pool_lock_untracked_too_deep + 1;
+        atomic_word_fetch_add(&pool_lock_untracked_too_deep, 1);
     }
     return 0;
 }
@@ -188,22 +189,22 @@ private fn pool_lock_release_tag(tag: usize) {
     let slot_value: usize = pool_lock_slot_of(tag);
     if (tag == 0 || slot_value >= POOL_LOCK_MAX_TAGS) { return; }
     let mut found: bool = false;
-    let mut depth: usize = pool_lock_held_depth;
+    let mut depth: usize = atomic_word_load(&pool_lock_held_depth);
     if (depth > POOL_LOCK_MAX_TAGS) { depth = POOL_LOCK_MAX_TAGS; }
     for i: usize in 0..<POOL_LOCK_MAX_TAGS {
-        if (i < depth && found == false && pool_lock_held[i] == slot_value) {
+        if (i < depth && found == false && atomic_word_load(&pool_lock_held[i]) == slot_value) {
             found = true;
             // Close the gap so the held set stays a prefix.
             for j: usize in 0..<POOL_LOCK_MAX_TAGS {
                 let next: usize = j + 1;
                 if (j >= i && next < depth && next < POOL_LOCK_MAX_TAGS) {
-                    pool_lock_held[j] = pool_lock_held[next];
+                    atomic_word_store(&pool_lock_held[j], atomic_word_load(&pool_lock_held[next]));
                 }
             }
-            pool_lock_held_depth = depth - 1;
+            atomic_word_store(&pool_lock_held_depth, depth - 1);
         }
     }
-    if (found == false) { pool_lock_unbalanced = pool_lock_unbalanced + 1; }
+    if (found == false) { atomic_word_fetch_add(&pool_lock_unbalanced, 1); }
 }
 
 fn pool_lock_release(tag: usize, lock: *Mutex @ id, flags: usize) !{locks} {
@@ -219,28 +220,28 @@ fn pool_lock_release_address(tag: usize, lock_address: usize, flags: usize)
 
 // -- Observers ---------------------------------------------------------
 
-fn pool_lock_reentrant_count() -> usize { return pool_lock_reentrant; }
-fn pool_lock_order_violation_count() -> usize { return pool_lock_order_violations; }
-fn pool_lock_held_depth_now() -> usize { return pool_lock_held_depth; }
+fn pool_lock_reentrant_count() -> usize { return atomic_word_load(&pool_lock_reentrant); }
+fn pool_lock_order_violation_count() -> usize { return atomic_word_load(&pool_lock_order_violations); }
+fn pool_lock_held_depth_now() -> usize { return atomic_word_load(&pool_lock_held_depth); }
 // Acquires the checker could not track. Nonzero means the two counts above
 // are answering about less than the whole program, so an exerciser must
 // treat it as a FAILURE of the check rather than as a number in a line --
 // GitHub issue #412, and pool_lock_check_verdict below is what to print.
 fn pool_lock_untracked_count() -> usize {
-    return pool_lock_untracked_tag_zero + pool_lock_untracked_table_full +
-           pool_lock_untracked_too_deep;
+    return atomic_word_load(&pool_lock_untracked_tag_zero) + atomic_word_load(&pool_lock_untracked_table_full) +
+           atomic_word_load(&pool_lock_untracked_too_deep);
 }
 
 fn pool_lock_untracked_tag_zero_count() -> usize {
-    return pool_lock_untracked_tag_zero;
+    return atomic_word_load(&pool_lock_untracked_tag_zero);
 }
 
 fn pool_lock_untracked_table_full_count() -> usize {
-    return pool_lock_untracked_table_full;
+    return atomic_word_load(&pool_lock_untracked_table_full);
 }
 
 fn pool_lock_untracked_too_deep_count() -> usize {
-    return pool_lock_untracked_too_deep;
+    return atomic_word_load(&pool_lock_untracked_too_deep);
 }
 
 // The one line every exerciser that links this checker should print, so
@@ -270,7 +271,7 @@ fn pool_lock_check_verdict() {
     uart_print(pool_lock_untracked_too_deep_count());
     uart_puts("\n");
 }
-fn pool_lock_unbalanced_count() -> usize { return pool_lock_unbalanced; }
+fn pool_lock_unbalanced_count() -> usize { return atomic_word_load(&pool_lock_unbalanced); }
 
 // GitHub issue #451: the other half of the substitution. kernel/lib/
 // mutex.tkb asks the file list for its interrupt mask; this tier has none,

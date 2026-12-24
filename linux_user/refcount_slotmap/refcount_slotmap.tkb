@@ -15,9 +15,10 @@ const POOL_N: usize = 3;
 // computes it from how many descriptor slots exist). Deliberately small
 // here so the overflow path is reachable without a long retain loop.
 const POOL_MAX_REFS: usize = 2;
-let mut pool: RefcountSlotMap(POOL_N);
 
 fn app_main() {
+    let mut pool: RefcountSlotMap(POOL_N);
+    zero_fill(&pool);
     refcount_pool_init(&pool);
 
     let mut a_index: usize = 0;

@@ -28,10 +28,10 @@ const SIG_SETMASK: usize = 2;
 // the kernel side was right. Every catchable signal goes back to SIG_DFL
 // and the mask is emptied before any probe forks. A zero-initialized
 // global is the kernel_sigaction {handler SIG_DFL, flags, restorer, mask}.
-let mut default_action: [usize; 4];
-let mut empty_mask: [usize; 1];
 
 fn reset_inherited_signal_state() {
+    let mut default_action: [usize; 4] = { 0, 0, 0, 0 };
+    let mut empty_mask: [usize; 1] = { 0 };
     let mut sig: usize = 1;
     while (sig < 32) {
         if (sig != 9 && sig != 19) {
@@ -188,9 +188,8 @@ fn kernel_sigchld(end: ProcessEnd) -> u32 {
 }
 
 // A typed end kept in storage, independently of its display projection.
-let mut kept_end: ProcessEnd;
-
 fn stored(end: ProcessEnd) -> ProcessEnd {
+    let mut kept_end: ProcessEnd = ProcessEnd::Exited(0);
     kept_end = end;
     return kept_end;
 }

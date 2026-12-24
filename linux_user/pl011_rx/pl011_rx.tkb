@@ -10,47 +10,48 @@
 // The actual registration/snapshot API is linked too. Sequential checks
 // establish replacement semantics and callback re-registration, not IRQ or
 // multicore exclusion; existing kernel UART lanes cover real IRQ delivery.
+use "kernel/lib/atomic_word.tkb";
 use "kernel/drivers/serial/platform_uart_common.tkb";
 use "linux_user/pl011_rx/platform.tkb";
 
-private let mut fifo: [u32; 64];
-private let mut fifo_len: usize;
-private let mut fifo_next: usize;
-private let mut delivered: [u8; 64];
-private let mut delivered_len: usize;
-private let mut break_latched: bool;
-private let mut break_cleared: bool;
+private let mut fifo: [AtomicWord; 64];
+private let mut fifo_len: AtomicWord;
+private let mut fifo_next: AtomicWord;
+private let mut delivered: [AtomicWord; 64];
+private let mut delivered_len: AtomicWord;
+private let mut break_latched: AtomicWord;
+private let mut break_cleared: AtomicWord;
 
 fn uart_rx_ready() -> bool {
-    return fifo_next < fifo_len;
+    return atomic_word_load(&fifo_next) < atomic_word_load(&fifo_len);
 }
 
 fn uart_rx_word() -> u32 !{interrupt} {
-    let index: usize = fifo_next;
+    let index: usize = atomic_word_load(&fifo_next);
     if (index < 64) {
-        fifo_next = index + 1;
-        return fifo[index];
+        atomic_word_store(&fifo_next, index + 1);
+        return (atomic_word_load(&fifo[index]) as u32);
     }
     return 0;
 }
 
 fn uart_break_flagged() -> bool !{interrupt} {
-    return break_latched;
+    return atomic_word_load(&break_latched) != 0;
 }
 
 fn uart_break_clear() !{interrupt} {
-    break_latched = false;
-    break_cleared = true;
+    atomic_word_store(&break_latched, 0);
+    atomic_word_store(&break_cleared, 1);
 }
 
 fn diagnostic_trace_record_uart_break(data: usize) !{interrupt, unsafe} {
 }
 
 fn record_received(c: u8) !{unsafe} {
-    let index: usize = delivered_len;
+    let index: usize = atomic_word_load(&delivered_len);
     if (index < 64) {
-        delivered[index] = c;
-        delivered_len = index + 1;
+        atomic_word_store(&delivered[index], c as usize);
+        atomic_word_store(&delivered_len, index + 1);
     }
 }
 
@@ -59,38 +60,38 @@ fn mutex_irq_save() -> usize { return 0; }
 fn mutex_irq_restore(flags: usize) { }
 fn uart_rx_discard(discarded: u8) !{unsafe} { }
 
-private let mut old_callback_calls: usize;
-private let mut new_callback_calls: usize;
+private let mut old_callback_calls: AtomicWord;
+private let mut new_callback_calls: AtomicWord;
 
 fn replacement_received(c: u8) !{unsafe} {
-    new_callback_calls = new_callback_calls + 1;
+    atomic_word_fetch_add(&new_callback_calls, 1);
 }
 
 fn reregister_received(c: u8) !{unsafe} {
-    old_callback_calls = old_callback_calls + 1;
+    atomic_word_fetch_add(&old_callback_calls, 1);
     uart_set_rx_handler(replacement_received);
 }
 
 fn registration_checks() !{unsafe} {
     uart_rx_deliver(0);
-    check("initial registration discards input", old_callback_calls == 0 && new_callback_calls == 0);
+    check("initial registration discards input", atomic_word_load(&old_callback_calls) == 0 && atomic_word_load(&new_callback_calls) == 0);
     uart_set_rx_handler(reregister_received);
     let mut old: UartRxHandler = uart_rx_handler_snapshot();
     uart_set_rx_handler(replacement_received);
     let old_handler = old.call;
     old_handler(0);
-    check("a replaced snapshot can finish", old_callback_calls == 1);
+    check("a replaced snapshot can finish", atomic_word_load(&old_callback_calls) == 1);
     uart_rx_deliver(0);
-    check("delivery selects the replacement", new_callback_calls == 1);
+    check("delivery selects the replacement", atomic_word_load(&new_callback_calls) == 1);
 
     uart_set_rx_handler(reregister_received);
     uart_rx_deliver(0);
-    check("a callback registers after guard release", old_callback_calls == 2);
+    check("a callback registers after guard release", atomic_word_load(&old_callback_calls) == 2);
     uart_rx_deliver(0);
-    check("callback registration selects its successor", new_callback_calls == 2);
+    check("callback registration selects its successor", atomic_word_load(&new_callback_calls) == 2);
     uart_set_rx_handler(uart_rx_discard);
     uart_rx_deliver(0);
-    check("postboot discard replaces the handler", old_callback_calls == 2 && new_callback_calls == 2);
+    check("postboot discard replaces the handler", atomic_word_load(&old_callback_calls) == 2 && atomic_word_load(&new_callback_calls) == 2);
     uart_set_rx_handler(record_received);
 }
 
@@ -105,15 +106,15 @@ fn check(label: *u8, ok: bool) {
 }
 
 private fn load(count: usize) {
-    fifo_len = 0;
-    fifo_next = 0;
-    delivered_len = 0;
-    break_latched = false;
-    break_cleared = false;
+    atomic_word_store(&fifo_len, 0);
+    atomic_word_store(&fifo_next, 0);
+    atomic_word_store(&delivered_len, 0);
+    atomic_word_store(&break_latched, 0);
+    atomic_word_store(&break_cleared, 0);
     for i: usize in 0..<64 {
         if (i < count) {
-            fifo[i] = (0x41 + i % 26) as u32;
-            fifo_len = i + 1;
+            atomic_word_store(&fifo[i], (0x41 + i % 26));
+            atomic_word_store(&fifo_len, i + 1);
         }
     }
 }
@@ -121,7 +122,7 @@ private fn load(count: usize) {
 private fn delivered_in_order() -> bool {
     let mut ok: bool = true;
     for i: usize in 0..<64 {
-        if (i < delivered_len && delivered[i] != (0x41 + i % 26) as u8) { ok = false; }
+        if (i < atomic_word_load(&delivered_len) && (atomic_word_load(&delivered[i]) as u8) != (0x41 + i % 26) as u8) { ok = false; }
     }
     return ok;
 }
@@ -140,36 +141,36 @@ fn main() !{interrupt, unsafe} {
     load(3);
     let first: bool = drain_once();
     check("a 3-byte burst is all delivered by one interrupt",
-          first == false && delivered_len == 3 && fifo_next == 3);
+          first == false && atomic_word_load(&delivered_len) == 3 && atomic_word_load(&fifo_next) == 3);
     check("the burst arrives in order", delivered_in_order());
 
     load(1);
     let single: bool = drain_once();
-    check("a single byte is delivered", single == false && delivered_len == 1);
+    check("a single byte is delivered", single == false && atomic_word_load(&delivered_len) == 1);
 
     load(0);
     let empty: bool = drain_once();
-    check("an empty FIFO delivers nothing", empty == false && delivered_len == 0);
+    check("an empty FIFO delivers nothing", empty == false && atomic_word_load(&delivered_len) == 0);
 
     // A flood larger than the FIFO: one interrupt takes one FIFO's worth and
     // the rest is left for the next, so IRQ-masked time stays bounded.
     load(40);
     let flood: bool = drain_once();
     check("one interrupt reads at most the 32-word FIFO depth",
-          flood == false && delivered_len == 32 && fifo_next == 32);
+          flood == false && atomic_word_load(&delivered_len) == 32 && atomic_word_load(&fifo_next) == 32);
     check("the flood arrives in order", delivered_in_order());
 
     // A BREAK word (DR.BE) mid-burst ends the drain and enters the debugger.
     load(5);
-    fifo[2] = 1 << 10;
+    atomic_word_store(&fifo[2], 1 << 10);
     let brk: bool = drain_once();
     check("a BREAK word stops the drain and reports the debugger",
-          brk && delivered_len == 2 && fifo_next == 3 && break_cleared);
+          brk && atomic_word_load(&delivered_len) == 2 && atomic_word_load(&fifo_next) == 3 && atomic_word_load(&break_cleared) != 0);
 
     // BEMIS latched with the FIFO empty, as the board reports a BREAK.
     load(0);
-    break_latched = true;
+    atomic_word_store(&break_latched, 1);
     let latched: bool = drain_once();
     check("a latched BREAK with an empty FIFO reports the debugger",
-          latched && break_cleared && break_latched == false);
+          latched && atomic_word_load(&break_cleared) != 0 && atomic_word_load(&break_latched) == 0);
 }

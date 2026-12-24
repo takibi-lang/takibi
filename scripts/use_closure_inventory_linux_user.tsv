@@ -110,7 +110,6 @@ ref	linux_user/bubblesort/bubblesort.tkb	uart_print	fn	linux_user/common/print.t
 ref	linux_user/bubblesort/bubblesort.tkb	uart_putc	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/bubblesort/bubblesort.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/bump/bump.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
-ref	linux_user/bump/bump.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/byte_slice/byte_slice.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
 ref	linux_user/byte_slice/byte_slice.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/byte_view/byte_view.tkb	uart_print_hex	fn	linux_user/common/print.tkb

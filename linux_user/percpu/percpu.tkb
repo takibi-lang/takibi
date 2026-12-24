@@ -20,6 +20,9 @@
 // percpu[cpu_id()] call site with NO code change there -- only
 // cpu_id()'s own body (today: always `return 0;`) needs to change to
 // read a real per-core ID register.
+
+use "kernel/lib/atomic_word.tkb";
+
 const NCPU: usize = 1;
 
 fn cpu_id() -> {0..<1 as usize} {
@@ -27,15 +30,15 @@ fn cpu_id() -> {0..<1 as usize} {
 }
 
 struct PerCpuState {
-    counter: i32;
+    counter: AtomicWord;
 }
 
 let mut percpu: [PerCpuState; NCPU];
 
 fn percpu_bump() -> i32 {
     let id = cpu_id();
-    percpu[id].counter = percpu[id].counter + 1;
-    return percpu[id].counter;
+    atomic_word_fetch_add(&percpu[id].counter, 1);
+    return atomic_word_load(&percpu[id].counter) as i32;
 }
 
 fn app_main() {

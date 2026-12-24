@@ -17,11 +17,13 @@
 // is a compile error: casting a linear value away would silently discard
 // the obligation, so linear tokens are never null and never conditional).
 
-linear opaque struct Obligation;
-let mut obligation_storage: u8;
+use "kernel/lib/atomic_word.tkb";
 
-fn obtain() -> *Obligation {
-    return &obligation_storage as *Obligation;
+linear opaque struct Obligation;
+let mut obligation_storage: AtomicWord;
+
+fn obtain() -> *Obligation !{unsafe} {
+    return unsafe { &obligation_storage as *Obligation };
 }
 
 fn fulfill_a(t: sink *Obligation) {

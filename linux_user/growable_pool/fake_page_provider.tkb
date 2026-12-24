@@ -48,6 +48,9 @@ const PAGE_COUNT: usize = 64;
 // answer is arithmetically impossible, not merely unavailable. A real
 // page allocator does not have this problem because page 0 sits at a
 // known physical address; a stand-in has to say so out loud.
+//
+// These bytes stand for the machine's RAM: the pools reach them by address, and
+// no type can own them here, so this file names them only inside `unsafe`.
 private let mut fake_pages: [u8; PAGE_SIZE * PAGE_COUNT] align(65536);   // 16 pages
 
 // GitHub issue #363: occupancy is an array INDEXED BY PAGE NUMBER, not a
@@ -75,18 +78,31 @@ private let mut fake_pages: [u8; PAGE_SIZE * PAGE_COUNT] align(65536);   // 16 p
 // it is what makes a stale PageOwner detectable -- the same role
 // SlotMap's occupant_generation played before this file stopped being
 // able to use it.
-private let mut fake_page_generation: [usize; PAGE_COUNT];
+// The bookkeeping is one-CPU `per_cpu` state, which the host process enters
+// with nothing to turn off. It is not atomic: a modifying atomic counts as an
+// unknown write, and GrowablePool keeps its proof about the free chain across
+// `page_alloc`.
+struct per_cpu FakePageState {
+    generation: [usize; PAGE_COUNT];
 // Nonzero on every page of a multi-page run, holding that run's length,
 // so a page belonging to a run cannot be released as if it were single.
-private let mut fake_page_run_length: [usize; PAGE_COUNT];
+    run_length: [usize; PAGE_COUNT];
 // GitHub issue #384: who the page was handed to. The real provider keeps
 // this in PageMeta; here it is its own array, because this stand-in has
 // no PageMeta. What matters is that page_owner_tag_at answers the same
 // question with the same values, since linux_user/intrusive_pool/intrusive_pool_lib.tkb
 // validates a chunk base through it before dereferencing anything.
-private let mut fake_page_owner: [PageOwnerTag; PAGE_COUNT];
-private let mut fake_page_next_generation: usize = 1;
-private let mut fake_page_live: usize = 0;
+    owner: [PageOwnerTag; PAGE_COUNT];
+    // One less than the next generation, so zeroed storage is ready for use.
+    last_generation: usize;
+    live: usize;
+}
+private let mut fake_state: [FakePageState; 1];
+
+struct cpu_authority FakeCpu { private id: {0..<1 as usize}; }
+private(report_uart) fn preempt_off_enter() -> FakeCpu { let mut cpu: FakeCpu = { 0 }; return cpu; }
+private(report_uart) fn preempt_off_exit() {}
+
 
 linear struct PageOwner[page: usize] {
     private index: {0..<PAGE_COUNT as usize};
@@ -105,23 +121,27 @@ fn page_owner_new(index: {0..<PAGE_COUNT as usize},
 }
 
 fn page_allocator_init() {
-    for i: usize in 0..<PAGE_COUNT {
-        fake_page_generation[i] = 0;
-        fake_page_run_length[i] = 0;
-        fake_page_owner[i] = PageOwnerTag::Unowned;
+    preempt_off (cpu) {
+        for i: usize in 0..<PAGE_COUNT {
+            fake_state[cpu].generation[i] = 0;
+            fake_state[cpu].run_length[i] = 0;
+            fake_state[cpu].owner[i] = PageOwnerTag::Unowned;
+        }
+        fake_state[cpu].last_generation = 0;
+        fake_state[cpu].live = 0;
     }
-    fake_page_next_generation = 1;
-    fake_page_live = 0;
 }
 
 private fn fake_page_claim(index: {0..<PAGE_COUNT as usize},
                            owner: PageOwnerTag) -> usize {
-    let generation: usize = fake_page_next_generation;
-    fake_page_next_generation = generation + 1;
-    fake_page_generation[index] = generation;
-    fake_page_owner[index] = owner;
-    fake_page_live = fake_page_live + 1;
-    return generation;
+    preempt_off (cpu) {
+        let generation: usize = fake_state[cpu].last_generation + 1;
+        fake_state[cpu].last_generation = generation;
+        fake_state[cpu].generation[index] = generation;
+        fake_state[cpu].owner[index] = owner;
+        fake_state[cpu].live = fake_state[cpu].live + 1;
+        return generation;
+    }
 }
 
 // GitHub issue #384: the real page.tkb requires every allocation to name
@@ -139,18 +159,20 @@ enum PageOwnerTag: u8 {
 }
 
 fn page_alloc(owner: PageOwnerTag) -> PageAllocResult {
-    for i: usize in 0..<PAGE_COUNT {
-        if (fake_page_generation[i] == 0) {
-            let checked: {0..<PAGE_COUNT as usize} = i;
-            let generation: usize = fake_page_claim(checked, owner);
-            return PageAllocResult::Allocated(page_owner_new(checked, generation));
+    preempt_off (cpu) {
+        for i: usize in 0..<PAGE_COUNT {
+            if (fake_state[cpu].generation[i] == 0) {
+                let checked: {0..<PAGE_COUNT as usize} = i;
+                let generation: usize = fake_page_claim(checked, owner);
+                return PageAllocResult::Allocated(page_owner_new(checked, generation));
+            }
         }
+        return PageAllocResult::OutOfMemory;
     }
-    return PageAllocResult::OutOfMemory;
 }
 
-fn page_physical_address(owner: borrow PageOwner[page]) -> usize {
-    let base: usize = (fake_pages as *u8) as usize;
+fn page_physical_address(owner: borrow PageOwner[page]) -> usize !{unsafe} {
+    let base: usize = unsafe { (fake_pages as *u8) as usize };
     return base + owner.index * PAGE_SIZE;
 }
 
@@ -168,39 +190,43 @@ fn page_owner_transfer_index(owner: sink PageOwner[page])
 // plain-physical-address argument. Added for GitHub issue #346, the first
 // caller that ever gives a page back.
 fn page_transferred_release_physical(physical: usize) !{unsafe} {
-    let base: usize = (fake_pages as *u8) as usize;
-    let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
-    if (physical < base || physical >= base + pool_bytes ||
-        (physical - base) % PAGE_SIZE != 0) {
-        return;
+    preempt_off (cpu) {
+        let base: usize = unsafe { (fake_pages as *u8) as usize };
+        let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
+        if (physical < base || physical >= base + pool_bytes ||
+            (physical - base) % PAGE_SIZE != 0) {
+            return;
+        }
+        let index: usize = (physical - base) / PAGE_SIZE;
+        // The range check above bounds this, but through a division the
+        // checker cannot see it -- so say it, and let the guard narrow the
+        // binding for the three indexings below.
+        if (index >= PAGE_COUNT) { return; }
+        // Already free: a double release, ignored rather than acted on, the
+        // same stance slotmap_remove's own double-free path takes.
+        if (fake_state[cpu].generation[index] == 0) { return; }
+        // Part of a contiguous run (issue #363), which must be released as
+        // the unit it was allocated as -- releasing one page out of the
+        // middle would leave the rest owned by a PageRunOwner that no longer
+        // describes reality.
+        if (fake_state[cpu].run_length[index] != 0) { return; }
+        fake_state[cpu].generation[index] = 0;
+        fake_state[cpu].live = fake_state[cpu].live - 1;
     }
-    let index: usize = (physical - base) / PAGE_SIZE;
-    // The range check above bounds this, but through a division the
-    // checker cannot see it -- so say it, and let the guard narrow the
-    // binding for the three indexings below.
-    if (index >= PAGE_COUNT) { return; }
-    // Already free: a double release, ignored rather than acted on, the
-    // same stance slotmap_remove's own double-free path takes.
-    if (fake_page_generation[index] == 0) { return; }
-    // Part of a contiguous run (issue #363), which must be released as
-    // the unit it was allocated as -- releasing one page out of the
-    // middle would leave the rest owned by a PageRunOwner that no longer
-    // describes reality.
-    if (fake_page_run_length[index] != 0) { return; }
-    fake_page_generation[index] = 0;
-    fake_page_live = fake_page_live - 1;
 }
 
 // Mirrors kernel/mm/page.tkb's page_bytes: the page's own storage as a
 // length-refined slice branded to the page it came from, so a caller
 // cannot pass one page's owner and another page's bytes.
-fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page {
+fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page !{unsafe} {
     let start: usize = owner.index * PAGE_SIZE;
-    return fake_pages[start..<start + PAGE_SIZE];
+    return unsafe { fake_pages[start..<start + PAGE_SIZE] };
 }
 
 fn page_allocator_live_count() -> usize {
-    return fake_page_live;
+    preempt_off (cpu) {
+        return fake_state[cpu].live;
+    }
 }
 
 // GitHub issue #384: who holds the page an arbitrary address falls in.
@@ -210,17 +236,19 @@ fn page_allocator_live_count() -> usize {
 // through this before dereferencing a header inside it, so a stand-in
 // that answered loosely would let the prototype pass a check the kernel
 // fails.
-fn page_owner_tag_at(address: usize) -> PageOwnerTag {
-    let base: usize = (fake_pages as *u8) as usize;
-    let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
-    if (address < base || address >= base + pool_bytes) {
-        return PageOwnerTag::Unowned;
+fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
+    preempt_off (cpu) {
+        let base: usize = unsafe { (fake_pages as *u8) as usize };
+        let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
+        if (address < base || address >= base + pool_bytes) {
+            return PageOwnerTag::Unowned;
+        }
+        let index: usize = (address - base) / PAGE_SIZE;
+        if (index >= PAGE_COUNT) { return PageOwnerTag::Unowned; }
+        let checked: {0..<PAGE_COUNT as usize} = index;
+        if (fake_state[cpu].generation[checked] == 0) { return PageOwnerTag::Unowned; }
+        return fake_state[cpu].owner[checked];
     }
-    let index: usize = (address - base) / PAGE_SIZE;
-    if (index >= PAGE_COUNT) { return PageOwnerTag::Unowned; }
-    let checked: {0..<PAGE_COUNT as usize} = index;
-    if (fake_page_generation[checked] == 0) { return PageOwnerTag::Unowned; }
-    return fake_page_owner[checked];
 }
 
 // -- Contiguous runs ---------------------------------------------------
@@ -284,13 +312,15 @@ private fn page_run_owner_new(index: {0..<PAGE_COUNT as usize}, count: usize,
 
 // Is a run of `count` pages starting at `start` entirely free?
 private fn fake_page_run_is_free(start: usize, count: usize) -> bool {
-    if (start + count > PAGE_COUNT) { return false; }
-    for i: usize in 0..<PAGE_COUNT {
-        if (i >= start && i < start + count) {
-            if (fake_page_generation[i] != 0) { return false; }
+    preempt_off (cpu) {
+        if (start + count > PAGE_COUNT) { return false; }
+        for i: usize in 0..<PAGE_COUNT {
+            if (i >= start && i < start + count) {
+                if (fake_state[cpu].generation[i] != 0) { return false; }
+            }
         }
+        return true;
     }
-    return true;
 }
 
 // GitHub issue #350: the real provider's name and contract --
@@ -307,34 +337,36 @@ fn page_alloc_contiguous(count: usize, owner: PageOwnerTag)
 
 private fn fake_page_run_alloc(count: usize, align_pages: usize,
                                owner: PageOwnerTag) -> PageRunAllocResult {
-    if (count == 0 || align_pages == 0 || count > PAGE_COUNT) {
+    preempt_off (cpu) {
+        if (count == 0 || align_pages == 0 || count > PAGE_COUNT) {
+            return PageRunAllocResult::OutOfMemory;
+        }
+        for start: usize in 0..<PAGE_COUNT {
+            if (start % align_pages == 0 && fake_page_run_is_free(start, count)) {
+                // One generation for the whole run: the pages are handed out
+                // and taken back together, so they share one occupant stamp,
+                // and PageRunOwner carries it exactly as PageOwner does.
+                let generation: usize = fake_state[cpu].last_generation + 1;
+                fake_state[cpu].last_generation = generation;
+                for i: usize in 0..<PAGE_COUNT {
+                    if (i >= start && i < start + count) {
+                        fake_state[cpu].generation[i] = generation;
+                        fake_state[cpu].run_length[i] = count;
+                        fake_state[cpu].owner[i] = owner;
+                    }
+                }
+                fake_state[cpu].live = fake_state[cpu].live + count;
+                let checked: {0..<PAGE_COUNT as usize} = start;
+                return PageRunAllocResult::Allocated(
+                    page_run_owner_new(checked, count, generation));
+            }
+        }
         return PageRunAllocResult::OutOfMemory;
     }
-    for start: usize in 0..<PAGE_COUNT {
-        if (start % align_pages == 0 && fake_page_run_is_free(start, count)) {
-            // One generation for the whole run: the pages are handed out
-            // and taken back together, so they share one occupant stamp,
-            // and PageRunOwner carries it exactly as PageOwner does.
-            let generation: usize = fake_page_next_generation;
-            fake_page_next_generation = generation + 1;
-            for i: usize in 0..<PAGE_COUNT {
-                if (i >= start && i < start + count) {
-                    fake_page_generation[i] = generation;
-                    fake_page_run_length[i] = count;
-                    fake_page_owner[i] = owner;
-                }
-            }
-            fake_page_live = fake_page_live + count;
-            let checked: {0..<PAGE_COUNT as usize} = start;
-            return PageRunAllocResult::Allocated(
-                page_run_owner_new(checked, count, generation));
-        }
-    }
-    return PageRunAllocResult::OutOfMemory;
 }
 
-fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize {
-    let base: usize = (fake_pages as *u8) as usize;
+fn page_run_physical_address(owner: borrow PageRunOwner[run]) -> usize !{unsafe} {
+    let base: usize = unsafe { (fake_pages as *u8) as usize };
     return base + owner.index * PAGE_SIZE;
 }
 
@@ -363,7 +395,7 @@ fn page_run_free(owner: sink PageRunOwner[run]) {
 // page_run_transferred_release_physical, same name and shape.
 fn page_run_transferred_release_physical(physical: usize, count: usize)
         !{unsafe} {
-    let base: usize = (fake_pages as *u8) as usize;
+    let base: usize = unsafe { (fake_pages as *u8) as usize };
     let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
     if (physical < base || physical >= base + pool_bytes ||
         (physical - base) % PAGE_SIZE != 0) {
@@ -373,13 +405,15 @@ fn page_run_transferred_release_physical(physical: usize, count: usize)
 }
 
 private fn fake_page_run_release(start: usize, count: usize) !{unsafe} {
-    for i: usize in 0..<PAGE_COUNT {
-        if (i >= start && i < start + count) {
-            if (fake_page_generation[i] != 0) {
-                fake_page_generation[i] = 0;
-                fake_page_run_length[i] = 0;
-                fake_page_owner[i] = PageOwnerTag::Unowned;
-                fake_page_live = fake_page_live - 1;
+    preempt_off (cpu) {
+        for i: usize in 0..<PAGE_COUNT {
+            if (i >= start && i < start + count) {
+                if (fake_state[cpu].generation[i] != 0) {
+                    fake_state[cpu].generation[i] = 0;
+                    fake_state[cpu].run_length[i] = 0;
+                    fake_state[cpu].owner[i] = PageOwnerTag::Unowned;
+                    fake_state[cpu].live = fake_state[cpu].live - 1;
+                }
             }
         }
     }

@@ -13,7 +13,6 @@ struct Record {
     waiters: WaitQueueHead;
 }
 
-private let mut record: Record;
 
 // Walks the head and returns the waiters' tags as decimal digits in order
 // (each tag below 10), so one number says who was woken.
@@ -36,6 +35,8 @@ fn walk(head: &mut WaitQueueHead) -> usize {
 }
 
 fn app_main() !{unsafe} {
+    let mut record: Record;
+    zero_fill(&record);
     let head: &mut WaitQueueHead = &record.waiters;
     if (wait_queue_count(head) != 0 || walk(head) != 0) { linux_exit(1); }
 

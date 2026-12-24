@@ -8,7 +8,9 @@
 // `value`, array access, and UART output remain. See
 // indexed_view_identity_wrong for the rejected cross-slot use.
 
-private let mut indexed_view_slots: [u8; 2];
+use "kernel/lib/atomic_word.tkb";
+
+private let mut indexed_view_slots: [AtomicWord; 2];
 
 private linear view SlotWrite[slot: usize, state: u8];
 
@@ -19,13 +21,13 @@ fn slot_begin(index: {0..<2 as usize} @ slot) -> SlotWrite[slot, 0] {
 fn slot_write(permission: sink SlotWrite[slot, 0],
               index: {0..<2 as usize} @ slot,
               value: u8) -> SlotWrite[slot, 1] {
-    indexed_view_slots[index] = value;
+    atomic_word_store(&indexed_view_slots[index], value as usize);
     return view SlotWrite[slot, 1];
 }
 
 fn slot_publish(permission: sink SlotWrite[slot, 1],
                 index: {0..<2 as usize} @ slot) -> u8 {
-    return indexed_view_slots[index];
+    return (atomic_word_load(&indexed_view_slots[index]) as u8);
 }
 
 fn test_indexed_view() {

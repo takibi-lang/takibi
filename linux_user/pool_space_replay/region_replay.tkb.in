@@ -76,6 +76,8 @@ private fn replay_region_free(T: type, guard: borrow RegionPoolGuard(T)[identity
 
 fn replay_region(T: type, pool: *RegionPool(T) @ identity,
                         name: *u8, count: usize, pages: usize, retain: usize) {
+    let mut replay_words: [ReplayWords; REPLAY_MAX];
+    zero_fill(&replay_words);
     let guard = region_pool_lock(pool);
     replay_region_row(T, guard, name, count, "empty");
     for index: usize in 0..<REPLAY_MAX {

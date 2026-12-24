@@ -24,8 +24,7 @@ struct publish Event {
     detail: usize;
 }
 
-let mut slot: Event;
-let mut snapshot: Event;
+private let mut slot: Event;
 
 // GitHub issue #534: a run of bytes in one record, which is what a peer
 // CPU's console output is. The array is written one element at a time
@@ -36,9 +35,7 @@ struct publish Line {
     bytes: [u8; 8];
 }
 
-let mut line_slot: Line;
-let mut line_copy: Line;
-let mut line_stage: Line;
+private let mut line_slot: Line;
 
 fn write_line(first: u8, len: usize, sequence: usize) {
     let w = publish_begin(&line_slot);
@@ -49,7 +46,7 @@ fn write_line(first: u8, len: usize, sequence: usize) {
     publish_commit(w, sequence);
 }
 
-fn report_line(label: *u8, taken: usize) {
+fn report_line(label: *u8, taken: usize, line_copy: borrow &Line) {
     uart_puts(label);
     uart_puts(" taken=");
     uart_put_udec(taken);
@@ -87,7 +84,7 @@ fn write_or_abandon(cpu: usize, code: usize, detail: usize, sequence: usize,
     }
 }
 
-fn report(taken: usize) {
+fn report(taken: usize, snapshot: borrow &Event) {
     uart_puts(" taken=");
     uart_put_udec(taken);
     uart_puts(" seq=");
@@ -102,14 +99,17 @@ fn report(taken: usize) {
 }
 
 fn app_main() {
+    let mut snapshot: Event = { 0, 0, 0, 0 };
+    let mut line_copy: Line = { 0, 0, { 0, 0, 0, 0, 0, 0, 0, 0 } };
+    let mut line_stage: Line = { 0, 0, { 0, 0, 0, 0, 0, 0, 0, 0 } };
     // Never written. 0 is the protocol's "nothing here", so the reader
     // refuses it and leaves the destination alone.
     uart_puts("empty");
-    report(publish_copy(&slot, &snapshot));
+    report(publish_copy(&slot, &snapshot), &snapshot);
 
     write_event(3, 77, 1000, 5);
     uart_puts("committed");
-    report(publish_copy(&slot, &snapshot));
+    report(publish_copy(&slot, &snapshot), &snapshot);
 
     // In flight: the payload is stored and the commit is not. A reader has
     // to see this as nothing rather than as the record that was there
@@ -122,14 +122,14 @@ fn app_main() {
     w.code = 99;
     w.detail = 9999;
     uart_puts("in-flight");
-    report(publish_copy(&slot, &snapshot));
+    report(publish_copy(&slot, &snapshot), &snapshot);
     publish_commit(w, 6);
     uart_puts("after commit");
-    report(publish_copy(&slot, &snapshot));
+    report(publish_copy(&slot, &snapshot), &snapshot);
 
     write_or_abandon(4, 44, 444, 7, false);
     uart_puts("abandoned");
-    report(publish_copy(&slot, &snapshot));
+    report(publish_copy(&slot, &snapshot), &snapshot);
 
     // This used to leave `detail` unwritten. Before publish_begin scrubbed
     // the payload the line reported detail=9999 -- a value belonging to an
@@ -141,7 +141,7 @@ fn app_main() {
     // writer above has to name `detail` and this line reports what it set.
     write_or_abandon(5, 55, 555, 8, true);
     uart_puts("kept");
-    report(publish_copy(&slot, &snapshot));
+    report(publish_copy(&slot, &snapshot), &snapshot);
 
     // One copy site is reused after success and refusal. Its private
     // result must be reset on every iteration, while a refusal leaves the
@@ -149,28 +149,24 @@ fn app_main() {
     for i: usize in 0..<8 {
         write_or_abandon(i, i + 10, i + 20, i + 1, i % 2 == 0);
         uart_puts("loop");
-        report(publish_copy(&slot, &snapshot));
+        report(publish_copy(&slot, &snapshot), &snapshot);
     }
 
     // GitHub issue #534: the byte-array record, through the same states.
-    report_line("line empty", publish_copy(&line_slot, &line_copy, &line_stage));
+    report_line("line empty", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
     write_line(65, 8, 1);
-    let stale = publish_begin(&line_stage);
-    stale.len = 0;
-    publish_commit(stale, 99);
-    report_line("line committed", publish_copy(&line_slot, &line_copy, &line_stage));
-    if (publish_copy(&line_stage, &line_copy) != 0) {
-        uart_puts("staging remained published\r\n");
-    }
+    report_line("line committed", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
+    // Nothing can read `line_stage` again: a copy leaves its staging record
+    // without a value, and the compiler refuses the read (#2138).
     // Shorter than the last: the three bytes this write does not reach
     // read 0, because publish_begin scrubs an array field as it scrubs a
     // scalar one, rather than showing the previous line's tail.
     write_line(97, 5, 2);
-    report_line("line shorter", publish_copy(&line_slot, &line_copy, &line_stage));
+    report_line("line shorter", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
     let w = publish_begin(&line_slot);
     w.bytes[0] = 120;
     w.len = 1;
-    report_line("line in-flight", publish_copy(&line_slot, &line_copy, &line_stage));
+    report_line("line in-flight", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
     publish_commit(w, 3);
-    report_line("line after commit", publish_copy(&line_slot, &line_copy, &line_stage));
+    report_line("line after commit", publish_copy(&line_slot, &line_copy, &line_stage), &line_copy);
 }

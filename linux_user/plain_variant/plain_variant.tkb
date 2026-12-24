@@ -4,6 +4,7 @@
 // payload, and in a zero-initialized global. Each section prints what it
 // read back; the still-rejected kinded cases are in test/test_takibi.ml.
 
+
 variant Level {
     Low;
     High(u8);
@@ -28,8 +29,19 @@ affine struct Probe[p: usize] {
 }
 
 // A zero-initialized global selects case zero.
-let mut last_level: Level;
-let mut last_reading: Reading;
+struct cpu_authority Cpu { private id: {0..<1 as usize}; }
+struct per_cpu Last { level: Level; reading: Reading; }
+private let mut last: [Last; 1];
+
+private fn preempt_off_enter() -> Cpu { let mut cpu: Cpu = { 0 }; return cpu; }
+private fn preempt_off_exit() {}
+
+fn last_level_get() -> Level {
+    preempt_off (cpu) { return last[cpu].level; }
+}
+fn last_reading_get() -> Reading {
+    preempt_off (cpu) { return last[cpu].reading; }
+}
 
 fn level_code(l: Level) -> usize {
     match l {
@@ -59,17 +71,19 @@ fn probe_end(probe: sink Probe[p]) {}
 
 fn app_main() {
     uart_puts("zeroed globals select case zero (level, reading): ");
-    uart_print(level_code(last_level));
+    uart_print(level_code(last_level_get()));
     uart_puts(" ");
-    uart_print(reading_code(last_reading));
+    uart_print(reading_code(last_reading_get()));
     uart_puts("\n");
 
-    last_level = Level::High(9);
-    last_reading = Reading::At(Level::High(3));
+    preempt_off (cpu) {
+        last[cpu].level = Level::High(9);
+        last[cpu].reading = Reading::At(Level::High(3));
+    }
     uart_puts("globals after assignment (level, reading): ");
-    uart_print(level_code(last_level));
+    uart_print(level_code(last_level_get()));
     uart_puts(" ");
-    uart_print(reading_code(last_reading));
+    uart_print(reading_code(last_reading_get()));
     uart_puts("\n");
 
     uart_puts("a nested payload (at low, range): ");

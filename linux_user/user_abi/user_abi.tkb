@@ -4,15 +4,15 @@
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/lib/user_abi_words.tkb";
 
-private let mut buffer: [u8; 32] align(8);
+struct Buffer align(8) { bytes: [u8; 32]; }
 
 fn expect(label: *u8, ok: bool) {
     uart_puts(label);
     if (ok) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
 }
 
-fn clear() {
-    for i: usize in 0..<32 { buffer[i] = 0xEE; }
+fn clear(buffer: borrow &mut Buffer) {
+    for i: usize in 0..<32 { buffer.bytes[i] = 0xEE; }
 }
 
 fn stored(result: UserAbiStore) -> bool {
@@ -47,6 +47,8 @@ fn seek_is(seek: UserAbiSeek, offset: usize, whence: usize, result: usize) -> bo
 }
 
 fn app_main() {
+    let mut buffer: Buffer;
+    zero_fill(&buffer);
     let lp = UserAbi::Lp64;
     let ilp = UserAbi::Ilp32;
     expect("word bytes: ", user_abi_word_bytes(lp) == 8 &&
@@ -112,32 +114,32 @@ fn app_main() {
                    ~(0 as usize), 1, 8));
 
     // An ilp32 word is 4 little-endian bytes and touches nothing else.
-    clear();
-    let ok = stored(user_abi_store_word(ilp, buffer as []u8, 1, 0x40001234));
-    expect("ilp32 store: ", ok && buffer[3] == 0xEE && buffer[4] == 0x34 &&
-           buffer[5] == 0x12 && buffer[6] == 0x00 && buffer[7] == 0x40 &&
-           buffer[8] == 0xEE);
-    expect("ilp32 load: ", loaded(user_abi_load_word(ilp, buffer as []u8, 1), 0x40001234));
+    clear(&buffer);
+    let ok = stored(user_abi_store_word(ilp, buffer.bytes as []u8, 1, 0x40001234));
+    expect("ilp32 store: ", ok && buffer.bytes[3] == 0xEE && buffer.bytes[4] == 0x34 &&
+           buffer.bytes[5] == 0x12 && buffer.bytes[6] == 0x00 && buffer.bytes[7] == 0x40 &&
+           buffer.bytes[8] == 0xEE);
+    expect("ilp32 load: ", loaded(user_abi_load_word(ilp, buffer.bytes as []u8, 1), 0x40001234));
 
-    clear();
-    let ok64 = stored(user_abi_store_word(lp, buffer as []u8, 1, 0x0102030405060708));
-    expect("lp64 store: ", ok64 && buffer[7] == 0xEE && buffer[8] == 0x08 &&
-           buffer[15] == 0x01 && buffer[16] == 0xEE);
-    expect("lp64 load: ", loaded(user_abi_load_word(lp, buffer as []u8, 1),
+    clear(&buffer);
+    let ok64 = stored(user_abi_store_word(lp, buffer.bytes as []u8, 1, 0x0102030405060708));
+    expect("lp64 store: ", ok64 && buffer.bytes[7] == 0xEE && buffer.bytes[8] == 0x08 &&
+           buffer.bytes[15] == 0x01 && buffer.bytes[16] == 0xEE);
+    expect("lp64 load: ", loaded(user_abi_load_word(lp, buffer.bytes as []u8, 1),
                                  0x0102030405060708));
 
     // Controls: a value wider than an ilp32 word, and words past the end.
-    clear();
+    clear(&buffer);
     expect("ilp32 wide value refused: ",
-           stored(user_abi_store_word(ilp, buffer as []u8, 0, 0x100000000)) == false &&
-           buffer[0] == 0xEE);
-    expect("ilp32 last word: ", stored(user_abi_store_word(ilp, buffer as []u8, 7, 1)));
+           stored(user_abi_store_word(ilp, buffer.bytes as []u8, 0, 0x100000000)) == false &&
+           buffer.bytes[0] == 0xEE);
+    expect("ilp32 last word: ", stored(user_abi_store_word(ilp, buffer.bytes as []u8, 7, 1)));
     expect("ilp32 past end refused: ",
-           stored(user_abi_store_word(ilp, buffer as []u8, 8, 1)) == false);
+           stored(user_abi_store_word(ilp, buffer.bytes as []u8, 8, 1)) == false);
     expect("lp64 past end refused: ",
-           stored(user_abi_store_word(lp, buffer as []u8, 4, 1)) == false);
-    expect("lp64 load past end: ", missing(user_abi_load_word(lp, buffer as []u8, 4)));
-    let short = buffer[0..<6];
+           stored(user_abi_store_word(lp, buffer.bytes as []u8, 4, 1)) == false);
+    expect("lp64 load past end: ", missing(user_abi_load_word(lp, buffer.bytes as []u8, 4)));
+    let short = buffer.bytes[0..<6];
     expect("ilp32 partial word refused: ",
            missing(user_abi_load_word(ilp, short, 1)));
 }

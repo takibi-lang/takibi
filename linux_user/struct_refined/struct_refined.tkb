@@ -26,39 +26,42 @@ struct Slot {
     idx: {0..<8 as usize};
 }
 
-let mut buf: [u8; 8];
-let mut slots: [Slot; 3];
+struct Buffer { bytes: [u8; 8]; }
 
 // A refined struct field, passed by value, unifies EXACTLY with a
 // same-range refined parameter -- no cast needed at the call site.
-fn write_at(i: {0..<8 as usize}, c: u8) {
-    buf[i] = c;
+fn write_at(buffer: borrow &mut Buffer, i: {0..<8 as usize}, c: u8) {
+    buffer.bytes[i] = c;
 }
 
 // Reading a refined field through a pointer to the struct carries the
 // same proven range as a direct read.
-fn read_via_ptr(s: *Slot) -> u8 {
-    return buf[s.idx];
+fn read_via_ptr(buffer: borrow &mut Buffer, s: *Slot) -> u8 {
+    return buffer.bytes[s.idx];
 }
 
 fn test_struct_refined() {
+    let mut buffer: Buffer;
+    zero_fill(&buffer);
+    let mut slots: [Slot; 3];
+    zero_fill(&slots);
     let mut s: Slot;
     s.idx = 3;
-    buf[s.idx] = 'D';       // direct field-as-index write
-    let d: u8 = read_via_ptr(&s); // read through a pointer to the struct
+    buffer.bytes[s.idx] = 'D';       // direct field-as-index write
+    let d: u8 = read_via_ptr(&buffer, &s); // read through a pointer to the struct
 
     // Array of structs: each element's refined field still proves its
     // own range after the bounds-checked element GEP.
     slots[0].idx = 0;
     slots[1].idx = 1;
     slots[2].idx = 2;
-    write_at(slots[0].idx, 'A'); // pass an array-of-structs field to a refined parameter
-    buf[slots[1].idx] = 'B';
-    buf[slots[2].idx] = 'C';
+    write_at(&buffer, slots[0].idx, 'A'); // pass an array-of-structs field to a refined parameter
+    buffer.bytes[slots[1].idx] = 'B';
+    buffer.bytes[slots[2].idx] = 'C';
 
-    uart_putc(buf[0]);
-    uart_putc(buf[1]);
-    uart_putc(buf[2]);
+    uart_putc(buffer.bytes[0]);
+    uart_putc(buffer.bytes[1]);
+    uart_putc(buffer.bytes[2]);
     uart_putc(d);
     uart_puts("\r\n");
 }

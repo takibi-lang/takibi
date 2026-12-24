@@ -42,78 +42,78 @@ const EMPTY_TOTAL: usize = 0;
 const SHORT_TOTAL: usize = 8;
 const IFACE_FIRST_TOTAL: usize = 9;
 
-let mut descriptor: [u8; 64];
+struct Descriptor { bytes: [u8; 64]; }
 
 // A real mass-storage configuration: configuration (9), interface (9)
 // declaring class 8, bulk IN endpoint (7) with its SuperSpeed companion (6),
 // bulk OUT endpoint (7) with its companion (6). 9+9+7+6+7+6 = 44, and
 // wTotalLength says 44, so the last companion ends exactly at the end.
-fn build_mass_storage() {
-    descriptor[0] = 9;    descriptor[1] = 2;    // configuration, bLength 9
-    descriptor[2] = 44;   descriptor[3] = 0;    // wTotalLength = 44
-    descriptor[4] = 1;    descriptor[5] = 1;    // 1 interface, bConfigurationValue 1
-    descriptor[6] = 0;    descriptor[7] = 0x80; descriptor[8] = 50;
+fn build_mass_storage(descriptor: borrow &mut Descriptor) {
+    descriptor.bytes[0] = 9;    descriptor.bytes[1] = 2;    // configuration, bLength 9
+    descriptor.bytes[2] = 44;   descriptor.bytes[3] = 0;    // wTotalLength = 44
+    descriptor.bytes[4] = 1;    descriptor.bytes[5] = 1;    // 1 interface, bConfigurationValue 1
+    descriptor.bytes[6] = 0;    descriptor.bytes[7] = 0x80; descriptor.bytes[8] = 50;
 
-    descriptor[9] = 9;    descriptor[10] = 4;   // interface, bLength 9
-    descriptor[11] = 0;   descriptor[12] = 0;   // bInterfaceNumber 0
-    descriptor[13] = 2;   descriptor[14] = 8;   // 2 endpoints, class 8 = mass storage
-    descriptor[15] = 6;   descriptor[16] = 80;  descriptor[17] = 0;
+    descriptor.bytes[9] = 9;    descriptor.bytes[10] = 4;   // interface, bLength 9
+    descriptor.bytes[11] = 0;   descriptor.bytes[12] = 0;   // bInterfaceNumber 0
+    descriptor.bytes[13] = 2;   descriptor.bytes[14] = 8;   // 2 endpoints, class 8 = mass storage
+    descriptor.bytes[15] = 6;   descriptor.bytes[16] = 80;  descriptor.bytes[17] = 0;
 
-    descriptor[18] = 7;   descriptor[19] = 5;   // endpoint, bLength 7
-    descriptor[20] = 0x81;                      // IN, endpoint 1
-    descriptor[21] = 2;                         // bulk
-    descriptor[22] = 0;   descriptor[23] = 4;   // wMaxPacketSize 1024
-    descriptor[24] = 0;
+    descriptor.bytes[18] = 7;   descriptor.bytes[19] = 5;   // endpoint, bLength 7
+    descriptor.bytes[20] = 0x81;                      // IN, endpoint 1
+    descriptor.bytes[21] = 2;                         // bulk
+    descriptor.bytes[22] = 0;   descriptor.bytes[23] = 4;   // wMaxPacketSize 1024
+    descriptor.bytes[24] = 0;
 
-    descriptor[25] = 6;   descriptor[26] = 0x30; // SuperSpeed companion
-    descriptor[27] = 15;                         // bMaxBurst
-    descriptor[28] = 0;   descriptor[29] = 0;    descriptor[30] = 0;
+    descriptor.bytes[25] = 6;   descriptor.bytes[26] = 0x30; // SuperSpeed companion
+    descriptor.bytes[27] = 15;                         // bMaxBurst
+    descriptor.bytes[28] = 0;   descriptor.bytes[29] = 0;    descriptor.bytes[30] = 0;
 
-    descriptor[31] = 7;   descriptor[32] = 5;   // endpoint, bLength 7
-    descriptor[33] = 0x02;                      // OUT, endpoint 2
-    descriptor[34] = 2;                         // bulk
-    descriptor[35] = 0;   descriptor[36] = 4;   // wMaxPacketSize 1024
-    descriptor[37] = 0;
+    descriptor.bytes[31] = 7;   descriptor.bytes[32] = 5;   // endpoint, bLength 7
+    descriptor.bytes[33] = 0x02;                      // OUT, endpoint 2
+    descriptor.bytes[34] = 2;                         // bulk
+    descriptor.bytes[35] = 0;   descriptor.bytes[36] = 4;   // wMaxPacketSize 1024
+    descriptor.bytes[37] = 0;
 
-    descriptor[38] = 6;   descriptor[39] = 0x30; // SuperSpeed companion
-    descriptor[40] = 15;                         // bMaxBurst
-    descriptor[41] = 0;   descriptor[42] = 0;    descriptor[43] = 0;
+    descriptor.bytes[38] = 6;   descriptor.bytes[39] = 0x30; // SuperSpeed companion
+    descriptor.bytes[40] = 15;                         // bMaxBurst
+    descriptor.bytes[41] = 0;   descriptor.bytes[42] = 0;    descriptor.bytes[43] = 0;
 }
 
 // A configuration that describes a printer, not a disk. It parses, and the
 // answer is that nothing was found -- which the caller must be able to tell
 // apart from malformed input.
-fn build_no_mass_storage() {
-    descriptor[0] = 9;    descriptor[1] = 2;
-    descriptor[2] = 18;   descriptor[3] = 0;    // wTotalLength = 18
-    descriptor[4] = 1;    descriptor[5] = 1;
-    descriptor[6] = 0;    descriptor[7] = 0x80; descriptor[8] = 50;
+fn build_no_mass_storage(descriptor: borrow &mut Descriptor) {
+    descriptor.bytes[0] = 9;    descriptor.bytes[1] = 2;
+    descriptor.bytes[2] = 18;   descriptor.bytes[3] = 0;    // wTotalLength = 18
+    descriptor.bytes[4] = 1;    descriptor.bytes[5] = 1;
+    descriptor.bytes[6] = 0;    descriptor.bytes[7] = 0x80; descriptor.bytes[8] = 50;
 
-    descriptor[9] = 9;    descriptor[10] = 4;
-    descriptor[11] = 0;   descriptor[12] = 0;
-    descriptor[13] = 0;   descriptor[14] = 7;   // class 7 = printer
-    descriptor[15] = 1;   descriptor[16] = 0;   descriptor[17] = 0;
+    descriptor.bytes[9] = 9;    descriptor.bytes[10] = 4;
+    descriptor.bytes[11] = 0;   descriptor.bytes[12] = 0;
+    descriptor.bytes[13] = 0;   descriptor.bytes[14] = 7;   // class 7 = printer
+    descriptor.bytes[15] = 1;   descriptor.bytes[16] = 0;   descriptor.bytes[17] = 0;
 }
 
 // A bLength that claims more than is left: the interface descriptor says nine
 // bytes with only four remaining.
-fn build_overrun_length() {
-    descriptor[0] = 9;    descriptor[1] = 2;
-    descriptor[2] = 13;   descriptor[3] = 0;
-    descriptor[4] = 1;    descriptor[5] = 1;
-    descriptor[6] = 0;    descriptor[7] = 0x80; descriptor[8] = 50;
+fn build_overrun_length(descriptor: borrow &mut Descriptor) {
+    descriptor.bytes[0] = 9;    descriptor.bytes[1] = 2;
+    descriptor.bytes[2] = 13;   descriptor.bytes[3] = 0;
+    descriptor.bytes[4] = 1;    descriptor.bytes[5] = 1;
+    descriptor.bytes[6] = 0;    descriptor.bytes[7] = 0x80; descriptor.bytes[8] = 50;
 
-    descriptor[9] = 9;    descriptor[10] = 4;   // claims 9, only 4 left
-    descriptor[11] = 0;   descriptor[12] = 0;
+    descriptor.bytes[9] = 9;    descriptor.bytes[10] = 4;   // claims 9, only 4 left
+    descriptor.bytes[11] = 0;   descriptor.bytes[12] = 0;
 }
 
 // Nine bytes that are a well-formed INTERFACE descriptor, so the buffer is
 // long enough and self-consistent and still is not a configuration.
-fn build_interface_first() {
-    descriptor[0] = 9;    descriptor[1] = 4;    // interface, not configuration
-    descriptor[2] = 0;    descriptor[3] = 0;
-    descriptor[4] = 2;    descriptor[5] = 8;    // class 8 = mass storage
-    descriptor[6] = 6;    descriptor[7] = 80;   descriptor[8] = 0;
+fn build_interface_first(descriptor: borrow &mut Descriptor) {
+    descriptor.bytes[0] = 9;    descriptor.bytes[1] = 4;    // interface, not configuration
+    descriptor.bytes[2] = 0;    descriptor.bytes[3] = 0;
+    descriptor.bytes[4] = 2;    descriptor.bytes[5] = 8;    // class 8 = mass storage
+    descriptor.bytes[6] = 6;    descriptor.bytes[7] = 80;   descriptor.bytes[8] = 0;
 }
 
 fn report(label: *u8, result: UsbConfigParseResult) {
@@ -145,32 +145,34 @@ fn report(label: *u8, result: UsbConfigParseResult) {
 }
 
 fn app_main() {
-    build_mass_storage();
+    let mut descriptor: Descriptor;
+    zero_fill(&descriptor);
+    build_mass_storage(&descriptor);
     report("exact-end",
-           usb_config_descriptor_parse(descriptor[0..<MSC_TOTAL]));
+           usb_config_descriptor_parse(descriptor.bytes[0..<MSC_TOTAL]));
 
     // One byte past what the descriptors account for: too short to carry even
     // a bLength/bType pair, and the shape the regression accepted.
-    descriptor[44] = 0;
+    descriptor.bytes[44] = 0;
     report("trailing-fragment",
-           usb_config_descriptor_parse(descriptor[0..<MSC_WITH_FRAGMENT]));
+           usb_config_descriptor_parse(descriptor.bytes[0..<MSC_WITH_FRAGMENT]));
 
-    build_overrun_length();
+    build_overrun_length(&descriptor);
     report("overrun-length",
-           usb_config_descriptor_parse(descriptor[0..<OVERRUN_TOTAL]));
+           usb_config_descriptor_parse(descriptor.bytes[0..<OVERRUN_TOTAL]));
 
-    build_no_mass_storage();
+    build_no_mass_storage(&descriptor);
     report("no-mass-storage",
-           usb_config_descriptor_parse(descriptor[0..<PRINTER_TOTAL]));
+           usb_config_descriptor_parse(descriptor.bytes[0..<PRINTER_TOTAL]));
 
     report("empty",
-           usb_config_descriptor_parse(descriptor[0..<EMPTY_TOTAL]));
+           usb_config_descriptor_parse(descriptor.bytes[0..<EMPTY_TOTAL]));
 
-    build_mass_storage();
+    build_mass_storage(&descriptor);
     report("short-header",
-           usb_config_descriptor_parse(descriptor[0..<SHORT_TOTAL]));
+           usb_config_descriptor_parse(descriptor.bytes[0..<SHORT_TOTAL]));
 
-    build_interface_first();
+    build_interface_first(&descriptor);
     report("interface-first",
-           usb_config_descriptor_parse(descriptor[0..<IFACE_FIRST_TOTAL]));
+           usb_config_descriptor_parse(descriptor.bytes[0..<IFACE_FIRST_TOTAL]));
 }

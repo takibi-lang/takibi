@@ -36,8 +36,8 @@ REFUSED = {
 # Programs that break a borrow rule nothing enforces yet (#2135), and the text
 # of the report. One that no longer does must leave this list.
 VIOLATIONS = {
-    "elf64_validate": "exclusive borrow of 'image'",
-    "index_base_order": "exclusive borrow of 'second'",
+    "elf64_validate": "exclusive borrow of 'image_backing'",
+    "index_base_order": "exclusive borrow of 'backing'",
 }
 # Its compile has a rule of its own, and every run needs linux_syscall.
 NOT_RUN = {"ext2_host"}

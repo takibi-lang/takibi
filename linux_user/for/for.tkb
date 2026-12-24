@@ -23,17 +23,15 @@
 //
 // QEMU expected output: ABCDEFGH\r\n
 
-let mut for_buf: [u8; 8];
-
 // Write 'A' to 'H' using a for loop. i: {0..<8}, so buf[i] has no bounds check.
-fn for_fill() {
+fn for_fill(for_buf: borrow [u8; 8..]) {
     for i: usize in 0..<8 {
         for_buf[i] = ('A' + i) as u8;
     }
 }
 
 // Read and send to UART using a for loop. Bounds check elided here too.
-fn for_print_buf() {
+fn for_print_buf(for_buf: borrow [u8; 8..]) {
     for i: usize in 0..<8 {
         uart_putc(for_buf[i]);
     }
@@ -42,8 +40,10 @@ fn for_print_buf() {
 }
 
 fn test_for() -> i32 {
-    for_fill();
-    for_print_buf();
+    let mut for_buf: [u8; 8];
+    zero_fill(for_buf as []u8);
+    for_fill(for_buf as [u8; 8..]);
+    for_print_buf(for_buf as [u8; 8..]);
     return 0;
 }
 

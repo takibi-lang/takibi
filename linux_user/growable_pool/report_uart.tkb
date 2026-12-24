@@ -1,19 +1,26 @@
 // Test-only deferred console. Formatting runs against bounded byte storage;
 // the single external write happens after the pool exercise has returned.
+
+use "linux_user/growable_pool/fake_page_provider.tkb";
+
 extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
 extern fn linux_exit(code: i32) -> void;
 const REPORT_CAPACITY: usize = 2048;
 enum ReportState: u8 { Recording; Full; }
-private let mut report_bytes: [u8; REPORT_CAPACITY];
-private let mut report_length: usize = 0;
-private let mut report_state: ReportState = ReportState::Recording;
+// Plain bytes in one-CPU state, entered through the page provider's
+// `preempt_off`: an atomic store counts as an unknown write, and the pool
+// keeps its proof about the free chain across these calls.
+struct per_cpu Report { bytes: [u8; REPORT_CAPACITY]; length: usize; state: ReportState; }
+private let mut report: [Report; 1];
 fn uart_putc(c: u8) {
-    let at: usize = report_length;
-    if (at < REPORT_CAPACITY) {
-        report_bytes[at] = c;
-        report_length = at + 1;
-    } else {
-        report_state = ReportState::Full;
+    preempt_off (cpu) {
+        let at: usize = report[cpu].length;
+        if (at < REPORT_CAPACITY) {
+            report[cpu].bytes[at] = c;
+            report[cpu].length = at + 1;
+        } else {
+            report[cpu].state = ReportState::Full;
+        }
     }
 }
 fn uart_puts(s: *u8) {
@@ -24,12 +31,17 @@ fn uart_puts(s: *u8) {
     }
 }
 fn growable_report_flush() {
-    match report_state {
-        ReportState::Full => { linux_exit(1); return; }
-        ReportState::Recording => {}
+    let mut bytes: [u8; REPORT_CAPACITY];
+    let mut length: usize = 0;
+    preempt_off (cpu) {
+        match report[cpu].state {
+            ReportState::Full => { linux_exit(1); return; }
+            ReportState::Recording => {}
+        }
+        length = report[cpu].length;
+        for i: usize in 0..<REPORT_CAPACITY { bytes[i] = report[cpu].bytes[i]; }
     }
-    let length: usize = report_length;
-    let written: isize = linux_write(1, report_bytes as *u8, length);
+    let written: isize = linux_write(1, bytes as *u8, length);
     if (written != length as isize) { linux_exit(1); }
 }
 fn platform_init() {}

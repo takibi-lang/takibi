@@ -11,8 +11,6 @@ variant Where { Nowhere; At(*u8); Count(usize); }
 
 struct Holder { before: u8; end: End; after: u32; }
 
-let mut marker: u8 = 77;
-let mut held: Holder;
 
 noinline fn end_exit(code: usize) -> End { return End::Exited((code & 0xFF) as u8); }
 noinline fn end_signal(signal: usize) -> End { return End::Signaled((signal & 0x7F) as u8); }
@@ -74,6 +72,7 @@ fn app_main() !{unsafe} {
     uart_puts("\n");
 
     uart_puts("struct field round trip: ");
+    let mut held: Holder = { 0, End::Exited(0), 0 };
     held.before = 1;
     held.after = 0xFFFFFFFF;
     held.end = end_signal(11);
@@ -96,6 +95,7 @@ fn app_main() !{unsafe} {
     uart_puts("\n");
 
     uart_puts("pointer payload: ");
+    let mut marker: u8 = 77;
     let p: *u8 = &marker as *u8;
     uart_print(where_code(Where::At(p)));
     uart_puts(" ");

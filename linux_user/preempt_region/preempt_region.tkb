@@ -18,6 +18,8 @@
 //   6. a block whose body always returns    -> 0, then 1
 // and finally the total number of exits taken (one per region entered).
 
+use "kernel/lib/atomic_word.tkb";
+
 struct cpu_authority Cpu638 {
     private id: {0..<1 as usize};
 }
@@ -27,25 +29,25 @@ struct per_cpu Slot638 {
 }
 
 private let mut slots638: [Slot638; 1];
-let mut open638: u64 = 0;
-let mut entered638: u64 = 0;
-let mut exited638: u64 = 0;
+let mut open638: AtomicWord;
+let mut entered638: AtomicWord;
+let mut exited638: AtomicWord;
 
 private fn preempt_off_enter() -> Cpu638 {
-    open638 = open638 + 1;
-    entered638 = entered638 + 1;
+    atomic_word_fetch_add(&open638, 1);
+    atomic_word_fetch_add(&entered638, 1);
     let mut cpu: Cpu638 = { 0 };
     return cpu;
 }
 
 private fn preempt_off_exit() {
-    open638 = open638 - 1;
-    exited638 = exited638 + 1;
+    atomic_word_store(&open638, atomic_word_load(&open638) - 1);
+    atomic_word_fetch_add(&exited638, 1);
 }
 
 fn seen638(cpu: Cpu638) -> u64 {
-    slots638[cpu].value = open638;
-    return open638;
+    slots638[cpu].value = atomic_word_load(&open638) as u64;
+    return atomic_word_load(&open638) as u64;
 }
 
 fn fall_through638() {
@@ -97,23 +99,23 @@ fn always_returns638() -> u64 {
 
 fn app_main() {
     fall_through638();
-    uart_println(open638);
+    uart_println(atomic_word_load(&open638) as u64);
     let a: u64 = early_return638(true);
-    uart_println(open638);
+    uart_println(atomic_word_load(&open638) as u64);
     uart_println(a);
     let b: u64 = nested638(true);
-    uart_println(open638);
+    uart_println(atomic_word_load(&open638) as u64);
     uart_println(b);
     loop_exits638();
-    uart_println(open638);
+    uart_println(atomic_word_load(&open638) as u64);
     let c: u64 = inner_loop638();
-    uart_println(open638);
+    uart_println(atomic_word_load(&open638) as u64);
     uart_println(c);
     let d: u64 = always_returns638();
-    uart_println(open638);
+    uart_println(atomic_word_load(&open638) as u64);
     uart_println(d);
-    if (entered638 == exited638) {
-        uart_println(exited638);
+    if (atomic_word_load(&entered638) == atomic_word_load(&exited638)) {
+        uart_println(atomic_word_load(&exited638) as u64);
     } else {
         uart_println(0 as u64);
     }

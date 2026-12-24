@@ -3,14 +3,35 @@
 // tests do not claim interrupt delivery, DMA ordering or cache evidence.
 // The shared used-ring protocol names the block device's erased identity.
 // This net-only fixture never attaches or invokes the block reset entry.
+
+use "kernel/lib/atomic_word.tkb";
+
 let mut virtio_blk_regs: IoHandle(VirtioMmioRegs);
-let mut fake_regs: [i32; 128];
-let mut fake_now: i64;
-let mut done_at: i64;
-let mut wake_ticks: i64;
-let mut waits: usize;
-let mut timeout_logs: usize;
-let mut packet: [u8; 1514];
+// The driver reaches these words through its IoHandle. The fixture plays the
+// device on the same words, through the address of the claimed region.
+struct FakeRegisters { words: [i32; 128]; }
+private region let mut fake_regs: [FakeRegisters; 1];
+let mut fake_regs_address: AtomicWord;
+fn fake_registers() -> *FakeRegisters !{unsafe} {
+    return unsafe { atomic_word_load(&fake_regs_address) as *FakeRegisters };
+}
+fn fake_registers_claim() -> usize {
+    match region_of(fake_regs) {
+        RegionOf(FakeRegisters)::Gone => {}
+        RegionOf(FakeRegisters)::Taken(words) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(words) else {};
+            atomic_word_store(&fake_regs_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+    return atomic_word_load(&fake_regs_address);
+}
+let mut fake_now: AtomicWord;
+let mut done_at: AtomicWord;
+let mut wake_ticks: AtomicWord;
+let mut waits: AtomicWord;
+let mut timeout_logs: AtomicWord;
+struct Packet { bytes: [u8; 1514]; }
 
 fn virtio_fixture_notify() {}
 fn mutex_irq_save() -> usize { return 0; }
@@ -19,28 +40,29 @@ fn mutex_irq_restore(flags: usize) {}
 // has one host thread and checks balance and wait boundaries only; it cannot
 // establish scheduler pinning, interrupt timing or physical cache behavior.
 linear struct PreemptOff[unit: usize] { private held: usize; }
-let mut fixture_preempt_depth: usize;
+let mut fixture_preempt_depth: AtomicWord;
 fn preempt_span_begin() -> PreemptOff[0] {
-    fixture_preempt_depth = fixture_preempt_depth + 1;
+    atomic_word_fetch_add(&fixture_preempt_depth, 1);
     let mut span: PreemptOff[0] = { 1 };
     return span;
 }
 fn preempt_span_end(span: sink PreemptOff[0]) {
-    check(fixture_preempt_depth > 0, "preemption span underflow");
-    fixture_preempt_depth = fixture_preempt_depth - 1;
+    check(atomic_word_load(&fixture_preempt_depth) > 0, "preemption span underflow");
+    atomic_word_store(&fixture_preempt_depth, atomic_word_load(&fixture_preempt_depth) - 1);
 }
 // The driver's DDB look names the stop authority (#1164); nothing here calls it.
 linear struct MachineStopped[stop: addr] { private owner: usize; }
-let mut kernel_world_stop: usize;
+let mut kernel_world_stop: AtomicWord;
 fn gic_intid_clear_pending(intid: u32) {}
 fn gic_intid_enable(intid: u32) {}
 fn gic_intid_target(intid: u32, cpu: u32) {}
 fn nic_irq_route(intid: u32) {}
 fn workload_profile_note_network_rx(len: usize) {}
 fn workload_profile_note_network_tx(len: usize) {}
-fn kernel_boot_log(message: *u8) { timeout_logs = timeout_logs + 1; }
+fn kernel_boot_log(message: *u8) { atomic_word_fetch_add(&timeout_logs, 1); }
 fn kernel_invariant_stop() { check(false, "driver stopped on an invariant"); }
-fn counter_read() -> u64 { fake_now = fake_now + 1; return fake_now as u64; }
+fn now() -> i64 { return atomic_word_load(&fake_now) as i64; }
+fn counter_read() -> u64 { atomic_word_fetch_add(&fake_now, 1); return atomic_word_load(&fake_now) as u64; }
 // GitHub issue #1642: the TX deadline is VIRTIO_NET_TX_SECONDS (20 s). A
 // 50 kHz fake counter keeps that deadline at 1000000 fake ticks, the figure
 // the boundary cases below are written against.
@@ -60,7 +82,7 @@ fn tx_used() -> *VirtqUsedRing !{unsafe} {
 // GitHub issue #1416: the shadows are the capability's; the fixture reads
 // them through the driver copy's readers, and its fake device completes
 // against the TX used shadow the test last handed reset_clock.
-let mut fixture_tx_seen: VirtioRingIndex = VirtioRingIndex::Zero;
+let mut fixture_tx_seen: AtomicWord;
 
 fn shadows(r: borrow NetRxCanAcquire[net]) -> VirtioNetShadows {
     return virtio_net_shadows(r);
@@ -85,20 +107,22 @@ fn packet_tx_used(p: borrow NetPacket[pb, po, net]) -> VirtioRingIndex {
 }
 
 fn workload_profile_interrupt_wait() !{may_block} {
-    check(fixture_preempt_depth == 0, "completion wait retained preemption span");
+    check(atomic_word_load(&fixture_preempt_depth) == 0, "completion wait retained preemption span");
     check(task_mutex_is_held(&block_device_lock) == false, "completion wait retained queue guard");
-    waits = waits + 1;
+    atomic_word_fetch_add(&waits, 1);
     // An old unbounded wait fails quickly rather than hanging the host suite.
-    check(waits < 40000, "wait did not return after the elapsed deadline");
-    fake_now = fake_now + wake_ticks;
-    if (done_at >= 0 && fake_now >= done_at) {
-        (*tx_used()).idx = virtio_ring_index_next(fixture_tx_seen);
+    check(atomic_word_load(&waits) < 40000, "wait did not return after the elapsed deadline");
+    atomic_word_fetch_add(&fake_now, atomic_word_load(&wake_ticks));
+    let done: i64 = atomic_word_load(&done_at) as i64;
+    if (done >= 0 && now() >= done) {
+        (*tx_used()).idx = virtio_ring_index_next((atomic_word_load(&fixture_tx_seen) as u16) as VirtioRingIndex);
     }
 }
 
 fn reset_clock(completion: i64, step: i64, seen: VirtioRingIndex) {
-    fake_now = 0; done_at = completion; wake_ticks = step; waits = 0;
-    fixture_tx_seen = seen;
+    atomic_word_store(&fake_now, 0); atomic_word_store(&done_at, completion as usize);
+    atomic_word_store(&wake_ticks, step as usize); atomic_word_store(&waits, 0);
+    atomic_word_store(&fixture_tx_seen, (seen as u16) as usize);
     (*tx_used()).idx = seen;
 }
 
@@ -160,9 +184,9 @@ fn queue_contention_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[ne
     check(free_before == virtio_pkt_free_index() && out_before == virtio_pkt_out_count(),
           "Busy changed packet pool ownership");
     check(atomic_word_load(&virtio_rx_irq_flag) == 1, "Busy lost pending RX indication");
-    let waits_before: usize = waits;
+    let waits_before: usize = atomic_word_load(&waits);
     net_rx_wait();
-    check(waits == waits_before, "pending RX slept after Busy");
+    check(atomic_word_load(&waits) == waits_before, "pending RX slept after Busy");
     block_device_give(guard);
     let result = match net_rx_acquire(ready) {
         NetRxAcquire::None(cap) => { check(false, "release did not drain the same entry"); cap }
@@ -240,11 +264,11 @@ fn drain_pool_busy_release_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcq
     check(atomic_word_load(&virtio_rx_irq_flag) == 0, "release invented an IRQ indication");
     let used_before: VirtioRingIndex = rx_used(again);
     block_device_give(guard);
-    done_at = -1;
-    wake_ticks = (counter_frequency() / 64) as i64;
-    let waited_before: usize = waits;
+    atomic_word_store(&done_at, (-1 as i64) as usize);
+    atomic_word_store(&wake_ticks, (counter_frequency() / 64) as usize);
+    let waited_before: usize = atomic_word_load(&waits);
     net_rx_wait();
-    check(waits == waited_before + 1 && atomic_word_load(&virtio_rx_irq_flag) == 0,
+    check(atomic_word_load(&waits) == waited_before + 1 && atomic_word_load(&virtio_rx_irq_flag) == 0,
           "no-IRQ refill retry must return on one timer-style wake");
     let again = match net_rx_acquire(again) {
         NetRxAcquire::None(cap) => { cap }
@@ -300,14 +324,14 @@ fn drain_pool_tx_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] 
 // kept and a second keep is refused at the reserve and sent as a plain
 // transmit. The kept buffer is resent from its slot and stays Kept; its
 // off-turn free touches no descriptor.
-fn tx_keep_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{unsafe, may_block} {
+fn tx_keep_case(ready: sink NetRxCanAcquire[net], packet: borrow &mut Packet) -> NetRxCanAcquire[net] !{unsafe, may_block} {
     check(virtio_pkt_out_count() == 0, "nothing kept before the keep case");
     let slot: usize = net_tx_keep_slot();
     check(slot != NET_KEPT_NONE, "the first keep passes the reserve");
-    packet[0] = 7;
+    packet.bytes[0] = 7;
     reset_clock(500, 100, tx_used_shadow(ready));
     let tx_before: VirtioRingIndex = tx_avail(ready);
-    let ready = match net_transmit_keep(ready, slot, packet as []u8, 60) {
+    let ready = match net_transmit_keep(ready, slot, packet.bytes as []u8, 60) {
         NetTxKeep::Kept(cap) => { cap }
         NetTxKeep::Sent(cap) => { check(false, "a keep below the reserve was refused"); cap }
     };
@@ -316,7 +340,7 @@ fn tx_keep_case(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{unsa
     // At the reserve: refused, and a stale slot is sent, not kept.
     check(net_tx_keep_slot() == NET_KEPT_NONE, "a second keep is refused at the reserve");
     reset_clock(500, 100, tx_used_shadow(ready));
-    let ready = match net_transmit_keep(ready, slot, packet as []u8, 60) {
+    let ready = match net_transmit_keep(ready, slot, packet.bytes as []u8, 60) {
         NetTxKeep::Kept(cap) => { check(false, "a keep past the reserve was accepted"); cap }
         NetTxKeep::Sent(cap) => { cap }
     };
@@ -361,12 +385,13 @@ fn send_reply(ready: sink NetRxCanAcquire[net]) -> NetRxCanAcquire[net] !{may_bl
     }
 }
 
-fn send_timeout_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool)
+fn send_timeout_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool,
+                     packet: borrow &mut Packet)
         -> NetRxCanAcquire[net] !{may_block} {
     if (reply_timeout) {
         return send_reply(ready);
     }
-    return net_transmit_ready(ready, packet as []u8, 64);
+    return net_transmit_ready(ready, packet.bytes as []u8, 64);
 }
 
 fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize) !{unsafe} {
@@ -378,7 +403,7 @@ fn virtio_fixture_attach_registers(phase: borrow BootPhase[boot], address: usize
 }
 
 fn run_driver_case(reply_timeout: bool) !{may_block} {
-    let address: usize = (fake_regs as *u8) as usize;
+    let address: usize = fake_registers_claim();
     check(address > 0 && address < 0x80000000, "native fake MMIO must fit the legacy i32 base");
     let phase = boot_phase_mint();
     virtio_fixture_attach_registers(phase, address);
@@ -388,8 +413,8 @@ fn run_driver_case(reply_timeout: bool) !{may_block} {
     boot_once_set(&rp1_dma_pci_offset, phase, 0);
     boot_phase_end(phase);
     // A modern transport offering queues of eight.
-    fake_regs[1] = 2;
-    fake_regs[13] = 8;
+    fake_registers().words[1] = 2;
+    fake_registers().words[13] = 8;
     match net_init() {
         NetInitResult::Ready(cap) => { run_initialized_case(cap, reply_timeout); }
         NetInitResult::Failed => { check(false, "fake transport initialization failed"); }
@@ -397,30 +422,32 @@ fn run_driver_case(reply_timeout: bool) !{may_block} {
 }
 
 fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !{may_block, unsafe} {
+    let mut packet: Packet;
+    zero_fill(&packet);
     let ready = queue_contention_case(ready);
 
     let seen0: VirtioRingIndex = tx_used_shadow(ready);
     reset_clock(-1, 100000, seen0);
     (*tx_used()).idx = virtio_ring_index_next(seen0);
     expect_completed(seen0);
-    check(waits == 0, "already-complete needs no wake");
+    check(atomic_word_load(&waits) == 0, "already-complete needs no wake");
     reset_clock(12000, 1, seen0);
     expect_completed(seen0);
-    check(waits > 1000 && fake_now < 1000001, "frequent wakes cannot exhaust the time budget");
+    check(atomic_word_load(&waits) > 1000 && now() < 1000001, "frequent wakes cannot exhaust the time budget");
     reset_clock(-1, 100000, seen0);
     expect_unconfirmed(seen0);
-    check(waits == 10 && fake_now >= 1000001 && fake_now < 1100000, "absent completion expires at the deadline");
+    check(atomic_word_load(&waits) == 10 && now() >= 1000001 && now() < 1100000, "absent completion expires at the deadline");
     reset_clock(1000001, 1000000, seen0);
     expect_completed(seen0);
-    check(waits == 1, "completion at the boundary wins");
+    check(atomic_word_load(&waits) == 1, "completion at the boundary wins");
     reset_clock(-1, 1100000, seen0);
     expect_unconfirmed(seen0);
-    check(waits == 1, "late unrelated wake reports expiry");
+    check(atomic_word_load(&waits) == 1, "late unrelated wake reports expiry");
 
-    packet[0] = 42;
+    packet.bytes[0] = 42;
     reset_clock(500, 100, seen0);
-    let ready = net_transmit_ready(ready, packet as []u8, 64);
-    check(waits > 1 && timeout_logs == 0, "normal standalone send completes after unrelated wakes");
+    let ready = net_transmit_ready(ready, packet.bytes as []u8, 64);
+    check(atomic_word_load(&waits) > 1 && atomic_word_load(&timeout_logs) == 0, "normal standalone send completes after unrelated wakes");
     // #740: the packet the stack holds names no descriptor; acquire has
     // already given descriptor 0 a fresh buffer, so release posts nothing.
     let rx_avail_held: VirtioRingIndex = rx_avail(ready);
@@ -437,10 +464,10 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     let ready = drain_pool_case(ready);
     let ready = drain_pool_busy_release_case(ready);
     let ready = drain_pool_tx_case(ready);
-    let ready = tx_keep_case(ready);
+    let ready = tx_keep_case(ready, &packet);
     reset_clock(500, 100, tx_used_shadow(ready));
     let ready = send_reply(ready);
-    check(waits > 1 && timeout_logs == 0, "normal reply completes and reposts RX");
+    check(atomic_word_load(&waits) > 1 && atomic_word_load(&timeout_logs) == 0, "normal reply completes and reposts RX");
 
     reset_clock(-1, 100000, tx_used_shadow(ready));
     let used_before: VirtioRingIndex = tx_used_shadow(ready);
@@ -449,18 +476,18 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     // completion itself reposts nothing more.
     let mut rx_avail_expected: VirtioRingIndex = rx_avail(ready);
     if (reply_timeout) { rx_avail_expected = virtio_ring_index_next(rx_avail(ready)); }
-    let ready = send_timeout_case(ready, reply_timeout);
-    check(waits == 10 && timeout_logs == 1, "driver returns and logs once on expiry");
+    let ready = send_timeout_case(ready, reply_timeout, &packet);
+    check(atomic_word_load(&waits) == 10 && atomic_word_load(&timeout_logs) == 1, "driver returns and logs once on expiry");
     check(tx_used_shadow(ready) == used_before && rx_avail(ready) == rx_avail_expected,
           "unconfirmed completion neither consumes TX nor reposts RX");
     let tx_avail_before: VirtioRingIndex = tx_avail(ready);
-    let notify_before: i32 = fake_regs[20];
+    let notify_before: i32 = fake_registers().words[20];
     // The unconfirmed buffer is parked Unconfirmed, which has no write
     // access, so its payload is unchanged by construction (#740).
-    packet[0] = 99;
-    let ready = net_transmit_ready(ready, packet as []u8, 64);
+    packet.bytes[0] = 99;
+    let ready = net_transmit_ready(ready, packet.bytes as []u8, 64);
     check(tx_avail(ready) == tx_avail_before &&
-          fake_regs[20] == notify_before && timeout_logs == 1,
+          fake_registers().words[20] == notify_before && atomic_word_load(&timeout_logs) == 1,
           "later standalone sends leave descriptor, payload and notification unchanged");
     // Even a late used entry and IRQ cannot revive the disabled queues.
     (*tx_used()).idx = virtio_ring_index_next(tx_used_shadow(ready));
@@ -478,12 +505,12 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
             net_rx_release(frame)
         }
     };
-    let wakes_before: usize = waits;
+    let wakes_before: usize = atomic_word_load(&waits);
     net_rx_wait();
-    check(waits == wakes_before + 1 && timeout_logs == 1,
+    check(atomic_word_load(&waits) == wakes_before + 1 && atomic_word_load(&timeout_logs) == 1,
           "disabled RX wait still yields to periodic deadline checks");
     net_shutdown(ready);
-    check(fixture_preempt_depth == 0, "driver teardown retained preemption span");
+    check(atomic_word_load(&fixture_preempt_depth) == 0, "driver teardown retained preemption span");
 }
 
 // The kernel's address mint (kernel/drivers/dma_address.tkb, which

@@ -1,18 +1,19 @@
 // Executable evidence for shared order contracts, dynamic PageMeta extents,
 // correlated slices and an existing stored slot authority across calls.
+
+use "kernel/lib/atomic_word.tkb";
+
 private region let mut bounds_metadata: [BoundsPageMeta; 8];
-private let mut bounds_values: [usize; 8];
 // Only its length is used: a prefix of bounds_values would overlap the slice that
 // bounds_correlated writes.
-private let mut bounds_prefix: [usize; 4];
 private region let mut bounds_slots: [BoundsPageMeta; 2];
-private let mut bounds_split_point: usize = 3;
+private let mut bounds_split_point: AtomicWord = atomic_word_initial(3);
 
 fn bounds_test_metadata() -> usize {
     let RegionOf(BoundsPageMeta)::Taken(meta) = region_of(bounds_metadata) else {
         RegionOf(BoundsPageMeta)::Gone => { uart_puts("metadata unavailable\n"); return 0; }
     };
-    match region_split(meta, bounds_split_point) {
+    match region_split(meta, atomic_word_load(&bounds_split_point)) {
         RegionSplit(BoundsPageMeta)::TooShort(unsplit) => {
             region_release(unsplit);
             uart_puts("split too large\n"); return 0;
@@ -83,6 +84,10 @@ fn app_main() {
         uart_print(bounds_forward(limit, index));
         uart_puts("\n");
     }
+    let mut bounds_values: [usize; 8];
+    let mut bounds_prefix: [usize; 4];
+    zero_fill(&bounds_values);
+    zero_fill(&bounds_prefix);
     uart_puts("slices: ");
     uart_print(bounds_correlated(bounds_values as []usize,
                                  bounds_prefix as []usize, 3));

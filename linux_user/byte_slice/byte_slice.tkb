@@ -1,6 +1,7 @@
+use "kernel/lib/atomic_word.tkb";
 use "linux_user/common/byte_slice_split.tkb";
 
-let mut subject_calls: usize = 0;
+let mut subject_calls: AtomicWord;
 
 fn print_split(value: borrow []const u8, delimiter: u8) {
     match byte_slice_find_first(value, delimiter) {
@@ -41,7 +42,7 @@ fn classify(value: []const u8) -> i32 {
 }
 
 fn one_subject() -> []const u8 {
-    subject_calls = subject_calls + 1;
+    atomic_word_fetch_add(&subject_calls, 1);
     return bs"cmdline";
 }
 
@@ -128,7 +129,7 @@ fn app_main() {
         _ => { uart_puts("other"); }
     }
     uart_puts(":");
-    uart_print(subject_calls);
+    uart_print(atomic_word_load(&subject_calls));
     uart_puts("\nzero predicate exhaustive=");
     uart_print(zero_predicate_probe());
     uart_puts("\n");

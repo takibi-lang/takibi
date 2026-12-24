@@ -5,7 +5,7 @@
 // Every step below starts with the base naming `first` (four sevens) and
 // moves it to `second` (four fours) while the place is being evaluated.
 //   - a read prints the byte it read: 7, the old base
-//   - a store of 9 prints first[1] then second[1]: 94, the old base was
+//   - a store of 9 prints first()[1] then second()[1]: 94, the old base was
 //     written; 79 would be a store through the new one
 //
 // The min-length lines are the memory-safety half: the index expression
@@ -16,30 +16,55 @@
 // The order lines print one letter per call: B in the base, I in the index,
 // V in the value.
 
+use "kernel/lib/atomic_word.tkb";
 use "linux_user/common_linux/uart.tkb";
 use "linux_user/common/print.tkb";
 
-let mut first: [u8; 4];
-let mut second: [u8; 4];
 
 struct Holder { s: [u8; 4..]; }
 // A zeroed slice is empty, so a global one cannot promise a minimum length
 // (#1719). The places in global storage below are indexed under the runtime
 // check instead; the Makefile passes --allow-trap for them.
-let mut global_slice: []u8;
-let mut global_ptr: *u8;
 
 struct Row { n: u8; }
-let mut rows_long: [Row; 8];
-let mut rows_short: [Row; 1];
 struct Rows { r: [Row; 1..]; }
-let mut rows_a: [Row; 1];
-let mut rows_b: [Row; 1];
 
 struct Inner { bytes: [u8; 4]; }
-let mut nested: [Inner; 2];
 
-struct GuardLock { private word: usize; }
+struct Backing {
+    first: [u8; 4];
+    second: [u8; 4];
+    rows_a: [Row; 1];
+    rows_b: [Row; 1];
+    rows_long: [Row; 8];
+    rows_short: [Row; 1];
+}
+// Claimed once. The slices below outlive any one owner on purpose, so the
+// bytes are reached by address, inside `unsafe`.
+private region let mut backing: [Backing; 1];
+let mut backing_address: AtomicWord;
+fn backing_claim() {
+    match region_of(backing) {
+        RegionOf(Backing)::Gone => {}
+        RegionOf(Backing)::Taken(whole) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(whole) else {};
+            atomic_word_store(&backing_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+}
+fn bytes() -> *Backing !{unsafe} {
+    return unsafe { atomic_word_load(&backing_address) as *Backing };
+}
+
+fn first() -> [u8; 4..] !{unsafe} { return unsafe { bytes().first as [u8; 4..] }; }
+fn second() -> [u8; 4..] !{unsafe} { return unsafe { bytes().second as [u8; 4..] }; }
+fn rows_a() -> [Row; 1..] !{unsafe} { return unsafe { bytes().rows_a as [Row; 1..] }; }
+fn rows_b() -> [Row; 1..] !{unsafe} { return unsafe { bytes().rows_b as [Row; 1..] }; }
+fn rows_long() -> [Row; 8..] !{unsafe} { return unsafe { bytes().rows_long as [Row; 8..] }; }
+fn rows_short() -> [Row; 1..] !{unsafe} { return unsafe { bytes().rows_short as [Row; 1..] }; }
+
+struct GuardLock { private word: AtomicWord; }
 let mut guard_lock: GuardLock;
 linear struct Guard[lock: addr] { private cpu: usize; }
 struct Guarded { private s: []u8 guarded_by(guard_lock); }
@@ -50,39 +75,37 @@ struct per_cpu PerCpu { s: []u8; bytes: [u8; 4]; }
 private let mut slots: [PerCpu; 1];
 
 linear struct MachineStopped[stop: addr] { private mask: usize; }
-private let mut world_stop: usize;
+private let mut world_stop: AtomicWord;
 
 private fn preempt_off_enter() -> Cpu { let mut cpu: Cpu = { 0 }; return cpu; }
 private fn preempt_off_exit() {}
 
 fn reset() {
-    for i: usize in 0..<4 { first[i] = 7; second[i] = 4; }
-    global_slice = first as []u8;
-    global_ptr = first;
+    let a = first();
+    let b = second();
+    for i: usize in 0..<4 { a[i] = 7; b[i] = 4; }
 }
 
 fn show_read(name: *u8, v: u8) { uart_puts(name); uart_puts(" "); uart_println(v); }
 fn show_store(name: *u8) {
     uart_puts(name); uart_puts(" ");
-    uart_print(first[1]); uart_println(second[1]);
+    let a = first();
+    let b = second();
+    uart_print(a[1]); uart_println(b[1]);
 }
 
 // -- What replaces the base: as the index (returns 1) or the value (9).
 fn field_index(h: &mut Holder) -> {0..<4 as usize} {
-    h.s = second as [u8; 4..]; return 1;
+    h.s = second(); return 1;
 }
 fn field_value(h: &mut Holder) -> u8 { field_index(h); return 9; }
-fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} { *s = second as [u8; 4..]; return 1; }
+fn local_index(s: *[u8; 4..]) -> {0..<4 as usize} { *s = second(); return 1; }
 fn local_value(s: *[u8; 4..]) -> u8 { local_index(s); return 9; }
-fn global_index() -> {0..<4 as usize} {
-    global_slice = second as []u8; global_ptr = second; return 1;
-}
-fn global_value() -> u8 { global_index(); return 9; }
 
-fn holder_reset(h: &mut Holder) { reset(); h.s = first as [u8; 4..]; }
+fn holder_reset(h: &mut Holder) { reset(); h.s = first(); }
 
 fn slices() {
-    let mut holder: Holder = { first as [u8; 4..] };
+    let mut holder: Holder = { first() };
     holder_reset(&holder); show_read("slice field load", holder.s[field_index(&holder)]);
     holder_reset(&holder); holder.s[field_index(&holder)] = 9; show_store("slice field store, index");
     holder_reset(&holder); holder.s[1] = field_value(&holder); show_store("slice field store, value");
@@ -90,39 +113,34 @@ fn slices() {
     // so the sum of the new base's 4 and 5 lands in the old one.
     holder_reset(&holder); holder.s[field_index(&holder)] += 5; show_store("slice field compound");
 
-    let mut s: [u8; 4..] = first as [u8; 4..];
+    let mut s: [u8; 4..] = first();
     reset(); show_read("local slice load", s[local_index(&s)]);
-    s = first as [u8; 4..];
+    s = first();
     reset(); s[local_index(&s)] = 9; show_store("local slice store, index");
-    s = first as [u8; 4..];
+    s = first();
     reset(); s[1] = local_value(&s); show_store("local slice store, value");
-
-    reset(); show_read("global slice load", global_slice[global_index()]);
-    reset(); global_slice[1] = global_value(); show_store("global slice store, value");
 
     holder_reset(&holder);
     let part = holder.s[field_index(&holder)..<4];
     show_read("subslice", part[0]);
 }
 
-// Only a global pointer can change here: a struct cannot hold a raw pointer,
-// and `**T`, the address of a local one, does not exist.
-fn pointers() {
-    reset(); show_read("global pointer load", global_ptr[global_index() as isize]);
-    reset(); global_ptr[1] = global_value(); show_store("global pointer store");
-}
-
 // -- An element used as a place: `s[i].f`, `s[i].f = e`, `&s[i]`.
 fn rows_reset(h: &mut Rows) {
-    rows_a[0].n = 7; rows_b[0].n = 4; h.r = rows_a as [Row; 1..];
+    let a = rows_a();
+    let b = rows_b();
+    a[0].n = 7; b[0].n = 4; h.r = a;
 }
-fn rows_move(h: &mut Rows) -> {0..<1 as usize} { h.r = rows_b as [Row; 1..]; return 0; }
+fn rows_move(h: &mut Rows) -> {0..<1 as usize} { h.r = rows_b(); return 0; }
 fn row_set(r: &mut Row) { r.n = 9; }
 fn show_rows(name: *u8) {
-    uart_puts(name); uart_puts(" "); uart_print(rows_a[0].n); uart_println(rows_b[0].n);
+    uart_puts(name); uart_puts(" ");
+    let a = rows_a();
+    let b = rows_b();
+    uart_print(a[0].n); uart_println(b[0].n);
 }
 fn elements() {
-    let mut h: Rows = { rows_a as [Row; 1..] };
+    let mut h: Rows = { rows_a() };
     rows_reset(&h); show_read("element field load", h.r[rows_move(&h)].n);
     rows_reset(&h); h.r[rows_move(&h)].n = 9; show_rows("element field store");
     rows_reset(&h); row_set(&h.r[rows_move(&h)]); show_rows("element address");
@@ -130,28 +148,29 @@ fn elements() {
 
 // -- The proof and the access use one slice, a copy of `s` that `q` cannot
 // reach. `q` is made before the test.
-fn shrink(s: *[]Row) -> {0..<8 as usize} { *s = rows_short as []Row; return 6; }
+fn shrink(s: *[]Row) -> {0..<8 as usize} { *s = rows_short(); return 6; }
 fn min_length() {
-    for i: usize in 0..<8 { rows_long[i].n = 7; }
-    let mut s: []Row = rows_long as []Row;
+    let long = rows_long();
+    for i: usize in 0..<8 { long[i].n = 7; }
+    let mut s: []Row = rows_long();
     let q: *[]Row = &s;
     let load: []Row = s;
     if (load.len >= 8) { show_read("min-length load", load[shrink(q)].n); }
-    s = rows_long as []Row;
+    s = rows_long();
     let store: []Row = s;
     if (store.len >= 8) { store[shrink(q)].n = 9; }
-    show_read("min-length store", rows_long[6].n);
-    s = rows_long as []Row;
-    rows_long[6].n = 7;
+    show_read("min-length store", long[6].n);
+    s = rows_long();
+    long[6].n = 7;
     let address: []Row = s;
     if (address.len >= 8) { row_set(&address[shrink(q)]); }
-    show_read("min-length address", rows_long[6].n);
+    show_read("min-length address", long[6].n);
 }
 
 // -- Storage behind an authority.
 fn guard_index() -> {0..<4 as usize} {
     let inner: Guard[&guard_lock] = guard_take();
-    guarded_ref(inner, guarded.s) = second as []u8;
+    guarded_ref(inner, guarded.s) = second();
     guard_give(inner);
     return 1;
 }
@@ -163,23 +182,23 @@ fn guard_give(g: sink Guard[&guard_lock]) { let cpu: usize = g.cpu; }
 fn guard_value() -> u8 { guard_index(); return 9; }
 fn guarded_places() {
     let g = guard_take();
-    reset(); guarded_ref(g, guarded.s) = first as []u8;
+    reset(); guarded_ref(g, guarded.s) = first();
     show_read("guarded_ref load", guarded_ref(g, guarded.s)[guard_index()]);
-    reset(); guarded_ref(g, guarded.s) = first as []u8;
+    reset(); guarded_ref(g, guarded.s) = first();
     guarded_ref(g, guarded.s)[1] = guard_value();
     show_store("guarded_ref store");
     guard_give(g);
 }
 
 fn cpu_index(cpu: Cpu) -> {0..<4 as usize} {
-    slots[cpu].s = second as []u8; return 1;
+    slots[cpu].s = second(); return 1;
 }
 fn cpu_value(cpu: Cpu) -> u8 { cpu_index(cpu); return 9; }
 fn per_cpu_places() {
     preempt_off (cpu) {
-        reset(); slots[cpu].s = first as []u8;
+        reset(); slots[cpu].s = first();
         show_read("per-CPU load", slots[cpu].s[cpu_index(cpu)]);
-        reset(); slots[cpu].s = first as []u8;
+        reset(); slots[cpu].s = first();
         slots[cpu].s[1] = cpu_value(cpu);
         show_store("per-CPU store");
     }
@@ -201,6 +220,8 @@ fn stopped_places(stopped: borrow MachineStopped[&world_stop]) {
 fn stop_end(stopped: sink MachineStopped[&world_stop]) { let mask: usize = stopped.mask; }
 
 fn order() {
+    let mut nested: [Inner; 2];
+    zero_fill(&nested);
     uart_puts("nested store order ");
     nested[at_base()].bytes[at_index()] = at_value();
     uart_puts("\r\nnested load order ");
@@ -212,8 +233,8 @@ fn order() {
 }
 
 fn app_main() {
+    backing_claim();
     slices();
-    pointers();
     elements();
     min_length();
     guarded_places();

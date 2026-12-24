@@ -15,7 +15,9 @@
 //   0x00000001   slice_eq over two guarded buffers sees it
 //   0x00000009   a borrowed sub-slice written by a callee lands too
 
-struct DemoLock { private word: usize; }
+use "kernel/lib/atomic_word.tkb";
+
+struct DemoLock { private word: AtomicWord; }
 let mut demo_lock: DemoLock;
 linear struct DemoGuard[lock: addr] { private cpu: usize; }
 

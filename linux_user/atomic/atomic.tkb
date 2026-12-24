@@ -15,7 +15,9 @@
 //   0x00005678   fetch_add_relaxed returns the PREVIOUS value
 //   0x00005689   ... and leaves previous + 0x11
 
-let mut atomic_cell: usize = 0;
+use "kernel/lib/atomic_word.tkb";
+
+let mut atomic_cell: AtomicWord;
 
 fn atomic_roundtrip() -> i32 !{unsafe} {
     let addr: usize = (&atomic_cell) as usize;

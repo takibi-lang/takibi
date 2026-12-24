@@ -49,6 +49,7 @@
 // lock's asserts run too. A broken invariant ends the process through
 // host_stubs.S's kernel_invariant_stop with status 86.
 
+use "kernel/lib/atomic_word.tkb";
 use "kernel/fs/ext2/ext2_syscall.tkb";
 use "linux_user/common/byte_slice_split.tkb";
 
@@ -63,19 +64,63 @@ const WORDS_MAX: usize = 6;
 const WRITE_CHUNK: usize = 1024;
 const WALK_DIRS_MAX: usize = 4096;
 
-let mut script: [u8; SCRIPT_MAX];
-let mut script_len: usize = 0;
-let mut chunk: [u8; WRITE_CHUNK];
-let mut leaf_buffer: [u8; 256];
-let mut leaf_buffer_new: [u8; 256];
+struct HostBuffers {
+    script: [u8; SCRIPT_MAX];
+    chunk: [u8; WRITE_CHUNK];
+    leaf_buffer: [u8; 256];
+    leaf_buffer_new: [u8; 256];
+    walk_stack: [usize; WALK_DIRS_MAX];
+    walk_block: [u8; 1024];
+    walk_file: [u8; 1024];
+    host_driver_read_buffer: [u8; KERNEL_BLOCK_SIZE];
+}
+// Claimed once. The slices below outlive any one owner on purpose, so the
+// bytes are reached by address, inside `unsafe`.
+private region let mut host_backing: [HostBuffers; 1];
+let mut host_backing_address: AtomicWord;
+fn host_backing_claim() {
+    match region_of(host_backing) {
+        RegionOf(HostBuffers)::Gone => {}
+        RegionOf(HostBuffers)::Taken(whole) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(whole) else {};
+            atomic_word_store(&host_backing_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+}
+fn host_buffers() -> *HostBuffers !{unsafe} {
+    return unsafe { atomic_word_load(&host_backing_address) as *HostBuffers };
+}
+fn script() -> [u8; SCRIPT_MAX..] !{unsafe} {
+    return unsafe { host_buffers().script as [u8; SCRIPT_MAX..] };
+}
+fn chunk() -> [u8; WRITE_CHUNK..] !{unsafe} {
+    return unsafe { host_buffers().chunk as [u8; WRITE_CHUNK..] };
+}
+fn leaf_buffer() -> [u8; 256..] !{unsafe} {
+    return unsafe { host_buffers().leaf_buffer as [u8; 256..] };
+}
+fn leaf_buffer_new() -> [u8; 256..] !{unsafe} {
+    return unsafe { host_buffers().leaf_buffer_new as [u8; 256..] };
+}
+fn walk_stack() -> [usize; WALK_DIRS_MAX..] !{unsafe} {
+    return unsafe { host_buffers().walk_stack as [usize; WALK_DIRS_MAX..] };
+}
+fn walk_block() -> [u8; 1024..] !{unsafe} {
+    return unsafe { host_buffers().walk_block as [u8; 1024..] };
+}
+fn walk_file() -> [u8; 1024..] !{unsafe} {
+    return unsafe { host_buffers().walk_file as [u8; 1024..] };
+}
+fn host_driver_read_buffer() -> [u8; KERNEL_BLOCK_SIZE..] !{unsafe} {
+    return unsafe { host_buffers().host_driver_read_buffer as [u8; KERNEL_BLOCK_SIZE..] };
+}
+let mut script_len: AtomicWord;
 // How many bytes the last pwrite or overwrite wrote before it stopped.
-let mut host_written: usize = 0;
+let mut host_written: AtomicWord;
 // Whether the operation's openat(2) succeeded (trunc, write, pwrite,
 // overwrite): the oracle needs it to replay an ENOSPC exactly.
-let mut host_opened: bool = false;
-let mut walk_stack: [usize; WALK_DIRS_MAX];
-let mut walk_block: [u8; 1024];
-let mut walk_file: [u8; 1024];
+let mut host_opened: AtomicWord;
 
 // The bytes `pwrite` writes, a function of the file offset and the seed so
 // that scripts/ext2_host.py's oracle writes the same ones.
@@ -169,7 +214,7 @@ fn host_open(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mut
             if (leaf_start >= path.len) { return HostOpen::Errno(LINUX_ENOENT); }
 
             let leaf = path[leaf_start..<path.len];
-            let target: []u8 = match host_copy(leaf_buffer as []u8, leaf) {
+            let target: []u8 = match host_copy(leaf_buffer(), leaf) {
                 HostSpan::Outside => { return HostOpen::Errno(LINUX_EINVAL); }
                 HostSpan::Inside(copy) => { copy }
             };
@@ -194,7 +239,7 @@ fn host_leaf_op(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_
             if (leaf_start >= path.len) { return LINUX_ENOENT; }
             let leaf = path[leaf_start..<path.len];
 
-            let target: []u8 = match host_copy(leaf_buffer as []u8, leaf) {
+            let target: []u8 = match host_copy(leaf_buffer(), leaf) {
                 HostSpan::Outside => { return LINUX_EINVAL; }
                 HostSpan::Inside(copy) => { copy }
             };
@@ -234,11 +279,11 @@ fn host_rename(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_m
     let new_leaf = new_path[new_start..<new_path.len];
 
 
-    let old_name: []u8 = match host_copy(leaf_buffer as []u8, old_leaf) {
+    let old_name: []u8 = match host_copy(leaf_buffer(), old_leaf) {
         HostSpan::Outside => { return LINUX_EINVAL; }
         HostSpan::Inside(copy) => { copy }
     };
-    let new_name: []u8 = match host_copy(leaf_buffer_new as []u8, new_leaf) {
+    let new_name: []u8 = match host_copy(leaf_buffer_new(), new_leaf) {
         HostSpan::Outside => { return LINUX_EINVAL; }
         HostSpan::Inside(copy) => { copy }
     };
@@ -249,8 +294,8 @@ fn host_rename(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_m
 fn host_pwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
                inode: usize, offset: usize, length: usize, seed: usize) -> usize !{unsafe} {
     let mut done: usize = 0;
-    host_written = 0;
-    let buffer = chunk as []u8;
+    atomic_word_store(&host_written, 0);
+    let buffer = chunk();
     while (done < length) {
         let mut piece: usize = length - done;
         if (piece > WRITE_CHUNK) { piece = WRITE_CHUNK; }
@@ -265,7 +310,7 @@ fn host_pwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext2_m
                                                   offset + done, content);
         if (answer != 0) { return answer; }
         done = done + piece;
-        host_written = done;
+        atomic_word_store(&host_written, done);
     }
     return 0;
 }
@@ -279,9 +324,9 @@ fn host_overwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext
         Ext2LookupResult::NotFound => { return LINUX_ENOENT; }
         Ext2LookupResult::Invalid => { return LINUX_EIO; }
     };
-    let buffer = chunk as []u8;
+    let buffer = chunk();
     let mut offset: usize = 0;
-    host_written = 0;
+    atomic_word_store(&host_written, 0);
     while (true) {
         let got: usize = match ext2_read_file_chunk(mount, source, offset, buffer) {
             Ext2ReadResult::Invalid => { return LINUX_EIO; }
@@ -296,35 +341,35 @@ fn host_overwrite(mount: borrow &Ext2Mount, guard: borrow Ext2MutationGuard[&ext
                                                   content);
         if (answer != 0) { return answer; }
         offset = offset + got;
-        host_written = offset;
+        atomic_word_store(&host_written, offset);
     }
     return 0;
 }
 
 // ---------------------------------------------------------------- walk
 
-let mut walk_dirs: usize = 0;
-let mut walk_files: usize = 0;
-let mut walk_errors: usize = 0;
-let mut walk_bytes: usize = 0;
-let mut walk_sum: usize = 0;
+let mut walk_dirs: AtomicWord;
+let mut walk_files: AtomicWord;
+let mut walk_errors: AtomicWord;
+let mut walk_bytes: AtomicWord;
+let mut walk_sum: AtomicWord;
 
 fn walk_read_file(mount: borrow &Ext2Mount, inode: usize) !{unsafe} {
-    let buffer = walk_file as []u8;
+    let buffer = walk_file();
     let mut offset: usize = 0;
     let limit: usize = ext2_max_regular_file_size();
     while (offset < limit) {
         let got: usize = match ext2_read_file_chunk(mount, inode, offset, buffer) {
-            Ext2ReadResult::Invalid => { walk_errors = walk_errors + 1; 0 }
+            Ext2ReadResult::Invalid => { atomic_word_fetch_add(&walk_errors, 1); 0 }
             Ext2ReadResult::Read(n) => { n }
         };
         if (got == 0 || got > buffer.len) { return; }
         for i: usize in 0..<buffer.len {
             if (i < got) {
-                walk_sum = (walk_sum * 33 + (buffer[i] as usize)) & 0xFFFFFFFF;
+                atomic_word_store(&walk_sum, (atomic_word_load(&walk_sum) * 33 + (buffer[i] as usize)) & 0xFFFFFFFF);
             }
         }
-        walk_bytes = walk_bytes + got;
+        atomic_word_fetch_add(&walk_bytes, got);
         offset = offset + got;
     }
 }
@@ -344,9 +389,9 @@ fn walk_le32(bytes: borrow []const u8, at: usize) -> usize {
 // is pushed only when first seen; a cycle of directory entries is a
 // corrupt image, bounded by WALK_DIRS_MAX), every regular file read whole.
 fn host_walk(mount: borrow &Ext2Mount) !{unsafe} {
-    walk_dirs = 0; walk_files = 0; walk_errors = 0; walk_bytes = 0; walk_sum = 0;
-    let stack = walk_stack as []usize;
-    let block = walk_block as []u8;
+    atomic_word_store(&walk_dirs, 0); atomic_word_store(&walk_files, 0); atomic_word_store(&walk_errors, 0); atomic_word_store(&walk_bytes, 0); atomic_word_store(&walk_sum, 0);
+    let stack = walk_stack();
+    let block = walk_block();
     let mut depth: usize = 0;
     let mut pushed: usize = 1;
     stack[0] = EXT2_ROOT_INODE;
@@ -355,12 +400,12 @@ fn host_walk(mount: borrow &Ext2Mount) !{unsafe} {
         depth = depth - 1;
         if (depth >= stack.len) { return; }
         let directory: usize = stack[depth];
-        walk_dirs = walk_dirs + 1;
+        atomic_word_fetch_add(&walk_dirs, 1);
         let mut offset: usize = 0;
         let size: usize = ext2_inode_size(mount, directory);
         while (offset < size) {
             let got: usize = match ext2_read_directory_chunk(mount, directory, offset, block) {
-                Ext2ReadResult::Invalid => { walk_errors = walk_errors + 1; 0 }
+                Ext2ReadResult::Invalid => { atomic_word_fetch_add(&walk_errors, 1); 0 }
                 Ext2ReadResult::Read(n) => { n }
             };
             if (got == 0 || got > block.len) { break; }
@@ -370,7 +415,7 @@ fn host_walk(mount: borrow &Ext2Mount) !{unsafe} {
                 let rec_len: usize = walk_le16(block, at + 4);
                 let name_len: usize = walk_le16(block, at + 6) & 0xFF;
                 if (rec_len < 8 || at + rec_len > got) {
-                    walk_errors = walk_errors + 1;
+                    atomic_word_fetch_add(&walk_errors, 1);
                     break;
                 }
                 let first: usize = walk_le16(block, at + 8);
@@ -384,10 +429,10 @@ fn host_walk(mount: borrow &Ext2Mount) !{unsafe} {
                             depth = depth + 1;
                             pushed = pushed + 1;
                         } else {
-                            walk_errors = walk_errors + 1;
+                            atomic_word_fetch_add(&walk_errors, 1);
                         }
                     } else if (mode == 0x8000) {
-                        walk_files = walk_files + 1;
+                        atomic_word_fetch_add(&walk_files, 1);
                         walk_read_file(mount, entry_inode);
                     }
                 }
@@ -401,7 +446,7 @@ fn host_walk(mount: borrow &Ext2Mount) !{unsafe} {
 // ---------------------------------------------------------------- driver
 
 fn load_image() -> bool {
-    let image = ram_disk_image as []u8;
+    let image = ram_disk_bytes();
     let mut done: usize = 0;
     while (done < image.len) {
         let got: isize = linux_syscall(X86_64_NR_PREAD64, IMAGE_FD,
@@ -413,7 +458,7 @@ fn load_image() -> bool {
 }
 
 fn store_image() -> bool {
-    let image = ram_disk_image as []u8;
+    let image = ram_disk_bytes();
     let mut done: usize = 0;
     while (done < image.len) {
         let put: isize = linux_syscall(X86_64_NR_PWRITE64, IMAGE_FD,
@@ -425,13 +470,13 @@ fn store_image() -> bool {
 }
 
 fn load_script() -> bool {
-    let text = script as []u8;
+    let text = script();
     let mut used: usize = 0;
     while (used < text.len) {
         let got: isize = linux_syscall(X86_64_NR_READ, 0,
                                        (&text[used]) as usize, text.len - used, 0);
         if (got < 0) { return false; }
-        if (got == 0) { script_len = used; return true; }
+        if (got == 0) { atomic_word_store(&script_len, used); return true; }
         used = used + (got as usize);
     }
     return false;
@@ -468,11 +513,11 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
     match op {
         bs"walk" => {
             host_walk(mount);
-            uart_puts("walk dirs="); uart_print(walk_dirs);
-            uart_puts(" files="); uart_print(walk_files);
-            uart_puts(" errors="); uart_print(walk_errors);
-            uart_puts(" bytes="); uart_print(walk_bytes);
-            uart_puts(" sum="); uart_print(walk_sum);
+            uart_puts("walk dirs="); uart_print(atomic_word_load(&walk_dirs));
+            uart_puts(" files="); uart_print(atomic_word_load(&walk_files));
+            uart_puts(" errors="); uart_print(atomic_word_load(&walk_errors));
+            uart_puts(" bytes="); uart_print(atomic_word_load(&walk_bytes));
+            uart_puts(" sum="); uart_print(atomic_word_load(&walk_sum));
             uart_puts("\n");
             return;
         }
@@ -492,8 +537,8 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
 
     let guard = ext2_mutation_take();
     let mut answer: usize = LINUX_EINVAL;
-    host_opened = false;
-    host_written = 0;
+    atomic_word_store(&host_opened, 0);
+    atomic_word_store(&host_written, 0);
     match op {
         bs"mkdir" => { answer = host_leaf_op(mount, guard, 0, a); }
         bs"rmdir" => { answer = host_leaf_op(mount, guard, 1, a); }
@@ -502,15 +547,15 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
         bs"trunc" => {
             match host_open(mount, guard, a, true) {
                 HostOpen::Errno(errno) => { answer = errno; }
-                HostOpen::Opened(inode) => { host_opened = true; answer = 0; }
+                HostOpen::Opened(inode) => { atomic_word_store(&host_opened, 1); answer = 0; }
             }
         }
         bs"write" => {
             match host_open(mount, guard, a, true) {
                 HostOpen::Errno(errno) => { answer = errno; }
                 HostOpen::Opened(inode) => {
-                    host_opened = true;
-                    let buffer = chunk as []u8;
+                    atomic_word_store(&host_opened, 1);
+                    let buffer = chunk();
                     match host_copy(buffer, b) {
                         HostSpan::Outside => { answer = LINUX_EINVAL; }
                         HostSpan::Inside(text) => {
@@ -518,7 +563,7 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
                             if (text.len > 0) {
                                 answer = ext2_syscall_write_at(mount, guard, inode, 0, text);
                             }
-                            if (answer == 0) { host_written = text.len; }
+                            if (answer == 0) { atomic_word_store(&host_written, text.len); }
                         }
                     }
                 }
@@ -528,7 +573,7 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
             match host_open(mount, guard, a, false) {
                 HostOpen::Errno(errno) => { answer = errno; }
                 HostOpen::Opened(inode) => {
-                    host_opened = true;
+                    atomic_word_store(&host_opened, 1);
                     answer = host_pwrite(mount, guard, inode, parse_number(b),
                                          parse_number(c), parse_number(d));
                 }
@@ -538,7 +583,7 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
             match host_open(mount, guard, a, false) {
                 HostOpen::Errno(errno) => { answer = errno; }
                 HostOpen::Opened(inode) => {
-                    host_opened = true;
+                    atomic_word_store(&host_opened, 1);
                     let mut offset: usize = parse_number(b);
                     let size: usize = ext2_regular_file_size(mount, inode);
                     if (offset > size) { offset = size; }
@@ -551,7 +596,7 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
             match host_open(mount, guard, a, false) {
                 HostOpen::Errno(errno) => { answer = errno; }
                 HostOpen::Opened(inode) => {
-                    host_opened = true;
+                    atomic_word_store(&host_opened, 1);
                     answer = host_overwrite(mount, guard, inode, b);
                 }
             }
@@ -563,8 +608,8 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
     put_slice(line);
     uart_puts(" -> ");
     uart_puts(errno_name(answer));
-    if (host_opened) {
-        uart_puts(" written="); uart_print(host_written);
+    if (atomic_word_load(&host_opened) != 0) {
+        uart_puts(" written="); uart_print(atomic_word_load(&host_written));
     }
     match ext2_free_counts(mount) {
         Ext2FreeCountsResult::Invalid => { uart_puts(" free=invalid"); }
@@ -597,10 +642,9 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
 
 // Actual block/ext2 APIs on the hosted single-thread RAM backend. The
 // phase premise is a native fixture stand-in, not boot pinning evidence.
-private let mut host_driver_read_buffer: [u8; KERNEL_BLOCK_SIZE];
 private fn host_driver_read(device: KernelBlockDevice,
                             phase: borrow TestDriverPhase[driver], block: usize) -> bool !{unsafe} {
-    match block_read_driver(device, block, host_driver_read_buffer as []u8, phase) {
+    match block_read_driver(device, block, host_driver_read_buffer(), phase) {
         BlockDriverIoResult::Busy => { return false; }
         BlockDriverIoResult::Invalid => { return false; }
         BlockDriverIoResult::Ok => { return true; }
@@ -646,7 +690,8 @@ private fn host_driver_mount_controls(device: KernelBlockDevice) -> bool !{unsaf
     block_forget_all();
     let cache_slot = block_slot_acquire();
     let mut epoch: BlockCacheEpoch = block_cache_epoch_of(1, 1);
-    block_cache_fill(cache_slot, 1, 1, ram_disk_image[1024..<2048], epoch);
+    let disk = ram_disk_bytes();
+    block_cache_fill(cache_slot, 1, 1, disk[1024..<2048], epoch);
     block_slot_release(cache_slot);
     let guard = match block_device_try_take() {
         BlockDeviceTry::Busy => { test_driver_phase_end(phase); return false; }
@@ -671,21 +716,24 @@ private fn host_driver_mount_controls(device: KernelBlockDevice) -> bool !{unsaf
     block_fault_arm(false, 0, false);
     let fallback: bool = host_driver_read(device, phase, 101);
     let faults: usize = block_fault_disarm();
-    let saved: u8 = ram_disk_image[1080];
-    ram_disk_image[1080] = 0;
+    let super_block = ram_disk_bytes();
+    let saved: u8 = super_block[1080];
+    super_block[1080] = 0;
     block_forget_all();
     let invalid: bool = match ext2_mount_driver(device, phase) {
         Ext2MountDriverResult::Busy => { false }
         Ext2MountDriverResult::Invalid => { true }
         Ext2MountDriverResult::Mounted(found) => { false }
     };
-    ram_disk_image[1080] = saved;
+    super_block[1080] = saved;
     block_forget_all();
     test_driver_phase_end(phase);
     return ordinary && primed && fallback && faults == 1 && invalid;
 }
 
 fn app_main() !{unsafe} {
+    ram_disk_backing_claim();
+    host_backing_claim();
     if (load_image() == false) {
         uart_puts("ext2-host: cannot read the image on fd 3\n");
         linux_exit(2);
@@ -702,7 +750,7 @@ fn app_main() !{unsafe} {
         }
         KernelBlockDeviceResult::Ready(found) => { found }
     };
-    let driver_control: bool = match host_span(script as []u8, 0, script_len) {
+    let driver_control: bool = match host_span(script(), 0, atomic_word_load(&script_len)) {
         HostSpan::Outside => { false }
         HostSpan::Inside(text) => { slice_eq(text, bs"mount-driver\n") }
     };
@@ -732,7 +780,7 @@ fn app_main() !{unsafe} {
         }
     }
     uart_puts("\n");
-    let all: []const u8 = match host_span(script as []u8, 0, script_len) {
+    let all: []const u8 = match host_span(script(), 0, atomic_word_load(&script_len)) {
         HostSpan::Outside => { return; }
         HostSpan::Inside(span) => { span }
     };

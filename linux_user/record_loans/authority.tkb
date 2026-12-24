@@ -1,6 +1,9 @@
 // Single-threaded executable controls for the three ProcessRecord authority
 // shapes. Guard mints and Running-state selection are trusted fixture code;
 // this checks storage/erasure behavior, not kernel synchronization or timing.
+
+use "kernel/lib/atomic_word.tkb";
+
 struct LoanRecord { generation: usize; value: usize; words: [usize; 2]; }
 struct LoanHandle { slot: {0..<2 as usize}; generation: usize; }
 linear view LoanRunGuard[lock: addr];
@@ -11,9 +14,28 @@ linear struct LoanRunning[s: usize] {
     private slot: {0..<2 as usize} @ s; private generation: usize;
 }
 must_use variant LoanOwnerLookup { Stale; Found(exists g: usize. LoanOwner[g]); }
-private let mut loan_records: [LoanRecord; 2];
-private let mut loan_lock_word: usize;
-fn loan_acquire(word: *usize @ lock) -> LoanRunGuard[lock] { return view LoanRunGuard[lock]; }
+struct LoanRecords {
+    slots: [LoanRecord; 2];
+}
+// Claimed once. The slices below outlive any one owner on purpose, so the
+// bytes are reached by address, inside `unsafe`.
+private region let mut loan_backing: [LoanRecords; 1];
+let mut loan_backing_address: AtomicWord;
+fn loan_backing_claim() {
+    match region_of(loan_backing) {
+        RegionOf(LoanRecords)::Gone => {}
+        RegionOf(LoanRecords)::Taken(whole) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(whole) else {};
+            atomic_word_store(&loan_backing_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+}
+fn loan_records() -> *LoanRecords !{unsafe} {
+    return unsafe { atomic_word_load(&loan_backing_address) as *LoanRecords };
+}
+private let mut loan_lock_word: AtomicWord;
+fn loan_acquire(word: &AtomicWord @ lock) -> LoanRunGuard[lock] { return view LoanRunGuard[lock]; }
 fn loan_release(guard: sink LoanRunGuard[lock]) {}
 private fn loan_mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> LoanOwner[g] {
     let mut owner: LoanOwner[g] = { slot, generation }; return owner;
@@ -22,28 +44,29 @@ private fn loan_mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> L
     let mut running: LoanRunning[s] = { slot, generation }; return running;
 }
 fn loan_lookup(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> LoanOwnerLookup {
-    if (loan_records[handle.slot].generation != handle.generation) { return LoanOwnerLookup::Stale; }
+    if (loan_records().slots[handle.slot].generation != handle.generation) { return LoanOwnerLookup::Stale; }
     return LoanOwnerLookup::Found(loan_mint_owner(handle.slot, handle.generation));
 }
-fn loan_locked(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> &mut LoanRecord @ lock {
-    return &loan_records[handle.slot];
+fn loan_locked(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> &mut LoanRecord @ lock !{unsafe} {
+    return unsafe { &loan_records().slots[handle.slot] };
 }
-fn loan_owned(owner: borrow LoanOwner[g]) -> &mut LoanRecord @ g { return &loan_records[owner.slot]; }
-fn loan_running_record(running: borrow LoanRunning[s]) -> &mut LoanRecord @ s {
-    return &loan_records[running.slot];
+fn loan_owned(owner: borrow LoanOwner[g]) -> &mut LoanRecord @ g !{unsafe} { return unsafe { &loan_records().slots[owner.slot] }; }
+fn loan_running_record(running: borrow LoanRunning[s]) -> &mut LoanRecord @ s !{unsafe} {
+    return unsafe { &loan_records().slots[running.slot] };
 }
 fn loan_remove_slot(guard: borrow LoanRunGuard[lock], slot: {0..<2 as usize}) !{record_mutates_LoanRunGuard} {
-    loan_records[slot].generation = 0;
+    loan_records().slots[slot].generation = 0;
 }
 fn loan_owner_end(owner: sink LoanOwner[g]) {}
 fn loan_running_end(running: sink LoanRunning[s]) {}
 fn loan_remove(guard: borrow LoanRunGuard[lock], owner: sink LoanOwner[g]) !{record_mutates_LoanOwner} {
-    loan_records[owner.slot].generation = 0;
+    loan_records().slots[owner.slot].generation = 0;
 }
 
 fn loan_fixture_reset() {
-    loan_records[0].generation = 7; loan_records[0].value = 40;
-    loan_records[1].generation = 8; loan_records[1].value = 80;
+    loan_backing_claim();
+    loan_records().slots[0].generation = 7; loan_records().slots[0].value = 40;
+    loan_records().slots[1].generation = 8; loan_records().slots[1].value = 80;
 }
 fn loan_fixture_handle(slot: {0..<2 as usize}, generation: usize) -> LoanHandle {
     let mut handle: LoanHandle = { slot, generation }; return handle;
@@ -94,17 +117,37 @@ fn loan_distinct_records() -> usize {
 struct TransferRecord { value: usize; }
 linear view PoolLive[g: usize];
 linear view Running[g: usize];
-private let mut record: TransferRecord;
+struct TransferBacking {
+    record: TransferRecord;
+}
+// Claimed once. The slices below outlive any one owner on purpose, so the
+// bytes are reached by address, inside `unsafe`.
+private region let mut transfer_backing: [TransferBacking; 1];
+let mut transfer_backing_address: AtomicWord;
+fn transfer_backing_claim() {
+    match region_of(transfer_backing) {
+        RegionOf(TransferBacking)::Gone => {}
+        RegionOf(TransferBacking)::Taken(whole) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(whole) else {};
+            atomic_word_store(&transfer_backing_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+}
+fn transfer_record() -> *TransferBacking !{unsafe} {
+    return unsafe { atomic_word_load(&transfer_backing_address) as *TransferBacking };
+}
 private inline fn live_new(generation: usize @ g) -> PoolLive[g] { return view PoolLive[g]; }
 private inline fn running_new(generation: usize @ g) -> Running[g] { return view Running[g]; }
 inline fn live_end(live: sink PoolLive[g]) {}
 inline fn running_end(running: sink Running[g]) {}
-private inline fn payload(live: borrow PoolLive[g]) -> &mut TransferRecord @ g { return &record; }
+private inline fn payload(live: borrow PoolLive[g]) -> &mut TransferRecord @ g !{unsafe} { return unsafe { &transfer_record().record }; }
 private inline fn transfer(source: borrow PoolLive[g], destination: borrow Running[g]) -> &mut TransferRecord @ g !{loan_transfer} {
     return payload(source);
 }
 fn loan_transferred_after_pool_release() -> usize {
-    record.value = 120;
+    transfer_backing_claim();
+    transfer_record().record.value = 120;
     let live = live_new(1); let running = running_new(1);
     let mut value: usize = 0;
     { let ptr = transfer(live, running); live_end(live); ptr.value = ptr.value + 1; value = ptr.value; }

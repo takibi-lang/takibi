@@ -10,11 +10,13 @@
 // `let (a, b) = e;` is the only elimination -- no .0/.1 projection, so
 // tracking stays variable-granular (no place tracking needed).
 
-linear opaque struct PairObligation;
-let mut pair_obligation_storage: u8;
+use "kernel/lib/atomic_word.tkb";
 
-fn mint() -> *PairObligation {
-    return &pair_obligation_storage as *PairObligation;
+linear opaque struct PairObligation;
+let mut pair_obligation_storage: AtomicWord;
+
+fn mint() -> *PairObligation !{unsafe} {
+    return unsafe { &pair_obligation_storage as *PairObligation };
 }
 
 fn fulfill(t: sink *PairObligation) {

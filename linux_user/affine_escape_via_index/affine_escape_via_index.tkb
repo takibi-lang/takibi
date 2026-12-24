@@ -48,53 +48,54 @@ struct Slot {
     value:  i32;
 }
 
-let mut slots: [Slot; SLOT_COUNT];
+struct SlotTable { slots: [Slot; SLOT_COUNT]; }
 
 // Returns -1 if the table is full, else an index in [0, SLOT_COUNT).
-fn affine_slot_open(initial: i32) -> i32 {
+fn affine_slot_open(table: &mut SlotTable, initial: i32) -> i32 {
     for i in 0..<SLOT_COUNT {
-        if (slots[i].in_use == false) {
-            slots[i].in_use = true;
-            slots[i].value  = initial;
+        if (table.slots[i].in_use == false) {
+            table.slots[i].in_use = true;
+            table.slots[i].value  = initial;
             return i as i32;
         }
     }
     return -1;
 }
 
-fn affine_slot_read(lease: borrow SlotLease[n]) -> i32 {
-    return slots[lease.idx].value;
+fn affine_slot_read(table: &SlotTable, lease: borrow SlotLease[n]) -> i32 {
+    return table.slots[lease.idx].value;
 }
 
-fn affine_slot_write(lease: borrow SlotLease[n], v: i32) {
-    slots[lease.idx].value = v;
+fn affine_slot_write(table: &mut SlotTable, lease: borrow SlotLease[n], v: i32) {
+    table.slots[lease.idx].value = v;
 }
 
-fn affine_slot_close(lease: borrow SlotLease[n]) {
-    slots[lease.idx].in_use = false;
+fn affine_slot_close(table: &mut SlotTable, lease: borrow SlotLease[n]) {
+    table.slots[lease.idx].in_use = false;
 }
 
 // The actual "escape": a struct holding table INDICES (ordinary i32
 // fields, not affine pointers) that outlives the function that acquired
 // them -- exactly the process/fd-table shape a real kernel needs, and
 // exactly what a plain `affine opaque struct` handle cannot express.
-// `proc` is a GLOBAL, filled in place by open_two() and read/closed
-// later from the suite entry -- the clearest possible demonstration that the
-// index has escaped the acquiring function's own stack frame entirely.
+// `proc` belongs to the suite entry. open_two() fills it in place and
+// returns, and the suite reads and closes the slots later, so the index has
+// escaped the acquiring function's own stack frame entirely.
 struct Process {
     fd_a: i32;
     fd_b: i32;
 }
 
-let mut proc: Process;
-
-fn open_two() {
-    proc.fd_a = affine_slot_open(10);
-    proc.fd_b = affine_slot_open(20);
+fn open_two(table: &mut SlotTable, proc: &mut Process) {
+    proc.fd_a = affine_slot_open(table, 10);
+    proc.fd_b = affine_slot_open(table, 20);
 }
 
 fn test_affine_escape_via_index() {
-    open_two();
+    let mut table: SlotTable;
+    zero_fill(&table);
+    let mut proc: Process = { -1, -1 };
+    open_two(&table, &proc);
     uart_puts("opened: ");
     uart_print(proc.fd_a);
     uart_puts(" ");
@@ -108,11 +109,11 @@ fn test_affine_escape_via_index() {
     if (a >= 0 && a < 4) {
         let idx = a as usize;
         let lease = slot_lease(idx);
-        affine_slot_write(lease, 99);
+        affine_slot_write(&table, lease, 99);
         uart_puts("fd_a value: ");
-        uart_print(affine_slot_read(lease));
+        uart_print(affine_slot_read(&table, lease));
         uart_puts("\r\n");
-        affine_slot_close(lease);
+        affine_slot_close(&table, lease);
         slot_unlease(lease);
     }
     let b: i32 = proc.fd_b;
@@ -120,15 +121,15 @@ fn test_affine_escape_via_index() {
         let idx = b as usize;
         let lease = slot_lease(idx);
         uart_puts("fd_b value: ");
-        uart_print(affine_slot_read(lease));
+        uart_print(affine_slot_read(&table, lease));
         uart_puts("\r\n");
-        affine_slot_close(lease);
+        affine_slot_close(&table, lease);
         slot_unlease(lease);
     }
 
     // A third acquisition after both closes should reuse a freed slot
     // (proves in_use is actually tracked, not just a decoration).
-    let c: i32 = affine_slot_open(30);
+    let c: i32 = affine_slot_open(&table, 30);
     uart_puts("reused slot: ");
     uart_print(c);
     uart_puts("\r\n");

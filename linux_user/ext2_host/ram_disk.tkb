@@ -19,6 +19,7 @@
 // is what a device that lost power or a link mid-command can leave. One
 // fault at a time, non-sticky: the next write after it reaches the disk.
 
+use "kernel/lib/atomic_word.tkb";
 use "kernel/drivers/block/memory.tkb";
 
 must_use variant DiskIoResult {
@@ -28,24 +29,46 @@ must_use variant DiskIoResult {
 
 const RAM_DISK_SECTOR: usize = 512;
 
-let mut ram_disk_image: [u8; KERNEL_EXT2_IMAGE_LEN];
-let mut ram_disk_writes: usize = 0;
-private let mut ram_disk_fault_armed: bool = false;
-private let mut ram_disk_fault_skip: usize = 0;
-private let mut ram_disk_fault_torn: bool = false;
-private let mut ram_disk_fault_hits: usize = 0;
+struct RamDisk {
+    bytes: [u8; KERNEL_EXT2_IMAGE_LEN];
+}
+// Claimed once. The slices below outlive any one owner on purpose, so the
+// bytes are reached by address, inside `unsafe`.
+private region let mut ram_disk_backing: [RamDisk; 1];
+let mut ram_disk_backing_address: AtomicWord;
+fn ram_disk_backing_claim() {
+    match region_of(ram_disk_backing) {
+        RegionOf(RamDisk)::Gone => {}
+        RegionOf(RamDisk)::Taken(whole) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(whole) else {};
+            atomic_word_store(&ram_disk_backing_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+}
+fn ram_disk_storage() -> *RamDisk !{unsafe} {
+    return unsafe { atomic_word_load(&ram_disk_backing_address) as *RamDisk };
+}
+fn ram_disk_bytes() -> [u8; KERNEL_EXT2_IMAGE_LEN..] !{unsafe} {
+    return unsafe { ram_disk_storage().bytes as [u8; KERNEL_EXT2_IMAGE_LEN..] };
+}
+let mut ram_disk_writes: AtomicWord;
+private let mut ram_disk_fault_armed: AtomicWord;
+private let mut ram_disk_fault_skip: AtomicWord;
+private let mut ram_disk_fault_torn: AtomicWord;
+private let mut ram_disk_fault_hits: AtomicWord;
 
 fn ram_disk_fault_arm(skip: usize, torn: bool) {
-    ram_disk_fault_armed = true;
-    ram_disk_fault_skip = skip;
-    ram_disk_fault_torn = torn;
+    atomic_word_store(&ram_disk_fault_armed, 1);
+    atomic_word_store(&ram_disk_fault_skip, skip);
+    atomic_word_store(&ram_disk_fault_torn, torn as usize);
 }
 
 // Stop injecting; answer how many writes were failed since arming.
 fn ram_disk_fault_disarm() -> usize {
-    let hits: usize = ram_disk_fault_hits;
-    ram_disk_fault_armed = false;
-    ram_disk_fault_hits = 0;
+    let hits: usize = atomic_word_load(&ram_disk_fault_hits);
+    atomic_word_store(&ram_disk_fault_armed, 0);
+    atomic_word_store(&ram_disk_fault_hits, 0);
     return hits;
 }
 
@@ -70,7 +93,7 @@ private fn ram_disk_span(sector: u32, length: usize) -> bool {
 fn disk_read_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow []u8) -> DiskIoResult {
     if (ram_disk_span(sector, buf.len) == false) { return DiskIoResult::Err(-5); }
     let start: usize = (sector as usize) * RAM_DISK_SECTOR;
-    match host_span(ram_disk_image as []u8, start, buf.len) {
+    match host_span(ram_disk_bytes(), start, buf.len) {
         HostSpan::Outside => { return DiskIoResult::Err(-5); }
         HostSpan::Inside(sectors) => {
             let copied: usize = slice_copy(buf, sectors);
@@ -82,24 +105,24 @@ fn disk_read_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector:
 fn disk_write_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow []u8) -> DiskIoResult {
     if (ram_disk_span(sector, buf.len) == false) { return DiskIoResult::Err(-5); }
     let start: usize = (sector as usize) * RAM_DISK_SECTOR;
-    ram_disk_writes = ram_disk_writes + 1;
+    atomic_word_fetch_add(&ram_disk_writes, 1);
     let mut length: usize = buf.len;
     let mut failed: bool = false;
-    if (ram_disk_fault_armed) {
-        if (ram_disk_fault_skip > 0) {
-            ram_disk_fault_skip = ram_disk_fault_skip - 1;
+    if (atomic_word_load(&ram_disk_fault_armed) != 0) {
+        if (atomic_word_load(&ram_disk_fault_skip) > 0) {
+            atomic_word_store(&ram_disk_fault_skip, atomic_word_load(&ram_disk_fault_skip) - 1);
         } else {
-            ram_disk_fault_armed = false;
-            ram_disk_fault_hits = ram_disk_fault_hits + 1;
+            atomic_word_store(&ram_disk_fault_armed, 0);
+            atomic_word_fetch_add(&ram_disk_fault_hits, 1);
             failed = true;
             length = 0;
-            if (ram_disk_fault_torn && buf.len > RAM_DISK_SECTOR) {
+            if (atomic_word_load(&ram_disk_fault_torn) != 0 && buf.len > RAM_DISK_SECTOR) {
                 length = RAM_DISK_SECTOR;
             }
         }
     }
     if (length > 0 && length <= buf.len) {
-        match host_span(ram_disk_image as []u8, start, length) {
+        match host_span(ram_disk_bytes(), start, length) {
             HostSpan::Outside => { return DiskIoResult::Err(-5); }
             HostSpan::Inside(sectors) => {
                 let copied: usize = slice_copy(sectors, buf[0..<length]);

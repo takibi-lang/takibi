@@ -38,17 +38,17 @@ struct Odd align(16) {
 }
 
 // Global Vec4 -- 16-byte aligned automatically
-let mut g: Vec4;
+private region let mut g: [Vec4; 1];
 
 // Descriptor ring -- 16-byte aligned automatically (inherited from VirtqDesc align(16))
-let mut ring: [VirtqDesc; 4];
+private region let mut ring: [VirtqDesc; 4];
 
 // Page-aligned descriptor ring for DMA -- variable-level align(4096) overrides the
 // struct-level align(16), placing the ring on a 4096-byte boundary as virtio requires.
-let mut ring_dma: [VirtqDesc; 4] align(4096);
+private region let mut ring_dma: [VirtqDesc; 4] align(4096);
 
 // Array of Odd structs -- each element must be 16-byte aligned thanks to tail padding.
-let mut odds: [Odd; 4];
+private region let mut odds: [Odd; 4];
 
 fn print_aligned(label: *u8, addr: usize, mask: usize) {
     uart_puts(label);
@@ -61,7 +61,12 @@ fn print_aligned(label: *u8, addr: usize, mask: usize) {
 
 fn test_struct_align() {
     // Global struct variable
-    let gaddr: usize = (&g) as usize;
+    let RegionOf(Vec4)::Taken(vector) = region_of(g) else {
+        RegionOf(Vec4)::Gone => { return; }
+    };
+    let RegionBytes::Assumed(vector_raw) = region_into_bytes(vector) else {};
+    let gaddr: usize = region_bytes_address(vector_raw);
+    region_release(vector_raw);
     print_aligned("global Vec4:     ", gaddr, 15);
 
     // Local struct variable
@@ -72,18 +77,33 @@ fn test_struct_align() {
     print_aligned("local  Vec4:     ", vaddr, 15);
 
     // Global array of aligned struct -- alignment propagated from element type
-    let raddr: usize = ring as usize;
+    let RegionOf(VirtqDesc)::Taken(plain) = region_of(ring) else {
+        RegionOf(VirtqDesc)::Gone => { return; }
+    };
+    let RegionBytes::Assumed(plain_raw) = region_into_bytes(plain) else {};
+    let raddr: usize = region_bytes_address(plain_raw);
+    region_release(plain_raw);
     print_aligned("global ring:     ", raddr, 15);
 
     // Page-aligned ring -- variable-level align(4096) overrides struct-level align(16)
-    let daddr: usize = ring_dma as usize;
+    let RegionOf(VirtqDesc)::Taken(dma) = region_of(ring_dma) else {
+        RegionOf(VirtqDesc)::Gone => { return; }
+    };
+    let RegionBytes::Assumed(dma_raw) = region_into_bytes(dma) else {};
+    let daddr: usize = region_bytes_address(dma_raw);
+    region_release(dma_raw);
     print_aligned("global ring_dma: ", daddr, 4095);
 
     // Tail-padded array: element 0, 1, 2, 3 each 16-byte aligned
-    let p: *u8 = odds as *u8;
-    print_aligned("odds[0]:         ", p as usize, 15);
-    print_aligned("odds[1]:         ", (p + 16) as usize, 15);
-    print_aligned("odds[2]:         ", (p + 32) as usize, 15);
+    let RegionOf(Odd)::Taken(padded) = region_of(odds) else {
+        RegionOf(Odd)::Gone => { return; }
+    };
+    let RegionBytes::Assumed(padded_raw) = region_into_bytes(padded) else {};
+    let p: usize = region_bytes_address(padded_raw);
+    region_release(padded_raw);
+    print_aligned("odds[0]:         ", p, 15);
+    print_aligned("odds[1]:         ", p + 16, 15);
+    print_aligned("odds[2]:         ", p + 32, 15);
 
     uart_puts("done\r\n");
 }

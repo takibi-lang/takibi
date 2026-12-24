@@ -88,9 +88,8 @@ fn renamed_sum(count: usize) -> usize {
 
 // A copy into a local read at two places keeps only the bytes between
 // them; the written byte past them stays the local's own.
-let mut name_table: [Named; 2];
-fn table_pick(i: usize) -> usize {
-    if (i >= 2) { return 0; }
+fn table_pick(name_table: borrow []const Named, i: usize) -> usize {
+    if (i >= name_table.len) { return 0; }
     let mut n: Named = name_table[i];
     n.name[5] = '?';
     if (n.name[5] != '?') { return 77; }
@@ -199,9 +198,10 @@ fn test_struct_array_result() {
 
     // k = 0..3: id k plus 'z' - 'a' = 25 each.
     if (renamed_sum(4) == 106) { uart_puts("written slot ok\r\n"); }
+    let mut name_table: [Named; 2];
     name_table[0] = named(5, 'a');
     name_table[1] = named(6, 'c');
-    if (table_pick(1) == 9 && name_table[1].name[5] == 'h') { uart_puts("short copy ok\r\n"); }
+    if (table_pick(name_table as []const Named, 1) == 9 && name_table[1].name[5] == 'h') { uart_puts("short copy ok\r\n"); }
 
     let mut kept: Named = named(0, 'q');
     if (saved_copy(&kept) == 9 && kept.id == 1 && kept.name[0] == 'a') { uart_puts("saved copy ok\r\n"); }

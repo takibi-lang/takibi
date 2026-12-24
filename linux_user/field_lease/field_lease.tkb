@@ -18,11 +18,13 @@
 // hole: a struct local holding a handle field, read/consumed more than
 // once, or never consumed, purely within the one function that owns it.
 
-affine opaque struct Lease;
-let mut lease_storage: u8;
+use "kernel/lib/atomic_word.tkb";
 
-fn acquire() -> *Lease {
-    return &lease_storage as *Lease;
+affine opaque struct Lease;
+let mut lease_storage: AtomicWord;
+
+fn acquire() -> *Lease !{unsafe} {
+    return unsafe { &lease_storage as *Lease };
 }
 
 fn release(t: sink *Lease) {

@@ -23,8 +23,12 @@
 //   0x00000000   buf4096 address is 4096-byte aligned (lower 12 bits = 0)
 //   0x00000000   local_buf32 address is 32-byte aligned (lower 5 bits = 0)
 
-let mut buf64:   [u8; 64]   align(64);
-let mut buf4096: [u8; 4096] align(4096);
+use "kernel/lib/atomic_word.tkb";
+
+// Atomic words, because a mutable global says what protects it. Only their
+// addresses are used here.
+let mut buf64:   [AtomicWord; 8]   align(64);
+let mut buf4096: [AtomicWord; 512] align(4096);
 
 fn test_align() -> i32 {
     let addr64:   usize = (&buf64)   as usize;

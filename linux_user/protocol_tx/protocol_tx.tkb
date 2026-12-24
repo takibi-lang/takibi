@@ -15,6 +15,8 @@
 // passed by the caller to the wrapper and by the wrapper to the lowering;
 // no global relays them and no owner stores them.
 
+use "kernel/lib/atomic_word.tkb";
+
 const RING: usize = 4;
 
 struct Desc {
@@ -35,26 +37,26 @@ protocol TxRing[inst: usize] retains region(Desc)[b, RING] tx {
 }
 
 // Stand-in for the controller: what the doorbell handed it.
-private let mut rung_base: usize = 0;
-private let mut rung_length: usize = 0;
-private let mut rung_third: usize = 0;
-private let mut polls: usize = 0;
+private let mut rung_base: AtomicWord;
+private let mut rung_length: AtomicWord;
+private let mut rung_third: AtomicWord;
+private let mut polls: AtomicWord;
 
 // The doorbell: runs after the clean and the state change, on InFlight.
 fn submit(s: borrow TxRing_InFlight[b, o, 4, r], tail: u32) !{unsafe} {
     let mut whole: DmaDeviceSpan = TxRing_InFlight_span(s);
     let mut third: DmaDeviceSpan = TxRing_InFlight_span_at(s, 2);
-    rung_base = unsafe { dma_span_address(whole) };
-    rung_length = dma_span_length(whole);
-    rung_third = unsafe { dma_span_address(third) } - rung_base;
+    atomic_word_store(&rung_base, unsafe { dma_span_address(whole) });
+    atomic_word_store(&rung_length, dma_span_length(whole));
+    atomic_word_store(&rung_third, unsafe { dma_span_address(third) } - atomic_word_load(&rung_base));
     uart_puts("doorbell tail ");
     uart_print(tail as usize);
     uart_puts("\n");
 }
 fn completion(s: borrow TxRing_InFlight[b, o, 4, r], every: usize)
         -> TxRing_completion_Raw {
-    polls = polls + 1;
-    if (every > 0 && polls % every == 0) { return TxRing_completion_Raw::Done; }
+    atomic_word_fetch_add(&polls, 1);
+    if (every > 0 && atomic_word_load(&polls) % every == 0) { return TxRing_completion_Raw::Done; }
     return TxRing_completion_Raw::Pending;
 }
 fn reclaim(s: borrow TxRing_InFlight[b, o, 4, r]) { uart_puts("reclaimed\n"); }
@@ -62,17 +64,17 @@ fn reclaim(s: borrow TxRing_InFlight[b, o, 4, r]) { uart_puts("reclaimed\n"); }
 // The ring's owner between requests lives in a global place; its region
 // identity is existential (the slot type closes it).
 struct RingSlot {
-    private mutex: i32;
+    private mutex: AtomicWord;
     private value: Place(exists b: addr. exists o: usize. TxRing_Ready[b, o, 4]);
 }
 private let mut slot: RingSlot;
 
 linear struct SlotGuard[lock: addr] { private flags: usize; }
-fn slot_lock(mutex: *i32 @ lock) -> SlotGuard[lock] {
+fn slot_lock(mutex: &AtomicWord @ lock) -> SlotGuard[lock] {
     let mut guard: SlotGuard[lock] = { 0 };
     return guard;
 }
-fn slot_unlock(mutex: *i32 @ lock, guard: sink SlotGuard[lock]) {}
+fn slot_unlock(mutex: &AtomicWord @ lock, guard: sink SlotGuard[lock]) {}
 
 fn park(ready: TxRing_Ready[b, o, 4]) {
     let guard = slot_lock(&slot.mutex);
@@ -127,11 +129,11 @@ fn app_main() !{unsafe} {
     park(TxRing_init(memory));
     step(7);
     uart_puts("span bytes: ");
-    uart_print(rung_length);
+    uart_print(atomic_word_load(&rung_length));
     uart_puts(", element 2 at +");
-    uart_print(rung_third);
+    uart_print(atomic_word_load(&rung_third));
     uart_puts(", line aligned: ");
-    uart_print(rung_base % 64);
+    uart_print(atomic_word_load(&rung_base) % 64);
     uart_puts("\n");
     step(9);
     let guard = slot_lock(&slot.mutex);

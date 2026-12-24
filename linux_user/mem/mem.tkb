@@ -1,5 +1,6 @@
 // memset / memcpy demo using a stack-allocated [u8; 5] array.
 // Carry this fixture's capacity and initialized prefix across helper calls.
+use "kernel/lib/atomic_word.tkb";
 use "linux_user/common/print.tkb";
 
 fn my_memset(p: borrow uninit [u8; 5..], val: u8, n: {0..<6 as usize})
@@ -25,10 +26,10 @@ fn print_buf(p: *u8, n: isize) {
 
 // GitHub issue #2343: a call runs this body and not LLVM's own comparison,
 // also with a constant length.
-let mut compares: i32;
+let mut compares: AtomicWord;
 
 noinline fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} {
-    compares = compares + 1;
+    atomic_word_fetch_add(&compares, 1);
     for i: usize in 0..<n {
         if (a[i as isize] != b[i as isize]) {
             return 1;
@@ -46,7 +47,7 @@ fn test_memcmp(a: *u8, b: *u8) {
     uart_puts(" ");
     uart_print(differ);
     uart_puts(" calls ");
-    uart_print(compares);
+    uart_print(atomic_word_load(&compares));
     uart_puts("\r\n");
 }
 

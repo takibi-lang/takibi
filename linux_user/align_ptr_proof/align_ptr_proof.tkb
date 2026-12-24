@@ -22,8 +22,6 @@
 const ALIGN_SLOT_SIZE:  isize = 32;
 const ALIGN_SLOT_COUNT: isize = 4;
 
-let mut bufs: [u8; 128] align(32);  // SLOT_COUNT * SLOT_SIZE bytes
-
 fn touch_slot(p: *align(32) u8, v: u8) {
     p[0] = v;
 }
@@ -53,12 +51,11 @@ noinline fn get_i16(p: *align(32) i16) -> i16 {
     return *p;
 }
 
-let mut bytes: [u8; 4] align(32) = {1, 2, 3, 4};
-let mut halves: [i16; 2] align(32) = {1, 7};
-let mut small: [{1..<9 as u8}; 4] align(32) = {2, 2, 2, 2};
-let mut plain: [u8; 4] = {1, 2, 3, 4};
-
 fn test_narrow_store() {
+    let mut bytes: [u8; 4] align(32) = {1, 2, 3, 4};
+    let mut halves: [i16; 2] align(32) = {1, 7};
+    let mut small: [{1..<9 as u8}; 4] align(32) = {2, 2, 2, 2};
+    let mut plain: [u8; 4] = {1, 2, 3, 4};
     put_u8(bytes, 9);
     put_i16(halves, -5);
     put_small(small);
@@ -82,6 +79,8 @@ fn test_narrow_store() {
 }
 
 fn test_align_ptr_proof() {
+    let mut bufs: [u8; 128] align(32);  // SLOT_COUNT * SLOT_SIZE bytes
+    zero_fill(bufs as []u8);
     for i: isize in 0..<ALIGN_SLOT_COUNT {
         touch_slot(bufs + i * ALIGN_SLOT_SIZE, (i as u8) + 10);
     }

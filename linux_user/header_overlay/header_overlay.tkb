@@ -11,8 +11,6 @@ struct packed be Hdr {
     tag: [u8; 4];
 }
 
-let mut frame_bytes: [u8; 12];
-
 fn rewrite(frame: borrow [u8; 8..]) -> u16 {
     let h: &mut Hdr = frame as &mut Hdr;
     h.len = 0x0102;
@@ -25,6 +23,7 @@ fn peek(frame: borrow [u8; 8..]) -> u16 {
 }
 
 fn app_main() {
+    let mut frame_bytes: [u8; 12];
     for i: usize in 0..<12 { frame_bytes[i] = 0; }
     frame_bytes[0] = 0x08;
     frame_bytes[1] = 0x06;

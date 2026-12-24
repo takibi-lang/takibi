@@ -11,9 +11,10 @@ use "kernel/lib/slotmap.tkb";
 use "kernel/lib/freelist.tkb";
 
 const POOL_N: usize = 3;
-let mut pool: SlotMap(POOL_N);
 
 fn app_main() {
+    let mut pool: SlotMap(POOL_N);
+    zero_fill(&pool);
     slotmap_init(&pool);
 
     let a = match slotmap_insert(&pool) {

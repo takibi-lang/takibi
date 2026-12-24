@@ -26,9 +26,6 @@
 // QEMU expected output:
 //   copied=8 eq=yes eq2=no sum=548 ck=61162 part=4
 
-let mut a: [u8; 8];
-let mut b: [u8; 8];
-
 fn sum_slice(s: []u8) -> i32 {
     let mut total: i32 = 0;
     for x in s {
@@ -56,6 +53,9 @@ fn checksum_slice(s: []u8) -> i32 {
 }
 
 fn test_foreach() {
+    let mut a: [u8; 8];
+    let mut b: [u8; 8];
+    zero_fill(b as []u8);
     for i: usize in 0..<8 {
         a[i] = ('A' + i) as u8;
     }

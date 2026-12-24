@@ -27,7 +27,7 @@ fn bounds_forward(limit: usize @ n, index: usize @ k) -> usize where k < n {
     return bounds_value(limit, index);
 }
 
-fn bounds_correlated(data: []usize, prefix: borrow []usize,
+fn bounds_correlated(data: borrow []usize, prefix: borrow []usize,
                      index: usize) -> usize {
     if (prefix.len <= data.len && index < prefix.len) {
         data[index] = 17;

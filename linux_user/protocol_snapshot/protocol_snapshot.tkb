@@ -9,6 +9,8 @@
 // across that answer too. Compiled with --device-semantics-file naming
 // this file.
 
+use "kernel/lib/atomic_word.tkb";
+
 const EVENTS: usize = 4;
 
 struct Ev {
@@ -30,25 +32,25 @@ protocol Evt[inst: usize] retains region(Ev)[b, EVENTS] rx {
     model cells 2;
 }
 
-private let mut polls: usize = 0;
-private let mut resets: usize = 0;
-private let mut released: usize = 0;
+private let mut polls: AtomicWord;
+private let mut resets: AtomicWord;
+private let mut released: AtomicWord;
 
 fn evt_publish(s: borrow Evt_Live[b, o, 4, r]) { uart_puts("published\n"); }
 // The stand-in device has written an entry on every third poll.
 fn evt_poll(s: borrow Evt_Live[b, o, 4, r], value: Ev) -> Evt_evt_poll_Raw {
-    polls = polls + 1;
-    if (polls % 3 == 0) { return Evt_evt_poll_Raw::Entry; }
+    atomic_word_fetch_add(&polls, 1);
+    if (atomic_word_load(&polls) % 3 == 0) { return Evt_evt_poll_Raw::Entry; }
     uart_puts("empty\n");
     return Evt_evt_poll_Raw::Empty;
 }
 fn evt_poll_release(s: borrow Evt_Live[b, o, 4, r]) {
-    released = released + 1;
+    atomic_word_fetch_add(&released, 1);
     uart_puts("entry released\n");
 }
 fn evt_reset(s: borrow Evt_Live[b, o, 4, r]) -> Evt_evt_reset_Raw {
-    resets = resets + 1;
-    if (resets < 2) { uart_puts("busy\n"); return Evt_evt_reset_Raw::Busy; }
+    atomic_word_fetch_add(&resets, 1);
+    if (atomic_word_load(&resets) < 2) { uart_puts("busy\n"); return Evt_evt_reset_Raw::Busy; }
     return Evt_evt_reset_Raw::Quiet;
 }
 fn evt_reclaim(s: borrow Evt_Live[b, o, 4, r]) { uart_puts("reclaimed\n"); }
@@ -88,9 +90,9 @@ fn app_main() {
             let first = take_entry(live, 0);
             let second = take_entry(live, 1);
             uart_puts("entries: ");
-            uart_print(released);
+            uart_print(atomic_word_load(&released));
             uart_puts(", polls: ");
-            uart_print(polls);
+            uart_print(atomic_word_load(&polls));
             uart_puts("\n");
             let ready = drain(live);
             let back = Evt_release(ready);

@@ -13,7 +13,9 @@
 // `@ p` (that record really is process p's), the run-lock guard mint, and
 // the runtime check that a migration sees Full.
 
-private let mut run_lock: i32;
+use "kernel/lib/atomic_word.tkb";
+
+private let mut run_lock: AtomicWord;
 linear view RunGuard[lock: addr];
 
 fn run_lock_take() -> RunGuard[&run_lock] {
@@ -31,8 +33,8 @@ linear struct Pin[p: usize] { private generation: usize @ p; }
 affine struct StackReleased[p: usize] { private generation: usize @ p; }
 
 struct ProcessRecord {
-    generation: usize;
-    cpu: usize;
+    generation: AtomicWord;
+    cpu: AtomicWord;
     private pin: Place(Pin[self]) guarded_by(run_lock);
 }
 
@@ -74,7 +76,7 @@ fn pin_take(owner: borrow Owner[p], cpu: usize) -> PinResult !{unsafe} {
     let previous = place_put(guard, record_of(owner).pin, fresh);
     match previous {
         Place::Empty => {
-            record_of(owner).cpu = cpu;
+            atomic_word_store(&record_of(owner).cpu, cpu);
             run_lock_give(guard);
             return PinResult::Pinned;
         }
@@ -104,7 +106,7 @@ fn migrate(owner: borrow Owner[p], cpu: usize) -> MigrateResult !{unsafe} {
     let current = place_take(guard, record_of(owner).pin);
     match current {
         Place::Empty => {
-            record_of(owner).cpu = cpu;
+            atomic_word_store(&record_of(owner).cpu, cpu);
             run_lock_give(guard);
             return MigrateResult::Moved;
         }
@@ -124,7 +126,7 @@ fn set_affinity(slot: {0..<4 as usize}, cpu: usize) -> MigrateResult {
         run_lock_give(guard);
         return MigrateResult::Refused;
     }
-    records[slot].cpu = cpu;
+    atomic_word_store(&records[slot].cpu, cpu);
     run_lock_give(guard);
     return MigrateResult::Moved;
 }
@@ -151,10 +153,10 @@ fn report(name: *u8, ok: bool) {
 }
 
 fn app_main() !{unsafe} {
-    records[1].generation = 1;
-    records[1].cpu = 0;
+    atomic_word_store(&records[1].generation, 1);
+    atomic_word_store(&records[1].cpu, 0);
     // Action 1: the worker pins itself to CPU 2 and returns to user space.
-    let first = owner_enter(records[1].generation);
+    let first = owner_enter(atomic_word_load(&records[1].generation));
     let pinned = match pin_take(first, 2) {
         PinResult::Pinned => { true }
         PinResult::AlreadyPinned => { false }
@@ -162,41 +164,41 @@ fn app_main() !{unsafe} {
     owner_leave(first);
     report("pin", pinned);
     // Action 2: a timer tick on another CPU tries to move it.
-    let ticked = owner_enter(records[1].generation);
+    let ticked = owner_enter(atomic_word_load(&records[1].generation));
     let refused = match migrate(ticked, 0) {
         MigrateResult::Moved => { false }
         MigrateResult::Refused => { true }
     };
     owner_leave(ticked);
-    report("migration while pinned refused", refused && records[1].cpu == 2);
+    report("migration while pinned refused", refused && atomic_word_load(&records[1].cpu) == 2);
     let affinity_refused = match set_affinity(1, 0) {
         MigrateResult::Moved => { false }
         MigrateResult::Refused => { true }
     };
     report("affinity change while pinned refused",
-           affinity_refused && records[1].cpu == 2);
+           affinity_refused && atomic_word_load(&records[1].cpu) == 2);
     // Action 3: re-entry, a second pin request finds the first.
-    let again = owner_enter(records[1].generation);
+    let again = owner_enter(atomic_word_load(&records[1].generation));
     let duplicate = match pin_take(again, 3) {
         PinResult::Pinned => { false }
         PinResult::AlreadyPinned => { true }
     };
     owner_leave(again);
-    report("second pin refused", duplicate && records[1].cpu == 2);
+    report("second pin refused", duplicate && atomic_word_load(&records[1].cpu) == 2);
     // Action 4: exit; the pin ends after the stack release.
-    let exiting = owner_enter(records[1].generation);
+    let exiting = owner_enter(atomic_word_load(&records[1].generation));
     report("pin released at exit", exit_release(exiting));
     // The slot is unpinned again.
-    let reused = owner_enter(records[1].generation);
+    let reused = owner_enter(atomic_word_load(&records[1].generation));
     let moved = match migrate(reused, 0) {
         MigrateResult::Moved => { true }
         MigrateResult::Refused => { false }
     };
     owner_leave(reused);
-    report("unpinned record moves", moved && records[1].cpu == 0);
+    report("unpinned record moves", moved && atomic_word_load(&records[1].cpu) == 0);
     let affinity_moved = match set_affinity(1, 3) {
         MigrateResult::Moved => { true }
         MigrateResult::Refused => { false }
     };
-    report("unpinned affinity change applies", affinity_moved && records[1].cpu == 3);
+    report("unpinned affinity change applies", affinity_moved && atomic_word_load(&records[1].cpu) == 3);
 }

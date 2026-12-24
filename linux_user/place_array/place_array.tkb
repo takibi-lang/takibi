@@ -7,6 +7,8 @@
 // goes back by its own address; a wrong or doubled one comes back Foreign.
 // What must not compile is in test/test_takibi.ml, "places" and "slots".
 
+use "kernel/lib/atomic_word.tkb";
+
 struct Page { word: usize; }
 
 linear struct Extent[c: addr, c__off: usize, n: usize] {
@@ -144,8 +146,6 @@ must_use variant FrameAlloc {
     Got(exists page: usize. FrameOwner[page]);
 }
 
-private let mut frames: [Frame; 4];
-private let mut frame_tags: [u8; 4];
 
 fn frame_owner_new(f: sink region(Frame)[c, 1], g: usize @ page) -> FrameOwner[page] {
     let mut o: FrameOwner[page] = { f, g };
@@ -183,6 +183,10 @@ fn test_put_back() !{unsafe} {
     // array is not a region backing global (whose name has no use besides
     // its claim, #720): the array and the forgeries both come from the
     // trusted region_bytes_assume mint, as page runs do in the kernel.
+    let mut frames: [Frame; 4] align(16);
+    let mut frame_tags: [u8; 4];
+    zero_fill(frames as []Frame);
+    zero_fill(&frame_tags);
     let RegionBytes::Assumed(whole) = region_bytes_assume((&frames) as usize, 4 * 64) else {};
     let RegionTyped(Frame)::Typed(r) = region_bytes_typed__Frame(whole) else {
         RegionTyped(Frame)::Misaligned(back) => { region_release(back); return; }
@@ -269,7 +273,7 @@ fn test_put_back() !{unsafe} {
 // back to the element it was lent from (GitHub issue #2161).
 linear struct Token[n: usize] { private id: usize @ n; }
 private region let mut token_cells: [u8; 256] align(16);
-let mut token_seen: usize = 0;
+let mut token_seen: AtomicWord;
 
 fn token_new(id: usize @ n) -> Token[n] {
     let mut t: Token[n] = { id };
@@ -292,7 +296,7 @@ fn token_look(a: borrow slots(Token)[b, n], i: usize @ k, j: usize @ m)
         where k < n, m < n {
     match place_borrow(a[i]) {
         Place::Empty => {}
-        Place::Full(t) => { let i = j; token_seen = token_id(t) + i; }
+        Place::Full(t) => { let i = j; atomic_word_store(&token_seen, token_id(t) + i); }
     }
 }
 
@@ -322,7 +326,7 @@ fn test_borrow_index_name() {
     token_store(a, 1, token_new(11));
     token_look_at(a, 0, 1);
     uart_puts("lent token: ");
-    uart_print(token_seen);
+    uart_print(atomic_word_load(&token_seen));
     uart_puts("\ntokens back: ");
     uart_print(token_drain(a));
     uart_puts("\n");

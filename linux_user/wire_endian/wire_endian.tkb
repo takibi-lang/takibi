@@ -45,8 +45,6 @@ struct packed be WireHdrSugar {
     seq: u32;
 }
 
-let mut wire_bytes: [u8; 10];
-
 // GitHub issue #186 follow-up: a top-level `const` of u16be type must be
 // byte-swapped at its OWN compile-time global-initializer evaluation
 // (lib/llvm_gen.ml's gen_global/eval_const), a separate code path from
@@ -69,6 +67,7 @@ fn requires_len(n: {20..<1501 as u16}) -> usize {
 }
 
 fn test_wire_endian() !{unsafe} {
+    let mut wire_bytes: [u8; 10];
     // Wire bytes for magic=0x0806, flags=0x2abc, len=1400 (0x0578), and
     // seq=0x12345678, each stored big-endian (most significant byte first).
     wire_bytes[0] = 0x08; wire_bytes[1] = 0x06;

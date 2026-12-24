@@ -4,6 +4,8 @@
 // regions and merged back. Counts are element counts; no byte sizes appear.
 // What must not compile is in test/test_takibi.ml, "built-in region".
 
+use "kernel/lib/atomic_word.tkb";
+
 struct Node { key: usize; value: usize; }
 
 const NODE_COUNT: usize = 64;
@@ -13,7 +15,7 @@ const NODE_COUNT: usize = 64;
 private region let mut region_arena: [Node; NODE_COUNT];
 
 // A count known only at run time.
-private let mut region_wanted: usize = 10;
+private let mut region_wanted: AtomicWord = atomic_word_initial(10);
 
 fn test_region() {
     let RegionOf(Node)::Taken(nodes) = region_of(region_arena) else {
@@ -30,7 +32,7 @@ fn test_region() {
 
     // A split whose point is only known at run time: the region comes back
     // whole when it does not fit. No trap.
-    match region_split(rest, region_wanted) {
+    match region_split(rest, atomic_word_load(&region_wanted)) {
         RegionSplit(Node)::TooShort(whole) => {
             uart_puts("too many\n");
             region_release(region_merge(first, whole));
@@ -311,6 +313,7 @@ fn test_pins() {
 // Native allocator lifetime regressions: the same exclusive page is returned
 // and reclaimed, never simultaneously owned by two regions or pools.
 struct PoolCounterInjection { words: [usize; 3]; }
+// The pools reach these bytes by address, so they are named only inside `unsafe`.
 struct RecyclingPage align(64) { bytes: [u8; 4096]; }
 private let mut recycling_page: RecyclingPage;
 private let mut recycling_pool: RegionPool(Node);
@@ -319,7 +322,7 @@ private let mut exhaustion_pool: RegionPool(Node);
 fn test_chunk_regrow() !{unsafe} {
     static_assert(sizeof(RegionPool(Node)) == 24, "one durable generation word per pool");
     static_assert(sizeof(RegionReleaseSlot(Node)[p, k]) == 8, "release ownership adds no word");
-    let address: usize = &recycling_page.bytes[0] as usize;
+    let address: usize = unsafe { &recycling_page.bytes[0] as usize };
     let guard = region_pool_lock(&recycling_pool);
     let mut previous_address: usize = 0;
     let mut previous_generation: usize = 0;
@@ -399,7 +402,7 @@ fn test_generation_exhaustion() !{unsafe} {
         RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts("exhaustion: full burned a stamp\n"); return; }
         RegionPoolAlloc(Node)::Allocated(wrong) => { region_free(guard, wrong); region_pool_unlock(guard); uart_puts("exhaustion: unexpected slot\n"); return; }
     }
-    let address: usize = &recycling_page.bytes[0] as usize;
+    let address: usize = unsafe { &recycling_page.bytes[0] as usize };
     let RegionBytes::Assumed(bytes) = region_bytes_assume(address, 4096) else {};
     match region_pool_grow(guard, bytes) {
         RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: growth failed\n"); return; }

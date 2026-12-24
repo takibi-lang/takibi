@@ -1,11 +1,33 @@
 // Mirror the actual logical-current phases of clone, rollback, install and exit.
 // Mints and logical-current selection remain trusted; this is single threaded.
+
+use "kernel/lib/atomic_word.tkb";
+
 enum CurrentPhaseState { Running; Constructing; }
 enum PhaseRecordState { Free; Ready; Running; Constructing; Exited; }
 private linear view CurrentPhase[g: usize, state: CurrentPhaseState];
 struct PhaseRecord { value: usize; generation: usize; state: PhaseRecordState; }
-private let mut phase_records: [PhaseRecord; 2];
-private let mut phase_slot: {0..<2 as usize};
+struct PhaseRecords {
+    slots: [PhaseRecord; 2];
+}
+// Claimed once. The slices below outlive any one owner on purpose, so the
+// bytes are reached by address, inside `unsafe`.
+private region let mut phase_backing: [PhaseRecords; 1];
+let mut phase_backing_address: AtomicWord;
+fn phase_backing_claim() {
+    match region_of(phase_backing) {
+        RegionOf(PhaseRecords)::Gone => {}
+        RegionOf(PhaseRecords)::Taken(whole) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(whole) else {};
+            atomic_word_store(&phase_backing_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+}
+fn phase_records() -> *PhaseRecords !{unsafe} {
+    return unsafe { atomic_word_load(&phase_backing_address) as *PhaseRecords };
+}
+private let mut phase_slot: AtomicWord;
 private inline fn phase_running_mint(generation: usize @ g)
         -> CurrentPhase[g, CurrentPhaseState::Running] {
     return view CurrentPhase[g, CurrentPhaseState::Running];
@@ -15,7 +37,7 @@ private inline fn phase_child_mint(generation: usize @ g)
     return view CurrentPhase[g, CurrentPhaseState::Constructing];
 }
 fn phase_record(current: borrow CurrentPhase[g, state]) -> *PhaseRecord @ g {
-    return &phase_records[phase_slot];
+    return &phase_records().slots[atomic_word_load(&phase_slot) % 2];
 }
 inline fn phase_end(current: sink CurrentPhase[g, state]) {}
 fn phase_running_value(current: borrow CurrentPhase[g, CurrentPhaseState::Running]) -> usize {
@@ -28,8 +50,8 @@ must_use variant PhaseClone {
 fn phase_clone(current: sink CurrentPhase[g, CurrentPhaseState::Running], success: bool) -> PhaseClone !{changes_witness_CurrentPhase} {
     if (success == false) { return PhaseClone::Failed(current); }
     phase_end(current);
-    phase_records[1].state = PhaseRecordState::Constructing;
-    phase_slot = 1;
+    phase_records().slots[1].state = PhaseRecordState::Constructing;
+    atomic_word_store(&phase_slot, 1);
     return PhaseClone::Child(phase_child_mint(2));
 }
 must_use variant PhaseRollback {
@@ -37,10 +59,10 @@ must_use variant PhaseRollback {
 }
 fn phase_rollback(child: sink CurrentPhase[g, CurrentPhaseState::Constructing]) -> PhaseRollback !{changes_witness_CurrentPhase} {
     phase_end(child);
-    phase_records[1].value = 0;
-    phase_records[1].generation = 0;
-    phase_records[1].state = PhaseRecordState::Free;
-    phase_slot = 0;
+    phase_records().slots[1].value = 0;
+    phase_records().slots[1].generation = 0;
+    phase_records().slots[1].state = PhaseRecordState::Free;
+    atomic_word_store(&phase_slot, 0);
     return PhaseRollback::Parent(phase_running_mint(1));
 }
 must_use variant PhaseInstall {
@@ -50,8 +72,8 @@ must_use variant PhaseInstall {
 fn phase_install(child: sink CurrentPhase[g, CurrentPhaseState::Constructing], success: bool) -> PhaseInstall !{changes_witness_CurrentPhase} {
     if (success == false) { return PhaseInstall::Failed(child); }
     phase_end(child);
-    phase_records[0].state = PhaseRecordState::Ready;
-    phase_records[1].state = PhaseRecordState::Running;
+    phase_records().slots[0].state = PhaseRecordState::Ready;
+    phase_records().slots[1].state = PhaseRecordState::Running;
     return PhaseInstall::Installed(phase_running_mint(2));
 }
 must_use variant PhaseExit {
@@ -59,17 +81,18 @@ must_use variant PhaseExit {
 }
 fn phase_exit(child: sink CurrentPhase[g, CurrentPhaseState::Running]) -> PhaseExit !{changes_witness_CurrentPhase} {
     phase_end(child);
-    phase_records[1].state = PhaseRecordState::Exited;
-    phase_slot = 0;
-    phase_records[0].state = PhaseRecordState::Running;
+    phase_records().slots[1].state = PhaseRecordState::Exited;
+    atomic_word_store(&phase_slot, 0);
+    phase_records().slots[0].state = PhaseRecordState::Running;
     return PhaseExit::Parent(phase_running_mint(1));
 }
 fn phase_reset() !{changes_witness_CurrentPhase} {
-    phase_slot = 0;
-    phase_records[0].value = 40; phase_records[0].generation = 1;
-    phase_records[0].state = PhaseRecordState::Running;
-    phase_records[1].value = 80; phase_records[1].generation = 2;
-    phase_records[1].state = PhaseRecordState::Free;
+    phase_backing_claim();
+    atomic_word_store(&phase_slot, 0);
+    phase_records().slots[0].value = 40; phase_records().slots[0].generation = 1;
+    phase_records().slots[0].state = PhaseRecordState::Running;
+    phase_records().slots[1].value = 80; phase_records().slots[1].generation = 2;
+    phase_records().slots[1].state = PhaseRecordState::Free;
 }
 fn phase_demo_rollback() -> usize {
     phase_reset();

@@ -1,11 +1,15 @@
 // Single-core fixed-page allocator core.
 
+use "kernel/lib/atomic_word.tkb";
+
 const PAGE_SIZE: usize = 4096;
 const PAGE_COUNT: usize = 64;
 
-private let mut page_pool: [u8; PAGE_SIZE * PAGE_COUNT] align(4096);
-private let mut page_used: [u8; PAGE_COUNT];
-private let mut next_generation: usize = 1;
+struct Page align(4096) { bytes: [u8; PAGE_SIZE]; }
+private let mut page_pool: [Page; PAGE_COUNT]
+    owned_by(PageOwner.index, 1);
+private let mut page_used: [AtomicWord; PAGE_COUNT];
+private let mut next_generation: AtomicWord = atomic_word_initial(1);
 
 private linear struct PageOwner[allocation: usize] {
     private index: {0..<PAGE_COUNT as usize};
@@ -26,16 +30,16 @@ fn page_owner_new(index: {0..<PAGE_COUNT as usize},
 
 fn page_pool_init() {
     for i: usize in 0..<PAGE_COUNT {
-        page_used[i] = 0;
+        atomic_word_store(&page_used[i], 0);
     }
 }
 
 fn page_alloc() -> PageAllocResult {
     for i: usize in 0..<PAGE_COUNT {
-        if (page_used[i] == 0) {
-            page_used[i] = 1;
-            let generation: usize = next_generation;
-            next_generation = next_generation + 1;
+        if (atomic_word_load(&page_used[i]) == 0) {
+            atomic_word_store(&page_used[i], 1);
+            let generation: usize = atomic_word_load(&next_generation);
+            atomic_word_fetch_add(&next_generation, 1);
             return PageAllocResult::Allocated(page_owner_new(i, generation));
         }
     }
@@ -54,18 +58,9 @@ fn page_generation(owner: borrow PageOwner[allocation]) -> usize {
 fn page_bytes(owner: borrow PageOwner[allocation])
         -> [u8; PAGE_SIZE..] @ allocation {
     // 63 * 4096 = 258048, so every page start is below 258049.
-    let offset: {0..<258049 as usize} = owner.index * PAGE_SIZE;
-    let pool = page_pool as [u8; 262144..];
-    let bytes: []u8 = pool[offset..<offset + 4096];
-    if (bytes.len >= 4096) {
-        return bytes;
-    }
-    // owner.index proves this branch unreachable.  This fallback records a
-    // current interval-inference limitation: the checker does not yet carry
-    // the tail slice's 4096-byte minimum directly from offset's upper bound.
-    return pool[0..<4096];
+    return page_pool[owner.index].bytes as [u8; PAGE_SIZE..];
 }
 
 fn page_free(owner: sink PageOwner[allocation]) {
-    page_used[owner.index] = 0;
+    atomic_word_store(&page_used[owner.index], 0);
 }

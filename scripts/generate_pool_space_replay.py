@@ -40,7 +40,6 @@ def main():
         if size <= 0 or int(row['alignment']) != 8:
             parser.error('unexpected payload size or alignment')
         out.append(f'struct Replay_{name} align(8) {{ bytes: [u8; {size}]; }}\n')
-    out.append('private let mut replay_words: [ReplayWords; REPLAY_MAX];\n')
     for row in rows[1:]:
         name = row['name']
         body = re.sub(r'\bT:\s*type,\s*', '', template)

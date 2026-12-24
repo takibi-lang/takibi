@@ -13,7 +13,6 @@ private let mut replay_fd_context: RegionPool(Replay_fd_context);
 private let mut replay_fd_block: RegionPool(Replay_fd_block);
 private let mut replay_object: RegionPool(Replay_object);
 private let mut replay_process: IntrusivePool(Replay_process);
-private let mut replay_process_words: [IntrusiveOwnerParts; REPLAY_MAX];
 must_use variant ReplayProcessAllocation { Failed; Ready(IntrusiveOwnerParts); }
 
 fn replay_row(name: *u8, count: usize, phase: *u8, object_bytes: usize,
@@ -64,6 +63,8 @@ private fn replay_process_free(words: IntrusiveOwnerParts) {
 }
 
 private fn replay_process_run(count: usize) {
+    let mut replay_process_words: [IntrusiveOwnerParts; REPLAY_MAX];
+    zero_fill(&replay_process_words);
     intrusive_pool_init(&replay_process);
     replay_process_row(count, "empty");
     for index: usize in 0..<REPLAY_MAX {

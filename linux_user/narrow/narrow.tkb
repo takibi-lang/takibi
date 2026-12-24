@@ -25,16 +25,16 @@
 //
 // QEMU expected output: ABCDEFGH\r\n
 
-let mut narrow_buf: [u8; 8];
+struct NarrowBuffer { bytes: [u8; 8]; }
 
 // Function requiring a refined-type argument. Without narrowing, i32 cannot be passed directly.
-fn write_entry(i: {0..<8 as usize}, c: u8) {
-    narrow_buf[i] = c;  // bounds check elided (TypeRefined proves safety)
+fn write_entry(narrow: borrow &mut NarrowBuffer, i: {0..<8 as usize}, c: u8) {
+    narrow.bytes[i] = c;  // bounds check elided (TypeRefined proves safety)
 }
 
-fn narrow_print_buf() {
+fn narrow_print_buf(narrow: borrow &mut NarrowBuffer) {
     for i: usize in 0..<8 {
-        uart_putc(narrow_buf[i]);  // i: {0..<8} -> bounds check elided
+        uart_putc(narrow.bytes[i]);  // i: {0..<8} -> bounds check elided
     }
     uart_putc('\r');
     uart_putc('\n');
@@ -42,30 +42,32 @@ fn narrow_print_buf() {
 
 // Caller treats v as "some external input (type i32, unknown range)".
 // The if-condition performs a runtime check; in the then-branch v is narrowed to {0..<8}.
-fn fill_from_unknown(v: i32, c: u8) {
+fn fill_from_unknown(narrow: borrow &mut NarrowBuffer, v: i32, c: u8) {
     if (v >= 0 && v < 8) {
         // Inside here, v is typed as {0..<8}; `as usize` infers {0..<8 as
         // usize} automatically (issue #72) -- no explicit range to restate.
-        write_entry(v as usize, c);   // pass to refined argument: compiles OK (already narrowed)
-        narrow_buf[v as usize] = c;   // direct array access: bounds check elided
+        write_entry(narrow, v as usize, c);   // pass to refined argument: compiles OK (already narrowed)
+        narrow.bytes[v as usize] = c;   // direct array access: bounds check elided
     }
     // Outside the if-block, v is i32 again (narrowing does not escape the block)
 }
 
 fn test_narrow() -> i32 {
+    let mut narrow: NarrowBuffer;
+    zero_fill(&narrow);
     // Pass each index 0 to 7 as "external input" and write
-    fill_from_unknown(0, 'A');
-    fill_from_unknown(1, 'B');
-    fill_from_unknown(2, 'C');
-    fill_from_unknown(3, 'D');
-    fill_from_unknown(4, 'E');
-    fill_from_unknown(5, 'F');
-    fill_from_unknown(6, 'G');
-    fill_from_unknown(7, 'H');
+    fill_from_unknown(&narrow, 0, 'A');
+    fill_from_unknown(&narrow, 1, 'B');
+    fill_from_unknown(&narrow, 2, 'C');
+    fill_from_unknown(&narrow, 3, 'D');
+    fill_from_unknown(&narrow, 4, 'E');
+    fill_from_unknown(&narrow, 5, 'F');
+    fill_from_unknown(&narrow, 6, 'G');
+    fill_from_unknown(&narrow, 7, 'H');
     // Out-of-range values are rejected by the if-check (buf remains unchanged)
-    fill_from_unknown(-1, 'X');
-    fill_from_unknown(8, 'X');
-    narrow_print_buf();
+    fill_from_unknown(&narrow, -1, 'X');
+    fill_from_unknown(&narrow, 8, 'X');
+    narrow_print_buf(&narrow);
     return 0;
 }
 

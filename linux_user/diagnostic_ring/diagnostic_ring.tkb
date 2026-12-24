@@ -26,8 +26,6 @@ struct DiagnosticReservation {
     base: usize;
 }
 
-let mut diagnostic_test_ring: DiagnosticRing;
-
 // Atomic intrinsics take integer addresses. Array-element address syntax is
 // intentionally unavailable, so these two helpers are the narrow raw-pointer
 // boundary required regardless of bounds checking; callers validate the
@@ -121,6 +119,8 @@ fn diagnostic_valid_count(ring: *DiagnosticRing,
 }
 
 fn app_main() !{unsafe} {
+    let mut diagnostic_test_ring: DiagnosticRing;
+    zero_fill(&diagnostic_test_ring);
     // Model ordinary code interrupted between reservation and commit. The
     // nested record commits first, but both retain their own sequence/slot.
     let mut outer: DiagnosticReservation = diagnostic_begin(&diagnostic_test_ring, 0);

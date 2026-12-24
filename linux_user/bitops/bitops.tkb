@@ -65,9 +65,8 @@ fn test_bitops() -> i32 {
 // the type of the other operand, so an unsigned value is compared, divided
 // and shifted as unsigned, at its own width.
 struct Clamped { before: [u8; 16]; st: [u8; 8]; after: [u8; 16]; }
-let mut clamped: Clamped;
 
-noinline fn clamp_store(i: usize) { clamped.st[min(min(7, 9), i)] = 77; }
+noinline fn clamp_store(clamped: &mut Clamped, i: usize) { clamped.st[min(min(7, 9), i)] = 77; }
 noinline fn limit_above(i: u32) -> bool { return min(8, 9) > i; }
 noinline fn ones_above(i: usize) -> bool { return ~0 > i; }
 noinline fn ones_shift(i: {0..<32 as u32}) -> u32 { return ~0 >> i; }
@@ -80,7 +79,7 @@ noinline fn half_not(i: u16) -> u32 { return (~i) as u32; }
 // GitHub issue #2314: the same at a refined type. The 32-bit product is 0.
 noinline fn refined_product() -> {4294967296..<4294967297 as u64} { return 65536 * 65536; }
 noinline fn refined_divide(n: u64) -> u64 { return n / refined_product(); }
-noinline fn refined_index(v: u8) {
+noinline fn refined_index(clamped: &mut Clamped, v: u8) {
     let i: {0..<8 as u64} = 65536 * 65536 - 4294967290;
     clamped.st[i as {0..<8 as usize}] = v;
 }
@@ -91,7 +90,9 @@ noinline fn cast_divide(n: usize) -> usize { return n / ((65536 * 65536) as usiz
 fn test_literal_operands() {
     let mut wrong: i32 = 0;
     let far: usize = 0 - 9;
-    clamp_store(far);
+    let mut clamped: Clamped;
+    zero_fill(&clamped);
+    clamp_store(&clamped, far);
     if (clamped.st[7] != 77 || clamped.before[7] != 0) { wrong |= 0x01; }
     if (limit_above(4294967295)) { wrong |= 0x02; }
     if (ones_above(5) == false) { wrong |= 0x04; }
@@ -102,7 +103,7 @@ fn test_literal_operands() {
     if (byte_not(247)) { wrong |= 0x80; }
     if (half_not(0xFFF0) != 15) { wrong |= 0x100; }
     if (refined_divide(0x500000000) != 5) { wrong |= 0x200; }
-    refined_index(42);
+    refined_index(&clamped, 42);
     if (clamped.st[6] != 42) { wrong |= 0x400; }
     if (cast_divide(0x200000000) != 2) { wrong |= 0x800; }
     uart_println_hex(wrong);    // 0x00000000
@@ -111,9 +112,8 @@ fn test_literal_operands() {
 // GitHub issue #1752: `+ - * <<` of a u8, u16 or i8 wrap at that width before
 // a wider use, as they do when the result is stored first.
 struct Wrapped { buf: [u8; 256]; after: [u8; 1024]; }
-let mut wrapped: Wrapped;
-noinline fn sum_store(a: u8, b: u8) { wrapped.buf[(a + b) as {0..<256 as usize}] = 1; }
-noinline fn shift_store(a: u8) { wrapped.buf[(a << 2) as {0..<256 as usize}] = 1; }
+noinline fn sum_store(wrapped: &mut Wrapped, a: u8, b: u8) { wrapped.buf[(a + b) as {0..<256 as usize}] = 1; }
+noinline fn shift_store(wrapped: &mut Wrapped, a: u8) { wrapped.buf[(a << 2) as {0..<256 as usize}] = 1; }
 noinline fn sum_wide(a: u8, b: u8) -> u32 { return (a + b) as u32; }
 noinline fn difference(a: u8, b: u8) -> usize { return (a - b) as usize; }
 noinline fn product(a: u16, b: u16) -> u32 { return (a * b) as u32; }
@@ -123,9 +123,11 @@ noinline fn signed_sum(a: i8, b: i8) -> bool { return (a + b) < 0; }
 
 fn test_narrow_results() {
     let mut wrong: i32 = 0;
-    sum_store(200, 100);
+    let mut wrapped: Wrapped;
+    zero_fill(&wrapped);
+    sum_store(&wrapped, 200, 100);
     if (wrapped.buf[44] != 1 || wrapped.after[44] != 0) { wrong |= 0x01; }
-    shift_store(255);
+    shift_store(&wrapped, 255);
     if (wrapped.buf[252] != 1 || wrapped.after[764] != 0) { wrong |= 0x02; }
     if (sum_wide(200, 100) != 44) { wrong |= 0x04; }
     if (difference(1, 2) != 255) { wrong |= 0x08; }
@@ -139,8 +141,7 @@ fn test_narrow_results() {
 // GitHub issues #1753, #2316, #2399: the source type decides how a value is
 // extended, and an address of literals is computed at usize.
 struct Extended { buf: [u8; 8]; }
-let mut extended: Extended;
-noinline fn high_index(x: {2147483648..<2147483656 as u32}, v: u8) {
+noinline fn high_index(extended: &mut Extended, x: {2147483648..<2147483656 as u32}, v: u8) {
     extended.buf[((x as i64) - 2147483648) as usize] = v;
 }
 noinline fn last_divide(n: i64, x: {4294967295..<4294967296 as u32}) -> i64 { return n / ((x as i64) + 1); }
@@ -151,7 +152,9 @@ noinline fn literal_address() -> usize { return ((65536 * 65537) as *u8) as usiz
 
 fn test_extension() {
     let mut wrong: i32 = 0;
-    high_index(2147483651, 42);
+    let mut extended: Extended;
+    zero_fill(&extended);
+    high_index(&extended, 2147483651, 42);
     if (extended.buf[3] != 42) { wrong |= 0x01; }
     if (last_divide(8589934592, 4294967295) != 2) { wrong |= 0x02; }
     if (signed_wide(-128) != 18446744073709551488) { wrong |= 0x04; }

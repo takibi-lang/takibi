@@ -3,11 +3,11 @@
 // Struct payloads bind as references into the variant's storage, scalar
 // payloads by value. The refusals are in test/test_takibi.ml.
 
-struct Image { bytes: []u8; length: usize; }
+let storage: [u8; 8] = { 7, 0, 0, 0, 3, 0, 0, 0 };
+
+struct Image { bytes: []const u8; length: usize; }
 struct Pair { primary: Image; interpreter: Image; }
 must_use variant Resolved { Missing; Single(Image); Double(Pair); Code(usize); }
-
-let mut storage: [u8; 8];
 
 fn first_byte(image: borrow &Image) -> usize {
     let bytes = image.bytes;
@@ -42,8 +42,6 @@ fn discharge(resolved: Resolved) {
 }
 
 fn app_main() {
-    storage[0] = 7;
-    storage[4] = 3;
     let mut single_image: Image = { storage[0..<4], 10 };
     let mut single: Resolved = Resolved::Single(single_image);
     uart_puts("single (7 + 10): ");

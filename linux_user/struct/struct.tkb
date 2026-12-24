@@ -27,12 +27,12 @@ fn rect_area(r: *Rect) -> i32 {
     return r.w * r.h;
 }
 
-let mut g: Point = {10, 20};
-let mut points: [Point; 2];
+let g: Point = {10, 20};
 
 fn test_struct() {
+    let mut copy: Point = g;
     uart_puts("global sum: ");
-    uart_print(point_sum(&g));
+    uart_print(point_sum(&copy));
     uart_puts("\r\n");
 
     let mut p: Point = {3, 4};
@@ -52,6 +52,7 @@ fn test_struct() {
     uart_print(rect_area(&r));
     uart_puts("\r\n");
 
+    let mut points: [Point; 2] = { { 0, 0 }, { 0, 0 } };
     points[0].x = 7;
     points[0].y = 8;
     points[1].x = 10;

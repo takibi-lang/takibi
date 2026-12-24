@@ -2,11 +2,9 @@
 use "kernel/drivers/serial/terminal.tkb";
 use "kernel/drivers/serial/terminal_echo_ring.tkb";
 
-private let mut policy_echo: TerminalEchoState;
-private let mut policy_settings: TerminalSettings;
 
-private fn policy_echo_read() -> TerminalEchoReadResult {
-    let (byte, found) = terminal_echo_state_read(&policy_echo);
+private fn policy_echo_read(policy_echo: borrow &mut TerminalEchoState) -> TerminalEchoReadResult {
+    let (byte, found) = terminal_echo_state_read(policy_echo);
     if (found == false) { return TerminalEchoReadResult::Empty; }
     return TerminalEchoReadResult::Byte(byte);
 }
@@ -16,6 +14,10 @@ private fn policy_word(bytes: borrow [u8; 36..], field: {0..<4 as usize}, word: 
 }
 
 fn check_terminal_policy() {
+    let mut policy_echo: TerminalEchoState;
+    let mut policy_settings: TerminalSettings;
+    zero_fill(&policy_echo);
+    zero_fill(&policy_settings);
     let mut settings: [u8; 36];
     for index: usize in 0..<36 { settings[index] = terminal_settings_byte(&policy_settings, index); }
     policy_word(settings as [u8; 36..], 0, 0x1500);
@@ -173,7 +175,7 @@ fn check_terminal_policy() {
         TerminalEchoPushResult::Full => { compact = false; }
     }
     for index: usize in 0..<4094 {
-        match policy_echo_read() {
+        match policy_echo_read(&policy_echo) {
             TerminalEchoReadResult::Byte(value) => { if (value != 65) { compact = false; } }
             TerminalEchoReadResult::Empty => { compact = false; }
         }
@@ -181,7 +183,7 @@ fn check_terminal_policy() {
     for index: usize in 0..<98256 {
         let mut expected: u8 = 8;
         if (index % 3 == 1) { expected = 32; }
-        match policy_echo_read() {
+        match policy_echo_read(&policy_echo) {
             TerminalEchoReadResult::Byte(value) => { if (value != expected) { compact = false; } }
             TerminalEchoReadResult::Empty => { compact = false; }
         }

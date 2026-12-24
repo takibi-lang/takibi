@@ -7,26 +7,29 @@ use "linux_user/common_linux/uart.tkb";
 // cut short, and with a slide number, line or key that leads nowhere. Each
 // line names its case; slide_deck.expected is the verdict.
 
-let mut file = embed_file("linux_user/build/slides/deck.tks");
+let file = embed_file("linux_user/build/slides/deck.tks");
 
 // 32 + 3 * 153664, the three test slides.
 const SLIDE_FILE_BYTES: usize = 461024;
 
-fn put_word(at: usize, value: u32) {
+// The copy whose header the cases change.
+struct Deck { bytes: [u8; SLIDE_FILE_BYTES]; }
+
+fn put_word(copy: borrow &mut Deck, at: usize, value: u32) {
     let mut rest: u32 = value;
     for k: usize in 0..<4 {
         let index: usize = at + k;
         if (index < 32) {
-            file[index] = (rest & 255) as u8;
+            copy.bytes[index] = (rest & 255) as u8;
         }
         rest = rest / 256;
     }
 }
 
-fn say(name: *u8, length: usize) {
+fn say(copy: borrow &mut Deck, name: *u8, length: usize) {
     uart_puts(name);
     uart_puts(": ");
-    let whole = file as []const u8;
+    let whole = copy.bytes as []const u8;
     if (length > whole.len) { uart_puts("test error\n"); return; }
     match slide_deck_open(whole[0..<length]) {
         SlideDeckOpen::Ready(deck) => {
@@ -52,10 +55,10 @@ fn say(name: *u8, length: usize) {
 }
 
 // One header word changed, opened, and put back.
-fn changed(name: *u8, at: usize, value: u32, right: u32) {
-    put_word(at, value);
-    say(name, SLIDE_FILE_BYTES);
-    put_word(at, right);
+fn changed(copy: borrow &mut Deck, name: *u8, at: usize, value: u32, right: u32) {
+    put_word(copy, at, value);
+    say(copy, name, SLIDE_FILE_BYTES);
+    put_word(copy, at, right);
 }
 
 fn show_word(name: *u8, word: SlideWord) {
@@ -84,16 +87,16 @@ fn show_key(name: *u8, key: SlideKey) {
 
 // A file of one slide, 9x2 at 1 bit and 3 bytes a line: 32 + 8 + 6 bytes, over
 // the first bytes of the same array. The last thing the test does.
-fn one_bit() {
-    put_word(8, 1);
-    put_word(12, 9);
-    put_word(16, 2);
-    put_word(20, 3);
-    put_word(24, 1);
-    put_word(28, 46);
-    say("one bit", 46);
-    say("one bit, short", 45);
-    let bytes = file as []const u8;
+fn one_bit(copy: borrow &mut Deck) {
+    put_word(copy, 8, 1);
+    put_word(copy, 12, 9);
+    put_word(copy, 16, 2);
+    put_word(copy, 20, 3);
+    put_word(copy, 24, 1);
+    put_word(copy, 28, 46);
+    say(copy, "one bit", 46);
+    say(copy, "one bit, short", 45);
+    let bytes = copy.bytes as []const u8;
     let SlideDeckOpen::Ready(opened) = slide_deck_open(bytes) else {
         _ => { uart_puts("test error\n"); return; }
     };
@@ -111,32 +114,35 @@ fn one_bit() {
 }
 
 fn app_main() {
+    let mut copy: Deck;
+    zero_fill(copy.bytes as []u8);
+    if (slice_copy(copy.bytes as []u8, file as []const u8) != SLIDE_FILE_BYTES) { return; }
     let whole: usize = SLIDE_FILE_BYTES;
-    say("whole", whole);
-    say("one byte short", whole - 1);
-    say("header alone", 32);
-    say("half a header", 31);
-    say("empty", 0);
-    changed("magic", 0, 0x4C534B55, SLIDE_MAGIC);
-    changed("version", 4, 2, SLIDE_VERSION);
-    changed("no slides", 8, 0, 3);
-    changed("65 slides", 8, 65, 3);
-    changed("most slides", 8, 0xFFFFFFFF, 3);
-    changed("two slides, length of three", 8, 2, 3);
-    changed("no width", 12, 0, 640);
-    changed("width past the stride", 12, 641, 640);
-    changed("widest", 12, 0xFFFFFFFF, 640);
-    changed("no height", 16, 0, 480);
-    changed("height", 16, 481, 480);
-    changed("highest", 16, 0xFFFFFFFF, 480);
-    changed("short stride", 20, 319, 320);
-    changed("longest stride", 20, 0xFFFFFFFF, 320);
-    changed("depth 2", 24, 2, 4);
-    changed("depth 1, length of 4", 24, 1, 4);
-    changed("length", 28, 0xFFFFFFFF, SLIDE_FILE_BYTES as u32);
-    say("whole again", whole);
+    say(&copy, "whole", whole);
+    say(&copy, "one byte short", whole - 1);
+    say(&copy, "header alone", 32);
+    say(&copy, "half a header", 31);
+    say(&copy, "empty", 0);
+    changed(&copy, "magic", 0, 0x4C534B55, SLIDE_MAGIC);
+    changed(&copy, "version", 4, 2, SLIDE_VERSION);
+    changed(&copy, "no slides", 8, 0, 3);
+    changed(&copy, "65 slides", 8, 65, 3);
+    changed(&copy, "most slides", 8, 0xFFFFFFFF, 3);
+    changed(&copy, "two slides, length of three", 8, 2, 3);
+    changed(&copy, "no width", 12, 0, 640);
+    changed(&copy, "width past the stride", 12, 641, 640);
+    changed(&copy, "widest", 12, 0xFFFFFFFF, 640);
+    changed(&copy, "no height", 16, 0, 480);
+    changed(&copy, "height", 16, 481, 480);
+    changed(&copy, "highest", 16, 0xFFFFFFFF, 480);
+    changed(&copy, "short stride", 20, 319, 320);
+    changed(&copy, "longest stride", 20, 0xFFFFFFFF, 320);
+    changed(&copy, "depth 2", 24, 2, 4);
+    changed(&copy, "depth 1, length of 4", 24, 1, 4);
+    changed(&copy, "length", 28, 0xFFFFFFFF, SLIDE_FILE_BYTES as u32);
+    say(&copy, "whole again", whole);
 
-    let bytes = file as []const u8;
+    let bytes = copy.bytes as []const u8;
     let SlideDeckOpen::Ready(opened) = slide_deck_open(bytes) else {
         _ => { uart_puts("test error\n"); return; }
     };
@@ -160,5 +166,5 @@ fn app_main() {
     show_key("f on 2", slide_key(deck, 2, 0x66));
     show_key("x on 1", slide_key(deck, 1, 0x78));
     show_key("return on 1", slide_key(deck, 1, 0x0D));
-    one_bit();
+    one_bit(&copy);
 }

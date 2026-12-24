@@ -35,6 +35,7 @@
 // story of why this matters (issue #207's real double-free bugs were
 // only found via a multi-hour hardware bisection, with no fast test
 // exercising the actual library in between).
+use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/freelist.tkb";
 
 // The payload layer, Freelist(T, N), lives here since kernel/lib/freelist.tkb
@@ -75,12 +76,33 @@ struct Point {
 }
 
 const USIZE_POOL_N: usize = 3;
-private let mut usize_pool: Freelist(usize, USIZE_POOL_N);
-private let mut usize_data_store: [usize; USIZE_POOL_N];
+
 
 const POINT_POOL_N: usize = 2;
-private let mut point_pool: Freelist(Point, POINT_POOL_N);
-private let mut point_data_store: [Point; POINT_POOL_N];
+struct DataStores {
+    usizes: [usize; USIZE_POOL_N];
+    points: [Point; POINT_POOL_N];
+    usize_pool: Freelist(usize, USIZE_POOL_N);
+    point_pool: Freelist(Point, POINT_POOL_N);
+}
+// Claimed once. The slices below outlive any one owner on purpose, so the
+// bytes are reached by address, inside `unsafe`.
+private region let mut data_stores: [DataStores; 1];
+let mut data_stores_address: AtomicWord;
+fn data_stores_claim() {
+    match region_of(data_stores) {
+        RegionOf(DataStores)::Gone => {}
+        RegionOf(DataStores)::Taken(whole) => {
+            let RegionBytes::Assumed(raw) = region_into_bytes(whole) else {};
+            atomic_word_store(&data_stores_address, region_bytes_address(raw));
+            region_release(raw);
+        }
+    }
+}
+fn stores() -> *DataStores !{unsafe} {
+    return unsafe { atomic_word_load(&data_stores_address) as *DataStores };
+}
+
 
 // Dedicated single-slot pool for freelist_owner_into_parts()'s own round
 // trip -- kept separate from usize_pool/point_pool below so this probe
@@ -95,9 +117,15 @@ private let mut point_data_store: [Point; POINT_POOL_N];
 // mm/address_space.tkb/kernel/net/tcp.tkb's own real (SlotMap-wrapping)
 // use of it, all only exercised by a full RPi5 hardware boot.
 const PARTS_POOL_N: usize = 1;
-private let mut parts_pool: FreelistCore(PARTS_POOL_N);
 
-fn app_main() {
+fn app_main() !{unsafe} {
+    data_stores_claim();
+    let usize_data = unsafe { stores().usizes as []usize };
+    let point_data = unsafe { stores().points as []Point };
+    let usize_pool: &mut Freelist(usize, USIZE_POOL_N) = unsafe { &stores().usize_pool };
+    let point_pool: &mut Freelist(Point, POINT_POOL_N) = unsafe { &stores().point_pool };
+    let mut parts_pool: FreelistCore(PARTS_POOL_N);
+    zero_fill(&parts_pool);
     freelist_core_init(&parts_pool);
     let probe = match freelist_core_insert(&parts_pool) {
         FreelistPopResult::Empty => { uart_puts("parts probe alloc failed\n"); return; }
@@ -141,37 +169,37 @@ fn app_main() {
         }
     }
 
-    freelist_init(&usize_pool, usize_data_store as []usize);
+    freelist_init(usize_pool, usize_data);
 
-    let a = match freelist_insert(&usize_pool) {
+    let a = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => { uart_puts("alloc a failed\n"); return; }
         FreelistPopResult::Exhausted => { uart_puts("alloc a failed\n"); return; }
         FreelistPopResult::Popped(o) => { o }
     };
-    let b = match freelist_insert(&usize_pool) {
+    let b = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
             uart_puts("alloc b failed\n");
-            freelist_remove(&usize_pool, a);
+            freelist_remove(usize_pool, a);
             return;
         }
         FreelistPopResult::Exhausted => {
             uart_puts("alloc b failed\n");
-            freelist_remove(&usize_pool, a);
+            freelist_remove(usize_pool, a);
             return;
         }
         FreelistPopResult::Popped(o) => { o }
     };
-    let c = match freelist_insert(&usize_pool) {
+    let c = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
             uart_puts("alloc c failed\n");
-            freelist_remove(&usize_pool, a);
-            freelist_remove(&usize_pool, b);
+            freelist_remove(usize_pool, a);
+            freelist_remove(usize_pool, b);
             return;
         }
         FreelistPopResult::Exhausted => {
             uart_puts("alloc c failed\n");
-            freelist_remove(&usize_pool, a);
-            freelist_remove(&usize_pool, b);
+            freelist_remove(usize_pool, a);
+            freelist_remove(usize_pool, b);
             return;
         }
         FreelistPopResult::Popped(o) => { o }
@@ -185,37 +213,37 @@ fn app_main() {
     uart_print(freelist_owner_index(c));
     uart_puts("\n");
 
-    *freelist_ref(&usize_pool, a) = 10;
-    *freelist_ref(&usize_pool, b) = 20;
-    *freelist_ref(&usize_pool, c) = 30;
+    *freelist_ref(usize_pool, a) = 10;
+    *freelist_ref(usize_pool, b) = 20;
+    *freelist_ref(usize_pool, c) = 30;
 
-    freelist_remove(&usize_pool, a);
-    freelist_remove(&usize_pool, b);
+    freelist_remove(usize_pool, a);
+    freelist_remove(usize_pool, b);
 
-    let r1 = match freelist_insert(&usize_pool) {
+    let r1 = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
             uart_puts("reuse 1 failed\n");
-            freelist_remove(&usize_pool, c);
+            freelist_remove(usize_pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
             uart_puts("reuse 1 failed\n");
-            freelist_remove(&usize_pool, c);
+            freelist_remove(usize_pool, c);
             return;
         }
         FreelistPopResult::Popped(o) => { o }
     };
-    let r2 = match freelist_insert(&usize_pool) {
+    let r2 = match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => {
             uart_puts("reuse 2 failed\n");
-            freelist_remove(&usize_pool, r1);
-            freelist_remove(&usize_pool, c);
+            freelist_remove(usize_pool, r1);
+            freelist_remove(usize_pool, c);
             return;
         }
         FreelistPopResult::Exhausted => {
             uart_puts("reuse 2 failed\n");
-            freelist_remove(&usize_pool, r1);
-            freelist_remove(&usize_pool, c);
+            freelist_remove(usize_pool, r1);
+            freelist_remove(usize_pool, c);
             return;
         }
         FreelistPopResult::Popped(o) => { o }
@@ -228,84 +256,84 @@ fn app_main() {
     uart_puts("\n");
 
     uart_puts("stale before reset (r1 sees b's old 20, r2 sees a's old 10): ");
-    uart_print(*freelist_ref(&usize_pool, r1));
+    uart_print(*freelist_ref(usize_pool, r1));
     uart_puts(" ");
-    uart_print(*freelist_ref(&usize_pool, r2));
+    uart_print(*freelist_ref(usize_pool, r2));
     uart_puts("\n");
 
-    *freelist_ref(&usize_pool, r1) = 100;
-    *freelist_ref(&usize_pool, r2) = 200;
+    *freelist_ref(usize_pool, r1) = 100;
+    *freelist_ref(usize_pool, r2) = 200;
     uart_puts("after reset: ");
-    uart_print(*freelist_ref(&usize_pool, r1));
+    uart_print(*freelist_ref(usize_pool, r1));
     uart_puts(" ");
-    uart_print(*freelist_ref(&usize_pool, r2));
+    uart_print(*freelist_ref(usize_pool, r2));
     uart_puts("\n");
 
-    match freelist_insert(&usize_pool) {
+    match freelist_insert(usize_pool) {
         FreelistPopResult::Empty => { uart_puts("usize pool exhausted as expected\n"); }
         FreelistPopResult::Exhausted => { uart_puts("usize pool out of generations\n"); }
         FreelistPopResult::Popped(o) => {
             uart_puts("unexpected extra usize allocation\n");
-            freelist_remove(&usize_pool, o);
+            freelist_remove(usize_pool, o);
         }
     }
 
-    freelist_remove(&usize_pool, r1);
-    freelist_remove(&usize_pool, r2);
-    freelist_remove(&usize_pool, c);
+    freelist_remove(usize_pool, r1);
+    freelist_remove(usize_pool, r2);
+    freelist_remove(usize_pool, c);
 
     // Second instantiation of the same template, a struct payload AND a
     // different capacity (N=2 vs N=3 above) -- proves genericity works
     // beyond primitive scalars and beyond a single fixed size, and that
     // field access through freelist_ref's returned pointer needs no
     // explicit deref (the exact shape a real 4KB-page pool would rely on).
-    freelist_init(&point_pool, point_data_store as []Point);
+    freelist_init(point_pool, point_data);
 
-    let p1 = match freelist_insert(&point_pool) {
+    let p1 = match freelist_insert(point_pool) {
         FreelistPopResult::Empty => { uart_puts("alloc p1 failed\n"); return; }
         FreelistPopResult::Exhausted => { uart_puts("alloc p1 failed\n"); return; }
         FreelistPopResult::Popped(o) => { o }
     };
-    let p2 = match freelist_insert(&point_pool) {
+    let p2 = match freelist_insert(point_pool) {
         FreelistPopResult::Empty => {
             uart_puts("alloc p2 failed\n");
-            freelist_remove(&point_pool, p1);
+            freelist_remove(point_pool, p1);
             return;
         }
         FreelistPopResult::Exhausted => {
             uart_puts("alloc p2 failed\n");
-            freelist_remove(&point_pool, p1);
+            freelist_remove(point_pool, p1);
             return;
         }
         FreelistPopResult::Popped(o) => { o }
     };
 
-    freelist_ref(&point_pool, p1).x = 1;
-    freelist_ref(&point_pool, p1).y = 2;
-    freelist_ref(&point_pool, p2).x = 3;
-    freelist_ref(&point_pool, p2).y = 4;
+    freelist_ref(point_pool, p1).x = 1;
+    freelist_ref(point_pool, p1).y = 2;
+    freelist_ref(point_pool, p2).x = 3;
+    freelist_ref(point_pool, p2).y = 4;
 
     uart_puts("points: ");
-    uart_print(freelist_ref(&point_pool, p1).x);
+    uart_print(freelist_ref(point_pool, p1).x);
     uart_puts(",");
-    uart_print(freelist_ref(&point_pool, p1).y);
+    uart_print(freelist_ref(point_pool, p1).y);
     uart_puts(" ");
-    uart_print(freelist_ref(&point_pool, p2).x);
+    uart_print(freelist_ref(point_pool, p2).x);
     uart_puts(",");
-    uart_print(freelist_ref(&point_pool, p2).y);
+    uart_print(freelist_ref(point_pool, p2).y);
     uart_puts("\n");
 
-    match freelist_insert(&point_pool) {
+    match freelist_insert(point_pool) {
         FreelistPopResult::Empty => { uart_puts("point pool exhausted as expected\n"); }
         FreelistPopResult::Exhausted => { uart_puts("point pool out of generations\n"); }
         FreelistPopResult::Popped(o) => {
             uart_puts("unexpected extra point allocation\n");
-            freelist_remove(&point_pool, o);
+            freelist_remove(point_pool, o);
         }
     }
 
-    freelist_remove(&point_pool, p1);
-    freelist_remove(&point_pool, p2);
+    freelist_remove(point_pool, p1);
+    freelist_remove(point_pool, p2);
 
     uart_puts("done\n");
 }
