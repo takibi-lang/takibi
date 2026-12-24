@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-23",
+  "date": "2026-12-24",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e00ea54740b94c8280f53718a56e8b4b102e3b179ea3dc2e146e0f21c80d4165",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto a71b9319: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/reuse). Issues #2308, #2043, #2351, #2036, #2298 and the issues with them, compiler rules on issue #2324. Accounting boundary: the objects of the 31 kernel compile commands with the compiler before and after. Previous review: the entry before this one.",
+  "source_sha256": "b5d87f43dd1c837c42716c1634a759d75aaf7c85f51bc265a5230e3984db9941",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto a7d4164a: this branch's review, rebound to the merged sources (upstream's record was 2026-12-23 incremental/measured). Issue #1533: the rootfs fixture's BusyBox packages go from r32 to r35. The two ext2 images and their LZ4 containers were built with both pairs and compared. Previous review: issue #1841 slice 25.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "No kernel byte changes.",
+  "assessment": "Each ext2 image keeps 8,388,608 bytes and 143 free blocks. Each LZ4 container, which the RPi5 kernel embeds, grows by 335 bytes. The linked memory-map check passes with unchanged rows. No kernel source, storage or pool changes, so the pool measurement is reused.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
