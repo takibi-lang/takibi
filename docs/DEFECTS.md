@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2593 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2594 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 289 |
+| class `worker-slip` (a slip in a worker's own procedure) | 290 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -639,5 +639,6 @@ every total and trend below leaves them out.
 | D3501 | 2026-12-24 | compiler | the padding of a call result and of a by-value parameter counted as initialized, so a byte view read stale stack bytes | type system | #1754 |
 | D3502 | 2026-12-24 | compiler | the gap and the unused payload bytes of a variant had no initialization state, so a byte view read stale stack bytes | type system | #2336 |
 | D3503 | 2026-12-24 | compiler | a struct with padding could be viewed as bytes through a reference parameter without a check of its padding | type system | #2416 |
+| D3520 | 2026-12-24 | worker-slip | a branch on an unlanded base was rebased with plain git rebase after that base had landed under new hashes, so commits of the base were replayed and conflicted | none | #2136 |
 | D3540 | 2026-12-24 | tooling | hosted jobs fetched the pinned BusyBox r32 packages from Alpine on every run, and Alpine had removed that revision: some CDN edges still served it and others answered 404, so jobs failed at random | test | #1533 |
 | D3541 | 2026-12-24 | tooling | the ledger rebase took a one-letter word of a test fixture for an abbreviated commit hash and replaced it | test | #2473 |

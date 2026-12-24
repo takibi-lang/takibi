@@ -103,7 +103,7 @@ rows: they hold when this analysis refuses programs.
 | Program | The compiler today | This list | Decided | In the maintained tree |
 | --- | --- | --- | --- | --- |
 | an owner is held at a call that does not return | accepted when it comes from an outer block; refused when it was declared in the same block, or is a parameter and the function ends there | a row | accepted only at a declared stop of the kernel | every one calls `kernel_invariant_stop` or `kernel_invariant_stop_with_frame` |
-| an owner is held in a loop without an exit | the same | a row | refused | the framebuffer in the main of a riscv32 test kernel, when there is no console |
+| an owner is held in a loop without an exit | the same | a row | refused | the framebuffer in the mains of two riscv32 test kernels (`soc_i9_fb.tkb`, `soc_i9_slides.tkb`), when there is no console |
 | an owner from outside of a loop is consumed and the loop is left, or a `break` is taken while one is held | refused, as `SPEC.md` says | no row | accepted when it is right on every path | cannot be there |
 | code after a call that does not return, or after a loop without an exit | checked | no row, it is never reached | not judged | returns, and values made only for them, after a stop or after such a loop |
 
