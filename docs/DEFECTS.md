@@ -493,12 +493,6 @@ every total and trend below leaves them out.
 | D3147 | 2026-12-23 | hardware | the pipelined MCU core (takibi-hardware Rv32.Pipeline) let the commit stage's decode, CSR read and trap decision reach the ALU operand, the branch, the redirect and the fetch queue enables in one cycle, so every nextpnr seed was limited to 41-44 MHz by a path most of whose decisions could not matter (takibi-hardware B-0077) | build check | #2001 |
 | D3148 | 2026-12-23 | tooling | the board UART capture (takibi-hardware scripts/uart_capture.sh) looked for the program's first line only after the loader had exited, so a loader that exits late shortened the host's time and a correct CoreMark run was refused (takibi-hardware B-0078) | test | #2001 |
 | D3149 | 2026-12-23 | tooling | the kernelsh-qemu HTTP bridge took one connection at a time and waited for its request without a limit, so a speculative connection a browser never used kept the page from loading | test | #2359 |
-| D3220 | 2026-12-23 | compiler | the ownership list of the common IR (step 1 of #2136) counted the copy of a linear pointer, which is only the address of the next access, as a move, so every publish-record write was listed | test | #2136 |
-| D3221 | 2026-12-23 | compiler | the same list did not count an access under a guard or a token as a use of that guard, so a guarded store after the unlock was not listed | test | #2136 |
-| D3222 | 2026-12-23 | compiler | the same list reported what `let Place::Empty = place_put(...)` gives back as a lost value | test | #2136 |
-| D3223 | 2026-12-23 | compiler | the same list accepted an ordinary field of a holder after its stored owner had been taken | test | #2136 |
-| D3224 | 2026-12-23 | compiler | the same list did not count a store into an owner that had been given away as a use | test | #2136 |
-| D3225 | 2026-12-23 | compiler | a global that names a mutable or a later one was reported as a construct without a lowering when the common IR was asked for: the IR is built before code generation, which has the real message | test | #2136 |
 | D3230 | 2026-12-23 | tooling | every build judged the z3 proof time against a wall budget set on the development host, so a correct tree failed to build on a slower machine: the first build of a new user, and a CI runner on f4bf6949e | build check | #2389 |
 | D3231 | 2026-12-23 | tooling | check_per_cpu_carried_fields.py matched its patterns over every kernel file although only a file with a per_cpu struct can declare a field, and so used 1.8 s of its 2 s CPU budget; a loaded host turned a land red | build check | #2397 |
 | D3232 | 2026-12-23 | worker-slip | the first form of the RPi5 firmware request did not write the CPU's request back to memory before dma_begin_rx invalidated its lines, while the file header said that it did | build check | #2322 |
@@ -626,43 +620,49 @@ every total and trend below leaves them out.
 | D3378 | 2026-12-23 | compiler | a condition did not narrow let k = v, and a loop counter could not be cast to u16be | test | #2298,#2127 |
 | D3379 | 2026-12-23 | compiler | code generation stopped with a BUG message at a subslice of a mutable refined binding that the checker had accepted | test | #2125 |
 | D3390 | 2026-12-23 | test | the wire_endian lines added for #2351 wrote through a view of a byte array after a newer view of the same bytes had been made | build check | #2351,#2135 |
-| D3391 | 2026-12-24 | compiler | an overload with a refined integer parameter was never chosen; the plain one was called without a message | type system | #2301 |
-| D3392 | 2026-12-24 | compiler | a slice whose known length a test, a literal or its declaration had raised fit no overload | test | #2301 |
-| D3393 | 2026-12-24 | compiler | overloads for two instances of a generic variant were accepted and every call was ambiguous | test | #2301 |
-| D3480 | 2026-12-24 | compiler | a device protocol could publish a region again under the identity of a finished request, so a spare completion witness of the first request ended the device access of the second one | type system | #2185 |
-| D3481 | 2026-12-24 | compiler | a protocol transition could consume a witness about another parameter than the one its observation named | type system | #2329 |
-| D3482 | 2026-12-24 | compiler | a protocol could start in a device state, so its generated init published without cache work and its release gave the region back without a witness | type system | #2194 |
-| D3483 | 2026-12-24 | compiler | the cache-line check of a device protocol's region was dropped without a message if the region arrived inside an owner struct, a variant or another protocol's owner | type system | #2189 |
-| D3484 | 2026-12-24 | compiler | a publication record could be committed with payload fields never assigned if its token was renamed, came out of an expression, or was committed in a tail expression, a later loop turn or after a second begin | type system | #2159 |
-| D3485 | 2026-12-24 | worker-slip | a scratch copy of the kernel tree with its build directory filled the shared 64 MB /dev/shm for under a minute | none | #2185 |
-| D3500 | 2026-12-24 | compiler | a struct assigned from a cleared one counted as having cleared padding, but the copy moves the fields only | type system | #2288 |
-| D3501 | 2026-12-24 | compiler | the padding of a call result and of a by-value parameter counted as initialized, so a byte view read stale stack bytes | type system | #1754 |
-| D3502 | 2026-12-24 | compiler | the gap and the unused payload bytes of a variant had no initialization state, so a byte view read stale stack bytes | type system | #2336 |
-| D3503 | 2026-12-24 | compiler | a struct with padding could be viewed as bytes through a reference parameter without a check of its padding | type system | #2416 |
-| D3520 | 2026-12-24 | worker-slip | a branch on an unlanded base was rebased with plain git rebase after that base had landed under new hashes, so commits of the base were replayed and conflicted | none | #2136 |
 | D3540 | 2026-12-24 | tooling | hosted jobs fetched the pinned BusyBox r32 packages from Alpine on every run, and Alpine had removed that revision: some CDN edges still served it and others answered 404, so jobs failed at random | test | #1533 |
 | D3541 | 2026-12-24 | tooling | the ledger rebase took a one-letter word of a test fixture for an abbreviated commit hash and replaced it | test | #2473 |
-| D3560 | 2026-12-24 | compiler | a mutable global or struct field of a function pointer type started as null, and a call of it jumped to address 0 without unsafe | type system | #2272 |
-| D3561 | 2026-12-24 | compiler | a function's name in a global's struct literal, or a call of an ordinary function there, passed the type check and stopped code generation with a message without a place | type system | #2272 |
-| D3562 | 2026-12-24 | worker-slip | the first version of initializer functions still sent their bodies to code generation, which stopped | test | #2272 |
-| D3563 | 2026-12-24 | worker-slip | a kernel library with an initializer function reported it as an unused function in every program that does not call it | test | #2272 |
-| D3580 | 2026-12-24 | compiler | two guards that restore the interrupt mask could be given back oldest first, which can unmask interrupts under the newer one while it still counts as proof of masking | type system | #2227 |
-| D3581 | 2026-12-24 | kernel | 15 functions that take a masking guard did not declare irq_masking_guard, so the interrupt rules did not see LockedCell, the masked pools and the attempts on a lock | type system | #2227 |
-| D3582 | 2026-12-24 | compiler | a struct that holds a guard lost its lock order and interrupt rules when it was declared before the inner holder, or stored the guard under exists | type system | #2227 |
-| D3583 | 2026-12-24 | test | three unit tests gave two masking guards back oldest first and expected acceptance or another message | type system | #2227 |
-| D3584 | 2026-12-24 | compiler | a variant declared with the name T breaks the built-in Place(T) with an error that has no file and line | none | #2471 |
-| D3585 | 2026-12-24 | worker-slip | declaring irq_masking_guard on locked_cell_take made the guard of locked_cell_take_unlocked count as proof of masked interrupts, because both returned one type | type system | #2227 |
-| D3600 | 2026-12-24 | compiler | a reference or a slice of a part of a raw pointer's pointee (`&p.f`, `p.f as []T`, `p as []const u8`) needed no `unsafe`, although `raw as &T` does | type system | #2137 |
-| D3620 | 2026-12-24 | compiler | an implementation of an arch operation could drop a changes_witness effect or a requires init clause, or borrow a permit instead of consuming it, and both kernels still compiled | type system | #2209 |
-| D3621 | 2026-12-24 | kernel | mmu_process_stack_window_init stated the unsafe effect on riscv32 and not on arm64, so neutral code compiled for arm64 could call it where riscv32 refuses the call | type system | #2209 |
-| D3622 | 2026-12-24 | tooling | source_scan.function_header matched a declaration without a body, so about a hundred script scans would read the next function's body as its own; one of them crashed | test | #2209 |
-| D3623 | 2026-12-24 | compiler | the first version of the interface comparison refused two refined bounds with the same value when different constants spelled them | test | #2209 |
-| D3660 | 2026-12-24 | compiler | a store through *align(N) T or *T @ place fell to a wildcard in code generation: it wrote 32 bits over the neighbours of a narrow pointee and dropped the volatile flag of an io pointee | test | #2281 |
-| D3661 | 2026-12-24 | compiler | a read through *T @ place type-checked and then stopped in code generation without a location | test | #2130 |
-| D3662 | 2026-12-24 | compiler | LLVM took a program's own memcmp or bcmp for the C library function and replaced the call by an inline comparison, so the result left the range proved from the body | test | #2343 |
-| D3663 | 2026-12-24 | compiler | a program's own __udivdi3, memcpy, memmove or memset received the calls that LLVM makes by itself, whatever its body did | compiler lint | #2343 |
-| D3664 | 2026-12-24 | compiler | publish_begin cleared the commit word with a release and no store barrier after it, so on AArch64 and riscv32 another core could copy the new payload under the old sequence | test | #2048 |
-| D3665 | 2026-12-24 | worker-slip | two new tests of emitted instructions counted a frame save as a store of the record and looked for a call target that is only a relocation | test | #2343,#2048 |
-| D3666 | 2026-12-24 | worker-slip | a new test in linux_user/mem printed numbers without the use line of the print file | build check | #2343 |
-| D3667 | 2026-12-24 | worker-slip | the check of C library names read pos_fname directly and its test used an LLVM binding that corrupts the heap on an empty result | build check | #2343 |
-| D3702 | 2026-12-24 | compiler | with two rules together no program could publish a record behind a raw pointer in place: `publish_begin(&p.record)` asked for `unsafe`, which was called unnecessary around the argument and hid the token from the commit check around the call | test | #2137,#2159 |
+| D3542 | 2026-12-24 | compiler | the ownership list of the common IR (step 1 of #2136) counted the copy of a linear pointer, which is only the address of the next access, as a move, so every publish-record write was listed | test | #2136 |
+| D3543 | 2026-12-24 | compiler | the same list did not count an access under a guard or a token as a use of that guard, so a guarded store after the unlock was not listed | test | #2136 |
+| D3544 | 2026-12-24 | compiler | the same list reported what `let Place::Empty = place_put(...)` gives back as a lost value | test | #2136 |
+| D3545 | 2026-12-24 | compiler | the same list accepted an ordinary field of a holder after its stored owner had been taken | test | #2136 |
+| D3546 | 2026-12-24 | compiler | the same list did not count a store into an owner that had been given away as a use | test | #2136 |
+| D3547 | 2026-12-24 | compiler | a global that names a mutable or a later one was reported as a construct without a lowering when the common IR was asked for: the IR is built before code generation, which has the real message | test | #2136 |
+| D3548 | 2026-12-24 | compiler | an overload with a refined integer parameter was never chosen; the plain one was called without a message | type system | #2301 |
+| D3549 | 2026-12-24 | compiler | a slice whose known length a test, a literal or its declaration had raised fit no overload | test | #2301 |
+| D3550 | 2026-12-24 | compiler | overloads for two instances of a generic variant were accepted and every call was ambiguous | test | #2301 |
+| D3551 | 2026-12-24 | compiler | a device protocol could publish a region again under the identity of a finished request, so a spare completion witness of the first request ended the device access of the second one | type system | #2185 |
+| D3552 | 2026-12-24 | compiler | a protocol transition could consume a witness about another parameter than the one its observation named | type system | #2329 |
+| D3553 | 2026-12-24 | compiler | a protocol could start in a device state, so its generated init published without cache work and its release gave the region back without a witness | type system | #2194 |
+| D3554 | 2026-12-24 | compiler | the cache-line check of a device protocol's region was dropped without a message if the region arrived inside an owner struct, a variant or another protocol's owner | type system | #2189 |
+| D3555 | 2026-12-24 | compiler | a publication record could be committed with payload fields never assigned if its token was renamed, came out of an expression, or was committed in a tail expression, a later loop turn or after a second begin | type system | #2159 |
+| D3556 | 2026-12-24 | worker-slip | a scratch copy of the kernel tree with its build directory filled the shared 64 MB /dev/shm for under a minute | none | #2185 |
+| D3557 | 2026-12-24 | compiler | a struct assigned from a cleared one counted as having cleared padding, but the copy moves the fields only | type system | #2288 |
+| D3558 | 2026-12-24 | compiler | the padding of a call result and of a by-value parameter counted as initialized, so a byte view read stale stack bytes | type system | #1754 |
+| D3559 | 2026-12-24 | compiler | the gap and the unused payload bytes of a variant had no initialization state, so a byte view read stale stack bytes | type system | #2336 |
+| D3560 | 2026-12-24 | compiler | a struct with padding could be viewed as bytes through a reference parameter without a check of its padding | type system | #2416 |
+| D3561 | 2026-12-24 | worker-slip | a branch on an unlanded base was rebased with plain git rebase after that base had landed under new hashes, so commits of the base were replayed and conflicted | none | #2136 |
+| D3562 | 2026-12-24 | compiler | a mutable global or struct field of a function pointer type started as null, and a call of it jumped to address 0 without unsafe | type system | #2272 |
+| D3563 | 2026-12-24 | compiler | a function's name in a global's struct literal, or a call of an ordinary function there, passed the type check and stopped code generation with a message without a place | type system | #2272 |
+| D3564 | 2026-12-24 | worker-slip | the first version of initializer functions still sent their bodies to code generation, which stopped | test | #2272 |
+| D3565 | 2026-12-24 | worker-slip | a kernel library with an initializer function reported it as an unused function in every program that does not call it | test | #2272 |
+| D3566 | 2026-12-24 | compiler | two guards that restore the interrupt mask could be given back oldest first, which can unmask interrupts under the newer one while it still counts as proof of masking | type system | #2227 |
+| D3567 | 2026-12-24 | kernel | 15 functions that take a masking guard did not declare irq_masking_guard, so the interrupt rules did not see LockedCell, the masked pools and the attempts on a lock | type system | #2227 |
+| D3568 | 2026-12-24 | compiler | a struct that holds a guard lost its lock order and interrupt rules when it was declared before the inner holder, or stored the guard under exists | type system | #2227 |
+| D3569 | 2026-12-24 | test | three unit tests gave two masking guards back oldest first and expected acceptance or another message | type system | #2227 |
+| D3570 | 2026-12-24 | compiler | a variant declared with the name T breaks the built-in Place(T) with an error that has no file and line | none | #2471 |
+| D3571 | 2026-12-24 | worker-slip | declaring irq_masking_guard on locked_cell_take made the guard of locked_cell_take_unlocked count as proof of masked interrupts, because both returned one type | type system | #2227 |
+| D3572 | 2026-12-24 | compiler | a reference or a slice of a part of a raw pointer's pointee (`&p.f`, `p.f as []T`, `p as []const u8`) needed no `unsafe`, although `raw as &T` does | type system | #2137 |
+| D3573 | 2026-12-24 | compiler | an implementation of an arch operation could drop a changes_witness effect or a requires init clause, or borrow a permit instead of consuming it, and both kernels still compiled | type system | #2209 |
+| D3574 | 2026-12-24 | kernel | mmu_process_stack_window_init stated the unsafe effect on riscv32 and not on arm64, so neutral code compiled for arm64 could call it where riscv32 refuses the call | type system | #2209 |
+| D3575 | 2026-12-24 | tooling | source_scan.function_header matched a declaration without a body, so about a hundred script scans would read the next function's body as its own; one of them crashed | test | #2209 |
+| D3576 | 2026-12-24 | compiler | the first version of the interface comparison refused two refined bounds with the same value when different constants spelled them | test | #2209 |
+| D3577 | 2026-12-24 | compiler | a store through *align(N) T or *T @ place fell to a wildcard in code generation: it wrote 32 bits over the neighbours of a narrow pointee and dropped the volatile flag of an io pointee | test | #2281 |
+| D3578 | 2026-12-24 | compiler | a read through *T @ place type-checked and then stopped in code generation without a location | test | #2130 |
+| D3579 | 2026-12-24 | compiler | LLVM took a program's own memcmp or bcmp for the C library function and replaced the call by an inline comparison, so the result left the range proved from the body | test | #2343 |
+| D3580 | 2026-12-24 | compiler | a program's own __udivdi3, memcpy, memmove or memset received the calls that LLVM makes by itself, whatever its body did | compiler lint | #2343 |
+| D3581 | 2026-12-24 | compiler | publish_begin cleared the commit word with a release and no store barrier after it, so on AArch64 and riscv32 another core could copy the new payload under the old sequence | test | #2048 |
+| D3582 | 2026-12-24 | worker-slip | two new tests of emitted instructions counted a frame save as a store of the record and looked for a call target that is only a relocation | test | #2343,#2048 |
+| D3583 | 2026-12-24 | worker-slip | a new test in linux_user/mem printed numbers without the use line of the print file | build check | #2343 |
+| D3584 | 2026-12-24 | worker-slip | the check of C library names read pos_fname directly and its test used an LLVM binding that corrupts the heap on an empty result | build check | #2343 |
+| D3585 | 2026-12-24 | compiler | with two rules together no program could publish a record behind a raw pointer in place: `publish_begin(&p.record)` asked for `unsafe`, which was called unnecessary around the argument and hid the token from the commit check around the call | test | #2137,#2159 |
