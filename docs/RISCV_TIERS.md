@@ -204,8 +204,8 @@ allcheck's prebuild, the lane took 0.9 s wall and 0.9 CPU-s; the skip
 receipt 0 CPU-s. From a cold `build` the lane took 15.7 s wall and 58 CPU-s,
 nearly all the compiler build that the prebuild does once. Against the
 15000 CPU-s budget (recent lands about 13500) the addition is about 1 CPU-s.
-Since #1841 slice 26 the lane also runs `riscv32-core-qemu`, which adds about
-62 CPU-s (2026-12-23), nearly all of it compiling the linked core.
+Since #1841 slice 26 the lane also runs `riscv32-core-qemu`. Its receipt went
+from 6.2 to 49.4 CPU-s (2026-12-24), nearly all of it compiling the linked core.
 
 `riscvcheck` is not in the lane cache allowlist (#1555), so it runs on
 every land whose tier is not none. It compiles its program with the
