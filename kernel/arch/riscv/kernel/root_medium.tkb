@@ -1,0 +1,9 @@
+// Whether the medium of the root file system can only be read (GitHub issue
+// #1563): on riscv32 it is an image in the kernel's .rodata
+// (kernel/platform/soc_i9/block_memory.tkb), so whatever would change a file is
+// EROFS, as on a file system that Linux has mounted read only.
+//
+// Current limitations (2026-12-24):
+// - One answer for the architecture. A riscv32 machine with a disk that takes
+//   writes needs the answer from its block driver.
+inline fn root_medium_read_only() -> bool { return true; }

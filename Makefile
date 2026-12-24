@@ -516,6 +516,7 @@ KERNEL_UNUSED_NO_FUNCTIONS := \
 	kernel/net/netconfig.tkb
 KERNEL_UNUSED_CHECKED := \
 	kernel/drivers/video/framebuffer_absent.tkb \
+	kernel/arch/arm64/kernel/root_medium.tkb \
 	kernel/arch/arm64/boot/cpu.tkb \
 	kernel/arch/arm64/kernel/user_abi_current.tkb \
 	kernel/arch/arm64/kernel/syscall_number.tkb \

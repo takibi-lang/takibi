@@ -29,12 +29,17 @@ fn core_program_start(created: InitProcessCreateResult, file: []const u8, name: 
     kernel_boot_log("FAIL riscv32 core: the program was not started\n");
 }
 
-// Nothing runs the program before the handoff.
+// Nothing runs the program before this.
+#[test_only]
+fn core_program_handoff(driver_phase: sink TestDriverPhase[driver]) !{unsafe} {
+    kernel_process_boot_handoff(driver_phase);
+    kernel_boot_log("core: idle\n");
+    kernel_idle_boot_enter();
+}
+
 #[test_only]
 fn core_program_run() !{unsafe} {
     let mut driver_phase =
         test_driver_phase_begin(kernel_test_driver_phase_premise());
-    kernel_process_boot_handoff(driver_phase);
-    kernel_boot_log("core: idle\n");
-    kernel_idle_boot_enter();
+    core_program_handoff(driver_phase);
 }

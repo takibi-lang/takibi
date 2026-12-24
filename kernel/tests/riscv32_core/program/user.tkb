@@ -27,6 +27,10 @@ const FBIOGET_VSCREENINFO: usize = 0x4600;
 const FBIOGET_FSCREENINFO: usize = 0x4602;
 const FBIOPUTCMAP: usize = 0x4605;
 const TEXT_MAX: usize = 64;
+const SYS_EXIT_GROUP: usize = 94;
+const SYS_WAITID: usize = 95;
+const SYS_CLONE: usize = 220;
+const SIGCHLD: usize = 17;
 
 private let mut termios: [u32; 9];
 private let mut key: [u8; 1];
@@ -41,6 +45,9 @@ private let mut fb_values: [u16; 48];
 fn bytes_at(address: usize) -> *u8 !{unsafe} { return unsafe { address as *u8 }; }
 
 fn words_at(address: usize) -> *u32 !{unsafe} { return unsafe { address as *u32 }; }
+
+// Of a string, for a system call.
+fn address_of(text: *u8) -> usize { return text as usize; }
 
 // At most TEXT_MAX bytes of a string that ends in a NUL.
 fn put(text: *u8) !{unsafe} {
@@ -68,6 +75,27 @@ fn put_digits(value: usize, base: {2..<17 as usize}, least: usize) !{unsafe} {
 }
 
 fn put_number(value: usize) !{unsafe} { put_digits(value, 10, 1); }
+
+// The line of one part of a test: its name, or the step that failed.
+fn part(program: *u8, name: *u8, failed: usize) -> bool !{unsafe} {
+    put(program);
+    put(": ");
+    put(name);
+    if (failed == 0) {
+        put("\n");
+        return true;
+    }
+    put(" failed at ");
+    put_number(failed);
+    put("\n");
+    return false;
+}
+
+fn fork() -> usize !{unsafe} { return user_syscall(SYS_CLONE, SIGCHLD, 0, 0); }
+
+fn leave(status: usize) !{unsafe} {
+    let never: usize = user_syscall(SYS_EXIT_GROUP, status, 0, 0);
+}
 
 // ICANON (2) and ECHO (8) of c_lflag off.
 fn single_keys() -> bool !{unsafe} {

@@ -1,0 +1,217 @@
+// GitHub issue #1563: a riscv32 program that uses files. PID 1 opens, reads and
+// asks about the files of a read-only ext2 image that
+// scripts/run_riscv32_core_qemutest.py makes (root_image), and is refused
+// whatever would change one. The lane riscv32-core-qemu puts this program in
+// the viewer's place. Each part prints one line, or the step that failed, and
+// the program ends with 61 when every part passed.
+//
+// Current limitations (2026-12-24):
+// - A test program: the names, sizes and bytes of the files are the runner's.
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+const SYS_MKDIRAT: usize = 34;
+const SYS_UNLINKAT: usize = 35;
+const SYS_TRUNCATE64: usize = 45;
+const SYS_FTRUNCATE64: usize = 46;
+const SYS_FACCESSAT: usize = 48;
+const SYS_LLSEEK: usize = 62;
+const SYS_NEWFSTATAT: usize = 79;
+const SYS_FSTAT: usize = 80;
+const SYS_STATX: usize = 291;
+const O_RDONLY: usize = 0;
+const O_WRONLY: usize = 1;
+const O_CREAT: usize = 0x40;
+const O_EXCL: usize = 0x80;
+const O_TRUNC: usize = 0x200;
+const AT_REMOVEDIR: usize = 0x200;
+const AT_EMPTY_PATH: usize = 0x1000;
+const ENOENT: usize = 0xFFFFFFFE;
+const EBADF: usize = 0xFFFFFFF7;
+const EACCES: usize = 0xFFFFFFF3;
+const EFAULT: usize = 0xFFFFFFF2;
+const EEXIST: usize = 0xFFFFFFEF;
+const EISDIR: usize = 0xFFFFFFEB;
+const EINVAL: usize = 0xFFFFFFEA;
+const EROFS: usize = 0xFFFFFFE2;
+const ENOSYS: usize = 0xFFFFFFDA;
+// Above every descriptor here, so also what an error is told apart by.
+const FD_LIMIT: usize = 100;
+
+// The runner's /data: more than the 12 blocks that an inode names itself.
+const DATA_BYTES: usize = 14000;
+const PIECE: usize = 1500;
+
+private let mut buffer: [u8; PIECE];
+// struct statx, 256 bytes, and a word after it.
+private let mut record: [u32; 65];
+private let mut position: [u32; 2];
+
+private fn data_byte(at: usize) -> u8 { return ((at * 31 + (at >> 8) + 7) & 0xFF) as u8; }
+
+private fn open(path: *u8, flags: usize) -> usize !{unsafe} {
+    return user_syscall6(SYS_OPENAT, AT_FDCWD, path as usize, flags, 0x1ED, 0, 0);
+}
+
+private fn close(fd: usize) -> bool !{unsafe} {
+    return user_syscall(SYS_CLOSE, fd, 0, 0) == 0;
+}
+
+private fn read(fd: usize, bytes: usize) -> usize !{unsafe} {
+    return user_syscall(SYS_READ, fd, (buffer as *u8) as usize, bytes);
+}
+
+// The bytes of /data from `from` on, which a read put into the buffer.
+private fn buffer_is_data(from: usize, bytes: usize) -> bool {
+    for k: usize in 0..<PIECE {
+        if (k < bytes && buffer[k] != data_byte(from + k)) { return false; }
+    }
+    return true;
+}
+
+private fn data_reads(fd: usize) -> bool !{unsafe} {
+    let mut at: usize = 0;
+    while (at < DATA_BYTES) {
+        let got: usize = read(fd, PIECE);
+        if (got == 0 || got > PIECE || buffer_is_data(at, got) == false) { return false; }
+        at = at + got;
+    }
+    return at == DATA_BYTES && read(fd, PIECE) == 0;
+}
+
+private fn file_reads() -> usize !{unsafe} {
+    let fd: usize = open("/data", O_RDONLY);
+    if (fd >= FD_LIMIT) { return 1; }
+    if (data_reads(fd) == false) { return 2; }
+    // Another descriptor has its own position, on the last direct block.
+    let other: usize = open("/data", O_RDONLY);
+    if (other >= FD_LIMIT || other == fd) { return 3; }
+    if (user_syscall6(SYS_LLSEEK, other, 0, 12000, (position as *u32) as usize, 0, 0) != 0 ||
+        position[0] != 12000 || position[1] != 0) {
+        return 4;
+    }
+    if (read(other, 700) != 700 || buffer_is_data(12000, 700) == false) { return 5; }
+    if (read(fd, PIECE) != 0) { return 6; }
+    if (close(fd) == false || close(other) == false || read(fd, 1) != EBADF) { return 7; }
+    // By a directory's descriptor, and a path that goes through one.
+    let dir: usize = open("/dir", O_RDONLY);
+    if (dir >= FD_LIMIT) { return 8; }
+    let inner: usize = user_syscall(SYS_OPENAT, dir, address_of("inner"), O_RDONLY);
+    if (inner >= FD_LIMIT || read(inner, 100) != 6 || buffer[0] != 0x69 || buffer[5] != 10) {
+        return 9;
+    }
+    if (close(inner) == false || close(dir) == false) { return 10; }
+    let through: usize = open("/dir/inner", O_RDONLY);
+    if (through >= FD_LIMIT || close(through) == false) { return 11; }
+    if (open("/none", O_RDONLY) != ENOENT || open("/none/inner", O_RDONLY) != ENOENT) {
+        return 12;
+    }
+    return 0;
+}
+
+private fn statx(fd: usize, path: *u8, flags: usize) -> usize !{unsafe} {
+    for k: usize in 0..<65 { record[k] = 0x55555555; }
+    return user_syscall6(SYS_STATX, fd, path as usize, flags, 0x7FF,
+                         (record as *u32) as usize, 0);
+}
+
+// stx_mode, stx_nlink, stx_size and stx_blocks; no owner but root, and nothing
+// after the record.
+private fn record_is(mode: u32, links: u32, size: u32, sectors: u32) -> bool {
+    return record[0] == 0x71F && record[4] == links && record[5] == 0 &&
+           record[6] == 0 && record[7] == mode && record[9] == 0 &&
+           record[10] == size && record[11] == 0 && record[12] == sectors &&
+           record[13] == 0 && record[63] == 0 && record[64] == 0x55555555;
+}
+
+// rv32 has neither fstat nor newfstatat: its libcs ask statx.
+private fn file_status() -> usize !{unsafe} {
+    let fd: usize = open("/data", O_RDONLY);
+    if (fd >= FD_LIMIT) { return 1; }
+    if (statx(fd, "", AT_EMPTY_PATH) != 0) { return 2; }
+    // 14 blocks and the one that names the last two.
+    if (record_is(0x81A4, 1, DATA_BYTES as u32, 30) == false) { return 3; }
+    let inode: u32 = record[8];
+    if (statx(AT_FDCWD, "/data", 0) != 0 || record[8] != inode ||
+        record_is(0x81A4, 1, DATA_BYTES as u32, 30) == false) {
+        return 4;
+    }
+    if (statx(AT_FDCWD, "/dir", 0) != 0 || (record[7] & 0xF000) != 0x4000) { return 5; }
+    if (statx(fd, "", 0) != ENOENT || statx(AT_FDCWD, "/none", 0) != ENOENT) { return 6; }
+    if (close(fd) == false || statx(fd, "", AT_EMPTY_PATH) != EBADF) { return 7; }
+    // Both kinds of synchronization at once, and the mask's reserved bit.
+    if (statx(AT_FDCWD, "/data", 0x6000) != EINVAL) { return 8; }
+    if (user_syscall6(SYS_STATX, AT_FDCWD, address_of("/data"), 0, 0x80000000,
+                      (record as *u32) as usize, 0) != EINVAL) {
+        return 9;
+    }
+    // The kernel's own memory is no place for the answer.
+    if (user_syscall6(SYS_STATX, AT_FDCWD, address_of("/data"), 0, 0x7FF,
+                      0x80200000, 0) != EFAULT) {
+        return 10;
+    }
+    // The framebuffer is character device 29:0.
+    let fb: usize = fb_open();
+    if (fb >= FD_LIMIT || statx(fb, "", AT_EMPTY_PATH) != 0 || record[7] != 0x2180 ||
+        record[32] != 29 || record[33] != 0 || close(fb) == false) {
+        return 11;
+    }
+    if (user_syscall(SYS_FSTAT, 0, (record as *u32) as usize, 0) != ENOSYS ||
+        user_syscall6(SYS_NEWFSTATAT, AT_FDCWD, address_of("/data"),
+                      (record as *u32) as usize, 0, 0, 0) != ENOSYS) {
+        return 12;
+    }
+    return 0;
+}
+
+private fn at_path(number: usize, path: *u8, argument: usize) -> usize !{unsafe} {
+    return user_syscall(number, AT_FDCWD, path as usize, argument);
+}
+
+// The answers of a Linux whose root is mounted read only.
+private fn writes_refused() -> usize !{unsafe} {
+    if (open("/data", O_WRONLY) != EROFS || open("/data", O_RDWR) != EROFS) { return 1; }
+    if (open("/dir", O_RDWR) != EISDIR) { return 2; }
+    if (open("/data", O_RDONLY | O_TRUNC) != EROFS) { return 3; }
+    let fd: usize = open("/data", O_RDONLY | O_CREAT);
+    if (fd >= FD_LIMIT) { return 4; }
+    if (open("/data", O_RDWR | O_CREAT) != EROFS) { return 5; }
+    if (open("/data", O_RDWR | O_CREAT | O_EXCL) != EEXIST) { return 6; }
+    if (open("/new", O_RDWR | O_CREAT) != EROFS || open("/new", O_RDONLY) != ENOENT) { return 7; }
+    if (open("/new", O_RDWR | O_TRUNC) != ENOENT) { return 8; }
+    if (at_path(SYS_MKDIRAT, "/dir", 0x1ED) != EEXIST) { return 9; }
+    if (at_path(SYS_MKDIRAT, "/new", 0x1ED) != EROFS) { return 10; }
+    if (at_path(SYS_UNLINKAT, "/data", 0) != EROFS || at_path(SYS_UNLINKAT, "/none", 0) != EROFS) {
+        return 11;
+    }
+    if (at_path(SYS_UNLINKAT, "/dir", AT_REMOVEDIR) != EROFS) { return 12; }
+    // access(2): 4 to read, 2 to write, 1 to execute.
+    if (at_path(SYS_FACCESSAT, "/data", 4) != 0 || at_path(SYS_FACCESSAT, "/data", 2) != EROFS ||
+        at_path(SYS_FACCESSAT, "/dir", 6) != EROFS || at_path(SYS_FACCESSAT, "/data", 1) != EACCES ||
+        at_path(SYS_FACCESSAT, "/none", 2) != ENOENT) {
+        return 13;
+    }
+    if (user_syscall(SYS_TRUNCATE64, address_of("/data"), 0, 0) != EROFS ||
+        user_syscall(SYS_TRUNCATE64, address_of("/data"), 5, 0) != EROFS ||
+        user_syscall(SYS_TRUNCATE64, address_of("/dir"), 0, 0) != EISDIR) {
+        return 14;
+    }
+    if (user_syscall(SYS_WRITE, fd, (buffer as *u8) as usize, 1) != EBADF ||
+        user_syscall(SYS_FTRUNCATE64, fd, 0, 0) != EINVAL) {
+        return 15;
+    }
+    // A device is not part of the file system it is named in.
+    let null: usize = open("/dev/null", O_RDWR | O_CREAT | O_TRUNC);
+    if (null >= FD_LIMIT || user_syscall(SYS_WRITE, null, (buffer as *u8) as usize, 1) != 1 ||
+        close(null) == false) {
+        return 16;
+    }
+    if (data_reads(fd) == false || close(fd) == false) { return 17; }
+    return 0;
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    if (part("files", "a file reads", file_reads()) == false) { return 1; }
+    if (part("files", "a file's status", file_status()) == false) { return 2; }
+    if (part("files", "writes are refused", writes_refused()) == false) { return 3; }
+    return 61;
+}

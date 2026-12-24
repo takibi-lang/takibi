@@ -11,13 +11,9 @@
 use "kernel/tests/riscv32_core/program/user.tkb";
 
 const SYS_PIPE2: usize = 59;
-const SYS_WAITID: usize = 95;
 const SYS_SCHED_YIELD: usize = 124;
 const SYS_GETPID: usize = 172;
-const SYS_CLONE: usize = 220;
 const SYS_WAIT4: usize = 260;
-const SYS_EXIT_GROUP: usize = 94;
-const SIGCHLD: usize = 17;
 const P_ALL: usize = 0;
 const P_PID: usize = 1;
 const WNOHANG: usize = 1;
@@ -38,12 +34,6 @@ private let mut info: [u32; 32];
 private let mut usage: [u32; 19];
 private let mut ends: [u32; 2];
 private let mut page: [u32; 1024] align(4096);
-
-private fn fork() -> usize !{unsafe} { return user_syscall(SYS_CLONE, SIGCHLD, 0, 0); }
-
-private fn leave(status: usize) !{unsafe} {
-    let never: usize = user_syscall(SYS_EXIT_GROUP, status, 0, 0);
-}
 
 private fn yield_once() !{unsafe} {
     let answer: usize = user_syscall(SYS_SCHED_YIELD, 0, 0, 0);
@@ -507,31 +497,18 @@ private fn child_signal() -> usize !{unsafe} {
     return 0;
 }
 
-private fn part(name: *u8, failed: usize) -> bool !{unsafe} {
-    put("family: ");
-    put(name);
-    if (failed == 0) {
-        put("\n");
-        return true;
-    }
-    put(" failed at ");
-    put_number(failed);
-    put("\n");
-    return false;
-}
-
 fn program_main(stack: *usize) -> usize !{unsafe} {
-    if (part("fork copies", fork_copies()) == false) { return 1; }
-    if (part("wait refusals", wait_refusals()) == false) { return 2; }
-    if (part("wait sleeps", wait_sleeps()) == false) { return 3; }
-    if (part("forks come back", forks_come_back()) == false) { return 4; }
-    if (part("fork shares a device", fork_shares_device()) == false) { return 5; }
-    if (part("a handler returns", handler_returns()) == false) { return 6; }
-    if (part("a handler in a child", handler_in_child()) == false) { return 7; }
-    if (part("a handler on another stack", handler_on_other_stack()) == false) { return 8; }
-    if (part("blocked signals wait", blocked_waits()) == false) { return 9; }
-    if (part("default actions kill", default_kills()) == false) { return 10; }
-    if (part("a wait is interrupted", wait_interrupted()) == false) { return 11; }
-    if (part("a child's end is a signal", child_signal()) == false) { return 12; }
+    if (part("family", "fork copies", fork_copies()) == false) { return 1; }
+    if (part("family", "wait refusals", wait_refusals()) == false) { return 2; }
+    if (part("family", "wait sleeps", wait_sleeps()) == false) { return 3; }
+    if (part("family", "forks come back", forks_come_back()) == false) { return 4; }
+    if (part("family", "fork shares a device", fork_shares_device()) == false) { return 5; }
+    if (part("family", "a handler returns", handler_returns()) == false) { return 6; }
+    if (part("family", "a handler in a child", handler_in_child()) == false) { return 7; }
+    if (part("family", "a handler on another stack", handler_on_other_stack()) == false) { return 8; }
+    if (part("family", "blocked signals wait", blocked_waits()) == false) { return 9; }
+    if (part("family", "default actions kill", default_kills()) == false) { return 10; }
+    if (part("family", "a wait is interrupted", wait_interrupted()) == false) { return 11; }
+    if (part("family", "a child's end is a signal", child_signal()) == false) { return 12; }
     return 60;
 }

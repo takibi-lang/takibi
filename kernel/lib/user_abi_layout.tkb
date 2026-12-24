@@ -98,6 +98,15 @@ inline fn user_abi_waits_by_waitid(abi: UserAbi) -> bool {
     }
 }
 
+// Whether a program asks about a file with statx: rv32 has neither fstat nor
+// newfstatat, whose record would hold 32-bit times.
+inline fn user_abi_stats_by_statx(abi: UserAbi) -> bool {
+    match abi {
+        UserAbi::Lp64 => { return false; }
+        UserAbi::Ilp32 => { return true; }
+    }
+}
+
 // e_phentsize of the user ABI's ELF class, for AT_PHENT: Elf64_Phdr on
 // lp64, Elf32_Phdr on ilp32.
 inline fn user_abi_elf_program_header_bytes(abi: UserAbi) -> usize {

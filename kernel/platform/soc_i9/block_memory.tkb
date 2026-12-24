@@ -1,0 +1,54 @@
+// A block device in memory: a file-system image that the kernel image embeds,
+// for a machine without storage (GitHub issue #1563). A root links this file in
+// block_absent.tkb's place and names the image, block_memory_image().
+//
+// It stands where QEMU's virtio disk stands below
+// kernel/drivers/block/memory.tkb: that half of the interface asks its driver
+// for the length, the USB half takes a fixed one. Nothing above it changes.
+//
+// Current limitations (2026-12-24). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - Read only: the image lies in .rodata, and a write is refused. Above it
+//   kernel/arch/riscv/kernel/root_medium.tkb makes that EROFS.
+// - The block layer's caches copy what is in memory already.
+use "kernel/drivers/block/device_lock.tkb";
+
+must_use variant DiskIoResult {
+    Ok;
+    Err(i32);
+}
+
+fn disk_status() -> DiskIoResult {
+    return DiskIoResult::Err(-1);
+}
+
+fn disk_read_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow []u8) -> DiskIoResult {
+    return disk_status();
+}
+
+fn disk_write_sectors(guard: borrow BlockDeviceGuard[&block_device_lock], sector: u32, buf: borrow []u8) -> DiskIoResult {
+    return disk_status();
+}
+
+fn virtio_blk_capacity_sectors(guard: borrow BlockDeviceGuard[&block_device_lock]) -> usize {
+    return block_memory_image().len / 512;
+}
+
+// 1024 bytes from a 512-byte sector on.
+fn virtio_blk_read_block(guard: borrow BlockDeviceGuard[&block_device_lock],
+                         sector: u32,
+                         destination: borrow [u8; 1024..]) -> bool {
+    let image: []const u8 = block_memory_image();
+    if (sector as usize >= image.len / 512) { return false; }
+    let start: usize = sector as usize * 512;
+    if (start > image.len) { return false; }
+    let rest: []const u8 = image[start..<image.len];
+    if (rest.len < 1024) { return false; }
+    return slice_copy(destination[0..<1024], rest[0..<1024]) == 1024;
+}
+
+fn virtio_blk_write_block(guard: borrow BlockDeviceGuard[&block_device_lock],
+                          sector: u32,
+                          source: borrow [u8; 1024..]) -> bool {
+    return false;
+}

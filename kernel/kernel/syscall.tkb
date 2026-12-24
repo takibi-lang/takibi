@@ -22,6 +22,7 @@ use "kernel/fs/ext2/ext2_syscall.tkb";
 use "kernel/fs/procfs.tkb";
 use "kernel/drivers/serial/uart_rx_ring.tkb";
 use "kernel/arch/@/kernel/framebuffer.tkb";
+use "kernel/arch/@/kernel/root_medium.tkb";
 use "kernel/drivers/video/framebuffer_answer.tkb";
 use "kernel/mm/device_window.tkb";
 use "kernel/drivers/serial/terminal.tkb";
@@ -108,6 +109,7 @@ const AARCH64_NR_OPENAT: usize = 56;
 const AARCH64_NR_CLOSE: usize = 57;
 const AARCH64_NR_READLINKAT: usize = 78;
 const AARCH64_NR_NEWFSTATAT: usize = 79;
+const AARCH64_NR_STATX: usize = 291;
 const AARCH64_NR_CHDIR: usize = 49;
 const AARCH64_NR_GETITIMER: usize = 102;
 const AARCH64_NR_SETITIMER: usize = 103;
@@ -7127,6 +7129,12 @@ inline fn syscall_is_waitid(number: usize) -> bool {
     return user_abi_waits_by_waitid(user_abi_current()) && number == AARCH64_NR_WAITID;
 }
 
+// GitHub issue #1563: statx(2), where the user ABI has it instead of fstat and
+// newfstatat. On arm64 it is not implemented.
+inline fn syscall_is_statx(number: usize) -> bool {
+    return user_abi_stats_by_statx(user_abi_current()) && number == AARCH64_NR_STATX;
+}
+
 const LINUX_P_ALL: usize = 0;
 const LINUX_P_PID: usize = 1;
 const LINUX_WEXITED: usize = 4;
@@ -8325,6 +8333,13 @@ private fn syscall_mkdirat_under_with(slot: borrow SyscallSlot[0],
         kernel_syscall_leaf_is_dot_dot(leaf)) {
         return LINUX_EEXIST;
     }
+    if (root_medium_read_only()) {
+        match ext2_lookup_directory(&mount, parent.inode, leaf) {
+            Ext2LookupResult::Found(existing) => { return LINUX_EEXIST; }
+            Ext2LookupResult::Invalid => { return LINUX_EIO; }
+            Ext2LookupResult::NotFound => { return LINUX_EROFS; }
+        }
+    }
     return
         ext2_syscall_mkdir(&mount, guard, parent.inode, leaf, permissions);
 }
@@ -8512,6 +8527,8 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
     let leaf: []u8 = kernel_syscall_leaf(path_name, parent);
     if (leaf.len == 0) { return LINUX_ENOENT; }
     if (x2 == 0) {
+        // Linux asks for write access before it looks the name up.
+        if (root_medium_read_only()) { return LINUX_EROFS; }
         return syscall_ext2_unlink_retaining(&mount, guard, parent.inode, leaf);
     }
     // Linux's own answers: rmdir(".") is EINVAL, rmdir("..") ENOTEMPTY.
@@ -8521,6 +8538,7 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
     if (kernel_syscall_leaf_is_dot_dot(leaf)) {
         return LINUX_ENOTEMPTY;
     }
+    if (root_medium_read_only()) { return LINUX_EROFS; }
     return
         ext2_syscall_rmdir(&mount, guard, parent.inode, leaf);
 }
@@ -9119,7 +9137,7 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
         number == AARCH64_NR_NEWFSTATAT || number == AARCH64_NR_EXECVE ||
         number == AARCH64_NR_EXECVEAT || number == 21 || number == 48 ||
         number == 439 || number == AARCH64_NR_LISTXATTR ||
-        number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS ||
+        number == AARCH64_NR_LLISTXATTR || number == AARCH64_NR_STATFS || syscall_is_statx(number) ||
         (number == 80 && (kernel_syscall_file_is_open(fd) ||
                           kernel_syscall_directory_is_open(fd))) ||
         (number == AARCH64_NR_LSEEK && kernel_syscall_file_is_open(fd))) {
@@ -10685,11 +10703,22 @@ private fn syscall_openat_procfs(node: ProcfsNode, flags: usize)
     return kernel_syscall_procfs_open(node, fd, access_mode as u32);
 }
 
+// GitHub issue #1563: what Linux answers to an open for writing of an inode on
+// a file system that is mounted read only (may_open, then sb_permission).
+private fn syscall_read_only_errno(mount: borrow &Ext2Mount, inode_number: usize)
+        -> usize !{unsafe} {
+    if ((ext2_inode_mode(mount, inode_number) & 0xF000) == 0x4000) { return LINUX_EISDIR; }
+    return LINUX_EROFS;
+}
+
 // The descriptor half of openat, once the path has named an ext2 inode --
 // found by lookup, or just made by O_CREAT (GitHub issue #967).
 private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
         flags: usize) -> SyscallAction !{unsafe} {
     let access_mode: usize = flags & 3;
+    if (root_medium_read_only() && (access_mode != 0 || (flags & LINUX_O_TRUNC) != 0)) {
+        return SyscallAction::Resume(syscall_read_only_errno(mount, inode_number));
+    }
     match unified_fd_alloc(kernel_syscall_process_key(), 0) {
         UnifiedFdAllocResult::Full => {
             kernel_boot_log_resource_exhausted(
@@ -10934,9 +10963,16 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
         if (exclusive) { return SyscallAction::Resume(LINUX_EEXIST); }
         return SyscallAction::Resume(LINUX_EISDIR);
     }
+    // On a read-only medium the name is only looked up: one that is missing
+    // cannot be made, and syscall_openat_inode refuses to truncate.
+    let writable: bool = root_medium_read_only() == false;
     match ext2_syscall_open_leaf(&mount, guard, parent.inode, leaf,
-                                 create, exclusive, truncate, permissions) {
+                                 create && writable, exclusive, truncate && writable,
+                                 permissions) {
         Ext2SyscallOpenResult::Errno(errno) => {
+            if (create && writable == false && errno == LINUX_ENOENT) {
+                return SyscallAction::Resume(LINUX_EROFS);
+            }
             return SyscallAction::Resume(errno);
         }
         Ext2SyscallOpenResult::Opened(inode_number) => {
@@ -11307,10 +11343,11 @@ private fn syscall_truncate_under_with(slot: borrow SyscallSlot[0],
 private fn syscall_ext2_truncate_inode(
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
         inode_number: usize, length: usize) -> usize !{unsafe} {
-    if (length != 0) { return LINUX_EINVAL; }
+    if (length != 0 && root_medium_read_only() == false) { return LINUX_EINVAL; }
     let mode: usize = ext2_inode_mode(mount, inode_number) & 0xF000;
     if (mode == 0x4000) { return LINUX_EISDIR; }
     if (mode != 0x8000) { return LINUX_EINVAL; }
+    if (root_medium_read_only()) { return LINUX_EROFS; }
     match ext2_truncate_regular_file(guard, mount, inode_number) {
         Ext2TruncateResult::Invalid => { return LINUX_EIO; }
         Ext2TruncateResult::Truncated => { return 0; }
@@ -11372,6 +11409,10 @@ private fn syscall_faccessat_with(reader: borrow &SyscallExt2Reader, slot: borro
         Ext2LookupResult::Found(inode_number) => {
             let inode_mode: usize =
                 ext2_inode_mode(&mount, inode_number);
+            // Every inode of ext2 here is a file, a directory or a link.
+            if (root_medium_read_only() && (requested_mode & 2) != 0) {
+                return SyscallAction::Resume(LINUX_EROFS);
+            }
             if (syscall_inode_mode_allows(inode_mode, requested_mode)) {
                 return SyscallAction::Resume(0);
             }
@@ -11439,12 +11480,80 @@ private fn syscall_newfstatat_with(reader: borrow &SyscallExt2Reader, slot: borr
     }
 }
 
+const LINUX_AT_NO_AUTOMOUNT: usize = 0x800;
+const LINUX_AT_STATX_SYNC_TYPE: usize = 0x6000;
+const LINUX_STATX_RESERVED: usize = 0x80000000;
+// STATX_TYPE, MODE, NLINK, UID, GID, INO, SIZE and BLOCKS: what the record
+// below fills. The device and the three times, which struct stat has (#2165), are
+// not in it: the record's mask says so for the times.
+const STATX_FILLED: u32 = 0x71F;
+const STATX_BYTES: usize = 256;
+
+// statx(dirfd, path, flags, mask, buffer): the answers of fstat and newfstatat
+// in another record. The mask asks for nothing that would cost more here, so
+// after its reserved bit it is not looked at.
+private fn syscall_statx(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        dirfd: usize, path: usize, flags: usize, mask: usize, buffer: usize)
+        -> SyscallAction !{unsafe} {
+    let known: usize = LINUX_AT_SYMLINK_NOFOLLOW | LINUX_AT_NO_AUTOMOUNT |
+        LINUX_AT_EMPTY_PATH | LINUX_AT_STATX_SYNC_TYPE;
+    if ((mask & LINUX_STATX_RESERVED) != 0 || (flags & ~known) != 0 ||
+        (flags & LINUX_AT_STATX_SYNC_TYPE) == LINUX_AT_STATX_SYNC_TYPE) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    if ((flags & LINUX_AT_EMPTY_PATH) != 0) {
+        let mut first: [u8; 1];
+        first[0] = 0;
+        match user_range_check_read(current_authority, path, 1) {
+            UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+            UserReadRangeResult::Ok(range) => {
+                if (copy_from_user(range, first as []u8) == false) {
+                    return SyscallAction::Resume(LINUX_EFAULT);
+                }
+            }
+        }
+        if (first[0] == 0) {
+            // The working directory is the root (getcwd).
+            if (dirfd == LINUX_AT_FDCWD) {
+                return syscall_fstat_inode(reader, current_authority, buffer, EXT2_ROOT_INODE, true);
+            }
+            return syscall_fstat(reader, current_authority, dirfd, buffer);
+        }
+    }
+    return syscall_newfstatat(reader, current_authority, dirfd, path, buffer);
+}
+
+private fn syscall_statx_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
+        size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
+    match user_range_check_write(current_authority, address, STATX_BYTES) {
+        UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        UserWriteRangeResult::Ok(range) => {
+            let mut written = user_zero_fill(current_authority, range);
+            written = user_write_join(written, user_write_u32(current_authority, range, 0, STATX_FILLED));
+            written = user_write_join(written, user_write_u32(current_authority, range, 4, block_size as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 16, links as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 28, mode as u32));
+            written = user_write_join(written, user_write_u64(current_authority, range, 32, inode as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 40, size as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 48, sectors as u64));
+            // The caller's device number is major << 8 | minor.
+            written = user_write_join(written, user_write_u32(current_authority, range, 128, (rdev >> 8) as u32));
+            written = user_write_join(written, user_write_u32(current_authority, range, 132, (rdev & 0xFF) as u32));
+            match written {
+                UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+                UserWriteResult::Written => { return SyscallAction::Resume(0); }
+            }
+        }
+    }
+}
+
 // The device and the times of a struct stat; whole seconds, whose nanosecond
 // fields stay 0 as on a Linux ext2 with 128-byte inodes.
 struct SyscallStatOrigin { device: usize; accessed: u32; modified: u32; changed: u32; }
 
-// The asm-generic AArch64 struct stat: every field this kernel fills,
-// the rest zero.
+// The record of stat, by the user ABI: struct statx on rv32, else the
+// asm-generic AArch64 struct stat. Every field this kernel fills, the rest zero.
 private fn syscall_stat_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
@@ -11457,6 +11566,10 @@ private fn syscall_stat_write_from(current_authority: borrow ProcessCurrent[proc
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize,
         origin: SyscallStatOrigin) -> SyscallAction !{unsafe} {
+    if (user_abi_stats_by_statx(user_abi_current())) {
+        return syscall_statx_write(current_authority, address, inode, mode, links, rdev,
+            size, block_size, sectors);
+    }
     match user_range_check_write(current_authority, address, 128) {
         UserWriteRangeResult::Fault => {
             return SyscallAction::Resume(LINUX_EFAULT);
@@ -13412,6 +13525,17 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let fd: usize = x0;
         let statbuf: usize = x1;
         return syscall_finish_ext2_reader(ext2_reader, frame, syscall_fstat(ext2_reader, current_authority, fd, statbuf), current_authority);
+    }
+
+    if (syscall_is_statx(number)) {
+        let dfd: usize = x0;
+        let filename: usize = x1;
+        let flags: usize = x2;
+        let mask: usize = x3;
+        let buffer: usize = x4;
+        return syscall_finish_ext2_reader(ext2_reader, frame,
+            syscall_statx(ext2_reader, current_authority, dfd, filename, flags, mask, buffer),
+            current_authority);
     }
 
     if (number == AARCH64_NR_IOCTL && framebuffer_present() &&

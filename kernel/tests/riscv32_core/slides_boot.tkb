@@ -1,12 +1,14 @@
 // GitHub issue #1628, stage c, on QEMU: the image of soc_i9_slides.tkb on the
 // machine of riscv32-core-qemu, whose framebuffer is made of memory. The lane
-// reads that memory after each slide and compares it with the slide file.
+// reads that memory after each slide and compares it with the slide file. The
+// lane's other programs of this image use the files of root_files.tkb.
 //
 // Current limitations (2026-12-24):
 // - Those of fb_standin.tkb: nothing here is about the device's own behaviour.
 use "kernel/tests/riscv32_core/core_start.tkb";
 use "kernel/tests/riscv32_core/core_program.tkb";
 use "kernel/tests/riscv32_core/fb_standin.tkb";
+use "kernel/tests/riscv32_core/root_files.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/init/init_process.tkb";
 use "kernel/drivers/serial/ns16550.tkb";
@@ -30,5 +32,5 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     uart_set_rx_handler(kernel_uart_rx_isr);
     irq_uart_rx_unmask();
     core_program_start(kernel_process_init_create(), viewer_file as []const u8, bs"viewer\0");
-    core_program_run();
+    root_files_program_run();
 }

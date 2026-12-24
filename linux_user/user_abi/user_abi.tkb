@@ -114,6 +114,10 @@ fn app_main() {
     expect("waitid where there is no wait4: ",
            user_abi_waits_by_waitid(ilp) && user_abi_waits_by_waitid(lp) == false);
 
+    // Control: only the ABI without fstat asks statx.
+    expect("statx where there is no fstat: ",
+           user_abi_stats_by_statx(ilp) && user_abi_stats_by_statx(lp) == false);
+
     expect("AT_PHENT per ABI: ",
            user_abi_elf_program_header_bytes(lp) == 56 &&
            user_abi_elf_program_header_bytes(ilp) == 32);

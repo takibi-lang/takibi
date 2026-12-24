@@ -279,6 +279,17 @@ mapping reference. Its memory type is the architecture's business
 and the takibi-hardware SoC has no cache in front of the framebuffer window;
 arm64 has no encoding for it yet and refuses.
 
+## A root file system in memory
+
+A riscv32 image can carry its root file system (GitHub issue #1563): an ext2
+image that the root embeds and names with `block_memory_image`, behind
+`kernel/platform/soc_i9/block_memory.tkb`. That file is linked where
+`block_absent.tkb` stands in the images without files, and answers for QEMU's
+virtio disk below `kernel/drivers/block/memory.tkb`, so the block layer and ext2
+are the ones arm64 runs. It only reads (`kernel/SYSCALLS.md`, "A read-only
+root"). Today `kernel/tests/riscv32_core/root_files.tkb` is the one user;
+`scripts/run_riscv32_core_qemutest.py` makes the image.
+
 ## procfs and /proc/takibi
 
 `kernel/fs/procfs.tkb` serves a small, Linux-shaped `/proc`: the root,
