@@ -2,7 +2,7 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "d333bc86fb1d0d99e44ff4ff33bf1dba5cc2705c2583bba8314b9641935a15c6",
+  "source_sha256": "437d5a3a31e6804145379ed88eacb8537e7847906787e129afccb926af9b3f0c",
   "workload": "Issues #2281, #2343 and #2048: compiler sources only, on 50075199d. Previous review: issues #2308, #2185, #2301, #2288 and #2136 step 1.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
