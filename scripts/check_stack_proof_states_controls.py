@@ -105,14 +105,16 @@ def main() -> int:
     failures += case(
         "a Ready predicate that stopped reading the stack owner",
         replace_once(
-            source,
-            "    if (process_state_kind(&record.state) != ProcessSlotState::Ready ||\n"
-            "        record.stack_owner_cpu != PROCESS_STACK_UNOWNED) {\n"
-            "        return false;",
-            "    if (process_state_kind(&record.state) != ProcessSlotState::Ready) {\n"
-            "        return false;").replace(
-                "                return scheduled_process_record_live_locked(guard, child).stack_owner_cpu ==\n"
-                "                    PROCESS_STACK_UNOWNED;", "                return true;"),
+            replace_once(
+                source,
+                "    if (process_state_kind(&record.state) != ProcessSlotState::Ready ||\n"
+                "        record.stack_owner_cpu != PROCESS_STACK_UNOWNED) {\n"
+                "        return false;",
+                "    if (process_state_kind(&record.state) != ProcessSlotState::Ready) {\n"
+                "        return false;"),
+            "                return scheduled_process_record_live_locked(guard, child).stack_owner_cpu ==\n"
+            "                    PROCESS_STACK_UNOWNED;",
+            "                return true;"),
         "scheduled_process_ready_take mints a token without reading "
         "stack_owner_cpu")
     failures += case(
