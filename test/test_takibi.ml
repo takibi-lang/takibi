@@ -1581,6 +1581,18 @@ let expect_type_error fragment src () =
           fragment (List.length errors)
           (String.concat " | " (List.map snd errors))
 
+(* Inference, the checks on the common IR and codegen together refuse it. *)
+let expect_pipeline_error part src () =
+  match gen_codegen src with
+  | _ -> Alcotest.failf "expected an error containing %S, but the program is accepted" part
+  | exception Types.TypeError (_, msg) ->
+      if not (contains_substring msg part) then
+        Alcotest.failf "TypeError %S does not contain %S" msg part
+  | exception Types.MultiTypeError errors ->
+      if not (List.exists (fun (_, msg) -> contains_substring msg part) errors) then
+        Alcotest.failf "no error contains %S: %s" part
+          (String.concat " | " (List.map snd errors))
+
 let expect_type_error_at ?filename line column fragment src () =
   match infer src with
   | _ ->
@@ -5844,7 +5856,9 @@ fn use_origin() {
   release_origin(slot);
 }
 |} in
-      expect_codegen_ok (body "legacy_origin(slot)") ();
+      (* The callee keeps the address after the slot is released (#2143). *)
+      expect_pipeline_error "it would outlive the authority or the call that lends"
+        (body "legacy_origin(slot)") ();
       expect_type_error "retaining parameter" (body "&origin_rows[slot.index]") ();
       expect_type_error "already consumed when the call that is lent it runs" (api ^ {|
 fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
@@ -44934,7 +44948,7 @@ fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
       "already consumed"
       {|fn f() { let g = take(); guarded_ref(g, st.n) += give(g); }|};
     refused held "a guard or a handle, guarded for"
-      "already consumed"
+      "becomes a slice only as a borrow argument"
       {|fn f() { let g = take(); for x in guarded_ref(g, st.batch)[give(g)..<8] { } }|};
     refused held "a guard or a handle, guarded copy"
       "already consumed"
@@ -45093,6 +45107,12 @@ let ir_interp_tests =
           let text = Ir_interp.report_text r in
           if r.kind <> kind || not (contains_substring r.reason reason) then
             Alcotest.failf "expected '%s', got %s" reason text) in
+  let short_circuit name text = exits ("#2273: " ^ name) 0
+    ("struct P { a: u32; b: u32; }
+      fn mk(n: u32) -> P { let mut p: P = { n, 1 }; return p; }
+      fn yes(b: bool) -> bool { return b; }
+      fn f() -> i32 { let mut w: u32 = 0; " ^ text ^ " return 0; }
+      fn main() -> i32 { return f(); }") in
   let raw body =
     "fn main() !{unsafe} { let mut buf: [u8; 8]; for i: usize in 0..<8 { buf[i] = 0; }
        unsafe { " ^ body ^ " } linux_exit(buf[0] as i32); }" in
@@ -45198,7 +45218,16 @@ let ir_interp_tests =
   let flag value = "fn main() !{unsafe} { let mut b: bool = false;
       let p: *u8 = unsafe { &b as usize as *u8 }; unsafe { *p = " ^ value ^ "; }
       if (b) { linux_exit(1); } linux_exit(0); }" in
-  [
+  [ short_circuit "a field of a call after &&" "while (w < 3 && mk(w).b == 1) { w = w + 1; }";
+    short_circuit "a condition as an argument after &&"
+      "while (w < 3 && yes(w < 9 && w != 7)) { w = w + 1; }";
+    short_circuit "an if inside a loop"
+      "while (w < 3) { w = w + 1; if (w > 5 && yes(w < 9 && w != 7)) { return 1; } }";
+    short_circuit "a call after ||"
+      "while (w < 3) { w = w + 1; if (w < 9 || yes(w < 9 && w != 7)) { continue; } }";
+    short_circuit "control: the first operand has the temporary"
+      "while (yes(w < 9 && w != 7) && w < 3) { w = w + 1; }";
+   
     (* GitHub issue #2274: the counter of `for x in slice` is a usize, not
        a value of the element's type. *)
     (* #2135: two shared borrows of one struct, and writes under its guard. *)
@@ -45535,6 +45564,604 @@ let borrow_rows program =
   Ir_borrow.findings ~changes:(Ir_guards.witness_changes program) program
 let borrow_errors program =
   Ir_borrow.errors ~changes:(Ir_guards.witness_changes program) program
+
+(* The programs of issues about lifetimes and lock identity: each text says a
+   part of the error, or None for a correct program. [before] and [after] are
+   what the programs of one issue have in common. *)
+let issue_program_tests =
+  let issue number ~before ~after cases = List.map (fun (name, text, expected) ->
+    let src = String.concat "\n" [before; text; after] in
+    Alcotest.test_case (Printf.sprintf "#%d: %s" number name) `Quick (match expected with
+      | None -> expect_codegen_ok src
+      | Some part -> expect_pipeline_error part src)) cases in
+  List.concat [
+    (* #2040 *)
+    issue 2040 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
+let mut now: {0..<4 as usize} = 0;
+let mut cnt: u32 = 0;
+private fn preempt_off_enter() -> CpuHere { cnt = cnt + 1; let mut c: CpuHere = { now }; return c; }
+private fn preempt_off_exit() { cnt = cnt - 1; }
+fn migrate(to: {0..<4 as usize}) { now = to; }
+fn depth() -> u32 { return cnt; }
+generic variant Maybe(T: type) { Nothing; Just(T); }
+struct per_cpu Store { private v: u32; private under: u32; }
+private let mut store: [Store; 4];|} ~after:{||} [
+      "leak_variant", {|fn leak_variant() {
+    let mut kept: Maybe(CpuHere) = Maybe::Nothing;
+    preempt_off (c) { kept = Maybe::Just(c); }
+    migrate(2);
+    match kept {
+        Maybe::Just(d) => { store[d].v = 77; store[d].under = depth(); }
+        Maybe::Nothing => { }
+    }
+}
+fn get(k: {0..<4 as usize}) -> u32 {
+    let mut r: u32 = 0; migrate(k); preempt_off (c) { r = store[c].v * 10 + store[c].under; } return r;
+}|}, Some "cannot hold the CPU authority in a variant";
+      "leak_pointer", {|fn leak_pointer() {
+    let mut p: *CpuHere;
+    preempt_off (c) { p = &c; }
+    migrate(3);
+    let mut d: CpuHere = *p;
+    store[d].v = 78; store[d].under = depth();
+}
+fn get(k: {0..<4 as usize}) -> u32 {
+    let mut r: u32 = 0; migrate(k); preempt_off (c) { r = store[c].v * 10 + store[c].under; } return r;
+}|}, Some "pointer 'p' is derived from 'c' and cannot be used after the scope of ";
+      "nested variant", {|fn f() { let mut kept: Maybe(Maybe(CpuHere)) = Maybe::Nothing; preempt_off (c) { kept = Maybe::Just(Maybe::Just(c)); } match kept { Maybe::Just(e) => { match e { Maybe::Just(d) => { store[d].v = 77; } Maybe::Nothing => {} } } Maybe::Nothing => {} } }|}, Some "cannot hold the CPU authority in a variant";
+      "copy in block", {|fn f() { preempt_off (c) { let mut d: CpuHere = c; store[d].v = 1; } }|}, None;
+      "plain", {|fn get(k: {0..<4 as usize}) -> u32 {
+    let mut r: u32 = 0; migrate(k); preempt_off (c) { r = store[c].v * 10 + store[c].under; } return r;
+}|}, None;
+    ];
+    (* #2085 *)
+    issue 2085 ~before:{|struct Buf[n: usize] { a: [u8; 8]; k: usize @ n; }
+linear struct Own[n: usize] { a: [u8; 8]; k: usize @ n; }
+let mut saved: []u8;
+extern fn clobber();
+fn drop_own(o: sink Own[n]) {}
+fn first(s: []u8) -> u8 { if (s.len > 0) { return s[0]; } return 0; }|} ~after:{||} [
+      "leak", {|noinline fn leak() -> [u8; 8..] {
+    let mut b: Buf[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 };
+    return b.a as []u8;
+}|}, Some "it would outlive the local";
+      "leak_linear", {|noinline fn leak_linear() -> [u8; 8..] {
+    let mut o: Own[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 };
+    let s: [u8; 8..] = o.a as []u8;
+    drop_own(o);
+    return s;
+}|}, Some "it would outlive the local";
+      "store", {|noinline fn store() {
+    let mut b: Buf[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 };
+    saved = b.a as []u8;
+}|}, Some "it would outlive the local";
+      "local use", {|fn f() -> u8 { let mut b: Buf[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 }; return first(b.a as []u8); }|}, None;
+      "local use linear", {|fn f() -> u8 { let mut o: Own[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 }; let r = first(o.a as []u8); drop_own(o); return r; }|}, None;
+      "slice of a sub-range", {|fn l2() -> [u8; 4..] { let mut b: Buf[1] = { { 0x5a, 0, 0, 0, 0, 0, 0, 0 }, 1 }; return b.a[0..<4]; }|}, Some "it would outlive the local";
+    ];
+    (* #2143 *)
+    issue 2143 ~before:{|linear struct Slot[u: usize] { private index: {0..<1 as usize}; }
+struct Lock { value: usize; }
+struct Row { lock: Lock; bytes: [u8; 2]; }
+private let mut rows: [Row; 1] owned_by(Slot.index, 1);
+let mut kept: *Lock;
+fn take() -> Slot[0] { let mut s: Slot[0] = {0}; return s; }
+fn give(s: sink Slot[0]) {}
+fn row_of(s: borrow Slot[u]) -> &mut Row @ u { return &rows[s.index]; }
+fn retain(l: *Lock) { kept = l; }
+fn late() { kept.value = 5; }
+fn main() -> i32 {|} ~after:{|  late();
+  let s2 = take(); let v = row_of(s2).lock.value; give(s2);
+  return v as i32;
+}|} [
+      "kept", {|  let s = take(); let r = row_of(s); r.lock.value = 1; retain(&r.lock); give(s);|}, Some "it would outlive the authority or the call that lends";
+      "kept direct", {|  let s = take(); retain(&row_of(s).lock); give(s);|}, Some "it would outlive the authority or the call that lends";
+      "kept via local", {|  let s = take(); let r = row_of(s); r.lock.value = 1; let q: *Lock = &r.lock; retain(q); give(s);|}, Some "it would outlive the authority or the call that lends";
+    ];
+    (* #2187 *)
+    issue 2187 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
+let mut current: {0..<4 as usize} = 0;
+private fn preempt_off_enter() -> CpuHere { let mut c: CpuHere = { current }; return c; }
+private fn preempt_off_exit() {}
+fn migrate(to: {0..<4 as usize}) { current = to; }
+struct per_cpu Store { v: u32; }
+private let mut store: [Store; 4];
+fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return store[c].v as usize; } }|} ~after:{||} [
+      "by_name", {|fn by_name() -> usize { let p = store; p[2].v = 7; return see(2); }|}, Some "is reached only as `store[cpu]`";
+      "by_slice", {|fn by_slice() -> usize { let s = store[0..<4]; s[3].v = 8; return see(3); }|}, Some "is reached only as `store[cpu]`";
+      "by_loop", {|fn by_loop() -> usize { let mut t: usize = 0; for x in store[0..<4] { t = t + (x.v as usize); } return t; }|}, Some "is reached only as `store[cpu]`";
+      "by_fill", {|fn by_fill() -> usize { zero_fill(store); return see(1); }|}, Some "is reached only as `store[cpu]`";
+      "by_copy", {|fn by_copy() -> usize { preempt_off (c) { store[c].v = 5; } slice_copy(store[0..<1], store[1..<2]); return see(0); }|}, Some "is reached only as `store[cpu]`";
+      "address", {|fn f() { let p = &store; }|}, Some "is reached only as `store[cpu]`";
+      "see", {||}, None;
+    ];
+    (* #2188 *)
+    issue 2188 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
+let mut current: {0..<4 as usize} = 0;
+private fn preempt_off_enter() -> CpuHere { let mut c: CpuHere = { current }; return c; }
+private fn preempt_off_exit() {}
+fn migrate(to: {0..<4 as usize}) { current = to; }
+struct per_cpu Store { v: u32; }
+private let mut store: [Store; 4];
+fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return store[c].v as usize; } }
+fn may_sleep() !{may_block} { migrate(2); }|} ~after:{||} [
+      "cpu_kept", {|fn cpu_kept() -> usize {
+    migrate(0);
+    let mut p: *CpuHere;
+    preempt_off (c) { p = &c; }
+    may_sleep();                    // now on CPU 2
+    let mut k: CpuHere = *p;
+    store[k].v = 7;                 // writes the element of CPU 0
+    return see(0) * 16 + see(2);
+}|}, Some "after the scope of";
+      "slot_kept", {|fn slot_kept() -> usize {
+    migrate(1);
+    let mut p: *u32;
+    preempt_off (c) { p = &store[c].v; }
+    may_sleep();
+    *p = 5;
+    return see(1) * 16 + see(2);
+}|}, Some "pointer 'p' is derived from linear value 'c' and cannot be used after ";
+      "leak out param", {|fn leak(o: *CpuHere, c: CpuHere) { *o = c; }|}, Some "function 'leak' cannot take a pointer to the CPU authority: a store th";
+      "array", {|fn cpu_kept() -> usize {
+    migrate(0);
+    let mut p: [*CpuHere; 1];
+    preempt_off (c) { p[0] = &c; }
+    may_sleep();                    // now on CPU 2
+    let mut k: CpuHere = *p[0];
+    store[k].v = 7;                 // writes the element of CPU 0
+    return see(0) * 16 + see(2);
+}|}, Some "after the scope of";
+      "field to helper in block", {|fn bump(p: borrow *u32) { *p = *p + 1; }
+fn g() { preempt_off (c) { bump(&store[c].v); } }|}, None;
+    ];
+    (* #2245 *)
+    issue 2245 ~before:{|struct Rec { value: usize; next: usize; }
+linear view Live[g: usize];
+linear view Running[g: usize];
+private let mut record: Rec;
+private inline fn live_new(generation: usize @ g) -> Live[g] { return view Live[g]; }
+private inline fn running_new(generation: usize @ g) -> Running[g] { return view Running[g]; }
+inline fn live_end(live: sink Live[g]) {}
+inline fn running_end(running: sink Running[g]) {}
+private inline fn payload(live: borrow Live[g]) -> *Rec @ g { return &record; }
+private fn transfer(source: borrow Live[g], destination: borrow Running[g]) -> *Rec @ g !{loan_transfer} {
+    let mut x: Rec = {1, 2};|} ~after:{|}
+private fn other(n: usize) -> usize {
+    let mut a: [usize; 8];
+    for i: usize in 0..<8 { a[i] = n + i; }
+    let mut s: usize = 0;
+    for i: usize in 0..<8 { s = s + a[i]; }
+    return s;
+}
+fn run(n: usize) -> usize {
+    let live = live_new(1);
+    let running = running_new(1);
+    let p = transfer(live, running);
+    live_end(live);
+    let c = other(n);
+    let v = p.value;
+    running_end(running);
+    return v;
+}|} [
+      "join local", {|    let mut p = payload(source);
+    if (record.value == 0) { p = &x; }
+    return p;|}, Some "it would outlive the local";
+      "join global", {|let mut p = payload(source); if (record.value == 0) { p = &record; } return p;|}, Some "loan_transfer must return a pointer derived only from its source autho";
+      "join other way", {|let mut p = &x; if (record.value == 0) { p = payload(source); } return p;|}, Some "it would outlive the local";
+      "loop", {|let mut p = payload(source); while (record.value == 0) { p = &x; record.value = 1; } return p;|}, Some "it would outlive the local";
+      "both paths", {|let mut p = payload(source); if (record.value == 0) { p = payload(source); } return p;|}, None;
+    ];
+    (* #2277 *)
+    issue 2277 ~before:{|struct P { a: usize; b: usize; }|} ~after:{||} [
+      "frame", {|variant V { N; A(&mut P); }
+let mut keep: V;
+noinline fn f() { let mut s: P = {3, 4}; let r: &mut P = &s; keep = V::A(r); }
+noinline fn g() -> usize {
+  let mut t: [usize; 4];
+  zero_fill(t as []usize);
+  poke();
+  return t[0] + t[1] + t[2] + t[3];
+}
+noinline fn poke() {
+  match keep { V::A(q) => { q.a = 77; q.b = 78; } V::N => { } }
+}
+fn main() -> i32 { f(); return g() as i32; }|}, Some "it would outlive the local";
+      "global", {|generic variant Maybe(T: type) { Nothing; Just(T); }
+variant V { N; A(&P); }
+let mut keep: V;
+fn f() { let mut s: P = {3, 4}; let r: &P = &s; keep = V::A(&s); }|}, Some "it would outlive the local";
+      "field of global", {|generic variant Maybe(T: type) { Nothing; Just(T); }
+variant V { N; A(&P); }
+struct H { v: V; }
+let mut hh: H;
+fn f() { let mut s: P = {3, 4}; let r: &P = &s; hh.v = V::A(&s); }|}, Some "it would outlive the local";
+      "field through param", {|generic variant Maybe(T: type) { Nothing; Just(T); }
+variant V { N; A(&P); }
+struct T { p: V; k: usize; }
+fn f(t: &mut T) { let mut s: P = {3, 4}; let r: &P = &s; t.p = V::A(&s); }|}, Some "it would outlive the local";
+      "tuple return", {|generic variant Maybe(T: type) { Nothing; Just(T); }
+variant V { N; A((&P, u8)); }
+fn f() -> V { let mut s: P = {3, 4}; let r: &P = &s; return V::A((r, 1)); }|}, Some "it would outlive the local";
+      "Maybe(&P)", {|generic variant Maybe(T: type) { Nothing; Just(T); }
+fn f() -> Maybe(&P) { let mut s: P = {3, 4}; let r: &P = &s; return Maybe::Just(r); }|}, Some "stack-derived value '<value>' cannot be returned from this function (i";
+      "Maybe(V)", {|generic variant Maybe(T: type) { Nothing; Just(T); }
+variant V { N; A(&P); }
+fn f() -> Maybe(V) { let mut s: P = {3, 4}; let r: &P = &s; return Maybe::Just(V::A(&s)); }|}, Some "stack-derived value '<value>' cannot be returned from this function (i";
+      "local", {|generic variant Maybe(T: type) { Nothing; Just(T); }
+variant V { N; A(&P); }
+fn f() -> usize { let mut s: P = {3, 4}; let v: V = V::A(&s); match v { V::A(q) => { return q.a; } V::N => { return 0; } } }|}, None;
+    ];
+    (* #2284 *)
+    issue 2284 ~before:{||} ~after:{||} [
+      "back", {|linear view G[l: addr];
+struct Slot { m: i32; }
+let mut slots: [Slot; 4];
+noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn drop(g: sink G[l]) { }
+fn f() {
+  let mut i: {0..<4 as usize} = 0;
+  let mut k: i32 = 0;
+  let g = lock(&slots[i].m);
+  while (k < 5) {
+    if (k == 1) { unlock(g, &slots[i].m); return; }
+    i = 3;
+    k = k + 1;
+  }
+  drop(g);
+}
+fn main() -> i32 {
+  f();
+  if (slots[0].m == 1 && slots[3].m == 0 - 1) { return 90; }
+  return 0;
+}|}, Some "static value mismatch";
+      "place", {|linear view SG[lock: addr];
+struct SS { private mutex: i32; private value: Place(exists lock: addr. SG[lock]); }
+private let mut sa: [SS; 4];
+let mut got: i32 = 0;
+let mut word: i32 = 0;
+noinline fn slock(m: *i32 @ lock) -> SG[lock] { return view SG[lock]; }
+noinline fn drop(g: sink SG[lock]) { got = got + 1; }
+noinline fn fill() {
+  let z: {0..<4 as usize} = 0;
+  let g = slock(&sa[z].mutex);
+  let item = slock(&word);
+  let p: Place(exists lock: addr. SG[lock]) =
+    place_put(g, &sa[z].mutex, sa[z].value, item);
+  match p { Place::Empty => {} Place::Full(x) => { drop(x); } }
+  drop(g);
+  got = 0;
+}
+fn f() {
+  let mut slot: {0..<4 as usize} = 1;
+  let guard = slock(&sa[slot].mutex);
+  for k: i32 in 0..<2 {
+    let p: Place(exists lock: addr. SG[lock]) =
+      place_take(guard, &sa[slot].mutex, sa[slot].value);
+    match p { Place::Empty => {} Place::Full(x) => { drop(x); } }
+    slot = 0;
+  }
+  drop(guard);
+}
+fn main() -> i32 { fill(); f(); return got; }|}, Some "static value mismatch";
+      "back without write", {|linear view G[l: addr];
+struct Slot { m: i32; }
+let mut slots: [Slot; 4];
+noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn drop(g: sink G[l]) { }
+fn f() {
+  let mut i: {0..<4 as usize} = 0;
+  let mut k: i32 = 0;
+  let g = lock(&slots[i].m);
+  while (k < 5) {
+    if (k == 1) { unlock(g, &slots[i].m); return; }
+    k = k + 1;
+  }
+  drop(g);
+}
+fn main() -> i32 {
+  f();
+  if (slots[0].m == 1 && slots[3].m == 0 - 1) { return 90; }
+  return 0;
+}|}, None;
+      "write first", {|linear view G[l: addr];
+struct Slot { m: i32; }
+let mut slots: [Slot; 4];
+noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn drop(g: sink G[l]) { }
+fn f() {
+  let mut i: {0..<4 as usize} = 0;
+  let mut k: i32 = 0;
+  let g = lock(&slots[i].m);
+  while (k < 5) { i = 3;
+    if (k == 1) { unlock(g, &slots[i].m); return; }
+    i = 3;
+    k = k + 1;
+  }
+  drop(g);
+}
+fn main() -> i32 {
+  f();
+  if (slots[0].m == 1 && slots[3].m == 0 - 1) { return 90; }
+  return 0;
+}|}, Some "static value mismatch";
+    ];
+    (* #2291 *)
+    issue 2291 ~before:{|linear view G[l: addr];
+struct Slot { m: i32; }
+let mut slots: [Slot; 4];|} ~after:{||} [
+      "base", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn f(i: {0..<2 as usize}) {
+  let mut s: [Slot; 2..] = slots[0..<2];
+  let g = lock(&s[i].m);
+  s = slots[2..<4];
+  unlock(g, &s[i].m);
+}
+fn main() -> i32 {
+  f(0);
+  if (slots[0].m == 1 && slots[2].m == 0 - 1) { return 90; }
+  return 0;
+}|}, Some "static value mismatch";
+      "global", {|let mut cur: *Slot;
+noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn next() { cur = &slots[2]; }
+fn main() -> i32 {
+  cur = &slots[0];
+  let g = lock(&cur.m);
+  next();
+  unlock(g, &cur.m);
+  if (slots[0].m == 1 && slots[2].m == 0 - 1) { return 90; }
+  return 0;
+}|}, Some "static value mismatch";
+      "raw pointer", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn f(i: {0..<2 as isize}) { let mut q: *Slot = &slots[0]; let g = lock(&q[i].m); q = &slots[2]; unlock(g, &q[i].m); }|}, Some "static value mismatch";
+      "shadow", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn f(s: [Slot; 2..], t: [Slot; 2..], i: {0..<2 as usize}) { let g = lock(&s[i].m); { let s = t; unlock(g, &s[i].m); } }|}, Some "static value mismatch";
+      "sets(&s)", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+fn sets(p: *[Slot; 2..]) { *p = slots[2..<4]; }
+noinline fn f(i: {0..<2 as usize}) { let mut s: [Slot; 2..] = slots[0..<2]; let g = lock(&s[i].m); sets(&s); unlock(g, &s[i].m); }|}, Some "static value mismatch";
+      "global slice", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+let mut gs: [Slot; 2..] = slots[0..<2];
+fn nx() { gs = slots[2..<4]; }
+noinline fn f(i: {0..<2 as usize}) { let g = lock(&gs[i].m); nx(); unlock(g, &gs[i].m); }|}, Some "static value mismatch";
+      "local struct", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+struct H { s: [Slot; 2..]; }
+noinline fn f(i: {0..<2 as usize}) { let mut h: H = { slots[0..<2] }; let g = lock(&h.s[i].m); h.s = slots[2..<4]; unlock(g, &h.s[i].m); }|}, Some "static value mismatch";
+      "global struct", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+struct H { s: [Slot; 2..]; }
+let mut gh: H = { slots[0..<2] };
+fn nx() { gh.s = slots[2..<4]; }
+noinline fn f(i: {0..<2 as usize}) { let g = lock(&gh.s[i].m); nx(); unlock(g, &gh.s[i].m); }|}, Some "static value mismatch";
+      "no write", {|noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn f(i: {0..<2 as usize}) { let mut s: [Slot; 2..] = slots[0..<2]; let g = lock(&s[i].m); unlock(g, &s[i].m); }|}, None;
+      "let c = cur", {|let mut cur: *Slot;
+noinline fn add(p: *i32, d: i32) { *p = *p + d; }
+noinline fn lock(m: *i32 @ l) -> G[l] { add(m, 1); return view G[l]; }
+noinline fn unlock(g: sink G[l], m: *i32 @ l) { add(m, 0 - 1); }
+noinline fn next() { cur = &slots[2]; }
+fn main() -> i32 {
+  cur = &slots[0];
+  let c = cur; let g = lock(&c.m);
+  next();
+  unlock(g, &c.m);
+  if (slots[0].m == 1 && slots[2].m == 0 - 1) { return 90; }
+  return 0;
+}|}, None;
+    ];
+    (* #2313 *)
+    issue 2313 ~before:{|private let mut lk: usize;
+struct Rec { private arr: [u8; 8] guarded_by(lk); }
+private let mut rec: Rec;
+linear struct Gd[l: addr] { private cpu: usize; }
+noinline fn take() -> Gd[&lk] { lk = 1; let mut g: Gd[&lk] = { 0 }; return g; }
+noinline fn give(g: sink Gd[&lk]) { let c = g.cpu; lk = 0; }
+noinline fn other() -> usize {
+  let k = take();
+  let v = guarded_ref(k, rec.arr)[1];
+  give(k);
+  return v as usize;
+}|} ~after:{||} [
+      "typed", {|fn main() -> i32 {
+  let g = take();
+  let s: []u8 = guarded_ref(g, rec.arr)[0..<4];
+  give(g);
+  let k = take();
+  guarded_ref(k, rec.arr)[1] = 5;
+  if (s.len > 1) { s[1] = 9; }
+  let v = guarded_ref(k, rec.arr)[1];
+  give(k);
+  return v as i32;
+}|}, Some "a guarded_ref array becomes a slice only as";
+      "returned", {|fn esc(g: borrow Gd[&lk]) -> [u8; 4..] { return guarded_ref(g, rec.arr)[0..<4]; }
+fn main() -> i32 {
+  let g = take();
+  let s = esc(g);
+  give(g);
+  let k = take();
+  guarded_ref(k, rec.arr)[1] = 5;
+  s[1] = 9;
+  let v = guarded_ref(k, rec.arr)[1];
+  give(k);
+  return v as i32;
+}|}, Some "a guarded_ref array becomes a slice only as";
+      "stored", {|struct St { s: [u8; 4..]; }
+fn main() -> i32 {
+  let g = take();
+  let mut keep: St = { guarded_ref(g, rec.arr)[0..<4] }; let s = keep.s;
+  give(g);
+  let k = take();
+  guarded_ref(k, rec.arr)[1] = 5;
+  s[1] = 9;
+  let v = guarded_ref(k, rec.arr)[1];
+  give(k);
+  return v as i32;
+}|}, Some "a guarded_ref array becomes a slice only as";
+      "owning", {|fn own(s: [u8; 4..]) -> [u8; 4..] { return s; }
+fn main() -> i32 {
+  let g = take();
+  let s = own(guarded_ref(g, rec.arr)[0..<4]);
+  give(g);
+  let k = take();
+  guarded_ref(k, rec.arr)[1] = 5;
+  s[1] = 9;
+  let v = guarded_ref(k, rec.arr)[1];
+  give(k);
+  return v as i32;
+}|}, Some "'rec.arr[1]' is written here while the exclusive borrow of 'rec.arr[0.";
+      "bound, used only under guard", {|fn f() { let g = take(); let s = guarded_ref(g, rec.arr)[0..<4]; s[1] = 9; give(g); }|}, Some "a guarded_ref array becomes a slice only as";
+      "borrowed", {|fn put(s: borrow [u8; 4..]) { s[0] = 1; }
+fn f() { let g = take(); put(guarded_ref(g, rec.arr)[0..<4]); give(g); }|}, None;
+    ];
+    (* #2333 *)
+    issue 2333 ~before:{|struct R { n: usize; m: usize; }
+struct Links { next: [usize; 4]; head: usize; }
+fn empty(p: borrow uninit &mut Links) ensures init_links(p.next, p.head) { p.head = 4; }
+noinline fn dirty() -> u8 { let mut t: [u8; 512]; for i in 0..<512 { t[i] = 0x11; } return t[100]; }
+noinline fn mk() -> R { let mut r: R = {1, 1}; return r; }|} ~after:{|fn main() -> i32 { dirty(); return go(); }|} [
+      "copy", {|noinline fn g(p: borrow uninit &mut Links) -> i32 requires init_links(p.next, p.head) {
+  let mut c: R = mk();
+  let mut d: R = {1, 1};
+  c.n = p.head;
+  c = d;
+  let k: usize = c.n;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}
+noinline fn go() -> i32 { let mut p: Links; empty(&p); return g(&p); }|}, Some "uninitialized on some path";
+      "post", {|noinline fn first(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
+    ensures init_links(p.next, p.head) {
+  let mut c: R = mk();
+  c.n = p.head; c = mk(); p.head = c.n;
+}
+noinline fn go() -> i32 {
+  let mut p: Links; empty(&p); first(&p);
+  let k: usize = p.head;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}|}, Some "init_links cannot prove initialized traversal from this head in this s";
+      "c = mk()", {|noinline fn g(p: borrow uninit &mut Links) -> i32 requires init_links(p.next, p.head) {
+  let mut c: R = mk(); c.n = p.head; c = mk();
+  let k: usize = c.n;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}
+noinline fn go() -> i32 { let mut p: Links; empty(&p); return g(&p); }|}, Some "uninitialized on some path";
+      "r.n = 1", {|noinline fn g(p: borrow uninit &mut Links) -> i32 requires init_links(p.next, p.head) {
+  let mut c: R = {0, 0}; c.n = p.head; let r: &mut R = &c; r.n = 1;
+  let k: usize = c.n;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}
+noinline fn go() -> i32 { let mut p: Links; empty(&p); return g(&p); }|}, Some "uninitialized on some path";
+      "r = &d", {|noinline fn g(p: borrow uninit &mut Links) -> i32 requires init_links(p.next, p.head) {
+  let mut c: R = {0, 0}; let mut d: R = {1, 1}; let mut r: &mut R = &c; r.n = p.head; r = &d;
+  let k: usize = r.n;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}
+noinline fn go() -> i32 { let mut p: Links; empty(&p); return g(&p); }|}, Some "uninitialized on some path";
+      "*r = mk()", {|noinline fn g(p: borrow uninit &mut Links) -> i32 requires init_links(p.next, p.head) {
+  let mut c: R = {0, 0}; c.n = p.head; let r: &mut R = &c; *r = mk();
+  let k: usize = c.n;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}
+noinline fn go() -> i32 { let mut p: Links; empty(&p); return g(&p); }|}, Some "uninitialized on some path";
+      "tracked", {|noinline fn g(p: borrow uninit &mut Links) -> i32 requires init_links(p.next, p.head) {
+  let mut c: R = {1, 1};
+  let mut d: R = {1, 1};
+  c.n = p.head;
+  c = d;
+  let k: usize = c.n;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}
+noinline fn go() -> i32 { let mut p: Links; empty(&p); return g(&p); }|}, Some "uninitialized on some path";
+      "copy ok", {|noinline fn g(p: borrow uninit &mut Links) -> i32 requires init_links(p.next, p.head) {
+  let mut c: R = mk(); c.n = p.head;
+  let k: usize = c.n;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}
+noinline fn go() -> i32 { let mut p: Links; empty(&p); return g(&p); }|}, None;
+      "post ok", {|noinline fn first(p: borrow uninit &mut Links) requires init_links(p.next, p.head)
+    ensures init_links(p.next, p.head) {
+  let mut c: R = mk();
+  c.n = p.head; p.head = c.n;
+}
+noinline fn go() -> i32 {
+  let mut p: Links; empty(&p); first(&p);
+  let k: usize = p.head;
+  if (k < 4) { return (p.next[k] as u8) as i32; }
+  return 99;
+}|}, None;
+    ];
+    (* #2413 *)
+    issue 2413 ~before:{||} ~after:{||} [
+      "scope", {|struct V { a: u32; }
+noinline fn look(r: borrow &V) -> u32 { return r.a; }
+noinline fn last_but_one() -> u32 {
+  let mut start: V = {0};
+  let mut p: &V = &start;
+  let mut seen: u32 = 0;
+  for i: u32 in 1..<4 {
+    let mut x: V = {i};
+    seen = look(p);
+    p = &x;
+  }
+  return seen;
+}
+fn main() -> i32 { return last_but_one() as i32; }|}, Some "after the scope of";
+      "block ref", {|struct V { a: u32; b: u32; }
+fn look(r: borrow &V) -> u32 { return r.a; }
+fn f() -> u32 { let mut s: V = {0, 0}; let mut p: &V = &s; { let mut x: V = {3, 4}; p = &x; } return look(p); }|}, Some "after the scope of";
+      "block pointer", {|fn f() -> u32 { let mut s: u32 = 0; let mut p: *u32 = &s; { let mut x: u32 = 3; p = &x; } return *p; }|}, Some "after the scope of";
+      "block slice", {|fn f() -> u8 { let mut s: [u8; 4]; zero_fill(s as []u8); let mut p: [u8; 4..] = s[0..<4]; { let mut x: [u8; 4]; zero_fill(x as []u8); p = x[0..<4]; } return p[0]; }|}, Some "after the scope of";
+      "affine", {|struct Rec { v: usize; }
+private let mut rec: Rec;
+affine view Live[g: usize];
+fn live(n: usize @ g) -> Live[g] { return view Live[g]; }
+fn get(l: borrow Live[g]) -> *Rec @ g { return &rec; }
+fn main() -> i32 {
+  let mut p: *Rec = &rec;
+  { let l = live(1); p = get(l); }
+  return p.v as i32;
+}|}, Some "after the scope of";
+      "set again", {|struct V { a: u32; b: u32; }
+fn look(r: borrow &V) -> u32 { return r.a; }
+fn f() -> u32 { let mut s: V = {0, 0}; let mut p: &V = &s; { let mut x: V = {3, 4}; p = &x; } p = &s; return look(p); }|}, None;
+      "loop set again", {|struct V { a: u32; b: u32; }
+fn look(r: borrow &V) -> u32 { return r.a; }
+fn f() -> u32 { let mut s: V = {0, 0}; let mut p: &V = &s; let mut n: u32 = 0; for i: u32 in 1..<4 { let mut x: V = {i, 0}; p = &x; n = n + look(p); } return n; }|}, None;
+      "scope, quiet", {|struct V { a: u32; }
+fn look(r: borrow &V) -> u32 { return r.a; }
+fn f(c: bool) -> u32 { let mut s: V = {0}; let mut p: &V = &s; while (c) { let mut x: V; x.a = 1; p = &x; } return look(p); }|}, Some "after the scope of";
+    ];
+  ]
 
 (* GitHub issue #2133: the common IR (docs/COMMON_IR.md). *)
 (* GitHub issue #2136, step 1: owners on the common IR. Each planted program
@@ -46279,7 +46906,43 @@ let ir_borrow_tests =
         fn f(t: borrow *GemRxCpu) { " ^ text ^ " }") in
   let protocol name expected text = case ~regions:true name expected
       (bytes_protocol ^ "fn f(s: borrow Pk_Free[b, o, 1]) { " ^ text ^ " }") in
-  [ body "B1: the place is read while it is lent"
+  (* What a callee does through a slice that the caller stored in a struct. *)
+  let stored_slice name expected decl text = case ("#2296: " ^ name) expected
+      ("struct H { a: [u8; 8..]; b: [u8; 8..]; }
+        let mut buf: [u8; 64];
+        " ^ decl ^ "
+        fn f() -> usize { let mut h: H = { buf[0..<8], buf[8..<16] }; " ^ text ^ " return 0; }") in
+  let callee_uses = ["B4 callee uses the place, unproven"] in
+  (* More than 24 parts of one global are one place in a summary. *)
+  let many_parts name count from expected = case ("#2297: " ^ name) expected
+      ("struct B { a: [u8; 64]; }
+        let mut store: B;
+        let mut kept: *B;
+        fn init() { kept = &store; }
+        fn s() !{unsafe} { unsafe { "
+       ^ String.concat " " (List.init count (Printf.sprintf "kept.a[%d] = 1;")) ^ " } }
+        fn two(p: borrow [u8; 8..]) !{unsafe} { s(); p[0] = 1; }
+        fn u() !{unsafe} { unsafe { two(kept.a[" ^ from ^ "]); } }") in
+  [ stored_slice "a callee writes through a field" callee_uses
+      "fn put(h: &mut H) { h.a[1] = 7; }" "let r = h.a; put(&h); r[1] = 3;";
+    stored_slice "a callee reads through a field" callee_uses
+      "fn put(h: &H) -> u8 { return h.a[1]; }" "let r = h.a; let x = put(&h); r[1] = 3;";
+    stored_slice "the struct is passed by value" callee_uses
+      "fn put(h: H) { h.a[1] = 7; }" "let r = h.a; put(h); r[1] = 3;";
+    stored_slice "the struct and its slice in one call" callee_uses
+      "fn put(h: &mut H, s: borrow [u8; 8..]) { h.a[1] = 7; s[1] = 3; h.a[1] = 2; }"
+      "put(&h, h.a);";
+    stored_slice "an accessor gives the slice"
+      ["B1 local reborrow, unproven"; "B4 local reborrow, unproven"]
+      "fn get(h: &H) -> [u8; 8..] { return h.a; }"
+      "let r = get(&h); let q = h.a; q[1] = 7; r[1] = 3;";
+    stored_slice "control: the slice is not used again" []
+      "fn put(h: &mut H) { h.a[1] = 7; }" "let r = h.a; r[1] = 3; put(&h);";
+    many_parts "24 parts" 24 "0..<8" ["B1 callee uses the place, unproven"];
+    many_parts "more parts" 30 "0..<8" ["B1 callee uses the place, unproven"];
+    many_parts "23 parts" 23 "0..<8" ["B1 callee uses the place, certain"];
+    many_parts "control: 23 parts, another range" 23 "40..<48" [];
+    body "B1: the place is read while it is lent"
       ["B1 place used by name, certain"]
       "let r: &mut V = &v; let n: usize = v.len; r.len = n;";
     body "B1 control: the place is read after the last use" []
@@ -47015,19 +47678,18 @@ fn push(h: &mut H, n: usize) { h.len = n; }
     Alcotest.test_case "a break ends the storage of the scopes it leaves" `Quick
       (shows "f" "fn f(n: usize) { while (true) { let k: usize = n; if (k == 0) { break; } } }"
         [ "bb0:"; "goto bb1";
-          "bb1:"; "goto bb4";
+          "bb1:"; "goto bb2";
           "bb2:";
           "%0 = load copy plain n#0 : usize";
           "1: storage_live k#1";
           "2: store plain k#1 := %0";
           "%3 = load copy plain k#1 : usize";
           "%4 = binary %3 == 0 usize on usize : bool";
-          "branch %4 bb6 else bb7";
+          "branch %4 bb4 else bb5";
           "bb3:"; "return";
-          "bb4:"; "goto bb2";
-          "bb6:"; "5: storage_dead k#1"; "goto bb3";
-          "bb7:"; "goto bb8";
-          "bb8:"; "6: storage_dead k#1"; "goto bb1" ]);
+          "bb4:"; "5: storage_dead k#1"; "goto bb3";
+          "bb5:"; "goto bb6";
+          "bb6:"; "6: storage_dead k#1"; "goto bb1" ]);
     Alcotest.test_case "&& tests its right side only when the left holds" `Quick
       (contains "f" "fn f(a: [u8; 4..], n: usize) -> bool { return n < 4 && a[n] == 1; }"
         [ "load copy plain n#1 : {0..<4 as usize}"; "proved] : u8" ]);
@@ -48366,6 +49028,7 @@ let named_groups_unisolated = [
   "function-value", function_value_tests;
   "ir-interp", ir_interp_tests;
   "ir-borrow", ir_borrow_tests;
+  "issue-programs", issue_program_tests;
   "ir-ownership", ir_ownership_tests;
   "ir-guards", ir_guard_tests;
   "ir-places", ir_place_tests;

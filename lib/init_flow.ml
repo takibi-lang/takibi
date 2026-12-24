@@ -1779,6 +1779,29 @@ let check
     { assign_value = link_assign; value_key = link_value_key;
       view_ready = link_view_ready; check_pred = require_link;
       apply_pred = establish_link; invalidate_aliases }) in
+  (* A written place can have another name (#2333). A write through a reference
+     reaches whatever is shared; a write to a local whose address was taken can
+     be read through a reference. For a tracked place [invalidate_aliases] has
+     dropped what another tracked parameter can share. *)
+  let forget_other_names ~tracked links (lhs : Ast.expr) =
+    let rec root (e : Ast.expr) = match e.desc with
+      | Ast.FieldGet (b, _) -> root b
+      | Ast.Var _ -> Local_bindings.id_for_expr bindings e
+      | _ -> None in
+    let taken id = Hashtbl.mem addr_taken id in
+    let root_id = root lhs in
+    let through = not tracked && match lhs.desc, Option.bind root_id id_type with
+      | Ast.Var _, _ -> false
+      | _, Some (Ast.TypeRef _ | Ast.TypeRefMut _ | Ast.TypePtr _ | Ast.TypeAlignedPtr _
+                | Ast.TypeBorrow _ | Ast.TypeBorrowMut _) | _, None -> true
+      | _, Some _ -> false in
+    if not (through || Option.fold ~none:true ~some:taken root_id) then links else
+      let shared name r = r.out_param
+        || Hashtbl.fold (fun id () found -> found || "L" ^ string_of_int id = name)
+             addr_taken false in
+      Init_link.Values.filter (fun key _ -> String.starts_with ~prefix:"$" key
+        || Hashtbl.fold (fun name r kept -> kept || String.starts_with ~prefix:(name ^ ":") key
+             && not (through && shared name r)) roots false) links in
   let unsafe_depth = ref 0 in
   let unsafe_uses = ref 0 in
   let discard_guarded_init affected =
@@ -2260,9 +2283,15 @@ let check
              let written = (Lazy.force link_ops).assign_value result "$link-write" rhs in
              let links = (Lazy.force link_ops).invalidate_aliases written.extras.links p.root in
              let links = Init_link.invalidate_path links (p.root, p.path) in
+             let links = forget_other_names ~tracked:true links lhs in
              let links = Init_link.copy links ~target ~source:"$link-write" in
              set_links result (Init_link.forget_value links "$link-write")
-         | None, Some target -> (Lazy.force link_ops).assign_value result target rhs
+         | None, Some target ->
+             let written = (Lazy.force link_ops).assign_value result "$link-write" rhs in
+             let links = Init_link.forget_below written.extras.links target in
+             let links = forget_other_names ~tracked:false links lhs in
+             let links = Init_link.copy links ~target ~source:"$link-write" in
+             set_links result (Init_link.forget_value links "$link-write")
          | _ -> (match pointer_store_origin e with
              | Some name ->
                  let root = "G" ^ name in

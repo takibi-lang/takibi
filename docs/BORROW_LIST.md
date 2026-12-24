@@ -47,7 +47,7 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 ## What is refused
 
 `Ir_borrow.refused` says which rows are errors of every compile (GitHub issues
-#2136, #2510, #1748). The maintained tree has none of them.
+#2136, #2510, #1748, #2413). The maintained tree has none of them.
 
 - **One call is lent a value and the value is consumed for it**, `two(t, t)`
   with `two(keep: borrow Tok[a], last: sink Tok[b])`, or
@@ -69,6 +69,15 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   forms are "call conflict", "local reborrow", "subslice overlap", "place used
   by name" and "callee uses the place". For one borrow the first conflict is
   reported.
+- **A borrow outlives its place** (#2085, #2143, #2245, #2277, #2413): it is
+  returned, or stored outside the function, or kept by a callee, and what it
+  refers to is a local or something that a `borrow` parameter or an authority
+  lent. Or the scope of a local ends and a borrow of it is used after that. This
+  holds for raw pointers too, and when it is so on one path only. An authority
+  that ends is covered by the rules above.
+- **A `loan_transfer` function returns something else** than what its source
+  authority gave, on some path: the form "loan_transfer returns another place"
+  (#2245).
 
 These are only listed:
 
@@ -77,7 +86,8 @@ These are only listed:
 - a conflict with a raw pointer, `&x` as a `*T`, or with a call result that
   holds only raw pointers. `linux_user/index_base_order` writes a slice through
   such a pointer on purpose
-- the other rows of "view plus owner" and "outlives its place", and "write
+- the other rows of "view plus owner", and of "outlives its place" for an
+  authority that is consumed while nothing uses its borrow later, and "write
   through a shared borrow" and "signature does not name it". The type checker
   rejects many of these programs by its own rules for where a value from an
   owner may go
@@ -109,11 +119,14 @@ the variable is used again.
   `-> Guard[id] @ id`. It holds no pointer and is followed by itself, through
   moves and into structs and variants. It must be consumed, so it counts as used
   until then, also on a path that forgets it.
+- A slice or pointer that the caller stored in a struct is followed into a
+  callee that is lent the struct, or gets it by value (#2296). Which field held
+  it is not known when several do, so the row is then `unproven`.
 - A callee keeps a parameter when it stores it in a global, behind a pointer,
   or in a callee that keeps it. An extern keeps a `&T` or `&mut T` parameter
   that is not `borrow`.
-- A row can be too strict in one known case. A global that is given the address
-  of a local and another address before the function returns is listed as F5,
+- A rule is too strict in one known case. A global that is given the address
+  of a local and another address before the function returns is refused by F5,
   although nothing refers to the local any more. With `let mut kept: *u32;` and
   `let mut other: u32;` global:
   `let mut x: u32 = 7; kept = &x; kept = &other;`. The store is judged where it
@@ -154,7 +167,9 @@ the variable is used again.
   still in scope. Whether a linear authority is lost is a matter of ownership,
   and is not listed here.
 - Two parameters are taken not to overlap. The caller is checked for that.
-- A summary with more than 24 parts of one global becomes the whole global.
+- A summary with more than 24 parts of one global becomes the whole global, and
+  with it all that its pointers lead to. Such a row is `unproven`, so it is
+  listed and not refused.
 - Other cores and handlers are not looked at. A place without a conflict here
   can still have a data race.
 

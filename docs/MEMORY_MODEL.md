@@ -566,7 +566,7 @@ still let some programs through; they are in the issue tracker, not here.
 | --- | --- | --- |
 | B1, B2 exclusive and frozen borrows | enforced for references and slices where the two places certainly overlap: `two(&p, &p)` and a write while lent are rejected. Not where they only may overlap, and not for a raw pointer made from the place | `lib/ir_borrow.ml` ([BORROW_LIST.md](BORROW_LIST.md)); the rest #2135 |
 | B2 cells through `&T` | enforced: `&p.word` through `&P` is accepted for a cell and for a struct of cells only, and refused for any other field. A type that keeps a plain value beside its cell (`LockedCell`, `SetOnce`, `BootOnce`, `InitOnce`) still takes `&mut` where it writes the value | #2135 |
-| B3, B4 length of a borrow, reborrow | enforced as B1 and B2 are. A use after the owner was consumed, got another value or left its scope is rejected, on every path and in every turn of a loop | `lib/ir_borrow.ml`; the rest #2135 |
+| B3, B4 length of a borrow, reborrow | enforced as B1 and B2 are. A use after the owner was consumed, got another value or left its scope is rejected, on every path and in every turn of a loop. A borrow of a local that is returned, stored outside the function or used after the local's scope is rejected (F5), and so is what a `borrow` parameter lent when it is stored | `lib/ir_borrow.ml`; the rest #2135 |
 | B5, B6 conflicts in a call | enforced where the places certainly overlap. Two indices that are not constants compile | `lib/ir_borrow.ml`; the rest #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
 | B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |

@@ -1139,7 +1139,8 @@ recoverable addresses; pointer arithmetic, mutable aliases, unknown calls and
 recursive edges remain unproved. Array element writes conservatively affect
 the whole array. Local scalar assignments have an empty external footprint.
 Writes invalidate both overlapping link storage and overwritten scalar
-certificate values. Calls use resolved targets, including overloads, and
+certificate values, with every field below a value that is replaced. A write
+through a reference also ends the certificates of what it may name. Calls use resolved targets, including overloads, and
 argument evaluation is checked before any certificate is preserved.
 Distinct reference parameters are not assumed disjoint: a write may invalidate
 certificates rooted in other reference parameters or scratch globals. A
@@ -1460,6 +1461,13 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
   element with a plain `i: usize`. A mutable local, and a parameter the body
   writes, get a fresh static at each use, because the value may change
   between them.
+- The address of a place, `&s[i].m`, is one identity only while the path keeps
+  naming the same storage. A pointer, reference or slice on the way counts like
+  an index: when it is a mutable global, a field loaded from memory, or a local
+  whose address was taken, each mention is a fresh identity. Bind the pointer to
+  an immutable local first. An assignment to a name ends the identities below
+  it, and one inside a loop ends them before the loop's condition and body
+  (GitHub issues #2284 and #2291).
 - Field projection substitutes actual static arguments for the declaration's
   formals. Thus `lease.idx` above retains both `{0..<4 as usize}` and the same
   `n`, so indexing emits no bounds trap under the trap-site rejection.
@@ -2822,9 +2830,13 @@ fn handoff_take(cpu: CpuHere) -> Place(exists page: usize. PageOwner[page]) {
   the authority. A constant, an integer of the right range, or any other
   expression is rejected. `g[a]` reads the authority's private index; the
   place rules then apply to `g[a].field` as to any container.
+  The name `g` alone, `&g` and a slice of `g` reach every CPU's element, so
+  they are rejected too.
 - The authority is never stored: a global, a struct field, a variant payload
-  or a place cannot hold one. It lives in locals, parameters and returns
-  only, so it ends with the kernel action that minted it.
+  or a place cannot hold one, and neither can a local of a generic variant type
+  such as `Maybe(CpuHere)`. It lives in locals, parameters and returns
+  only, so it ends with the kernel action that minted it. A pointer to it cannot
+  be used after its block, and a parameter cannot be a writable pointer to it.
 
 #### Stopped-world reads (GitHub issue #1159)
 
@@ -4018,8 +4030,11 @@ slice parameter, but cannot be returned, stored in a global or aggregate,
 written through a pointer, or
 passed to a potentially retaining plain slice parameter. Subslice, alias, and
 slice-to-pointer cast preserve this tie. Global-array and string-literal
-storage are not stack-tied. General stack-derived raw-pointer lifetime
-tracking is not yet part of this rule.
+storage are not stack-tied. The same holds for every reference, slice and raw
+pointer that is made from a local, also inside a struct, tuple or variant, and
+on one of several paths: it cannot be returned or stored outside the function,
+and it cannot be used after the scope of the local ends (GitHub issues #2085,
+#2277 and #2413). An address that became a number is not followed.
 
 **Indexing**: `s[i]` needs no runtime check when `i`'s proven range
 satisfies `lo >= 0 && hi <= minimum`, or when one of two checkers proves
@@ -4492,7 +4507,7 @@ index present in both authorities. `sink`, `borrow mut`, plain values, extra
 parameters, public definitions, externs, and slice returns are rejected.
 The body must return a pointer derived only from the original first parameter;
 raw global/stack pointers, pointers derived from the destination, and loans
-of a shadowing binding do not satisfy this obligation. Ordinary retention and
+of a shadowing binding do not satisfy this obligation, on any path. Ordinary retention and
 aggregate barriers still apply. The annotation cannot be carried through a
 runtime function pointer; taking the annotated function as a value is rejected.
 

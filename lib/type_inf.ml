@@ -1585,6 +1585,15 @@ let rec static_place_key (e : Ast.expr) =
    field of. A mutable global can be written by a callee, and a field reached
    through a pointer by any holder of it. Every other index gives a fresh
    identity at every use. *)
+let active_structs : senv ref = ref StringMap.empty
+
+(* The address of an immutable local cannot be taken, and an unwritten
+   parameter has no `&` of its own. `&c.lock` is not the address of c. *)
+let never_reassigned tyenv name = match StringMap.find_opt name tyenv with
+  | Some (_, false) -> true
+  | Some (_, true) -> StringSet.mem name !unwritten_params
+  | None -> false
+
 let place_index_may_change tyenv (place : Ast.expr) =
   let rec stable ~field (e : Ast.expr) = match e.desc with
     | Ast.Var name ->
@@ -1596,9 +1605,34 @@ let place_index_may_change tyenv (place : Ast.expr) =
             | None -> true))
     | Ast.FieldGet (base, _) -> stable ~field:true base
     | _ -> false in
+  (* What a pointer or a slice in the path refers to is the same only while
+     the pointer keeps its value, so it is held like an index (#2291). *)
+  let rec type_of (e : Ast.expr) = match e.desc with
+    | Ast.Var name -> Option.map fst (StringMap.find_opt name tyenv)
+    | Ast.FieldGet (base, field) ->
+        Option.bind (pointee base) (function
+          | TStruct name | TIndexedStruct (name, _) ->
+              Option.bind (StringMap.find_opt name !active_structs) (fun (fields, _, _) ->
+                Option.map of_ast (List.assoc_opt field fields))
+          | _ -> None)
+    | Ast.Index (base, _) ->
+        Option.bind (type_of base) (fun t -> match repr (strip_singleton t) with
+          | TArray (t, _) | TSlice (t, _, _) | TPtr t | TAlignedPtr (_, t) -> Some t
+          | _ -> None)
+    | _ -> None
+  and pointee e = Option.map (fun t -> match repr (strip_singleton t) with
+    | TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t -> repr (strip_singleton t)
+    | t -> t) (type_of e) in
+  let moved (base : Ast.expr) = match Option.map (fun t -> repr (strip_singleton t)) (type_of base) with
+    | Some (TPtr _ | TAlignedPtr _ | TRef _ | TRefMut _ | TSlice _) ->
+        (* `&c.lock` is not the address of c, so it does not count here. *)
+        not (match base.desc with
+          | Ast.Var name when never_reassigned tyenv name -> true
+          | _ -> stable ~field:false base)
+    | _ -> false in
   let rec path (e : Ast.expr) = match e.desc with
-    | Ast.Index (base, idx) -> not (stable ~field:false idx) || path base
-    | Ast.FieldGet (base, _) -> path base
+    | Ast.Index (base, idx) -> not (stable ~field:false idx) || moved base || path base
+    | Ast.FieldGet (base, _) -> moved base || path base
     | _ -> false in
   path place
 
@@ -1627,12 +1661,7 @@ let static_identity_for_place tyenv place =
    more than static_identity_for_place, which goes by the spelling (#2284,
    #2291). [type_of] gives a place's type. *)
 let names_one_struct tyenv type_of (e : Ast.expr) =
-  (* The address of an immutable local cannot be taken, and an unwritten
-     parameter has no `&` of its own. `&c.lock` is not the address of c. *)
-  let never_changes name = match StringMap.find_opt name tyenv with
-    | Some (_, false) -> true
-    | Some (_, true) -> StringSet.mem name !unwritten_params
-    | None -> false in
+  let never_changes = never_reassigned tyenv in
   let rec go (e : Ast.expr) = match e.desc, repr (strip_singleton (type_of e)) with
     | Ast.Var name, (TPtr _ | TAlignedPtr _ | TRef _ | TRefMut _ | TSlice _) -> never_changes name
     | Ast.Var _, _ -> true
@@ -1664,18 +1693,24 @@ let key_has_index_ref name key =
   || key_has_substring ("[" ^ name ^ ".") key
 
 let invalidate_place_binding name =
-  let prefix = name ^ "." in
   place_static_identities := StringMap.filter (fun key _ ->
-    key <> name && not (key_has_prefix prefix key)
+    key <> name && not (key_has_prefix (name ^ ".") key)
+    && not (key_has_prefix (name ^ "[") key)
     && not (key_has_index_ref name key)
   ) !place_static_identities
 
 let invalidate_place_projections name =
-  let prefix = name ^ "." in
   place_static_identities := StringMap.filter (fun key _ ->
-    not (key_has_prefix prefix key)
+    not (key_has_prefix (name ^ ".") key) && not (key_has_prefix (name ^ "[") key)
     && not (key_has_index_ref name key)
   ) !place_static_identities
+
+(* A loop's text runs again after an assignment that stands below it (#2284):
+   no identity from before the loop holds for a name that the loop assigns. *)
+let forget_places_assigned_in (loop : Ast.stmt) =
+  Cas_load_rule.iter_stmt (fun e -> match e.Ast.desc with
+    | Ast.Assign ({ desc = Var name; _ }, _) -> invalidate_place_projections name
+    | _ -> ()) loop
 
 (* A singleton parameter introduces a static name for the runtime argument.
    Literals carry their exact static integer; an already-singleton value
@@ -5078,6 +5113,10 @@ let rec mark_guarded_ref_bases (e : Ast.expr) = match e.desc with
    cannot keep a borrow, so the slice ends with the call, inside the
    caller's guard. Marking the place a base exempts it from the scalar
    read rule; anywhere else the same place is still refused. *)
+let guarded_slice_refused =
+  "a guarded_ref array becomes a slice only as a borrow argument of a call or an \
+   operand of slice_copy/slice_eq"
+
 let mark_guarded_slice_arg (a : Ast.expr) =
   let a = match a.desc with Ast.Cast (Ast.TypeSlice _, inner) -> inner | _ -> a in
   let place = match a.desc with Ast.SliceOf (b, _, _) -> b | _ -> a in
@@ -6090,10 +6129,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                              (a borrowed call argument). Its length is the
                              field's declared one. *)
                           if not (List.memq e !guarded_ref_bases) then
-                            raise (TypeError (e.loc,
-                              "a guarded_ref array becomes a slice only as a \
-                               borrow argument of a call or an operand of \
-                               slice_copy/slice_eq"));
+                            raise (TypeError (e.loc, guarded_slice_refused));
                           guarded_ref_permit := Some f;
                           let place_ty = Fun.protect
                               ~finally:(fun () -> guarded_ref_permit := None)
@@ -6529,6 +6565,9 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
 
   | SliceOf (base, lo_e, hi_e) ->
       Expr_types.forget_proven_subslice e;
+      (* The rule of `as []T` (#2313). *)
+      if guarded_ref_rooted base && not (List.memq base !guarded_ref_bases) then
+        raise (TypeError (e.loc, guarded_slice_refused));
       let vt = place_undecayed_type senv eenv tyenv fenv base in
       reject_publish_place e.loc base "A slice";
       let lo_t = infer_expr senv eenv tyenv fenv lo_e in
@@ -8431,7 +8470,12 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                    | Ast.TypeSlice (_, _, Ast.SliceReadonly) -> false
                    | _ -> true))
              | Some (Ast.TypeBorrowMut _) -> mark_guarded_slice_arg arg; Some (arg, true)
-             | _ -> None) (List.combine args modes) in
+             | _ ->
+                 (* A subslice may also go to a plain slice parameter; what
+                    the callee keeps of it is a row of the borrow list. *)
+                 (match arg.desc with
+                  | Ast.SliceOf _ -> mark_guarded_slice_arg arg | _ -> ());
+                 None) (List.combine args modes) in
            check_guarded_slice_alias e.loc borrowed;
            let mutable_places = List.filter_map (fun ((arg : Ast.expr), mode) ->
              match mode, arg.desc with
@@ -10340,6 +10384,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
         | None -> ());
       (continuation_tyenv, rl2)
   | While (cond, body) ->
+      forget_places_assigned_in s;
       let ct = infer_expr senv eenv tyenv fenv cond in
       check_cond cond.loc ct;
       (* GitHub issue #313: narrow_from_cond already computes exactly the
@@ -10429,6 +10474,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       in
       (tyenv, raw_locals')
   | For (name, ty_opt, lo_expr, hi_expr, body) ->
+      forget_places_assigned_in s;
       (match hi_expr.desc with
        | IntLit _ -> exclusive_end_literals := hi_expr :: !exclusive_end_literals
        | _ -> ());
@@ -10624,6 +10670,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       (tyenv, raw_locals')
 
   | ForEach (name, se, body) ->
+      forget_places_assigned_in s;
       let st = infer_expr senv eenv tyenv fenv se in
       (match repr st with
        | TSlice (el, _, _) ->
@@ -11195,17 +11242,28 @@ let check_undetermined_lets (fdef : Ast.func) (raw_locals : ty StringMap.t) =
    shadowing cannot hide it. Ordinary pointers/slices/functions construct no
    pointees/results; an opaque owning handle itself carries authority. *)
 let check_default_initialization (senv : senv) (fdef : Ast.func) =
+  let rec variant_has_cpu_authority ty = match repr ty with
+    | TVariant (_, _, args) -> List.exists (fun t ->
+        contains_cpu_authority_value_ty senv t || variant_has_cpu_authority t) args
+    | TTuple ts -> List.exists variant_has_cpu_authority ts
+    | TArray (t, _) | TSingleton (t, _) | TExists (_, _, _, t) -> variant_has_cpu_authority t
+    | _ -> false in
   let rec arms xs = List.iter (function
     | Ast.ArmVariant (_, _, _, body) | Ast.ArmWild body | Ast.ArmMiss body
     | Ast.ArmIntLit (_, body) | Ast.ArmByteSliceLit (_, body) ->
         List.iter stmt body) xs
   and stmt (s : Ast.stmt) = match s.desc with
-    | Ast.Let (_, _, _, None, _) ->
+    | Ast.Let (_, _, _, init, _) ->
         (match !active_local_bindings with
          | Some bindings ->
              (match Local_bindings.ids_for_stmt bindings s with
               | id :: _ ->
                   (match Hashtbl.find_opt active_binding_types id with
+                   | Some ty when variant_has_cpu_authority ty ->
+                       raise (TypeError (s.loc,
+                         "a local cannot hold the CPU authority in a variant: the authority \
+                          is valid only in the preempt_off block that minted it (#2040)"))
+                   | Some _ when init <> None -> ()
                    | Some ty ->
                        if contains_cpu_authority_value_ty senv ty then
                          raise (TypeError (s.loc,
@@ -11664,6 +11722,17 @@ let validate_per_cpu (prog : Ast.toplevel list) =
             fail f.def_loc (Printf.sprintf
               "function '%s' cannot take or return per-CPU storage; reach an \
                element as `store[cpu]` with the CPU authority" f.name);
+          (* A store through it takes the authority out of its block (#2188). *)
+          let rec writes_authority = function
+            | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeRefMut t
+            | Ast.TypeSlice (t, _, Ast.SliceWritable) -> mentions authority_names t
+            | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
+            | Ast.TypeSingleton (t, _) -> writes_authority t
+            | _ -> false in
+          if writes_authority ty then
+            fail f.def_loc (Printf.sprintf
+              "function '%s' cannot take a pointer to the CPU authority: a store through it \
+               would carry the authority out of its preempt_off block" f.name);
           (match ty with
            | Ast.TypeGenericInst (_, args) | Ast.TypeVariant (_, _, args)
              when List.exists (mentions authority_names) args ->
@@ -14094,6 +14163,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         StringMap.add name (fields, is_packed, align_opt) m
     | _ -> m
   ) StringMap.empty prog in
+  active_structs := senv;
   (* The allocation's own declaration, so a layout diagnostic points at the
      line that would need a different alignment or extent. *)
   let global_decl_loc name = Option.value ~default:Lexing.dummy_pos
