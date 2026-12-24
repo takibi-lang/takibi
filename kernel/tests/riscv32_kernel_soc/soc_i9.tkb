@@ -9,8 +9,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     let attached: bool = harness_attach(phase);
     boot_phase_end(phase);
     if (attached == false) {
-        // No console: the runner's timeout reports it.
-        while (true) {}
+        no_console();
     }
     harness_start(dtb);
     harness_user();

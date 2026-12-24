@@ -13,12 +13,12 @@ use "kernel/tests/riscv32_bare/fb_check.tkb";
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = harness_attach(phase);
+    if (attached == false) {
+        boot_phase_end(phase);
+        no_console();
+    }
     let fb: FbAttach = fb_attach(phase);
     boot_phase_end(phase);
-    if (attached == false) {
-        // No console: the runner's timeout reports it.
-        while (true) {}
-    }
     harness_start(dtb);
     if (fb_check_attached(fb) == false) {
         stop();

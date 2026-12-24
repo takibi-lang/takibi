@@ -147,6 +147,11 @@ fn stop() !{noreturn} {
     }
 }
 
+// Nothing can be printed: the runner's timeout reports it.
+fn no_console() !{noreturn} {
+    while (true) {}
+}
+
 // The trap path's fail-stop for a cause it does not handle: report and
 // park. The exception evidence (#1928, as #1844 slice 3 on QEMU) adds
 // scause, sepc and stval.

@@ -12548,6 +12548,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       if rule.declaration = Effect_rules.Checked_noreturn && not allow_noreturn then
         raise (TypeError (loc,
           "'noreturn' requires a concrete function declaration"));
+      if rule.declaration = Effect_rules.Kernel_stop
+         && not (List.mem "noreturn" effects) then
+        raise (TypeError (loc, Printf.sprintf
+          "%s '%s' is declared 'kernel_stop' without 'noreturn'; a stop of the kernel never returns, write !{noreturn, kernel_stop}"
+          kind name));
       if not (Effect_rules.in_function_type rule) && not allow_declaration_only then
         raise (TypeError (loc,
           Printf.sprintf "'%s' is a function declaration role, not a function-pointer call effect" eff));
@@ -14650,6 +14655,26 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         if not (Control_flow.never_returns ~noreturn:checked_noreturn_call f.body) then
           raise (TypeError (f.def_loc,
             "noreturn function has a reachable return or fallthrough path"))
+    | _ -> ()) prog;
+  (* GitHub issue #2136: a caller may leave a linear value behind at a
+     kernel_stop call, so its body must not go on somewhere else: resuming a
+     process never returns either, but the machine still runs. *)
+  let kernel_stop_targets = List.fold_left (fun names -> function
+    | Ast.FuncDef { name; params; effects = Some effects; _ }
+    | Ast.ExternFuncDef (name, params, _, Some effects, _)
+      when List.mem "kernel_stop" effects -> StringSet.add (overload_key name params) names
+    | _ -> names) StringSet.empty prog in
+  List.iter (function
+    | Ast.FuncDef { name; effects = Some effects; body; _ }
+      when List.mem "kernel_stop" effects ->
+        List.iter (Cas_load_rule.iter_stmt (fun (e : Ast.expr) -> match e.desc with
+          | Ast.Call (callee, _) when checked_noreturn_call e
+              && not (StringSet.mem (StringMap.find (loc_key e.loc) !resolved_call_targets)
+                        kernel_stop_targets) ->
+              raise (TypeError (e.loc, Printf.sprintf
+                "'%s' is declared 'kernel_stop', but it calls '%s', which does not return and is not declared 'kernel_stop'"
+                name callee))
+          | _ -> ())) body
     | _ -> ()) prog;
   (* GitHub issue #203: definite initialization of field paths and of
      scratch globals (see Init_flow). Every independent error of every

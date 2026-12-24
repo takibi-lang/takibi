@@ -33,7 +33,7 @@ main.exe FILES ... --internal-ir-ownership list.tsv -o out.o
 | lost: overwritten | another value is stored over it |
 | lost: scope ends, lost: return | its storage ends while it is still there |
 | lost: result not used | a call's result that nothing takes |
-| held at a call that does not return | right only at a stop of the kernel, see below |
+| held at a call that does not return | and that is not declared `kernel_stop` |
 | held in a loop without an exit | see below |
 
 Only linear and `must_use` values can be lost. An affine value may be dropped.
@@ -90,20 +90,20 @@ rules for ownership and for handles are compared.
 | code after a call that does not return | checks it | does not: it is never reached | decided, see below |
 
 In the maintained tree (both kernels, their production images, the riscv32
-kernels, the EL0 programs and `linux_user`) the list has rows only for
-"held at a call that does not return" and "held in a loop without an exit". A planted #1746 is listed in both kernels, and a
+kernels, the EL0 programs and `linux_user`) the list has no row. A planted #1746 is listed in both kernels, and a
 planted #1779 with the handle of a process in the QEMU kernel.
 
 ## Decided for the switch
 
 The maintainer decided these four on 2026-12-24 (GitHub issue #2136). The
-compiler still behaves as the second column says, and the list still has its
-rows: they hold when this analysis refuses programs.
+compiler still behaves as the second column says; they hold when this
+analysis refuses programs. A stop of the kernel is a function declared
+`!{noreturn, kernel_stop}` (`SPEC.md`).
 
 | Program | The compiler today | This list | Decided | In the maintained tree |
 | --- | --- | --- | --- | --- |
-| an owner is held at a call that does not return | accepted when it comes from an outer block; refused when it was declared in the same block, or is a parameter and the function ends there | a row | accepted only at a declared stop of the kernel | every one calls `kernel_invariant_stop` or `kernel_invariant_stop_with_frame` |
-| an owner is held in a loop without an exit | the same | a row | refused | the framebuffer in the mains of two riscv32 test kernels (`soc_i9_fb.tkb`, `soc_i9_slides.tkb`), when there is no console |
+| an owner is held at a call that does not return | accepted when it comes from an outer block; refused when it was declared in the same block, or is a parameter and the function ends there | a row, except at a declared stop | accepted only at a declared stop of the kernel | every one calls `kernel_invariant_stop` or `kernel_invariant_stop_with_frame`, which are declared |
+| an owner is held in a loop without an exit | the same | a row | refused | none: the mains of two riscv32 test kernels attach the framebuffer only when there is a console |
 | an owner from outside of a loop is consumed and the loop is left, or a `break` is taken while one is held | refused, as `SPEC.md` says | no row | accepted when it is right on every path | cannot be there |
 | code after a call that does not return, or after a loop without an exit | checked | no row, it is never reached | not judged | returns, and values made only for them, after a stop or after such a loop |
 

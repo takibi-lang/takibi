@@ -41,6 +41,7 @@ type handles = {
 
 type program = {
   handles : handles;
+  stops : (string, unit) Hashtbl.t;   (* the functions declared kernel_stop *)
   structs : (string, (string * Ast.type_expr) list) Hashtbl.t;
   variants : (string, string list * (string * Ast.type_expr option) list) Hashtbl.t;
 }
@@ -142,7 +143,8 @@ type form =
   | Lost_at_scope_end
   | Lost_at_return
   | Lost_result               (* a value that nothing takes *)
-  | Held_without_return       (* at a call that does not return *)
+  | Held_without_return
+      (* at a call that does not return and is no declared stop of the kernel *)
   | Held_in_endless_loop      (* no path leads from there to a return *)
 
 let form_text = function
@@ -474,6 +476,11 @@ let endless_entries (f : func) reached =
 
 (* ---- The program -------------------------------------------------------- *)
 
+(* Whether the block ends in a call of a declared stop of the kernel. *)
+let is_stop p (b : block) = match List.rev b.instrs with
+  | { op = Call { callee = Direct key | Extern key; _ }; _ } :: _ -> Hashtbl.mem p.stops key
+  | _ -> false
+
 (* The bodies that the compiler writes for regions, pools and protocols are
    part of the operations; the instructions say what those do. *)
 let is_written (f : func) =
@@ -481,11 +488,17 @@ let is_written (f : func) =
   not (Ir_lower.is_generated file)
 
 let findings (program : Ir.program) =
-  let p = { handles = handles_of program; structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
+  let p = { handles = handles_of program; stops = Hashtbl.create 8; structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
   List.iter (function
     | Struct { name; fields; _ } -> Hashtbl.replace p.structs name fields
     | Variant { name; types; cases; _ } -> Hashtbl.replace p.variants name (types, cases)
     | Enum _ | View _ | Opaque _ -> ()) program.declarations;
+  let note_stop key effects =
+    if List.mem "kernel_stop" effects then Hashtbl.replace p.stops key () in
+  List.iter (fun (f : func) -> note_stop f.key f.effects) program.functions;
+  List.iter (function
+    | External_function { name; effects; _ } -> note_stop name effects
+    | External_symbol _ -> ()) program.externals;
   let found = Hashtbl.create 64 in
   List.iter (fun (f : func) -> if f.blocks <> [] && is_written f then begin
     let reporting = ref false in
@@ -498,6 +511,8 @@ let findings (program : Ir.program) =
           let state = List.fold_left step state b.instrs in
           match b.term with
           | Return _ -> lose Lost_at_return b.term_loc state owed
+          (* Nobody needs the value after a stop of the kernel (#2136). *)
+          | Unreachable when is_stop p b -> ()
           | Unreachable -> lose Held_without_return b.term_loc state owed
           | Goto _ | Branch _ | Switch _ -> ()) f.blocks;
     List.iter (fun (b : block) ->

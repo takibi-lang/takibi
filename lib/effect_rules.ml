@@ -1,4 +1,5 @@
 type declaration = Inferred | Required | Local_required | Checked_noreturn
+  | Kernel_stop
 
 (* GitHub issue #2236: what becomes of an effect word when the function that
    declares it is used as a value and called through a function type. Every
@@ -323,6 +324,13 @@ let rules = [
     as_value = Body_only "a caller through a value assumes that it returns"; propagates = false; effect_free_forbidden = false;
     excludes_declared = []; excludes_reachable = [];
     rejects_unknown_indirect = false; forbids_reentry = false };
+  (* GitHub issue #2136: a noreturn function after which nobody needs what its
+     caller still holds. Never inferred: a function that ends in a stop is an
+     ordinary noreturn function until it says so. *)
+  { name = "kernel_stop"; declaration = Kernel_stop; declaration_role = false;
+    as_value = Body_only "a caller through a value assumes that it returns"; propagates = false; effect_free_forbidden = false;
+    excludes_declared = []; excludes_reachable = [];
+    rejects_unknown_indirect = false; forbids_reentry = false };
 ]
 
 let find name = match List.find_opt (fun rule -> rule.name = name) rules with
@@ -343,6 +351,7 @@ let declaration_text = function
   | Required -> "explicit"
   | Local_required -> "local explicit + inferred"
   | Checked_noreturn -> "checked body / trusted extern"
+  | Kernel_stop -> "with `noreturn`; checked body / trusted extern"
 let list_text = function [] -> "-" | xs -> String.concat ", " xs
 
 let markdown () =

@@ -18043,6 +18043,27 @@ linear struct Owner746b[page: usize] {
   Alcotest.test_case "Checked noreturn uses the resolved overload" `Quick
     (expect_type_error "reachable return or fallthrough"
       "fn stop1456(x: usize) !{noreturn} { while (true) {} } fn stop1456(x: bool) {} fn bad1456() !{noreturn} { stop1456(false); }");
+  (* GitHub issue #2136: a declared stop of the kernel. *)
+  Alcotest.test_case "kernel_stop: an extern stop and a body that ends in it or in a loop" `Quick
+    (expect_codegen_ok "extern fn halt2136() !{noreturn, kernel_stop};
+      fn report2136(n: usize) !{noreturn, kernel_stop} { if (n == 0) { halt2136(); } while (true) {} }");
+  Alcotest.test_case "kernel_stop without noreturn is refused on a function" `Quick
+    (expect_type_error "function 'halt2136' is declared 'kernel_stop' without 'noreturn'"
+      "fn halt2136() !{kernel_stop} { while (true) {} }");
+  Alcotest.test_case "kernel_stop without noreturn is refused on an extern" `Quick
+    (expect_type_error "'halt2136' is declared 'kernel_stop' without 'noreturn'"
+      "extern fn halt2136() !{kernel_stop};");
+  Alcotest.test_case "kernel_stop does not fit in a function pointer type" `Quick
+    (expect_type_error "requires a concrete function declaration"
+      "fn f(g: fn !{noreturn, kernel_stop}()) { g(); }");
+  Alcotest.test_case "kernel_stop: a body that goes on elsewhere is refused" `Quick
+    (expect_type_error "it calls 'resume2136', which does not return and is not declared 'kernel_stop'"
+      "extern fn resume2136() !{noreturn}; extern fn halt2136() !{noreturn, kernel_stop};
+       fn bad2136(c: bool) !{noreturn, kernel_stop} { if (c) { resume2136(); } halt2136(); }");
+  Alcotest.test_case "kernel_stop: a body that returns is refused" `Quick
+    (expect_type_error "noreturn function has a reachable return"
+      "extern fn halt2136() !{noreturn, kernel_stop};
+       fn bad2136(c: bool) !{noreturn, kernel_stop} { if (c) { halt2136(); } }");
   Alcotest.test_case "Checked noreturn closes only the failing output path" `Quick
     (expect_codegen_ok "fn stop1456() !{noreturn} { while (true) {} } fn fill1456(out: borrow uninit []u8, ok: bool) ensures init(out) { if (ok) { zero_fill(out); } else { stop1456(); } } fn f() -> u8 { let mut a: [u8; 4]; fill1456(a as []u8, true); return a[0]; }");
   Alcotest.test_case "A returning failure helper cannot certify output" `Quick
@@ -45027,7 +45048,7 @@ let ir_ownership_tests =
     linear view Perm; fn perm_end(p: sink Perm) -> bool { return false; }
     linear opaque struct Token; extern fn token_end(t: sink *Token) -> bool;
     affine opaque struct Hint; extern fn hint_end(t: sink *Hint); extern fn hint() -> *Hint;
-    extern fn stop() -> void !{noreturn};
+    extern fn stop() -> void !{noreturn}; extern fn halt() -> void !{noreturn, kernel_stop};
     let mut bytes: [u8; 4];
     " in
   let accepted name expected text = Alcotest.test_case name `Quick (fun () ->
@@ -45226,14 +45247,24 @@ let ir_ownership_tests =
          for i: usize in 0..<3 { n = n | peek(h); deliver(); } return n; }");
     accepted "control: a handle that is read again" []
       (handle ^ "fn f() -> usize { let mut h: Handle = lookup(); deliver(); h = lookup(); return peek(h); }");
-    (* Undecided: SPEC.md refuses the first on purpose, and has no rule for
-       the second. *)
-    refused "undecided: consumed in a loop that it then leaves" "declared outside a loop" []
+    (* Decided by the maintainer on 2026-12-24. *)
+    refused "accepted from the switch on: consumed in a loop that it then leaves" "declared outside a loop" []
       "fn f(c: bool) { let t = tok(); while (true) { if (c) { done(t); break; } } }";
-    accepted "undecided: held at a call that does not return"
+    accepted "held at a declared stop of the kernel" []
+      "fn f(c: bool) { let t = tok(); if (c) { halt(); } done(t); }";
+    accepted "held at a function that ends in a stop and says so" []
+      "fn report() !{noreturn, kernel_stop} { halt(); }
+       fn f(c: bool) { let t = tok(); if (c) { report(); } done(t); }";
+    accepted "held at a function that ends in a stop and does not say so"
+      ["held at a call that does not return: t, all paths"]
+      "fn report() !{noreturn} { halt(); }
+       fn f(c: bool) { let t = tok(); if (c) { report(); } done(t); }";
+    refused "a stop excuses no second use" "already consumed" ["used after move: t, all paths"]
+      "fn f(c: bool) { let t = tok(); done(t); if (c) { done(t); halt(); } }";
+    accepted "held at a call that does not return"
       ["held at a call that does not return: t, all paths"]
       "fn f(c: bool) { let t = tok(); if (c) { stop(); } done(t); }";
-    accepted "undecided: held in a loop without an exit"
+    accepted "held in a loop without an exit"
       ["held in a loop without an exit: t, all paths"]
       "fn f(c: bool) { let t = tok(); if (c) { while (true) { } } done(t); }";
     refused "accepted from the switch on: a loop is left while an outer owner is held"

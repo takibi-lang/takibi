@@ -969,7 +969,8 @@ condition below applies, and reports the land afterwards.
   value may stay unconsumed only at a declared kernel stop, not at any other
   call that does not return; an endless loop that holds one is refused; a
   `break` that is right on every path is accepted; code after a stop is not
-  judged. The spelling of the kernel-stop property is open. [active] #2136
+  judged. A stop is
+  declared `!{noreturn, kernel_stop}`. [active] #2136
 - 2026-12-24 #2135 step 4 (maintainer): `guarded_by` names a field of the same
   struct, so a lock inside a struct can protect the data beside it. [active]
   #2135

@@ -55,7 +55,7 @@ extern fn kernel_idle_yield_enter() !{noreturn};
 extern fn kernel_idle_block_enter() !{noreturn};
 extern fn kernel_idle_tick_enter() !{noreturn};
 extern fn kernel_idle_boot_enter() !{noreturn};
-extern fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn};
+extern fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop};
 
 // The kernel stack pointer (sp in S).
 extern fn kernel_stack_read_sp_riscv() -> usize;

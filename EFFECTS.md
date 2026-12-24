@@ -20,6 +20,7 @@
 | `devices_unmapped` | explicit | yes | no | no | requires_devices | requires_devices | rejected | allowed |
 | `requires_irq_unmasked` | inferred | no | yes | yes | - | - | allowed | allowed |
 | `noreturn` | checked body / trusted extern | no | no | no | - | - | allowed | allowed |
+| `kernel_stop` | with `noreturn`; checked body / trusted extern | no | no | no | - | - | allowed | allowed |
 
 A bare `!{}` contract forbids the transitive effects: `may_block`, `no_handler_lock`, `allocates`, `locks`, `logs`. `locks` propagates and is forbidden by `!{}`, but is intentionally allowed from `interrupt` and `exception` roots; an `nmi` root forbids it.
 
@@ -36,6 +37,7 @@ A function used as a value loses the words that its function type cannot hold. F
 - `mmu_off`: allowed as a value; restricts what early boot code reaches.
 - `devices_unmapped`: allowed as a value; restricts what early boot code reaches.
 - `noreturn`: allowed as a value; a caller through a value assumes that it returns.
+- `kernel_stop`: allowed as a value; a caller through a value assumes that it returns.
 - every checker-only word below: refused as a value; only a direct call is checked against it.
 
 # Checker-only words

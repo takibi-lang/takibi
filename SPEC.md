@@ -3144,6 +3144,16 @@ the function attribute. This proves no normal return, not termination,
 progress, or memory safety of the body. Function-pointer rows still cannot
 claim this contract. Unknown call targets remain conservative.
 
+`!{noreturn, kernel_stop}` declares a stop of the kernel: after the call the
+machine does nothing that needs a value the caller still holds. The word is
+an error without `noreturn`, is never inferred, and cannot be written in a
+function-pointer row. A Takibi body that declares it may end in another
+`kernel_stop` function or in a loop that never ends; a call of a `noreturn`
+function without the word is an error there, because resuming a process does
+not return either and leaves the kernel running. On an extern function the
+claim is trusted. The list of owners ([docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md))
+reads the word; the ownership rules below do not depend on it yet.
+
 Lock order is checked with two structured checker annotations. An acquisition
 function declares `acquires_lock_<rank>_<name>`; its minimum reachable rank is
 inferred through resolved direct calls. A function returning the linear token
