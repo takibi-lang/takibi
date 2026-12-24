@@ -64,8 +64,9 @@ DISCONTIGUOUS_PROBE_EXPECTED = (
 # security_floor stays empty; without one, both say the key is degraded.
 SEED_KEY_LINE = b"tcp isn: key from the boot DTB's /chosen seed"
 SEED_LIST_LINE = b"security floor: /proc lists none"
-NO_SEED_WARNING = b"WARNING security floor: degraded tcp-isn-key"
-NO_SEED_LIST_LINE = b"security floor: /proc lists tcp-isn-key degraded"
+NO_SEED_WARNINGS = (b"WARNING security floor: degraded tcp-isn-key",
+                    b"WARNING security floor: degraded random-key")
+NO_SEED_LIST_LINE = b"security floor: /proc lists tcp-isn-key and random-key degraded"
 
 
 def rendered_memory_lines(kernel: Path) -> dict[str, bytes]:
@@ -424,12 +425,12 @@ def main() -> int:
             print("FAIL kernel/qemu ISN key: the unseeded boot's security list "
                   f"line did not arrive ({wait_note()})", file=sys.stderr)
             return 1
-        if NO_SEED_WARNING not in transcript or SEED_KEY_LINE in transcript:
+        if any(line not in transcript for line in NO_SEED_WARNINGS) or SEED_KEY_LINE in transcript:
             sys.stderr.buffer.write(transcript)
             print("FAIL kernel/qemu ISN key: no degraded path without a seed",
                   file=sys.stderr)
             return 1
-    print("PASS kernel/qemu ISN key: no seed warns and /proc lists tcp-isn-key")
+    print("PASS kernel/qemu ISN key: no seed warns and /proc lists tcp-isn-key and random-key")
     return 0
 
 

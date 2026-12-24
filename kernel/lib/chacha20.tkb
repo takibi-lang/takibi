@@ -1,0 +1,78 @@
+// The ChaCha20 block function (Bernstein, 2008; RFC 8439 section 2.3), the
+// generator behind getrandom(2) (kernel/kernel/random.tkb, GitHub issue
+// #2368). linux_user/chacha20 checks it against RFC 8439's vector.
+//
+// The state's last four words are the block counter and the nonce, 64 bits
+// each, as in the original cipher; RFC 8439 splits the same 128 bits as
+// 32 and 96.
+//
+// Current limitations (2026-12-24). Keep this list current as call sites
+// change.
+// - The key's secrecy, and never using one (counter, nonce) twice under it,
+//   are the caller's. This file holds no state.
+// - Blocks only: nothing here encrypts or authenticates.
+
+const CHACHA20_BLOCK_BYTES: usize = 64;
+
+struct ChaCha20Key { word0: u64; word1: u64; word2: u64; word3: u64; }
+
+// A rotation by 0 or 32 would shift by 32, so the count is typed out of both.
+private fn chacha20_rotl(x: u32, b: {1..<32 as u32}) -> u32 {
+    return (x << b) | (x >> (32 - b));
+}
+
+private fn chacha20_quarter(state: borrow [u32; 16..], a: {0..<16 as usize},
+                            b: {0..<16 as usize}, c: {0..<16 as usize},
+                            d: {0..<16 as usize}) {
+    state[a] = state[a] + state[b];
+    state[d] = chacha20_rotl(state[d] ^ state[a], 16);
+    state[c] = state[c] + state[d];
+    state[b] = chacha20_rotl(state[b] ^ state[c], 12);
+    state[a] = state[a] + state[b];
+    state[d] = chacha20_rotl(state[d] ^ state[a], 8);
+    state[c] = state[c] + state[d];
+    state[b] = chacha20_rotl(state[b] ^ state[c], 7);
+}
+
+private fn chacha20_input(key: ChaCha20Key, counter: u64, nonce: u64,
+                          index: {0..<16 as usize}) -> u32 {
+    let mut pair: u64 = 0;
+    match index / 2 {
+        0 => { pair = 0x3320646e61707865; }
+        1 => { pair = 0x6b20657479622d32; }
+        2 => { pair = key.word0; }
+        3 => { pair = key.word1; }
+        4 => { pair = key.word2; }
+        5 => { pair = key.word3; }
+        6 => { pair = counter; }
+        _ => { pair = nonce; }
+    }
+    if (index % 2 == 1) { return (pair >> 32) as u32; }
+    return (pair & 0xFFFFFFFF) as u32;
+}
+
+// Block COUNTER of the stream of NONCE under KEY.
+fn chacha20_block(key: ChaCha20Key, counter: u64, nonce: u64,
+                  output: borrow uninit [u8; CHACHA20_BLOCK_BYTES..])
+        ensures init(output[0..<CHACHA20_BLOCK_BYTES]) {
+    let mut input: [u32; 16];
+    let mut state: [u32; 16];
+    for i: usize in 0..<16 {
+        input[i] = chacha20_input(key, counter, nonce, i);
+        state[i] = input[i];
+    }
+    for round: usize in 0..<10 {
+        chacha20_quarter(state as []u32, 0, 4, 8, 12);
+        chacha20_quarter(state as []u32, 1, 5, 9, 13);
+        chacha20_quarter(state as []u32, 2, 6, 10, 14);
+        chacha20_quarter(state as []u32, 3, 7, 11, 15);
+        chacha20_quarter(state as []u32, 0, 5, 10, 15);
+        chacha20_quarter(state as []u32, 1, 6, 11, 12);
+        chacha20_quarter(state as []u32, 2, 7, 8, 13);
+        chacha20_quarter(state as []u32, 3, 4, 9, 14);
+    }
+    for i: usize in 0..<CHACHA20_BLOCK_BYTES {
+        let sum: u32 = state[(i / 4) & 15] + input[(i / 4) & 15];
+        output[i] = ((sum >> ((i % 4) as u32 * 8)) & 0xFF) as u8;
+    }
+}

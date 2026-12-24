@@ -33,6 +33,7 @@ use "kernel/lib/occupancy.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/wait_queue.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
+use "kernel/kernel/random.tkb";
 use "kernel/arch/@/kernel/debug_uart.tkb";
 
 // Current limitations (2026-08-26). Keep this list current as
@@ -65,6 +66,7 @@ use "kernel/arch/@/kernel/debug_uart.tkb";
 //
 const AARCH64_NR_WRITE: usize = 64;
 const AARCH64_NR_IOCTL: usize = 29;
+const AARCH64_NR_GETRANDOM: usize = 278;
 const AARCH64_NR_GETSID: usize = 156;
 const AARCH64_NR_SETSID: usize = 157;
 const AARCH64_NR_READV: usize = 65;
@@ -225,6 +227,13 @@ const LINUX_AT_EACCESS: usize = 0x200;
 const LINUX_F_DUPFD: usize = 0;
 const LINUX_F_GETFD: usize = 1;
 const LINUX_F_SETFD: usize = 2;
+const LINUX_FIONCLEX: usize = 0x5450;
+const LINUX_FIOCLEX: usize = 0x5451;
+const LINUX_GRND_NONBLOCK: usize = 1;
+const LINUX_GRND_RANDOM: usize = 2;
+const LINUX_GRND_INSECURE: usize = 4;
+// The most one getrandom gives, as getrandom(2) documents.
+const GETRANDOM_BYTES_MAX: usize = 33554431;
 const LINUX_F_GETFL: usize = 3;
 const LINUX_F_DUPFD_CLOEXEC: usize = 1030;
 const LINUX_WNOHANG: usize = 1;
@@ -8299,6 +8308,52 @@ fn syscall_fd_is_plain(fd: usize) -> bool {
     }
 }
 
+// GitHub issue #2368: getrandom(buffer, length, flags), as Linux's
+// (drivers/char/random.c) once its pool is ready, which here it is before the
+// first process: GRND_NONBLOCK, GRND_RANDOM and GRND_INSECURE change nothing,
+// the last two together or any other bit are EINVAL, and a buffer that ends
+// in unwritable memory gets the bytes before it. EFAULT when that is none.
+private fn syscall_getrandom(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, length: usize, flags: usize) -> SyscallAction !{unsafe} {
+    let bits: usize = flags & 0xFFFFFFFF;
+    let exclusive: usize = LINUX_GRND_RANDOM | LINUX_GRND_INSECURE;
+    if ((bits & ~(exclusive | LINUX_GRND_NONBLOCK)) != 0 ||
+        (bits & exclusive) == exclusive) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    let mut wanted: usize = length;
+    if (wanted > GETRANDOM_BYTES_MAX) { wanted = GETRANDOM_BYTES_MAX; }
+    let mut stream: RandomStream = random_stream_new();
+    let mut done: usize = 0;
+    while (done < wanted) {
+        let mut block: [u8; CHACHA20_BLOCK_BYTES];
+        random_stream_next(&stream, block as []u8);
+        // Up to the page's end, so that what lies before a fault is given.
+        let mut most: usize = 4096 - (address + done) % 4096;
+        if (most > wanted - done) { most = wanted - done; }
+        if (most > CHACHA20_BLOCK_BYTES) { most = CHACHA20_BLOCK_BYTES; }
+        let piece: usize = most;
+        let bytes = block as []const u8;
+        if (piece > bytes.len) { return SyscallAction::Resume(LINUX_EFAULT); }
+        let written: UserWriteResult = match user_range_check_write(current_authority,
+                address + done, piece) {
+            UserWriteRangeResult::Fault => { UserWriteResult::Fault }
+            UserWriteRangeResult::Ok(range) => {
+                copy_to_user(current_authority, range, bytes[0..<piece])
+            }
+        };
+        match written {
+            UserWriteResult::Fault => {
+                if (done == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
+                return SyscallAction::Resume(done);
+            }
+            UserWriteResult::Written => {}
+        }
+        done = done + piece;
+    }
+    return SyscallAction::Resume(done);
+}
+
 // GitHub issue #1980: whether fcntl's F_SETFD and F_DUPFD reach a
 // descriptor, one arm per kind (0, or the errno). F_SETFD also edits a
 // socket's flag (#1901, #1913); F_DUPFD of a socket is EBADF here, where
@@ -11870,6 +11925,17 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == AARCH64_NR_IOCTL) {
+        // GitHub issue #2368: do_vfs_ioctl (fs/ioctl.c) answers these two
+        // for every kind of descriptor before the file's own ioctl.
+        if ((x1 & 0xFFFFFFFF) == LINUX_FIOCLEX || (x1 & 0xFFFFFFFF) == LINUX_FIONCLEX) {
+            let answer: usize = match unified_fd_set_close_on_exec(
+                    kernel_syscall_process_key(), x0,
+                    (x1 & 0xFFFFFFFF) == LINUX_FIOCLEX) {
+                UnifiedFdResult::Invalid => { LINUX_EBADF }
+                UnifiedFdResult::Ok => { 0 }
+            };
+            return syscall_finish_current(frame, SyscallAction::Resume(answer), current_authority);
+        }
         return syscall_finish_current(frame, syscall_terminal_ioctl(current_authority, x0, x1, x2), current_authority);
     }
 
@@ -12595,6 +12661,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
     if (number == AARCH64_NR_GETITIMER) {
         return syscall_finish_current(frame, syscall_getitimer(current_authority, x0, x1), current_authority);
+    }
+    if (number == AARCH64_NR_GETRANDOM) {
+        let ubuf: usize = x0;
+        let len: usize = x1;
+        let flags: usize = x2;
+        return syscall_finish_current(frame, syscall_getrandom(current_authority, ubuf, len, flags), current_authority);
     }
     if (number == AARCH64_NR_SYSLOG) {
         return syscall_finish_current(frame, syscall_syslog(current_authority, x0, x1, x2), current_authority);

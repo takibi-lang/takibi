@@ -10886,6 +10886,37 @@
         "judge_obligations_range": "#2288: first built entry since b983ac49a. Built main 6a3ec4c32 has init 1942, range 564, QEMU 2629; the rest is this compiler stack, 697 new init-leaves records and 20 gone, by reading from the rule that a struct value brings no padding (467049538), which tracks more locals; not measured per commit",
         "range_obligations_qemu": "#2288: first built entry since b983ac49a. Built main 6a3ec4c32 has init 1942, range 564, QEMU 2629; the rest is this compiler stack, 697 new init-leaves records and 20 gone, by reading from the rule that a struct value brings no padding (467049538), which tracks more locals; not measured per commit"
       }
+    },
+    {
+      "date": "2026-12-24",
+      "head": "967bc159c",
+      "counts": {
+        "raw_mint_files": 16,
+        "frame_lines": 13913,
+        "device_semantics_files": 4,
+        "raw_deref_plain": 78,
+        "raw_deref_io": 8,
+        "raw_deref_builtin_region": 113,
+        "raw_deref_generated": 0,
+        "unsafe_blocks": 201,
+        "extern_fns": 127,
+        "invariant_stop_sites": 171,
+        "static_assert_premises": 10,
+        "assembly_lines": 4092,
+        "per_cpu_ordinary_arrays": 47,
+        "per_cpu_stores": 20,
+        "raw_cpu_id_calls": 126,
+        "trust_build_checks": 23,
+        "tla_review_stamps": 270,
+        "judge_defects_range": 1,
+        "judge_defects_init": 0,
+        "judge_defects_region_overlay": 0,
+        "unprotected_globals": 4,
+        "frame_api_ratchet": 6
+      },
+      "changes": {
+        "unsafe_blocks": "#2368: the getrandom probe takes the addresses of its buffer and its message"
+      }
     }
   ]
 }

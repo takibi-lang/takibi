@@ -1336,6 +1336,7 @@ fn initial_user_payload() !{unsafe} {
         realtime_clock_probe();
         itimer_probe();
         credentials_probe();
+        getrandom_probe(true);
         signal_conformance_probe();
         // GitHub issue #1373: an EL0 fault the kernel does not resolve ends
         // only the faulting child, so the #946 row runs its fault here.
@@ -2795,6 +2796,86 @@ fn credentials_probe() !{unsafe} {
     if ((payload_read_u64(status_base, 0) & 0xFFFF) != 0) {
         message = bs"userspace credentials: FAILED, the child's exit status names the check\n";
     }
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issue #2368: getrandom, and ioctl's FIOCLEX and FIONCLEX. The
+ * lengths CPython asks for at startup; every flag Linux takes and the ones it
+ * refuses; two requests, and a fork child's and its parent's, differ; about
+ * half of the bits are set. `getrandom_probe_alone` runs under qemu-aarch64
+ * in `make linuxcheck` against this line of the linux_file view. A buffer
+ * that ends in unwritable memory gets the bytes before it on Linux 6.18, but
+ * qemu-aarch64 refuses the whole buffer first, so only the kernel's run asks
+ * that. */
+const GETRANDOM_SYSCALL: usize = 278;
+const GETRANDOM_PROBE_BYTES: usize = 2496;
+const FIONCLEX: usize = 0x5450;
+const FIOCLEX: usize = 0x5451;
+
+fn getrandom_probe_alone() !{unsafe} {
+    getrandom_probe(false);
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+fn getrandom_probe(partial: bool) !{unsafe} {
+    let area: usize = shared_probe_mmap(8192, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
+    fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
+    let bytes: *u8 = unsafe { area as *u8 };
+    for flags: usize in 0..<9 {
+        let mut want: usize = 24;
+        if (flags >= 6) { want = EINVAL_RC; }
+        fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, area, 24, flags, 0, 0) != want);
+    }
+    fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, area, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, 8, 16, 0, 0, 0) != EFAULT_RC);
+
+    fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, area, GETRANDOM_PROBE_BYTES, 0, 0, 0) !=
+                       GETRANDOM_PROBE_BYTES);
+    // 19968 fair bits have 9984 ones, give or take 71; 700 is ten times that.
+    let mut ones: usize = 0;
+    for word: usize in 0..<GETRANDOM_PROBE_BYTES / 8 {
+        let value: usize = payload_read_u64(bytes, word * 8);
+        for bit: usize in 0..<64 { ones = ones + ((value >> bit) & 1); }
+    }
+    fail_if(src_loc(), ones < 9284 || ones > 10684);
+
+    // The child's 24 bytes at 4096, the parent's at 0 and 2048.
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let given: usize = svc5(GETRANDOM_SYSCALL, area + 4096, 24, 0, 0, 0);
+        svc5(93, (given != 24) as usize, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, area, 24, 0, 0, 0) != 24);
+    fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, area + 2048, 24, 0, 0, 0) != 24);
+    let mut status: [u8; 8];
+    payload_put_u64(status[0..<8], 0xFF);
+    fail_if(src_loc(), svc5_buffer(260, child, status[0..<8], 0, 0, 0) != child);
+    fail_if(src_loc(), (payload_get_u64(status[0..<8]) & 0xFFFFFFFF) != 0);
+    for word: usize in 0..<3 {
+        let first: usize = payload_read_u64(bytes, word * 8);
+        let second: usize = payload_read_u64(bytes, 2048 + word * 8);
+        let other: usize = payload_read_u64(bytes, 4096 + word * 8);
+        fail_if(src_loc(), first == second || first == other || second == other);
+    }
+    if (partial) {
+        fail_if(src_loc(), svc5(215, area + 4096, 4096, 0, 0, 0) != 0);
+        fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, area + 3996, 200, 0, 0, 0) != 100);
+        fail_if(src_loc(), svc5(GETRANDOM_SYSCALL, area + 4096, 10, 0, 0, 0) != EFAULT_RC);
+        fail_if(src_loc(), svc5(215, area, 4096, 0, 0, 0) != 0);
+    }
+
+    let fd: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, "/" as *u8 as usize, 0, 0, 0);
+    fail_if(src_loc(), fd >= 0x8000000000000000);
+    fail_if(src_loc(), svc5(29, fd, FIOCLEX, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(25, fd, 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), svc5(29, fd, FIONCLEX, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(25, fd, 1, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(29, fd, FIOCLEX, 0, 0, 0) != EBADF_RC);
+    let message: []const u8 =
+        bs"userspace getrandom: 2496 bytes, flags 0 to 5, EINVAL for 6 to 8, EFAULT, streams differ across calls and fork; FIOCLEX and FIONCLEX move close-on-exec ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

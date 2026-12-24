@@ -1,0 +1,115 @@
+// The kernel's random bytes, for getrandom(2) (GitHub issue #2368).
+//
+//   bytes of request N = ChaCha20(key, nonce N, blocks 0, 1, 2, ...)
+//
+// The key is set once at boot and N counts requests over every CPU and
+// process, so no two requests, and no two processes, share a stream. Without
+// the key, no output tells anything about another.
+//
+// The key comes from the boot DTB's /chosen seed, as the TCP
+// initial-sequence-number key does (kernel/net/tcp_isn.tkb, #1227): four
+// words of SipHash over that seed, whose message words no ISN uses. Without a
+// seed, security_floor is asked for the degraded path, as for the ISN key
+// (maintainer decision A2, 2026-10-30): the key is folded from counter-timing
+// jitter, the boot log warns, and /proc/takibi/security lists it.
+//
+// Current limitations (2026-12-24). Keep this list current as call sites
+// change.
+// - 128 BITS. fdt_find_boot_seed folds the seed to two words, so the key is
+//   no stronger than that, whatever ChaCha20 takes.
+// - NO RESEEDING AND NO KEY ERASURE. The key stays for the whole boot, and the
+//   seed stays in the DTB. Whoever reads kernel memory knows every byte given
+//   out; Linux rekeys for each request and wipes the seed.
+// - THE DEGRADED KEY IS PREDICTABLE on an emulator. It exists so that programs
+//   start, not as a secure key.
+use "kernel/kernel/security_floor.tkb";
+use "kernel/lib/chacha20.tkb";
+use "kernel/lib/siphash.tkb";
+use "kernel/lib/boot_once.tkb";
+use "kernel/boot/fdt.tkb";
+use "kernel/arch/@/boot/boot_extern.tkb";
+use "kernel/arch/@/kernel/atomic_u64.tkb";
+use "kernel/arch/@/kernel/timer.tkb";
+
+// Written once on the boot core before any secondary or process starts,
+// read-only afterwards.
+private let mut random_key_word0: BootOnce(u64);
+private let mut random_key_word1: BootOnce(u64);
+private let mut random_key_word2: BootOnce(u64);
+private let mut random_key_word3: BootOnce(u64);
+// Requests so far, the next one's nonce.
+private let mut random_requests: AtomicU64;
+
+// Counter-timing jitter for a degraded key: the low bits of many
+// back-to-back counter reads around uneven work, folded by SipHash so
+// every sample reaches both words. Weak, and said so in the boot log.
+fn random_jitter_word(salt: u64) -> u64 {
+    let mut acc: u64 = salt;
+    let mut i: u64 = 0;
+    while (i < 256) {
+        let before: u64 = counter_read();
+        let mut spin: u64 = (acc & 15) + 1;
+        while (spin != 0) { spin = spin - 1; }
+        let after: u64 = counter_read();
+        acc = siphash24_two_words(acc, i, before, after - before);
+        i = i + 1;
+    }
+    return acc;
+}
+
+private fn random_key_set(phase: borrow BootPhase[boot], seed0: u64, seed1: u64) {
+    // "getrandm": an ISN's second message word is two ports, below 2^32.
+    let label: u64 = 0x67657472616e646d;
+    boot_once_set(&random_key_word0, phase, siphash24_two_words(seed0, seed1, 0, label));
+    boot_once_set(&random_key_word1, phase, siphash24_two_words(seed0, seed1, 1, label));
+    boot_once_set(&random_key_word2, phase, siphash24_two_words(seed0, seed1, 2, label));
+    boot_once_set(&random_key_word3, phase, siphash24_two_words(seed0, seed1, 3, label));
+}
+
+// Boot core only, before the secondaries.
+fn random_key_init(phase: borrow BootPhase[boot]) !{unsafe} {
+    match fdt_find_boot_seed(boot_dtb_address_read()) {
+        FdtBootSeedResult::Found(seed) => {
+            random_key_set(phase, seed.word0 as u64, seed.word1 as u64);
+        }
+        FdtBootSeedResult::Missing => {
+            match security_floor_degrade(SecurityProperty::RandomKey, phase) {
+                SecurityFloor::Degraded => {
+                    let word0: u64 = random_jitter_word(0x2368);
+                    random_key_set(phase, word0, random_jitter_word(word0));
+                }
+                SecurityFloor::Refused => {
+                    // Strict configuration: unreachable while A is built.
+                    // getrandom has to refuse before this can be (#1245).
+                    random_key_set(phase, 0, 0);
+                }
+            }
+        }
+    }
+}
+
+// One request's stream, no other's.
+struct RandomStream { private nonce: u64; private block: u64; }
+
+fn random_stream_new() -> RandomStream {
+    let mut nonce: u64 = atomic_u64_load(&random_requests);
+    while (true) {
+        match atomic_u64_advance_acq_rel(&random_requests, nonce, 1) {
+            CasU64::Swapped => { break; }
+            CasU64::Observed(now) => { nonce = now; }
+        }
+    }
+    let mut stream: RandomStream = { nonce, 0 };
+    return stream;
+}
+
+fn random_stream_next(stream: &mut RandomStream,
+                      output: borrow uninit [u8; CHACHA20_BLOCK_BYTES..])
+        ensures init(output[0..<CHACHA20_BLOCK_BYTES]) {
+    let mut key: ChaCha20Key = {
+        boot_once_get(&random_key_word0), boot_once_get(&random_key_word1),
+        boot_once_get(&random_key_word2), boot_once_get(&random_key_word3)
+    };
+    chacha20_block(key, stream.block, stream.nonce, output);
+    stream.block = stream.block + 1;
+}

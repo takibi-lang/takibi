@@ -646,6 +646,8 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/net/tcp.tkb \
 	kernel/net/tcp_isn.tkb \
 	kernel/lib/siphash.tkb \
+	kernel/lib/chacha20.tkb \
+	kernel/kernel/random.tkb \
 	kernel/net/wire.tkb \
 	kernel/printk/console_lock.tkb \
 	kernel/printk/log.tkb \
@@ -743,7 +745,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              sizeof_offsetof int64 bitops indexed_view tcp_conn_view \
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
-                             callstack ringbuf crc8 djb2 siphash checked_u64 riscv_user_pte riscv_fdt slice slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
+                             callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
                              bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue slide_deck
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
@@ -883,6 +885,7 @@ $(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: kernel/arch/riscv/arch.tk
 $(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 
 # GitHub issue #1227: SipHash-2-4 against the reference vector.
+$(LINUX_USER_DIR)/chacha20/chacha20_exe.o: kernel/lib/chacha20.tkb
 $(LINUX_USER_DIR)/siphash/siphash_exe.o: kernel/lib/siphash.tkb
 $(LINUX_USER_DIR)/siphash/siphash_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/siphash.tkb
 
@@ -1242,6 +1245,12 @@ linuxcheck: linuxbuild compiler-fuzz
 	 exp=$$(grep '^userspace credentials: ' kernel/tests/common/views/linux_file.expected); \
 	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  credentials probe (host Linux)"; \
 	 else echo "FAIL  credentials probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2368: the getrandom probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_GETRANDOM_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_GETRANDOM_LINUX_ELF)); \
+	 exp=$$(grep '^userspace getrandom: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  getrandom probe (host Linux)"; \
+	 else echo "FAIL  getrandom probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
 	@# GitHub issue #999: the signal conformance rows, the same way.
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)
 	@got=$$(bash scripts/qemu_user.sh $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)); \
@@ -1408,6 +1417,8 @@ KERNEL_CLOCK_LINUX_ELF := $(KERNEL_BUILD_DIR)/clock_probe.elf
 KERNEL_ITIMER_LINUX_ELF := $(KERNEL_BUILD_DIR)/itimer_probe.elf
 # GitHub issue #1176: its credentials probe alone, for host Linux.
 KERNEL_CREDENTIALS_LINUX_ELF := $(KERNEL_BUILD_DIR)/credentials_probe.elf
+# GitHub issue #2368: its getrandom probe alone, for host Linux.
+KERNEL_GETRANDOM_LINUX_ELF := $(KERNEL_BUILD_DIR)/getrandom_probe.elf
 # GitHub issue #999: its signal conformance probe alone, for host Linux.
 KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF := $(KERNEL_BUILD_DIR)/signal_conformance_probe.elf
 # GitHub issue #999: its SIGCHLD siginfo probe and expected-fail rows alone.
@@ -1914,7 +1925,7 @@ endef
 # so the resulting ET_DYN ELF has zero dynamic relocations -- verified
 # empirically before this rule existed (see HISTORY.md's #241 entry).
 $(KERNEL_RPI5_USER_PAYLOAD_TKB_O): $(KERNEL_RPI5_USER_PAYLOAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
+	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
 
 $(KERNEL_RPI5_USER_PAYLOAD_ASM_O): $(KERNEL_RPI5_USER_PAYLOAD_ASM_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
@@ -1955,6 +1966,10 @@ $(KERNEL_ITIMER_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER
 	$(record_inputs)
 $(KERNEL_CREDENTIALS_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e credentials_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+$(KERNEL_GETRANDOM_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e getrandom_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)

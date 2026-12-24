@@ -726,8 +726,8 @@ private fn kernel_boot_report_security_list() !{unsafe} {
                                           text as [u8; 1024..]);
     if (total == 5 && text[0] == 110) {
         kernel_boot_log("security floor: /proc lists none\n");
-    } else if (total == 21 && text[0] == 116) {
-        kernel_boot_log("security floor: /proc lists tcp-isn-key degraded\n");
+    } else if (total == 41 && text[0] == 116 && text[21] == 114) {
+        kernel_boot_log("security floor: /proc lists tcp-isn-key and random-key degraded\n");
     } else {
         kernel_boot_log("security floor: /proc list unexpected\n");
     }
