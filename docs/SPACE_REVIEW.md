@@ -2610,3 +2610,14 @@ takes a descriptor slot, as a duplicated file does. The boot's exec-at check
 raises the peak of descriptor blocks past one chunk, so the pool keeps one
 empty chunk at the end, which the page balance now counts; the disk image keeps
 136 free blocks. riscv32: three trap counters become atomic words. Adopted.
+
+## #1768 an exit never hands over to a kernel sleeper (linked images)
+
+Against the stack of #1986: test text shrinks by 2536 bytes on QEMU and 1160
+on the RPi5, production text by 2496 and 1136, since the exit's case for a
+sleeper in the kernel is gone. No data or BSS symbol changes size, and
+`usable_ram_start` is the same; the RPi5 test image's BSS starts one page
+earlier. No allocation changes. On the RPi5, five runs each: fork +0.05 %,
+pipe +0.8 % throughput, hackbench +0.8 % time, all inside the spread. The time
+from a waker's write and exit to its sleeper's return on the same CPU goes
+from 127.7 to 128.4 us (300 rounds in each of two boots). Adopted.
