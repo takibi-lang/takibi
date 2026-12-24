@@ -2822,3 +2822,14 @@ reused. The compiler allocates 896.1 M words for the QEMU kernel, 878.4 M
 before, and 991.7 M for the RPi5, 968.7 M before. Of the QEMU difference 5 M is
 the verdict and the rest the table of held guards that the kernel build asks
 for. Adopted.
+
+## #1748 the rules for values derived from an owner on the common IR (object comparison)
+
+Only verdicts of the compiler change, and no kernel source. The compiler before
+(bf430f39b) and after the change gives the same object for every one of 160
+objects of 164 compile commands: both arm64 kernels with their production,
+debug and fixture images, the native programs and three riscv32 kernels. No
+image, storage class, pool or lifetime changes, so the pool measurement of the
+previous review is reused. The compiler allocates 887.7 M words for the QEMU
+kernel, 895.8 M before, and 983.2 M for the RPi5, 991.3 M before: the longer
+list costs 8 M and the older walk that went cost 16 M. Adopted.
