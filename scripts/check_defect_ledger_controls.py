@@ -234,6 +234,13 @@ def main():
     out = defect_rebase.rebuild(base + [ROW1.rstrip("\n")], base, base + [ROW1.rstrip("\n")], {})[0]
     if out != base:
         failures.append(f"the relog restored a row the branch removed: {out[1:]}")
+    # D3751: a renumbered row's duplicate_of follows the row it names.
+    CASES.note()
+    copy = ROW2.rstrip("\n").replace("D0002", "D0003")
+    mine = base + [copy, "\t".join(["D0004"] + copy.split("\t")[1:-1] + ["D0003"])]
+    out = defect_rebase.rebuild(base, mine, base + [landed], {})[0]
+    if [line.split("\t")[-1] for line in out[2:]] != ["-", "D0008"]:
+        failures.append(f"duplicate_of kept the id from before the relog: {out[1:]}")
     # GitHub issue #2473: only an abbreviated hash is remapped. A word such as
     # a fixture's `a` is not one, though a rewritten commit begins with it.
     CASES.note()

@@ -43,8 +43,10 @@ def space_log_scenario(tmp, edit=False):
 DIGESTS = 'kernel/models/function_map_digests.tsv'
 
 
-def digests_scenario(tmp):
-    """Upstream changes a digest next to a branch-added row, and rerere holds a stale fix."""
+def digests_scenario(tmp, hand=False):
+    """Upstream changes a digest next to a branch-added row, and rerere holds a stale fix.
+
+    With HAND, the branch's next commit conflicts with main in a plain file."""
     repo = Repo(Path(tmp))
     repo.git('config', 'rerere.enabled', 'true')
     repo.git('config', 'rerere.autoupdate', 'true')
@@ -57,13 +59,18 @@ def digests_scenario(tmp):
     repo.git('switch', '-q', '-c', 'topic')
     repo.write(DIGESTS, 'gem\taaaa\nirq\t1111\n')
     repo.commit('topic')
+    if hand:
+        repo.write('notes.txt', 'topic\n')
+        repo.commit('topic notes')
     repo.git('switch', '-q', 'main')
     repo.write('kernel/a.tkb', 'a1\n')
     repo.write(DIGESTS, 'gem\t2222\n')
+    if hand:
+        repo.write('notes.txt', 'main\n')
     repo.commit('main')
     # Record a hand resolution of this very conflict, as an earlier land did.
     repo.git('switch', '-q', '-c', 'seed')
-    assert repo.git('cherry-pick', 'topic', check=False).returncode != 0
+    assert repo.git('cherry-pick', 'topic~1' if hand else 'topic', check=False).returncode != 0
     repo.write(DIGESTS, 'stale hand resolution\n')
     repo.git('add', DIGESTS)
     repo.git('-c', 'core.editor=true', 'cherry-pick', '--continue')
@@ -105,10 +112,24 @@ def main():
         assert repo.git('log', '-1', '--format=%s').stdout.startswith('Model map: restamp')
         assert repo.git('status', '--porcelain').stdout == ''
         cases += 1
+    with tempfile.TemporaryDirectory(prefix='takibi-ckpt-rebase-') as tmp:
+        # D3750: a stop by hand after the digests conflict does not lose the restamp.
+        repo = digests_scenario(tmp, hand=True)
+        result = repo.run(HELPER, '--onto', 'main')
+        assert result.returncode == 4, result.stdout + result.stderr
+        assert repo.git('diff', '--name-only', '--diff-filter=U').stdout.split() == ['notes.txt']
+        repo.write('notes.txt', 'both\n')
+        repo.git('add', 'notes.txt')
+        result = repo.run(HELPER, '--continue')
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert 'restamped' in result.stdout, result.stdout
+        text = (repo.root / DIGESTS).read_text()
+        assert text == f'kernel_a\t{fake_stamp(repo.root)}\n', text
+        cases += 1
     report_pass('checkpoint-rebase-generated-controls',
                 f'{cases} scripted rebases; appended SPACE_REVIEW sections merge, an in-section '
                 'SPACE_REVIEW edit stops, a digests conflict with a stale rerere record is '
-                'regenerated', cases=cases)
+                'regenerated, also after a stop by hand', cases=cases)
 
 
 if __name__ == '__main__':

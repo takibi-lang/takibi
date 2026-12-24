@@ -286,8 +286,11 @@ def rebasing():
     return os.path.isdir(out('rev-parse', '--git-path', 'rebase-merge'))
 
 
-def rebase(onto, env, cut=None, resume=False):
+def rebase(onto, env, cut=None, resume=False, state=None):
     """Run the rebase; return (checkpoint stops resolved, model map stops resolved).
+
+    A stop by hand returns None and adds the model map stops so far to STATE,
+    so that the restamp still follows after --continue (D3750).
 
     With RESUME, pick up a stopped rebase whose hand-resolved paths are staged
     (#1900): the current stop goes through the same rules, and an empty
@@ -312,6 +315,8 @@ def rebase(onto, env, cut=None, resume=False):
             print('checkpoint_rebase: conflict outside ' + REVIEW + ' and a stamp-only ' +
                   MODEL_MAP + ': ' + (', '.join(p for p in paths if p != REVIEW)
                                       or 'no unmerged path'), file=sys.stderr)
+            if state is not None:
+                state['stamped'] += stamped
             return None
         at = out('rev-parse', '--short', 'REBASE_HEAD')
         for path in unions:
@@ -600,7 +605,7 @@ def post_rebase(state, resume=False):
         # the checkpoint, so its review is checked again below.
         resolved = 1
     else:
-        outcome = rebase(upstream, env, state['cut'], resume=resume)
+        outcome = rebase(upstream, env, state['cut'], resume=resume, state=state)
         if outcome is None:
             return stop()
         # A resumed stop may have had the checkpoint resolved by hand, so the

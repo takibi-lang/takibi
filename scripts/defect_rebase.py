@@ -186,6 +186,15 @@ def rebuild(base, mine, upstream_rows, mapping):
             notes.append(f'{cells[0]} dated {last_date} (was {cells[1]}, before the row above)')
             cells[1] = last_date
         out.append('\t'.join(cells))
+    if renamed and 'duplicate_of' in columns:
+        # The branch's own rows may name one of its renumbered ids (D3751).
+        at = columns.index('duplicate_of')
+        for index, line in enumerate(out[1:], 1):
+            cells = line.split('\t')
+            if line not in upstream_rows and len(cells) > at and cells[at] in renamed:
+                notes.append(f'{cells[0]} duplicate_of {cells[at]} -> {renamed[cells[at]]}')
+                cells[at] = renamed[cells[at]]
+                out[index] = '\t'.join(cells)
     if 'commits' in columns:
         at = columns.index('commits')
         for index, line in enumerate(out[1:], 1):
