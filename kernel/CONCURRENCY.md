@@ -1003,7 +1003,9 @@ type:
   the pointer it returns dies with the guard. The embedded no_copy Mutex
   also excludes typed bulk operations and byte views of the whole cell.
   Ordinary payload-only bytes remain usable through the guarded accessor,
-  subject to the payload's type and the guard's lifetime.
+  subject to the payload's type and the guard's lifetime. The `unsafe`
+  locked_cell_take_unlocked returns `LockedCellUnlocked[id]`, for boot and
+  terminal reports: it holds no lock and is no proof of masked interrupts.
 - Private `guarded_by(lock)` fields plus `GuardedFieldGuard[&lock]` -- one
   lock covering fields of every object in a pool. `guarded_ref` checks the
   declared lock identity, including inside the declaring file; a guard from

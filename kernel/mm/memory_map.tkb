@@ -38,6 +38,14 @@ fn memory_map_pool_record(g: borrow LockedCellGuard[&boot_page_pool_cell])
     };
 }
 
+// The same record under a guard taken without the lock (#2227).
+fn memory_map_pool_record_unlocked(g: borrow LockedCellUnlocked[&boot_page_pool_cell])
+        -> &mut BootPagePool @ &boot_page_pool_cell !{unsafe} {
+    return unsafe {
+        (((&boot_page_pool_cell) as usize) as *BootPagePool) as &mut BootPagePool
+    };
+}
+
 // The runtime page metadata's bytes: `span` bytes at `base`, which
 // page_allocator_plan_metadata chose inside RAM the DTB reported, clear of
 // the live DTB and of the bootstrap pages in use. Minted once, at boot.

@@ -42570,6 +42570,44 @@ let production_uart_registration_tests =
     |};
   ]
 
+(* GitHub issue #2227: the guard locked_cell_take_unlocked returns has a type
+   of its own. It masks nothing and holds no lock, so it is no proof of
+   masking and no substitute for the locked guard. The real cell file. *)
+let unlocked_cell_guard_tests =
+  let files code =
+    List.filter (fun (file, _) ->
+      file <> "kernel/drivers/serial/platform_uart_common.tkb")
+      (production_uart_registration_files "")
+    @ [("unlocked-guard-probe.tkb",
+        "let mut cell: LockedCell(usize);\nfn handler() !{interrupt} { }\n"
+        (* The locked taker is always instantiated: the checker learns which
+           guard types mask from the takers in the program. *)
+        ^ "fn locked() { let g = locked_cell_take(&cell); locked_cell_give(&cell, g); }\n"
+        ^ code)] in
+  let on name run = Alcotest.test_case name `Quick
+    (fun () -> with_codegen_target "aarch64-none-elf" run) in
+  let good name code = on name (fun () -> ignore (infer_files (files code))) in
+  let bad name message code =
+    on name (expect_type_error_files message (files code)) in
+  [
+    good "an interrupt call under the locked guard is accepted"
+      "fn f() { let g = locked_cell_take(&cell); handler(); locked_cell_give(&cell, g); }";
+    bad "an interrupt call under the unlocked guard is refused" "holds no irq_masking_guard guard"
+      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); handler(); locked_cell_give_unlocked(&cell, g); }";
+    good "the unlocked guard is given back by its own function"
+      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); locked_cell_give_unlocked(&cell, g); }";
+    bad "the unlocked guard cannot be given back as a locked one" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
+      "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); locked_cell_give(&cell, g); }";
+    bad "a locked guard cannot be given back as an unlocked one" "struct type mismatch: LockedCellGuard vs LockedCellUnlocked"
+      "fn f() !{unsafe} { let g = locked_cell_take(&cell); locked_cell_give_unlocked(&cell, g); }";
+    bad "the unlocked guard does not open the locked accessor" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
+      "fn f() -> usize !{unsafe} { let g = locked_cell_take_unlocked(&cell); let v: usize = locked_cell_load(g, &cell); locked_cell_give_unlocked(&cell, g); return v; }";
+    bad "the unlocked taker needs unsafe" "does not declare !{unsafe}"
+      "fn f() { let g = locked_cell_take_unlocked(&cell); unsafe { locked_cell_give_unlocked(&cell, g); } }";
+    bad "another file cannot build the unlocked guard" "cannot construct struct 'LockedCellUnlocked'"
+      "fn f() !{unsafe} { let mut g: LockedCellUnlocked[&cell] = { 0 }; locked_cell_give_unlocked(&cell, g); }";
+  ]
+
 (* GitHub issue #1567: an untyped constant expression beside a 64-bit
    operand with no width hint (a comparison's operands) lowered at i32 and
    was zero-extended beside an unsigned sibling, so `v > (0 - 4)` on a usize
@@ -46705,6 +46743,7 @@ let named_groups_unisolated = [
   "index-precedence", index_precedence_tests;
   "held-guard", held_guard_tests;
   "irq-guard-order", irq_order_tests;
+  "unlocked-cell-guard", unlocked_cell_guard_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;
