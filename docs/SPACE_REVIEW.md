@@ -2830,6 +2830,6 @@ Only verdicts of the compiler change, and no kernel source. The compiler before
 objects of 164 compile commands: both arm64 kernels with their production,
 debug and fixture images, the native programs and three riscv32 kernels. No
 image, storage class, pool or lifetime changes, so the pool measurement of the
-previous review is reused. The compiler allocates 887.7 M words for the QEMU
-kernel, 895.8 M before, and 983.2 M for the RPi5, 991.3 M before: the longer
-list costs 8 M and the older walk that went cost 16 M. Adopted.
+previous review is reused. The compiler allocates 888.5 M words for the QEMU
+kernel, 895.8 M before, and 984.0 M for the RPi5, 991.3 M before: the longer
+list costs 9 M and the older walk that went cost 16 M. Adopted.
