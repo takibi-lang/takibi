@@ -18,6 +18,13 @@ secondary_stack_group_end:
 context_sp:
     .skip 8                     /* by whether the caller is on the idle stack */
 
+/* The per-core stride, by which user_entry.S divides tp: entry.S's. These are
+ * two addresses that far apart, with no stack between them. */
+    .global percpu_stack_base
+    .set percpu_stack_base, context_idle_stack
+    .global percpu_stack_group_end
+    .set percpu_stack_group_end, context_idle_stack + 0x10000
+
     .section .text, "ax"
 
 /* name(word, target): fill s0 to s11, depart, and answer what the resume
