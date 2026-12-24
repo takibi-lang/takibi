@@ -295,7 +295,7 @@ suffix is description; dispatch reads only the prefix.
 | `check_mmu_off_vector_store_controls.py` | the MMU-off vector-store backstop in `buildcheck_kernel_asm_invariants.py` follows the call graph from `!{mmu_off}` roots: a misaligned q store in a reached callee is reported, an aligned one and an unreached function are not, and a graph missing a #746 function is refused (#762) |
 | `check_instr_names_in_table.py` | no instruction builtin name appears as a string literal in `lib/*.ml` or `bin/*.ml` outside `lib/instr_spec.ml`, whose rows every reader goes through (#1005, #1213) |
 | `check_mpidr_reads.py` | MPIDR_EL1 is read only by the platform's `cpu_id()` and boot code; a snapshot that stored raw MPIDR named every RPi5 core core 0 (#830) |
-| `check_pinned_downloads.py` | every package the Makefile downloads goes through `fetch_pinned`, which checks a pinned sha256 before a rule uses the file; a `curl` or `wget` recipe outside it, or a `*_URL` with no `*_SHA256`, is refused, and so is a planted one. The file a package is kept in is named after its URL, so a changed pin fetches it (#2470). Alpine drops superseded revisions, so an unpinned URL fails or changes bytes without notice (#1355). The recipe itself runs on small files with a stand-in for curl: a file from `TAKIBI_PINNED_CACHE`, where CI keeps the pinned packages between runs, is used only when its sha256 is the pinned one, a wrong one is fetched again, and wrong bytes from either source never become the target; a recipe with either sha256 check taken out is refused (#1533). In `scripts/*.sh` every `name=https://...` needs a 64-hex `<stem>sha`/`<stem>SHA256` partner, and a `curl`/`wget` in command position, whatever its first argument (#1795), must fetch a pinned URL variable (or a `local url=$1` parameter in a script that runs `sha256sum`); a literal URL or an unpinned variable is refused, and so is a planted script, while `--noproxy` board traffic is exempt (#1358) |
+| `check_pinned_downloads.py` | every package the Makefile downloads goes through `scripts/fetch_pinned.sh $(X_URL) $(X_SHA256) $@`, which checks the pinned sha256 before a rule uses the file; a `curl` or `wget` recipe, another use of a `*_URL` in a recipe, or a `*_URL` with no `*_SHA256`, is refused, and so is a planted one. The file a package is kept in is named after its URL, so a changed pin fetches it (#2470). Alpine drops superseded revisions, so an unpinned URL fails or changes bytes without notice (#1355). Every pinned package needs a row with its name, sha256 and source in the committed manifest of the project's release; see [Changing a pinned package](#changing-a-pinned-package). The script itself runs on small files with a stand-in for curl: the cache (`TAKIBI_PINNED_CACHE`, which CI keeps between runs), the release and the URL each give the right bytes, wrong ones or none, and the case checks the target, the places asked, the cache afterwards, and the places that the WARN and FAIL lines name; the script with its sha256 check taken out is refused (#1533). In `scripts/*.sh` every `name=https://...` needs a 64-hex `<stem>sha`/`<stem>SHA256` partner, and a `curl`/`wget` in command position, whatever its first argument (#1795), must fetch a pinned URL variable (or a `local url=$1` parameter in a script that runs `sha256sum`); a literal URL or an unpinned variable is refused, and so is a planted script, while `--noproxy` board traffic is exempt (#1358) |
 | `check_fixture_sources_controls.py` | Controls for `scripts/fixture_sources.py`, which collects the pinned packages with their aports directory and upstream archives, writes a manifest, and checks a collected directory without network (#1533): the same input gives the same manifest; a missing, changed or extra file, a package without its source, a library linked into a package (the script's `LINKED` table) without its source or not marked inferred, a source that is not the one the APKBUILD names, a pin that differs, and an APKBUILD form it cannot read are refused. Downloads and git are stand-ins; the transfer itself is not covered |
 | `check_el0_fault_evidence_registers.py` | a `user_entry.S` block that unmasks IRQs and then branches to `el1_exception_evidence_from_frame` writes `esr_el1`, `far_el1`, `elr_el1` and `spsr_el1` after its last call: an IRQ taken during #1373's unmasked fault dispatch overwrote ELR and SPSR, and PID 1's oops reported a kernel PC (found in #1371's land). Planted restored, unrestored and masked blocks are judged |
 | `check_workflow_shell.py` | every `run: \|` script in `.github/workflows/*.yml` passes `bash -n`, and every single-quoted `-c '` payload in one holds no apostrophe and passes `bash -n` on its own; a comment apostrophe closed the CI payload and failed every CI run (#1377). Planted odd, paired and syntax-error blocks are refused |
@@ -361,6 +361,30 @@ suffix is description; dispatch reads only the prefix.
 | `check_xhci_register_offsets_controls.py` | Controls for the spec layout, the #754 missing ERSTSZ, an unwritten ERSTSZ and misplaced registers, and an ERSTSZ field or write present only in a comment (#815) |
 | `check_register_offsets.py` | every kernel io struct beyond xHCI has a sourced offset table (public spec, Raspberry Pi Linux source, or board evidence) and each field sits at its table's offset with its table's array size (#805) |
 | `check_register_offsets_controls.py` | Controls for the kernel layout, a GEM TBQPH at 0x4C4, an unlisted queue-bank field, a resized or scalarized array, a BCM2712 HARD_DEBUG at another chip's offset, an unsourced block, a vanished block and an unreadable field line |
+
+### Changing a pinned package
+
+The Alpine packages of the root filesystem are pinned in the Makefile as
+`X_URL` and `X_SHA256`. Alpine removes a superseded revision, so
+`scripts/fetch_pinned.sh` tries `TAKIBI_PINNED_CACHE`, then a release of this
+repository, then the URL, and accepts only the pinned sha256. The release's
+`manifest.json` is committed unchanged as `scripts/<release>.json`. A release
+is never changed, so a new pin needs a new one:
+
+1. Change `X_URL` and `X_SHA256`. The build now takes that package from its
+   URL, and `check_pinned_downloads.py` fails until step 4.
+2. Run `python3 scripts/fixture_sources.py collect DIR`. It needs the network
+   and fills DIR with the packages, their source and `manifest.json`. A new
+   package may contain static libraries; the script's `LINKED` table names
+   them.
+3. Ask the maintainer to approve DIR as the release `fixtures-<date>`. Only
+   an approved DIR is published.
+4. Commit its `manifest.json` as `scripts/fixtures-<date>.json` in place of
+   the old one, and set `release=` in `scripts/fetch_pinned.sh`.
+
+The releases are temporary. The maintainer deletes them after the move to
+Debian (#2498). A clean build of an older commit then finds its packages only
+in a local copy or at Alpine.
 
 ## `slowcheck_*` -- the slow lane
 

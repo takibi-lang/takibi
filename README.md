@@ -106,7 +106,8 @@ the `eval` line again in `takibi/` first.
 The same commands work on Ubuntu 24.04 itself, with `sudo` before `apt-get`
 and without `--disable-sandboxing`. Debian's archive does not carry the
 LLVM 20 packages. The build also downloads pinned, checksum-verified Alpine
-packages for the root filesystem. If port 18080 is taken, set
+packages for the root filesystem, from a release of this repository or from
+Alpine. If port 18080 is taken, set
 `KERNEL_QEMU_SHELL_HTTP_PORT`; the console prints the URL it uses.
 
 For a non-interactive verification of the same kernel:

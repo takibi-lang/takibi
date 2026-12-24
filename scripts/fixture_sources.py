@@ -446,6 +446,27 @@ def listed(manifest: dict) -> dict[str, dict]:
     return files
 
 
+def unnamed_sources(manifest: dict, linked: dict) -> list[str]:
+    """The packages of a manifest that lack a linked library or a source."""
+    found = []
+    have = {(source["aports_directory"], source["aports_commit"], source["revision"])
+            for source in manifest["sources"]}
+    for package in manifest["packages"]:
+        named = {item["aports_directory"] for item in package["linked"]}
+        found += [f"package {package['file']} does not name the linked {place}"
+                  for place, _ in linked.get(package["name"], ()) if place not in named]
+        found += [f"package {package['file']} has no {want[2]} source {want[0]} "
+                  "in the manifest" for want in wanted_sources(package) if want not in have]
+    return found
+
+
+def unlisted_pins(manifest: dict, pins: list[tuple[str, str]]) -> list[str]:
+    """The pinned packages without a row of that name and sha256."""
+    held = {(package["file"], package["sha256"]) for package in manifest["packages"]}
+    return [f"pinned package {name} ({sha}) is not in the manifest" for name, sha in
+            sorted({(package_file(url)[1], sha) for url, sha in pins} - held)]
+
+
 def check(directory: Path, pins: list[tuple[str, str]] | None,
           linked: dict = LINKED) -> tuple[dict, list[str]]:
     """(manifest, problems) of a collected directory. Uses no network.
@@ -457,18 +478,10 @@ def check(directory: Path, pins: list[tuple[str, str]] | None,
         text = read_file(directory, MANIFEST)
         manifest = json.loads(text)
         files = listed(manifest)
-        found = []
-        have = {(source["aports_directory"], source["aports_commit"], source["revision"])
-                for source in manifest["sources"]}
         if pins is None:
             linked = {p["name"]: [(item["aports_directory"], item["reason"])
                                   for item in p["linked"]] for p in manifest["packages"]}
-        for package in manifest["packages"]:
-            named = {item["aports_directory"] for item in package["linked"]}
-            found += [f"package {package['file']} does not name the linked {place}"
-                      for place, _ in linked.get(package["name"], ()) if place not in named]
-            found += [f"package {package['file']} has no {want[2]} source {want[0]} "
-                      "in the manifest" for want in wanted_sources(package) if want not in have]
+        found = unnamed_sources(manifest, linked)
         for name, item in sorted(files.items()):
             path = directory / name
             if path.is_symlink() or not path.is_file():
@@ -481,8 +494,7 @@ def check(directory: Path, pins: list[tuple[str, str]] | None,
         if pins is not None:
             held = {(p["file"], p["sha256"]) for p in manifest["packages"]}
             wanted = {(package_file(url)[1], sha) for url, sha in pins}
-            found += [f"pinned package {name} ({sha}) is not in the manifest"
-                      for name, sha in sorted(wanted - held)]
+            found += unlisted_pins(manifest, pins)
             found += [f"package {name} ({sha}) is not pinned"
                       for name, sha in sorted(held - wanted)]
         if not found and as_text(describe(

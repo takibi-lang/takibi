@@ -1,0 +1,878 @@
+{
+ "aports": "https://gitlab.alpinelinux.org/alpine/aports.git",
+ "format": 1,
+ "packages": [
+  {
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/busybox",
+   "file": "busybox-extras-1.37.0-r35.apk",
+   "license": "GPL-2.0-only",
+   "linked": [],
+   "name": "busybox-extras",
+   "origin": "busybox",
+   "sha256": "99d6001b9d06c06eff8acdecdc3b9b54c1c278f828423c073f50303ca589b9e8",
+   "size": 66349,
+   "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-extras-1.37.0-r35.apk",
+   "version": "1.37.0-r35"
+  },
+  {
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/busybox",
+   "file": "busybox-static-1.37.0-r35.apk",
+   "license": "GPL-2.0-only",
+   "linked": [
+    {
+     "aports_directory": "main/musl",
+     "reason": "a static program; MUSL_LOCPATH is among its strings",
+     "revision": "inferred"
+    },
+    {
+     "aports_directory": "main/skalibs",
+     "reason": "libutmps calls it for every request and links with -lskarnet",
+     "revision": "inferred"
+    },
+    {
+     "aports_directory": "main/utmps",
+     "reason": "the APKBUILD links libutmps with pkg-config --static; the utmps socket paths are among its strings",
+     "revision": "inferred"
+    }
+   ],
+   "name": "busybox-static",
+   "origin": "busybox",
+   "sha256": "dccb891593802ade9f50584c5f88f1e7f3899e34bb13b4c5d9c56ee37441b0f8",
+   "size": 661352,
+   "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/busybox-static-1.37.0-r35.apk",
+   "version": "1.37.0-r35"
+  },
+  {
+   "aports_commit": "8f79d39391b46d6dbf1800fb68b8212a21d5ee2e",
+   "aports_directory": "main/musl",
+   "file": "musl-1.2.6-r3.apk",
+   "license": "MIT",
+   "linked": [],
+   "name": "musl",
+   "origin": "musl",
+   "sha256": "2e17864102278d9049c3a56f1bceed9e8cf287065617e579325123443daed8a5",
+   "size": 417730,
+   "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/musl-1.2.6-r3.apk",
+   "version": "1.2.6-r3"
+  },
+  {
+   "aports_commit": "d98c55af59055e6ca60fbe36e171546918709965",
+   "aports_directory": "main/util-linux",
+   "file": "util-linux-misc-2.42.3-r1.apk",
+   "license": "GPL-3.0-or-later AND GPL-2.0-or-later AND GPL-2.0-only AND GPL-1.0-only AND LGPL-2.1-or-later AND BSD-1-Clause AND BSD-3-Clause AND BSD-4-Clause-UC AND MIT AND Public-Domain",
+   "linked": [],
+   "name": "util-linux-misc",
+   "origin": "util-linux",
+   "sha256": "b04d1b39317348f03872bcafb5f5662d0e3f957b44469bef70a688c8a54a7e71",
+   "size": 889060,
+   "url": "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/aarch64/util-linux-misc-2.42.3-r1.apk",
+   "version": "2.42.3-r1"
+  }
+ ],
+ "sources": [
+  {
+   "aports": {
+    "contents": [
+     {
+      "mode": "0644",
+      "path": "0001-awk-fix-handling-of-literal-backslashes-in-replaceme.patch",
+      "sha256": "522e48b25b320b854885419f3ee3a092bd58ad2ed111da87a57cafbc8420feae"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-blkdiscard-ship-link-to-sbin-instead-of-usr-bin.patch",
+      "sha256": "f490ce643412a33dfd3c92aaaeff501a10c0f78662172d1cf55e5d632b7f8033"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-hexdump-fix-regression-with-n4-e-u.patch",
+      "sha256": "c289b3ed7096557846069f6814e063226b2552e6d26a959c9e35116469dddf35"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-init-add-support-for-separate-reboot-action.patch",
+      "sha256": "df5b272582ebf19de062341469ade926b1c747278871190855ac0d16c079f519"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-mount-fix-parsing-proc-mounts-with-long-lines.patch",
+      "sha256": "5971026ad9e4b252370bf4be615f7da6ab146cccc58a7e5cb3f21b92c32ae50d"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-netstat-sanitize-process-names.patch",
+      "sha256": "daf4282120acbc4eb1d90721565d2e01c9ddc3eeeabed4c5f5faa04fe3d33dd3"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-tar-fix-16018-masking-of-potentially-malicious-tar-cpio-content.patch",
+      "sha256": "8b4262ffbaaa721d3c1d6a2b1deb84a794a99252b1b15e974ec76ccb9eb3c517"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-tar-fix-TOCTOU-symlink-race-condition.patch",
+      "sha256": "1a65d0870075fc83d58d75e91a2e518d1bee1898083086fb950281eb79b7d3a8"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-tunctl-fix-segfault-on-ioctl-failure.patch",
+      "sha256": "d8488651d7af4450310dce234bc62cf5737a473478f67e298a1ad50c6205a78c"
+     },
+     {
+      "mode": "0644",
+      "path": "0001-wget-add-header-Accept.patch",
+      "sha256": "0edc53c34e0b7f82efb4010ac417c42c182890088f83944f1fb557ba5826968b"
+     },
+     {
+      "mode": "0644",
+      "path": "0002-adduser-default-to-sbin-nologin-as-shell-for-system-.patch",
+      "sha256": "1f7d95849b0cda0a75d608afca994d782f0a67fe0f1cb47578424ebadeb266c7"
+     },
+     {
+      "mode": "0644",
+      "path": "0003-ash-add-built-in-BB_ASH_VERSION-variable.patch",
+      "sha256": "9059fe07e7a872ed16e66f9cb711dbfcf4d5d28308f20dd9a6c36956326911c9"
+     },
+     {
+      "mode": "0644",
+      "path": "0004-Avoid-redefined-warnings-when-buiding-with-utmps.patch",
+      "sha256": "8ac54787fe6bfeb42a6c13e49b39ac7c61e839c4cea243d273c71ba10f1b4a2c"
+     },
+     {
+      "mode": "0644",
+      "path": "0005-libbb-sockaddr2str-ensure-only-printable-characters-.patch",
+      "sha256": "3d16e43c11fa3afeb441c64129071168ce9a7a9e584fc78ccc18bbae99feda87"
+     },
+     {
+      "mode": "0644",
+      "path": "0006-modinfo-add-k-option-for-kernel-version.patch",
+      "sha256": "6832669fa413d9a236a22bb4d0519e6cc89771a0ef24abd723afd99ce52e900f"
+     },
+     {
+      "mode": "0644",
+      "path": "0007-nologin-Install-applet-to-sbin-instead-of-usr-sbin.patch",
+      "sha256": "3bf06e5cdd1a0d4a0ad541c8a838004fd0c4e46e44ad3af6d146ad2f69967d3b"
+     },
+     {
+      "mode": "0644",
+      "path": "0008-pgrep-add-support-for-matching-against-UID-and-RUID.patch",
+      "sha256": "c43b6ede059656adb473481aff2aa29239d232b998f735302e97a324650e77a3"
+     },
+     {
+      "mode": "0644",
+      "path": "0009-properly-fix-wget-https-support.patch",
+      "sha256": "4be0a9d28acaa4c117c694a4816fad4a2d3f78e224676dfc2d1407d3ad0dc17a"
+     },
+     {
+      "mode": "0644",
+      "path": "0010-fsck-resolve-LABEL-.-UUID-.-spec-to-device.patch",
+      "sha256": "f45615c7a985b30465da5d93a3535404636f45a83cbeefafbd0bcb6b0c86371f"
+     },
+     {
+      "mode": "0644",
+      "path": "0011-nslookup-sanitize-all-printed-strings-with-printable.patch",
+      "sha256": "a1f28268047e9e268f9760f3f3c9bf53f41eb5a712e0922f105dd23b96c00dc7"
+     },
+     {
+      "mode": "0644",
+      "path": "0012-ash-exec-busybox.static.patch",
+      "sha256": "813555bb69bc9b97ff3d7ec14569eb2763ec16bfd9650bba5f1f08ba5cd4226c"
+     },
+     {
+      "mode": "0644",
+      "path": "0013-app-location-for-cpio-vi-and-lspci.patch",
+      "sha256": "7f083b5705dac1cfa80953e32e83aaa65e4234c41a59f1578bfc403a1abf4eed"
+     },
+     {
+      "mode": "0644",
+      "path": "0014-udhcpc-set-default-discover-retries-to-5.patch",
+      "sha256": "3e306b052a2df4134de61012de907893aebeb9cd107e9410e81770d60608c41d"
+     },
+     {
+      "mode": "0644",
+      "path": "0015-ping-make-ping-work-without-root-privileges.patch",
+      "sha256": "802827589eb1c04f634ba8f69158cf0ba87e41061935ba5047ccc8322bf20f41"
+     },
+     {
+      "mode": "0644",
+      "path": "0016-fbsplash-support-console-switching.patch",
+      "sha256": "4db1b0fe9178c1a04f8ea63a9915db86159120398e8bd619c0231afa303472d4"
+     },
+     {
+      "mode": "0644",
+      "path": "0017-fbsplash-support-image-and-bar-alignment-and-positio.patch",
+      "sha256": "d128fa633cfad0845d6bd5f0aee634ab9971b2edd6001ad91d99b3c1be8aee91"
+     },
+     {
+      "mode": "0644",
+      "path": "0018-depmod-support-generating-kmod-binary-index-files.patch",
+      "sha256": "6817e14f68dae612a91aa7d75e76b1212a5bba8e9cfdff11336e606bdeed98eb"
+     },
+     {
+      "mode": "0644",
+      "path": "0019-Add-flag-for-not-following-symlinks-when-recursing.patch",
+      "sha256": "a4f0e598874e0229071c6fe59380cd6c739d68ecbc74e1eef2de76e60ea49030"
+     },
+     {
+      "mode": "0644",
+      "path": "0020-udhcpc-Don-t-background-if-n-is-given.patch",
+      "sha256": "3cc2b21429514b57d75e66a48b6e4c2068c931f91e993e8625a8f22d04daad4b"
+     },
+     {
+      "mode": "0644",
+      "path": "0021-tests-fix-tarball-creation.patch",
+      "sha256": "dd4c10e0d2a1479d2367cf116e05bda09f0f2921636f65af99428d0cff542412"
+     },
+     {
+      "mode": "0644",
+      "path": "0022-tests-musl-doesn-t-seem-to-recognize-UTC0-as-a-timez.patch",
+      "sha256": "ab1f225416915acf048a2cce3571dbbe942ecd7b114492401b9e0634567e633a"
+     },
+     {
+      "mode": "0644",
+      "path": "0023-Hackfix-to-disable-HW-acceleration-for-MD5-SHA1-on-x.patch",
+      "sha256": "bb9858725f62c1aec9baeeace4a217a4a216ae8488a4a04e92fc225ef4f063c5"
+     },
+     {
+      "mode": "0644",
+      "path": "0024-umount-Implement-O-option-to-unmount-by-mount-option.patch",
+      "sha256": "fe1b1ed4983c26960bf9d88062e52f6f1f2735a54d15234361d2b2c53eef14ce"
+     },
+     {
+      "mode": "0644",
+      "path": "0025-find-fix-xdev-depth-and-delete.patch",
+      "sha256": "d88146dbec6996345b825805408a8c855e616decb4ad25555012b37d605c6b62"
+     },
+     {
+      "mode": "0644",
+      "path": "0026-awk.c-fix-CVE-2023-42366-bug-15874.patch",
+      "sha256": "34a52455ba3866c43d53558047fa40edba5118218930a3f860d1d343dc7d09a8"
+     },
+     {
+      "mode": "0644",
+      "path": "0027-awk-Mark-test-for-handling-of-start-of-word-pattern-.patch",
+      "sha256": "f478b2c38a12fad318b43839f4aa97c6116087d4c986ed6ce11320e19b8409c1"
+     },
+     {
+      "mode": "0644",
+      "path": "0028-od-Skip-od-B-on-big-endian.patch",
+      "sha256": "83483a14589224a6f7e7c03883abd8b54d68dc46f00628be59a61ecc68d79067"
+     },
+     {
+      "mode": "0644",
+      "path": "0029-ash-reject-unknown-long-options.patch",
+      "sha256": "4ed1b9592b75abb740878804dc8cc48cffc5e6da6cd6d4319a8c35082b6b1a77"
+     },
+     {
+      "mode": "0644",
+      "path": "0030-hexdump-Skip-a-single-test-on-big-endian-systems.patch",
+      "sha256": "a03e66c5768d4fa5acb2778943019c1ccc96c9f7f5b8b56206df917c9d28967c"
+     },
+     {
+      "mode": "0644",
+      "path": "0031-syslogd-fix-wrong-OPT_locallog-flag-detection.patch",
+      "sha256": "a4b8e95aefd53ac360bfc898f0f08ca7d86ef5178058a3499783a99e37247412"
+     },
+     {
+      "mode": "0644",
+      "path": "0032-lineedit-fix-some-tab-completions-written-to-stdout.patch",
+      "sha256": "032a2e416980a21a6dca1b702543b29b675a8ef843998d9c24d31eacb7fc27cb"
+     },
+     {
+      "mode": "0644",
+      "path": "0033-lineedit-use-stdout-for-shell-history-builtin.patch",
+      "sha256": "61265873d32d0d0b12c429a736de6c949f0dbcd434e1ead1765bf3fd19cfc084"
+     },
+     {
+      "mode": "0644",
+      "path": "0034-adduser-remove-preconfigured-GECOS-full-name-field.patch",
+      "sha256": "b1b62318d5b4550c2a4ae6cad74330bbb9159dacdd8f0617759311d9d977dbbf"
+     },
+     {
+      "mode": "0644",
+      "path": "0035-cpio-map-F-to-file-long-option.patch",
+      "sha256": "6a65af49b8497220eb8ef502167d76bf12a30f7cf1a12eb620041e1efd0747b5"
+     },
+     {
+      "mode": "0644",
+      "path": "0036-ash-fix-out-of-bounds-read-in-ifsbreakup.patch",
+      "sha256": "2d21feeb85f455aa177bd3c0c1626c9872a1baca0cc7fca89401cf1e95cd5c5a"
+     },
+     {
+      "mode": "0644",
+      "path": "0037-awk-fix-use-after-free-when-evaluating-args-changes-.patch",
+      "sha256": "cb786c619c5fcbaae1966ca92c5a3ad4aac71d725954a2a462b8de43d7f20a4e"
+     },
+     {
+      "mode": "0644",
+      "path": "0044-wget-control-chars-or-spaces-in-url.patch",
+      "sha256": "c56756143146da02eb576df3edc6910501761266748cc01a56acbcd912bcb301"
+     },
+     {
+      "mode": "0644",
+      "path": "0045-wget-fix-heap-overflow-on-FTP-resume-past-reported-file-size.patch",
+      "sha256": "8a454b048ba4bb16617278ed44645e81bd47924eb16abf8df96d630f4b2fde0a"
+     },
+     {
+      "mode": "0644",
+      "path": "0046-ash-fix-stack-overflow-in-evalfun.patch",
+      "sha256": "ab7162d5f2e8b75a32b344a7d229fe91200882eb1a5dc2e9fe46e9aa132f32a1"
+     },
+     {
+      "mode": "0644",
+      "path": "APKBUILD",
+      "sha256": "3c679c0e210fcbb15a403f7eefdb7d7d913ceaf611af5b550ada055c32bc6a4a"
+     },
+     {
+      "mode": "0644",
+      "path": "acpid-poweroff.sh",
+      "sha256": "745a5f25dd586f7574f5867fdb3d9b0f7cda97224cadc7a178fc72e26b51b7e7"
+     },
+     {
+      "mode": "0644",
+      "path": "acpid.initd",
+      "sha256": "e9a57d04084733e20b57c4f17e94e8d277ef42f2836f33d96be1250e9672b2a8"
+     },
+     {
+      "mode": "0644",
+      "path": "acpid.logrotate",
+      "sha256": "d608a3b7715886b5735def0cc50a6359fd364fac2e0e0a459c588c04be471031"
+     },
+     {
+      "mode": "0644",
+      "path": "bbsuid.c",
+      "sha256": "99f6275a53a4005d8f03d87e5361699419b33a52b2b2e2fe1c45e90ab6d51f58"
+     },
+     {
+      "mode": "0644",
+      "path": "busybox-extras.post-install",
+      "sha256": "d9fc2353305920237a46b75c8b184166e6a2f9b6aaba5c96ed80d5234534141c"
+     },
+     {
+      "mode": "0644",
+      "path": "busybox-extras.pre-deinstall",
+      "sha256": "921289ece87e6a645d15dcd7fea4cd96e3c1a3ad393f7a98f6cad03bb7266aea"
+     },
+     {
+      "mode": "0644",
+      "path": "busybox.post-install",
+      "sha256": "13c120a1c714ecafa7fe1fc748406a89dfffc549118ebce324b53d4bbb4ba75f"
+     },
+     {
+      "mode": "0644",
+      "path": "busybox.post-upgrade",
+      "sha256": "3cf0a22d2d6c6ed34be6b77ed3973b7c0b7434525744026c0159f5a76f827f49"
+     },
+     {
+      "mode": "0644",
+      "path": "busybox.trigger",
+      "sha256": "c7840b111dd82669de2074ea3c7e345c063928db2bbff650a81289777b3ff98f"
+     },
+     {
+      "mode": "0644",
+      "path": "busyboxconfig",
+      "sha256": "65b29f6085cd79ab5f032d7e4299534a86c3efad240e78c16186a19bf847fcca"
+     },
+     {
+      "mode": "0644",
+      "path": "busyboxconfig-extras",
+      "sha256": "1d539797a78b17e815acb6afb97e8883fe65d0c094801395c014ac5f7b3a7e98"
+     },
+     {
+      "mode": "0644",
+      "path": "crond.confd",
+      "sha256": "d058d9ed0824f877b4e88158fe25d71ad76fca4b71542c4c6d7991ee2ecd20f8"
+     },
+     {
+      "mode": "0644",
+      "path": "crond.initd",
+      "sha256": "9c7955d5227326ea4a1e55c225606e34d148a831cca3e05b23ad5c58f525c8e0"
+     },
+     {
+      "mode": "0644",
+      "path": "dad.if-up",
+      "sha256": "2fd20d1bc67d9ee711990002b24f156635a73f56b8935b2f76592938817fa4e7"
+     },
+     {
+      "mode": "0644",
+      "path": "default.script",
+      "sha256": "c7b39bba4d7f1ce05dbdeba7d2fd97b96a8c3c0c1ebc0259f641fb8e1c3827d2"
+     },
+     {
+      "mode": "0644",
+      "path": "dnsd.initd",
+      "sha256": "4a2b86475c9a3e06729265093cfc71711575089472b68671fe59158999f829c3"
+     },
+     {
+      "mode": "0644",
+      "path": "httpd.confd",
+      "sha256": "7dfc9491d4ce0c25aa12785932bd83fc4ceba8c9ed58a5b0f0c4579e84c676ea"
+     },
+     {
+      "mode": "0644",
+      "path": "httpd.initd",
+      "sha256": "d29cd14891556fb491481f0e95721573b2ae30b3390b8076540b163c437a1b20"
+     },
+     {
+      "mode": "0644",
+      "path": "inetd.initd",
+      "sha256": "bc35f55a9cb9930f5ffbde4cd93037b29a384b155a45a9bd1e1c7ea0a9139138"
+     },
+     {
+      "mode": "0644",
+      "path": "klogd.confd",
+      "sha256": "f6cd63d6e5f384dcb01a4906c9a0b6c5923794380235dfe0d79b48a686b03c5d"
+     },
+     {
+      "mode": "0644",
+      "path": "klogd.initd",
+      "sha256": "855bf399d4c689dcb8c67a1062e02f1f925297eb18e7ac6942219ab84330a547"
+     },
+     {
+      "mode": "0644",
+      "path": "loadkmap.confd",
+      "sha256": "85de66e8a23c60061d8ddf20075ce89ae3cab368a4b995aa863a6e9ec552a0d0"
+     },
+     {
+      "mode": "0644",
+      "path": "loadkmap.initd",
+      "sha256": "99f679902e7addf649a54a5cea0cf9aec63922aa886100419c11184339eed22d"
+     },
+     {
+      "mode": "0644",
+      "path": "mdev.initd",
+      "sha256": "754d37775157f138ed8834e041765ee6aed3a14915a783be480d1f34a6d5783d"
+     },
+     {
+      "mode": "0644",
+      "path": "ntpd.confd",
+      "sha256": "4224e5c6b5ffeb815c15f3e9f17ddaa169d4e6b7da169dbd0939fe06dbe8914d"
+     },
+     {
+      "mode": "0644",
+      "path": "ntpd.initd",
+      "sha256": "7c64ee24b972bee7397407955198d3d336c71deb83a784c7e2656709802c0040"
+     },
+     {
+      "mode": "0644",
+      "path": "rdate.confd",
+      "sha256": "521f5171e20a353e68155620ce7c847c53dcfb7c45ab02d7566efd99cff2dbf2"
+     },
+     {
+      "mode": "0644",
+      "path": "rdate.initd",
+      "sha256": "0c6eb4dc269386472f475cf9c549ba53b73aa33f044fbfb3b6bc6dd2574bb341"
+     },
+     {
+      "mode": "0644",
+      "path": "securetty",
+      "sha256": "713fcea5109728883b9147e822429133fcc8b5e253afd3c2a197b10cd0bc3b4d"
+     },
+     {
+      "mode": "0644",
+      "path": "ssl_client.c",
+      "sha256": "f36fb83637a12fe0706f828a3e9a4181ac6ed452b59d5d30fcf4dbe1884b8aed"
+     },
+     {
+      "mode": "0644",
+      "path": "syslog.confd",
+      "sha256": "47b6e2ae625578903f8cf78410a981ab3103cb6de156a853034c57363bf39e0a"
+     },
+     {
+      "mode": "0644",
+      "path": "syslog.initd",
+      "sha256": "f5e471c5bf96a706655b043516403f7aabe2c893f9597e345aa625b6a6375a7f"
+     },
+     {
+      "mode": "0644",
+      "path": "udhcpc.conf",
+      "sha256": "5b372209e01cda07c87b8afa6d1ab3d7e8daf18a1f2332d744203a6dc289eb1a"
+     },
+     {
+      "mode": "0644",
+      "path": "udhcpd.initd",
+      "sha256": "5c2d05f2cb2a47847c345881ea41de15afe7d1c10f76f8e3cbbadeb0cba4dc50"
+     },
+     {
+      "mode": "0644",
+      "path": "watchdog.confd",
+      "sha256": "77f6f9069afdbb477a7e822aa2c7265d64fd22fdd9338bb3beb0cee901d202ce"
+     },
+     {
+      "mode": "0644",
+      "path": "watchdog.initd",
+      "sha256": "8bf9f4caa14f2e0a1ded5f76130bfec07c325e89045e5ba6fc10f890270b5752"
+     }
+    ],
+    "file": "aports-busybox-6886ccb041fe.tar",
+    "sha256": "29f0338d7951cf239cb6cf833ad13260f3c25057718c9d9adedc54248eebafaa",
+    "size": 337920
+   },
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/busybox",
+   "revision": "recorded",
+   "upstream": [
+    {
+     "file": "busybox-1.37.0.tar.bz2",
+     "sha256": "3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4",
+     "sha512": "ad8fd06f082699774f990a53d7a73b189ed404fe0a2166aff13eae4d9d8ee5c9239493befe949c98801fe7897520dbff3ed0224faa7205854ce4fa975e18467e",
+     "size": 2565764,
+     "url": "https://busybox.net/downloads/busybox-1.37.0.tar.bz2"
+    }
+   ],
+   "version": "1.37.0-r35"
+  },
+  {
+   "aports": {
+    "contents": [
+     {
+      "mode": "0644",
+      "path": "0001-add-stub-for-pthread_mutexattr_setprioceiling.patch",
+      "sha256": "b2067680c66af9eb9f4fdc1fa5d9337a9fd62bdab2c437b416aa97d79eb884ee"
+     },
+     {
+      "mode": "0644",
+      "path": "APKBUILD",
+      "sha256": "22c5adb3f3b68ab84e5ff7d20df68447063d1ecb5c7b39afd5a04a1dfd444a35"
+     },
+     {
+      "mode": "0644",
+      "path": "CVE-2026-107891.patch",
+      "sha256": "0cf0090ab433e8f9ed08ae03a0c93aff557c1d3e347260f62a61a10281f5333b"
+     },
+     {
+      "mode": "0644",
+      "path": "CVE-2026-40200.patch",
+      "sha256": "1ee29f64f9ca8e8ad7c349779d661ff6b52126a27575d3586981357a52c406fb"
+     },
+     {
+      "mode": "0644",
+      "path": "CVE-2026-6042.patch",
+      "sha256": "1d0be2e72b9d5bd16546b923aa8af861d271322f01644716a81823bec4065c99"
+     },
+     {
+      "mode": "0644",
+      "path": "__stack_chk_fail_local.c",
+      "sha256": "299a7d75a09de3e2e11e7fb4acc3182e4a14e868093d2f30938fce9bfcff13da"
+     },
+     {
+      "mode": "0644",
+      "path": "fix-loongarch64-zero-len-extcontext.patch",
+      "sha256": "92c8e965798ed516c15cb2a4e7c4ac45ec1eb68b6abff16c73adff2a3bae1b14"
+     },
+     {
+      "mode": "0644",
+      "path": "getconf.c",
+      "sha256": "d87d0cbb3690ae2c5d8cc218349fd8278b93855dd625deaf7ae50e320aad247c"
+     },
+     {
+      "mode": "0644",
+      "path": "getent.c",
+      "sha256": "a6171c2db641cdd99c164169d3c5c6ca323617483cedec4cbbe3eb39c5834df0"
+     },
+     {
+      "mode": "0644",
+      "path": "handle-aux-at_base.patch",
+      "sha256": "2a65e03b94217063d72fe998e5fb2e25cd01716078a3ba1b0ab574ab205111e6"
+     },
+     {
+      "mode": "0644",
+      "path": "iconv.c",
+      "sha256": "f79a2930a2e5bb0624321589edf8b889d1e9b603e01e6b7ae214616605b3fdd7"
+     },
+     {
+      "mode": "0644",
+      "path": "ldconfig",
+      "sha256": "7065021e04a5060957b5c6907af671a7028230d91927fb0c25892cadd9312b7c"
+     }
+    ],
+    "file": "aports-musl-6886ccb041fe-linked.tar",
+    "sha256": "ac8dcca26e2d630a84864a82eb42dfdc0af9081e18b41fa0ed4677c640e37c59",
+    "size": 71680
+   },
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/musl",
+   "revision": "inferred",
+   "upstream": [
+    {
+     "file": "musl-1.2.6.tar.gz",
+     "sha256": "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
+     "sha512": "1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c",
+     "size": 1082499,
+     "url": "https://musl.libc.org/releases/musl-1.2.6.tar.gz"
+    }
+   ],
+   "version": "1.2.6-r3"
+  },
+  {
+   "aports": {
+    "contents": [
+     {
+      "mode": "0644",
+      "path": "0001-add-stub-for-pthread_mutexattr_setprioceiling.patch",
+      "sha256": "b2067680c66af9eb9f4fdc1fa5d9337a9fd62bdab2c437b416aa97d79eb884ee"
+     },
+     {
+      "mode": "0644",
+      "path": "APKBUILD",
+      "sha256": "22c5adb3f3b68ab84e5ff7d20df68447063d1ecb5c7b39afd5a04a1dfd444a35"
+     },
+     {
+      "mode": "0644",
+      "path": "CVE-2026-107891.patch",
+      "sha256": "0cf0090ab433e8f9ed08ae03a0c93aff557c1d3e347260f62a61a10281f5333b"
+     },
+     {
+      "mode": "0644",
+      "path": "CVE-2026-40200.patch",
+      "sha256": "1ee29f64f9ca8e8ad7c349779d661ff6b52126a27575d3586981357a52c406fb"
+     },
+     {
+      "mode": "0644",
+      "path": "CVE-2026-6042.patch",
+      "sha256": "1d0be2e72b9d5bd16546b923aa8af861d271322f01644716a81823bec4065c99"
+     },
+     {
+      "mode": "0644",
+      "path": "__stack_chk_fail_local.c",
+      "sha256": "299a7d75a09de3e2e11e7fb4acc3182e4a14e868093d2f30938fce9bfcff13da"
+     },
+     {
+      "mode": "0644",
+      "path": "fix-loongarch64-zero-len-extcontext.patch",
+      "sha256": "92c8e965798ed516c15cb2a4e7c4ac45ec1eb68b6abff16c73adff2a3bae1b14"
+     },
+     {
+      "mode": "0644",
+      "path": "getconf.c",
+      "sha256": "d87d0cbb3690ae2c5d8cc218349fd8278b93855dd625deaf7ae50e320aad247c"
+     },
+     {
+      "mode": "0644",
+      "path": "getent.c",
+      "sha256": "a6171c2db641cdd99c164169d3c5c6ca323617483cedec4cbbe3eb39c5834df0"
+     },
+     {
+      "mode": "0644",
+      "path": "handle-aux-at_base.patch",
+      "sha256": "2a65e03b94217063d72fe998e5fb2e25cd01716078a3ba1b0ab574ab205111e6"
+     },
+     {
+      "mode": "0644",
+      "path": "iconv.c",
+      "sha256": "f79a2930a2e5bb0624321589edf8b889d1e9b603e01e6b7ae214616605b3fdd7"
+     },
+     {
+      "mode": "0644",
+      "path": "ldconfig",
+      "sha256": "7065021e04a5060957b5c6907af671a7028230d91927fb0c25892cadd9312b7c"
+     }
+    ],
+    "file": "aports-musl-8f79d39391b4.tar",
+    "sha256": "ac8dcca26e2d630a84864a82eb42dfdc0af9081e18b41fa0ed4677c640e37c59",
+    "size": 71680
+   },
+   "aports_commit": "8f79d39391b46d6dbf1800fb68b8212a21d5ee2e",
+   "aports_directory": "main/musl",
+   "revision": "recorded",
+   "upstream": [
+    {
+     "file": "musl-1.2.6.tar.gz",
+     "sha256": "d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a",
+     "sha512": "1adad96eddb3a2eb0cacb3e363b0046568925fcdd75cf8b0503f2139df1f693d64730779ca0ce8131b7624ab2d37f4247bb1d3393c523de6e30d2b1d7732555c",
+     "size": 1082499,
+     "url": "https://musl.libc.org/releases/musl-1.2.6.tar.gz"
+    }
+   ],
+   "version": "1.2.6-r3"
+  },
+  {
+   "aports": {
+    "contents": [
+     {
+      "mode": "0644",
+      "path": "APKBUILD",
+      "sha256": "7878dd8832e4248e5ad535f7b8beabc9c962cdfc059b1c732d30742d57adc027"
+     }
+    ],
+    "file": "aports-skalibs-6886ccb041fe-linked.tar",
+    "sha256": "3d5ac667b5cb735ab30aed310a8925084e1c4b1f3df7529e5bd624d50fe05662",
+    "size": 10240
+   },
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/skalibs",
+   "revision": "inferred",
+   "upstream": [
+    {
+     "file": "skalibs-2.15.0.0.tar.gz",
+     "sha256": "7fde96e8afb4191593a15328883e9c7726c96891cf071222146821e8c87f8007",
+     "sha512": "3fefca199a17a236a7d160bccd35b0a1ff55fa50433da613d19d919665468dbe3da09402423d61794b44cb083835bab74bee437e96d6b9ae386d41d9a8ebb8d9",
+     "size": 267454,
+     "url": "https://skarnet.org/software/skalibs/skalibs-2.15.0.0.tar.gz"
+    }
+   ],
+   "version": "2.15.0.0-r0"
+  },
+  {
+   "aports": {
+    "contents": [
+     {
+      "mode": "0644",
+      "path": "0001-libblkid-minix-don-t-detect-erofs-images-as-minix.patch",
+      "sha256": "ef2f71793fd76ce3500ea8df37ada9d0b70958502a24173600667064bd0f7c7b"
+     },
+     {
+      "mode": "0644",
+      "path": "APKBUILD",
+      "sha256": "5347f9d386c8684e7f5cc160ae8595c5c3d3cfedcfdc758f5e022a46e560b944"
+     },
+     {
+      "mode": "0644",
+      "path": "CVE-2026-78408.patch",
+      "sha256": "bd5b45db9dbfb340622250e92a9f35dbfd9a3574045c4e89e3d034e2391f7697"
+     },
+     {
+      "mode": "0644",
+      "path": "PATCH-test_enosys-Handle-musl-libc-error-strings.patch",
+      "sha256": "062b4ce8fb648f1a1394a21e5183c538711f701ac39bb12e8617194bf2bf722a"
+     },
+     {
+      "mode": "0644",
+      "path": "fix-login.c.patch",
+      "sha256": "e59c771511890f74e2fcd2de8c716fdc0e2d538f6a3dda1a9d54439e57185cda"
+     },
+     {
+      "mode": "0644",
+      "path": "fix-nsenter.c.patch",
+      "sha256": "2de9f2ab0cde675ff79e260749a703e0da2372d256d68e2fa346833d2468c848"
+     },
+     {
+      "mode": "0644",
+      "path": "libmount-include.patch",
+      "sha256": "8eb0b8970bdc6de9f924264444d07f93c500a9f1f602784056928229ec541461"
+     },
+     {
+      "mode": "0644",
+      "path": "rfkill.confd",
+      "sha256": "d34e754f2ea29b6377a06ca1d4c31a85767f08995b9bbe777b85c023c88d3343"
+     },
+     {
+      "mode": "0644",
+      "path": "rfkill.initd",
+      "sha256": "59637f63f66df13539d651166c33a9122c6de93ef0f102da471e97bdaff4fb04"
+     },
+     {
+      "mode": "0644",
+      "path": "su-l.pamd",
+      "sha256": "e498158ef3a93838eaf24e7c6672178fa2e0f8602de799bfc18807fd729bc855"
+     },
+     {
+      "mode": "0644",
+      "path": "ttydefaults.h",
+      "sha256": "46faf1198bd884d12c5d45019a5fec8dfdefeae6721d8c9f3da89921acdb2a6d"
+     },
+     {
+      "mode": "0644",
+      "path": "util-linux-misc.post-upgrade",
+      "sha256": "ca26b40f191f935ab7bd9cf31bb1e521cbd7e7a8e5ece9f88986d2e067e042cd"
+     },
+     {
+      "mode": "0644",
+      "path": "utmps.patch",
+      "sha256": "127c8a4bf9613bed2cec361a5e7f2d77db560a561d771f47e27c008c8eb2d722"
+     }
+    ],
+    "file": "aports-util-linux-d98c55af5905.tar",
+    "sha256": "d6e4a324afa9ec0ca61846ddf33e3d2095196725853390d6dbddee819b6fc9a4",
+    "size": 40960
+   },
+   "aports_commit": "d98c55af59055e6ca60fbe36e171546918709965",
+   "aports_directory": "main/util-linux",
+   "revision": "recorded",
+   "upstream": [
+    {
+     "file": "util-linux-2.42.3.tar.xz",
+     "sha256": "66ac7c0e725278eb2b039e3104f2c91119341d941b41bac7a285c695f940bd57",
+     "sha512": "2a307943d4fbb34ac02131e10ff7260f181dd706b21e68a891d25d6eb30476a612bcc19b674bb2256283c9c716146e0d79909f37324efc9aa9d45a44e0d58988",
+     "size": 10716216,
+     "url": "https://www.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.3.tar.xz"
+    }
+   ],
+   "version": "2.42.3-r1"
+  },
+  {
+   "aports": {
+    "contents": [
+     {
+      "mode": "0644",
+      "path": "APKBUILD",
+      "sha256": "40e59c8bf91709421c237776b427d95aed192ee8d7453ba31bde751230f06fa4"
+     },
+     {
+      "mode": "0644",
+      "path": "btmpd.initd",
+      "sha256": "3b477a5d8e96f4412edd297c03a17f56dcf136ebd1b54a0a3af414a94e5a1155"
+     },
+     {
+      "mode": "0644",
+      "path": "btmpd.logrotate",
+      "sha256": "63d3aa8a3ea6a37876466319a9120bd98deb30794151649287c65ba7db49e5da"
+     },
+     {
+      "mode": "0644",
+      "path": "setup-utmp",
+      "sha256": "fcc0cb6edf1ae6a121da1257a2a7ce764b995fbf7fa00dec1df12510312bb372"
+     },
+     {
+      "mode": "0644",
+      "path": "utmp-init.initd",
+      "sha256": "137f25ee4bef1b45664ec85aabd2e500d69747d425f58b5b24d9565fca1da6fb"
+     },
+     {
+      "mode": "0644",
+      "path": "utmp-prepare.initd",
+      "sha256": "810272fa8649a943fb873b7e2da2cb43d525dd6cc3caaca06663bf2049acb4f0"
+     },
+     {
+      "mode": "0644",
+      "path": "utmpd.initd",
+      "sha256": "f71d782481a9ff677b927effb19c293484248357f2a3356f051cd6aa758fb34d"
+     },
+     {
+      "mode": "0644",
+      "path": "utmps.pre-install",
+      "sha256": "07747f8481583b5da297332eb578784ab46d808cefb26e91663d955c195d2d04"
+     },
+     {
+      "mode": "0644",
+      "path": "wtmpd.initd",
+      "sha256": "856eb9f7ea94a1e6d9b34ca3a65cd002ea9d53118feccdd94ce3749342c72062"
+     },
+     {
+      "mode": "0644",
+      "path": "wtmpd.logrotate",
+      "sha256": "267f3f47ea67c069caf353e9e533d08347216ae666e71200acfb467168c60543"
+     }
+    ],
+    "file": "aports-utmps-6886ccb041fe-linked.tar",
+    "sha256": "13e382eac7d86eb19831a344edd98a3f29dfa3a61b8666366ffd407ccf60bc63",
+    "size": 20480
+   },
+   "aports_commit": "6886ccb041fe43c9cf0f1a76ad3d9a1f2a24785c",
+   "aports_directory": "main/utmps",
+   "revision": "inferred",
+   "upstream": [
+    {
+     "file": "utmps-0.1.3.3.tar.gz",
+     "sha256": "e2212bd02fe17730424f7f5e30a4dde71d0862a52b23d8b729eed74420a349a2",
+     "sha512": "950ccd0588ff066fbf9f862835ec03468da45a2e99a12b45ea6b5d222b19e1ead47d540ba7193f6b8a5bf69749e1351c4bbf09e22f19c3fb35fcb5bf9b8bec54",
+     "size": 35679,
+     "url": "https://skarnet.org/software/utmps/utmps-0.1.3.3.tar.gz"
+    }
+   ],
+   "version": "0.1.3.3-r0"
+  }
+ ]
+}

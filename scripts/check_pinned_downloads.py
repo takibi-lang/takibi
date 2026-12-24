@@ -5,7 +5,8 @@ Alpine keeps only a branch's latest package revision, so a pinned
 revision's URL can 404 one day, or a URL can start serving other bytes.
 Nothing noticed until a clean build failed. This check refuses:
 
-  * a `curl` or `wget` recipe line in the Makefile outside `define fetch_pinned`,
+  * a `curl` or `wget` recipe line in the Makefile, and a recipe line with a
+    `*_URL` that is not `scripts/fetch_pinned.sh $(X_URL) $(X_SHA256) $@`,
     the one fetch that verifies a sha256 before a rule can use the file;
   * a `*_URL` variable with no `*_SHA256` partner of 64 hex digits;
   * a package whose `*_APK`, the file it is kept in, is not named after its
@@ -24,15 +25,19 @@ In scripts/*.sh (#1358) it refuses:
 In .github/workflows/*.yml (#1359) the scripts/*.sh rules apply to the
 `run:` text: CI must not fetch a URL that no sha256 pins.
 
-The recipe of fetch_pinned itself is run on small files, with a stand-in for
-curl (#1533): a file from $(TAKIBI_PINNED_CACHE) is used only when its sha256
-is the pinned one, a wrong one is fetched again, and wrong bytes from either
-source never become the target.
+The project keeps the pinned packages in a release of its own, whose
+manifest is committed as scripts/<release>.json (#1533). A pinned package
+without a row of the same name and sha256, or without its source there, is
+refused, so a pin and the release change together.
+
+scripts/fetch_pinned.sh itself is run on small files, with a stand-in for
+curl: each place it asks gives the right bytes, wrong ones or none.
 
 Planted inputs with one of each are refused too, so the check cannot pass
 by matching nothing.
 """
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -40,27 +45,32 @@ import sys
 import tempfile
 from pathlib import Path
 
-from pass_line import report_pass
+from control_patch import replace_once
+from fixture_sources import (LINKED, Problem, package_file, read_pins,
+                             unlisted_pins, unnamed_sources)
+from pass_line import CaseCount, report_pass
 
+CASES = CaseCount()
 ROOT = Path(__file__).resolve().parent.parent
+FETCH = "scripts/fetch_pinned.sh"
 
 URL_RE = re.compile(r"^([A-Z0-9_]+)_URL\s*:?=\s*\S", re.M)
 APK_URL_RE = re.compile(r"^([A-Z0-9_]+)_URL\s*:?=\s*\S+\.apk\s*$", re.M)
 SHA_RE = re.compile(r"^([A-Z0-9_]+)_SHA256\s*:?=\s*([0-9a-f]{64})\s*$", re.M)
 
+FETCH_LINE_RE = re.compile(
+    rf"\t{re.escape(FETCH)} \$\((\w+)_URL\) \$\(\1_SHA256\) \$@\s*")
+
 
 def problems(text: str) -> list[str]:
     found: list[str] = []
-    in_macro = False
     for number, line in enumerate(text.splitlines(), 1):
-        if line.startswith("define fetch_pinned"):
-            in_macro = True
+        if not line.startswith("\t"):
             continue
-        if in_macro and line.startswith("endef"):
-            in_macro = False
-            continue
-        if not in_macro and line.startswith("\t") and re.search(r"\b(?:curl|wget)\b", line):
-            found.append(f"line {number}: curl/wget outside fetch_pinned")
+        if re.search(r"\b(?:curl|wget)\b", line):
+            found.append(f"line {number}: curl/wget instead of {FETCH}")
+        elif re.search(r"_URL\)|fetch_pinned", line) and not FETCH_LINE_RE.fullmatch(line):
+            found.append(f"line {number}: not {FETCH} $(X_URL) $(X_SHA256) $@")
     pinned = {match.group(1) for match in SHA_RE.finditer(text)}
     for match in URL_RE.finditer(text):
         if match.group(1) not in pinned:
@@ -129,68 +139,139 @@ def sh_problems(text: str) -> list[str]:
     return found
 
 
+RELEASE_RE = re.compile(r"^release=(\S+)$", re.M)
+NEW_RELEASE = (
+    "A pinned package changes together with a release that holds it and its source: "
+    "run `python3 scripts/fixture_sources.py collect DIR`, ask the maintainer to approve "
+    "a new release fixtures-<date> of DIR, then commit its manifest.json as "
+    f"scripts/fixtures-<date>.json in place of the old one and name it in `release=` of {FETCH} "
+    '(docs/BUILD_CHECKS.md, "Changing a pinned package")')
+
+
+def release_problems(makefile: str, manifest: dict) -> list[str]:
+    """The pinned packages that the committed manifest does not hold."""
+    try:
+        return (unlisted_pins(manifest, read_pins(makefile))
+                + unnamed_sources(manifest, LINKED))
+    except Problem as error:
+        return [str(error)]
+
+
 GOOD, BAD = b"pinned bytes", b"other  bytes"
-# name, the cached file, what upstream serves (None: 404), the expected
-# (target, curl was called, cached file afterwards).
+CACHE, RELEASE, ORIGIN = "cache", "release", "origin"
+NO_CACHE = "no cache directory"
+# name, the cached file, whether the manifest has a row, what the release and
+# the origin serve (None: 404), and what must follow: the target, the places
+# that curl asked, the cached file, the places with a WARN.
 FETCH_CASES = (
-    ("no cache directory, upstream good", "unset", GOOD, (GOOD, True, None)),
-    ("no cache directory, upstream wrong", "unset", BAD, (None, True, None)),
-    ("empty cache, upstream good", None, GOOD, (GOOD, True, GOOD)),
-    ("empty cache, upstream wrong", None, BAD, (None, True, None)),
-    ("cached, upstream removed", GOOD, None, (GOOD, False, GOOD)),
-    ("wrong cached file, upstream good", BAD, GOOD, (GOOD, True, GOOD)),
-    ("wrong cached file, upstream removed", BAD, None, (None, True, BAD)),
-    ("wrong cached file, upstream wrong", BAD, BAD, (None, True, BAD)),
+    ("cache hit", GOOD, True, GOOD, GOOD, (GOOD, [], GOOD, [])),
+    ("cache hit, all else gone", GOOD, True, None, None, (GOOD, [], GOOD, [])),
+    ("no cache, release serves", NO_CACHE, True, GOOD, None, (GOOD, [RELEASE], None, [])),
+    ("empty cache, release serves", None, True, GOOD, None, (GOOD, [RELEASE], GOOD, [])),
+    ("wrong cached file, release serves", BAD, True, GOOD, None,
+     (GOOD, [RELEASE], GOOD, [CACHE])),
+    ("wrong cached file, origin serves", BAD, True, None, GOOD,
+     (GOOD, [RELEASE, ORIGIN], GOOD, [CACHE, RELEASE])),
+    ("release 404, origin serves", None, True, None, GOOD,
+     (GOOD, [RELEASE, ORIGIN], GOOD, [RELEASE])),
+    ("release wrong, origin serves", None, True, BAD, GOOD,
+     (GOOD, [RELEASE, ORIGIN], GOOD, [RELEASE])),
+    ("release 404, origin wrong", None, True, None, BAD,
+     (None, [RELEASE, ORIGIN], None, [RELEASE, ORIGIN])),
+    ("both wrong", None, True, BAD, BAD,
+     (None, [RELEASE, ORIGIN], None, [RELEASE, ORIGIN])),
+    ("all fail", BAD, True, None, None,
+     (None, [RELEASE, ORIGIN], BAD, [CACHE, RELEASE, ORIGIN])),
+    ("no row, origin serves", None, False, GOOD, GOOD, (GOOD, [ORIGIN], GOOD, [])),
+    ("no row, origin 404", NO_CACHE, False, GOOD, None, (None, [ORIGIN], None, [ORIGIN])),
 )
+# Half of the bytes arrive before a failure, as when a connection breaks.
+CURL = """#!/bin/sh
+for arg; do case $arg in https://*) url=$arg;; esac; done
+while [ "$1" != -o ]; do shift; done
+case $url in
+https://github.com/takibi-lang/takibi/releases/download/fixtures-1/x.apk) place=release;;
+https://example.invalid/x.apk) place=origin;;
+*) place=$url;;
+esac
+echo "$place" >> asked
+[ -f "$place" ] && exec cp "$place" "$2"
+printf pinned > "$2"
+exit 22
+"""
 
 
-def fetch_problems(text: str) -> list[str]:
-    """Run the Makefile's own fetch_pinned on FETCH_CASES."""
-    macro = re.search(r"^define fetch_pinned\n.*?^endef\n", text, re.M | re.S)
-    if not macro:
-        return ["no define fetch_pinned"]
+def fetch_problems(script: str) -> list[str]:
+    """Run the text of fetch_pinned.sh on FETCH_CASES."""
     found = []
     pin = hashlib.sha256(GOOD).hexdigest()
-    for name, cached, upstream, expected in FETCH_CASES:
+    script = RELEASE_RE.sub("release=fixtures-1", script)
+    for name, cached, row, release, origin, expected in FETCH_CASES:
+        CASES.note()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Makefile").write_text(
-                "MAKE_PID := 1\n" + macro.group(0) +
-                f"x.apk:\n\t$(call fetch_pinned,https://example.invalid/x.apk,{pin})\n")
-            (root / "bin").mkdir()
-            curl = root / "bin" / "curl"
-            curl.write_text('#!/bin/sh\n: > called\n[ -f upstream ] || exit 22\n'
-                            'while [ "$1" != -o ]; do shift; done\ncp upstream "$2"\n')
+            for directory in ("scripts", "bin", "out"):
+                (root / directory).mkdir()
+            (root / FETCH).write_text(script)
+            (root / "scripts/fixtures-1.json").write_text(json.dumps(
+                {"packages": [{"file": "x.apk", "sha256": pin if row else "0" * 64}]}, indent=1))
+            curl = root / "bin/curl"
+            curl.write_text(CURL)
             curl.chmod(0o755)
-            if upstream is not None:
-                (root / "upstream").write_bytes(upstream)
-            env = {k: v for k, v in os.environ.items()
-                   if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "TAKIBI_PINNED_CACHE")}
+            for place, data in ((RELEASE, release), (ORIGIN, origin)):
+                if data is not None:
+                    (root / place).write_bytes(data)
+            env = {k: v for k, v in os.environ.items() if k != "TAKIBI_PINNED_CACHE"}
             env["PATH"] = f"{root / 'bin'}:{env['PATH']}"
-            kept = root / "cache" / pin
-            if cached != "unset":
-                env["TAKIBI_PINNED_CACHE"] = str(root / "cache")
+            kept = root / "kept" / pin
+            if cached != NO_CACHE:
+                env["TAKIBI_PINNED_CACHE"] = "kept"
             if isinstance(cached, bytes):
                 kept.parent.mkdir()
                 kept.write_bytes(cached)
-            run = subprocess.run(["make", "-s", "x.apk"], cwd=root, env=env,
+            run = subprocess.run(["bash", FETCH, "https://example.invalid/x.apk", pin,
+                                  "out/x.apk"], cwd=root, env=env,
                                  capture_output=True, text=True, timeout=10)
-            target = root / "x.apk"
+            named = {CACHE: "the cache kept", RELEASE: "the release fixtures-1",
+                     ORIGIN: "https://example.invalid/x.apk"}
+
+            def places(kind: str) -> list[str]:
+                lines = [line for line in run.stderr.splitlines() if line.startswith(kind)]
+                return [place for place, text in named.items()
+                        if any(text in line for line in lines)]
+
+            target, asked = root / "out/x.apk", root / "asked"
             got = (target.read_bytes() if target.exists() else None,
-                   (root / "called").exists(),
-                   kept.read_bytes() if kept.exists() else None)
-            if got != expected or (run.returncode == 0) != (expected[0] is not None):
-                found.append(f"fetch_pinned, {name}: (target, fetched, cached) is {got} "
-                             f"with exit {run.returncode}, expected {expected}")
+                   asked.read_text().split() if asked.exists() else [],
+                   kept.read_bytes() if kept.exists() else None, places("WARN "))
+            failed = expected[0] is None
+            left = [path.name for path in (root / "out").iterdir() if path != target]
+            if got != expected or (run.returncode != 0) != failed or left or \
+                    places("FAIL ") != (expected[3] if failed else []):
+                found.append(f"{name}: (target, asked, cached, warned) is {got} with exit "
+                             f"{run.returncode}, expected {expected}; left {left}; {run.stderr}")
     return found
 
 
 def main() -> int:
     text = (ROOT / "Makefile").read_text()
-    found = problems(text) + fetch_problems(text)
+    fetcher = (ROOT / FETCH).read_text()
+    release = RELEASE_RE.findall(fetcher)
+    path = ROOT / "scripts" / f"{release[0] if release else ''}.json"
+    if len(release) != 1 or not path.is_file():
+        print(f"FAIL pinned-downloads: {FETCH} does not name one release whose manifest is "
+              f"committed as scripts/<release>.json: {release}. {NEW_RELEASE}", file=sys.stderr)
+        return 1
+    manifest = json.loads(path.read_text())
+    found = [f"Makefile {item}" for item in problems(text)]
+    found += [f"{FETCH}, {item}" for item in fetch_problems(fetcher)]
+    held = release_problems(text, manifest)
+    found += [f"scripts/{path.name}: {item}" for item in held]
+    if held:
+        found.append(NEW_RELEASE)
     if found:
         for item in found:
-            print(f"FAIL pinned-downloads: Makefile {item}", file=sys.stderr)
+            print(f"FAIL pinned-downloads: {item}", file=sys.stderr)
         return 1
     scripts = sorted((ROOT / "scripts").glob("*.sh"))
     sh_found = 0
@@ -208,15 +289,24 @@ def main() -> int:
             print(f"FAIL pinned-downloads: .github/workflows/{path.name} {item}", file=sys.stderr)
     if sh_found:
         return 1
-    # Each verification taken out in turn: the cases above must notice.
-    check = '| sha256sum -c --quiet -'
-    trusting = text.replace('| sha256sum -c --status -', '| cat >/dev/null')
-    unverified = text.replace(check, '| cat >/dev/null')
-    if trusting == text or unverified == text or not fetch_problems(unverified) or \
-            not fetch_problems(trusting):
-        print("FAIL pinned-downloads: a fetch_pinned without a sha256 check was not refused",
+    if not fetch_problems(replace_once(
+            fetcher, "| sha256sum -c --status -; then", "| cat >/dev/null; then")):
+        print(f"FAIL pinned-downloads: a {FETCH} without a sha256 check was not refused",
               file=sys.stderr)
         return 1
+    url, sha = read_pins(text)[0]
+    name = package_file(url)[1]
+    for case, makefile, changed, part in (
+            ("another hash", replace_once(text, sha, "0" * 64), manifest,
+             f"{name} ({'0' * 64}) is not in"),
+            ("another revision", replace_once(text, url, url.replace(".apk", "1.apk")), manifest,
+             f"{name.replace('.apk', '1.apk')} ({sha}) is not in"),
+            ("no source", text, {**manifest, "sources": manifest["sources"][1:]}, "source main/"),
+    ):
+        CASES.note()
+        if not any(part in item for item in release_problems(makefile, changed)):
+            print(f"FAIL pinned-downloads: a pin with {case} was not refused", file=sys.stderr)
+            return 1
     planted_yml = ("    steps:\n      - run: |\n"
                    "          wget -qO /tmp/llvm.sh https://apt.llvm.org/llvm.sh\n")
     if len(sh_problems(planted_yml)) != 1:
@@ -251,19 +341,23 @@ def main() -> int:
         return 1
     planted = ("X_URL := https://example.invalid/x\n$(X):\n\tcurl -o $@ $(X_URL)\n"
                "y.apk:\n\twget https://example.invalid/y.apk -O $@\n")
-    if len(problems(planted)) != 3:
+    fetch = f"X_URL := https://example.invalid/x\nX_SHA256 := {'0' * 64}\nx:\n\t{FETCH} "
+    if len(problems(planted)) != 3 or problems(fetch + "$(X_URL) $(X_SHA256) $@\n") or \
+            len(problems(fetch + "$(X_URL) $(Y_SHA256) $@\n")) != 1 or \
+            len(problems(fetch + "https://example.invalid/x $(X_SHA256) $@\n")) != 1:
         print("FAIL pinned-downloads: the planted control was not refused", file=sys.stderr)
         return 1
     report_pass("pinned-downloads",
                 f"{len(URL_RE.findall(text))} downloaded package(s), each "
-                "fetched through fetch_pinned with a sha256 (its recipe refuses "
-                f"wrong bytes in {len(FETCH_CASES)} cache and upstream cases), and "
+                f"fetched by {FETCH} with a sha256 ({len(FETCH_CASES)} cases of cache, "
+                f"release and origin) and held with its source by {release[0]}, and "
                 f"{sh_urls} in {len(scripts)} scripts/*.sh, each with a "
                 "sha256 partner, and no unpinned fetch in "
                 f"{len(workflows)} workflow(s); planted unpinned ones are refused",
                 packages=len(URL_RE.findall(text)),
                 script_urls=sh_urls,
-                pins=len(SHA_RE.findall(text)))
+                pins=len(SHA_RE.findall(text)),
+                cases=CASES.ran)
     return 0
 
 
