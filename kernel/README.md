@@ -289,10 +289,15 @@ by a Takibi name, and a Takibi interface is never mistaken for a Linux one.
 - `/proc/takibi/profile`: the sampling profiler's control file
   (`kernel/kernel/profile_session.tkb`). Write `start [PERIOD] [SAMPLES]
   [DEPTH]` (decimal; defaults 240000 cycles, 2048 samples per core, 16
-  frames; PERIOD 1000 to 67108863 cycles, so it packs into a 32-bit word) to start a session on every core, `stop` to stop it (`ESRCH` if none samples); read it for
+  frames; PERIOD 34000 to 67108863 cycles, anything else is `EINVAL`) to start a session on every core, `stop` to stop it (`ESRCH` if none samples); read it for
   the session's mode and each core's stored and lost counts. The samples are
   printed by DDB `profile dump`, which also frees the buffers;
-  `scripts/profile_kernel_session.py` captures and folds them.
+  `scripts/profile_kernel_session.py` captures and folds them. Opening it for
+  writing takes an effective uid of 0 (`EACCES`). The lower end of PERIOD is
+  four times what a sample costs (about 8500 cycles), and the upper end
+  packs into a 32-bit word. A core on which a sample costs more than a
+  quarter of the period puts the next one off, so that the interrupted code
+  always gets on, and the dump counts it as `throttled`.
   Each core's line also carries the irqsoff tracer (#811):
   `irqsoff_ticks T from A B C to D E F` is the longest span, in
   generic-counter ticks, that the core spent with IRQs masked by an

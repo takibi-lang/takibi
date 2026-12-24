@@ -14,6 +14,8 @@
 # GitHub issue #1339: the same for a stop. A last boot runs the race fixtures on
 # a kernel whose claim is a load and a store held apart, and they must see two
 # winners of each: a claim that is not atomic does not pass them.
+# GitHub issue #2212: after the races, periods outside the limits are refused and
+# every core does its work at the shortest one accepted.
 set -euo pipefail
 trap 'takibi_status=$?; echo "[$(basename "$0")] aborted at line $LINENO with exit $takibi_status: $BASH_COMMAND" >&2' ERR
 
@@ -41,12 +43,12 @@ export KERNEL_QEMU_SHELL_NETDEV_QEMU_PORT="${KERNEL_QEMU_SHELL_NETDEV_QEMU_PORT:
 export KERNEL_QEMU_SHELL_NETDEV_PEER_PORT="${KERNEL_QEMU_SHELL_NETDEV_PEER_PORT:-18564}"
 
 python3 "$REPO_ROOT/scripts/profile_kernel_session.py" capture --target qemu \
-    --start "start 1000000 1024 16" --http 0 --warmup 0 --two-writers 4 \
+    --start "start 1000000 1024 16" --http 0 --warmup 0 --two-writers 4 --period-limits \
     --command "taskset -c 1 sh -c 'i=0; while [ \$i -lt 20000 ]; do i=\$((i+1)); done'; for i in 1 2; do ls -R / >/dev/null; done" \
     --out "$ARTIFACT_DIR"
 python3 "$REPO_ROOT/scripts/profile_kernel_session.py" check \
     --console "$ARTIFACT_DIR/console.log" --require-cores 0,1 \
-    --elf "$REPO_ROOT/kernel/build/qemu/kernel.elf" --expect-irqsoff --two-writers 4
+    --elf "$REPO_ROOT/kernel/build/qemu/kernel.elf" --expect-irqsoff --two-writers 4 --period-limits
 python3 "$REPO_ROOT/scripts/profile_kernel_session.py" fold \
     --elf "$REPO_ROOT/kernel/build/qemu/kernel.elf" \
     --console "$ARTIFACT_DIR/console.log" --top 10

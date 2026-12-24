@@ -192,6 +192,20 @@ def main():
             "cpu1 stored 1 lost 1 irqsoff_ticks 77 from 0x2008 0x3004 0x0 "
             "to 0x1010 0x0 0x0\n")
     irqsoff = tool.irqsoff_records(DUMP + proc)
+    # GitHub issue #2212: the verdict on the period limits.
+    limits = "".join(f"period-limit {number} {answer}\n" for number, answer in (
+        (tool.PERIOD_MIN - 1, "refused"), (tool.PERIOD_MAX + 1, "refused"),
+        (1000, "refused"), (tool.PERIOD_MAX, "accepted"), (tool.PERIOD_MIN, "accepted")))
+    finished = f"{limits}{tool.PERIOD_BUSY}\n{tool.PERIOD_STOPPED}\n"
+    ok &= expect("period limits: the right answers pass",
+                 not tool.period_limit_problems(finished))
+    ok &= expect("period limits: a short period accepted is refused",
+                 bool(tool.period_limit_problems(
+                     finished.replace("1000 refused", "1000 accepted"))))
+    ok &= expect("period limits: a session that never ends is refused",
+                 bool(tool.period_limit_problems(limits)))
+    ok &= expect("period limits: the typed command is not an answer",
+                 bool(tool.period_limit_problems(tool.period_limit_command())))
     ok &= expect("irqsoff fields parsed per cpu",
                  irqsoff[1]["ticks"] == 77 and irqsoff[0]["ticks"] == 0 and
                  irqsoff[1]["from"] == [0x2008, 0x3004, 0])
