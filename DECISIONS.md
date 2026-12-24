@@ -1032,8 +1032,8 @@ condition below applies, and reports the land afterwards.
   (3) Beside the CPython milestone, BusyBox, musl and the util-linux part are
   built here from pinned upstream sources without distribution patches. (4)
   After CPython passes L3, Debian programs: static glibc, then dynamic, then
-  Debian's python3. (5) Then a Debian rootfs with dpkg and apt. CPython stays
-  on Alpine's musl build until L3, because its gaps were measured with it.
+  Debian's python3. (5) Then a Debian rootfs with dpkg and apt. (6) The
+  fixture releases are deleted, #2498. CPython stays on Alpine's musl build until L3, because its gaps were measured with it.
   Rejected: a change to Debian now, which mixes glibc's needs into the CPython
   work. [active] #1357 #1533 #1711
 - 2026-12-24 #2493 reads of device-written memory (maintainer): a driver must
