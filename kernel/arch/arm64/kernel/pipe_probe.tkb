@@ -55,6 +55,10 @@ const WAIT4_SYSCALL: usize = 260;
 const LSEEK_SYSCALL: usize = 62;
 const FSTAT_SYSCALL: usize = 80;
 const NEWFSTATAT_SYSCALL: usize = 79;
+const MKDIRAT_SYSCALL: usize = 34;
+const UNLINKAT_SYSCALL: usize = 35;
+const O_CREAT: usize = 0x40;
+const AT_REMOVEDIR: usize = 0x200;
 const LINUX_ENOTDIR: usize = 0xFFFFFFFFFFFFFFEC;
 const LINUX_ENOENT: usize = 0xFFFFFFFFFFFFFFFE;
 const SEEK_SET: usize = 0;
@@ -554,6 +558,75 @@ private fn pipe_probe_kinds() {
     pipe_probe_say(bs"fd-kinds: fstat, lseek and close of the terminal, /dev/zero, /dev/null, /bin and /proc match Linux\n");
 }
 
+// WIDTH bytes at OFFSET of a struct stat, little-endian.
+private fn pipe_probe_field(stat: borrow []const u8, offset: usize, width: usize) -> usize {
+    let mut value: usize = 0;
+    for index: usize in 0..<8 {
+        let at: usize = offset + index;
+        if (index < width && at < stat.len) {
+            value = value | ((stat[at] as usize) << (index * 8));
+        }
+    }
+    return value;
+}
+
+// GitHub issue #2165: what stat says of an ext2 file and directory made now.
+// The device is not 0, the three times are not before the clock read first
+// and not after the one read last, a directory has a block size and sectors,
+// and a file of the image keeps the time it was built with. Linux's answers
+// for an ext2 of 1 KiB blocks; its times are the last tick's, so there the
+// first read has to be of the coarse clock.
+private fn pipe_probe_times() {
+    let directory: usize = "/file-times" as *u8 as usize;
+    let path: usize = "/file-times/f" as *u8 as usize;
+    let mut before: [u8; 128];
+    let mut after: [u8; 128];
+    let mut file: [u8; 128];
+    let mut parent: [u8; 128];
+    let mut image: [u8; 128];
+    for index: usize in 0..<128 {
+        before[index] = 0xA5; after[index] = 0xA5; file[index] = 0xA5;
+        parent[index] = 0xA5; image[index] = 0xA5;
+    }
+    let mut failed: usize = svc5(CLOCK_GETTIME_SYSCALL, 0, before as *u8 as usize, 0, 0, 0);
+    failed = failed | svc5(MKDIRAT_SYSCALL, AT_FDCWD, directory, 0x1ED, 0, 0);
+    let fd: usize = svc5(OPENAT_SYSCALL, AT_FDCWD, path, O_CREAT | 1, 0x1A4, 0);
+    if (fd >= PIPE_PROBE_ERROR_FLOOR || svc5(WRITE_SYSCALL, fd, path, 5, 0, 0) != 5) {
+        pipe_probe_fail(bs"file-times: create\n");
+    }
+    failed = failed | svc5(FSTAT_SYSCALL, fd, file as *u8 as usize, 0, 0, 0) |
+        svc5(CLOSE_SYSCALL, fd, 0, 0, 0, 0) |
+        svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, directory, parent as *u8 as usize, 0, 0) |
+        svc5(NEWFSTATAT_SYSCALL, AT_FDCWD, "/hello.txt" as *u8 as usize,
+             image as *u8 as usize, 0, 0) |
+        svc5(UNLINKAT_SYSCALL, AT_FDCWD, path, 0, 0, 0) |
+        svc5(UNLINKAT_SYSCALL, AT_FDCWD, directory, AT_REMOVEDIR, 0, 0) |
+        svc5(CLOCK_GETTIME_SYSCALL, 0, after as *u8 as usize, 0, 0, 0);
+    if (failed != 0) { pipe_probe_fail(bs"file-times: a call failed\n"); }
+    let first: usize = pipe_probe_field(before as []const u8, 0, 8);
+    let last: usize = pipe_probe_field(after as []const u8, 0, 8);
+    // st_atime, st_mtime and st_ctime.
+    for index: usize in 0..<3 {
+        let time: usize = pipe_probe_field(file as []const u8, 72 + index * 16, 8);
+        let made: usize = pipe_probe_field(parent as []const u8, 72 + index * 16, 8);
+        if (time < first || time > last || made < first || made > last) {
+            pipe_probe_fail(bs"file-times: a time is not the clock's\n");
+        }
+    }
+    let device: usize = pipe_probe_field(file as []const u8, 0, 8);
+    if (device == 0 || device != pipe_probe_field(parent as []const u8, 0, 8)) {
+        pipe_probe_fail(bs"file-times: device\n");
+    }
+    if (pipe_probe_field(parent as []const u8, 56, 4) != 1024 ||
+        pipe_probe_field(parent as []const u8, 64, 8) != 2) {
+        pipe_probe_fail(bs"file-times: directory blocks\n");
+    }
+    if (pipe_probe_field(image as []const u8, 88, 8) != 1700000000) {
+        pipe_probe_fail(bs"file-times: a file of the image\n");
+    }
+    pipe_probe_say(bs"file-times: a new file and directory carry the clock's time, a device and their blocks; the image's keep theirs\n");
+}
+
 private fn pipe_probe_status(read_end: usize, write_end: usize) {
     let (read_answer, read_mode, read_rdev, read_size) = pipe_probe_stat(read_end);
     let (write_answer, write_mode, write_rdev, write_size) = pipe_probe_stat(write_end);
@@ -619,6 +692,7 @@ fn pipe_probe() {
     }
     pipe_probe_status(gone_read, gone_write);
     pipe_probe_kinds();
+    pipe_probe_times();
     let mut argv: [usize; 2];
     argv[0] = "/bin/pipe-cloexec-check" as *u8 as usize;
     argv[1] = 0;

@@ -592,6 +592,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/pipe.tkb \
 	kernel/kernel/pool_lock_wait.tkb \
 	kernel/lib/slot_pool_wait.tkb \
+	kernel/lib/wall_clock.tkb \
 	kernel/kernel/pool_contention_evidence.tkb \
 	kernel/kernel/pool_walk_contention_evidence.tkb \
 	kernel/kernel/process.tkb \
@@ -949,7 +950,7 @@ EXT2_HOST_DIR := $(LINUX_USER_DIR)/ext2_host
 EXT2_HOST_OBJECT := $(EXT2_HOST_DIR)/ext2_host_exe.o
 EXT2_HOST_CALLGRAPH := _build/ext2-host.facts/callgraph.tsv
 EXT2_HOST_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
-EXT2_HOST_PREREQS := kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
+EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
 # The host object and its signature evidence are one build. Its depfile is
 # kept as the source-coverage record of an up-to-date build (#1976). A missing
 # callgraph rebuilds just this host object, including during an upgrade
@@ -1216,6 +1217,7 @@ linuxcheck: linuxbuild compiler-fuzz
 	@python3 scripts/ext2_host.py fullgroup
 	@python3 scripts/ext2_host.py holes
 	@python3 scripts/ext2_host.py groups
+	@python3 scripts/ext2_host.py times
 	@python3 scripts/ext2_host.py hostile
 	@python3 scripts/ext2_host.py control
 	@# GitHub issue #1138: user_payload's sigaltstack probe under host Linux

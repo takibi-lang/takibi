@@ -41,6 +41,13 @@ must_use variant BlockDriverIoResult { Busy; Invalid; Ok; }
 must_use variant BlockReadStart { Hit; Read(BlockCacheEpoch); }
 must_use variant BlockRunReadStart { Invalid; Read((usize, usize)); }
 
+// The number Linux gives the same disk (new_encode_dev, major << 8 | minor):
+// sda is 8:0, and vda has the first dynamic major, 254:0.
+fn block_device_number(device: KernelBlockDevice) -> usize {
+    if (device.backend == 1) { return 0x0800; }
+    return 0xFE00;
+}
+
 fn usb_mass_storage_block_device() -> KernelBlockDeviceResult {
     match disk_status() {
         DiskIoResult::Err(error) => {

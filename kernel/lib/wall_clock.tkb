@@ -1,0 +1,41 @@
+use "kernel/lib/atomic_word.tkb";
+
+// The wall clock in whole seconds, for the times a file system keeps
+// (GitHub issue #2165). There is no RTC, so the epoch is a constant and only
+// the time since boot is measured (#1166).
+//
+// Current limitations (2026-12-24):
+// - NOTHING HERE READS THE COUNTER. The word is as late as its last note: at
+//   most a tick on arm64, which notes on every CPU (secondary.tkb), and for
+//   ever 0 on an architecture whose tick does not note.
+// - THE CLOCK CANNOT BE SET. Every boot starts again at the epoch, so a file
+//   written in an earlier boot can carry a later time than now.
+const WALL_CLOCK_EPOCH: u64 = 1700000000;
+
+// Seconds of uptime last noted. A reader takes this word and not the counter,
+// as Linux's file times take the time of the last tick; a program that is
+// not a kernel sets it by hand (linux_user/ext2_host).
+private let mut wall_clock_uptime: AtomicWord;
+
+// Note that UPTIME_SECONDS have passed. Never moves back, so CPUs may note in
+// any order. Every timer tick notes, and so does each read of
+// CLOCK_REALTIME: a file changed after a program read the clock never
+// carries an earlier second than the one it read.
+fn wall_clock_note(uptime_seconds: u64) {
+    if (uptime_seconds > 0xFFFFFFFF - WALL_CLOCK_EPOCH) { return; }
+    let seconds: usize = uptime_seconds as usize;
+    let mut seen: usize = atomic_word_load(&wall_clock_uptime);
+    while (seen < seconds) {
+        match atomic_word_compare_swap(&wall_clock_uptime, seen, seconds) {
+            CasResult::Swapped => { return; }
+            CasResult::Observed(other) => { seen = other; }
+        }
+    }
+}
+
+// Seconds since 1970, in the 32 bits an ext2 inode has for a time.
+fn wall_clock_seconds() -> u32 {
+    let uptime: u64 = atomic_word_load(&wall_clock_uptime) as u64;
+    if (uptime > 0xFFFFFFFF - WALL_CLOCK_EPOCH) { return 0xFFFFFFFF; }
+    return (WALL_CLOCK_EPOCH + uptime) as u32;
+}
