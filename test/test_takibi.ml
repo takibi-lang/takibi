@@ -46421,6 +46421,18 @@ let ir_borrow_tests =
       "may invalidate live derived value" ["B9 callee ends the record, unproven"]
       (derived "fn f(p: borrow []u8) -> u8 { let q = p; let o = own(1); kill(o);
          if (q.len > 0) { return q[0]; } return 0; }");
+    refused "B9: a record ends while an alias of a lent raw pointer is used"
+      "may invalidate live derived value" ["B9 callee ends the record, unproven"]
+      (derived "fn f(p: borrow *Row1748) -> u8 { let q = p; let o = own(1); kill(o);
+         return q.bytes[0]; }");
+    refused "B9: a record ends while a part of a lent slice is used"
+      "may invalidate live derived value" ["B9 callee ends the record, unproven"]
+      (derived "fn f(p: borrow [u8; 8..]) -> u8 { let q = p[0..<4]; let o = own(1); kill(o);
+         return q[0]; }");
+    refused "B9: the call that ends a record is given a pointer that may be into it"
+      "may invalidate live derived value" ["B9 callee ends the record, unproven"]
+      (derived "fn kill_with(o: sink Own1748[n], p: borrow *Row1748) !{record_mutates_Own1748} { }
+         fn f(p: borrow *Row1748) { let o = own(1); kill_with(o, p); }");
     refused "B9: a witness changes while what it gave is used" "witness change 'change_below'"
       ["B9 callee changes the witness, unproven, authority"]
       (derived "fn f(s: borrow Seen1748[k]) -> u8 { let p = seen_part(s); change_below(); return p[0]; }");

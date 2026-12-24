@@ -1287,9 +1287,7 @@ let analyse p (f : func) ~ended ~report =
               let keys = Ints.filter (fun key ->
                 key = local_key lent.local_id
                 || Refs.exists from_it (if key land 1 = 0 then refs (Value (key / 2))
-                                        else held state (key / 2))
-                || Ints.exists (fun id -> Refs.exists from_it (Hashtbl.find loans id).targets)
-                  (live_loans state (Ints.singleton key))) live in
+                                        else held state (key / 2))) live in
               Option.iter (fun (used, key) ->
                 let name = if key land 1 = 0 then source_name (Value (key / 2))
                   else plain_name (Hashtbl.find locals (key / 2)).name in
