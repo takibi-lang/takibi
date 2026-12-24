@@ -146,6 +146,7 @@ const AARCH64_NR_CLONE3: usize = 435;
 const AARCH64_NR_EXECVE: usize = 221;
 const AARCH64_NR_EXECVEAT: usize = 281;
 const AARCH64_NR_WAIT4: usize = 260;
+const AARCH64_NR_WAITID: usize = 95;
 const AARCH64_NR_FCNTL: usize = 25;
 // GitHub issue #1042: pipe2. AArch64 has no pipe(2); musl's pipe() is
 // pipe2(fds, 0).
@@ -7123,6 +7124,77 @@ private fn kernel_syscall_exit_current_process_maybe_frame(
 // GitHub issue #652: every value wait4 returns from the syscall itself
 // passes the lifecycle trace on its way to syscall_finish_current; the
 // blocked case is traced in kernel_syscall_wait4_deliver.
+// GitHub issue #1563: waitid(2), where the user ABI has it instead of wait4;
+// the two share one handler. On arm64 waitid is not implemented (#1824).
+inline fn syscall_is_waitid(number: usize) -> bool {
+    return user_abi_waits_by_waitid(user_abi_current()) && number == AARCH64_NR_WAITID;
+}
+
+const LINUX_P_ALL: usize = 0;
+const LINUX_P_PID: usize = 1;
+const LINUX_WEXITED: usize = 4;
+// Up to si_status.
+const WAITID_INFO_BYTES: usize = 32;
+
+// What the arms of wait4 and waitid ask their shared handler: the child's pid
+// or ~0, wait4's options, and where the answer goes, a status word or, by_info,
+// a siginfo_t.
+struct SyscallWaitCall {
+    asked: bool;
+    by_info: bool;
+    upid: usize;
+    options: usize;
+    address: usize;
+    rusage: usize;
+}
+
+// The child waitid asks for, ~0 for any, and wait4's options word.
+must_use variant SyscallWaitidRequest { Refused; Asked((usize, usize)); }
+
+private fn syscall_waitid_request(kind: usize, id: usize, options: usize)
+        -> SyscallWaitidRequest {
+    if (options != LINUX_WEXITED && options != (LINUX_WEXITED | LINUX_WNOHANG)) {
+        return SyscallWaitidRequest::Refused;
+    }
+    let nohang: usize = options & LINUX_WNOHANG;
+    if (kind == LINUX_P_ALL) {
+        return SyscallWaitidRequest::Asked((~(0 as usize), nohang));
+    }
+    // A pid is a positive int.
+    if (kind != LINUX_P_PID || id == 0 || id > 0x7FFFFFFF) {
+        return SyscallWaitidRequest::Refused;
+    }
+    return SyscallWaitidRequest::Asked((id, nohang));
+}
+
+// What waitid says about the child `pid`: the six fields that Linux writes,
+// all 0 for pid 0, when no child has ended. si_uid is 0, as in SIGCHLD's
+// siginfo (syscall_signal_frame_write).
+private fn syscall_waitid_info_write(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, pid: usize, end: ProcessEnd) -> UserWriteResult !{unsafe} {
+    if (address == 0) { return UserWriteResult::Written; }
+    match user_range_check_write(current, address, WAITID_INFO_BYTES) {
+        UserWriteRangeResult::Fault => { return UserWriteResult::Fault; }
+        UserWriteRangeResult::Ok(range) => {
+            let mut signum: u32 = 0;
+            let mut code: u32 = 0;
+            let mut status: u32 = 0;
+            if (pid != 0) {
+                signum = LINUX_SIGCHLD as u32;
+                code = syscall_sigchld_code(end);
+                status = syscall_sigchld_status(end);
+            }
+            let at: usize = user_abi_siginfo_pid_offset(user_abi_current());
+            let mut written = user_write_u32(current, range, 0, signum);
+            written = user_write_join(written, user_write_u32(current, range, 4, 0));
+            written = user_write_join(written, user_write_u32(current, range, 8, code));
+            written = user_write_join(written, user_write_u32(current, range, at, pid as u32));
+            written = user_write_join(written, user_write_u32(current, range, at + 4, 0));
+            return user_write_join(written, user_write_u32(current, range, at + 8, status));
+        }
+    }
+}
+
 private fn syscall_wait4_resume(frame: MaybeFrame, value: usize,
         current_authority: ProcessCurrent[process, ProcessState::Running],
         status: usize) -> SyscallAction !{unsafe} {
@@ -7139,6 +7211,18 @@ fn kernel_syscall_wait4_deliver(
     let wait4_status_ptr: usize =
         scheduled_process_record_wait4_status_ptr_owned(parent);
     let mut status_word: usize = 0;
+    if (syscall_is_waitid(syscall_number_canonical(frame_syscall_number(frame)))) {
+        let end: ProcessEnd = kernel_process_child_exit_status_for(parent_slot, reaped_pid);
+        let mut answer: usize = 0;
+        match syscall_waitid_info_write(resuming, wait4_status_ptr, reaped_pid, end) {
+            UserWriteResult::Fault => { answer = LINUX_EFAULT; }
+            UserWriteResult::Written => {}
+        }
+        kernel_process_trace_wait4_deliver(parent, reaped_pid,
+                                           syscall_wait_status_word(end) as usize);
+        el0_context_set_x0(frame, answer);
+        return;
+    }
     if (wait4_status_ptr != 0) {
         // The status buffer belongs to the parent being resumed.
         // user_write_u32 dereferences the user VA directly. The waking exit
@@ -13705,11 +13789,38 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
     }
+    let mut wait: SyscallWaitCall = { false, false, 0, 0, 0, 0 };
+    if (number == AARCH64_NR_WAITID && user_abi_waits_by_waitid(user_abi_current())) {
+        let which: usize = x0;
+        let upid: usize = x1;
+        let infop: usize = x2;
+        let options: usize = x3;
+        let ru: usize = x4;
+        match syscall_waitid_request(which, upid, options) {
+            SyscallWaitidRequest::Refused => {
+                return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
+            }
+            SyscallWaitidRequest::Asked(asked) => {
+                let (child, nohang) = asked;
+                let mut call: SyscallWaitCall = { true, true, child, nohang, infop, ru };
+                wait = call;
+            }
+        }
+    }
     if (number == AARCH64_NR_WAIT4) {
         let upid: usize = x0;
-        let options: usize = x2;
         let stat_addr: usize = x1;
+        let options: usize = x2;
         let ru: usize = x3;
+        let mut call: SyscallWaitCall = { true, false, upid, options, stat_addr, ru };
+        wait = call;
+    }
+    if (wait.asked) {
+        let by_info: bool = wait.by_info;
+        let upid: usize = wait.upid;
+        let options: usize = wait.options;
+        let stat_addr: usize = wait.address;
+        let ru: usize = wait.rusage;
         // GitHub issue #244: x0's expected pid is the live child's own
         // pid if it hasn't exited yet, or the last reaped child's pid if
         // it has -- the live child's pid alone would wrongly read back
@@ -13734,6 +13845,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // kernel/kernel/process.tkb's own child-exit/wait bookkeeping is
         // now per-slot too, so any live process may legitimately wait4()
         // for its own live child, not just the root.
+        if (by_info && selecting && known_child == false) {
+            return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
+        }
         if ((selecting && known_child == false) ||
             (options != 0 && options != LINUX_WNOHANG)) {
             return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
@@ -13743,7 +13857,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // needs no second pointer. An unwritable one is EFAULT here, with
         // nothing reaped, where Linux reaps first and then faults.
         if (ru != 0) {
-            match user_range_check_write(current_authority, ru, 144) {
+            match user_range_check_write(current_authority, ru,
+                                         user_abi_rusage_bytes(user_abi_current())) {
                 UserWriteRangeResult::Fault => {
                     return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
                 }
@@ -13792,6 +13907,18 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         if (collectable == false) {
             if (options == LINUX_WNOHANG) {
+                if (by_info && has_live_child) {
+                    match syscall_waitid_info_write(current_authority, stat_addr, 0,
+                                                    ProcessEnd::Exited(0)) {
+                        UserWriteResult::Fault => {
+                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
+                        }
+                        UserWriteResult::Written => {}
+                    }
+                }
+                if (by_info && has_live_child == false) {
+                    return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
+                }
                 return syscall_wait4_resume(frame, 0, current_authority, 0);
             }
             // GitHub issue #244: block for real instead of returning
@@ -13847,7 +13974,17 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
             ProcessChildZombieResult::Found(picked) => {
                 let (zombie_pid, status_word) = picked;
-                if (stat_addr != 0) {
+                if (by_info) {
+                    let end: ProcessEnd = kernel_process_child_exit_status_for(
+                        kernel_syscall_process_slot(), zombie_pid);
+                    match syscall_waitid_info_write(current_authority, stat_addr,
+                                                    zombie_pid, end) {
+                        UserWriteResult::Fault => {
+                            return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
+                        }
+                        UserWriteResult::Written => {}
+                    }
+                } else if (stat_addr != 0) {
                     match user_range_check_write(current_authority, stat_addr, 4) {
                         UserWriteRangeResult::Fault => {
                             return syscall_wait4_resume(frame, LINUX_EFAULT, current_authority, 0);
@@ -13870,7 +14007,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 kernel_init_boot_fixture_reaped(kernel_process_current_pid(),
                                                 reaped_status);
                 workload_peer_wait_note(false);
-                return syscall_wait4_resume(frame, zombie_pid, current_authority, status_word as usize);
+                let mut answer: usize = zombie_pid;
+                if (by_info) { answer = 0; }
+                return syscall_wait4_resume(frame, answer, current_authority, status_word as usize);
             }
         }
     }

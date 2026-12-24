@@ -4,6 +4,8 @@ timespec64 layout: PASS
 sigaction layout: PASS
 itimerval layout: PASS
 stack_t layout: PASS
+siginfo and rusage layouts: PASS
+waitid where there is no wait4: PASS
 AT_PHENT per ABI: PASS
 64-bit argument: PASS
 ilp32 high word kept: PASS

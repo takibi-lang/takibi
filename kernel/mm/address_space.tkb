@@ -1830,21 +1830,36 @@ fn address_space_map_device(root: AddressSpaceRoot, index: usize,
                 address_space_pte_read(root, index) != 0) {
                 return AddressSpacePteWriteResult::Invalid;
             }
-            let value: usize = user_pte_compose(physical, flags);
-            let reservation = page_allocation_ordinary();
-            let mut slots: AddressSpaceLeafTableExecSlots[0] =
-                address_space_leaf_table_slots_ordinary();
-            let address: usize = root.backing.address;
-            let generation: usize = root.backing.generation;
-            let permit = address_space_leaf_install_permit(&root, address, generation,
-                                                           index, value);
-            let result = address_space_pte_write(&root, address, generation, index, value,
-                                                 permit, reservation, slots);
-            address_space_leaf_table_slots_ordinary_end(slots);
-            page_allocation_ordinary_end(reservation);
-            return result;
+            return address_space_device_leaf_write(root, index,
+                                                   user_pte_compose(physical, flags));
         }
     }
+}
+
+private fn address_space_device_leaf_write(root: AddressSpaceRoot, index: usize,
+        value: usize) -> AddressSpacePteWriteResult {
+    let reservation = page_allocation_ordinary();
+    let mut slots: AddressSpaceLeafTableExecSlots[0] =
+        address_space_leaf_table_slots_ordinary();
+    let address: usize = root.backing.address;
+    let generation: usize = root.backing.generation;
+    let permit = address_space_leaf_install_permit(&root, address, generation, index, value);
+    let result = address_space_pte_write(&root, address, generation, index, value,
+                                         permit, reservation, slots);
+    address_space_leaf_table_slots_ordinary_end(slots);
+    page_allocation_ordinary_end(reservation);
+    return result;
+}
+
+// GitHub issue #1563: a fork gives the child the parent's device leaf as it
+// is, as Linux does with a shared mapping. There is no reference to count.
+fn address_space_copy_device(source: AddressSpaceRoot, dest: AddressSpaceRoot,
+        index: usize) -> AddressSpacePteWriteResult {
+    let pte: usize = address_space_pte_read(source, index);
+    if (user_pte_is_device(pte) == false || address_space_pte_read(dest, index) != 0) {
+        return AddressSpacePteWriteResult::Invalid;
+    }
+    return address_space_device_leaf_write(dest, index, pte);
 }
 
 fn address_space_pte_is_shared(pte: usize) -> bool {

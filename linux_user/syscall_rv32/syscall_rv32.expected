@@ -8,4 +8,5 @@ no stat or old rlimit on rv32: PASS
 register-pair and mmap2 calls served: PASS
 llseek served at lseek's number: PASS
 execve absent: PASS
+clone and waitid, no wait4: PASS
 unknown numbers absent: PASS

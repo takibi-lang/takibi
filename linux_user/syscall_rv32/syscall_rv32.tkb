@@ -64,5 +64,8 @@ fn app_main() {
            maps_to(46, 46) && maps_to(222, 222));
     expect("llseek served at lseek's number: ", maps_to(62, 62));
     expect("execve absent: ", absent(221));
+    // rv32 has no wait4 (260): its libcs wait with waitid.
+    expect("clone and waitid, no wait4: ", maps_to(220, 220) && maps_to(95, 95) &&
+           absent(260));
     expect("unknown numbers absent: ", absent(0xFFFF) && absent(1000));
 }

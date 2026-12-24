@@ -12,8 +12,7 @@ module arch;  // #1008: the arch privacy module, listed by kernel/arch/riscv/arc
 //   does for a user page; D only on a writable leaf.
 // - COW and SHARED are the two RSW bits (9:8), which the hardware ignores.
 //   Both together mark a device frame (#1563), which is not a page of the
-//   allocator's: it is never copy-on-write, and a fork, which would have to
-//   retain it, is refused (ENOMEM).
+//   allocator's: it is never copy-on-write, and a fork copies the leaf.
 //
 // Current limitations (2026-12-17):
 // - Nothing checks that these words agree with mm/sv32.tkb's SV32_PTE_*

@@ -163,6 +163,33 @@ KERNEL_WAITS = b"\ninteractive shell: uart blocked\n"
 # The viewer ends only when it cannot go on.
 VIEWER_END = b"init: PID 1 exited unexpectedly status="
 MOVING_LINES = (b"moving: up\n", b"init: PID 1 exited unexpectedly status=21")
+# What program/family.tkb prints, a line for each part that passed (#1563).
+FAMILY_LINES = [b"family: %s\n" % part for part in (
+    b"fork copies", b"wait refusals", b"wait sleeps", b"forks come back",
+    b"fork shares a device")]
+# Faults in the kernel's sources: name, what, {file: (text, replacement)}, and
+# what the transcript must hold.
+FAMILY_PLANTS = [
+    ("fork-shares", "a fork that leaves private pages writable in both",
+     {"kernel/mm/process_image.tkb": (
+         "let cow: bool = address_space_pte_is_writable(parent_pte) &&",
+         "let cow: bool = false && address_space_pte_is_writable(parent_pte) &&")},
+     None),
+    ("child-answer", "a child whose clone does not return 0",
+     {"kernel/kernel/syscall.tkb": (
+         "kernel_syscall_resume_tail(child_frame, 0, span);",
+         "kernel_syscall_resume_tail(child_frame, 5, span);")},
+     None),
+    ("wake-status", "a sleeping waitid that is not told who ended",
+     {"kernel/kernel/syscall.tkb": (
+         "match syscall_waitid_info_write(resuming, wait4_status_ptr, reaped_pid, end) {",
+         "match syscall_waitid_info_write(resuming, wait4_status_ptr, 0, end) {")},
+     b"family: fork copies failed at 8\n"),
+    ("device-fork", "a fork that does not copy a device's leaf",
+     {"kernel/mm/process_image.tkb": (
+         "if (user_pte_is_device(parent_pte)) {", "if (false) {")},
+     b"family: fork shares a device failed at 3\n"),
+]
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 VIEWER_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "viewer.elf")
 TIMEOUT = 60.0
@@ -245,13 +272,13 @@ def program_object(takibi, name, out):
 
 
 def program_build(takibi, out):
-    """{base, None or "viewer": bytes} of the programs, static ELF32 files:
-    first.tkb linked at each base, moving.S, and viewer.tkb at PROGRAM_BASE with
-    slides_deck() in it. The kernel's sources embed the first and the viewer."""
+    """{base, None, "family" or "viewer": bytes} of the programs, static ELF32 files:
+    first.tkb linked at each base, moving.S, family.tkb, and viewer.tkb at
+    PROGRAM_BASE with slides_deck() in it. The kernel's sources embed the first and the viewer."""
     os.makedirs(out, exist_ok=True)
     slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
-    first, viewer = [program_object(takibi, name, out)
-                     for name in ("first", "viewer")]
+    first, viewer, family = [program_object(takibi, name, out)
+                             for name in ("first", "viewer", "family")]
     start, moving = [os.path.join(out, name) for name in ("start.o", "moving.o")]
     harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "start.S"), start)
     harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "moving.S"), moving)
@@ -262,6 +289,7 @@ def program_build(takibi, out):
     programs = {base: fixed(first, "first-%x" % base, base)
                 for base in (PROGRAM_BASE, LOW_BASE)}
     programs["viewer"] = fixed(viewer, "viewer", PROGRAM_BASE)
+    programs["family"] = fixed(family, "family", PROGRAM_BASE)
     programs[None] = program_link([moving], os.path.join(out, "moving.elf"),
                                   ["-pie", "--no-dynamic-linker"], ET_DYN)
     # write_file: two lanes of one tree may build at once.
@@ -468,7 +496,7 @@ def compile_only(takibi, out):
     for name, main in roots.items():
         compile_core(takibi, os.path.join(out, name), main)
     report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
-                "of its roots, and so do its programs", compiles=len(roots) + 2)
+                "of its roots, and so do its programs", compiles=len(roots) + 3)
     return 0
 
 
@@ -780,6 +808,20 @@ def boot_slides(rom, elf, dtb):
     return text, screens
 
 
+def boot_family(rom, elf, dtb):
+    """(transcript, seconds) of program/family.tkb, up to its end."""
+    text, seconds, _ = session(rom, elf, dtb, None, (), 0.0, VIEWER_END)
+    return text, seconds
+
+
+def family_fault(text):
+    """What is wrong with a run of program/family.tkb, or None."""
+    for line in (MODE, *FAMILY_LINES, VIEWER_END):
+        if line not in text:
+            return "no %r" % line
+    return "a FAIL line" if FAIL in text else None
+
+
 def boot_overflow(rom, elf, dtb, end):
     """The transcript of a boot whose DTB asks for a stack overflow, up to
     end."""
@@ -900,6 +942,9 @@ def build_images(takibi, out, controls):
     images["kernel"] = build(takibi, os.path.join(out, "kernel"))
     images["slides"] = build(takibi, os.path.join(out, "slides"),
                              main=SLIDES_QEMU_MAIN)
+    # family.tkb in the viewer's place: one more boot and no more compile.
+    images["family"] = other_program_image(
+        images["slides"], "family", programs["viewer"], programs["family"])
     images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
     images["source10.dtb"] = write_dtb(out, "source10.dtb", 10)
     for which, _, _ in OVERFLOWS:
@@ -931,6 +976,12 @@ def build_images(takibi, out, controls):
         with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
             images[name] = build(takibi, os.path.join(out, name),
                                  cwd=planted_tree(tmp, texts))
+    for name, _, files, _ in FAMILY_PLANTS:
+        with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+            planted = build(takibi, os.path.join(out, name), main=SLIDES_QEMU_MAIN,
+                            cwd=planted_tree(tmp, planted_texts(files)))
+        images[name] = other_program_image(
+            planted, "family", programs["viewer"], programs["family"])
     images["no-stack-test"] = build(
         takibi, os.path.join(out, "no-stack-test"),
         obj=os.path.join(out, "kernel", "core.o"),
@@ -979,6 +1030,12 @@ def main(argv):
         sys.stdout.write(text.decode(errors="replace"))
         print("FAIL %s: the slide viewer: %s" % (LANE, fault), file=sys.stderr)
         return 1
+    text, family_seconds = boot_family(rom, images["family"], good)
+    fault = family_fault(text)
+    if fault:
+        sys.stdout.write(text.decode(errors="replace"))
+        print("FAIL %s: the program that forks: %s" % (LANE, fault), file=sys.stderr)
+        return 1
     for which, what, name in OVERFLOWS:
         text = boot_overflow(rom, kernel, images["overflow%d.dtb" % which], name)
         fault = overflow_fault(text, name)
@@ -999,10 +1056,11 @@ def main(argv):
                     "woken by two keys and gave them to a program in U, whose "
                     "picture is in the framebuffer to the pixel, in "
                     "%.2fs; the slide viewer in U showed %d slides on keys, "
-                    "each to the pixel; a program of the other ELF type ran too; "
+                    "each to the pixel; a program forked and waited in %.2fs; "
+                    "one of the other ELF type ran too; "
                     "%d stack overflows were reported from their guard pages"
-                    % (seconds, len(screens), len(OVERFLOWS)),
-                    boots=3 + len(OVERFLOWS))
+                    % (seconds, len(screens), family_seconds, len(OVERFLOWS)),
+                    boots=4 + len(OVERFLOWS))
         return 0
     for name, what, _, _, reason, broken in PLANTS:
         text, _, _ = boot(rom, images[name], good)
@@ -1043,6 +1101,14 @@ def main(argv):
                   % (LANE, what, fault, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused: %s" % (what, fault))
+    for name, what, _, line in FAMILY_PLANTS:
+        text, _ = boot_family(rom, images[name], good)
+        fault = family_fault(text)
+        if MODE not in text or fault is None or (line is not None and line not in text):
+            print("FAIL %s-controls: %s was not refused (%s): %r"
+                  % (LANE, what, fault, text[-1500:]), file=sys.stderr)
+            return 1
+        print("control: %s: refused: %s" % (what, fault))
     # Without its guard a stack writes into the run below it and goes on; a
     # trap entry that does not look at sp cannot report from a guard page.
     for name, what, line in (
@@ -1064,8 +1130,8 @@ def main(argv):
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                   + len(wrong_decks()) + 4),
-                boots=6 + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                   + len(FAMILY_PLANTS) + len(wrong_decks()) + 4),
+                boots=7 + len(FAMILY_PLANTS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                 + len(wrong_decks()))
     return 0
 

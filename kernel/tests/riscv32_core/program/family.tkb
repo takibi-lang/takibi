@@ -1,0 +1,229 @@
+// GitHub issue #1563: more than one process on riscv32. PID 1 forks children,
+// which write to their own copy of its memory, and collects how each ended. The
+// lane riscv32-core-qemu puts this program in the viewer's place. Each part
+// prints one line, or the step that failed, and the program ends with 60 when
+// every part passed.
+//
+// Current limitations (2026-12-24):
+// - A test program: one hart, and no timer tick on riscv32, so a process runs
+//   until it waits or yields. The parts say where they rely on that.
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+const SYS_PIPE2: usize = 59;
+const SYS_WAITID: usize = 95;
+const SYS_SCHED_YIELD: usize = 124;
+const SYS_GETPID: usize = 172;
+const SYS_CLONE: usize = 220;
+const SYS_WAIT4: usize = 260;
+const SYS_EXIT_GROUP: usize = 94;
+const SIGCHLD: usize = 17;
+const P_ALL: usize = 0;
+const P_PID: usize = 1;
+const WNOHANG: usize = 1;
+const WEXITED: usize = 4;
+const CLD_EXITED: u32 = 1;
+const ECHILD: usize = 0xFFFFFFF6;
+const EINVAL: usize = 0xFFFFFFEA;
+const ENOSYS: usize = 0xFFFFFFDA;
+const EFAULT: usize = 0xFFFFFFF2;
+const UNTOUCHED: u32 = 0x55555555;
+// Above every pid here, so also what an error is told apart by.
+const PID_LIMIT: usize = 100000;
+
+// siginfo_t (128 bytes), as waitid fills it: si_signo, si_errno, si_code,
+// si_pid, si_uid, si_status. The word after them must stay as it was.
+private let mut info: [u32; 32];
+// struct rusage of rv32, 72 bytes, and a word after it.
+private let mut usage: [u32; 19];
+private let mut ends: [u32; 2];
+private let mut page: [u32; 1024] align(4096);
+
+private fn fork() -> usize !{unsafe} { return user_syscall(SYS_CLONE, SIGCHLD, 0, 0); }
+
+private fn leave(status: usize) !{unsafe} {
+    let never: usize = user_syscall(SYS_EXIT_GROUP, status, 0, 0);
+}
+
+private fn yield_once() !{unsafe} {
+    let answer: usize = user_syscall(SYS_SCHED_YIELD, 0, 0, 0);
+}
+
+private fn info_clear() {
+    for i: usize in 0..<32 { info[i] = UNTOUCHED; }
+    for i: usize in 0..<19 { usage[i] = UNTOUCHED; }
+}
+
+private fn wait_for(kind: usize, pid: usize, options: usize) -> usize !{unsafe} {
+    info_clear();
+    return user_syscall6(SYS_WAITID, kind, pid, (info as *u32) as usize, options,
+                         (usage as *u32) as usize, 0);
+}
+
+private fn info_is(signum: u32, code: u32, pid: usize, status: u32) -> bool {
+    return info[0] == signum && info[1] == 0 && info[2] == code &&
+           info[3] == pid as u32 && info[4] == 0 && info[5] == status &&
+           info[8] == UNTOUCHED;
+}
+
+private fn ended(pid: usize, status: u32) -> bool {
+    return info_is(SIGCHLD as u32, CLD_EXITED, pid, status);
+}
+
+private fn pipe_open() -> bool !{unsafe} {
+    return user_syscall(SYS_PIPE2, (ends as *u32) as usize, 0, 0) == 0;
+}
+
+private fn pipe_close() !{unsafe} {
+    let first: usize = user_syscall(SYS_CLOSE, ends[0] as usize, 0, 0);
+    let second: usize = user_syscall(SYS_CLOSE, ends[1] as usize, 0, 0);
+}
+
+// One byte, which carries nothing but the turn.
+private let mut turn: [u8; 1];
+private fn turn_give() -> bool !{unsafe} {
+    return user_syscall(SYS_WRITE, ends[1] as usize, (turn as *u8) as usize, 1) == 1;
+}
+private fn turn_take() -> bool !{unsafe} {
+    return user_syscall(SYS_READ, ends[0] as usize, (turn as *u8) as usize, 1) == 1;
+}
+
+// The child writes to the page first and must read its own word; then it waits
+// for the parent's write, which it must not see either. Its stack is a copy
+// too: `mine` is in both.
+private fn fork_copies() -> usize !{unsafe} {
+    if (pipe_open() == false) { return 1; }
+    page[0] = 1;
+    page[1023] = 1;
+    let parent: usize = user_syscall(SYS_GETPID, 0, 0, 0);
+    let pid: usize = fork();
+    if (pid >= PID_LIMIT) { return 2; }
+    if (pid == 0) {
+        page[0] = 2;
+        if (user_syscall(SYS_GETPID, 0, 0, 0) == parent) { leave(11); }
+        if (turn_take() == false) { leave(12); }
+        if (page[0] != 2 || page[1023] != 1) { leave(13); }
+        page[1023] = 2;
+        leave(10);
+    }
+    if (page[0] != 1) { return 3; }
+    // The child lives: it waits for the pipe.
+    if (wait_for(P_PID, pid, WEXITED | WNOHANG) != 0) { return 4; }
+    if (info_is(0, 0, 0, 0) == false) { return 5; }
+    page[1023] = 3;
+    if (turn_give() == false) { return 6; }
+    if (wait_for(P_PID, pid, WEXITED) != 0) { return 7; }
+    if (ended(pid, 10) == false) { return 8; }
+    if (usage[0] != 0 || usage[17] != 0 || usage[18] != UNTOUCHED) { return 9; }
+    if (page[0] != 1 || page[1023] != 3) { return 10; }
+    pipe_close();
+    return 0;
+}
+
+// What waitid refuses, and that a child is given once.
+private fn wait_refusals() -> usize !{unsafe} {
+    if (wait_for(P_ALL, 0, WEXITED) != ECHILD) { return 1; }
+    if (wait_for(P_ALL, 0, WEXITED | WNOHANG) != ECHILD) { return 2; }
+    if (wait_for(P_PID, 12345, WEXITED) != ECHILD) { return 3; }
+    if (wait_for(P_PID, 0, WEXITED) != EINVAL) { return 4; }
+    if (wait_for(P_ALL, 0, 0) != EINVAL) { return 5; }
+    if (wait_for(7, 0, WEXITED) != EINVAL) { return 6; }
+    if (info[0] != UNTOUCHED) { return 7; }
+    // rv32 has no wait4.
+    if (user_syscall6(SYS_WAIT4, 0xFFFFFFFF, 0, 0, 0, 0, 0) != ENOSYS) { return 8; }
+    let pid: usize = fork();
+    if (pid == 0) { leave(0x1FF); }
+    // The kernel's own memory is no place for the answer, and the child stays.
+    if (user_syscall6(SYS_WAITID, P_PID, pid, 0x80200000, WEXITED, 0, 0) != EFAULT) { return 9; }
+    if (wait_for(P_ALL, 0, WEXITED) != 0 || ended(pid, 0xFF) == false) { return 10; }
+    // No record asked for.
+    let other: usize = fork();
+    if (other == 0) { leave(0); }
+    if (user_syscall6(SYS_WAITID, P_ALL, 0, 0, WEXITED, 0, 0) != 0) { return 11; }
+    if (wait_for(P_PID, other, WEXITED) != ECHILD) { return 12; }
+    return 0;
+}
+
+// The parent sleeps in waitid: no child has ended when it asks. The second of
+// two children ends first.
+private fn wait_sleeps() -> usize !{unsafe} {
+    if (pipe_open() == false) { return 1; }
+    let slow: usize = fork();
+    if (slow == 0) {
+        if (turn_take() == false) { leave(21); }
+        leave(20);
+    }
+    let quick: usize = fork();
+    if (quick == 0) {
+        yield_once();
+        yield_once();
+        leave(22);
+    }
+    if (wait_for(P_ALL, 0, WEXITED | WNOHANG) != 0 || info[3] != 0) { return 2; }
+    if (wait_for(P_ALL, 0, WEXITED) != 0) { return 3; }
+    if (ended(quick, 22) == false) { return 4; }
+    if (turn_give() == false) { return 5; }
+    if (wait_for(P_PID, slow, WEXITED) != 0) { return 6; }
+    if (ended(slow, 20) == false) { return 7; }
+    pipe_close();
+    return 0;
+}
+
+// More children than the machine has room for at once, so what each took must
+// come back.
+const CHILDREN: usize = 120;
+private fn forks_come_back() -> usize !{unsafe} {
+    for i: usize in 0..<CHILDREN {
+        let pid: usize = fork();
+        if (pid == 0) {
+            page[i % 1024] = 7;
+            leave(i % 200);
+        }
+        if (pid >= PID_LIMIT) { return 1; }
+        if (wait_for(P_PID, pid, WEXITED) != 0) { return 2; }
+        if (ended(pid, (i % 200) as u32) == false) { return 3; }
+    }
+    return 0;
+}
+
+// A mapping of the device is the same memory in both.
+private fn fork_shares_device() -> usize !{unsafe} {
+    let fd: usize = fb_open();
+    if (fd > 100) { return 1; }
+    let pixels: usize = fb_map(fd, PAGE_BYTES, PROT_READ_WRITE, 0);
+    if (pixels % PAGE_BYTES != 0) { return 2; }
+    let first: *u8 = bytes_at(pixels);
+    first[0] = 0x21;
+    let pid: usize = fork();
+    if (pid >= PID_LIMIT) { return 3; }
+    if (pid == 0) {
+        if (first[0] != 0x21) { leave(31); }
+        first[0] = 0x43;
+        leave(30);
+    }
+    if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 30) == false) { return 4; }
+    if (first[0] != 0x43) { return 5; }
+    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 6; }
+    return 0;
+}
+
+private fn part(name: *u8, failed: usize) -> bool !{unsafe} {
+    put("family: ");
+    put(name);
+    if (failed == 0) {
+        put("\n");
+        return true;
+    }
+    put(" failed at ");
+    put_number(failed);
+    put("\n");
+    return false;
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    if (part("fork copies", fork_copies()) == false) { return 1; }
+    if (part("wait refusals", wait_refusals()) == false) { return 2; }
+    if (part("wait sleeps", wait_sleeps()) == false) { return 3; }
+    if (part("forks come back", forks_come_back()) == false) { return 4; }
+    if (part("fork shares a device", fork_shares_device()) == false) { return 5; }
+    return 60;
+}

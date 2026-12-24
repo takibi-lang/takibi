@@ -1294,7 +1294,19 @@ private fn process_image_clone_vm_begin(
       for entry: usize in 0..<USER_LEAF_ENTRY_COUNT {
         let leaf_table_index: usize = branch * USER_LEAF_ENTRY_COUNT + entry;
         let parent_pte: usize = address_space_pte_read(parent.root, leaf_table_index);
-        if (parent_pte != 0) {
+        if (user_pte_is_device(parent_pte)) {
+            match address_space_copy_device(parent.root, dest_space, leaf_table_index) {
+                AddressSpacePteWriteResult::Invalid => {
+                    process_clone_vm_rollback(dest_space);
+                    return ProcessCloneVmResult::OutOfMemory;
+                }
+                AddressSpacePteWriteResult::OutOfMemory => {
+                    process_clone_vm_rollback(dest_space);
+                    return ProcessCloneVmResult::OutOfMemory;
+                }
+                AddressSpacePteWriteResult::Written => {}
+            }
+        } else if (parent_pte != 0) {
             let parent_physical: usize = user_pte_physical(parent_pte);
             let retained = match page_mapping_retain_physical(parent_physical,
                                                address_space_live_count()) {
