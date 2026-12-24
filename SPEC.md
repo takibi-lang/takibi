@@ -4539,7 +4539,8 @@ supported uniformly for scalars, arrays, and structs). Where the type is a
 function pointer, the initializer, or a field or element of one, may be a
 function's name (`let mut hook: fn(u8) -> void = discard;`), declared before
 or after the global; its type, effects and contract are checked as for any
-other function value (GitHub issue #2272). General
+other function value (GitHub issue #2272). It can also be a call of an
+initializer function, below. General
 constant-expression arithmetic between two named constants
 (`let X: i32 = A + B;`) is deliberately **not** supported here --
 `static_assert`'s own condition folder (see "Statements" above) does
@@ -4547,6 +4548,30 @@ support arithmetic between compile-time constants, but only to decide a
 boolean, never to produce a new named constant a later declaration could
 use. Referencing a `let mut` global, or a global declared later in the
 (concatenated) source, is a compile error.
+
+**Initializer functions** (GitHub issue #2272). A function whose whole body is
+`return { ... };`, a struct literal, gives a global its first value:
+
+```takibi
+fn locked_cell_initial(T: type, value: T) -> LockedCell(T) {
+    return { value, mutex_initial() };          // in locked_cell.tkb
+}
+let first: Handler = { discard };               // in another file
+let mut handler: LockedCell(Handler) = locked_cell_initial(first);
+```
+
+The literal obeys the rule for private fields, so only the file that owns the
+type can write such a function, and any file can call it. The compiler works
+the call out: the parameters are replaced by the arguments, which are
+themselves initializers. The function has no run-time code. A call at run
+time, its use as a function value and as an `--external-entry` are errors, so
+it can return a `no_copy` struct without copying one, and cannot store a fresh
+lock over a live one. Each part of the literal is a literal, a parameter, an
+immutable global, a function's name, or a call of another initializer
+function. The function has no effect, no `where` or `requires` clause and one
+definition, and its result cannot be or hold a permission: an affine or linear
+value, or an erased view. A call of any other function in a global's
+initializer is an error.
 
 ## Non-Raw Reference Types: `&T` / `&mut T` (GitHub issues #314/#319)
 

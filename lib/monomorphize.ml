@@ -1352,7 +1352,10 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       | FuncDef f -> FuncDef (walk_func_calls f)
       | ConstDef (n, t, e, l) -> ConstDef (n, ty t, e, l)
       | LetDef (n, t_opt, e_opt, a, m, p, l) ->
-          LetDef (n, Option.map ty t_opt, e_opt, a, m, p, l)
+          (* A generic function may give the first value (#2272). *)
+          let first = walk_expr_calls ~subst:no_subst ~vsubst:no_vsubst
+            (local_types_of global_types) in
+          LetDef (n, Option.map ty t_opt, Option.map first e_opt, a, m, p, l)
       | ExternFuncDef (n, params, r, eff, el) ->
           ExternFuncDef (n, List.map (fun (pn, pt) -> (pn, Option.map ty pt)) params,
                          Option.map ty r, eff, el)

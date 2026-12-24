@@ -34,3 +34,9 @@
 //   kernel/lib/spinlock.tkb works on it through the same operations.
 
 struct no_copy AtomicWord { private value: usize; }
+
+// The first value of a global, worked out by the compiler (GitHub issue
+// #2272). It has no run-time code, so it cannot overwrite a live word.
+fn atomic_word_initial(value: usize) -> AtomicWord {
+    return { value };
+}

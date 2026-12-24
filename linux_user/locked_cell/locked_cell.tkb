@@ -167,10 +167,37 @@ private fn bootstrap_cell_roundtrip() -> usize !{unsafe} {
     return value;
 }
 
+// GitHub issue #2272: a cell in this file whose first value the cell's own
+// file makes. A null `step` would jump to address 0, and `slot` excludes 0.
+struct Hook { step: fn(usize) -> usize; slot: {1..<4 as usize}; }
+fn hook_first(x: usize) -> usize { return x + 40; }
+fn hook_second(x: usize) -> usize { return x + 80; }
+let hook_initial: Hook = { hook_first, 2 };
+let mut hook_cell: LockedCell(Hook) = locked_cell_initial(hook_initial);
+
+fn hook_run() -> usize !{unsafe} {
+    if (locked_cell_is_held(&hook_cell)) { linux_exit(98); }
+    let guard = locked_cell_take(&hook_cell);
+    let mut hook: Hook = locked_cell_load(guard, &hook_cell);
+    locked_cell_give(&hook_cell, guard);
+    let step = hook.step;
+    return step(hook.slot);
+}
+
+fn initial_cell_roundtrip() -> usize !{unsafe} {
+    let first: usize = hook_run();
+    let mut next: Hook = { hook_second, 3 };
+    let guard = locked_cell_take(&hook_cell);
+    locked_cell_store(guard, &hook_cell, next);
+    locked_cell_give(&hook_cell, guard);
+    return first * 256 + hook_run();
+}
+
 fn app_main() -> i32 !{unsafe} {
     let result: i32 = locked_cell_roundtrip();
     uart_println_hex(locked_record_roundtrip() as i32);
     uart_println_hex(guarded_field_roundtrip() as i32);
     uart_println_hex(bootstrap_cell_roundtrip() as i32);
+    uart_println_hex(initial_cell_roundtrip() as i32);
     return result;
 }

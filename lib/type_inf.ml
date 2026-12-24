@@ -32,6 +32,20 @@ let is_owner_prefix_field name field =
 
 let struct_literal_initializer = ref false
 
+(* GitHub issue #2272: whether the expression being checked is worked out by
+   the compiler: a global's initializer, or the body of a function that gives
+   one its value. *)
+let compile_time_value = ref false
+
+let with_compile_time_value f =
+  let saved = !compile_time_value in
+  compile_time_value := true;
+  Fun.protect ~finally:(fun () -> compile_time_value := saved) f
+
+let is_initializer_call (e : Ast.expr) =
+  !compile_time_value
+  && match e.desc with Ast.Call (name, _) -> Initializer_function.mem name | _ -> false
+
 let with_struct_literal_initializer allowed f =
   let saved = !struct_literal_initializer in
   struct_literal_initializer := allowed;
@@ -3665,6 +3679,37 @@ let check_zero_admissible (senv : senv) eenv loc name ty =
       "global '%s' has no initializer, so it starts zeroed, but its type \
        does not admit zero (%s); give it an initializer" name why))
 
+(* GitHub issue #2272: a function that gives a global its first value is
+   replaced by its literal, so nothing it asks of a caller would be checked,
+   and no permission may come out of it. *)
+let check_initializer_function (senv : senv) eenv fenv genv (f : Ast.func) =
+  let fail loc why = raise (TypeError (loc, Printf.sprintf
+    "function '%s' returns a struct literal, so the compiler works it out in a \
+     global's initializer; %s" f.name why)) in
+  (match StringMap.find_opt f.name fenv with
+   | Some [_] -> ()
+   | _ -> fail f.def_loc "it cannot be overloaded");
+  if Option.value f.effects ~default:[] <> [] then
+    fail f.def_loc "it cannot have an effect";
+  Option.iter (fun demand -> fail f.def_loc (Printf.sprintf
+      "a caller there is not checked against %s" (Function_value.describe demand)))
+    (Function_value.first_lost Function_value.Function_value
+       (Function_value.demands ~tracked:(fun _ -> false) f));
+  (match f.ret_type with
+   | Some ty when struct_instance (repr (of_ast ty)) <> None ->
+       Option.iter (fun what -> fail f.def_loc
+           (Printf.sprintf "it cannot make a permission (%s)" what))
+         (byte_claim senv eenv ty).owned
+   | _ -> fail f.def_loc "its result must be a struct");
+  let constant name =
+    match StringMap.find_opt name genv with
+    | Some (_, is_mutable) -> not is_mutable
+    | None -> StringMap.mem name fenv in
+  Option.iter (fun (e : Ast.expr) -> fail e.loc
+      "each part must be a literal, a parameter, an immutable global, a \
+       function's name or another such function's call")
+    (Initializer_function.first_variable ~constant f)
+
 let dma_prefix_constructors : (string, Ast.loc) Hashtbl.t = Hashtbl.create 4
 let dma_prefix_owner_candidates = ref StringSet.empty
 let certified_dma_rx_mints = ref StringSet.empty
@@ -5310,6 +5355,9 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
        | None ->
            (* Function name used as a value (function pointer) *)
            match StringMap.find_opt name fenv with
+           | Some _ when Initializer_function.mem name ->
+               raise (TypeError (e.loc, Printf.sprintf
+                 "function '%s' has no run-time code, so it cannot be used as a value: its body is a struct literal, which only a global's initializer may ask for" name))
            | Some [(target, ft)] ->
                resolved_function_values :=
                  StringMap.add (loc_key e.loc) target !resolved_function_values;
@@ -8263,6 +8311,15 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
   | Call (fname, args) ->
       check_private_function_access e.loc fname;
       let direct = StringMap.find_opt fname fenv in
+      if direct <> None && Initializer_function.mem fname <> !compile_time_value then
+        raise (TypeError (e.loc, if !compile_time_value then Printf.sprintf
+          "function '%s' runs at run time and cannot give a global its first value; \
+           only a function whose whole body is `return { ... };` can" fname
+        else Printf.sprintf
+          "function '%s' has no run-time code: its body is a struct literal, which \
+           only a global's initializer may ask for. A function that runs at run \
+           time binds the literal first, `let mut tmp: Name = {...}; return tmp;`"
+          fname));
       let ft_opt = match direct with
         | Some [(target, ft)] ->
             if !unsafe_depth > 0 && StringSet.mem fname !extern_functions then
@@ -9742,7 +9799,8 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
          (match hint with
           | Some h -> raise (TypeError (eloc, msg ^ " (" ^ h ^ ")"))
           | None -> raise (TypeError (eloc, msg))));
-      reject_no_copy_value senv e.loc (strip_io expected);
+      if not (is_initializer_call e) then
+        reject_no_copy_value senv e.loc (strip_io expected);
       check_expected_type_value e.loc e (strip_io expected);
       check_io_ptr_literal_needs_unsafe e.loc e (strip_io expected);
       te
@@ -9940,7 +9998,10 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
            "bare `return;` requires a void return type; this function returns a value -- use `return e;`")));
       (tyenv, raw_locals)
   | Return (Some e) ->
-      let _t = check_expr senv eenv tyenv fenv e ret_ty in
+      let check () = ignore (check_expr senv eenv tyenv fenv e ret_ty) in
+      (match e.desc with
+       | StructLit _ when !compile_time_value -> with_struct_literal_initializer true check
+       | _ -> check ());
       (tyenv, raw_locals)
   | Expr e ->
       reject_guarded_aggregate senv e.loc (infer_expr senv eenv tyenv fenv e);
@@ -11281,7 +11342,8 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     let ret_ty    = ret_of_ast_opt fdef.ret_type in
     Line_owner.record_signature key scope;
     List.iter (reject_no_copy_value senv fdef.def_loc) param_tys;
-    reject_no_copy_value senv fdef.def_loc ret_ty;
+    if not (Initializer_function.is fdef) then
+      reject_no_copy_value senv fdef.def_loc ret_ty;
     let bindings = Local_bindings.resolve_func fdef in
     active_local_bindings := Some bindings;
     active_parameter_bindings := IntSet.of_list bindings.param_ids;
@@ -12224,6 +12286,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         raise (TypeError (loc, Printf.sprintf
           "global '%s' cannot carry fixed DMA authority" name))
     | _ -> ()) prog;
+  Initializer_function.register prog;
   Hashtbl.reset private_functions;
   List.iter (function
     | Ast.FuncDef { name; is_private = true; def_loc; _ } ->
@@ -14373,7 +14436,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      `ip[IP_SRC..<IP_DST]` prove statically), and program_types.globals
      below. Now a List.fold_left threading an updated genv forward
      (instead of a plain List.iter) for exactly this reason. *)
-  let genv = List.fold_left (fun genv item -> match item with
+  let genv = List.fold_left (fun genv item -> with_compile_time_value @@ fun () ->
+    match item with
     | Ast.ConstDef (name, _, expr, _) ->
         let (ty, _) = StringMap.find name genv in
         let _et = check_expr senv eenv genv fenv expr (strip_io ty) in
@@ -14541,7 +14605,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let functions = List.fold_left (fun m -> function
     | Ast.FuncDef fdef ->
         let key = overload_key fdef.name fdef.params in
-        (try StringMap.add key (infer_func ~key senv eenv fenv genv fdef) m
+        let infer () = infer_func ~key senv eenv fenv genv fdef in
+        (try StringMap.add key
+               (if Initializer_function.is fdef then begin
+                  check_initializer_function senv eenv fenv genv fdef;
+                  with_compile_time_value infer
+                end else infer ()) m
          with Types.TypeError (loc, msg) ->
            collected_type_errors := (loc, msg) :: !collected_type_errors;
            m)

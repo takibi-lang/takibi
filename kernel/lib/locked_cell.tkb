@@ -106,6 +106,14 @@ generic struct LockedCell(T: type) {
     private lock: Mutex;
 }
 
+// The first value of a global cell whose T has no zero value, such as a
+// function pointer (GitHub issue #2272). The compiler works it out in the
+// global's initializer. A call at run time is a compile error, so it cannot
+// replace a live cell and its lock.
+fn locked_cell_initial(T: type, value: T) -> LockedCell(T) {
+    return { value, mutex_initial() };
+}
+
 // Private: only this file may mint one, which is what makes "you hold a
 // guard" mean "you called locked_cell_take". `[cell: addr]` is the
 // identity of the cell it came from.

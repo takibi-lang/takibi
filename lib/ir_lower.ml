@@ -1505,6 +1505,8 @@ let rec initial_of ctx named ty (e : expr) : Ir.initial =
   | ContainsStableOwner t -> Constant (Contains_stable_owner t, ty)
   | Call ("src_loc", []) -> Constant (Src_loc e.loc, ty)
   | EmbedFile path -> File_bytes path
+  | Call (name, args) when Initializer_function.mem name ->
+      again ty (Option.get (Initializer_function.value name args))
   | Cast (target, inner) ->
       (* A literal under a cast has no width of its own. *)
       let value = again target inner in

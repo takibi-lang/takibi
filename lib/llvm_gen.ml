@@ -8505,6 +8505,8 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
            evaluator's matching case rather than duplicating the negation
            here. *)
         const_of_int64 (ltype_of_ast ft) (eval_const_int ~check_global_sizeof:true e) true
+    | Call (name, args), _ when Initializer_function.mem name ->
+        eval_const ft (Option.get (Initializer_function.value name args))
     | Var name, _ ->
         (match Hashtbl.find_opt global_const_defs name with
          | Some (_, ge) -> eval_const ft ge
@@ -9676,6 +9678,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   let signatures, others = List.partition (function
     | FuncDef _ | ExternFuncDef _ -> true | _ -> false) prog in
   List.iter (function
+    | FuncDef fdef when Initializer_function.is fdef -> ()  (* no run-time code *)
     | FuncDef fdef                    -> declare_func ?prog_types fdef
     | ConstDef (name, ty, expr, loc) ->
         gen_global ?prog_types name (Some ty) (Some expr) None false loc
@@ -9750,6 +9753,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   check_parser_sizeof_folds ();
   (* Pass 2: generate function bodies *)
   List.iter (function
+    | FuncDef fdef when Initializer_function.is fdef -> ()
     | FuncDef fdef    -> ignore (gen_func ?prog_types fdef)
     | ConstDef _      -> ()
     | LetDef _        -> ()

@@ -33962,6 +33962,69 @@ fn later() -> u32 { return a() + b() + c(); }|}));
         [ ("a.tkb", "private fn hook() {}");
           ("b.tkb", "let mut g: fn() -> void = hook;") ]) ]
 
+(* GitHub issue #2272: a function whose whole body is `return { ... };` gives
+   a global its first value and has no run-time code. *)
+let initializer_function_tests =
+  let owner = {|struct no_copy Word { private w: usize; }
+fn word_initial(w: usize) -> Word { return { w }; }
+struct no_copy Lock { private word: Word; }
+fn lock_initial() -> Lock { return { word_initial(0) }; }
+generic struct Cell(T: type) { private value: T; private lock: Lock; }
+fn cell_initial(T: type, value: T) -> Cell(T) { return { value, lock_initial() }; }
+private fn word_hidden() -> Word { return { 1 }; }
+fn at_run_time() -> usize { return 1; }
+linear struct Guard[n: usize] { private x: usize @ n; }
+|} in
+  let hook = {|struct Hook { f: fn() -> u32; n: {1..<9 as u32}; }
+fn one() -> u32 { return 1; }
+let hook_initial: Hook = { one, 5 };
+|} in
+  let t = Alcotest.test_case in
+  let user code = [ ("owner.tkb", owner); ("user.tkb", hook ^ code) ] in
+  let refused name fragment code =
+    t (name ^ " is refused") `Quick (expect_type_error_files fragment (user code)) in
+  let in_owner name fragment code =
+    t (name ^ " is refused") `Quick (expect_type_error fragment (owner ^ code)) in
+  [ t "another file starts a global of a private type" `Quick (fun () ->
+      ignore (infer_files (user {|let mut c: Cell(Hook) = cell_initial(hook_initial);
+let mut table: [Cell(Hook); 2] = { cell_initial(hook_initial), cell_initial(hook_initial) };
+let mut w: Word = word_initial(3);|})));
+    t "the value reaches the image and the function does not" `Quick (fun () ->
+      expect_codegen_ok (owner ^ hook ^
+        "let mut c: Cell(Hook) = cell_initial(hook_initial);") ();
+      let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+      let has = contains_substring ir in
+      Alcotest.(check bool) "constant" true (has "ptr @one, i32 5");
+      Alcotest.(check bool) "no function" false (has "@lock_initial" || has "@\"cell_initial"));
+    refused "a literal in another file" "cannot construct struct 'Word' with a literal"
+      "let mut w: Word = { 1 };";
+    refused "such a function in another file" "cannot construct struct 'Word' with a literal"
+      "fn forge() -> Word { return { 1 }; }";
+    refused "a private one of another file" "'word_hidden' is a private function"
+      "let mut w: Word = word_hidden();";
+    refused "a call at run time" "has no run-time code"
+      "fn f() { let mut w: Word = word_initial(1); }";
+    refused "the store of a fresh lock over a live one" "no_copy"
+      "let mut l: Lock = lock_initial(); fn f() { l = lock_initial(); }";
+    refused "its use as a value" "cannot be used as a value"
+      "let make: fn() -> Lock = lock_initial;";
+    refused "an ordinary function as an initializer" "runs at run time"
+      "let mut n: usize = at_run_time();";
+    refused "an argument outside the parameter's range" "does not fit"
+      "struct P { a: u8; } fn p(a: {0..<4 as u8}) -> P { return { a }; } let mut g: P = p(9);";
+    in_owner "one that makes a permission" "cannot make a permission"
+      "fn forge() -> Guard[1] { return { 1 }; }";
+    in_owner "one with an effect" "cannot have an effect"
+      "fn forge() -> Word !{unsafe} { return { 1 }; }";
+    in_owner "one with a 'where' clause" "'where' clause"
+      "fn forge(n: usize) -> Word where n < 4 { return { n }; }";
+    in_owner "one that reads a mutable global" "each part must be"
+      "let mut now: usize = 1; fn forge() -> Word { return { now }; }";
+    in_owner "one that calls an ordinary function" "each part must be"
+      "fn forge() -> Word { return { at_run_time() }; }";
+    in_owner "one with an unsafe part" "each part must be"
+      "fn forge() -> Word { return { unsafe { 1 } }; }" ]
+
 (* GitHub issues #1718, #2039, #2294, #2295, #2307: what is reached through
    an address or a function value is not converted, so its type must fit as it
    is stored, not as it could be passed. *)
@@ -46971,6 +47034,7 @@ let named_groups_unisolated = [
   "byte-claims", byte_claim_tests;
   "open-numbers", open_number_tests;
   "function-global", function_global_tests;
+  "initializer-function", initializer_function_tests;
   "stored-type", stored_type_tests;
   "shared-instance", shared_instance_tests;
   "hidden-identity", hidden_identity_tests;

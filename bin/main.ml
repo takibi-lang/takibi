@@ -600,6 +600,8 @@ let () =
 
     List.iter (function
       | Ast.FuncDef f when List.mem f.name !external_entries ->
+          if Initializer_function.is f then raise (Types.TypeError (f.def_loc, Printf.sprintf
+            "--external-entry '%s' has no run-time code: its body is a struct literal, which only a global's initializer may ask for" f.name));
           let key = Call_graph.definition_key prog_types f in
           if Types.StringMap.mem key prog_types.Types.projected_init_requirements then
             raise (Types.TypeError (f.def_loc, Printf.sprintf
