@@ -67,8 +67,8 @@ HEADER = "# takibi globals, format "
 COLUMNS = ("file", "line", "name", "visibility", "qualifier", "type", "protection")
 PROTECTED = {"atomic", "lock", "per_cpu", "region", "place", "dma_fixed",
              "protocol", "boot_once", "set_once", "stop", "composite", "slot_owned",
-             "debugger_set", "handle", "publish", "asid_initializer", "boot_root_initializer"}
-SCOPED = {"asid_initializer", "boot_root_initializer"}
+             "debugger_set", "handle", "publish", "boot_default", "boot_root_initializer"}
+SCOPED = {"boot_root_initializer"}
 UNPROTECTED = {"none"}
 
 
@@ -174,67 +174,6 @@ def unprotected(row):
 def debugger_set_names(path=DEBUGGER_SET):
     lines = path.read_text(encoding="utf-8").splitlines()[1:]
     return {line.split("\t")[0] for line in lines if line.strip()}
-
-
-def asid_initializer_admitted(row, origin, sources=None, table=None, rules=None, structs=None):
-    """Only the two actual ASID words, after source/type/layout/caller evidence.
-
-    Privacy/no_copy and linear flow are compiler guarantees. This admission
-    retains a closed bootstrap mint/caller boundary, not a generic boot-cell
-    class or a proof of temporal uniqueness across assembly.
-    """
-    from check_asid_boot_config import PATH, ASID, WORDS, CALLERS, read_sources, source_problems, layout_problems
-    if (row['file'] != PATH or row['name'] not in WORDS or
-            (row['visibility'], row['qualifier'], row['type'], row['protection']) !=
-            ('private', '-', 'AsidBootWord', 'none')):
-        return False
-    import call_graph_table
-    from kernel_caller_facts import read_list, problems_in, controls_fail, ListError
-    from struct_layout_gdb import read_structs
-    try:
-        if sources is None:
-            sources = read_sources(ROOT)
-        if source_problems(sources):
-            return False
-        if structs is None:
-            structs = read_structs(pathlib.Path(origin).with_name('structs.tsv'))
-        if layout_problems(structs):
-            return False
-        if table is None:
-            table = call_graph_table.read(pathlib.Path(origin).with_name('callgraph.tsv'))
-        if not table:
-            return False
-        signatures = {
-            'asid_boot_writer_mint': (PATH, [], 'AsidInitWriter', {'mmu_off', 'unsafe'}),
-            'asid_boot_config_initialize': (PATH, ['writer: sink AsidInitWriter', 'bits: usize'], '-', {'mmu_off'}),
-            'asid_init': (ASID, [], '-', {'mmu_off', 'unsafe'}),
-            'asid_width_bits': (PATH, [], 'usize', set()),
-            'asid_highest_value': (PATH, [], 'usize', set()),
-        }
-        for name, (file, params, returns, declared) in signatures.items():
-            definitions = [r for r in table if r['name'] == name]
-            if len(definitions) != 1:
-                return False
-            actual = definitions[0]
-            if ((actual['file'], actual['params'], actual['returns']) != (file, params, returns)
-                    or set(actual['declared'].split(',')) - {'-'} != declared):
-                return False
-            if not declared and (actual['effects'] or actual['callees']):
-                return False
-        if any(call_graph_table.callee_name(value) in CALLERS
-               for entry in table for value in entry['values']):
-            return False
-        if rules is None:
-            rules = read_list()
-        for helper, allowed in CALLERS.items():
-            matches = [r for r in rules if r['helper'] == helper]
-            if len(matches) != 1 or matches[0]['allowed'] != allowed:
-                return False
-            if problems_in(matches[0], table) or controls_fail(matches[0], table):
-                return False
-        return True
-    except (OSError, ValueError, SystemExit, KeyError, StopIteration, ListError, call_graph_table.TableError):
-        return False
 
 
 def boot_root_initializer_admitted(row, origin, text):
@@ -349,8 +288,6 @@ def globals_of(tables, debugger_set=None):
                 if (row["name"] in debugger_set and row["protection"] in UNPROTECTED
                         and row["type"] in DEBUGGER_SET_TYPES):
                     row = dict(row, protection="debugger_set")
-                if asid_initializer_admitted(row, origin):
-                    row = dict(row, protection="asid_initializer")
                 if boot_root_initializer_admitted(row, origin, text):
                     row = dict(row, protection="boot_root_initializer")
                 key = (row["file"], row["name"])

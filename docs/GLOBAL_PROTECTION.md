@@ -22,22 +22,6 @@ source-use facts for each target. Handwritten assembly, debugger
 observations and the behavior of the reviewed wrappers have separate
 premises.
 
-The build also admits only `asid_boot_config.tkb::asid_bits` and
-`asid_last` as `asid_initializer`. Their raw compiler class is `none`.
-The exact library has private `no_copy` one-word payloads initialized to
-8/255, a private linear erased writer, a consuming two-word initializer and
-plain getters. Compiler rules reject consumer stores, whole-cell copies,
-forged/default writers and writer reuse or storage escape. The admission
-requires that exact source, the single mint/consumption in `asid_init`, its
-MMU-off caller order, actual compiled signatures/caller facts and the
-one-field offset-zero eight-byte layout on each platform. The linked normal
-and debug images separately retain the original symbols and file-backed
-8/255 bytes, so stopped debugger seeds still address the payload itself.
-Missing premises leave either word unprotected. The unsafe mint's uniqueness,
-library internals and assembly/CPU_ON timing remain trusted; linear flow
-proves one consumption per minted writer, not a whole boot epoch. This is
-not a generic initializer classification or a new language capability.
-
 The build admits only `address_space.tkb::address_space_backing_root0`
 as `boot_root_initializer`. Both platforms must show the private MMU-off
 initializer as the sole writer and the only source of a global address.
@@ -105,7 +89,7 @@ Tried in this order; an array `[T; N]` takes the class of `T`.
 | `atomic` (enum) | `Atomic(E)`: one AtomicWord holding a u8 enum's code, through `atomic_enum_store` / `atomic_enum_load` (#1159) |
 | `boot_once` | `BootOnce(T)`: written under one `BootPhase`, read after by `boot_once_get` |
 | `publish` | a `struct publish` record, when the global is `private` and every use of it in the program is `publish_store`, `publish_load` or `cache_clean` (#2138). The class rests on the uses of one program, so one kernel that reaches the global in another way is enough to refuse it |
-| `asid_initializer` (build admission only) | the two exact ASID boot words under the closed source, compiled caller/layout and linked-image checks above; raw tables cannot claim this class |
+| `boot_default` | `BootDefaultWord` as kernel/mm/asid_boot_config.tkb defines it (#2138): a word with an initial value, written before the MMU is on by a function that consumes a writer minted for that word, and read with a plain load. A read before the write is not detected, so the initial value must be safe for it. `BootOnce` is the normal choice |
 | `boot_root_initializer` (build admission only) | the exact root-0 storage under the compiled access, caller, layout and assembly checks above |
 | `handle` | an actual compiler-generated `IoHandle(T)` declaration from the region builtins; the maintained boot-attach policy below protects its address word, not the registers' own synchronization |
 | `set_once` | `SetOnce(T)` (kernel/lib/set_once.tkb, #1159): published once with the linear claim `set_once_claim`'s compare-exchange hands out, read after an acquire, at any time and with no lock |
@@ -1301,3 +1285,17 @@ crash report cleans its record for a debugger that reads memory past the
 caches. `scripts/check_exception_cpu_snapshots.py` still holds the crash
 record's writer and readers to their reviewed form. One row leaves the
 allow-list.
+
+### Words written before the MMU is on (2026-12-24)
+
+`asid_bits` and `asid_last` are `BootDefaultWord`s, class `boot_default`
+(#2138), which replaces the build admission `asid_initializer`. `BootOnce`
+does not fit them: its write is an atomic store, which the MMU-off window
+refuses, and its reader stops on a word that is not written yet. Each write
+now consumes a writer minted for that word's address, so a writer of one word
+cannot set the other. The mint stays trusted, with one caller. The two symbols
+keep their size, their place in the file and their initial values 8 and 255.
+
+`address_space_backing_root0` does not fit and keeps its build admission. It
+is a record, not a word; assembly takes the address of its first part to clean
+it from the caches; and its second part is written after the MMU is on.

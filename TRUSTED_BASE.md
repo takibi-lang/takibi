@@ -692,20 +692,19 @@ rules globally.
   and manual-mint lifetime.
 - ASID hardware configuration uses two private `no_copy` words in
   `kernel/mm/asid_boot_config.tkb`, preserving their 8/255 initial
-  payloads and debugger-visible symbols. A private linear erased writer is
-  minted by the unsafe MMU-off bootstrap boundary and consumed to set both
-  words. Existing privacy/no-copy/view/linear checks protect consumers;
-  `scripts/check_asid_boot_config.py` binds the exact small library, single
-  mint/consumption and primary initialization order. Compiled caller facts
-  confine the mint/setter to `asid_init` and it to `kernel_mmu_init`, with
-  function-value and non-vacuity controls. Layout facts and
+  payloads and debugger-visible symbols. Each write consumes a private
+  linear writer minted, `unsafe`, for that word's address. Existing privacy/no-copy/view/linear checks protect consumers;
+  `scripts/check_asid_boot_config.py` binds the exact small library, its
+  two mints and the primary initialization order. `scripts/allowed_callers.tsv`
+  confines the mint to `asid_boot_config_initialize`, that to `asid_init` and
+  it to `kernel_mmu_init`. Layout facts and
   `scripts/buildcheck_asid_boot_config.py` bind actual normal/debug linked
   symbols, one-word offset-zero payloads and defaults; its separate-file API
   controls exercise the real private types.
-  `asid_initializer` is a scoped build admission only. The library internals,
+  The class `boot_default` is the compiler's. The library internals,
   uniqueness of the unsafe mint, assembly boot order before CPU_ON and
-  stopped debugger stores remain trusted. One consumed writer does not prove
-  a unique initialization epoch. Reads remain plain loads without readiness
+  stopped debugger stores remain trusted. A read before the write is not
+  detected and gives the initial value. Reads remain plain loads without readiness
   checks; dynamic ASID allocation/generation/rollover retain their existing
   separate LockedCell and stopped-machine protocol.
 - WorldStop's private generation uses the existing AtomicWord, like its

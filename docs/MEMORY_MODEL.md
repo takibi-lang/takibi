@@ -201,11 +201,15 @@ need the reader to know the order in which borrows start.
 
 ## 5. Rules for storage and authorities
 
-**S1. Shared storage needs an authority.** A mutable global must be one of:
-atomic, protected by `guarded_by`, per-CPU, a region or pool, a `Place`, or
-initialized once. A plain `let mut` global is banned in every program,
-`linux_user/` included. A global that assembly or a debugger must see is
-touched only inside `unsafe`.
+**S1. Shared storage needs an authority.** A mutable global must be
+protected, and the compiler's table of classes is the definition of
+protected: a global whose class is `none` is a plain global. `--facts` writes
+the class of each global, and the "Classes" table of
+[GLOBAL_PROTECTION.md](GLOBAL_PROTECTION.md) says what each one means: atomic,
+under a lock, per-CPU, a region or pool, a `Place`, written once, a published
+record, and the others there. A plain `let mut` global is banned in every
+program, `linux_user/` included. A global that assembly or a debugger must see
+is touched only inside `unsafe`.
 
 **S2. What each authority gives.**
 
@@ -562,7 +566,7 @@ still let some programs through; they are in the issue tracker, not here.
 | B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
 | E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected. A write or a second exclusive borrow is not: `put(&v, set(&v, 6))` compiles | #2135, #2136 |
-| S1 no plain globals | not enforced by the compiler. The kernel has a build check | #2138 |
+| S1 no plain globals | not enforced by the compiler. The kernel has a build check, which refuses the class `none` outside its allow-list and grants two classes the compiler does not: `debugger_set`, to one word, and `boot_root_initializer`, to one record | #2138 |
 | S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
 | S3 reused slots | not enforced: reading a fresh slot compiles | #2139 |
 | S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |

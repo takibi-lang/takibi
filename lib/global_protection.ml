@@ -18,6 +18,10 @@
      only between acquiring and releasing the struct's own TaskMutex. A
      struct of that name defined anywhere else is not this one;
    - `Place(T)` -> place;  `BootOnce(T)` -> boot_once (#1013);
+   - `BootDefaultWord`, the struct kernel/mm/asid_boot_config.tkb defines, ->
+     boot_default (GitHub issue #2138): an initial value, and one write per
+     minted writer before the MMU is on. A struct of that name defined
+     anywhere else is not this one;
    - compiler-generated `IoHandle(T)` -> handle (#1159); the maintained
      attach boundary is checked by check_io_handle_boot_phase.py;
    - `SetOnce(T)` -> set_once (#1159);
@@ -47,6 +51,9 @@ let format_version = 4
 
 (* The one file whose InitOnce is the lock-protected one (GitHub issue #1418). *)
 let init_once_file = "kernel/lib/init_once.tkb"
+
+(* The one file whose BootDefaultWord is the boot-written word (#2138). *)
+let boot_default_file = "kernel/mm/asid_boot_config.tkb"
 
 let columns = [ "file"; "line"; "name"; "visibility"; "qualifier"; "type"; "protection" ]
 
@@ -292,7 +299,7 @@ let write_table (out : out_channel) (prog : toplevel list) =
   let published_only = published_only (collect_uses prog) in
   (* Plain struct fields by name, and the structs a protocol generated. *)
   let fields = Hashtbl.create 256 and protocol = Hashtbl.create 16 in
-  let init_once_here = ref false in
+  let init_once_here = ref false and boot_default_here = ref false in
   let handles = ref HandleNames.empty in
   List.iter (function
     | StructDef (name, fs, _, _, _, loc) ->
@@ -300,11 +307,13 @@ let write_table (out : out_channel) (prog : toplevel list) =
         if source_file_of_loc loc = Ast.builtin_region_file
            && String.starts_with ~prefix:"IoHandle__" name then
           handles := HandleNames.add name !handles;
-        if name = "InitOnce"
-           && (let f = source_file_of_loc loc in
-               f = init_once_file
-               || String.ends_with ~suffix:("/" ^ init_once_file) f) then
+        let defined_in file =
+          let f = source_file_of_loc loc in
+          f = file || String.ends_with ~suffix:("/" ^ file) f in
+        if name = "InitOnce" && defined_in init_once_file then
           init_once_here := true;
+        if name = "BootDefaultWord" && defined_in boot_default_file then
+          boot_default_here := true;
         if String.starts_with ~prefix:Device_protocol_registry.prefix
              (source_file_of_loc loc)
         then Hashtbl.replace protocol name ()
@@ -336,6 +345,7 @@ let write_table (out : out_channel) (prog : toplevel list) =
     else if Per_cpu_registry.is_store n then "per_cpu"
     else if Dma_fixed_registry.is_fixed n then "dma_fixed"
     else if n = "InitOnce" && !init_once_here then "lock"
+    else if n = "BootDefaultWord" && !boot_default_here then "boot_default"
     else if Hashtbl.mem protocol n then "protocol"
     else if List.mem n seen then "none"
     else match Hashtbl.find_opt fields n with

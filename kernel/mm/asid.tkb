@@ -48,8 +48,8 @@
 //   (AArch64 has no exclusives on Device-typed memory, which is what
 //   everything is until the MMU is on) and unnecessary (PSCI has not been
 //   asked for a second core yet).
-// - Hardware width and limit live behind the private no_copy payloads in
-//   asid_boot_config.tkb. asid_init consumes its erased initializer writer;
+// - Hardware width and limit are the two BootDefaultWords of
+//   asid_boot_config.tkb, written once by asid_init's call;
 //   the existing getters remain plain loads. Mint uniqueness and boot order
 //   remain the reviewed source/caller boundary, not a whole-epoch proof.
 // - Every production dynamic-root activation is split into preparation and
@@ -124,9 +124,8 @@ private let mut asid_cell: LockedCell(AsidState);
 // mapped yet (see kernel/MEMORY_MAP.md's note on that window).
 fn asid_init() !{mmu_off, unsafe} {
     // No mutex_init for the cell's lock; see kernel/lib/mutex.tkb.
-    let writer = asid_boot_writer_mint();
     // 1 << 16 is 65536 numbers, of which 65535 are assignable.
-    asid_boot_config_initialize(writer, mmu_asid_bits());
+    asid_boot_config_initialize(mmu_asid_bits());
     // locked_cell_load_boot, not locked_cell_value: this runs with the
     // MMU off, where spin_lock is unavailable by architecture rather than
     // by choice (no exclusives on Device-typed memory) and unnecessary

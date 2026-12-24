@@ -6235,6 +6235,27 @@ fn ordinary() -> usize {
         (row "kernel/lib/init_once.tkb");
       Alcotest.(check (option string)) "a same-named struct elsewhere" (Some "none")
         (row "kernel/other.tkb"));
+  Alcotest.test_case "global protection: BootDefaultWord from asid_boot_config.tkb is boot_default (#2138)" `Quick
+    (fun () ->
+      let row file =
+        Compilation_state.reset ();
+        let lexbuf = Lexing.from_string
+            "struct no_copy BootDefaultWord { private value: usize; }\n\
+             private let mut bits: BootDefaultWord = { 8 };\n\
+             fn main() -> usize { return 0; }\n" in
+        Lexing.set_filename lexbuf file;
+        let prog = Parser.program Lexer.read lexbuf in
+        let table = Filename.temp_file "globals" ".tsv" in
+        Out_channel.with_open_bin table (fun oc -> Global_protection.write_table oc prog);
+        let text = In_channel.with_open_bin table In_channel.input_all in
+        Sys.remove table;
+        List.find_map (fun r -> match String.split_on_char '\t' r with
+          | _ :: _ :: "bits" :: rest -> Some (List.nth rest 3) | _ -> None)
+          (String.split_on_char '\n' text) in
+      Alcotest.(check (option string)) "the boot-written word" (Some "boot_default")
+        (row "kernel/mm/asid_boot_config.tkb");
+      Alcotest.(check (option string)) "a same-named struct elsewhere" (Some "none")
+        (row "kernel/other.tkb"));
   Alcotest.test_case "global protection: only generated IoHandle declarations are handles" `Quick
     (fun () ->
       let classify file =

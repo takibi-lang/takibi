@@ -1,43 +1,66 @@
-// The ASID hardware configuration has one initializer and plain readers.
-// This source boundary keeps allocator consumers out of its private payloads;
-// no_copy also prevents replacing a word through a default-constructed copy.
-// The two symbols keep their original one-word layout and initial values for
-// MMU-off boot and stopped debugger injection.
+// The ASID hardware configuration: two words with an initial value, written
+// once before the MMU is on, with plain loads for readers (GitHub issue #2138).
 //
-// Current limitations (2026-11-10):
-// - The unsafe mint asserts the one primary MMU-off initialization window.
-//   Its unique caller and exact consuming initializer are build-checked;
-//   linear flow prevents reuse of one writer, not a second unsafe mint.
-// - Library internals, entry assembly and initialization before CPU_ON remain
-//   trusted. This is not a type-level proof of the whole boot epoch.
-// - Readers are plain loads, including before initialization (8/255). There
-//   is no readiness word, lock, atomic instruction or read-before-init stop.
+// BootDefaultWord is the write-once form for a value that BootOnce cannot
+// hold (kernel/lib/boot_once.tkb): BootOnce's write needs an atomic store,
+// which the MMU-off window refuses, and its reader stops the CPU on a word
+// that is not written yet. BootOnce stays the normal choice. Use this type
+// only when both hold:
+//   - the write is in the MMU-off window, before another core runs;
+//   - the initial value is safe for a reader that comes before the write,
+//     because nothing detects such a read.
+// Each write consumes a BootDefaultWriter of that word's address, so one
+// mint is one write of one word. The mint is a trusted site.
+//
+// The type is declared beside its words because a struct with a private
+// field can be given an initial value only in the file that declares it.
+//
+// Current limitations (2026-12-24):
+// - THE MINT IS TRUSTED. It asserts the primary MMU-off window: `mmu_off`
+//   keeps exclusives out of the functions here, but does not refuse a call
+//   made with the MMU on. Its one caller is build-checked; the types prevent
+//   a second use of a writer, not a second mint.
+// - A READ BEFORE THE WRITE IS NOT DETECTED and gives the initial value. No
+//   caller of the getters runs before asid_init today; nothing checks it.
+// - Code in this file can reach a word's private value without a writer.
+//   The exact text of the file is build-checked.
+// - Entry assembly and the order before CPU_ON remain trusted.
 // - External debugger writes remain trusted and require stopped CPUs. Linked
 //   image checks bind both symbols to their offset-zero eight-byte payloads.
 
-struct no_copy AsidBootWord {
+struct no_copy BootDefaultWord {
     private value: usize;
 }
 
-private linear view AsidInitWriter;
+private linear view BootDefaultWriter[cell: addr];
 
-// Every AArch64 implementation has at least eight ASID bits. Preserve that
-// architectural floor before the hardware query supplies the final width.
-private let mut asid_bits: AsidBootWord = { 8 };
-private let mut asid_last: AsidBootWord = { 255 };
+// Safe before the write: every AArch64 implementation has at least eight
+// ASID bits, so 8 and 255 name numbers the hardware has.
+private let mut asid_bits: BootDefaultWord = { 8 };
+private let mut asid_last: BootDefaultWord = { 255 };
 
-fn asid_boot_writer_mint() -> AsidInitWriter !{mmu_off, unsafe} {
-    return view AsidInitWriter;
+private fn boot_default_writer_mint(cell: &BootDefaultWord @ id)
+        -> BootDefaultWriter[id] !{mmu_off, unsafe} {
+    return view BootDefaultWriter[id];
 }
 
-fn asid_boot_config_initialize(writer: sink AsidInitWriter, bits: usize) !{mmu_off} {
+private fn boot_default_set(cell: &mut BootDefaultWord @ id,
+                            writer: sink BootDefaultWriter[id],
+                            value: usize) !{mmu_off} {
+    (*cell).value = value;
+}
+
+fn asid_boot_config_initialize(bits: usize) !{mmu_off, unsafe} {
     // GitHub issue #1927: AArch64 reports 8 or 16 bits and Sv32 at most 9;
     // a wider report keeps the architectural floor rather than shift by it.
     if (bits > 16) { return; }
-    asid_bits.value = bits;
-    asid_last.value = (1 << bits) - 1;
+    let bits_writer = boot_default_writer_mint(&asid_bits);
+    let last_writer = boot_default_writer_mint(&asid_last);
+    boot_default_set(&asid_bits, bits_writer, bits);
+    boot_default_set(&asid_last, last_writer, (1 << bits) - 1);
 }
 
+// Plain loads, with no call: the ASID allocator reads them under its lock.
 fn asid_width_bits() -> usize {
     return asid_bits.value;
 }

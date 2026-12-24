@@ -212,35 +212,40 @@ fn plain_consumer() -> usize { return asid_highest_value(); }
 fn main() !{mmu_off, unsafe} {
     let before: usize = asid_width_bits();
     let before_limit: usize = asid_highest_value();
-    let writer = asid_boot_writer_mint();
-    asid_boot_config_initialize(writer, hardware_width());
+    asid_boot_config_initialize(hardware_width());
     let after: usize = asid_width_bits();
     let after_limit: usize = asid_highest_value();
 }
 '''
+# From another file: neither a word, its value, its mint nor its set is reached.
 NEGATIVE = (
     ('private-global', 'fn main() { asid_bits.value = 16; }', 'is a private global'),
-    ('private-field', 'fn main() { let mut cell: AsidBootWord; cell.value = 16; }',
-     "field 'AsidBootWord.value' is private"),
-    ('whole-copy', 'fn main() { let mut cell: AsidBootWord; let mut copy: AsidBootWord = cell; }',
+    ('private-field', 'fn main() { let mut cell: BootDefaultWord; cell.value = 16; }',
+     "field 'BootDefaultWord.value' is private"),
+    ('whole-copy', 'fn main() { let mut cell: BootDefaultWord; let mut copy: BootDefaultWord = cell; }',
      'cannot be copied by value'),
-    ('whole-replace', 'fn main() { let mut cell: AsidBootWord; let mut other: AsidBootWord; cell = other; }',
+    ('whole-replace', 'fn main() { let mut cell: BootDefaultWord; let mut other: BootDefaultWord; cell = other; }',
      'cannot be assigned as a whole'),
-    ('forged-view', 'fn main() { let writer = view AsidInitWriter; asid_boot_config_initialize(writer, 16); }',
-     "cannot mint private view 'AsidInitWriter'"),
-    ('default-view', 'fn main() { let mut writer: AsidInitWriter; asid_boot_config_initialize(writer, 16); }',
-     "cannot default-construct private ownership-bearing type 'AsidInitWriter'"),
-    ('reused-view', 'fn main() !{mmu_off, unsafe} { let writer = asid_boot_writer_mint(); '
-     'asid_boot_config_initialize(writer, 16); asid_boot_config_initialize(writer, 8); }',
+    ('forged-view', 'let mut own: BootDefaultWord; fn main() { let writer = view BootDefaultWriter[&own]; }',
+     "cannot mint private view 'BootDefaultWriter'"),
+    ('private-mint', 'let mut own: BootDefaultWord; fn main() !{mmu_off, unsafe} '
+     '{ let writer = boot_default_writer_mint(&own); }',
+     "private function"),
+)
+# Appended to a copy of the library: what the types refuse beside the words.
+INSIDE = (
+    ('reused-writer', 'fn main() !{mmu_off, unsafe} { let writer = boot_default_writer_mint(&asid_bits); '
+     'boot_default_set(&asid_bits, writer, 16); boot_default_set(&asid_bits, writer, 8); }',
      "linear value 'writer' was already consumed"),
-    ('global-view', 'let mut escaped: AsidInitWriter; fn main() {}',
+    ('other-word', 'fn main() !{mmu_off, unsafe} { let writer = boot_default_writer_mint(&asid_bits); '
+     'boot_default_set(&asid_last, writer, 16); }',
+     'asid_last'),
+    ('unused-writer', 'fn main() !{mmu_off, unsafe} { let writer = boot_default_writer_mint(&asid_bits); }',
+     'never consumed'),
+    ('no-writer', 'fn main() !{mmu_off, unsafe} { boot_default_set(&asid_bits, 16); }',
+     'boot_default_set'),
+    ('global-writer', 'let mut escaped: BootDefaultWriter[&asid_bits]; fn main() {}',
      'cannot hold an erased view'),
-    ('address-view', 'fn main() !{mmu_off, unsafe} { let writer = asid_boot_writer_mint(); '
-     'let address = &writer; asid_boot_config_initialize(writer, 16); }',
-     'cannot take the address of erased view'),
-    ('cast-view', 'fn main() !{mmu_off, unsafe} { let writer = asid_boot_writer_mint(); '
-     'let value: usize = writer as usize; asid_boot_config_initialize(writer, 16); }',
-     'cannot cast erased view'),
 )
 
 
@@ -248,9 +253,14 @@ def api(compiler):
     accepted, rejected = 0, 0
     with tempfile.TemporaryDirectory(prefix='takibi-asid-api-') as temporary:
         work = Path(temporary)
-        for name, body, diagnostic in (('valid', POSITIVE, ''), *NEGATIVE):
+        library = (ROOT / PATH).read_text(encoding='ascii')
+        consumer = f'use "{ROOT / PATH}";\n'
+        for prefix, name, body, diagnostic in (
+                (consumer, 'valid', POSITIVE, ''),
+                *((consumer, *case) for case in NEGATIVE),
+                *((library, *case) for case in INSIDE)):
             source = work / (name + '.tkb')
-            source.write_text(f'use "{ROOT / PATH}";\n' + body + '\n', encoding='ascii')
+            source.write_text(prefix + body + '\n', encoding='ascii')
             result = subprocess.run(
                 [str(compiler.resolve()), str(source), '--target', 'aarch64-none-elf',
                  '--cpu', 'cortex-a53', '--internal-allow-unused', '-o', str(work / (name + '.o'))],
