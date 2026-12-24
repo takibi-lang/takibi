@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2618 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2622 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,7 +69,7 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 296 |
+| class `worker-slip` (a slip in a worker's own procedure) | 299 |
 | class `not-a-defect` (the row records no defect) | 81 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
@@ -84,7 +84,7 @@ every total and trend below leaves them out.
 | linux_user | 24 |
 | model | 53 |
 | test | 525 |
-| tooling | 611 |
+| tooling | 612 |
 | docs | 102 |
 | hardware | 13 |
 | other | 34 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 786 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1537 |
+| review | 1538 |
 | design | 11 |
 
 ### Prevention rung
@@ -111,7 +111,7 @@ every total and trend below leaves them out.
 | type system | 450 |
 | compiler lint | 21 |
 | model check | 69 |
-| build check | 797 |
+| build check | 798 |
 | test | 582 |
 | none | 630 |
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 249 | 136 | 6 | 10 | 124 | 237 | 26 | 5 | 9 | 0 | 0 | 802 |
+| 2026-12 | 249 | 136 | 6 | 10 | 124 | 238 | 26 | 5 | 9 | 0 | 0 | 803 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 6 | 2 | 173 | 7 | 21 | 582 | 1 | 802 |
+| 2026-12 | 10 | 6 | 2 | 173 | 7 | 21 | 583 | 1 | 803 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 184 | 10 | 12 | 247 | 203 | 146 | 802 |
+| 2026-12 | 184 | 10 | 12 | 248 | 203 | 146 | 803 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -666,3 +666,7 @@ every total and trend below leaves them out.
 | D3583 | 2026-12-24 | worker-slip | a new test in linux_user/mem printed numbers without the use line of the print file | build check | #2343 |
 | D3584 | 2026-12-24 | worker-slip | the check of C library names read pos_fname directly and its test used an LLVM binding that corrupts the heap on an empty result | build check | #2343 |
 | D3585 | 2026-12-24 | compiler | with two rules together no program could publish a record behind a raw pointer in place: `publish_begin(&p.record)` asked for `unsafe`, which was called unnecessary around the argument and hid the token from the commit check around the call | test | #2137,#2159 |
+| D3703 | 2026-12-24 | tooling | the Makefile kept util-linux-misc in a file without its revision, so after a changed pin a warm tree went on with the old package and no message | build check | #2470 |
+| D3704 | 2026-12-24 | worker-slip | the first draft of fixture_sources.py read an .apk with tarfile's stream mode, which reads only the first of its gzip streams, and refused every package as without .PKGINFO | test | #1533 |
+| D3705 | 2026-12-24 | worker-slip | a new control patched its text with str.replace(..., 1), which can move to another place without notice, instead of replace_once | build check | #1533 |
+| D3706 | 2026-12-24 | worker-slip | a loop in check_pinned_downloads.py main() reused the name of the variable that held the text of fetch_pinned.sh, so the control that takes out its sha256 check patched another script; the first round of hand-made mutations then counted that crash as a refusal | test | #1533 |
