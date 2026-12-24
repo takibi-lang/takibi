@@ -3210,3 +3210,15 @@ over its 32 KiB alignment again, and the allocator has 791 pages where it had
 the many short copies and a symbol that the call graph and stack checks would
 have to know. For that, boot and five slides take 61.0 million instructions on
 QEMU where they took 90.1. Adopted.
+
+## #2155, #2201, #2206 and #2511 on riscv32 (linked images)
+
+arm64: text grows by 80 bytes in the QEMU kernel and by 144 in the RPi5 kernel,
+from fdt.tkb and setitimer; no data or BSS object is added, and the RPi5 BSS is
+4096 bytes smaller by where its padding falls. riscv32: u64 arithmetic in setitimer and fdt.tkb, and constants
+that the ConstantHoisting pass no longer shares, take 1732 bytes of text more in
+the core image and in the slides image (measured on the linked files). BSS and
+data keep their size. The timer interval in a process record is 8 bytes for 4;
+the pool still puts 7 records in a chunk of 4 pages, and the core image keeps its
+943 allocator pages and 108 processes. The stack offset in tp (#2511) replaces a shift in the overflow path.
+Adopted.
