@@ -2598,3 +2598,15 @@ and by 16 on RPi5. The same sources compiled without and with the last three
 changes differ in those two functions only. No data, storage or allocation
 changes beyond #2272's, so the pool measurement of the previous review is
 reused.
+
+## #1986, #2007, #2418, #2419 duplicated sockets, execveat, atomic region claims (linked images)
+
+Against eccdbe430, `scripts/space_delta.py`: test text grows by 1536 bytes on
+QEMU and 872 on the RPi5, production text by 1344 and 680. Initialized data,
+BSS and `usable_ram_start` are the same in every image. Each claimed array's
+flag grows from 1 to 8 bytes (10 on QEMU, 21 on the RPi5); the growth stays in
+the padding of the same BSS span. No new allocation class: a duplicated socket
+takes a descriptor slot, as a duplicated file does. The boot's exec-at check
+raises the peak of descriptor blocks past one chunk, so the pool keeps one
+empty chunk at the end, which the page balance now counts; the disk image keeps
+136 free blocks. riscv32: three trap counters become atomic words. Adopted.
