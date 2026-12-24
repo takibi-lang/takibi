@@ -31277,8 +31277,8 @@ fn check() {
          | None -> Alcotest.failf "expected %S after instruction %d in:\n%s"
                      want !pos text)
          ["andi t0, a0, -0x20"; "cbo.clean (t0)"; "addi t0, t0, 0x20";
-          "fence"; "fence w, ow";
-          "cbo.flush (t0)"; "fence"; "fence w, ow";
+          "fence"; "fence ow, ow";
+          "cbo.flush (t0)"; "fence"; "fence ow, ow";
           "fence ir, iorw"; "cbo.inval (t0)"; "fence"; "fence ir, iorw"]);
 
   Alcotest.test_case "issue #1867: riscv32 DMA cache builtins need +zicbom" `Quick
@@ -31970,7 +31970,7 @@ fn check() {
          | None -> Alcotest.fail "codegen_barriers_riscv was not emitted"
        in
        let ir = Llvm.string_of_llvalue fn in
-       Alcotest.(check bool) "publish fence w,ow" true (contains_substring ir "fence w, ow");
+       Alcotest.(check bool) "publish fence ow,ow" true (contains_substring ir "fence ow, ow");
        Alcotest.(check bool) "consume fence ir,iorw" true (contains_substring ir "fence ir, iorw");
        (* GitHub issue #1557: now refused at type check, not codegen. *)
        expect_type_error

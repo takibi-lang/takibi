@@ -4872,7 +4872,7 @@ before its later ones as a device sees them; `dma_consume()` orders the read
 that observed a completion before the CPU's later reads of the buffer. They
 are lowered per target (ARM/AArch64
 lower to `DSB SY`; AMD64 to `MFENCE`; RISC-V uses direction-preserving
-fences: `fence w, ow` to publish and `fence ir, iorw` to consume, so that an index
+fences: `fence ow, ow` to publish and `fence ir, iorw` to consume, so that an index
 or a completion word in main memory is ordered like a device register,
 GitHub issue #2179). Cache-aware: `dma_prepare_tx(ptr, len)`, `dma_prepare_rx(ptr,
 len)`, `dma_finish_rx(ptr, len)` (Cortex-M7 rounds to 32-byte cache

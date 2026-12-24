@@ -1161,10 +1161,12 @@ let emit_device_barrier kind =
   end else if starts_with triple "riscv32" || starts_with triple "riscv64" then begin
     (* GitHub issue #2179: an index or a completion word may be in main
        memory as well as in a device register, so memory accesses are in both
-       sets. The consume fence also stands before the cbo.inval of
+       sets. The publish fence has device output in both sets too (#2485): a
+       store to a device register before it is ordered like one to memory.
+       The consume fence also stands before the cbo.inval of
        dma_finish_rx, which only a FENCE orders after the completion read. *)
     let asm = match kind with
-      | DmaPublish -> "fence w, ow"
+      | DmaPublish -> "fence ow, ow"
       | DmaConsume -> "fence ir, iorw"
     in
     let inline = const_inline_asm void_fn asm "~{memory}" true false in
