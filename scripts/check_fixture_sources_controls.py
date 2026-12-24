@@ -16,6 +16,7 @@ import tempfile
 from pathlib import Path
 
 import fixture_sources as sources
+from control_patch import replace_once
 from pass_line import CaseCount, report_pass
 
 CASES = CaseCount()
@@ -23,6 +24,8 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 BASE = "https://example.invalid/alpine/v3.24/main/aarch64/"
 UPSTREAM = b"upstream archive"
 PATCH = b"a patch\n"
+LIBRARY = b"library archive"
+LINKED = {"tool": (("main/lib", "a reason"),)}
 
 
 def sha512(data: bytes) -> str:
@@ -65,6 +68,12 @@ sha512sums="
 '''
 
 
+def library_text() -> str:
+    return ('pkgname=lib\npkgver=2.0\npkgrel=0\n'
+            'source="https://example.invalid/lib-$pkgver.tar.gz"\n'
+            f'sha512sums="\n{sha512(LIBRARY)}  lib-2.0.tar.gz\n"\n')
+
+
 def segment(name: str, data: bytes, end: bool) -> bytes:
     """One gzip stream of an .apk; only the last has the tar end blocks."""
     out = io.BytesIO()
@@ -92,6 +101,8 @@ class World:
         self.web = {BASE + f"{name}-1.2.3-r4.apk": apk(name) for name in ("tool", "tool-extra")}
         self.pins = [(url, hashlib.sha256(data).hexdigest()) for url, data in self.web.items()]
         self.web["https://example.invalid/v1.2/tool-1.2.3.tar.gz"] = UPSTREAM
+        self.web["https://example.invalid/lib-2.0.tar.gz"] = LIBRARY
+        self.library = {"APKBUILD": ("0644", library_text().encode())}
         self.aports = {"APKBUILD": ("0644", apkbuild_text().encode()),
                        "fix.patch": ("0644", PATCH), "tool.confd": ("0644", b""),
                        "tool.post-install": ("0755", b"#!/bin/sh\n")}
@@ -103,13 +114,13 @@ class World:
             raise sources.Problem(f"cannot fetch {url}")
         return self.web[url]
 
-    def read_aports(self, commit: str, directory: str) -> dict:
-        if (commit, directory) != (COMMIT, "main/tool"):
-            raise sources.Problem(f"no {directory} at {commit}")
-        return dict(self.aports)
+    def read_aports(self, commit: str, places: list) -> dict:
+        if (commit, places) != (COMMIT, ["main/lib", "main/tool"]):
+            raise sources.Problem(f"no {places} at {commit}")
+        return {"main/lib": dict(self.library), "main/tool": dict(self.aports)}
 
     def collect(self, directory: Path) -> bytes:
-        sources.collect(directory, self.pins, self.fetch, self.read_aports)
+        sources.collect(directory, self.pins, self.fetch, self.read_aports, LINKED)
         return (directory / sources.MANIFEST).read_bytes()
 
 
@@ -153,19 +164,30 @@ def swap_source(directory: Path) -> None:
     """Another archive under the right name, with the manifest made to agree."""
     data = b"another archive!"
     (directory / "tool-1.2.3.tar.gz").write_bytes(data)
-    edit(directory, lambda manifest: manifest["sources"][0]["upstream"][0].update(
+    edit(directory, lambda manifest: manifest["sources"][1]["upstream"][0].update(
         sha256=hashlib.sha256(data).hexdigest(), sha512=sha512(data)))
 
 
 def drop_patch(directory: Path) -> None:
     """An aports archive without a patch, with the manifest made to agree."""
-    path = next(directory.glob("aports-*.tar"))
+    path = directory / "aports-tool-0123456789ab.tar"
     files = sources.unpack(path.read_bytes())
     del files["fix.patch"]
     data = sources.pack(files)
     path.write_bytes(data)
-    edit(directory, lambda manifest: manifest["sources"][0]["aports"].update(
+    edit(directory, lambda manifest: manifest["sources"][1]["aports"].update(
         sha256=hashlib.sha256(data).hexdigest(), size=len(data)))
+
+
+def drop_library(directory: Path, name_too: bool) -> None:
+    """A directory and manifest that agree, without the linked library."""
+    def change(manifest: dict) -> None:
+        manifest["sources"].pop(0)
+        if name_too:
+            manifest["packages"][0]["linked"].clear()
+    edit(directory, change)
+    (directory / "aports-lib-0123456789ab-linked.tar").unlink()
+    (directory / "lib-2.0.tar.gz").unlink()
 
 
 def link_package(directory: Path) -> None:
@@ -179,8 +201,8 @@ CHECK_CASES = (
      lambda d: (d / "tool-1.2.3-r4.apk").unlink()),
     ("missing upstream archive", "tool-1.2.3.tar.gz is missing",
      lambda d: (d / "tool-1.2.3.tar.gz").unlink()),
-    ("missing aports archive", "aports-tool-1.2.3-r4-0123456789ab.tar is missing",
-     lambda d: next(d.glob("aports-*.tar")).unlink()),
+    ("missing aports archive", "aports-tool-0123456789ab.tar is missing",
+     lambda d: (d / "aports-tool-0123456789ab.tar").unlink()),
     ("missing manifest", "manifest.json is missing",
      lambda d: (d / sources.MANIFEST).unlink()),
     ("changed package", "tool-1.2.3-r4.apk does not have the sha256",
@@ -189,9 +211,19 @@ CHECK_CASES = (
      lambda d: (d / "tool-1.2.3.tar.gz").write_bytes(b"upstream Archive")),
     ("wrong hash in the manifest", "tool-1.2.3-r4.apk does not have the sha256",
      lambda d: edit(d, lambda m: m["packages"][0].update(sha256="0" * 64))),
-    ("package without its source", "tool-1.2.3-r4.apk has no source", drop_source),
+    ("package without its source", "tool-1.2.3-r4.apk has no recorded source main/tool", drop_source),
     ("wrong source, manifest agrees", "does not have the sha512 of the APKBUILD", swap_source),
     ("patch left out, manifest agrees", "fix.patch is missing", drop_patch),
+    ("linked library without its source", "has no inferred source main/lib",
+     lambda d: drop_library(d, False)),
+    ("linked library not named", "does not name the linked main/lib",
+     lambda d: drop_library(d, True)),
+    ("linked archive missing", "lib-2.0.tar.gz is missing",
+     lambda d: (d / "lib-2.0.tar.gz").unlink()),
+    ("inferred revision called recorded", "has no inferred source main/lib",
+     lambda d: edit(d, lambda m: m["sources"][0].update(revision="recorded"))),
+    ("inferred library called recorded", "not the one that the files give",
+     lambda d: edit(d, lambda m: m["packages"][0]["linked"][0].update(revision="recorded"))),
     ("a symbolic link", "tool-1.2.3-r4.apk is missing", link_package),
     ("extra file", "notes.txt is not in the manifest",
      lambda d: (d / "notes.txt").write_bytes(b"x")),
@@ -227,10 +259,13 @@ UPSTREAM_CASES = (
     ("package removed upstream", "cannot fetch", lambda w: w.web.pop(w.pins[0][0])),
     ("wrong upstream bytes", "does not have the sha512",
      lambda w: w.web.update({"https://example.invalid/v1.2/tool-1.2.3.tar.gz": b"other"})),
+    ("linked archive removed upstream", "cannot fetch",
+     lambda w: w.web.pop("https://example.invalid/lib-2.0.tar.gz")),
     ("changed patch", "fix.patch does not have the sha512",
      lambda w: w.aports.update({"fix.patch": ("0644", b"other")})),
     ("APKBUILD of another version", "the APKBUILD is of 1.2.4-r4",
-     lambda w: w.aports.update({"APKBUILD": ("0644", apkbuild_text(version="1.2.4").encode())})),
+     lambda w: (w.aports.update({"APKBUILD": ("0644", apkbuild_text(version="1.2.4").encode())}),
+                w.web.update({"https://example.invalid/v1.2/tool-1.2.4.tar.gz": UPSTREAM}))),
 )
 
 
@@ -240,12 +275,13 @@ def main() -> int:
         world = World()
         good = root / "good"
         manifest = world.collect(good)
-        found = sources.check(good, world.pins)[1]
+        found = sources.check(good, world.pins, LINKED)[1]
         expect("collected directory", not found, f"refused: {found}")
         expect("contents", sorted(p.name for p in good.iterdir()) == [
-            "aports-tool-1.2.3-r4-0123456789ab.tar", "manifest.json", "tool-1.2.3-r4.apk",
+            "aports-lib-0123456789ab-linked.tar", "aports-tool-0123456789ab.tar",
+            "lib-2.0.tar.gz", "manifest.json", "tool-1.2.3-r4.apk",
             "tool-1.2.3.tar.gz", "tool-extra-1.2.3-r4.apk"], f"{sorted(good.iterdir())}")
-        expect("one fetch for each file", len(world.asked) == 3, f"asked {world.asked}")
+        expect("one fetch for each file", len(world.asked) == 4, f"asked {world.asked}")
 
         again = World()
         again.pins.reverse()
@@ -260,17 +296,26 @@ def main() -> int:
             copy = root / "case" / "files"
             shutil.copytree(good, copy)
             change(copy)
-            found = sources.check(copy, world.pins)[1]
+            found = sources.check(copy, world.pins, LINKED)[1]
             expect(name, any(message in item for item in found),
                    f"expected {message!r}, got {found}")
             shutil.rmtree(copy.parent)
 
         newer = [(world.pins[0][0], "1" * 64), world.pins[1]]
-        found = sources.check(good, newer)[1]
+        found = sources.check(good, newer, LINKED)[1]
         expect("another pin", len(found) == 2 and "is not in the manifest" in found[0]
                and "is not pinned" in found[1], f"got {found}")
         found = sources.check(good, None)[1]
         expect("manifest only", not found, f"refused: {found}")
+
+        listed = json.loads(manifest)
+        expect("marks", [(s["aports_directory"], s["revision"], s["version"])
+                         for s in listed["sources"]] ==
+               [("main/lib", "inferred", "2.0-r0"), ("main/tool", "recorded", "1.2.3-r4")]
+               and [len(p["linked"]) for p in listed["packages"]] == [1, 0],
+               f"got {listed['sources']}")
+        expect("real table", [place for place, _ in sources.LINKED["busybox-static"]] ==
+               ["main/musl", "main/utmps", "main/skalibs"], f"got {sources.LINKED}")
 
         for name, message, change in UPSTREAM_CASES:
             changed = World()
@@ -282,10 +327,8 @@ def main() -> int:
             shutil.rmtree(target)
 
     for name, message, old, new in APKBUILD_CASES:
-        text = apkbuild_text()
-        if text.count(old) < 1:
-            fail(name, f"{old!r} is not in the APKBUILD")
-        refused(name, message, sources.apkbuild, text.replace(old, new, 1).encode())
+        refused(name, message, sources.apkbuild,
+                replace_once(apkbuild_text(), old, new, name).encode())
 
     for operator, want in (("%", "a.b"), ("%%", "a"), ("#", "b.c"), ("##", "c")):
         pattern = ".*" if "%" in operator else "*."
@@ -308,7 +351,7 @@ def main() -> int:
     report_pass("fixture-sources-controls",
                 f"{CASES.ran} cases: a collected directory passes and is the same "
                 "from the same input; missing, changed and extra files, a package "
-                "without its source, and unread APKBUILD forms are refused",
+                "or a linked library without its source, and unread APKBUILD forms are refused",
                 cases=CASES.ran)
     return 0
 

@@ -20,6 +20,10 @@ release has no directories:
     to that commit by its hashes;
   * the upstream archives that the APKBUILD names, checked against its
     sha512sums;
+  * the same two for each origin that LINKED names, a library linked into a
+    package. Nothing in a package records the revision that was linked, so it
+    is taken from the package's own aports commit, and the manifest says
+    "inferred" for it, not "recorded";
   * manifest.json, computed from those files alone. The same files give the
     same bytes.
 
@@ -32,8 +36,8 @@ Everything downloaded is data. No APKBUILD is sourced or run: `apkbuild()`
 reads the few forms it knows and refuses the others. Archives are read in
 memory, never extracted.
 
-What it does not see: a library linked statically into a package is part of
-that program, and neither .PKGINFO nor the APKBUILD records its revision.
+What it does not see: a static library that LINKED does not name. A new
+package needs that question answered by a person.
 
 Controls: scripts/check_fixture_sources_controls.py.
 """
@@ -64,6 +68,25 @@ LIMIT = 256 << 20  # bytes of one download
 NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+-]*")
 PIN_URL_RE = re.compile(r"^([A-Z0-9_]+)_URL\s*:?=\s*(\S+\.apk)\s*$", re.M)
 PIN_SHA_RE = re.compile(r"^([A-Z0-9_]+)_SHA256\s*:?=\s*([0-9a-f]{64})\s*$", re.M)
+# Package name -> the aports directories of the libraries linked into it, each
+# with the reason. Read from the binaries of the 2026-12 pins:
+#   * busybox-extras holds no utmps code: its configuration has UTMP and WTMP
+#     off, and no utmps socket path is in it.
+#   * util-linux-misc holds none either: `wall`, its one user of getutxent,
+#     loads libutmps.so, and no program has a socket path.
+# libgcc is not listed. busybox.static is stripped and does not show it, but
+# long double arithmetic in musl's printf needs it on AArch64. The GCC Runtime
+# Library Exception is meant for that case.
+LINKED = {
+    "busybox-static": (
+        ("main/musl", "a static program; MUSL_LOCPATH is among its strings"),
+        ("main/utmps", "the APKBUILD links libutmps with pkg-config --static; "
+                       "the utmps socket paths are among its strings"),
+        ("main/skalibs", "libutmps calls it for every request and links with -lskarnet"),
+    ),
+}
+RECORDED, INFERRED = "recorded", "inferred"
+
 APK_URL_RE = re.compile(r"https://\S+/v[0-9.]+/(main|community)/[a-z0-9_]+/([^/\s]+\.apk)")
 
 
@@ -328,7 +351,7 @@ def about(what: str, function, *arguments):
         raise Problem(f"{what}: {error}") from error
 
 
-def describe_package(directory: Path, url: str) -> dict:
+def describe_package(directory: Path, url: str, linked: dict) -> dict:
     repository, name = package_file(url)
     data = read_file(directory, name)
     info = about(name, pkginfo, data)
@@ -337,22 +360,30 @@ def describe_package(directory: Path, url: str) -> dict:
     return entry(name, data, url=url, name=info["pkgname"], version=info["pkgver"],
                  license=info["license"], origin=info["origin"],
                  aports_commit=info["commit"],
-                 aports_directory=f"{repository}/{info['origin']}")
+                 aports_directory=f"{repository}/{info['origin']}",
+                 linked=[{"aports_directory": place, "reason": reason, "revision": INFERRED}
+                         for place, reason in sorted(linked.get(info["pkgname"], ()))])
 
 
-def aports_name(package: dict) -> str:
-    return safe(f"aports-{package['origin']}-{package['version']}"
-                f"-{package['aports_commit'][:12]}.tar")
+def wanted_sources(package: dict) -> list[tuple[str, str, str]]:
+    """The (aports directory, commit, recorded or inferred) a package needs."""
+    commit = package["aports_commit"]
+    return [(package["aports_directory"], commit, RECORDED)] + [
+        (item["aports_directory"], commit, INFERRED) for item in package["linked"]]
 
 
-def aports_sources(package: dict, data: bytes) -> tuple[dict, list]:
-    """(files, upstream sources) of a package's aports archive."""
+def aports_name(want: tuple[str, str, str]) -> str:
+    place, commit, revision = want
+    return safe(f"aports-{place.rsplit('/', 1)[1]}-{commit[:12]}"
+                f"{'-linked' if revision == INFERRED else ''}.tar")
+
+
+def aports_sources(data: bytes) -> tuple[str, dict, list]:
+    """(version, files, upstream sources) of an aports archive."""
     files = unpack(data)
     if "APKBUILD" not in files:
         raise Problem("no APKBUILD")
     version, sources = apkbuild(files["APKBUILD"][1])
-    if version != package["version"]:
-        raise Problem(f"the APKBUILD is of {version}, the package of {package['version']}")
     upstream = []
     for name, url, sha512 in sources:
         if url:
@@ -361,39 +392,43 @@ def aports_sources(package: dict, data: bytes) -> tuple[dict, list]:
             raise Problem(f"{name} is missing")
         elif digest("sha512", files[name][1]) != sha512:
             raise Problem(f"{name} does not have the sha512 of the APKBUILD")
-    return files, upstream
+    return version, files, upstream
 
 
-def describe_source(directory: Path, package: dict) -> dict:
-    archive = aports_name(package)
+def describe_source(directory: Path, want: tuple[str, str, str]) -> dict:
+    archive = aports_name(want)
     data = read_file(directory, archive)
-    files, upstream = about(archive, aports_sources, package, data)
+    version, files, upstream = about(archive, aports_sources, data)
     described = []
     for name, url, sha512 in sorted(upstream):
         body = read_file(directory, name)
         if digest("sha512", body) != sha512:
             raise Problem(f"{name} does not have the sha512 of the APKBUILD")
         described.append(entry(name, body, url=url, sha512=sha512))
-    return {"origin": package["origin"], "version": package["version"],
-            "aports_commit": package["aports_commit"],
-            "aports_directory": package["aports_directory"],
+    place, commit, revision = want
+    return {"aports_directory": place, "aports_commit": commit, "revision": revision,
+            "version": version,
             "aports": entry(archive, data, contents=[
                 {"path": path, "mode": mode, "sha256": digest("sha256", body)}
                 for path, (mode, body) in sorted(files.items())]),
             "upstream": described}
 
 
-def source_key(item: dict) -> tuple:
-    return tuple(item[key] for key in ("origin", "version", "aports_commit",
-                                       "aports_directory"))
+def same_version(package: dict, version: str) -> None:
+    if version != package["version"]:
+        raise Problem(f"the APKBUILD is of {version}, the package of {package['version']}")
 
 
-def describe(directory: Path, urls: list[str]) -> dict:
+def describe(directory: Path, urls: list[str], linked: dict) -> dict:
     """The manifest of the packages at `urls`, from the files alone."""
-    packages = [describe_package(directory, url) for url in sorted(set(urls))]
-    origins = {source_key(package): package for package in packages}
+    packages = [describe_package(directory, url, linked) for url in sorted(set(urls))]
+    wants = sorted({want for package in packages for want in wanted_sources(package)})
+    sources = {want: describe_source(directory, want) for want in wants}
+    for package in packages:
+        about(package["file"], same_version, package,
+              sources[wanted_sources(package)[0]]["version"])
     return {"format": 1, "aports": APORTS, "packages": packages,
-            "sources": [describe_source(directory, origins[key]) for key in sorted(origins)]}
+            "sources": [sources[want] for want in wants]}
 
 
 def as_text(manifest: dict) -> bytes:
@@ -411,17 +446,29 @@ def listed(manifest: dict) -> dict[str, dict]:
     return files
 
 
-def check(directory: Path, pins: list[tuple[str, str]] | None) -> tuple[dict, list[str]]:
-    """(manifest, problems) of a collected directory. Uses no network."""
+def check(directory: Path, pins: list[tuple[str, str]] | None,
+          linked: dict = LINKED) -> tuple[dict, list[str]]:
+    """(manifest, problems) of a collected directory. Uses no network.
+
+    Without pins the manifest itself says which libraries are linked, since
+    the table is about the current pins.
+    """
     try:
         text = read_file(directory, MANIFEST)
         manifest = json.loads(text)
         files = listed(manifest)
         found = []
-        have = {source_key(source) for source in manifest["sources"]}
+        have = {(source["aports_directory"], source["aports_commit"], source["revision"])
+                for source in manifest["sources"]}
+        if pins is None:
+            linked = {p["name"]: [(item["aports_directory"], item["reason"])
+                                  for item in p["linked"]] for p in manifest["packages"]}
         for package in manifest["packages"]:
-            if source_key(package) not in have:
-                found.append(f"package {package['file']} has no source in the manifest")
+            named = {item["aports_directory"] for item in package["linked"]}
+            found += [f"package {package['file']} does not name the linked {place}"
+                      for place, _ in linked.get(package["name"], ()) if place not in named]
+            found += [f"package {package['file']} has no {want[2]} source {want[0]} "
+                      "in the manifest" for want in wanted_sources(package) if want not in have]
         for name, item in sorted(files.items()):
             path = directory / name
             if path.is_symlink() or not path.is_file():
@@ -439,7 +486,7 @@ def check(directory: Path, pins: list[tuple[str, str]] | None) -> tuple[dict, li
             found += [f"package {name} ({sha}) is not pinned"
                       for name, sha in sorted(held - wanted)]
         if not found and as_text(describe(
-                directory, [p["url"] for p in manifest["packages"]])) != text:
+                directory, [p["url"] for p in manifest["packages"]], linked)) != text:
             found.append("the manifest is not the one that the files give")
         return manifest, found
     except Problem as error:
@@ -462,8 +509,8 @@ def download(url: str) -> bytes:
     return data
 
 
-def git_aports(commit: str, directory: str) -> dict[str, tuple[str, bytes]]:
-    """path -> (mode, bytes) of one aports directory at `commit`.
+def git_aports(commit: str, places: list[str]) -> dict[str, dict[str, tuple[str, bytes]]]:
+    """For each aports directory, path -> (mode, bytes) at `commit`.
 
     A partial fetch transfers the commit, its trees on the way and these
     files, not the whole tree. git names each object by its hash.
@@ -490,18 +537,22 @@ def git_aports(commit: str, directory: str) -> dict[str, tuple[str, bytes]]:
             git("config", name, value)
         git("fetch", "--quiet", "--depth=1", "--filter=tree:0", "aports", commit)
         blobs = []
-        for row in git("ls-tree", "-r", "-z", f"{commit}:{directory}").split(b"\0")[:-1]:
-            head, path = row.decode().split("\t", 1)
-            mode, kind, name = head.split()
-            if kind != "blob" or mode not in ("100644", "100755"):
-                raise Problem(f"{directory}/{path} is not a regular file")
-            blobs.append((path, "0" + mode[-3:], name))
-        names = sorted({name for _, _, name in blobs})
+        for place in places:
+            for row in git("ls-tree", "-r", "-z", f"{commit}:{place}").split(b"\0")[:-1]:
+                head, path = row.decode().split("\t", 1)
+                mode, kind, name = head.split()
+                if kind != "blob" or mode not in ("100644", "100755"):
+                    raise Problem(f"{place}/{path} is not a regular file")
+                blobs.append((place, path, "0" + mode[-3:], name))
+        names = sorted({name for _, _, _, name in blobs})
         # One request for all of them; cat-file would ask for each.
         git("fetch", "--quiet", "--filter=blob:none", "--no-write-fetch-head",
             "--stdin", "aports", data="\n".join(names).encode() + b"\n")
         env["GIT_NO_LAZY_FETCH"] = "1"
-        return {path: (mode, git("cat-file", "blob", name)) for path, mode, name in blobs}
+        found: dict[str, dict[str, tuple[str, bytes]]] = {place: {} for place in places}
+        for place, path, mode, name in blobs:
+            found[place][path] = (mode, git("cat-file", "blob", name))
+        return found
 
 
 def keep(directory: Path, name: str, data: bytes) -> None:
@@ -522,22 +573,24 @@ def fetch_checked(directory: Path, name: str, url: str, kind: str, pin: str, fet
 
 
 def collect(directory: Path, pins: list[tuple[str, str]], fetch=download,
-            read_aports=git_aports) -> dict:
+            read_aports=git_aports, linked: dict = LINKED) -> dict:
     directory.mkdir(parents=True, exist_ok=True)
     (directory / MANIFEST).unlink(missing_ok=True)
-    packages = {}
+    wants: dict[str, set] = {}
     for url, sha in sorted(pins):
         fetch_checked(directory, package_file(url)[1], url, "sha256", sha, fetch)
-        package = describe_package(directory, url)
-        packages[source_key(package)] = package
-    for _, package in sorted(packages.items()):
-        name = aports_name(package)
-        data = pack(read_aports(package["aports_commit"], package["aports_directory"]))
-        for source, url, sha512 in about(name, aports_sources, package, data)[1]:
-            fetch_checked(directory, source, url, "sha512", sha512, fetch)
-        keep(directory, name, data)
-    keep(directory, MANIFEST, as_text(describe(directory, [url for url, _ in pins])))
-    manifest, found = check(directory, pins)
+        for want in wanted_sources(describe_package(directory, url, linked)):
+            wants.setdefault(want[1], set()).add(want)
+    for commit, group in sorted(wants.items()):
+        places = read_aports(commit, sorted({place for place, _, _ in group}))
+        for want in sorted(group):
+            data = pack(places[want[0]])
+            for source, url, sha512 in about(aports_name(want), aports_sources, data)[2]:
+                fetch_checked(directory, source, url, "sha512", sha512, fetch)
+            keep(directory, aports_name(want), data)
+    keep(directory, MANIFEST,
+         as_text(describe(directory, [url for url, _ in pins], linked)))
+    manifest, found = check(directory, pins, linked)
     if found:
         raise Problem("; ".join(found))
     return manifest
