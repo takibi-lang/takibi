@@ -4955,8 +4955,27 @@ project's usual practice.
   Use an atomic cell (`AtomicWord`) for a flag, or a lock guard that masks
   the interrupt. An `io` type protects nothing, so a mutable `io` global is
   refused as any unprotected global is ("Mutable Globals").
-- `p.field` where `p: *io Struct` is a volatile field load.
-- No slice covers `io` storage; see "Slices".
+- `p.field` where `p: *io Struct` is a volatile field load. So is every
+  access below it (`p.sub.field`, `p.regs[i]`, `p[i].field`).
+- **No access loses `io`** (GitHub issue #2525). A place is `io` storage when
+  it is reached through `*io T`, lies in an `io struct` or in a variable or
+  field of an `io` type. For such a place:
+  - `&p.field`, `&p.regs[i]` and an array field used as a pointer have the
+    type `*io T`. They take no `unsafe`, as `&io_var` takes none.
+  - A reference (`&T`, `&mut T`) is a compile error, also in `unsafe`:
+    accesses through a reference are not volatile. A reference to a whole
+    `io struct`, whose declaration makes each field volatile, is accepted.
+  - No slice covers it; see "Slices".
+  - A register behind an `IoHandle` has no address at all: `&h.reg`,
+    `&h.regs[i]` and `h.regs` as a pointer or a number are compile errors,
+    since the address is private to the handle.
+- A cast of a pointer to `io` storage must keep `io` (`p as *io u8`); a cast
+  to `*T` is a compile error, also in `unsafe`. `p as usize` is accepted, and
+  a pointer made from that number needs `unsafe` by its own rule.
+- A value that holds registers (an `io struct`, or a struct with an `io`
+  field) cannot be copied, assigned, passed or returned as a whole, because
+  that copy is not one volatile access per register. A plain struct behind
+  `*io Struct` can be: the copy of the whole struct is volatile.
 - An integer literal can be assigned directly to an MMIO pointer type
   (`let dr: *io u8 = unsafe { 0x09000000 };`) -- coerces via `inttoptr`.
   As of GitHub issue #316, this requires `unsafe` like any other `*io`

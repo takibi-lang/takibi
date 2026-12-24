@@ -3816,6 +3816,14 @@ let function_value name =
       name));
   (TypeFn (param_asts, ret_ast, None), f)
 
+(* What a pointer to a place points to: the checker's rule for a register
+   (#2525), so that accesses through the pointer stay volatile. *)
+let io_pointee is_volatile = function
+  | TypeIo _ as ty -> ty
+  | TypeNamed name as ty when Io_struct_registry.is_io name -> ty
+  | ty when is_volatile -> TypeIo ty
+  | ty -> ty
+
 (* What `*p` reads or writes: the type of the value, and whether the access
    is volatile. Every pointer form is named here and any other type is an
    error: a form that is not known must not store a value at the 32 bits it
@@ -4058,10 +4066,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 | None -> raise (Error (Printf.sprintf "cannot take address of '%s'" name)))
        | FieldGet (base_expr, fname) ->
            (match gen_field_access locals base_expr fname with
-            | FieldPlace (field_ty, place, _) ->
+            | FieldPlace (field_ty, place, is_volatile) ->
                 require_place_align e.loc
                   (Printf.sprintf "the address of field '%s'" fname) field_ty place;
-                (TypePtr field_ty, place_ptr place)
+                (TypePtr (io_pointee is_volatile field_ty), place_ptr place)
             | FieldValue _ ->
                 raise (Error (Printf.sprintf
                   "BUG: field '.%s' has no addressable place" fname)))
@@ -4069,9 +4077,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            (* &*p reborrows the existing address; it does not load p's value. *)
            gen_expr locals pointer
        | Index (base, idx) ->
-           let (elem_ty, place, _) = gen_index_place locals base idx inner.loc in
+           let (elem_ty, place, is_volatile) = gen_index_place locals base idx inner.loc in
            require_place_align e.loc "the address of an element" elem_ty place;
-           (TypePtr elem_ty, place_ptr place)
+           (TypePtr (io_pointee is_volatile elem_ty), place_ptr place)
        | _ ->
            raise (Error
              "& requires a variable, struct field, or array/slice element"))
@@ -4958,11 +4966,11 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                crashing the compiler instead of miscompiling. *)
             let ut = Hashtbl.find enum_underlying sname in
             let v  = build_load (ltype_of_ast ut) ep "idx_val" builder in
-            align_access e.loc elem_ty place false v;
+            align_access e.loc elem_ty place is_volatile v;
             (elem_ty, v)
         | TypeNamed _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
-            align_access e.loc elem_ty place false v;
+            align_access e.loc elem_ty place is_volatile v;
             (elem_ty, v)
         | _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
@@ -6689,6 +6697,8 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
              let fat = load_place ~name:parent_field base_expr.loc ty place
                  is_volatile in
              (ty, value_ll fat, None, is_volatile)
+         | FieldPlace (TypeIo ty, Place (ptr, align), _) ->
+             (ty, ptr, align, true)
          | FieldPlace (ty, Place (ptr, align), is_volatile) ->
              (ty, ptr, align, is_volatile)
          | FieldValue (ty, value) -> (ty, value_ll value, None, false))
@@ -6707,6 +6717,8 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         (match local_find_opt locals name with
          | Some (Mut (((TypeNamed _ | TypeIndexed _) as ty), ptr)) ->
              (ty, ptr, None, false)
+         | Some (Mut (TypeIo ((TypeNamed _ | TypeIndexed _) as ty), ptr)) ->
+             (ty, ptr, None, true)
          | Some _ ->
              let (ty, value) = gen_expr locals base_expr in
              (ty, value, None, false)
@@ -6714,6 +6726,8 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
              (match Hashtbl.find_opt global_vars name with
               | Some (((TypeNamed _ | TypeIndexed _) as ty), ptr) ->
                   (ty, ptr, None, false)
+              | Some (TypeIo ((TypeNamed _ | TypeIndexed _) as ty), ptr) ->
+                  (ty, ptr, None, true)
               | _ -> let (ty, value) = gen_expr locals base_expr in
                      (ty, value, None, false)))
     | _ -> let (ty, value) = gen_expr locals base_expr in
@@ -6735,11 +6749,16 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
           (fname ^ "_ptr") builder in
         FieldPlace (field_ty,
           Place (field_ptr, field_place_align base_align (TypeNamed sname) llty idx),
-          false)
+          inherited_volatile)
       end
   | _ ->
       let (sname, through_io) = match base_ty with
-        | TypePtr (TypeIo (TypeNamed s)) -> (s, true)   (* field access through *io Struct is volatile *)
+        (* Field access through *io Struct is volatile, whichever way the
+           pointer and the struct are written. *)
+        | TypeSingleton ((TypePtr (TypeIo inner) | TypeAlignedPtr (_, TypeIo inner)), _)
+        | TypePtr (TypeIo inner) | TypeAlignedPtr (_, TypeIo inner)
+          when struct_name_of_type inner <> None ->
+            (Option.get (struct_name_of_type inner), true)
         | _ ->
             (match struct_name_of_type base_ty with
              | Some s -> (s, inherited_volatile)
@@ -6800,14 +6819,14 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
 and field_access_value ~decay loc access name : Ast.type_expr * llvalue =
   match access with
   | FieldValue (ty, value) -> (ty, value_ll value)
-  | FieldPlace (TypeArray (elem_ty, n), place, _) when decay ->
+  | FieldPlace (TypeArray (elem_ty, n), place, is_volatile) when decay ->
       require_place_align loc
         (Printf.sprintf "a pointer or slice to array field '%s'" name) elem_ty place;
       let arr_ty = array_type (ltype_of_ast elem_ty) n in
       let zero = const_int (i32_type context) 0 in
       let ptr = build_in_bounds_gep arr_ty (place_ptr place) [| zero; zero |]
         (name ^ "_decay") builder in
-      (TypePtr elem_ty, ptr)
+      (TypePtr (io_pointee is_volatile elem_ty), ptr)
   | FieldPlace (ty, place, is_volatile) ->
       let value = load_place ~name loc ty place is_volatile |> value_ll in
       let value_ty = match ty with TypeIo inner -> inner | _ -> ty in

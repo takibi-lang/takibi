@@ -3507,11 +3507,41 @@ let reject_guarded_aggregate senv loc ty =
       "aggregate access contains guarded_by storage '%s' (lock %s); use the guarded field API, not a whole-value or bulk access"
       field lock))
 
+(* Whether a value of this type has registers in it: an `io struct`, or a
+   type with an `io` part. Its bytes are never read or written as one
+   value, since that copy would not be one volatile access per register
+   (GitHub issues #2522, #2525). *)
+let rec holds_io (senv : senv) (ty : Ast.type_expr) = match ty with
+  | Ast.TypeIo _ -> true
+  | Ast.TypeArray (t, _) -> holds_io senv t
+  | Ast.TypeTuple ts -> List.exists (holds_io senv) ts
+  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
+      Io_struct_registry.is_io name
+      || (match StringMap.find_opt name senv with
+          | Some (fields, _, _) -> List.exists (fun (_, t) -> holds_io senv t) fields
+          | None -> false)
+  | _ -> false
+
+(* The storage [ty] itself may be `io`: `x = v` on an `io u32` is one
+   volatile access. *)
+let reject_io_aggregate senv loc ty =
+  let ty = strip_singleton ty in
+  if holds_io senv (to_ast (match ty with TIo t -> repr t | t -> t)) then
+    raise (TypeError (loc, Printf.sprintf
+      "%s holds io storage and cannot be copied as a whole: the copy would \
+       not be one volatile access per register; read and write the registers \
+       one by one" (to_string ty)))
+
 (* Bulk reads can race too. A guard permits its payload API, not byte access
    to an enclosing lock's own representation. Fresh raw initialization stays
    an explicit trusted boundary, rather than an exemption for every &mut. *)
 let reject_bulk_access senv loc ty =
   reject_guarded_aggregate senv loc ty;
+  if holds_io senv (to_ast ty) then
+    raise (TypeError (loc, Printf.sprintf
+      "bulk access to %s, which is or holds io storage: it would not be one \
+       volatile access per register; read and write the registers one by one"
+      (to_string ty)));
   match no_copy_in_value_ty senv ty with
   | None -> ()
   | Some name -> raise (TypeError (loc, Printf.sprintf
@@ -3533,6 +3563,7 @@ let reject_bulk_write senv loc ty =
 
 let reject_no_copy_whole_store senv loc ty =
   reject_guarded_aggregate senv loc ty;
+  reject_io_aggregate senv loc ty;
   match no_copy_in_value_ty senv ty with
   | None -> ()
   | Some name -> raise (TypeError (loc, Printf.sprintf
@@ -3554,6 +3585,7 @@ let rec is_cell_ty (senv : senv) ty = match struct_instance (repr ty) with
 
 let reject_no_copy_value senv loc ty =
   reject_guarded_aggregate senv loc ty;
+  reject_io_aggregate senv loc ty;
   match no_copy_in_value_ty senv ty with
   | None -> ()
   | Some name -> raise (TypeError (loc, Printf.sprintf
@@ -4487,7 +4519,29 @@ let check_private_handle_field (senv : senv) loc pointee =
     | _ -> () in
   walk [] pointee
 
+(* GitHub issue #2525: a cast of a pointer to registers may not lose `io`,
+   and `unsafe` does not change that: the accesses through the result would
+   not be volatile. An address made from an integer keeps its own rule. *)
+let check_cast_keeps_io (senv : senv) loc (src_ty : ty) (tgt : ty) =
+  let pointee t = match strip_singleton t with
+    | TPtr p | TAlignedPtr (_, p) | TRef p | TRefMut p -> Some (repr p)
+    | TSlice (el, _, _) -> Some (repr el)
+    | _ -> None in
+  let volatile p = match p with
+    | TIo _ -> true
+    | TStruct name -> Io_struct_registry.is_io name
+    | _ -> false in
+  match pointee src_ty, pointee tgt with
+  | Some src, Some dst when holds_io senv (to_ast src) && not (volatile dst)
+                            && src <> dst ->
+      raise (TypeError (loc, Printf.sprintf
+        "casting %s to %s would silently drop io: accesses through the result \
+         are not volatile; keep `io` in the target type"
+        (to_string src_ty) (to_string tgt)))
+  | _ -> ()
+
 let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
+  check_cast_keeps_io senv loc src_ty tgt;
   let tgt_pointee = match tgt with
     | TPtr p | TAlignedPtr (_, p) -> Some p | _ -> None in
   (* `io` only changes how the bytes are accessed, not what they claim. *)
@@ -5308,16 +5362,6 @@ let io_slice_message = Printf.sprintf
   "cannot make a slice of %s: slice accesses are non-volatile and would \
    silently drop io; read and write the registers one by one through `*io T` \
    or an IoHandle"
-
-(* Registers that a byte view of a value of this type would cover. *)
-let rec holds_io (senv : senv) (ty : Ast.type_expr) = match ty with
-  | Ast.TypeIo _ -> true
-  | Ast.TypeArray (t, _) -> holds_io senv t
-  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
-      (match StringMap.find_opt name senv with
-       | Some (fields, _, _) -> List.exists (fun (_, t) -> holds_io senv t) fields
-       | None -> false)
-  | _ -> false
 
 let refuse_io_slice loc ty = match repr (strip_singleton ty) with
   | TSlice (elem, _, _) when (match repr elem with TIo _ -> true | _ -> false) ->
@@ -9117,23 +9161,76 @@ and raw_pointer_behind_place senv eenv tyenv fenv (e : Ast.expr) : ty option =
       through (infer_expr senv eenv tyenv fenv pointer) (fun () -> None)
   | _ -> None
 
-(* The same for a slice of the place. A register block behind an IoHandle
-   counts as `*io Block`, whichever way the handle is reached (#2522). *)
+(* The `io` storage that the place [e] lies in: the pointer or register block
+   through which it is reached, and whether that is an IoHandle, whose address
+   nobody gets. An `io` type of [e] itself is not asked here: a pointer to it
+   carries `io` already. The one answer for an address, a decay and a slice
+   (GitHub issues #2522, #2525). *)
+and io_behind_place senv eenv tyenv fenv (e : Ast.expr)
+    : (ty * [`Handle | `Pointer]) option =
+  let block name = Some (TPtr (TIo (TStruct name)), `Pointer) in
+  (* [ty]: what the part of a place is selected from. *)
+  let within ?field ty inline =
+    let of_struct name otherwise =
+      match Option.bind field (io_block_behind name) with
+      | Some b -> Some (TPtr (TIo (TStruct b)), `Handle)
+      | None when Io_struct_registry.is_io name -> block name
+      | None -> otherwise () in
+    match strip_singleton ty with
+    | TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t ->
+        (match repr t with
+         | TIo _ -> Some (ty, `Pointer)
+         | TStruct name -> of_struct name (fun () -> None)
+         | _ -> None)
+    | TSlice _ -> None
+    | TIo _ -> Some (TPtr ty, `Pointer)
+    | TStruct name -> of_struct name inline
+    | _ -> inline () in
+  let base_place (base : Ast.expr) () = match base.desc with
+    | FieldGet _ | Index _ ->
+        (match io_behind_place senv eenv tyenv fenv base with
+         | Some _ as io -> io
+         | None ->
+             (match base.desc with
+              | FieldGet _ ->
+                  (match repr (place_undecayed_type senv eenv tyenv fenv base) with
+                   | TIo _ as ty -> Some (TPtr ty, `Pointer)
+                   | _ -> None)
+              | _ -> None))
+    | _ -> io_behind_place senv eenv tyenv fenv base in
+  match e.desc with
+  | FieldGet (base, field) ->
+      within ~field (infer_expr senv eenv tyenv fenv base) (base_place base)
+  | Index (base, _) ->
+      within (place_undecayed_type senv eenv tyenv fenv base) (base_place base)
+  | Deref pointer -> within (infer_expr senv eenv tyenv fenv pointer) (fun () -> None)
+  | Unsafe inner -> io_behind_place senv eenv tyenv fenv inner
+  | Var name ->
+      (match StringMap.find_opt name tyenv with
+       | Some (ty, _) ->
+           (match repr ty with TIo _ as ty -> Some (TPtr ty, `Pointer) | _ -> None)
+       | None -> None)
+  | _ -> None
+
 and pointer_behind_slice senv eenv tyenv fenv (e : Ast.expr) : ty option =
-  let rec block (e : Ast.expr) = match e.desc with
-    | FieldGet (base, field) ->
-        let rec named ty = match strip_singleton ty with
-          | TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t -> named t
-          | TStruct name -> io_block_behind name field
-          | _ -> None in
-        (match named (infer_expr senv eenv tyenv fenv base) with
-         | Some name -> Some (TPtr (TIo (TStruct name)))
-         | None -> block base)
-    | Index (base, _) -> block base
-    | _ -> None in
-  match block e with
-  | Some _ as io -> io
+  match io_behind_place senv eenv tyenv fenv e with
+  | Some (ty, _) -> Some ty
   | None -> raw_pointer_behind_place senv eenv tyenv fenv e
+
+(* What a pointer to the place [e] points to: a register is `io T`. An
+   `io struct` says so in its own declaration. *)
+and io_pointee senv eenv tyenv fenv loc (e : Ast.expr) (ty : ty) : ty =
+  match repr ty with
+  | TIo _ -> ty
+  | TStruct name when Io_struct_registry.is_io name -> ty
+  | _ ->
+      match io_behind_place senv eenv tyenv fenv e with
+      | None -> ty
+      | Some (_, `Pointer) -> TIo ty
+      | Some (block, `Handle) -> raise (TypeError (loc, Printf.sprintf
+          "a register of %s has no address here: the address in an IoHandle \
+           is private to it; read and write the register through the handle"
+          (to_string (match block with TPtr (TIo t) -> t | t -> t))))
 
 (* GitHub issue #2137: a reference or a slice claims that its storage is live
    and lent by the rules, and a raw pointer is no evidence of that. This is
@@ -9168,6 +9265,25 @@ and check_place_writable senv eenv tyenv fenv (e : Ast.expr) : unit =
    A shared place cannot produce a writable alias, and a reference derived
    from a raw field is separately recorded as a trusted mint for confinement. *)
 and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
+    (wrap : [`Ptr | `Ref | `RefMut]) : ty =
+  let lent = infer_lent_address senv eenv tyenv fenv e inner wrap in
+  match inner.desc, lent with
+  | Var _, _ -> lent
+  | _, (TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t) ->
+      (match io_pointee senv eenv tyenv fenv e.loc inner t, lent with
+       | pointee, _ when pointee == t -> lent
+       | pointee, TPtr _ -> TPtr pointee
+       | pointee, TAlignedPtr (n, _) -> TAlignedPtr (n, pointee)
+       (* GitHub issue #2525: also inside `unsafe`, which does not make the
+          accesses through a reference volatile. *)
+       | _ -> raise (TypeError (e.loc, Printf.sprintf
+           "cannot make a reference to %s in io storage: accesses through \
+            `&T` and `&mut T` are non-volatile and would silently drop io; \
+            use the raw pointer, of type %s"
+           (to_string t) (to_string (TPtr (TIo t))))))
+  | _ -> lent
+
+and infer_lent_address senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
     (wrap : [`Ptr | `Ref | `RefMut]) : ty =
   if guarded_ref_rooted inner then
     raise (TypeError (e.loc,
@@ -9454,7 +9570,11 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
                       writable pointer" sname fname what)))
                      (readonly_place senv eenv tyenv fenv
                         { desc = FieldGet (base_expr, fname); loc });
-                 TPtr inner  (* array field decays to *elem *)
+                 (* Array field decays to *elem. A slice cast has its own
+                    message for registers. *)
+                 if slice_source then TPtr inner
+                 else TPtr (io_pointee senv eenv tyenv fenv loc
+                              { desc = FieldGet (base_expr, fname); loc } inner)
              | TIo    inner      -> inner        (* io field returns value type T (volatile handled in codegen) *)
              | t                 -> t)
        | None ->

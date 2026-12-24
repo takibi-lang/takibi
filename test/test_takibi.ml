@@ -46544,6 +46544,100 @@ struct H { a: u32; b: u32; }|} [
         Some "shared";
       "too short", "fn f(p: *H @ l) !{unsafe} { let s = unsafe { p as [const u8; 9..] }; }", Some "sizeof(H) is not provable" ] ]
 
+(* #2525: every way by which an access to a register can lose `io`. *)
+let io_place_tests =
+  let types = {|struct Sub { a: u32; b: u32; }
+struct G { dr: u32; s: Sub; ar: [u32; 4]; subs: [Sub; 2]; }
+struct F { r: io u32; k: u32; }
+struct FF { f: F; n: u32; }
+enum Mode: u32 { Off = 0; On = 1; }
+struct Modes { m: [Mode; 2]; }
+struct Branded[n: usize] { x: u32; s: Sub; }
+io struct Rg { dr: u32 at 0x00; ar: [u32; 4] at 0x10; }
+struct Held { s: io Sub; k: u32; }
+|} in
+  let count text part =
+    let n = String.length part in
+    let rec go from total =
+      let i = Text_search.find_sub text from part in
+      if i < 0 then total else go (i + n) (total + 1) in
+    go 0 0 in
+  (* The function [f] makes exactly [n] accesses, all of them volatile. *)
+  let volatile name n src = Alcotest.test_case name `Quick (fun () ->
+    with_codegen_target "aarch64-none-elf" @@ fun () ->
+    expect_codegen_ok (types ^ src) ();
+    let text = match Llvm.lookup_function "f" !Llvm_gen.the_module with
+      | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
+    Alcotest.(check int) "volatile accesses" n
+      (count text "load volatile" + count text "store volatile")) in
+  let ref_ = "&mut T` are non-volatile and would silently drop io" in
+  let cast = "would silently drop io: accesses through the result" in
+  let copy = "holds io storage and cannot be copied as a whole" in
+  let handle = "has no address here: the address in an IoHandle is private" in
+  let take = "fn g(x: &mut Sub) { x.a = 1; }\nfn s(x: &Sub) -> u32 { return x.a; }\n" in
+  List.concat [
+    issue 2525 ~after:"" ~before:types [
+      "&mut T of a field", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p.s }); }", Some ref_;
+      "&T of a field", take ^ "fn f(p: *io G) -> u32 !{unsafe} { return s(unsafe { &p.s }); }", Some ref_;
+      "&mut T of an element", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p.subs[1] }); }", Some ref_;
+      "&mut T below an index", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &p[1].s }); }", Some ref_;
+      "&mut T below a dereference", take ^ "fn f(p: *io G) !{unsafe} { g(unsafe { &(*p).s }); }", Some ref_;
+      "&mut T of a branded struct's field", take ^ "fn f(p: *io Branded[n]) !{unsafe} { g(unsafe { &p.s }); }", Some ref_;
+      "&mut T of an io field", take ^ "fn f(p: &mut Held) { g(&p.s); }", Some "cannot unify io Sub with Sub";
+      "&p.s is not *Sub", "fn f(p: *io G) { let q: *Sub = &p.s; }", Some "cannot unify io Sub with Sub";
+      "&p.dr is not *u32", "fn f(p: *io G) { let q: *u32 = &p.dr; }", Some "cannot unify io u32 with u32";
+      "an array does not decay to *u32", "fn f(p: *io G) { let q: *u32 = p.ar; }", Some "cannot unify io u32 with u32";
+      "nor as an argument", "fn g(q: *u32) {}\nfn f(p: *io G) { g(p.ar); }", Some "cannot unify io u32 with u32";
+      "nor in an io struct", "fn f(p: &mut Rg) { let q: *u32 = p.ar; }", Some "cannot unify io u32 with u32";
+      "a slice of an io struct's array", "fn f(p: &mut Rg) { let q = p.ar as []u32; }", Some "non-volatile and would silently drop io";
+      "an array of a handle does not decay", "let mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = h.ar; }", Some handle;
+      "an array of a handle as a number", "let mut h: IoHandle(Rg);\nfn f() -> usize !{requires_devices} { return h.ar as usize; }", Some handle;
+      "the address of an element of a handle", "let mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = &h.ar[1]; }", Some handle;
+      "a cast of *io Struct", "fn f(p: *io G) { let q = p as *G; }", Some cast;
+      "a cast in unsafe", "fn f(p: *io u32) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
+      "a cast to another type", "fn f(p: *io G) !{unsafe} { let q = unsafe { p as *u8 }; }", Some cast;
+      "a cast of a register block", "fn f(p: *Rg) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
+      "a cast of a struct with a register", "fn f(p: *F) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
+      "a copy out", "fn f(q: &F) -> u32 { let mut z: F = *q; return z.k; }", Some copy;
+      "a copy of a field", "fn f(q: &FF) -> u32 { let mut z: F = q.f; return z.k; }", Some copy;
+      "a copy in", "fn f(p: &mut F, q: &F) { *p = *q; }", Some copy;
+      "a copy of a register block", "fn f(p: &mut Rg, q: &Rg) { *p = *q; }", Some copy;
+      "an argument by value", "fn f(q: F) -> u32 { return q.k; }", Some copy;
+      "a result by value", "fn f(q: &F) -> F { return *q; }", Some copy;
+      "a loop over elements", "fn f(s: []F) -> u32 { let mut t: u32 = 0; for x in s { t = t | x.k; } return t; }", Some copy;
+      "control: a reference to an ordinary field", take ^ "fn f(p: &mut G) { g(&p.s); g(&p.subs[1]); }", None;
+      "control: a reference through an ordinary pointer", take ^ "fn f(p: *G) !{unsafe} { g(unsafe { &p.s }); }", None;
+      "control: a reference to a register block", "fn g(p: &mut Rg) { p.dr = 1; }\nfn f(p: &mut Rg) { g(&*p); }", None;
+      "control: a reference to a struct with a register", "fn g(p: &mut F) { p.r = 1; }\nfn f(p: &mut FF) { g(&p.f); }", None;
+      "control: a cast that keeps io", "fn f(p: *io G) !{unsafe} { let q = unsafe { p as *io u32 }; }", None;
+      "control: the address as a number", "fn f(p: *io G) -> usize { return p as usize; }", None;
+      "control: ordinary decay and address", "fn f(p: &mut G) { let q: *u32 = p.ar; let r: *u32 = &p.dr; }", None;
+      "control: a new struct with a register", "fn f() -> u32 { let mut z: F = { 1, 2 }; z.r = 3; return z.r; }", None ];
+    [ volatile "#2525: the address of a field" 2
+        "fn f(p: *io G) !{unsafe} { let q: *io Sub = &p.s; unsafe { q.a = 1; q.a = 2; } }";
+      volatile "#2525: the address of a register" 2
+        "fn f(p: *io G) !{unsafe} { let q = &p.dr; unsafe { *q = 1; *q = 2; } }";
+      volatile "#2525: the address of an element" 2
+        "fn f(p: *io G) !{unsafe} { let q = &p.ar[1]; unsafe { *q = 1; *q = 2; } }";
+      volatile "#2525: a decayed array" 2
+        "fn f(p: *io G) !{unsafe} { let q = p.ar; unsafe { q[0] = 1; q[0] = 2; } }";
+      volatile "#2525: the address of a dereference" 2
+        "fn f(p: *io G) !{unsafe} { let q = &*p; unsafe { q.dr = 1; q.dr = 2; } }";
+      volatile "#2525: used without a name" 2
+        "fn f(p: *io G) !{unsafe} { unsafe { *(&p.dr) = 1; *(&p.ar[1]) = 2; } }";
+      volatile "#2525: a register of a block behind a reference" 2
+        "fn f(p: &mut Rg) !{unsafe} { let q = &p.dr; let r = p.ar; unsafe { *q = 1; r[1] = 2; } }";
+      volatile "#2525: a branded struct" 4
+        "fn f(p: *io Branded[n]) !{unsafe} { unsafe { p.x = 1; p.x = 2; p.s.a = 1; p.s.a = 2; } }";
+      volatile "#2525: a pointer with a place" 2
+        "fn f(p: *io G @ l) { p.dr = 1; p.s.a = 2; }";
+      volatile "#2525: a struct element is copied out" 1
+        "fn f(p: *io G) -> u32 !{unsafe} { let mut z: Sub = unsafe { p.subs[1] }; return z.a; }";
+      volatile "#2525: an enum element" 1
+        "fn f(p: *io Modes) -> bool !{unsafe} { return unsafe { p.m[1] } == Mode::On; }";
+      volatile "#2525: a field of type io Struct" 2
+        "fn f(p: &mut Held) { p.s.a = 1; p.s.a = 2; }" ] ]
+
 let value_rule_tests =
   let ro = "cannot write to a part of immutable" in
   let slice = "cannot write through readonly slice" in
@@ -49894,6 +49988,7 @@ let named_groups_unisolated = [
   "issue-programs", issue_program_tests;
   "value-rules", value_rule_tests;
   "pointer-forms", pointer_form_tests;
+  "io-places", io_place_tests;
   "private-names", private_name_tests;
   "two-bindings", two_bindings_tests;
   "ir-ownership", ir_ownership_tests;
