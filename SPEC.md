@@ -2549,8 +2549,10 @@ taken under the same guard on every path to the exchange, after the operands
 of the put have run. Since then the guard was not given away, replaced or lent
 to another call, no variable that names the place was written, and no put
 filled a place that may be the same one. The place is named by a global,
-fields, constants, variables, and accessor calls (`record_of(owner).pin`); one
-that is reached through a mutable global has no name that can be proved. The
+fields, constants, variables, and calls of an accessor, a function whose result
+type names an index of a parameter (`record_of(owner).pin`). A place that is
+reached through a mutable global, or through a function without such a result
+type, has no name that can be proved. The
 exact rules are in [docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md), "The
 content of a place". Otherwise it is a type error,
 and the result has to be bound and matched as above. A `let` with a

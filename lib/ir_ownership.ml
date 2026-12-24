@@ -289,6 +289,10 @@ let analyse p (f : func) ~report =
     let name = name_of owner and kind = kind_of_part owner in
     let handled = if kind = "must-use" then "handled" else "consumed" in
     match l.kind with
+    (* A payload that an arm names has a binding of its own. *)
+    | Slot when l.name = "match" && not certain -> (l.local_loc, Printf.sprintf
+        "%s variant '%s' cannot use a wildcard arm because it could hide an \
+         unconsumed payload" kind (Ir.type_text l.local_ty))
     | Slot ->
         let stored = List.find_map (fun (b : block) -> List.find_map (fun (i : instr) ->
           match i.op with

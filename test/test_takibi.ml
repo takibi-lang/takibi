@@ -45231,7 +45231,7 @@ let ir_ownership_tests =
            Place::Empty => {} Place::Full(old) => { done(old); } }
          let Place::Empty = place_put(g, &cell.mutex, cell.value, tok());
          unlock(g); }");
-    refused "a wildcard hides what a take gives back" "must be handled, returned, or moved into"
+    refused "a wildcard hides what a take gives back" "cannot use a wildcard arm"
       ["lost: scope ends: match, some paths"]
       (cell ^ "fn f() { let g = lock(&cell.mutex);
          match place_take(g, &cell.mutex, cell.value) { Place::Empty => {} _ => {} }
@@ -45242,11 +45242,14 @@ let ir_ownership_tests =
       "fn both(a: borrow Tok[a], b: sink Tok[b]) { done(b); }
        fn f() { let t = tok(); both(t, t); }";
     (* match *)
-    refused "#2088: a wildcard arm hides an owner" "linear result of 'try_take' must be moved into"
+    refused "#2088: a wildcard arm hides an owner" "cannot use a wildcard arm"
       ["lost: scope ends: match, some paths"]
       "fn f() { match try_take() { Maybe::Nothing => {} _ => {} } }";
     accepted "#2088 control: the payload is bound"
       "fn f() { match try_take() { Maybe::Nothing => {} Maybe::Just(t) => { done(t); } } }";
+    accepted "#2088 control: a wildcard for a payload that is no owner"
+      "fn count() -> Maybe(usize) { return Maybe::Just(1); }
+       fn f() { match count() { Maybe::Nothing => {} _ => {} } }";
     accepted "#2088 control: only a case without an owner is left"
       "fn f() { match try_take() { Maybe::Just(t) => { done(t); } _ => {} } }";
     (* Function pointers: the mode is in the pointer's type (#1745) *)

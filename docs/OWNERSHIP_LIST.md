@@ -146,6 +146,7 @@ Compared with the older proof of the compiler, which this one replaced:
 | another name of the place is filled between (#2249) | accepted | refused | the same |
 | the value of the put empties the place (#2306) | refused | accepted | it is correct |
 | the place is behind a local pointer or an index that is not written between | refused | accepted | it is correct |
+| the place is behind a global pointer, or an accessor without a parameter, and nothing changes it | accepted | refused | any function called between could change it, and what a function writes is not followed; bind the result and match it |
 
 A place that is an element of an array (`place_put(a[i], v)`) is an operation
 of the region library and has no fact.
