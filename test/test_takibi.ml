@@ -39411,6 +39411,7 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
   Alcotest.(check int) "production destruction contract extracted" 1 (List.length mutations);
   let harness = parse_here ({|
     let mut kernel_world_stop: WorldStop;
+    let mut scheduled_process_run_lock: WorldStop;
     struct QemuHvcCell { value: bool; }
     let mut qemu_psci_use_hvc: QemuHvcCell;
     fn boot_once_get(cell: &mut QemuHvcCell) -> bool { return (*cell).value; }
@@ -39691,7 +39692,7 @@ let production_machine_boundary_tests =
     bad "production reclamation rejects retained ProcessRecord inspection"
       "live RegionInspection__ProcessRecord" (full {|
         let inspected = native_fixture_ProcessRecord(stopped);
-        let guard = guard_new(&kernel_world_stop);
+        let guard = guard_new(&scheduled_process_run_lock);
         let mut slot: ProcessSlot = { 1 };
         scheduled_process_slot_remove(guard, slot);
         guard_end(guard); native_fixture_end_ProcessRecord(inspected);
