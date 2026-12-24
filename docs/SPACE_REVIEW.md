@@ -2684,5 +2684,7 @@ data or bss. The pool measurement of the previous review is reused.
 Only verdicts of the compiler change. The compiler before (c22befeba) and after
 the change gives the same object for every one of 204 compile commands on the
 same sources: both arm64 kernels, the native programs, the riscv32 kernels for
-QEMU and for the board. No kernel source changes. The pool measurement of the
+QEMU and for the board. One test source changes: the bare riscv32 framebuffer
+test attaches the device after its console check, and its text grows by 4
+bytes. No data, storage or allocation changes, so the pool measurement of the
 previous review is reused.
