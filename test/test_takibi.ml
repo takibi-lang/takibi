@@ -45542,7 +45542,8 @@ let borrow_errors program =
    be. [refused] first shows that today's checker stops the program, then lists
    it with that checker turned off. *)
 let ir_ownership_tests =
-  let lower_program prog =
+  (* The guards are found while the checker's tables are there. *)
+  let lower_judged prog =
     Expr_types.enabled := true;
     Fun.protect ~finally:(fun () -> Expr_types.enabled := false; Expr_types.reset ())
       (fun () ->
@@ -45550,7 +45551,8 @@ let ir_ownership_tests =
         let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
         List.iter (fun (what, u) ->
           Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
-        program) in
+        (program, Ir_guards.check program)) in
+  let lower_program prog = fst (lower_judged prog) in
   let lower src =
     Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
     lower_program (Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
@@ -45619,19 +45621,48 @@ let ir_ownership_tests =
              ~by:"value: Ev) -> Evt_evt_poll_Raw {\n    if ((value.d & 1)"
              snapshot_protocol) in
       let release = "                Evt_Entry_release(live, snap);\n                return v.a;" in
-      let program ?(by = release) proto =
+      let judged ?(by = release) proto =
         Protocol_decl.device_semantics_files := ["ring.tkb"];
         Type_inf.fault_ownership := true;
         Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false;
             Protocol_decl.device_semantics_files := []) (fun () ->
-          lower_program (sealed_program ~proto
+          lower_judged (sealed_program ~proto
             ~use:(replace_once ~sub:release ~by snapshot_consumer) ())) in
+      let program ?by proto = fst (judged ?by proto) in
       let refresh = "cache" and field = "load d" and element = "load" in
       List.iter (fun (order, proto, steps) ->
-        let good = program proto in
+        let good, guards = judged proto in
         Alcotest.(check (list string)) (order ^ ": ownership") [] (rows good);
         Alcotest.(check int) (order ^ ": borrows") 0
-          (List.length (Ir_borrow.findings good));
+          (List.length (borrow_rows good));
+        (* v.a is read after the release: a copy is no value from the entry. *)
+        Alcotest.(check (list string)) (order ^ ": errors") []
+          (List.map snd (Ir_check.errors ~guards good));
+        (* The wrapper calls the lowering in both orders, so a lock that the
+           lowering takes is seen at the poll. *)
+        let under rank = List.filter_map (fun (x : Ir_guards.finding) ->
+            if x.form = Ir_guards.Lock_order then Some (x.guard ^ " at " ^ x.callee) else None)
+          (snd (judged
+             (replace_once ~sub:"-> Evt_evt_poll_Raw {\n"
+                ~by:("-> Evt_evt_poll_Raw {\n    note();\n")
+                (replace_once ~sub:"private let mut resets"
+                   ~by:(Printf.sprintf "linear struct High[id: usize] { private flags: usize; }
+fn take() -> High[2] !{acquires_lock_40_high, lock_guard_40_high} { let mut g: High[2] = { 0 }; return g; }
+fn put(g: sink High[id]) {}
+fn note() !{acquires_lock_%d_other} {}
+private let mut resets" rank) proto))
+             ~by:"                Evt_Entry_release(live, snap);
+                let g = take();
+                match Evt_evt_poll(live, i) {
+                    Evt_evt_poll_Outcome::Entry(next) => { Evt_Entry_release(live, next); }
+                    Evt_evt_poll_Outcome::Empty => {}
+                }
+                put(g);
+                return v.a;")).findings in
+        Alcotest.(check (list string)) (order ^ ": a lower lock in the lowering")
+          ["g at Evt_evt_poll"] (under 35);
+        Alcotest.(check (list string)) (order ^ ": a higher lock in the lowering")
+          [] (under 45);
         Alcotest.(check (list string)) (order ^ ": released twice")
           ["used after move: snap, all paths"]
           (rows (program proto ~by:("                Evt_Entry_release(live, snap);\n" ^ release)));
