@@ -2572,3 +2572,14 @@ objects as before for the 152 arm64 kernel and linux_user compile commands on
 main's sources. The later change of
 the unused-function check decides only whether a program is accepted, so these
 measurements stand for it too.
+
+## #2272 on the eight compiler branches (object comparison)
+
+The same 205 commands, again against the tree before #2227 with its compiler.
+All succeed. 148 objects are the same, and four native programs have new
+sources (const_global, locked_cell, pl011_rx, slice_from_field). To the change
+of the 53 arm64 kernel objects above, #2272 adds only what its own review
+states: `uart_rx_handler` moves from `.bss` to `.data`, `uart_init` loses one
+call, the boot reset and its cell store are gone, and `uart_rx_initial` (8
+bytes) is new. The linked figures of that review and the pool measurement are
+reused.
