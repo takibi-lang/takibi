@@ -646,4 +646,4 @@ every total and trend below leaves them out.
 | D3581 | 2026-12-24 | kernel | 15 functions that take a masking guard did not declare irq_masking_guard, so the interrupt rules did not see LockedCell, the masked pools and the attempts on a lock | type system | #2227 |
 | D3582 | 2026-12-24 | compiler | a struct that holds a guard lost its lock order and interrupt rules when it was declared before the inner holder, or stored the guard under exists | type system | #2227 |
 | D3583 | 2026-12-24 | test | three unit tests gave two masking guards back oldest first and expected acceptance or another message | type system | #2227 |
-| D3584 | 2026-12-24 | compiler | a variant declared with the name T breaks the built-in Place(T) with an error that has no file and line | none | - |
+| D3584 | 2026-12-24 | compiler | a variant declared with the name T breaks the built-in Place(T) with an error that has no file and line | none | #2471 |
