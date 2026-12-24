@@ -15,6 +15,7 @@ use "kernel/arch/@/kernel/signal_frame.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 use "kernel/arch/@/kernel/arch_frame.tkb";
 use "kernel/arch/@/kernel/frame_ref.tkb";
+use "kernel/fs/elf_plan.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/kernel/ext2_inode_cache.tkb";
 use "kernel/fs/ext2/ext2_syscall.tkb";
@@ -1006,7 +1007,7 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
 // GitHub issue #591: decide an ELF's interpreter at syscall time, where a
 // refusal can still be an errno. Past this point the exec is committed and
 // a failure to map fail-stops the caller.
-// GitHub issue #1040: an ELF this validator rejects (ET_EXEC, or a PT_LOAD
+// GitHub issue #1040: an ELF this validator rejects (ET_EXEC on arm64, or a PT_LOAD
 // span over DISTRO_ELF_SPAN_MAX, 2 MiB before #1041) is ENOEXEC here. It used to be
 // passed on as Executable, and the mapping path, which runs the same
 // validator over the same 1 KiB window and could not tell "invalid" from
@@ -1073,7 +1074,7 @@ private fn syscall_exec_loader_check(mount: borrow &Ext2Mount, inode: usize,
         return SyscallExecLoaderResult::Unreadable;
     }
     let bounded: {0..<SYSCALL_EXEC_ELF_WINDOW_SIZE + 1 as usize} = length;
-    match distro_elf_validate_with_length(window[0..<bounded], file_length) {
+    match distro_elf_validate_loader(window[0..<bounded], file_length) {
         DistroElfResult::Invalid => {
             return SyscallExecLoaderResult::Invalid;
         }

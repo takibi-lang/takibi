@@ -10,8 +10,9 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     boot it. The kernel fills the machine with processes until none can be
     had, once for lack of pages and once for lack of stack slots, resets the
     process table each time and compares the page, slot and record counts.
-    Then it starts kernel/tests/riscv32_core/program/ as PID 1, a static ELF32
-    file built here and embedded in the kernel, and idles. The program says
+    Then it starts kernel/tests/riscv32_core/program/first.tkb as PID 1, a
+    static ELF32 file linked at PROGRAM_BASE (ET_EXEC, #2495), built here and
+    embedded in the kernel, and idles. The program says
     its name, and two bytes are sent to the UART, each a second after the
     program's last line; each must come through the PLIC, wake the hart, which
     must have slept in between, and reach the program, which says which key it
@@ -23,7 +24,9 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     the program's end this script stops the guest and has QEMU itself write out
     the registers and the pixels, and compares every pixel, the palette and the
     output enable with fb_picture's own formulas: nothing the kernel or the
-    program says about the picture counts. Requires the boot line
+    program says about the picture counts. A second boot has program/moving.S,
+    a static position-independent file (ET_DYN), in the place of the first
+    program's bytes: the kernel loads both kinds. Requires the boot line
     that names S-mode (#2434), "core: boot thread ready", the three PASS lines,
     the program's lines and no FAIL line.
 
@@ -48,8 +51,9 @@ may print the line it breaks. The same for the unplanted kernel with a DTB
 that names source 10, and with none; with three faults in the kernel's own
 sources (FB_PLANTS): a wrong line length reported, no bound on a mapping, and a
 mapping whose every page is the buffer's last one, which only the comparison of
-the pixels can see; and with the program's ELF type changed to ET_EXEC in the
-linked image, which must be refused before it runs."""
+the pixels can see; and with the same program linked at LOW_BASE, where a
+linker puts it when nobody says otherwise, below the user window, and with a
+segment whose size wraps 2^32, both of which must be refused before they run."""
 import json
 import os
 import select
@@ -131,6 +135,12 @@ FB_PLANTS = [
      FB_LINE_SEEN, "a wrong pixel"),
 ]
 PROGRAM_DIR = CORE + "program/"
+# Where the program is linked: in the user window (kernel/MEMORY_MAP.md), but
+# not at its start, so that an address that the kernel derives from the
+# window's start alone is wrong. And the linkers' own choice for riscv32.
+PROGRAM_BASE, LOW_BASE = 0x40010000, 0x10000
+ET_EXEC, ET_DYN = 2, 3
+MOVING_LINES = (b"moving: up\n", b"init: PID 1 exited unexpectedly status=21")
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 TIMEOUT = 60.0
 # The SoC (--soc): the slides root in takibi-hardware's Verilator simulation.
@@ -171,47 +181,70 @@ PLANTS = [
 ]
 
 
-def program_build(takibi, out):
-    """The program, a static ELF32 file, where the kernel's source embeds it."""
-    os.makedirs(out, exist_ok=True)
-    obj, start = os.path.join(out, "first.o"), os.path.join(out, "start.o")
-    source = PROGRAM_DIR + "first.tkb"
-    harness.run([takibi, source, "--target", harness.TRIPLE, "--features",
-                 "+m,+a", "--check-unused-file", source,
-                 "--external-entry", "program_main", "-o", obj])
-    harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "start.S"), start)
-    elf = os.path.join(out, "first.elf")
+def program_link(objects, elf, flags, kind):
+    """The bytes of a linked program, whose e_type must be kind."""
     # -z text: no relocation is left for a loader, since there is none.
-    harness.run(["ld.lld-20", "-pie", "--no-dynamic-linker", "-z", "text",
-                 "-z", "norelro", "-z", "separate-code",
-                 "-z", "max-page-size=4096", "--strip-all", start, obj, "-o", elf])
+    harness.run(["ld.lld-20"] + flags + [
+        "-z", "text", "-z", "norelro", "-z", "max-page-size=4096",
+        "--strip-all"] + objects + ["-o", elf])
     relocations = subprocess.run(
         ["llvm-readelf-20", "--relocations", elf], check=True,
         capture_output=True, text=True).stdout
-    if "R_RISCV" in relocations:
-        raise SystemExit("FAIL %s: the program needs a loader:\n%s"
-                         % (LANE, relocations))
     with open(elf, "rb") as f:
         data = f.read()
-    # Two lanes of one tree may build at once: write aside, then rename.
-    aside = "%s.%d" % (PROGRAM_FILE, os.getpid())
-    with open(aside, "wb") as f:
-        f.write(data)
-    os.replace(aside, PROGRAM_FILE)
+    if "R_RISCV" in relocations or data[16] != kind:
+        raise SystemExit("FAIL %s: %s has type %d and these relocations:\n%s"
+                         % (LANE, elf, data[16], relocations))
     return data
 
 
-def fixed_address_image(elf, program):
-    """The linked kernel with the embedded program's e_type made ET_EXEC."""
+def program_build(takibi, out):
+    """{base or None: bytes} of the programs, static ELF32 files. The one at
+    PROGRAM_BASE goes where the kernel's source embeds it."""
+    os.makedirs(out, exist_ok=True)
+    source = PROGRAM_DIR + "first.tkb"
+    first, start, moving = [os.path.join(out, name) for name in (
+        "first.o", "start.o", "moving.o")]
+    harness.run([takibi, source, "--target", harness.TRIPLE, "--features",
+                 "+m,+a", "--check-unused-file", source,
+                 "--external-entry", "program_main", "-o", first])
+    harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "start.S"), start)
+    harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "moving.S"), moving)
+    programs = {base: program_link(
+        [start, first], os.path.join(out, "first-%x.elf" % base),
+        ["-static", "-z", "separate-code", "--image-base=%#x" % base], ET_EXEC)
+        for base in (PROGRAM_BASE, LOW_BASE)}
+    programs[None] = program_link([moving], os.path.join(out, "moving.elf"),
+                                  ["-pie", "--no-dynamic-linker"], ET_DYN)
+    # Two lanes of one tree may build at once: write aside, then rename.
+    aside = "%s.%d" % (PROGRAM_FILE, os.getpid())
+    with open(aside, "wb") as f:
+        f.write(programs[PROGRAM_BASE])
+    os.replace(aside, PROGRAM_FILE)
+    return programs
+
+
+def wrapping_program(program):
+    """The program with its last PT_LOAD so long that its end wraps 2^32: the
+    kernel's sum would be under the segment's start. Only a 32-bit kernel can
+    make that mistake, so linux_user/elf32_validate cannot show it."""
+    data = bytearray(program)
+    table, count = data[28] | data[29] << 8, data[44]
+    last = [at for at in range(table, table + 32 * count, 32) if data[at] == 1][-1]
+    data[last + 20:last + 24] = (0xFFFFF000).to_bytes(4, "little")
+    return bytes(data)
+
+
+def other_program_image(elf, name, program, other):
+    """The linked kernel with other in place of the embedded program."""
     with open(elf, "rb") as f:
         image = f.read()
-    if image.count(program) != 1:
-        raise SystemExit("FAIL %s-controls: the program is not once in %s"
-                         % (LANE, elf))
-    at = image.index(program) + 16
-    path = elf + ".fixed-address"
+    if image.count(program) != 1 or len(other) > len(program):
+        raise SystemExit("FAIL %s: no single place for the program %s in %s"
+                         % (LANE, name, elf))
+    path = "%s.%s" % (elf, name)
     with open(path, "wb") as f:
-        f.write(image[:at] + b"\2\0" + image[at + 2:])
+        f.write(image.replace(program, other.ljust(len(program), b"\0")))
     return path
 
 
@@ -667,15 +700,24 @@ def device_memory(path, elf):
                 memory("fb_standin_pixels", FB_WINDOW))
 
 
-def boot(rom, elf, dtb):
-    """The transcript up to END, or until the kernel is silent too long, and
-    the framebuffer's registers and pixels, None before END.
+# Programs that must be refused before they run: name, what, which bytes.
+PROGRAM_PLANTS = [
+    ("low", "a program below the user window",
+     lambda programs: programs[LOW_BASE]),
+    ("wrapping", "a program whose size wraps 2^32",
+     lambda programs: wrapping_program(programs[PROGRAM_BASE])),
+]
+
+
+def boot(rom, elf, dtb, end=END):
+    """The transcript up to end, or until the kernel is silent too long, and
+    the framebuffer's registers and pixels, None before end.
     dtb: the blob in the flash window, or None for an erased one."""
     with tempfile.TemporaryDirectory(prefix="riscv32-core-") as own:
-        return boot_with(rom, elf, dtb, os.path.join(own, "qmp"))
+        return boot_with(rom, elf, dtb, os.path.join(own, "qmp"), end)
 
 
-def boot_with(rom, elf, dtb, qmp):
+def boot_with(rom, elf, dtb, qmp, end):
     loader = [] if dtb is None else [
         "-device", "loader,file=%s,addr=%#x,force-raw=on"
         % (dtb, SOC_DTB_ADDRESS)]
@@ -691,7 +733,7 @@ def boot_with(rom, elf, dtb, qmp):
     limit = start + TIMEOUT
     screen = None
     try:
-        while END not in text and time.monotonic() < limit:
+        while end not in text and time.monotonic() < limit:
             ready, _, _ = select.select([process.stdout], [], [], 0.1)
             if ready:
                 piece = os.read(process.stdout.fileno(), 4096)
@@ -705,7 +747,7 @@ def boot_with(rom, elf, dtb, qmp):
                     process.stdin.write(KEYS[sent])
                     process.stdin.flush()
                     sent, waits_since, limit = sent + 1, None, now + KEY_ANSWER
-        if END in text:
+        if end in text:
             screen = device_memory(qmp, elf)
     finally:
         process.kill()
@@ -716,13 +758,18 @@ def boot_with(rom, elf, dtb, qmp):
 def build_images(takibi, out, controls):
     """{name: path} of what main boots: with controls, the plants' too."""
     images = {"rom": harness.build_rom(os.path.join(out, "rom"))}
-    program = program_build(takibi, os.path.join(out, "program"))
+    programs = program_build(takibi, os.path.join(out, "program"))
     images["kernel"] = build(takibi, os.path.join(out, "kernel"))
     images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
     images["source10.dtb"] = write_dtb(out, "source10.dtb", 10)
     if not controls:
+        images["moving"] = other_program_image(
+            images["kernel"], "moving", programs[PROGRAM_BASE], programs[None])
         return images
-    images["fixed-address"] = fixed_address_image(images["kernel"], program)
+    program = programs[PROGRAM_BASE]
+    for name, _, other in PROGRAM_PLANTS:
+        images[name] = other_program_image(
+            images["kernel"], name, program, other(programs))
     with open(os.path.join(ROOT, MAIN)) as f:
         source = f.read()
     for name, _, needle, plant, _, _ in PLANTS:
@@ -770,12 +817,18 @@ def main(argv):
         print("FAIL %s: the framebuffer holds %s" % (LANE, fault), file=sys.stderr)
         return 1
     if not controls:
+        text, _, _ = boot(rom, images["moving"], good, MOVING_LINES[-1])
+        if FAIL in text or not all(
+                line in text.replace(b"\r", b"") for line in MOVING_LINES):
+            print("FAIL %s: the position-independent program did not run: %r"
+                  % (LANE, text[-1500:]), file=sys.stderr)
+            return 1
         report_pass(LANE, "the riscv32 core booted, ran out of pages and of "
                     "stack slots, got every stack back, slept, was "
                     "woken by two keys and gave them to a program in U, whose "
                     "picture is in the framebuffer to the pixel, in "
-                    "%.2fs"
-                    % seconds, boots=1)
+                    "%.2fs; a program of the other ELF type ran too"
+                    % seconds, boots=2)
         return 0
     for name, what, _, _, reason, broken in PLANTS:
         text, _, _ = boot(rom, images[name], good)
@@ -806,15 +859,16 @@ def main(argv):
                   % (LANE, what, seen, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused%s" % (what, ": " + seen if seen else ""))
-    text, _, _ = boot(rom, images["fixed-address"], good)
-    if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
-        print("FAIL %s-controls: an ET_EXEC program was not refused: %r"
-              % (LANE, text[-1500:]), file=sys.stderr)
-        return 1
-    print("control: an ET_EXEC program: refused")
+    for name, what, _ in PROGRAM_PLANTS:
+        text, _, _ = boot(rom, images[name], good)
+        if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
+            print("FAIL %s-controls: %s was not refused: %r"
+                  % (LANE, what, text[-1500:]), file=sys.stderr)
+            return 1
+        print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
-                % (len(PLANTS) + len(FB_PLANTS) + 3),
-                boots=4 + len(PLANTS) + len(FB_PLANTS))
+                % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS) + 2),
+                boots=3 + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS))
     return 0
 
 

@@ -398,7 +398,7 @@ State: **HAND** throughout; the constants are CHECKED (const) above.
 
 | Region | VA | Notes |
 |---|---|---|
-| Window base | `USER_TEXT_VA` | `0x40000000` on RPi5, `0x80000000` on QEMU |
+| Window base | `USER_TEXT_VA` | `0x40000000` on RPi5 and on riscv32, `0x80000000` on QEMU |
 | Window size | `USER_RANGE_WINDOW` = 1 GiB | what `user_range_check` accepts |
 | Window pages | `USER_SPACE_PAGE_COUNT` = 262144 | 1 GiB at `PAGE_SIZE` |
 | Text / rodata / rw | from page 0 upward | laid out by the ELF loader, `kernel/mm/process_image.tkb` |
@@ -419,6 +419,21 @@ last page. The region and the stack are virtual reservations, not eager
 allocations: their pages are mapped on an EL0 translation fault (and, for a
 held mmap page, when a syscall's user range reaches it). Neither is part of
 execve's page reservation (#1079), which counts only what exec maps.
+
+A riscv32 program can be linked at fixed addresses (`ET_EXEC`): Takibi's own
+are, for example with `ld.lld --image-base=0x40010000`. Its addresses are then
+those of this table with `USER_TEXT_VA` = `0x40000000`:
+
+| Address | What |
+|---|---|
+| below `0x40000000` | not the user's: device mappings of the kernel. A linker's default for riscv32, `0x10000`, lies here and is refused |
+| `0x40000000` to `0x50000000` | the image, `DISTRO_ELF_SPAN_MAX`; one that ends above is refused. The heap follows the image |
+| `0x70000000` to `0x71000000` | the mmap region, with a mapping of `/dev/fb0` |
+| `0x71001000` to `0x80000000` | the stack |
+| from `0x80000000` | the kernel |
+
+An arm64 program must be position independent (`ET_DYN`), since the window's
+base is not the same on the two machines.
 
 ## Device MMIO
 

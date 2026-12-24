@@ -1,7 +1,13 @@
 // GitHub issue #1841 slice 1: the riscv32 user ABI is Linux ilp32 (decision
 // D11), the counterpart of kernel/arch/arm64/kernel/user_abi_current.tkb.
 use "kernel/lib/user_abi.tkb";
+use "kernel/platform/soc_i9/mmu_layout.tkb";
 
 inline fn user_abi_current() -> UserAbi {
     return UserAbi::Ilp32;
+}
+
+// GitHub issue #2495: Takibi's riscv32 programs are linked at fixed addresses.
+inline fn user_fixed_images() -> UserFixedImages {
+    return UserFixedImages::From(USER_TEXT_VA);
 }

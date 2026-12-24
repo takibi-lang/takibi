@@ -23,6 +23,10 @@
 // standalone: compiles for riscv32 in
 // scripts/buildcheck_riscv32_compile.py, tested in linux_user/user_abi.
 //
+// Where an architecture's kernel takes programs linked at fixed addresses
+// (ET_EXEC) is user_fixed_images(), beside user_abi_current() (GitHub issue
+// #2495).
+//
 // Current limitations (2026-12-11):
 // - The kernel follows the ABI in the process stack words
 //   (kernel/mm/process_image.tkb), the iovec reads (user_read_word), and in
@@ -40,6 +44,10 @@
 // - Purely arithmetic; no shared state.
 
 variant UserAbi { Lp64; Ilp32; }
+
+// The programs at fixed addresses (ET_EXEC) that a kernel takes: none, or
+// those from this address, the start of its user window, on.
+variant UserFixedImages { Refused; From(usize); }
 
 inline fn user_abi_word_bytes(abi: UserAbi) -> {4..<9 as usize} {
     match abi {

@@ -6,3 +6,8 @@ use "kernel/lib/user_abi.tkb";
 inline fn user_abi_current() -> UserAbi {
     return UserAbi::Lp64;
 }
+
+// GitHub issue #2495: AArch64 programs are position independent.
+inline fn user_fixed_images() -> UserFixedImages {
+    return UserFixedImages::Refused;
+}

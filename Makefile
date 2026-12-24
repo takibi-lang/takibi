@@ -794,7 +794,7 @@ $(LINUX_USER_DIR)/checked_usize/checked_usize_exe.o: $(LINUX_USER_DIR)/common/ch
 ELF_PLAN_TKB := kernel/fs/elf_plan.tkb kernel/fs/elf64.tkb kernel/fs/elf32.tkb kernel/lib/user_abi.tkb
 $(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb $(ELF_PLAN_TKB)
 $(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
-$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: $(ELF_PLAN_TKB) kernel/arch/riscv/kernel/user_abi_current.tkb
+$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: $(ELF_PLAN_TKB) kernel/arch/riscv/kernel/user_abi_current.tkb kernel/platform/soc_i9/mmu_layout.tkb
 $(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 $(LINUX_USER_DIR)/user_abi/user_abi_exe.o: kernel/lib/user_abi.tkb kernel/lib/user_abi_layout.tkb kernel/lib/user_abi_words.tkb
 $(LINUX_USER_DIR)/syscall_rv32/syscall_rv32_exe.o: kernel/lib/syscall_number_rv32.tkb

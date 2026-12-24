@@ -10,23 +10,21 @@
 //
 // Current limitations (2026-12-24):
 // - A test program: it checks no more than its lines and its status show.
-// - No global and no string here: start.S says why, and holds them.
+// - Linked at a fixed address (GitHub issue #2495): the compiler addresses a
+//   global and a string by its absolute address on riscv32.
 extern fn user_syscall(number: usize, a: usize, b: usize, c: usize) -> usize;
 extern fn user_syscall6(number: usize, a: usize, b: usize, c: usize, d: usize,
                         e: usize, f: usize) -> usize;
-extern fn program_up() -> *u8;
-extern fn program_fb_path() -> *u8;
-extern fn program_fb_text() -> *u8;
-extern fn program_fb_failed() -> *u8;
-extern fn program_space() -> *u8;
-extern fn program_key_text() -> *u8;
-extern fn program_newline() -> *u8;
-// In the data segment (40 at the start), and in the bss.
-extern fn program_status() -> *usize;
-extern fn program_termios() -> *u32;
-extern fn program_key() -> *u8;
-// 512 bytes for the framebuffer's records and the palette.
-extern fn program_fb_buffer() -> *u8;
+
+// In the data segment, and in the bss.
+let mut status: usize = 40;
+let mut termios: [u32; 9];
+let mut key: [u8; 1];
+// What the framebuffer says of itself: the longer record has 160 bytes.
+let mut fb_record: [u32; 64];
+// struct fb_cmap, and its three channels of 16 values.
+let mut fb_cmap: [u32; 6];
+let mut fb_values: [u16; 48];
 
 const SYS_IOCTL: usize = 29;
 const SYS_READ: usize = 63;
@@ -51,8 +49,8 @@ const PAGE_BYTES: usize = 4096;
 const FBIOGET_VSCREENINFO: usize = 0x4600;
 const FBIOGET_FSCREENINFO: usize = 0x4602;
 const FBIOPUTCMAP: usize = 0x4605;
-// struct fb_cmap, then its three channels of 16 values of 16 bits.
-const CMAP_CHANNELS: usize = 32;
+const AT_PHDR: usize = 3;
+const PT_PHDR: u32 = 6;
 // 0 to 8999, each modulo 256, less the first 36.
 const DEEP_SUM: usize = 1142550;
 
@@ -78,23 +76,23 @@ private fn deep_stack() -> usize !{unsafe} {
 
 // ICANON (2) and ECHO (8) of c_lflag off.
 private fn single_keys() -> bool !{unsafe} {
-    let settings: *u32 = program_termios();
-    if (user_syscall(SYS_IOCTL, 0, TCGETS, settings as usize) != 0) { return false; }
-    settings[3] = settings[3] & 0xFFFFFFF5;
-    return user_syscall(SYS_IOCTL, 0, TCSETS, settings as usize) == 0;
+    let settings: usize = (termios as *u32) as usize;
+    if (user_syscall(SYS_IOCTL, 0, TCGETS, settings) != 0) { return false; }
+    termios[3] = termios[3] & 0xFFFFFFF5;
+    return user_syscall(SYS_IOCTL, 0, TCSETS, settings) == 0;
 }
 
 private fn read_key(name: *u8) !{unsafe} {
-    if (user_syscall(SYS_READ, 0, program_key() as usize, 1) != 1) { return; }
+    let place: usize = (key as *u8) as usize;
+    if (user_syscall(SYS_READ, 0, place, 1) != 1) { return; }
     put(name);
-    put(program_key_text());
-    let written: usize = user_syscall(SYS_WRITE, 1, program_key() as usize, 1);
-    put(program_newline());
-    let status: *usize = program_status();
-    status[0] = status[0] + 1;
+    put(": key ");
+    let written: usize = user_syscall(SYS_WRITE, 1, place, 1);
+    put("\n");
+    status = status + 1;
 }
 
-// The program's own memory: fb_buffer or its mapping of the framebuffer.
+// The program's own memory: its digits or its mapping of the framebuffer.
 private fn bytes_at(address: usize) -> *u8 !{unsafe} { return unsafe { address as *u8 }; }
 
 private fn words_at(address: usize) -> *u32 !{unsafe} { return unsafe { address as *u32 }; }
@@ -109,39 +107,29 @@ private fn put_number(value: usize) !{unsafe} {
         if (at < 12) { digits[at] = (0x30 + rest % 10) as u8; }
         rest = rest / 10;
         if (rest == 0) {
-            put(program_space());
+            put(" ");
             put(bytes_at((digits as *u8) as usize + at));
             return;
         }
     }
 }
 
-private fn fb_word(offset: usize) -> usize !{unsafe} {
-    let word: *u32 = words_at(program_fb_buffer() as usize + offset);
-    return word[0] as usize;
-}
-
 // Entry k is red 17 k, green 17 (15 - k), blue 17 (5 k modulo 16), each in the
 // upper byte of 16 bits. The lower byte is 0x55, which must not be shown.
 private fn fb_colours(fd: usize) -> usize !{unsafe} {
-    let base: usize = program_fb_buffer() as usize;
-    let map: *u32 = words_at(base);
-    map[0] = 0;
-    map[1] = 16;
-    for channel: usize in 0..<3 {
-        let values: usize = base + CMAP_CHANNELS + 32 * channel;
-        map[(2 + channel) as isize] = values as u32;
-        for k: usize in 0..<16 {
-            let mut value: usize = k;
-            if (channel == 1) { value = 15 - k; }
-            if (channel == 2) { value = (5 * k) & 15; }
-            let bytes: *u8 = bytes_at(values + 2 * k);
-            bytes[0] = 0x55;
-            bytes[1] = (17 * value) as u8;
-        }
+    let values: usize = (fb_values as *u16) as usize;
+    fb_cmap[0] = 0;
+    fb_cmap[1] = 16;
+    fb_cmap[2] = values as u32;
+    fb_cmap[3] = (values + 32) as u32;
+    fb_cmap[4] = (values + 64) as u32;
+    fb_cmap[5] = 0;
+    for k: usize in 0..<16 {
+        fb_values[k] = (17 * k * 256 + 0x55) as u16;
+        fb_values[16 + k] = (17 * (15 - k) * 256 + 0x55) as u16;
+        fb_values[32 + k] = (17 * ((5 * k) & 15) * 256 + 0x55) as u16;
     }
-    map[5] = 0;
-    return user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, base);
+    return user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, (fb_cmap as *u32) as usize);
 }
 
 private fn fb_map(fd: usize, bytes: usize, prot: usize, offset_pages: usize) -> usize !{unsafe} {
@@ -168,24 +156,24 @@ private fn fb_draw(pixels: usize, width: usize, height: usize, line: usize) !{un
 
 // 0, or the step that failed.
 private fn fb_picture(name: *u8) -> usize !{unsafe} {
-    let fd: usize = user_syscall(SYS_OPENAT, AT_FDCWD, program_fb_path() as usize, O_RDWR);
+    let fd: usize = user_syscall(SYS_OPENAT, AT_FDCWD, ("/dev/fb0" as *u8) as usize, O_RDWR);
     if (fd > 100) { return 1; }
-    let buffer: usize = program_fb_buffer() as usize;
-    if (user_syscall(SYS_IOCTL, fd, FBIOGET_VSCREENINFO, buffer) != 0) { return 2; }
-    let width: usize = fb_word(0);
-    let height: usize = fb_word(4);
-    let depth: usize = fb_word(24);
-    if (user_syscall(SYS_IOCTL, fd, FBIOGET_FSCREENINFO, buffer) != 0) { return 3; }
-    let bytes: usize = fb_word(20);
-    let line: usize = fb_word(44);
+    let record: usize = (fb_record as *u32) as usize;
+    if (user_syscall(SYS_IOCTL, fd, FBIOGET_VSCREENINFO, record) != 0) { return 2; }
+    let width: usize = fb_record[0] as usize;
+    let height: usize = fb_record[1] as usize;
+    let depth: usize = fb_record[6] as usize;
+    if (user_syscall(SYS_IOCTL, fd, FBIOGET_FSCREENINFO, record) != 0) { return 3; }
+    let bytes: usize = fb_record[5] as usize;
+    let line: usize = fb_record[11] as usize;
     put(name);
-    put(program_fb_text());
+    put(": fb");
     put_number(width);
     put_number(height);
     put_number(depth);
     put_number(line);
     put_number(bytes);
-    put(program_newline());
+    put("\n");
     if (depth != 4) { return 4; }
     // Nothing past the last page of the buffer, in length or in offset.
     let pages: usize = (bytes + PAGE_BYTES - 1) / PAGE_BYTES;
@@ -206,20 +194,35 @@ private fn fb_picture(name: *u8) -> usize !{unsafe} {
     return 0;
 }
 
-fn program_main(argc: usize, name: *u8) -> usize !{unsafe} {
-    if (argc != 1 || deep_stack() != DEEP_SUM || single_keys() == false) { return 1; }
+// The kernel's word on where this program's header table is, against the
+// table's own: its first entry describes the table. `stack` holds argc, one
+// argument, two terminators and the auxiliary vector.
+private fn header_table_found(stack: *usize) -> bool !{unsafe} {
+    for pair: usize in 0..<16 {
+        if (stack[(4 + 2 * pair) as isize] == AT_PHDR) {
+            let table: usize = stack[(5 + 2 * pair) as isize];
+            let entry: *u32 = words_at(table);
+            return entry[0] == PT_PHDR && entry[2] as usize == table;
+        }
+    }
+    return false;
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    if (stack[0] != 1 || header_table_found(stack) == false) { return 2; }
+    let name: *u8 = bytes_at(stack[1]);
+    if ( deep_stack() != DEEP_SUM || single_keys() == false) { return 1; }
     put(name);
-    put(program_up());
+    put(": up\n");
     let failed: usize = fb_picture(name);
     if (failed != 0) {
         put(name);
-        put(program_fb_failed());
+        put(": fb failed at");
         put_number(failed);
-        put(program_newline());
+        put("\n");
         return 100 + failed;
     }
     read_key(name);
     read_key(name);
-    let status: *usize = program_status();
-    return status[0];
+    return status;
 }

@@ -2052,14 +2052,13 @@ fn process_image_prepare_stack(page: borrow PageOwner[page],
     process_stack_store_word(stack, argument_count + 1, 0);
     process_stack_store_word(stack, string_count + 2, 0);
 
-    // The static PIE has no interpreter (AT_BASE=0). The ELF header and
-    // program table are in the first PT_LOAD, so AT_PHDR is directly based
-    // on the process load address.
+    // A static program has no interpreter (AT_BASE=0).
+    let table_address: usize = process_image_table_address(plan);
     process_stack_store_word(stack, auxv_start, AT_PAGESZ as u64);
     process_stack_store_word(stack, auxv_start + 1, PAGE_SIZE as u64);
     process_stack_store_word(stack, auxv_start + 2, AT_PHDR as u64);
     process_stack_store_word(stack, auxv_start + 3,
-                             (USER_TEXT_VA + plan.program_offset) as u64);
+                             table_address as u64);
     process_stack_store_word(stack, auxv_start + 4, AT_PHENT as u64);
     process_stack_store_word(stack, auxv_start + 5,
                              
@@ -2092,7 +2091,7 @@ fn process_image_prepare_stack(page: borrow PageOwner[page],
         process_stack_load_word(stack, string_count + 2) != 0 ||
         process_stack_load_word(stack, auxv_start + 1) != PAGE_SIZE as u64 ||
         process_stack_load_word(stack, auxv_start + 3) !=
-            (USER_TEXT_VA + plan.program_offset) as u64 ||
+            table_address as u64 ||
         process_stack_load_word(stack, auxv_start + 11) !=
             (USER_TEXT_VA + plan.entry) as u64 ||
         process_stack_load_word(stack, auxv_start + 17) != 0) {
@@ -2176,9 +2175,10 @@ fn process_dynamic_prepare_stack(page: borrow PageOwner[page],
     process_stack_store_word(stack, auxv_start, AT_PAGESZ as u64);
     process_stack_store_word(stack, auxv_start + 1, PAGE_SIZE as u64);
     process_stack_store_word(stack, auxv_start + 2, AT_PHDR as u64);
+    let table_address: usize = process_image_table_address(application);
     process_stack_store_word(
         stack, auxv_start + 3,
-        (USER_TEXT_VA + application.program_offset) as u64);
+        table_address as u64);
     process_stack_store_word(stack, auxv_start + 4, AT_PHENT as u64);
     process_stack_store_word(stack, auxv_start + 5,
                              
@@ -2221,7 +2221,7 @@ fn process_dynamic_prepare_stack(page: borrow PageOwner[page],
         process_stack_load_word(stack, argument_count + 1) != 0 ||
         process_stack_load_word(stack, string_count + 2) != 0 ||
         process_stack_load_word(stack, auxv_start + 3) !=
-            (USER_TEXT_VA + application.program_offset) as u64 ||
+            table_address as u64 ||
         process_stack_load_word(stack, auxv_start + 9) !=
             (USER_TEXT_VA + interpreter_bias) as u64 ||
         process_stack_load_word(stack, auxv_start + 11) !=
@@ -2297,6 +2297,22 @@ fn process_stack_boot_probe(application: DistroElfLoadPlan,
             page_free(page);
             if (static_ok) { return ProcessStackBootProbeResult::Verified; }
             return ProcessStackBootProbeResult::StaticInvalid;
+        }
+    }
+}
+
+// AT_PHDR: the program header table in the user's memory, 0 when no segment
+// holds it, as Linux has it (GitHub issue #2495). On lp64 the first segment is
+// taken to start at offset 0 and at the image's start, which holds for a
+// position-independent file as linkers write it.
+private inline fn process_image_table_address(plan: borrow &DistroElfLoadPlan) -> usize {
+    match user_abi_current() {
+        UserAbi::Lp64 => { return USER_TEXT_VA + plan.program_offset; }
+        UserAbi::Ilp32 => {
+            match distro_elf_plan_table(plan) {
+                DistroElfTablePlace::Unmapped => { return 0; }
+                DistroElfTablePlace::At(offset) => { return USER_TEXT_VA + offset; }
+            }
         }
     }
 }

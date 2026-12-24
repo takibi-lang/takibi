@@ -4,7 +4,6 @@ truncated program header: PASS
 ELFCLASS64 ident: PASS
 EM_AARCH64: PASS
 ET_REL: PASS
-ET_EXEC: PASS
 ELF64 phentsize: PASS
 no program headers: PASS
 17 program headers: PASS
@@ -18,3 +17,28 @@ entry at extent: PASS
 plan segment: PASS
 two segments in one page: PASS
 two segments in two pages: PASS
+fixed: PASS
+fixed, its segment: PASS
+fixed, EM_AARCH64: PASS
+fixed, ET_CORE: PASS
+fixed at a linker's default: PASS
+fixed, across the window's start: PASS
+fixed, entry below the window: PASS
+fixed, entry at extent: PASS
+fixed, up to the last byte: PASS
+fixed, one byte more: PASS
+fixed in the mmap region: PASS
+fixed on the stack: PASS
+fixed in the kernel: PASS
+fixed, end past 2^32: PASS
+fixed, size past 2^32: PASS
+fixed, incongruent alignment: PASS
+fixed, alignment over the window: PASS
+fixed, RWX segment: PASS
+fixed, two segments in one page: PASS
+fixed with an interpreter: PASS
+moving with an interpreter: PASS
+a moving interpreter: PASS
+a fixed interpreter: PASS
+no segment holds the table: PASS
+a segment holds the table: PASS

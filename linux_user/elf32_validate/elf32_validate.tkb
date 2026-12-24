@@ -1,6 +1,7 @@
 // GitHub issue #1563: malformed-ELF32 tests for the kernel's validator
 // (kernel/fs/elf_plan.tkb) in the RV32 kernel's class (decision D11: Linux rv32
-// ilp32), so this test builds with the riscv arch dir. No loading.
+// ilp32), so this test builds with the riscv arch dir. No loading. The second
+// half is for files at fixed addresses (ET_EXEC, GitHub issue #2495).
 
 use "kernel/fs/elf_plan.tkb";
 
@@ -69,6 +70,72 @@ fn check(image: borrow &mut Image, label: *u8, expected_valid: bool, image_len: 
     }
 }
 
+// The image as an ET_EXEC file whose segment and entry lie at `address`.
+fn fixed_image_init(image: borrow &mut Image, address: u32) {
+    valid_image_init(image);
+    put_u16(image, 16, 2);
+    put_u32(image, 24, address);
+    put_u32(image, 60, address);
+}
+
+// A second PT_LOAD, R+W, 16 bytes from offset 0x80.
+fn second_segment(image: borrow &mut Image, address: u32) {
+    put_u16(image, 44, 2);
+    put_u32(image, 84, 1);
+    put_u32(image, 88, 0x80);
+    put_u32(image, 92, address);
+    put_u32(image, 100, 16);
+    put_u32(image, 104, 16);
+    put_u32(image, 108, 6);
+    put_u32(image, 112, 0x80);
+}
+
+// Whether the plan's only segment starts at page `page` of the user window.
+fn check_first_page(image: borrow &mut Image, label: *u8, page: usize) {
+    uart_puts(label);
+    let mut ok: bool = false;
+    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+        DistroElfResult::Invalid => {}
+        DistroElfResult::Valid(mut plan) => {
+            match distro_elf_plan_segment(&plan, 0) {
+                DistroElfPlanSegment::Refused => {}
+                DistroElfPlanSegment::NotLoad => {}
+                DistroElfPlanSegment::Load(segment) => {
+                    let (first, last) = distro_elf_segment_pages(segment);
+                    ok = first == page;
+                }
+            }
+        }
+    }
+    if (ok) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+}
+
+fn check_loader(image: borrow &mut Image, label: *u8, expected_valid: bool) {
+    uart_puts(label);
+    let mut valid: bool = false;
+    match distro_elf_validate_loader(image.bytes as []u8, 256) {
+        DistroElfResult::Invalid => {}
+        DistroElfResult::Valid(plan) => { valid = true; }
+    }
+    if (valid == expected_valid) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+}
+
+// Where the loaded image has the program header table; 0 for nowhere.
+fn check_table(image: borrow &mut Image, label: *u8, expected: usize) {
+    uart_puts(label);
+    let mut place: usize = 1;
+    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+        DistroElfResult::Invalid => {}
+        DistroElfResult::Valid(mut plan) => {
+            match distro_elf_plan_table(&plan) {
+                DistroElfTablePlace::Unmapped => { place = 0; }
+                DistroElfTablePlace::At(offset) => { place = offset; }
+            }
+        }
+    }
+    if (place == expected) { uart_puts("PASS\n"); } else { uart_puts("FAIL\n"); }
+}
+
 fn app_main() {
     let mut image: Image align(8);
     zero_fill(image.bytes as []u8);
@@ -88,11 +155,6 @@ fn app_main() {
     valid_image_init(&image);
     put_u16(&image, 16, 1);
     check(&image, "ET_REL: ", false, 256);
-
-    // The mapper loads at USER_TEXT_VA, so a fixed address cannot be kept.
-    valid_image_init(&image);
-    put_u16(&image, 16, 2);
-    check(&image, "ET_EXEC: ", false, 256);
 
     valid_image_init(&image);
     put_u16(&image, 42, 56);
@@ -162,14 +224,7 @@ fn app_main() {
         }
     }
     valid_image_init(&image);
-    put_u16(&image, 44, 2);
-    put_u32(&image, 84, 1);        // a second PT_LOAD, at 0x10800, R+W
-    put_u32(&image, 88, 0x80);
-    put_u32(&image, 92, 0x10880);
-    put_u32(&image, 100, 16);
-    put_u32(&image, 104, 16);
-    put_u32(&image, 108, 6);
-    put_u32(&image, 112, 0x80);
+    second_segment(&image, 0x10880);
     check(&image, "two segments in one page: ", false, 256);
     put_u32(&image, 92, 0x11080);
     put_u32(&image, 24, 0x10080);
@@ -181,4 +236,74 @@ fn app_main() {
             else { uart_puts("FAIL\n"); }
         }
     }
+
+    // The user window is 0x40000000 to 0x80000000; an image may have its first
+    // 256 MiB. A plan holds offsets from the window's start for both kinds.
+    fixed_image_init(&image, 0x40010080);
+    check(&image, "fixed: ", true, 256);
+    check_first_page(&image, "fixed, its segment: ", 16);
+    put_u16(&image, 18, 183);
+    check(&image, "fixed, EM_AARCH64: ", false, 256);
+    fixed_image_init(&image, 0x40010080);
+    put_u16(&image, 16, 4);
+    check(&image, "fixed, ET_CORE: ", false, 256);
+    fixed_image_init(&image, 0x10080);
+    check(&image, "fixed at a linker's default: ", false, 256);
+    fixed_image_init(&image, 0x3FFFFF80);
+    put_u32(&image, 56, 0x80);
+    put_u32(&image, 80, 0x80);
+    check(&image, "fixed, across the window's start: ", false, 256);
+    fixed_image_init(&image, 0x40010080);
+    put_u32(&image, 24, 0x10080);
+    check(&image, "fixed, entry below the window: ", false, 256);
+    put_u32(&image, 24, 0x400100A0);
+    check(&image, "fixed, entry at extent: ", false, 256);
+    fixed_image_init(&image, 0x4FFFF080);
+    put_u32(&image, 72, 0xF80);
+    check_first_page(&image, "fixed, up to the last byte: ", 65535);
+    put_u32(&image, 72, 0xF81);
+    check(&image, "fixed, one byte more: ", false, 256);
+    fixed_image_init(&image, 0x70000080);
+    check(&image, "fixed in the mmap region: ", false, 256);
+    fixed_image_init(&image, 0x7FFFF080);
+    check(&image, "fixed on the stack: ", false, 256);
+    fixed_image_init(&image, 0x80000080);
+    check(&image, "fixed in the kernel: ", false, 256);
+    fixed_image_init(&image, 0xFFFFF080);
+    put_u32(&image, 72, 0x1000);
+    check(&image, "fixed, end past 2^32: ", false, 256);
+    fixed_image_init(&image, 0x40010080);
+    put_u32(&image, 72, 0xFFFFFFF0);
+    check(&image, "fixed, size past 2^32: ", false, 256);
+    fixed_image_init(&image, 0x40010084);
+    check(&image, "fixed, incongruent alignment: ", false, 256);
+    // Congruent as an offset, but not as the address that it is.
+    fixed_image_init(&image, 0x40000080);
+    put_u32(&image, 80, 0x80000000);
+    check(&image, "fixed, alignment over the window: ", false, 256);
+    fixed_image_init(&image, 0x40010080);
+    put_u32(&image, 76, 7);
+    check(&image, "fixed, RWX segment: ", false, 256);
+    put_u32(&image, 76, 6);
+    second_segment(&image, 0x40010880);
+    check(&image, "fixed, two segments in one page: ", false, 256);
+    fixed_image_init(&image, 0x40010080);
+    second_segment(&image, 0x40011080);
+    put_u32(&image, 84, 3);        // PT_INTERP
+    check(&image, "fixed with an interpreter: ", false, 256);
+    put_u16(&image, 16, 3);
+    put_u32(&image, 24, 0x10080);
+    put_u32(&image, 60, 0x10080);
+    check(&image, "moving with an interpreter: ", true, 256);
+
+    valid_image_init(&image);
+    check_loader(&image, "a moving interpreter: ", true);
+    fixed_image_init(&image, 0x40010080);
+    check_loader(&image, "a fixed interpreter: ", false);
+
+    check_table(&image, "no segment holds the table: ", 0);
+    put_u32(&image, 56, 0x30);     // from offset 0x30, so the table is 4 bytes in
+    put_u32(&image, 60, 0x40010030);
+    put_u32(&image, 24, 0x40010030);
+    check_table(&image, "a segment holds the table: ", 0x10034);
 }
