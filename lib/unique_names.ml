@@ -16,8 +16,7 @@
      (check_const_shadowing, Region_backing);
    - a name written twice in one tuple pattern stays the same name twice;
    - a payload that shadows a value takes the value's present name;
-   - [shadowed] gives the binding a renamed one hides (provenance loans,
-     authorities, derived guards, scoped callbacks);
+   - [shadowed] gives the binding a renamed one hides (scoped callbacks);
    - [called_beside] gives the binding a called function or builtin has
      beside it (#2340, #2400). *)
 module StringMap = Map.Make (String)

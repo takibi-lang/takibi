@@ -176,6 +176,9 @@ type access =
   | Keep       (* the borrow is stored where it outlives the call *)
   | Return_it  (* the borrow is the result *)
 
+let ends_record = "callee ends the record"
+let changes_witness = "callee changes the witness"
+
 let writes = function Write | Lend | Give | End -> true
                       | Read | Share | Reserve | Keep | Return_it -> false
 
@@ -183,7 +186,7 @@ let writes = function Write | Lend | Give | End -> true
 type later = {
   derived : string;
   what : string;               (* slice, pointer, value *)
-  owner : string;
+  owner : string;              (* or the kind of a witness *)
   ending : string;             (* what happens to it, or to its record *)
   used : Ast.loc;
 }
@@ -239,7 +242,8 @@ let ends_directly (f : func) = List.filter_map Effect_rules.record_mutation_anno
 (* ---- Types -------------------------------------------------------------- *)
 
 (* These stand for memory they give no pointer to. *)
-let spans = ["IoReadSpan"; "IoWriteSpan"; "DmaDeviceSpan"]
+let io_spans = ["IoReadSpan"; "IoWriteSpan"]
+let spans = "DmaDeviceSpan" :: io_spans
 
 (* Whether a value of this type can hold a pointer, reference or slice. *)
 let rec holds p t = match Hashtbl.find_opt p.holding t with
@@ -963,7 +967,9 @@ let analyse p (f : func) ~ended ~report =
       | Some (used, key) ->
           let l = Hashtbl.find locals (key / 2) in (used, plain_name l.name, l.local_ty) in
     let what = match Ir_lower.shape ty with
-      | TypeSlice _ -> "slice" | _ when is_pointer ty -> "pointer" | _ -> "value" in
+      | TypeSlice _ -> "slice"
+      | TypeNamed name | TypeIndexed (name, _) when List.mem name io_spans -> "guard"
+      | _ when is_pointer ty -> "pointer" | _ -> "value" in
     { derived = name; what; owner; ending; used } in
 
   let check ~by_callee ~(instr : instr) ~state ~live ~call access places =
@@ -1247,14 +1253,12 @@ let analyse p (f : func) ~ended ~report =
       Ints.iter (fun id ->
         let l = Hashtbl.find loans id in
         if List.exists refers l.owners then
-          let owner = authority_name l in
-          let form, ending = what owner in
+          let form, ending, owner = what (authority_name l) in
           let later = later_of ~at_once:true ~from:instr ~state ~live id ~owner
               ~ending:(Printf.sprintf ending (Ir_ownership.source_name callee)) in
           Refs.iter (fun lent -> outlives ~later ~loc:instr.loc ~rule:"B9" ~form
             ~certain:false End "" { lent with loan = Some id }) l.targets)
         (live_loans state live) in
-  let ends_record = "callee ends the record" in
   let check_records ~(instr : instr) ~state ~live callee kinds direct arguments =
     if kinds <> [] then begin
       List.iter (fun k -> if not (List.mem k !ends) then ends := k :: !ends) kinds;
@@ -1270,7 +1274,7 @@ let analyse p (f : func) ~ended ~report =
         | None -> (match Ir_lower.shape owner with
             | TypeIndexed (name, _) -> List.mem name p.pins | _ -> false) in
       ended_by_call ~instr ~state ~live callee
-        (fun _ -> (ends_record, "record mutation '%s'"))
+        (fun owner -> (ends_record, "record mutation '%s'", owner))
         (fun owner -> List.exists (fun k -> not (apart k owner)) kinds);
       (* A pointer or slice the caller lent can be into such a record, and so
          can what was made from it. *)
@@ -1299,12 +1303,11 @@ let analyse p (f : func) ~ended ~report =
                 (next_use ~at_once:true instr keys)
           | _ -> ()) f.locals
     end in
-  let changes_witness = "callee changes the witness" in
   let check_witnesses ~(instr : instr) ~state ~live callee =
     List.iter (fun (kind, targets) ->
       if !settled && Hashtbl.length loans > 0 && Hashtbl.mem (Lazy.force targets) callee then
         ended_by_call ~instr ~state ~live callee
-          (fun _ -> (changes_witness, "witness change '%s'"))
+          (fun _ -> (changes_witness, "witness change '%s'", kind))
           (contains p kind)) p.changes in
 
   (* An authority without a name ends with its statement, so what it gives may
@@ -1900,7 +1903,26 @@ let findings ~changes (program : Ir.program) =
 (* What refuses a program (docs/BORROW_LIST.md, "What is refused"); the other
    rows are listed until #2135 decides them. *)
 let refused x =
-  x.access = Give && x.one_call || x.form = outlived_guard || x.ended <> None
+  x.later <> None || x.access = Give && x.one_call || x.form = outlived_guard
+  || x.ended <> None
+
+(* An owner, a record or a witness ended and what was made from it is used
+   again: the error is at that use, or at the call that ends the record. *)
+let later_error x (l : later) =
+  let seen loc = Ir_lower.seen_from loc in
+  if x.form = ends_record then
+    (x.loc, Printf.sprintf
+      "%s may invalidate live derived value '%s' from authority '%s': it is used \
+       again at %s" l.ending l.derived l.owner (seen x.loc l.used))
+  else if x.form = changes_witness then
+    (x.loc, Printf.sprintf
+      "%s cannot run while '%s' contains a live %s witness: it is used again at %s"
+      l.ending l.derived l.owner (seen x.loc l.used))
+  else
+    (l.used, Printf.sprintf
+      "%s '%s' is derived from %s'%s' and cannot be used after %s at %s" l.what l.derived
+      (if x.access = Give then x.moved ^ " value " else "") l.owner l.ending
+      (seen l.used x.loc))
 
 (* The two places of a conflict as the program spells them. *)
 let error_text x =
@@ -1933,9 +1955,15 @@ let error_text x =
 (* One borrow that is used too late conflicts with every access before that
    use, and two operands of a call with each other. One of them is reported. *)
 let errors ~changes program =
+  let ends, others = List.partition (fun x -> refused x && x.later <> None && not x.one_call)
+      (findings ~changes program) in
   let reported = Hashtbl.create 8 in
   let first key = not (Hashtbl.mem reported key) && (Hashtbl.replace reported key (); true) in
-  List.filter_map (fun x ->
+  let in_order = List.sort (fun a b -> compare (a.func, a.loc) (b.func, b.loc)) in
+  let ended = List.filter_map (fun x ->
+    if first (x.func, "", x.made.pos_cnum) then Option.map (later_error x) x.later
+    else None) (in_order ends) in
+  ended @ List.filter_map (fun x ->
     if not (refused x) then None
     else
       let text = error_text x in
@@ -1944,8 +1972,7 @@ let errors ~changes program =
          || if x.form = "call conflict" then first (x.func, text, line)
             else first (x.func, "", x.made.pos_cnum)
       then Some (x.loc, text) else None)
-    (List.sort (fun a b -> compare (a.func, a.loc) (b.func, b.loc))
-      (findings ~changes program))
+    (in_order others)
 
 let access_text = function
   | Read -> "read" | Write -> "write" | Share -> "shared borrow"

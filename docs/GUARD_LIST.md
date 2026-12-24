@@ -68,8 +68,9 @@ carries the index only as part of the type.
 ## What the type checker still has
 
 - What the annotations may stand on, and which types are guards.
-- Values that are derived from an owner, record mutation, and a change of a
-  witness while such a value depends on it (`check_affine_func`).
+- Where a value that is derived from an owner may go (`check_affine_func`). A
+  change of a witness while such a value is used again is in
+  [BORROW_LIST.md](BORROW_LIST.md).
 - The rule for interrupts that are masked without a guard, and for a function
   that returns a guard without saying so (#809, #2227). They are a walk of their
   own over the source, with a fixed point.

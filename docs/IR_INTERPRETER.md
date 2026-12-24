@@ -126,8 +126,7 @@ The checker now rejects the programs of #1714, #1715, #1747, #1778, #2015,
 #2087, #2254, #2256 and #2257. The unit tests still show that they are reported
 here: each checks the rejection, then runs the program with the rule turned
 off, and the correct program beside it runs under the same broken checker. The
-fault controls are `Type_inf.fault_unnamed_writes`,
-`Type_inf.fault_operand_order` and `Init_flow.fault_silent`. They are only for
+fault controls are `Type_inf.fault_unnamed_writes` and `Init_flow.fault_silent`. They are only for
 the tests; no command line flag sets them.
 
 ## What it does not check yet

@@ -5001,8 +5001,10 @@ let region_inspection_tests =
       "same_pool(inspected); same_controller(inspected); region_inspection_drop(inspected);";
     bad "inspection: retained view cannot cross resume" "live RegionInspection__Node"
       "resume(); region_inspection_drop(inspected);";
-    bad "inspection: pointer scope remains after view drop" "live RegionInspection__Node"
-      "let pointer = region_inspection_at(inspected); region_inspection_drop(inspected); resume();";
+    bad "inspection: pointer cannot be used after a resume" "live RegionInspection__Node"
+      "let pointer = region_inspection_at(inspected); region_inspection_drop(inspected); resume(); let value = pointer.value;";
+    good "inspection: a pointer ends with its last use"
+      "let pointer = region_inspection_at(inspected); let value = pointer.value; region_inspection_drop(inspected); resume();";
     bad "inspection: pointer cannot outlive view" "cannot be used after"
       "let pointer = region_inspection_at(inspected); region_inspection_drop(inspected); let value = pointer.value;";
     Alcotest.test_case "inspection: no_copy payload cannot be copied" `Quick
@@ -5844,7 +5846,7 @@ fn use_origin() {
 |} in
       expect_codegen_ok (body "legacy_origin(slot)") ();
       expect_type_error "retaining parameter" (body "&origin_rows[slot.index]") ();
-      expect_type_error "cannot consume a provenance loan owner" (api ^ {|
+      expect_type_error "already consumed when the call that is lent it runs" (api ^ {|
 fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
 fn finish_origin(slot: sink OriginSlot[0]) -> usize {
   release_origin(slot); return 0;
@@ -5855,7 +5857,7 @@ fn end_during_call() {
   checked_origin(&row.lock, finish_origin(slot));
 }
 |}) ();
-      List.iter (fun call -> expect_type_error "after 'slot' is consumed" (api ^ {|
+      List.iter (fun call -> expect_type_error "already consumed" (api ^ {|
 fn checked_pointer(lock: *OriginLock) borrows(lock) {}
 fn borrowed_pointer(lock: borrow *OriginLock) {}
 fn late_origin() {
@@ -8193,19 +8195,20 @@ fn probe() {
       fn peek_raw(g: borrow Gd[l]) -> *Rec @ l { return &rec; }
       fn part(g: borrow Gd[l]) -> [u8; 8..] @ l { return raw[0..<8]; }
       |} in
-    let held body = base ^ "fn f() { let mut h: Held[&lk, 1] = { take(), tok() }; "
+    let held ?(effects = "") body = base ^ "fn f() " ^ effects
+                    ^ "{ let mut h: Held[&lk, 1] = { take(), tok() }; "
                     ^ body ^ " drop(field_take(h.tok)); }" in
     let one body = base ^ "fn f() { let mut h: One[&lk] = { take() }; " ^ body ^ " }" in
     let gone = "is derived from linear value 'h.g' and cannot be used after 'h.g'" in
-    let refill = "cannot refill 'h.g' while derived value 's'" in
     List.iter (fun (what, src) -> expect_type_error what src ())
       [ gone, held "let s = peek(h.g); give(field_take(h.g)); s.v = 7;";
-        gone, held "let s = peek_raw(h.g); give(field_take(h.g)); unsafe { s.v = 7; }";
+        gone, held ~effects:"!{unsafe} "
+          "let s = peek_raw(h.g); give(field_take(h.g)); unsafe { s.v = 7; }";
         gone, held "let s = part(h.g); give(field_take(h.g)); s[0] = 7;";
         (* Through a second name. *)
         gone, held "let r = part(h.g); let s = r[1..<4]; give(field_take(h.g)); s[0] = 7;";
-        refill, one "let s = peek(h.g); give(field_take(h.g)); field_put(h.g, take()); s.v = 1; give(field_take(h.g));";
-        refill, held "let s = peek(h.g); give(field_take(h.g)); field_put(h.g, take()); s.v = 1; give(field_take(h.g));" ];
+        gone, one "let s = peek(h.g); give(field_take(h.g)); field_put(h.g, take()); s.v = 1; give(field_take(h.g));";
+        gone, held "let s = peek(h.g); give(field_take(h.g)); field_put(h.g, take()); s.v = 1; give(field_take(h.g));" ];
     List.iter (fun src -> expect_ok src ())
       [ held "let s = peek(h.g); s.v = 7; give(field_take(h.g));";
         held "let s = part(h.g); drop(field_take(h.tok)); s[0] = 7; field_put(h.tok, tok()); give(field_take(h.g));";
@@ -8695,7 +8698,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
        }")));
 
   Alcotest.test_case "authority guard: live guard prevents phase end" `Quick
-    (expect_type_error "guard 'g' is derived from linear value 'p' and cannot be used after"
+    (expect_type_error "cannot end authority 'p' while derived guard 'g' is live"
       (authority_guard_fixture ^
        "fn scope_bad() {
           let p = scope_phase(); let g = scope_begin(p);
@@ -8703,7 +8706,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
         }"));
 
   Alcotest.test_case "authority guard: moving guard preserves loan" `Quick
-    (expect_type_error "guard 'alias' is derived from linear value 'p' and cannot be used after"
+    (expect_type_error "cannot end authority 'p' while derived guard 'g' is live"
       (authority_guard_fixture ^
        "fn scope_move_bad() {
           let p = scope_phase(); let g = scope_begin(p); let alias = g;
@@ -8772,16 +8775,16 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
           let g = callback(p); scope_end(p); scope_close(g);
         }"));
 
-  Alcotest.test_case "authority guard: authority shadowing is rejected" `Quick
-    (expect_type_error "cannot rebind authority 'p'"
+  Alcotest.test_case "authority guard: an authority's name can be used again" `Quick
+    (expect_codegen_ok
       (authority_guard_fixture ^
-       "fn scope_shadow_bad() {
+       "fn scope_shadow_ok() {
           let p = scope_phase(); let g = scope_begin(p);
           { let p = scope_phase(); scope_end(p); } scope_close(g); scope_end(p);
         }"));
 
   Alcotest.test_case "authority guard: authority assignment is rejected" `Quick
-    (expect_type_error "cannot rebind authority 'p'"
+    (expect_type_error "cannot end authority 'p' while derived guard 'g' is live"
       (authority_guard_fixture ^
        "fn scope_rebind_bad() {
           let mut p = scope_phase(); let g = scope_begin(p);
@@ -8873,7 +8876,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
        "fn body(p: borrow ScopePhase[id]) !{} { let g = scope_begin(); scope_close(g); }"));
 
   Alcotest.test_case "authority guard: shadow cannot hide outer loan" `Quick
-    (expect_type_error "cannot rebind derived guard 'g'"
+    (expect_type_error "cannot end authority 'p' while derived guard 'g' is live"
       (authority_runtime_guard_fixture ^
        "fn f() {
           let p = scope_phase(); let q = scope_phase(); let g = scope_begin(p);
@@ -8882,7 +8885,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
         }"));
 
   Alcotest.test_case "authority guard: sibling argument cannot end its authority" `Quick
-    (expect_type_error "guard 'g' is derived from linear value 'p' and cannot be used after"
+    (expect_type_error "cannot end authority 'p' while derived guard 'g' is live"
       (authority_runtime_guard_fixture ^
        "fn close_both(g: sink ScopeGuard[id], p: sink ScopePhase[id]) {
           scope_end(p); scope_close(g);
@@ -8890,7 +8893,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
         fn f() { let p = scope_phase(); let g = scope_begin(p); close_both(g, p); }"));
 
   Alcotest.test_case "authority guard: temporary guard retains argument loan" `Quick
-    (expect_type_error "is derived from linear value 'p' and cannot be used after"
+    (expect_type_error "cannot end authority 'p' while derived guard '(unnamed)' is live"
       (authority_runtime_guard_fixture ^
        "fn close_both(g: sink ScopeGuard[id], p: sink ScopePhase[id]) {
           scope_end(p); scope_close(g);
@@ -9210,7 +9213,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     "region slice: an authority cannot be rebound while a derived slice is live"
     `Quick
     (expect_type_error
-      "cannot rebind authority 'o' while derived value 'f' still depends on its current lifetime"
+      "slice 'f' is derived from linear value 'o' and cannot be used after 'o' is consumed"
       (region_fixture ^
         "fn reg_authority_rebind_bad() {
            let idx: {0..<4 as usize} = 0;
@@ -9248,12 +9251,11 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
          }"));
 
   Alcotest.test_case
-    "region slice: a late loop-body loan blocks the next rebind (for)"
+    "region slice: a late loop-body loan ends with its last use (for)"
     `Quick
-    (expect_type_error
-      "cannot rebind authority 'o' while derived value 'f' still depends on its current lifetime"
+    (expect_codegen_ok
       (region_fixture ^
-        "fn reg_for_late_loan_bad() -> u8 {
+        "fn reg_for_late_loan_ok() -> u8 {
            let idx: {0..<4 as usize} = 0;
            let mut o = reg_make(idx);
            let mut f: []u8 = reg_bufs as []u8;
@@ -9294,15 +9296,17 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
          }")));
 
   Alcotest.test_case
-    "region slice: a local binder cannot shadow a live authority" `Quick
-    (expect_type_error
-      "cannot rebind authority 'o' while derived value 'f' still depends on its current lifetime"
+    "region slice: a local binder may have the name of a live authority" `Quick
+    (expect_codegen_ok
       (region_fixture ^
-        "fn reg_authority_shadow_bad() {
+        "fn reg_authority_shadow_ok() -> u8 {
            let idx: {0..<4 as usize} = 0;
            let o = reg_make(idx);
            let f = reg_frame(o);
-           let o = reg_make(idx);
+           { let o = reg_make(idx); reg_release(o); }
+           let x: u8 = f[0];
+           reg_release(o);
+           return x;
          }"));
 
   Alcotest.test_case
@@ -9340,7 +9344,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     "authority pointer: a guard cannot be rebound while a derived pointer is live"
     `Quick
     (expect_type_error
-      "cannot rebind authority 'guard' while derived value 'data' still depends on its current lifetime"
+      "pointer 'data' is derived from linear value 'guard' and cannot be used after 'guard' is consumed"
       (authority_pointer_fixture ^
         "fn authority_guard_rebind_bad() {
            let mut guard = authority_lock(&authority_lock_word);
@@ -9607,7 +9611,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   Alcotest.test_case
     "shared record borrow: a later sibling cannot end the lent authority (#1651)"
     `Quick
-    (expect_type_error "cannot consume a provenance loan owner during argument evaluation"
+    (expect_type_error "cannot be used after 'o' is consumed"
       (shared_plan_fixture ^
         "fn plan_case() -> u8 {
            let idx: {0..<4 as usize} = 0;
@@ -9758,7 +9762,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   Alcotest.test_case
     "match through reference: a sibling cannot end the lent variant's authority (#1651)"
     `Quick
-    (expect_type_error "cannot consume a provenance loan owner during argument evaluation"
+    (expect_type_error "already consumed when the call that is lent it runs"
       (shared_variant_fixture ^
         "fn lent_two(r: borrow &Lent, x: u8) -> u8 { return lent_peek(r) + x; }
          fn lent_case() -> u8 {
@@ -33703,45 +33707,7 @@ let depfile_tests =
         (Use_resolver.depfile_contents "main.o" (List.map fst resolved)));
   ]
 
-(* Takibi Core Slice 0: the surface checker's branch lattice is extracted
-   behind Delta.Legacy_flow. Slice 3 later changed which component affine
-   consults without changing this dataflow representation. *)
-module Core_test_place = struct
-  type t = string
-  let compare = String.compare
-end
-
-module Core_test_flow = Takibi_core.Delta.Legacy_flow (Core_test_place)
-
 let core_tests = [
-  Alcotest.test_case "legacy flow: consume and produce" `Quick (fun () ->
-    let consumed = Core_test_flow.consume "lease" Core_test_flow.empty in
-    Alcotest.(check bool) "maybe consumed after consume" true
-      (Core_test_flow.may_be_consumed "lease" consumed);
-    Alcotest.(check bool) "consumed on all paths after consume" true
-      (Core_test_flow.is_consumed_on_all_paths "lease" consumed);
-    let produced = Core_test_flow.produce "lease" consumed in
-    Alcotest.(check bool) "available after produce" false
-      (Core_test_flow.may_be_consumed "lease" produced));
-
-  Alcotest.test_case "legacy flow: one-branch consume is maybe, not must" `Quick
-    (fun () ->
-      let yes = Core_test_flow.consume "guard" Core_test_flow.empty in
-      let joined = Core_test_flow.join_branches yes Core_test_flow.empty in
-      Alcotest.(check bool) "union component" true
-        (Core_test_flow.may_be_consumed "guard" joined);
-      Alcotest.(check bool) "intersection component" false
-        (Core_test_flow.is_consumed_on_all_paths "guard" joined));
-
-  Alcotest.test_case "legacy flow: both-branch consume is must" `Quick (fun () ->
-    let left = Core_test_flow.consume "pending" Core_test_flow.empty in
-    let right = Core_test_flow.consume "pending" Core_test_flow.empty in
-    let joined = Core_test_flow.join_branches left right in
-    Alcotest.(check bool) "union component" true
-      (Core_test_flow.may_be_consumed "pending" joined);
-      Alcotest.(check bool) "intersection component" true
-        (Core_test_flow.is_consumed_on_all_paths "pending" joined));
-
   Alcotest.test_case "value facts represent full signed and unsigned 64-bit bounds" `Quick
     (fun () ->
       let signed = Value_facts.unknown
@@ -33869,7 +33835,6 @@ fn mutate(owner: borrow Owner[p]) !{record_mutates_Owner} { records[owner.slot].
 fn run(owner: borrow Owner[p], callback: fn !{}(borrow Owner[p]) -> void) -> usize {
   let ptr = access(owner); callback(owner); return ptr.value;
 }
-fn entry(owner: borrow Owner[p]) -> usize { return run(owner, mutate); }
 |}));
 
   Alcotest.test_case "positive_other_record" `Quick
@@ -38455,7 +38420,7 @@ let loan_transfer_tests = [
   Alcotest.test_case "dead source" `Quick
     (expect_type_error "was already consumed" (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); live_end(live); let ptr = transfer(live, running); let v = ptr.value; running_end(running); return v; }|}));
   Alcotest.test_case "dead destination" `Quick
-    (expect_type_error "is derived from linear value 'running'" (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); running_end(running); let ptr = transfer(live, running); let v = ptr.value; live_end(live); return v; }|}));
+    (expect_type_error "linear value 'running' was already consumed" (loan_transfer_fixture ^ {|fn probe() -> usize { let live = live_new(1); let running = running_new(1); running_end(running); let ptr = transfer(live, running); let v = ptr.value; live_end(live); return v; }|}));
   Alcotest.test_case "raw pointer is not a source loan" `Quick
     (expect_type_error "derived only from its source" (loan_transfer_fixture ^ {|private fn wrong(source: borrow PoolLive[g], destination: borrow Running[g]) -> *TransferRecord @ g !{loan_transfer} { return &record; }|}));
   Alcotest.test_case "destination pointer is not source loan" `Quick
@@ -38600,12 +38565,18 @@ let witness_change_tests =
         fn probe() { take(Hold::Held(mint(1)), changed()); }|};
     bad "external replacement obeys the same local boundary"
       {|extern fn foreign() !{changes_witness_Current}; fn probe(current: Current[g]) { foreign(); end(current); }|};
-    bad "erased witness loan remains until scope end" {|
+    good "a loan of an erased witness ends with its last use" {|
       private let mut cell: usize;
       private fn access(current: borrow Current[g]) -> *usize @ g { return &cell; }
-      fn probe() {
-        let current = mint(1); let ptr = access(current);
-        end(current); replace();
+      fn probe() -> usize {
+        let current = mint(1); let ptr = access(current); let value: usize = *ptr;
+        end(current); replace(); return value;
+      }|};
+    bad "a loan of an erased witness that is used after the change" {|
+      private let mut cell: usize;
+      private fn access(current: borrow Current[g]) -> *usize @ g { return &cell; }
+      fn probe(current: borrow Current[g]) -> usize {
+        let ptr = access(current); replace(); return *ptr;
       }|};
     good "erased witness scalar survives replacement" {|
       private let mut cell: usize;
@@ -38657,6 +38628,8 @@ fn resume_helper(stopped: sink Stopped[s], controller: *Stop @ s) {
 let stopped_diagnostic_tests =
   let bad name message code = Alcotest.test_case name `Quick
     (expect_type_error message (stopped_diagnostic_fixture ^ code)) in
+  let good name code = Alcotest.test_case name `Quick
+    (fun () -> ignore (infer (stopped_diagnostic_fixture ^ code))) in
   [
     Alcotest.test_case "copy complete stop then resume" `Quick
       (fun () -> ignore (infer (stopped_diagnostic_fixture ^ {|
@@ -38698,10 +38671,10 @@ let stopped_diagnostic_tests =
         let stopped = mint(&machine); let ptr = diagnostic_loan(stopped);
         release(stopped, &machine); return ptr.value;
       }|};
-    bad "resume rejects a live loan even without later use" "contains a live Stopped witness" {|
-      fn probe() {
+    good "resume after the last use of a loan" {|
+      fn probe() -> usize {
         let stopped = mint(&machine); let ptr = diagnostic_loan(stopped);
-        release(stopped, &machine);
+        let value = ptr.value; release(stopped, &machine); return value;
       }|};
     bad "resume helper rejects a live diagnostic loan" "contains a live Stopped witness" {|
       fn probe() -> usize {
@@ -38722,7 +38695,7 @@ let stopped_diagnostic_tests =
         let stopped = mint(&machine); let ptr = diagnostic_loan(stopped); let alias = ptr;
         release(stopped, &machine); return alias.value;
       }|};
-    bad "address cast retains stopped authority" "contains a live Stopped witness" {|
+    bad "address cast retains stopped authority" "cannot be returned" {|
       fn probe() -> usize {
         let stopped = mint(&machine); let address: usize = diagnostic_loan(stopped) as usize;
         release(stopped, &machine); return address;
@@ -38734,7 +38707,7 @@ let stopped_diagnostic_tests =
         let stopped = mint(&machine); let ptr = diagnostic_loan(stopped);
         reclaim(guard); let value = ptr.value; release(stopped, &machine); return value;
       }|};
-    bad "borrowed diagnostic loan cannot resume" "cannot consume a provenance loan owner during argument evaluation" {|
+    bad "borrowed diagnostic loan cannot resume" "already consumed when the call that is lent it runs" {|
       fn read(ptr: borrow *Record, stopped: sink Stopped[s], controller: *Stop @ s) -> usize {
         release(stopped, controller); return ptr.value;
       }
@@ -38941,7 +38914,7 @@ let production_boot_snapshot_tests =
         }
       |}));
     bad "real snapshot guard prevents actual phase end"
-      "guard 'guard' is derived from linear value 'phase' and cannot be used after" {|
+      "cannot end authority 'phase' while derived guard 'guard' is live" {|
         fn probe() {
           let phase = boot_phase_mint();
           let guard = kernel_log_snapshot_take_boot(phase);
@@ -39258,9 +39231,9 @@ let production_stop_boundary_tests =
       fn probe() { let incomplete = partial(&machine);
         world_stop_partial_release(incomplete, &machine); }|};
     bad "production complete release rejects live loan" {|
-      fn probe() {
+      fn probe() -> usize {
         let stopped = mint(&machine); let ptr = loan(stopped);
-        world_stop_release(stopped, &machine);
+        world_stop_release(stopped, &machine); return ptr.value;
       }|};
     bad "production partial release rejects complete authority" {|
       fn probe() {
@@ -39269,9 +39242,9 @@ let production_stop_boundary_tests =
         world_stop_release(stopped, &machine);
       }|};
     bad "production resume rejects a loan after token consumption" {|
-      fn probe() {
+      fn probe() -> usize {
         let stopped = mint(&machine); let ptr = loan(stopped);
-        world_stopped_end(stopped); world_stop_resume(&machine);
+        world_stopped_end(stopped); world_stop_resume(&machine); return ptr.value;
       }|};
   ]
 
@@ -39525,8 +39498,19 @@ let production_machine_boundary_tests =
         CpuStartResult::Reserved(start) => { cpu_start_finish(start, 0); }
       }
     |});
-    bad "production full release rejects lexical loan" "live CpuParticipants witness" (full {|
-      let ptr = machine_loan(stopped);
+    bad "production full release rejects a loan that is used later" "live CpuParticipants witness" {|
+      fn probe() -> usize { match world_stop_machine_begin(20) {
+        MachineStopResult::Busy => { return 0; }
+        MachineStopResult::Partial(partial) => { machine_stop_partial_release(partial, &kernel_world_stop); return 0; }
+        MachineStopResult::Complete(stopped) => {
+          let ptr = machine_loan(stopped);
+          machine_stop_release(stopped, &kernel_world_stop);
+          return ptr.value;
+        }
+      } }
+    |};
+    good "production full release after the last use of a loan" (full {|
+      let ptr = machine_loan(stopped); let scalar = ptr.value;
     |});
     bad "production partial release rejects retained full stop" "live CpuParticipants witness" (full {|
       match world_stop_begin(&kernel_world_stop, 1, 20) {
@@ -44771,13 +44755,13 @@ fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
       "already consumed"
       {|fn f() -> usize { let o = own(1); return owntwo(o, give(o)); }|};
     refused owned "an owner, loan and owner same call"
-      "during argument evaluation"
+      "already consumed"
       {|fn f() -> usize { let o = own(1); let q = data(o); return sinktwo(q, o); }|};
     refused owned "an owner, borrow sink same call"
       "already consumed"
       {|fn f() -> usize { let o = own(1); return both(o, o); }|};
     refused owned "an owner, slice copy dst"
-      "after 'o' is consumed"
+      "already consumed"
       {|fn f() -> usize { let o = own(1); let q = data(o); return slice_copy(q[0..<8], zeros[0..<give(o)]); }|};
     refused owned "an owner, slice copy src"
       "after 'o' is consumed"
@@ -44822,10 +44806,10 @@ fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
       "after 'o' is consumed"
       {|fn f() { let o = own(1); node(o).k = give(o); }|};
     refused owned "an owner, match scrutinee"
-      "during argument evaluation"
+      "already consumed"
       {|fn f() -> usize { let o = own(1); let q = data(o); match two(q, give(o)) { 0 => { return 0; } _ => { return 1; } } }|};
     refused owned "an owner, if cond"
-      "during argument evaluation"
+      "already consumed"
       {|fn f() -> usize { let o = own(1); let q = data(o); if (two(q, give(o)) > 1) { return 1; } return 0; }|};
     accepted owned "an owner, binop calls"
       {|fn f() -> usize { let o = own(1); let q = data(o); return first(q) + (give(o) as usize); }|};
@@ -44844,7 +44828,7 @@ fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
     accepted owned "an owner, len first"
       {|fn h(n: usize, m: usize) -> usize { return n + m; } fn f() -> usize { let o = own(1); let q = data(o); return h(q.len, give(o)); }|};
     refused owned "an owner, variant payload"
-      "during argument evaluation"
+      "already consumed"
       {|fn f() -> usize { let o = own(1); let q = data(o); let v: Opt = Opt::Some(two(q, give(o))); return 1; }|};
     accepted owned "an owner, ok let"
       {|fn f() -> usize { let o = own(1); let q = data(o); let n = first(q[1..<8]); return n + (give(o) as usize); }|};
@@ -44985,12 +44969,12 @@ fn wants(x: usize, g: sink Irq[k]) !{interrupt} { let r = unmask(g); }
     accepted held "a guard or a handle, handle before"
       {|fn g(n: usize, h: Handle) -> usize { return n; } fn f() -> usize { return g(reap(), lookup()); }|};
     refused held "a guard or a handle, owned store"
-      "during argument evaluation"
+      "already consumed"
       {|fn f() { let s = tk(0); table[s.index] = free(s); }|};
     accepted held "a guard or a handle, owned read"
       {|fn f() -> usize { let s = tk(0); return two(table[s.index], free(s)); }|};
     refused held "a guard or a handle, owned compound"
-      "during argument evaluation"
+      "already consumed"
       {|fn f() { let s = tk(0); table[s.index] += free(s); }|};
     refused held "a guard or a handle, irq released by arg"
       "is an interrupt function"
@@ -45073,7 +45057,6 @@ let ir_interp_tests =
     Expr_types.enabled := true;
     let break_checker on =
       Type_inf.fault_unnamed_writes := on;
-      Type_inf.fault_operand_order := on;
       Type_inf.fault_function_value := on;
       Init_flow.fault_silent := on in
     break_checker broken_checker;
@@ -46153,13 +46136,10 @@ let ir_borrow_tests =
          let mut v: V = { 1, 2 }; let mut u: V = { 1, 2 };
          " ^ text ^ "
          return v.len + u.len; }") in
-  (* The checker refuses one owner as borrow and as sink since #2256. Show
-     that, then list the program with the rule turned off. *)
+  (* One owner as borrow and as sink is refused since #2256. *)
   let owner_twice name src = Alcotest.test_case name `Quick (fun () ->
     expect_type_error "already consumed" src ();
-    Type_inf.fault_operand_order := true;
-    Fun.protect ~finally:(fun () -> Type_inf.fault_operand_order := false) (fun () ->
-      Alcotest.(check (list string)) name ["B6 call conflict, certain"] (listed src))) in
+    Alcotest.(check (list string)) name ["B6 call conflict, certain"] (listed src)) in
   (* The ownership pass refuses these. Show that, then list the program with
      that pass turned off. *)
   let refused name message expected src = Alcotest.test_case name `Quick (fun () ->
@@ -46357,7 +46337,68 @@ let ir_borrow_tests =
       "cw(buf as []const u8, buf as []u8);";
     body "B6 control: two places" [] "both(&v, &u); mix(&v, &u);";
     body "B6 control: one place shared twice" [] "u.len = read_two(&v, &v);";
-    case "B3: an affine authority's scope ends (#2487)" ["B3 outlives its place, certain, authority"]
+    refused "#1748: a slice from a loop's owner is used after the loop"
+      "slice 's' is derived from linear value 'o' and cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (derived "fn f() -> u8 { let mut s: []const u8 = bytes[0..<8];
+         for i: usize in 0..<2 { let o = own(1); s = part(o); done(o); }
+         if (s.len > 0) { return s[0]; } return 0; }");
+    refused "#1748: a slice from a loop's owner is used in the next turn"
+      "slice 's' is derived from linear value 'o' and cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (derived "fn f(n: usize) -> u8 { let mut s: []const u8 = bytes[0..<8]; let mut x: u8 = 0;
+         let mut i: usize = 0;
+         while (i < n) { if (s.len > 0) { x = s[0]; } let o = own(1); s = part(o); done(o);
+           i = i | 1; }
+         return x; }");
+    case "#1748 control: used in the same turn, before the release" []
+      (derived "fn f(n: usize) -> u8 { let mut s: []const u8 = bytes[0..<8]; let mut x: u8 = 0;
+         for i: usize in 0..<n { let o = own(1); s = part(o);
+           if (s.len > 0) { x = s[0]; } done(o); }
+         return x; }");
+    case "#1748 control: used until the turn that releases the owner and leaves" []
+      (derived "fn f(n: usize) -> u8 { let o = own(1); let s = part(o); let mut x: u8 = 0;
+         let mut i: usize = 0;
+         while (true) { x = s[0]; if (i == n) { done(o); break; } i = i | 1; }
+         return x; }");
+    refused "#2323: a slice from a match payload is used after the arm"
+      "slice 's' is derived from linear value 'o' and cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (derived "variant Got1748 { No; Yes(Own1748[1]); }
+         fn f(g: Got1748) -> u8 { let mut s: []const u8 = bytes[0..<8];
+           match g { Got1748::No => { } Got1748::Yes(o) => { s = part(o); done(o); } }
+           if (s.len > 0) { return s[0]; } return 0; }");
+    refused "#2143: an element of what an owner gives" "cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (derived "private let mut plain: Row1748;
+         fn record(o: borrow Own1748[n]) -> &mut Row1748 @ n { return &plain; }
+         fn f() -> u8 { let o = own(1); let s = part(o); let p = &s[3]; done(o); return *p; }");
+    refused "#2143: a field of what an owner gives" "cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (derived "private let mut plain: Row1748;
+         fn record(o: borrow Own1748[n]) -> &mut Row1748 @ n { return &plain; }
+         fn f() -> u8 { let o = own(1); let r = record(o); let p = &r.bytes[1]; done(o); return *p; }");
+    refused "#2143: a reborrow of what an owner gives" "cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (derived "private let mut plain: Row1748;
+         fn record(o: borrow Own1748[n]) -> &mut Row1748 @ n { return &plain; }
+         fn f() -> u8 { let o = own(1); let r = record(o); let p: &mut Row1748 = &*r; done(o); return p.bytes[1]; }");
+    Alcotest.test_case "#2323: an element is used after its place_borrow arm" `Quick
+      (expect_region_error "cannot be used after 'e' is consumed" {|
+        struct Node { key: usize; }
+        private let mut idle: Node;
+        fn peek(a: borrow places(Node)[b, 2]) -> usize { let mut r: &mut Node = &idle;
+          match place_borrow(a[0]) { Place::Empty => {} Place::Full(e) => { r = region_at(e, 0); } }
+          return r.key; }|});
+    refused "B3: the owner gets another value"
+      "cannot be used after 'a' gets another value"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain"]
+      (derived "fn f() -> u8 { let mut a = aff(1); let s = aff_part(a); a = aff(1); return s[0]; }");
+    case "B3 control: the last use is before the owner gets another value" []
+      (derived "fn f() -> u8 { let mut a = aff(1); let s = aff_part(a); let x = s[0]; a = aff(1);
+         return x; }");
+    refused "B3: an affine authority's scope ends (#2487)" "after the scope of 'a' ends"
+      ["B3 outlives its place, certain, authority"]
       (derived "fn f() -> u8 { let mut s: []const u8 = bytes[0..<8];
          { let a = aff(1); s = aff_part(a); } if (s.len > 0) { return s[0]; } return 0; }");
     case "B3 control: the last use is in the scope" []
@@ -46404,7 +46445,9 @@ let ir_borrow_tests =
       (one_line (scope "") ^ "\nfn f() { let p = scope_phase(); let g = scope_begin(p); scope_end(p); scope_close(g); }");
     verdict "#2136 control: the guard ends first" []
       (scope "fn f() { let p = scope_phase(); let g = scope_begin(p); scope_close(g); scope_end(p); }");
-    verdict "#2136: a borrow that outlives its owner is only listed here" []
+    verdict "a borrow that outlives its owner is refused"
+      ["26: pointer 'r' is derived from linear value 'o' and cannot be used after 'o' is \
+        consumed at line 26"]
       (base ^ "fn f() -> usize { let o = make(1); let r = inside(o); done(o); return r.v; }");
     (* A certain conflict with a reference or a slice that is still in use. *)
     verdict "#2510: an exclusive reference is used after it ended"
@@ -46631,10 +46674,10 @@ let ir_borrow_tests =
     (* A callee that ends records of a kind *)
     (* An authority must outlive its guard. Affine authorities are used where a
        linear one would also be a lost value. *)
-    refused "guard: the authority ends first" "is derived from linear value 'p'" guard_row
+    refused "guard: the authority ends first" "cannot end authority 'p'" guard_row
       (scope "fn f() { let p = scope_phase(); let g = scope_begin(p);
          scope_end(p); scope_close(g); }");
-    refused "guard: the same after the guard was moved" "is derived from linear value 'p'" guard_row
+    refused "guard: the same after the guard was moved" "cannot end authority 'p'" guard_row
       (scope "fn f() { let p = scope_phase(); let g = scope_begin(p); let alias = g;
          scope_end(p); scope_close(alias); }");
     case "guard control: the guard is closed first" []
@@ -46644,7 +46687,7 @@ let ir_borrow_tests =
     refused "guard: closed on one path only" "cannot end authority 'p'" guard_row
       (scope "fn f(b: bool) { let p = scope_phase(); let g = scope_begin(p);
          if (b) { scope_close(g); } scope_end(p); }");
-    refused "guard: closed on every path, but too late on one" "is derived from linear value 'p'"
+    refused "guard: closed on every path, but too late on one" "cannot end authority 'p'"
       guard_row
       (scope "fn f(b: bool) { let p = scope_phase(); let g = scope_begin(p);
          if (b) { scope_close(g); scope_end(p); } else { scope_end(p); scope_close(g); } }");
@@ -46662,18 +46705,18 @@ let ir_borrow_tests =
       (scope "fn f() { let g = scope_begin(scope_phase()); scope_close(g); }");
     refused "guard: an affine authority has no name" "directly tracked" guard_row
       (affine_scope "fn f() { let g = scope_begin(scope_phase()); scope_close(g); }");
-    refused "guard: the authority is overwritten" "cannot rebind authority 'p'" guard_row
+    refused "guard: the authority is overwritten" "cannot end authority 'p'" guard_row
       (scope "fn f() { let mut p = scope_phase(); let g = scope_begin(p);
          p = scope_phase(); scope_close(g); scope_end(p); }");
-    refused "guard: a shadowed guard is still held" "cannot rebind derived guard" guard_row
+    refused "guard: a shadowed guard is still held" "cannot end authority 'p'" guard_row
       (scope "fn f() { let p = scope_phase(); let q = scope_phase(); let g = scope_begin(p);
          { let g = scope_begin(q); scope_close(g); scope_end(p); }
          scope_close(g); scope_end(q); }");
-    refused "guard: one call takes both" "is derived from linear value 'p'" guard_row
+    refused "guard: one call takes both" "cannot end authority 'p'" guard_row
       (scope (both_end ^ "fn f() { let p = scope_phase(); let g = scope_begin(p);
          close_both(g, p); }"));
     refused "guard: one call takes both, the guard has no name"
-      "is derived from linear value 'p'" guard_row
+      "cannot end authority 'p'" guard_row
       (scope (both_end ^ "fn f() { let p = scope_phase(); close_both(scope_begin(p), p); }"));
     refused "guard: returned without its authority" "cannot be returned"
       ["B3 signature does not name it, certain, authority"]
@@ -47335,6 +47378,8 @@ fn push(h: &mut H, n: usize) { h.len = n; }
    #2330, #2331, #2335: rules kept tables under a local's name, so a second
    binding of the name read or replaced the first one's entry. *)
 let binding_name_tests =
+  let ok name src =
+    Alcotest.test_case (name ^ " is accepted") `Quick (expect_codegen_ok src) in
   let bad name message src =
     Alcotest.test_case (name ^ " is refused") `Quick
       (expect_type_error message src) in
@@ -47360,26 +47405,26 @@ fn f() -> usize { { let min: usize = 1; if (min == 9) { return 0; } } let min = 
     {|fn g(a: usize) -> usize { return a; }
 fn h(a: usize) -> usize { return a + 1; }
 fn f(g: fn(usize) -> usize) -> usize { return g(1); }|};
-  bad "a renamed local that hides a loan" "provenance loan cannot be shadowed"
+  ok "a renamed local that hides a loan"
     {|linear struct OriginSlot[u: usize] { private index: {0..<1 as usize}; }
-struct OriginLock { value: usize; }
+struct OriginLock { value: usize; } let mut seen: usize;
 struct OriginRow { lock: OriginLock; bytes: [u8; 2]; }
 private let mut origin_rows: [OriginRow; 1] owned_by(OriginSlot.index, 1);
 fn acquire_origin() -> OriginSlot[0] { let mut slot: OriginSlot[0] = {0}; return slot; }
 fn release_origin(slot: sink OriginSlot[0]) {}
 fn legacy_origin(slot: borrow OriginSlot[u]) -> &mut OriginRow @ u { return &origin_rows[slot.index]; }
 fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
-fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; { let row: usize = 5; if (row == 6) { return; } } release_origin(slot); }|};
-  bad "a counter that hides a loan" "provenance loan cannot be shadowed"
+fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; { let row: usize = 5; seen = row; } seen = row.lock.value; release_origin(slot); }|};
+  ok "a counter that hides a loan"
     {|linear struct OriginSlot[u: usize] { private index: {0..<1 as usize}; }
-struct OriginLock { value: usize; }
+struct OriginLock { value: usize; } let mut seen: usize;
 struct OriginRow { lock: OriginLock; bytes: [u8; 2]; }
 private let mut origin_rows: [OriginRow; 1] owned_by(OriginSlot.index, 1);
 fn acquire_origin() -> OriginSlot[0] { let mut slot: OriginSlot[0] = {0}; return slot; }
 fn release_origin(slot: sink OriginSlot[0]) {}
 fn legacy_origin(slot: borrow OriginSlot[u]) -> &mut OriginRow @ u { return &origin_rows[slot.index]; }
 fn checked_origin(lock: &mut OriginLock, value: usize) borrows(lock) {}
-fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; for row: usize in 0..<2 { if (row == 6) { return; } } release_origin(slot); }|};
+fn f() { let slot = acquire_origin(); let row = &origin_rows[slot.index]; for row: usize in 0..<2 { seen = row; } seen = row.lock.value; release_origin(slot); }|};
   (* Two bindings of one name are two bindings. *)
   bad "#2083: a tuple's name is not the owner's index" "static value mismatch"
     {|generic variant Maybe(T: type) { Nothing; Just(T); }

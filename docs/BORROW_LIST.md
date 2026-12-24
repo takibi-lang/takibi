@@ -46,14 +46,21 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 
 ## What is refused
 
-`Ir_borrow.refused` says which rows are errors of every compile (GitHub issue
-#2136, #2510). The maintained tree has none of them.
+`Ir_borrow.refused` says which rows are errors of every compile (GitHub issues
+#2136, #2510, #1748). The maintained tree has none of them.
 
 - **One call is lent a value and the value is consumed for it**, `two(t, t)`
   with `two(keep: borrow Tok[a], last: sink Tok[b])`, or
   `poke(guarded_ref(g, state.batch)[4..<8], give(g))`. The row has the access
-  `move`, and the borrow is an operand of the same call. A move in a later
-  statement is only listed.
+  `move`, and the borrow is an operand of the same call.
+- **An owner ends and a value made from it is used again** (#1748): the owner is
+  consumed or gets another value, or its scope ends, and a slice, a pointer or a
+  number made from it is used on some path after that, also in the next turn of a
+  loop. These are the rows with something in the column `later`; the error is at
+  that use. A row counts here also when its overlap is `unproven`.
+- **A call can end the record, or change the witness, that a value was made from**,
+  and the value is used again: the forms "callee ends the record" and "callee
+  changes the witness". The error is at the call.
 - **An authority ends before a guard that depends on it**: the form "guard
   outlives its authority".
 - **A place is used while a reference or slice to it is still in use**, and the
@@ -70,9 +77,10 @@ These are only listed:
 - a conflict with a raw pointer, `&x` as a `*T`, or with a call result that
   holds only raw pointers. `linux_user/index_base_order` writes a slice through
   such a pointer on purpose
-- "view plus owner", "write through a shared borrow", "outlives its place",
-  "signature does not name it" and "callee ends the record". The type checker
-  rejects many of these programs by its own rules
+- the other rows of "view plus owner" and "outlives its place", and "write
+  through a shared borrow" and "signature does not name it". The type checker
+  rejects many of these programs by its own rules for where a value from an
+  owner may go
 
 `certain` speaks of the places, not of the path. When a variable has a borrow of
 `x` on only one of two paths, a use of `x` after the paths join is an error if

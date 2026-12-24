@@ -303,8 +303,8 @@ parameter value, or top-level declaration name.
   the other. Until the new binding has its value the name means the outer
   one: in the initializer, and in the head and the arms of a `match` that
   gives the value (GitHub issue #2082). Some shadows are refused: of a
-  constant, of a region backing global, by a match payload, and of a
-  binding with a live loan, guard or authority.
+  constant, of a region backing global, by a match payload, and of a scoped
+  callback parameter.
 - At **global** scope: `const NAME: IntType = INTEGER_LITERAL;` declares
   a named compile-time integer constant, where `IntType` must be one of
   the primitive integer types (`i8`/`u8`/.../`isize`/`usize`). It is the
@@ -2451,8 +2451,8 @@ fn swap_cpu(frame: sink Frame[desc], next: sink *GemRxCpu) -> *GemRxCpu {
   discharged.
 - A value derived from a field borrowed in place (`dma_cpu_slice(h.f, ...)`,
   or a call of an accessor `-> &mut T @ n` with `h.f`) is tied to `h` and to
-  that field: it cannot be used after either is taken or consumed, and the
-  field cannot be refilled while such a value is in scope. Through a
+  that field: it cannot be used after either is taken or consumed, also not when the
+  field was filled again. Through a
   `borrow` holder it may be returned with the holder's `@` index.
 - A borrowed holder's fields can only be borrowed. With one stored field,
   moving it out with a plain read (`return o.pin;`) still consumes the
@@ -4226,8 +4226,11 @@ ordinary copied data. Branches join by union, excluding paths that terminate.
 An independent variant case has no provenance; a join with a dependent case
 still has the union, even when later code reads only a tag.
 
-Using a derived binding after any owner is consumed is rejected. Rebinding
-an owner while dependent locals remain in scope is rejected. A reborrow of
+Using a derived binding after any of its owners ended is rejected: the owner
+was consumed or got another value, or its scope ended. A loan lasts until its
+last use, not until the end of its scope, and the rule holds on every path,
+also from one turn of a loop to the next. So an owner's name may be used again
+when nothing uses the old derived values any more. A reborrow of
 a referent (`&p.field`, `&p.array[i]`, or `&*p`) keeps the original provenance.
 `&*p` returns the existing address without a load. It cannot turn a raw
 pointer into a safe reference or a shared reference into a mutable one.
@@ -4236,9 +4239,9 @@ writes through that alias would bypass local provenance tracking.
 
 Durable stores, unknown external or indirect transfers, tuple/array loan
 storage and foreach traversal of alias-bearing elements remain unsupported
-and are errors. Owned/contract-input foreach loans and loop-carried loan
-assignment remain unsupported; ordinary local-slice scalar iteration and
-standalone local assignments retain their existing behavior. Compiler builtins are
+and are errors. Owned/contract-input foreach loans remain unsupported; ordinary local-slice
+scalar iteration and standalone local assignments, also in a loop, are
+accepted. Compiler builtins are
 synchronous boundaries only where their checked operation cannot retain an
 alias; `slice_copy` requires alias-free source elements. AtomicWord cell
 operations synchronously borrow their cell address, but scalar operands of
@@ -4284,21 +4287,17 @@ back to DMA.
 - **Taint propagation** (function-local): binding the call result
   (`let f = net_rx_frame(o);`), an immutable alias (`let g = f;`), and a
   subslice (`let s = f[a..<b];`, including under `unsafe`) all carry the
-  tie. Reassigning a `mut` binding to an unrelated value clears it. The
-  check itself is lazy: a tied name is rejected at USE time once the
-  owner is possibly consumed (branch merges are conservative unions,
-  like affine double-use).
+  tie. Reassigning a `mut` binding to an unrelated value clears it. A use is rejected
+  when the owner may have ended before it on some path, also in an earlier turn
+  of a loop (GitHub issue #1748).
 - **Escapes rejected**: returning a tied slice from the enclosing
   function, or storing one into a global, struct field, array element,
   or through a pointer, is a compile error -- the tie is function-local
   and those would outlive it.
-- **Authority rebinding rejected**: while an in-scope local still carries a
-  tie, the owner/guard binding named by that tie cannot be assigned a fresh
-  value or reused by a `let`, tuple destructure, loop binder, `for in`
-  binder, or variant payload binder. Otherwise the name-keyed tracker could
-  mistake the fresh authority for the consumed authority and revive the old
-  derived value. Reassigning a mutable derived binding to an unrelated value
-  clears the tie; leaving its scope also ends the restriction.
+- **A new owner does not revive an old tie**: when the owner's binding gets
+  another value, or an inner binding has its name, a value from the first owner
+  stays tied to that first owner. It can be used until the first owner ends and
+  not after. Reassigning a mutable derived binding clears its tie.
 - **Aggregate storage rejected outside checked provenance**: a region source
   outside the checked argument/slot-owner domain above cannot be placed in a
   tuple, variant payload, or struct literal, including
@@ -4412,9 +4411,8 @@ borrowed pointer declarations; an annotated guard constructor itself must
 have a Takibi body.
 
 A call cannot take both a tied guard and its consumed authority as sibling
-arguments, including a temporary guard. Rebinding or shadowing an authority
-or derived guard is rejected while the tracked loan remains in lexical scope;
-use a nested scope to end that binding before reuse. Aggregate/global/return
+arguments, including a temporary guard. An authority cannot get another value while a guard from it is not
+consumed. A new binding with the name of either one hides it and ends nothing. Aggregate/global/return
 escape and function-value erasure remain rejected. The existing pointer and
 slice lifetime rules are unchanged.
 
@@ -4466,8 +4464,7 @@ protected by that lock. The return relation establishes that callers obtained
 the pointer through the annotated accessor and cannot use it after consuming
 the particular guard. Marked destructive calls additionally undergo the loan
 check below, even when the guard stays live. Representation changes preserve
-this lifetime tie, and
-the authority-rebinding and aggregate-storage barriers apply identically to
+this lifetime tie, and the aggregate-storage barrier applies identically to
 guard-derived pointers. Passing one across a direct named call is governed by
 the same verified `borrow` callee boundary as an owner-derived slice.
 
@@ -4548,10 +4545,11 @@ fn release_record(owner: sink RecordOwner[record])
 ```
 
 A local pointer obtained through `record_at(owner) -> *Record @ record` cannot
-remain in scope across `release_record(owner)`. The destructive call is rejected
+be used after `release_record(owner)`. The destructive call is rejected
 even when it merely borrows the authority, or destruction occurs through an
-aliasing owner minted separately. End the pointer's lexical scope before
-releasing the record; copying a scalar out of the record does not retain a loan.
+aliasing owner minted separately. Use the pointer for the last time
+before releasing the record; copying a scalar out of the record does not retain
+a loan.
 Pointer/slice aliases and address-preserving casts retain the source authority.
 
 The check includes borrowed pointer/slice parameters, unnamed arguments of the
@@ -5667,7 +5665,7 @@ not establish this. It is not a concurrent substitute for `region_pin`.
 `region_inspection_at(inspection)` borrows that permission and returns a
 payload pointer tied to its `scope`; `region_inspection_drop` consumes it.
 The pointer cannot be used after consumption. Region take, retire, free,
-and chunk shrink invalidate live inspections and their lexical pointer loans.
+and chunk shrink invalidate live inspections and the pointers made from them.
 An external quiescence controller must additionally declare its own context
 change boundaries for each inspection type it permits. The maintained
 kernel has five private mints borrowing the production full-machine stop;
@@ -7349,12 +7347,11 @@ A caller may pass its sole `Current` to `handoff`. It cannot keep another
 while the second is evaluated. Existing erased-view aggregate rules also
 prevent hiding witnesses in runtime fields or tuples.
 
-Authority-derived pointer and slice loans must also leave lexical scope before
-a changing call. Consuming the authority at that call does not end the loan's
-scope, even when the pointer is not read afterwards. This includes aliases,
+An authority-derived pointer or slice cannot be used after a changing call,
+even when the authority itself is still there. This includes aliases,
 address-preserving casts and arguments to a changing helper. For example, a
-loan derived from a borrowed `WorldStopped[stop]` cannot overlap a release
-marked `changes_witness_WorldStopped`. A scalar copied out before release can
+loan derived from a borrowed `WorldStopped[stop]` cannot be used
+after a release marked `changes_witness_WorldStopped`. A scalar copied out before release can
 survive it. Unlike `record_mutates_<Authority>`, this does not claim that
 other authority kinds protect possibly reclaimed allocations: an independent
 page-owner loan can survive resuming the world. Reclamation still requires
