@@ -407,7 +407,7 @@ and "goal" is the rule.
 | any address to `*io T`; `*T` to a type with a stricter claim | none | nothing | now yes, goal yes |
 | `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | now no, goal yes |
 | `*p`, `p.f` for `*io T` | the address is a device register | nothing; F4 | now no, goal yes |
-| `p[a..<b]`, `raw as &T`, `raw as &mut T` | the pointee is live and initialized, and the borrow rules hold | nothing | now yes, goal yes |
+| `p[a..<b]`, `raw as &T`, `raw as &mut T`; `&p.f`, `p.f as []T` or `p as []const u8` as a reference or a slice, for `p: *T` | the pointee is live and initialized, and the borrow rules hold | nothing | now yes, goal yes |
 | **Calls** | | | |
 | direct call; `borrow mut` argument | what the signature says | F1, F2 | no |
 | call of an `unsafe fn` | what its comment says | F1, F2 | not in the language yet; goal yes |
@@ -575,6 +575,7 @@ still let some programs through; they are in the issue tracker, not here.
 | F3 facts under a guard | range facts about a guarded field are not kept at all today. Other facts are not tied to the acquisition | #2140 |
 | F4 globals and cells | enforced: neither gives a fact | - |
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
+| `unsafe` for a reference or a slice made through a raw pointer | enforced | - |
 | `unsafe` for raw access, `extern fn`, mints, `unsafe fn` | not enforced | #2137 |
 | `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
 

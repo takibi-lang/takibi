@@ -3846,6 +3846,8 @@ inline `no_copy` or `guarded_by` storage. For other storage, reading bytes
 cannot invalidate their type's value claims; initialization and lifetime
 checks still apply. `p as []u8` needs a mutable source, and `unsafe` when `T`
 holds a field whose type claims more than its bytes (Unsafe Operations).
+When the pointer is a raw one, either view needs `unsafe`, unless it is the
+address of a place written there (`&x as []u8`) that no raw pointer reaches.
 
 **Creation**:
 - `bs"literal"` -- a readonly bounded byte-slice literal with compile-time minimum
@@ -3856,9 +3858,9 @@ holds a field whose type claims more than its bytes (Unsafe Operations).
   or (GitHub issue #372) a struct field of array type, reached through a
   pointer (`frame.bytes`), a value struct (`one.remote_ip`), or an array
   element (`conns[i].remote_ip`). A field carries the same static length
-  a binding does, which is what makes a pooled buffer -- whose payload
-  has no variable to name it, only a `*T` from the pool -- usable without
-  `unsafe`.
+  a binding does, so a pooled buffer, whose payload has no variable to name
+  it, is usable without `unsafe` through the `&T` or `&mut T` of its slot or
+  pin. Through a raw `*T` the slice needs `unsafe` (GitHub issue #2137).
 - `s[a..<b]` on a slice or array -- subslice. When `a`/`b` are provably
   in range (constant bounds, including checked `+`/`-`/`*`/`/` expressions
   over literals and `const` names, or a proven `{lo..<hi}` range, including the
@@ -4621,6 +4623,9 @@ fn f() {
       return take(unsafe { raw as &Pool });   // asserts raw is live
   }
   ```
+  A part of the pointee is the same assertion (GitHub issue #2137):
+  `&raw.field` or `&raw.items[i]` as a reference needs `unsafe`, and
+  `&raw.field` as a raw pointer does not.
   An already-`&`/`&mut`-typed source may also cast to `&T`/`&mut T` of the
   same referent with no `unsafe` (an explicit reborrow); `&mut T` widens to
   `&T` this way (and via ordinary argument passing), never the reverse.
@@ -6693,7 +6698,7 @@ all, regardless of type.
 cannot itself prove, and produces **no trap** -- it is a checkless
 assertion the compiler is told to trust, distinct from a runtime check
 (a check the compiler still doubts, which *does* generate a trap).
-Currently gates these six categories:
+Currently gates these categories:
 
 - Slice construction from a raw pointer, `unsafe { p[lo..<hi] }` -- the
   length assertion at a driver boundary.
@@ -6728,6 +6733,14 @@ Currently gates these six categories:
   reference, which is how the kernel already spells it. A null that arrives
   from a runtime integer cast is not a typing question: that cast needs
   `unsafe` above, and is a mint-site obligation.
+- Making a reference or a slice of a place reached through a raw pointer
+  (GitHub issue #2137): `&p.f`, `&p.items[i]` or `&(*p).f` where `&T` or
+  `&mut T` is expected, `p.items as []T`, `p.items[a..<b]`, and the byte views
+  `p as []const u8` and `&p.f as []const u8`, for `p: *T`. The result claims
+  live storage that is lent by the rules, as `raw as &T` does. It needs no
+  `unsafe` when the result is again a raw pointer, nor when the place is
+  reached through a reference, a slice or a variable. In `unsafe { &p.f }` the
+  expected type still decides which reference is made.
 - A literal written where a pointer is expected, without a cast, follows the
   rules of the literal with that cast: null, alignment, handles, private
   types and pointees that claim more than their bytes.
@@ -6801,7 +6814,9 @@ The compiler does **not** yet ask for `unsafe` on a raw pointer dereference,
 on field access or indexing through a raw pointer, on a call of an `extern
 fn`, or on a literal that makes an authority. These still carry the
 obligations of [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and
-#2137 makes `unsafe` required there. Pointer arithmetic alone needs none and
+#2137 makes `unsafe` required there. Until then `unsafe` around a raw access or
+a direct call of an `extern fn` is accepted and never reported as unnecessary,
+so code can be marked before the rule. Pointer arithmetic alone needs none and
 will not.
 
 `unsafe` is also not extended to an exhaustive enum's runtime variant check
@@ -6865,7 +6880,7 @@ justification for it.
 ## Raw authority file confinement
 
 `--confine-raw-authority` rejects every type-checked raw pointer dereference,
-implicit raw-field reference mint, and local explicit `unsafe` assertion,
+raw-field reference mint, and local explicit `unsafe` assertion,
 including dormant generic templates' explicit assertions, and every call
 of `region_bytes_assume` (an address becoming a region),
 outside a file declared with repeatable
@@ -6883,7 +6898,8 @@ confines trust, rather than proving the physical claims within a declared mint
 or arbitrary extern/assembly bodies. Reference minting by raw-pointer conversion
 is also confined because it requires an explicit unsafe assertion. Taking
 `&raw.field` with a reference result asserts raw storage validity without
-loading a value; this mint is checked separately from raw dereference counts.
+loading a value; this mint is reported beside the `unsafe` that it needs, and
+apart from raw dereference counts.
 A mint-file
 argument without the confinement flag is an error. Application mint declarations
 are an explicit build policy, not inferred from the presence of unsafe code.

@@ -131,7 +131,7 @@ and explicitly annotated. It still cannot inspect assembly or an extern body.
 The maintained kernel deliberately does not use this flag: low-level boot,
 MMIO, DMA, and context-switching code still require reviewed unsafe sites.
 
-`--confine-raw-authority` confines type-checked raw dereferences, implicit
+`--confine-raw-authority` confines type-checked raw dereferences,
 raw-field reference mints, local unsafe assertions and calls of
 `region_bytes_assume` to explicitly declared mint files (`--raw-mint-file`).
 Both maintained kernels build with it; their list is `kernel/RAW_MINT_FILES`.

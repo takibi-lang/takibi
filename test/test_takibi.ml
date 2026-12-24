@@ -4195,7 +4195,7 @@ let frame_hold_use late =
    }
    fn frame_bytes(slot: borrow RegionSlot(NetFrame)[p, k])
        -> [u8; 1514..] @ p !{unsafe} {
-     return region_slot_at(slot).bytes as [u8; 1514..];
+     return unsafe { region_slot_at(slot).bytes as [u8; 1514..] };
    }
    fn fill(frame: borrow [u8; 1514..]) { frame[0] = 1; }
    fn hold() -> FrameLink { return FrameLink::None; }
@@ -7003,10 +7003,10 @@ fn f(p: *S) {
   Alcotest.test_case "byte view: readonly view of a claim pointee accepted" `Quick
     (fun () -> ignore (infer {|enum Kind: u8 { A = 1; B = 2; }
 struct packed S { ok: bool; len: {1..<9 as u8}; k: Kind; }
-fn f(r: &S, m: &mut S, p: *S) -> u8 {
+fn f(r: &S, m: &mut S, p: *S) -> u8 !{unsafe} {
     let a: []const u8 = r as []const u8;
     let b: []const u8 = m as []const u8;
-    let c: []const u8 = p as []const u8;
+    let c: []const u8 = unsafe { p as []const u8 };
     let mut s: u8 = 0;
     for x in a { s = s ^ x; }
     for x in b { s = s ^ x; }
@@ -7306,7 +7306,7 @@ fn probe() {
        fn frame_unlock(g: sink FrameGuard131[lock], m: *i32 @ lock) {}
        fn frame_bytes(slot: borrow RegionSlot(NetFrame)[p, k])
            -> [u8; 1514..] @ p !{unsafe} {
-         return region_slot_at(slot).bytes as [u8; 1514..];
+         return unsafe { region_slot_at(slot).bytes as [u8; 1514..] };
        }
        fn park(link: Place(exists p: addr. exists k: usize. RegionSlot(NetFrame)[p, k]))
            !{unsafe} {
@@ -23419,8 +23419,8 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
         let mut ftp372_one: Ftp372;
         let mut ftp372_many: [Ftp372; 3];
         let mut ftp372_src: [u8; 4];
-        fn ftp372_via_ptr(p: *Ftp372) -> usize {
-          return slice_copy(p.ip as []u8, ftp372_src as []u8);
+        fn ftp372_via_ptr(p: *Ftp372) -> usize !{unsafe} {
+          return slice_copy(unsafe { p.ip as []u8 }, ftp372_src as []u8);
         }
         fn ftp372_all(i: {0..<3 as usize}) -> usize {
           let a: usize = slice_copy(ftp372_one.ip as []u8, ftp372_src as []u8);
@@ -26900,10 +26900,10 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
         }
       }"));
   Alcotest.test_case "no_copy bulk: payload-only view stays usable with guard" `Quick
-    (expect_codegen_ok (no_copy_guarded_payload_base ^ "fn f() { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = p as []u8; zero_fill(bytes); give1510(g); }"));
+    (expect_codegen_ok (no_copy_guarded_payload_base ^ "fn f() !{unsafe} { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = unsafe { p as []u8 }; zero_fill(bytes); give1510(g); }"));
   Alcotest.test_case "no_copy bulk: payload-only view expires with guard" `Quick
     (expect_type_error "cannot be used after"
-       (no_copy_guarded_payload_base ^ "fn f() { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = p as []u8; give1510(g); zero_fill(bytes); }"));
+       (no_copy_guarded_payload_base ^ "fn f() !{unsafe} { let g = take1510(&cell1510); let p = payload1510(g, &cell1510); let bytes = unsafe { p as []u8 }; give1510(g); zero_fill(bytes); }"));
   Alcotest.test_case
     "issue #476: a commit requires every scalar payload field on every path"
     `Quick
@@ -33111,7 +33111,7 @@ let depfile_tests =
       write "root.tkb" "module m { \"member.tkb\" }\nuse \"member.tkb\";\n";
       let member_with_mint =
         "module m;\nstruct Inner { value: usize; }\nstruct Outer { inner: Inner; }\n\
-         fn read(raw: *Outer) -> usize { let c: &Inner = &raw.inner; return c.value; }\n\
+         fn read(raw: *Outer) -> usize !{unsafe} { let c: &Inner = unsafe { &raw.inner }; return c.value; }\n\
          fn probe() -> usize { return read(4096 as *Outer); }\n" in
       write "member.tkb" member_with_mint;
       write "other.tkb" "fn other() {}\n";
@@ -35365,23 +35365,97 @@ let execution_model_policy_tests = [
       (List.exists (fun (_, m) -> contains_substring m "does not exist") errors));
 ]
 
+(* GitHub issue #2137. A reference or a slice made through a raw pointer
+   claims what `raw as &T` claims, and needs `unsafe` in every spelling. A
+   result that is again a raw pointer claims nothing. *)
+let raw_lend_tests =
+  let program f = "struct In { v: u32; items: [u8; 4]; }
+    struct Out { a: u32; b: [u8; 8]; q: In; rows: [In; 2]; }
+    fn use_in(r: &In) -> u32 { return r.v; }
+    fn use_mut(r: &mut In) { r.v = 1; }
+    fn use_bytes(s: []const u8) -> usize { return s.len; }
+    extern fn device_poke(n: usize);
+    " ^ f in
+  let refused name what f =
+    Alcotest.test_case name `Quick
+      (expect_type_error ("making a " ^ what ^ " through the raw pointer") (program f)) in
+  let accepted name f =
+    Alcotest.test_case name `Quick (expect_codegen_ok (program f)) in
+  let sites name count f =
+    Alcotest.test_case name `Quick (fun () ->
+      ignore (gen_codegen (program f));
+      Alcotest.(check int) name count
+        (List.length !Llvm_gen.unnecessary_unsafe_sites)) in [
+  refused "&p.q as &T" "reference" "fn f(p: *Out) -> u32 { return use_in(&p.q); }";
+  refused "&p.q as &mut T" "reference" "fn f(p: *Out) { use_mut(&p.q); }";
+  refused "&p.q bound to a reference" "reference"
+    "fn f(p: *Out) -> u32 { let r: &In = &p.q; return r.v; }";
+  refused "&p.rows[i] as &T" "reference"
+    "fn f(p: *Out) -> u32 { return use_in(&p.rows[1]); }";
+  refused "&(*p).q as &T" "reference"
+    "fn f(p: *Out) -> u32 { return use_in(&(*p).q); }";
+  refused "a field of an indexed raw pointer" "reference"
+    "fn f(p: *Out) -> u32 { return use_in(&p[1].q); }";
+  refused "an array field as a slice" "slice"
+    "fn f(p: *Out) -> usize { return use_bytes(p.b as []const u8); }";
+  refused "a nested array field as a slice" "slice"
+    "fn f(p: *Out) -> usize { return use_bytes(p.q.items as []const u8); }";
+  refused "a subslice of an array field" "slice"
+    "fn f(p: *Out) -> usize { return use_bytes(p.b[1..<3]); }";
+  refused "the bytes of the pointee" "slice"
+    "fn f(p: *Out) -> usize { return use_bytes(p as []const u8); }";
+  refused "the bytes of a field" "slice"
+    "fn f(p: *Out) -> usize { return use_bytes(&p.q as []const u8); }";
+  accepted "the same in unsafe" "fn f(p: *Out) -> usize !{unsafe} {
+      let r: &In = unsafe { &p.q };
+      let mut n: usize = use_bytes(unsafe { p.b as []const u8 });
+      n = n + use_bytes(unsafe { p.b[1..<3] }) + use_bytes(unsafe { p as []const u8 });
+      unsafe { use_mut(&p.rows[1]); }
+      return n + (r.v as usize); }";
+  accepted "a raw result needs no unsafe" "fn f(p: *Out) -> u32 {
+      let q: *In = &p.q; let v: *u32 = &p.q.v; return q.v + *v; }";
+  accepted "a place behind a reference needs no unsafe" "fn f(p: &mut Out) -> usize {
+      use_mut(&p.q);
+      return use_bytes(p.b as []const u8) + use_bytes(p.b[1..<3])
+        + use_bytes(&p.q as []const u8) + use_bytes(p as []const u8); }";
+  accepted "a place in a local needs no unsafe" "fn f() -> u32 {
+      let mut o: In = { 1, { 1, 2, 3, 4 } };
+      use_mut(&o);
+      return use_in(&o) + (use_bytes(o.items as []const u8) as u32)
+        + (use_bytes(&o as []const u8) as u32); }";
+  sites "unsafe around raw accesses and extern calls is needed" 0
+    "fn f(p: *Out) -> u32 !{unsafe} {
+      unsafe { p.a = 5; device_poke(1); }
+      return unsafe { p.a } + unsafe { *(&p.a) } + (unsafe { p.b[1] } as u32); }";
+  sites "unsafe around a raw address or a checked read is not" 2
+    "fn f(p: *Out, r: &Out) -> u32 !{unsafe} {
+      let q: *u32 = unsafe { &p.a };
+      return *q + unsafe { r.a }; }";
+  Alcotest.test_case "the mark ends with the block" `Quick
+    (expect_type_error "making a reference through the raw pointer" (program
+      "fn f(p: *Out) -> u32 !{unsafe} {
+         unsafe { p.a = 1; }
+         return use_in(&p.q); }"));
+]
+
 let raw_authority_policy_tests = [
   Alcotest.test_case "implicit raw field reference mint requires its source file" `Quick
     (fun () ->
       let declarations = "struct InnerMint { value: usize; } struct OuterMint { inner: InnerMint; } " in
       List.iter (fun reference ->
         ignore (infer_files [("consumer.tkb", declarations ^
-          "fn read(raw: *OuterMint) -> usize { let checked: " ^ reference ^
-          " InnerMint = &raw.inner; return checked.value; }")]);
+          "fn read(raw: *OuterMint) -> usize !{unsafe} { let checked: " ^ reference ^
+          " InnerMint = unsafe { &raw.inner }; return checked.value; }")]);
         Alcotest.(check int) "address does not load raw storage" 0
           (List.length (Type_inf.raw_deref_sites ()));
         let errors = Raw_authority_policy.check ~mint_files:[] () in
-        Alcotest.(check int) "mint rejected" 1 (List.length errors);
+        (* The mint and the `unsafe` around it (#2137) are two sites. *)
+        Alcotest.(check int) "mint rejected" 2 (List.length errors);
         Alcotest.(check bool) "specific mint diagnostic" true
-          (contains_substring (snd (List.hd errors)) "raw reference mint");
+          (List.exists (fun (_, m) -> contains_substring m "raw reference mint") errors);
         Alcotest.(check string) "mint source" "consumer.tkb"
           (fst (List.hd errors)).Lexing.pos_fname;
-        Alcotest.(check int) "wrong file cannot authorize mint" 1
+        Alcotest.(check int) "wrong file cannot authorize mint" 2
           (List.length (Raw_authority_policy.check ~mint_files:["elsewhere.tkb"] ()));
         Alcotest.(check int) "declared mint accepted" 0
           (List.length (Raw_authority_policy.check ~mint_files:["./consumer.tkb"] ()))
@@ -35393,11 +35467,11 @@ let raw_authority_policy_tests = [
   Alcotest.test_case "generic raw field mint retains its original source" `Quick
     (fun () ->
       ignore (infer_files [
-        ("mint.tkb", "generic struct MintBox(T: type) { value: T; } struct MintInner { value: usize; } fn read(T: type, raw: *MintBox(T)) -> usize { let checked: &T = &raw.value; return 7; }");
+        ("mint.tkb", "generic struct MintBox(T: type) { value: T; } struct MintInner { value: usize; } fn read(T: type, raw: *MintBox(T)) -> usize !{unsafe} { let checked: &T = unsafe { &raw.value }; return 7; }");
         ("consumer.tkb", "fn consume_mint(raw: *MintBox(MintInner)) -> usize { return read(raw); }")]);
       Alcotest.(check int) "original mint file accepted" 0
         (List.length (Raw_authority_policy.check ~mint_files:["mint.tkb"] ()));
-      Alcotest.(check int) "caller cannot authorize callee mint" 1
+      Alcotest.(check int) "caller cannot authorize callee mint" 2
         (List.length (Raw_authority_policy.check ~mint_files:["consumer.tkb"] ()));
       ignore (infer "fn safe() -> usize { return 42; }");
       Alcotest.(check int) "mint audit resets" 0
@@ -37368,8 +37442,8 @@ let indexed_reference_tests = [
     |});
   Alcotest.test_case "raw widened record array slice retains authority" `Quick
     (expect_type_error "cannot be used after" (array_record_loan_fixture ^ {|
-      fn wrong() -> usize { let guard = array_guard_new(); let record = array_record(guard);
-        let raw = record as *ArrayLoanRecord; let words = raw.words as []usize;
+      fn wrong() -> usize !{unsafe} { let guard = array_guard_new(); let record = array_record(guard);
+        let raw = record as *ArrayLoanRecord; let words = unsafe { raw.words as []usize };
         array_guard_end(guard); return words[0]; }
     |}));
   Alcotest.test_case "record value copy survives authority release" `Quick
@@ -46793,6 +46867,7 @@ let named_groups_unisolated = [
   "core",     core_tests;
   "parser",   parser_tests;
   "type_inf", infer_tests;
+  "raw-lend", raw_lend_tests;
   "use_resolver", use_resolver_tests;
   "use_closure", use_closure_tests;
   "depfile",      depfile_tests;

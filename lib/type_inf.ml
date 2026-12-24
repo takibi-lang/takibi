@@ -707,6 +707,17 @@ let enclosing_future_writes : StringSet.t ref = ref StringSet.empty
 let type_checker_unsafe_use_marker = ref 0
 let note_type_checker_unsafe_use () = incr type_checker_unsafe_use_marker
 let type_checker_lint_active = ref false
+(* Nesting depth of `unsafe { ... }` expressions around the expression
+   currently being inferred. Compilation is single-threaded, so a module
+   -level counter is safe (same pattern as llvm_gen's narrowing_ctx).
+   Reset at the start of infer_program: a TypeError raised inside an
+   unsafe block aborts that compilation with the counter left non-zero,
+   and unit tests run many compilations in one process. *)
+let unsafe_depth = ref 0
+
+(* Names of the `extern fn` declarations: nothing checks what they do, so
+   `unsafe` around a call of one is never unnecessary (GitHub issue #2137). *)
+let extern_functions = ref StringSet.empty
 let type_checker_consumed_unsafe_at : (Lexing.position, unit) Hashtbl.t =
   Hashtbl.create 16
 
@@ -1474,6 +1485,8 @@ let record_raw_deref (loc : Lexing.position) form t =
   match pointer_kind with
   | None -> ()
   | Some raw_pointer ->
+      (* `unsafe` around a raw access discharges its obligation (#2137). *)
+      if !unsafe_depth > 0 then note_type_checker_unsafe_use ();
       (* A generic function's instance is checked under the name
          "file#function$Type"; the source file is what a site belongs to. *)
       let raw_file = match String.index_opt loc.pos_fname '#' with
@@ -2695,14 +2708,6 @@ let rec is_literal_derived (e : Ast.expr) : bool =
   | Cast (_, inner) -> is_literal_derived inner
   | BinOp ((Add | Sub | Mul), a, b) -> is_literal_derived a && is_literal_derived b
   | _ -> false
-
-(* Nesting depth of `unsafe { ... }` expressions around the expression
-   currently being inferred. Compilation is single-threaded, so a module
-   -level counter is safe (same pattern as llvm_gen's narrowing_ctx).
-   Reset at the start of infer_program: a TypeError raised inside an
-   unsafe block aborts that compilation with the counter left non-zero,
-   and unit tests run many compilations in one process. *)
-let unsafe_depth = ref 0
 
 (* Names of every `affine opaque struct`, set once near the start of
    infer_program (before Pass 3 runs) and read from deep inside infer_expr's
@@ -5205,6 +5210,26 @@ let type_literal_cast_operand (e : Ast.expr) src target =
    checker met. sizeof and alignof may be the only place that names one. *)
 let record_layout_instances ty = ignore (of_ast ty)
 
+(* `unsafe { e1 }`, the expression [e], with [check] giving the type of e1. *)
+let in_unsafe_expr (e : Ast.expr) (e1 : Ast.expr) check =
+  if not (Init_state.assume_init_only_expr e1) then
+    record_unsafe_authority e.loc;
+  (* Transparent to typing except for permitting unchecked-assertion
+     constructs inside. Restore unsafe_depth at this scope boundary even
+     when checking e1 raises: infer_program deliberately continues with
+     later functions after a TypeError, so leaking this grant would make
+     unrelated unsafe-gated operations type-check.
+     GitHub issue #328: whole-expression granularity, mirroring
+     llvm_gen.ml's own Unsafe-expr codegen case (unconditional, not
+     gated by type_checker_lint_active -- that flag only matters for
+     UnsafeBlock's per-STATEMENT checking below). *)
+  incr unsafe_depth;
+  let before = !type_checker_unsafe_use_marker in
+  let t = Fun.protect ~finally:(fun () -> decr unsafe_depth) check in
+  if !type_checker_unsafe_use_marker <> before then
+    Hashtbl.replace type_checker_consumed_unsafe_at e.loc ();
+  t
+
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
   (match e.desc, repr (strip_singleton ty) with
@@ -6045,6 +6070,12 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                      TSlice (el_want, m, want_access)
                  | (TRef _ | TRefMut _ | TPtr _ | TAlignedPtr _)
                    when byte_view_source senv eenv tyenv fenv e src_ty ->
+                     check_raw_lend_needs_unsafe e.loc "slice"
+                       (match e.desc, strip_singleton src_ty with
+                        | Ast.AddrOf place, _ ->
+                            raw_pointer_behind_place senv eenv tyenv fenv place
+                        | _, (TPtr _ | TAlignedPtr _) -> Some src_ty
+                        | _ -> None);
                      byte_view_cast senv eenv e src_ty tgt el_want want_min
                        want_access
                  | _ ->
@@ -6094,6 +6125,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                                    "cannot cast [_; %d] to %s: array is shorter \
                                     than the required minimum %d" n (to_string tgt) want_min));
                                Hashtbl.replace slice_cast_len e.loc n;
+                               check_raw_lend_needs_unsafe e.loc "slice"
+                                 (raw_pointer_behind_place senv eenv tyenv fenv e);
                                let access =
                                  if place_reads_through_shared_ref
                                       senv eenv tyenv fenv e
@@ -6627,6 +6660,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                      in
                      TSlice (elem, min_after, access)))
        | TArray (elem, n) ->
+           check_raw_lend_needs_unsafe e.loc "slice"
+             (raw_pointer_behind_place senv eenv tyenv fenv base);
            let array_access =
              if place_reads_through_shared_ref senv eenv tyenv fenv base
              then Ast.SliceReadonly else Ast.SliceWritable in
@@ -6683,25 +6718,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            Printf.sprintf "subslice on non-slice/array/pointer type '%s'" (to_string t))))
 
   | Unsafe e1 ->
-      if not (Init_state.assume_init_only_expr e1) then
-        record_unsafe_authority e.loc;
-      (* Transparent to typing except for permitting unchecked-assertion
-         constructs inside. Restore unsafe_depth at this scope boundary even
-         when checking e1 raises: infer_program deliberately continues with
-         later functions after a TypeError, so leaking this grant would make
-         unrelated unsafe-gated operations type-check.
-         GitHub issue #328: whole-expression granularity, mirroring
-         llvm_gen.ml's own Unsafe-expr codegen case (unconditional, not
-         gated by type_checker_lint_active -- that flag only matters for
-         UnsafeBlock's per-STATEMENT checking below). *)
-      incr unsafe_depth;
-      let before = !type_checker_unsafe_use_marker in
-      let t = Fun.protect ~finally:(fun () -> decr unsafe_depth) (fun () ->
-        infer_expr senv eenv tyenv fenv e1)
-      in
-      if !type_checker_unsafe_use_marker <> before then
-        Hashtbl.replace type_checker_consumed_unsafe_at e.loc ();
-      t
+      in_unsafe_expr e e1 (fun () -> infer_expr senv eenv tyenv fenv e1)
 
   | EnumVariant (ename, vname) ->
       (match StringMap.find_opt ename eenv with
@@ -8242,6 +8259,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       let direct = StringMap.find_opt fname fenv in
       let ft_opt = match direct with
         | Some [(target, ft)] ->
+            if !unsafe_depth > 0 && StringSet.mem fname !extern_functions then
+              note_type_checker_unsafe_use ();
             record_call_target e.loc fname target;
             Some (instantiate_static_params ft)
         | Some candidates ->
@@ -8900,6 +8919,38 @@ and is_shared_cell_place senv eenv tyenv fenv (e : Ast.expr) : bool =
   through_shared e
   && Option.fold ~none:false ~some:(is_cell_ty senv) (place_ty ())
 
+(* The raw pointer through which the place [e] is reached, if there is one:
+   the same chain as place_reads_through_shared_ref. *)
+and raw_pointer_behind_place senv eenv tyenv fenv (e : Ast.expr) : ty option =
+  let through ty inline = match strip_singleton ty with
+    | TPtr _ | TAlignedPtr _ -> Some ty
+    | TRef _ | TRefMut _ | TSlice _ -> None
+    | _ -> inline () in
+  match e.desc with
+  | FieldGet (base, _) ->
+      through (infer_expr senv eenv tyenv fenv base)
+        (fun () -> raw_pointer_behind_place senv eenv tyenv fenv base)
+  | Index (base, _) ->
+      through (place_undecayed_type senv eenv tyenv fenv base)
+        (fun () -> raw_pointer_behind_place senv eenv tyenv fenv base)
+  | Deref pointer ->
+      through (infer_expr senv eenv tyenv fenv pointer) (fun () -> None)
+  | _ -> None
+
+(* GitHub issue #2137: a reference or a slice claims that its storage is live
+   and lent by the rules, and a raw pointer is no evidence of that. This is
+   `raw as &T` in another spelling. A result that is again a raw pointer
+   claims nothing and does not come here. *)
+and check_raw_lend_needs_unsafe loc what (raw : ty option) =
+  match raw with
+  | None -> ()
+  | Some _ when !unsafe_depth > 0 -> note_type_checker_unsafe_use ()
+  | Some ty -> raise (TypeError (loc, Printf.sprintf
+      "making a %s through the raw pointer type %s asserts live storage that \
+       nothing else lends, with no evidence; write `unsafe { ... }` to mark \
+       it, or reach the place through a `&T` or `&mut T` (GitHub issue #2137)"
+      what (to_string ty)))
+
 and check_no_write_through_shared_ref senv eenv tyenv fenv (e : Ast.expr) : unit =
   match e.desc with
   | Var _ ->
@@ -8954,6 +9005,10 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
    | `Ref -> ()
    | `Ptr when is_shared_cell_place senv eenv tyenv fenv inner -> ()
    | `Ptr | `RefMut -> check_no_write_through_shared_ref senv eenv tyenv fenv inner);
+  let check_raw_lend () =
+    if wrap <> `Ptr then
+      check_raw_lend_needs_unsafe e.loc "reference"
+        (raw_pointer_behind_place senv eenv tyenv fenv inner) in
   (match inner.desc with
    | Var name ->
        check_private_global_access e.loc name;
@@ -9007,6 +9062,7 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
        (match wrap with
         | `Ptr -> ()
         | `Ref | `RefMut -> record_raw_reference_mint e.loc bt);
+       check_raw_lend ();
        check_no_temporary_field_place ~operation:"take the address of"
          senv eenv tyenv fenv base_expr bt;
        let (sname, static_args) = match struct_instance bt with
@@ -9078,6 +9134,7 @@ and infer_addrof_wrapped senv eenv tyenv fenv (e : Ast.expr) (inner : Ast.expr)
         | TArray _ | TSlice _ -> ()
         | _ -> raise (TypeError (e.loc,
             "cannot take the address of an indexed raw pointer; use the raw pointer directly")));
+       check_raw_lend ();
        let elem_ty = infer_expr senv eenv tyenv fenv inner in
        (match wrap with
         | `Ptr -> check_no_nested_ptr_mint e.loc elem_ty; TPtr elem_ty
@@ -9457,7 +9514,8 @@ and check_expr senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : ty =
   let ty = check_expr_unrecorded senv eenv tyenv fenv e expected in
   (match e.desc with
    (* These do not pass through infer_expr. *)
-   | AddrOf _ | StructLit _ -> Expr_types.record Expr_types.actual e ty
+   | AddrOf _ | StructLit _ | Unsafe { desc = AddrOf _; _ } ->
+       Expr_types.record Expr_types.actual e ty
    | _ -> ());
   ty
 
@@ -9568,6 +9626,11 @@ and check_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) (expected : ty) : 
             (field_type_for_instance sname static_args ft)))
       ) fields exprs;
       expected
+  | Unsafe ({ desc = AddrOf _; _ } as inner), _
+    when (match strip_singleton expected with
+          | TRef _ | TRefMut _ -> true | _ -> false) ->
+      in_unsafe_expr e inner (fun () ->
+        check_expr senv eenv tyenv fenv inner expected)
   | AddrOf inner, TRef _ ->
       (* GitHub issue #314/#319: &expr's own grammar/minting rules never
          change (see infer_addrof_wrapped); only which type a successful
@@ -11604,6 +11667,7 @@ let reset_compilation_state () =
   inferred_effect_locs := StringMap.empty;
   type_checker_unsafe_use_marker := 0;  (* GitHub issue #328, fresh per compilation / per unit test *)
   type_checker_lint_active := false;
+  extern_functions := StringSet.empty;
   Hashtbl.reset type_checker_consumed_unsafe_at;
   Hashtbl.reset index_resolved_ty;  (* GitHub issue #311, fresh per compilation / per unit test *)
   Hashtbl.reset publish_field_at;   (* GitHub issue #534, same lifetime *)
@@ -14159,6 +14223,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         if Option.value (StringMap.find_opt name fn_occurrences) ~default:0 > 1 then
           raise (TypeError (eloc, Printf.sprintf
             "extern function '%s' cannot be overloaded" name));
+        extern_functions := StringSet.add name !extern_functions;
         let scope = create_static_scope () in
         let pts = List.map (fun (_, t) -> of_ast_opt_in_decl_scope scope t) params in
         let rt  = ret_of_ast_opt_in_decl_scope scope ret_ty in

@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2604 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2605 | 2026-10-12 .. 2026-12-24 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -79,7 +79,7 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 493 |
+| compiler | 494 |
 | kernel | 685 |
 | linux_user | 24 |
 | model | 53 |
@@ -101,14 +101,14 @@ every total and trend below leaves them out.
 | test | 786 |
 | qemu | 52 |
 | hardware | 57 |
-| review | 1528 |
+| review | 1529 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 447 |
+| type system | 448 |
 | compiler lint | 20 |
 | model check | 69 |
 | build check | 797 |
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 240 | 136 | 6 | 10 | 124 | 237 | 26 | 5 | 9 | 0 | 0 | 793 |
+| 2026-12 | 241 | 136 | 6 | 10 | 124 | 237 | 26 | 5 | 9 | 0 | 0 | 794 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 6 | 2 | 173 | 7 | 21 | 573 | 1 | 793 |
+| 2026-12 | 10 | 6 | 2 | 173 | 7 | 21 | 574 | 1 | 794 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 181 | 9 | 12 | 247 | 198 | 146 | 793 |
+| 2026-12 | 182 | 9 | 12 | 247 | 198 | 146 | 794 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -648,6 +648,7 @@ every total and trend below leaves them out.
 | D3583 | 2026-12-24 | test | three unit tests gave two masking guards back oldest first and expected acceptance or another message | type system | #2227 |
 | D3584 | 2026-12-24 | compiler | a variant declared with the name T breaks the built-in Place(T) with an error that has no file and line | none | #2471 |
 | D3585 | 2026-12-24 | worker-slip | declaring irq_masking_guard on locked_cell_take made the guard of locked_cell_take_unlocked count as proof of masked interrupts, because both returned one type | type system | #2227 |
+| D3600 | 2026-12-24 | compiler | a reference or a slice of a part of a raw pointer's pointee (`&p.f`, `p.f as []T`, `p as []const u8`) needed no `unsafe`, although `raw as &T` does | type system | #2137 |
 | D3620 | 2026-12-24 | compiler | an implementation of an arch operation could drop a changes_witness effect or a requires init clause, or borrow a permit instead of consuming it, and both kernels still compiled | type system | #2209 |
 | D3621 | 2026-12-24 | kernel | mmu_process_stack_window_init stated the unsafe effect on riscv32 and not on arm64, so neutral code compiled for arm64 could call it where riscv32 refuses the call | type system | #2209 |
 | D3622 | 2026-12-24 | tooling | source_scan.function_header matched a declaration without a body, so about a hundred script scans would read the next function's body as its own; one of them crashed | test | #2209 |

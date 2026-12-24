@@ -39,10 +39,17 @@ let mut conns: [Conn; CONN_MAX];
 let mut solo: Conn;
 let mut header: [u8; 4];
 
-// The pool case: this function never sees a binding for the buffer, only
-// the pointer. `frame.bytes as []u8` is the whole point of the issue.
+// The pool case: these functions never see a binding for the buffer, only the
+// pointer. `frame.bytes as []u8` is the whole point of the issue. This is the
+// one `unsafe` (GitHub issue #2137): the caller passes a live frame that
+// nothing else lends. Every caller here passes &frame_a or &frame_b, which are
+// globals, and uses the slice before it asks for the next one.
+fn frame_bytes(frame: *NetFrame) -> [u8; FRAME_MAX..] !{unsafe} {
+    return unsafe { frame.bytes as [u8; FRAME_MAX..] };
+}
+
 fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) {
-    let bytes = frame.bytes as []u8;
+    let bytes = frame_bytes(frame);
     for i: usize in 0..<count {
         if (i < FRAME_MAX) {
             let bi: {0..<FRAME_MAX as usize} = i;
@@ -55,12 +62,12 @@ fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) 
 // A subslice of a field slice, at an offset -- what a wire builder does to
 // a frame it is writing a header into.
 fn frame_write_header(frame: *NetFrame, at: {0..<8 as usize}) -> usize {
-    let bytes = frame.bytes as []u8;
+    let bytes = frame_bytes(frame);
     return slice_copy(bytes[at..<at + 4], header as []u8);
 }
 
 fn frame_byte(frame: *NetFrame, at: {0..<FRAME_MAX as usize}) -> usize {
-    let bytes = frame.bytes as []u8;
+    let bytes = frame_bytes(frame);
     return bytes[at] as usize;
 }
 
