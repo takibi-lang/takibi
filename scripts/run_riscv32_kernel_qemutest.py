@@ -97,7 +97,7 @@ import time
 
 import slides
 from pass_line import report_pass
-from qemu_vcpu_lease import QEMU, lease
+from qemu_vcpu_lease import QEMU, build_then_lease
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.join(ROOT, "kernel", "tests", "riscv32_kernel")
@@ -863,9 +863,12 @@ def main(argv):
     if platform:
         return main_soc(takibi, out, platform, controls)
     lane = "riscv32-kernel-qemu"
-    lease(SMP)
-    rom = build_rom(os.path.join(out, "rom"))
-    kernel = build_kernel(takibi, os.path.join(out, "kernel"))
+    # The lane's images before the lease (#2486); --controls builds its
+    # plants under it, between their boots.
+    rom, kernel = build_then_lease(
+        lambda: [build_rom(os.path.join(out, "rom")),
+                 build_kernel(takibi, os.path.join(out, "kernel"))],
+        os.path.join(out, "images.json"), SMP)
     bad, text, secs = boot(rom, kernel, EXPECTED, TIMEOUT)
     sys.stdout.write(text.decode(errors="replace"))
     if bad:

@@ -65,6 +65,7 @@ import run_riscv32_kernel_qemutest as harness
 import slides
 from make_fdt_fixture import Builder
 from pass_line import report_pass
+from qemu_vcpu_lease import build_then_lease
 
 ROOT = harness.ROOT
 LANE = "riscv32-core-qemu"
@@ -712,6 +713,32 @@ def boot_with(rom, elf, dtb, qmp):
     return text, time.monotonic() - start, screen
 
 
+def build_images(takibi, out, controls):
+    """{name: path} of what main boots: with controls, the plants' too."""
+    images = {"rom": harness.build_rom(os.path.join(out, "rom"))}
+    program = program_build(takibi, os.path.join(out, "program"))
+    images["kernel"] = build(takibi, os.path.join(out, "kernel"))
+    images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
+    images["source10.dtb"] = write_dtb(out, "source10.dtb", 10)
+    if not controls:
+        return images
+    images["fixed-address"] = fixed_address_image(images["kernel"], program)
+    with open(os.path.join(ROOT, MAIN)) as f:
+        source = f.read()
+    for name, _, needle, plant, _, _ in PLANTS:
+        if source.count(needle) != 1:
+            raise SystemExit("FAIL %s-controls: %r not once in %s"
+                             % (LANE, needle, MAIN))
+        images[name] = build(takibi, os.path.join(out, name),
+                             source.replace(needle, plant))
+    for name, _, files, _, _ in FB_PLANTS:
+        texts = planted_texts(files)
+        with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+            images[name] = build(takibi, os.path.join(out, name),
+                                 cwd=planted_tree(tmp, texts))
+    return images
+
+
 def main(argv):
     controls = "--controls" in argv[1:]
     args = [a for a in argv[1:] if a not in ("--controls", "--soc", "--compile-only")]
@@ -723,29 +750,11 @@ def main(argv):
         return compile_only(takibi, out)
     if "--soc" in argv[1:]:
         return main_soc(takibi, out, controls)
-    # Every image first: the vCPU lease is for the boots alone.
-    rom = harness.build_rom(os.path.join(out, "rom"))
-    program = program_build(takibi, os.path.join(out, "program"))
-    kernel = build(takibi, os.path.join(out, "kernel"))
-    planted, fb_planted = [], []
-    if controls:
-        with open(os.path.join(ROOT, MAIN)) as f:
-            source = f.read()
-        for name, what, needle, plant, reason, broken in PLANTS:
-            if source.count(needle) != 1:
-                raise SystemExit("FAIL %s-controls: %r not once in %s"
-                                 % (LANE, needle, MAIN))
-            image = build(takibi, os.path.join(out, name),
-                          source.replace(needle, plant))
-            planted.append((what, reason, broken, image))
-        for name, what, files, line, fault in FB_PLANTS:
-            texts = planted_texts(files)
-            with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
-                fb_planted.append((what, line, fault, build(
-                    takibi, os.path.join(out, name), cwd=planted_tree(tmp, texts))))
-    good = write_dtb(out, "soc.dtb", 1)
-    wrong = write_dtb(out, "source10.dtb", 10)
-    harness.lease(1)
+    # Every image first: the vCPU lease is for the boots alone (#2486).
+    images = build_then_lease(lambda: build_images(takibi, out, controls),
+                              os.path.join(out, "images.json"), 1)
+    rom, kernel = images["rom"], images["kernel"]
+    good, wrong = images["soc.dtb"], images["source10.dtb"]
     text, seconds, screen = boot(rom, kernel, good)
     sys.stdout.write(text.decode(errors="replace"))
     if FAIL in text or not all(
@@ -768,8 +777,8 @@ def main(argv):
                     "%.2fs"
                     % seconds, boots=1)
         return 0
-    for what, reason, broken, image in planted:
-        text, _, _ = boot(rom, image, good)
+    for name, what, _, _, reason, broken in PLANTS:
+        text, _, _ = boot(rom, images[name], good)
         # Every plant but the first two boots as far as the wait for a key.
         reached = READY if broken == PASS else PROGRAM_UP.strip()
         if (reached not in text or broken in text.replace(b"\r", b"")
@@ -787,8 +796,8 @@ def main(argv):
                   % (LANE, what, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
-    for what, line, fault, image in fb_planted:
-        text, _, screen = boot(rom, image, good)
+    for name, what, _, line, fault in FB_PLANTS:
+        text, _, screen = boot(rom, images[name], good)
         seen = None if screen is None else fb_fault(*screen)
         if (line not in text.replace(b"\r", b"") or (seen is None) != (fault is None)
                 or (fault is None and END in text)
@@ -797,7 +806,7 @@ def main(argv):
                   % (LANE, what, seen, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused%s" % (what, ": " + seen if seen else ""))
-    text, _, _ = boot(rom, fixed_address_image(kernel, program), good)
+    text, _, _ = boot(rom, images["fixed-address"], good)
     if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
         print("FAIL %s-controls: an ET_EXEC program was not refused: %r"
               % (LANE, text[-1500:]), file=sys.stderr)
