@@ -1,6 +1,7 @@
 // The root file system of a riscv32 test image: an ext2 image in the kernel
 // image, behind kernel/platform/soc_i9/block_memory.tkb (GitHub issue #1563).
-// The runner makes it (scripts/run_riscv32_core_qemutest.py, root_image).
+// The runner makes it (scripts/run_riscv32_core_qemutest.py, root_image); each
+// root embeds its own and defines block_memory_image.
 //
 // Current limitations (2026-12-24):
 // - Mounted after PID 1's image is mapped, which comes from the kernel image
@@ -10,11 +11,6 @@ use "kernel/drivers/block/memory.tkb";
 use "kernel/fs/ext2/ext2.tkb";
 use "kernel/kernel/syscall.tkb";
 use "kernel/kernel/test_driver_phase.tkb";
-
-// Written by the runner before every compile.
-private let root_image = embed_file("kernel/build/riscv32_core/root.ext2");
-
-fn block_memory_image() -> []const u8 { return root_image as []const u8; }
 
 #[test_only]
 private fn root_files_mount(phase: borrow TestDriverPhase[driver]) -> bool !{unsafe} {

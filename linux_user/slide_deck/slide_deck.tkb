@@ -186,6 +186,17 @@ fn app_main() !{unsafe} {
         _ => { uart_puts("test error\n"); return; }
     };
     let mut deck: SlideDeck = opened;
+    // A reader that has the header alone and is told the file's length.
+    uart_puts("header alone: ");
+    match slide_deck_open_head(bytes[0..<32], SLIDE_FILE_BYTES) {
+        SlideDeckOpen::Ready(same) => { uart_print(slide_count(same)); uart_puts("\n"); }
+        _ => { uart_puts("refused\n"); }
+    }
+    uart_puts("a byte short: ");
+    match slide_deck_open_head(bytes[0..<32], SLIDE_FILE_BYTES - 1) {
+        SlideDeckOpen::TooShort => { uart_puts("too short\n"); }
+        _ => { uart_puts("test error\n"); }
+    }
     show_word("slide 0 colour 0", slide_palette(bytes, deck, 0, 0));
     show_word("slide 2 colour 15", slide_palette(bytes, deck, 2, 15));
     show_word("slide 0 colour 16", slide_palette(bytes, deck, 0, 16));

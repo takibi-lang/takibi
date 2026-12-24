@@ -1,20 +1,25 @@
 // GitHub issue #1628, stage c: slides over HDMI from a user program on the
-// takibi-hardware SoC. The program is program/viewer.tkb with the slide file in
-// its own data; the kernel starts it as PID 1 and draws nothing. Its lines are
+// takibi-hardware SoC. The program is program/viewer.tkb, which reads the slide
+// file from the ext2 image; the kernel starts it as PID 1 and draws nothing. Its lines are
 // those of kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb, where a kernel
 // without processes draws, so scripts/fpga_i9_slides.py judges both.
 //
 // Current limitations (2026-12-24): those of soc_i9_run.tkb.
 use "kernel/tests/riscv32_core/soc_i9_run.tkb";
 use "kernel/tests/riscv32_core/core_program.tkb";
+use "kernel/tests/riscv32_core/root_files.tkb";
 use "kernel/kernel/process.tkb";
 
-// Written by the runner before every compile.
+// Written by the runner before every compile: the program, and the root file
+// system with the slides.
 private let viewer_file = embed_file("kernel/build/riscv32_core/viewer.elf");
+private let root_image = embed_file("kernel/build/riscv32_core/slides.ext2");
+
+fn block_memory_image() -> []const u8 { return root_image as []const u8; }
 
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     soc_i9_start(dtb);
     core_program_start(kernel_process_init_create(), viewer_file as []const u8, bs"viewer\0");
-    core_program_run();
+    root_files_program_run();
 }

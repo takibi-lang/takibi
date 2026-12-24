@@ -4,8 +4,8 @@
 // is in that script's header: eight little-endian words, then per slide a
 // palette of 16 words and the pixels, 4 bits each.
 //
-// The file is untrusted: today it is built into the image or the program,
-// later the same reader takes it from flash. slide_deck_open checks every
+// The file is untrusted: it is built into the image,
+// or a file that the program reads. slide_deck_open checks every
 // header word before a slide is named, and each read below compares its index
 // with the slice it is given, so a wrong file gives a refusal or wrong
 // colours, never an access outside the slice.
@@ -111,7 +111,12 @@ private fn slide_bytes(stride: u32, height: u32, depth: u32) -> usize {
 }
 
 fn slide_deck_open(file: borrow []const u8) -> SlideDeckOpen {
-    if (file.len < SLIDE_HEADER_BYTES) {
+    return slide_deck_open_head(file, file.len);
+}
+
+// The same for a reader that has only the first bytes of a file of `length`.
+fn slide_deck_open_head(file: borrow []const u8, length: usize) -> SlideDeckOpen {
+    if (file.len < SLIDE_HEADER_BYTES || length < SLIDE_HEADER_BYTES) {
         return SlideDeckOpen::TooShort;
     }
     if (slide_header(file, 0) != SLIDE_MAGIC) {
@@ -141,7 +146,7 @@ fn slide_deck_open(file: borrow []const u8) -> SlideDeckOpen {
     if ((slide_header(file, 28) as usize) != bytes) {
         return SlideDeckOpen::BadLength;
     }
-    if (file.len < bytes) {
+    if (length < bytes) {
         return SlideDeckOpen::TooShort;
     }
     let mut deck: SlideDeck = { count, width, height, stride, depth };

@@ -22,6 +22,8 @@ depth 2: bad shape
 depth 1, length of 4: bad length
 length: bad length
 whole again: ready 3
+header alone: 3
+a byte short: too short
 slide 0 colour 0: 170
 slide 2 colour 15: 16777215
 slide 0 colour 16: outside

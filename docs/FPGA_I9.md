@@ -37,11 +37,12 @@ lets it choose 16 when there are more. `--size` and `--depth` make other
 shapes, but the viewer refuses a file whose width, height or depth is not the
 framebuffer's. The image, slides included, must fit the kernel slot
 (6225920 bytes) and be copied to the 8 MiB of RAM; a slide takes 153664 bytes.
-With `fpga-i9-hdmi-core-slides` the slides are in RAM twice, in the kernel's
-image and in the pages of the program that shows them. 17 slides fit there by
-calculation from the linked image (2026-12-24, not run); on QEMU, where the
-kernel has less RAM behind it, 10 fit and 11 do not. With more, the kernel prints
-`init: no memory for the program`. `fpga-i9-hdmi-slides` has them once.
+Both targets have the slides in RAM once. With `fpga-i9-hdmi-core-slides` they
+are the file `/slides.tks` of an ext2 image in the kernel's image, which the
+viewer reads 16 KiB at a time (#1563). 32 slides fit there: with 33 the linker
+refuses the image, because it leaves less than 1 MiB of RAM for pages. The image
+with 32 (6088656 bytes) was linked and not run (2026-12-24). On QEMU 10 fit,
+because its loader puts a device tree at 6 MiB; 11 do not.
 
 On the UART (`make fpga-i9-term`): `n` next, `p` previous, `f` first. The
 slides stay in the flash, but the bitstream is in SRAM: after a power cycle,

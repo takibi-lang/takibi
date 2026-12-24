@@ -12,6 +12,7 @@ extern fn user_syscall6(number: usize, a: usize, b: usize, c: usize, d: usize,
 const SYS_IOCTL: usize = 29;
 const SYS_OPENAT: usize = 56;
 const SYS_CLOSE: usize = 57;
+const SYS_LLSEEK: usize = 62;
 const SYS_READ: usize = 63;
 const SYS_WRITE: usize = 64;
 const SYS_MMAP2: usize = 222;
@@ -33,6 +34,8 @@ const SYS_CLONE: usize = 220;
 const SIGCHLD: usize = 17;
 
 private let mut termios: [u32; 9];
+// loff_t, as llseek fills it.
+private let mut file_position: [u32; 2];
 // siginfo_t, as waitid fills it.
 private let mut ended_info: [u32; 32];
 private let mut key: [u8; 1];
@@ -113,6 +116,19 @@ fn child_status(pid: usize) -> usize !{unsafe} {
 // A descriptor, or an error's number.
 fn file_open(path: *u8, flags: usize) -> usize !{unsafe} {
     return user_syscall6(SYS_OPENAT, AT_FDCWD, path as usize, flags, 0x1ED, 0, 0);
+}
+
+const SEEK_SET: usize = 0;
+const SEEK_END: usize = 2;
+const NO_POSITION: usize = 0xFFFFFFFF;
+
+// The new position in the file, or NO_POSITION.
+fn file_seek(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
+    if (user_syscall6(SYS_LLSEEK, fd, 0, offset, (file_position as *u32) as usize, whence, 0) != 0 ||
+        file_position[1] != 0) {
+        return NO_POSITION;
+    }
+    return file_position[0] as usize;
 }
 
 // ICANON (2) and ECHO (8) of c_lflag off.

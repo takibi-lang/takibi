@@ -14,7 +14,6 @@ const SYS_UNLINKAT: usize = 35;
 const SYS_TRUNCATE64: usize = 45;
 const SYS_FTRUNCATE64: usize = 46;
 const SYS_FACCESSAT: usize = 48;
-const SYS_LLSEEK: usize = 62;
 const SYS_NEWFSTATAT: usize = 79;
 const SYS_FSTAT: usize = 80;
 const SYS_STATX: usize = 291;
@@ -44,7 +43,6 @@ const PIECE: usize = 1500;
 private let mut buffer: [u8; PIECE];
 // struct statx, 256 bytes, and a word after it.
 private let mut record: [u32; 65];
-private let mut position: [u32; 2];
 
 private fn data_byte(at: usize) -> u8 { return ((at * 31 + (at >> 8) + 7) & 0xFF) as u8; }
 
@@ -81,8 +79,7 @@ private fn file_reads() -> usize !{unsafe} {
     // Another descriptor has its own position, on the last direct block.
     let other: usize = file_open("/data", O_RDONLY);
     if (other >= FD_LIMIT || other == fd) { return 3; }
-    if (user_syscall6(SYS_LLSEEK, other, 0, 12000, (position as *u32) as usize, 0, 0) != 0 ||
-        position[0] != 12000 || position[1] != 0) {
+    if (file_seek(other, 0, SEEK_END) != DATA_BYTES || file_seek(other, 12000, SEEK_SET) != 12000) {
         return 4;
     }
     if (read(other, 700) != 700 || buffer_is_data(12000, 700) == false) { return 5; }

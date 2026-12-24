@@ -14,7 +14,6 @@ use "kernel/tests/riscv32_core/program/user.tkb";
 
 const SYS_EXECVE: usize = 221;
 const SYS_PIPE2: usize = 59;
-const SYS_LLSEEK: usize = 62;
 const SYS_RT_SIGACTION: usize = 134;
 const SYS_RT_SIGPROCMASK: usize = 135;
 const O_CLOEXEC: usize = 0x80000;
@@ -37,7 +36,6 @@ private let mut vector: [u32; 18];
 private let mut environment: [u32; 2];
 private let mut action: [u32; 4];
 private let mut sigset: [u32; 2];
-private let mut position: [u32; 2];
 private let mut ends: [u32; 2];
 private let mut byte: [u8; 1];
 private let mut kept: u32 = 0;
@@ -71,9 +69,7 @@ private fn state_made() -> bool !{unsafe} {
         ends[1] != 4 || file_open("/data", 0) != 5) {
         return false;
     }
-    if (user_syscall6(SYS_LLSEEK, 5, 0, 100, (position as *u32) as usize, 0, 0) != 0) {
-        return false;
-    }
+    if (file_seek(5, 100, SEEK_SET) != 100) { return false; }
     sigset[0] = (1 as u32) << (SIGTERM - 1);
     sigset[1] = 0;
     return action_set(SIGUSR1, HANDLER) && action_set(SIGUSR2, SIG_IGN) &&

@@ -15,8 +15,12 @@ use "kernel/drivers/serial/ns16550.tkb";
 use "kernel/drivers/serial/platform_uart_common.tkb";
 use "kernel/drivers/video/fbdev.tkb";
 
-// Written by the runner before every compile.
+// Written by the runner before every compile: the program, and the root file
+// system with the slides.
 private let viewer_file = embed_file("kernel/build/riscv32_core/viewer.elf");
+private let root_image = embed_file("kernel/build/riscv32_core/root.ext2");
+
+fn block_memory_image() -> []const u8 { return root_image as []const u8; }
 
 fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
 

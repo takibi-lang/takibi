@@ -28,7 +28,7 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     a static position-independent file (ET_DYN), in the place of the first
     program's bytes: the kernel loads both kinds. A third boot is another root,
     slides_boot.tkb, whose program is the slide viewer, program/viewer.tkb
-    (#1628): keys change its slides, and QEMU writes out the device's memory at
+    (#1628), and which carries an ext2 image with the slide file: keys change its slides, and QEMU writes out the device's memory at
     each of its prompts, which must be that slide of the slide file, to the
     pixel. A fourth has program/family.tkb in the viewer's place (#1563): it
     forks, waits and takes signals, and says a line for each part that passed.
@@ -102,10 +102,10 @@ MAIN = CORE + "core_boot.tkb"
 SLIDES_QEMU_MAIN = CORE + "slides_boot.tkb"
 # The roots that mount root_image's ext2 image: they link the block device in
 # memory where the others have none.
-ROOTS_WITH_FILES = (SLIDES_QEMU_MAIN,)
+SLIDES_MAIN = CORE + "soc_i9_slides.tkb"
+ROOTS_WITH_FILES = (SLIDES_QEMU_MAIN, SLIDES_MAIN)
 BLOCK_ABSENT = "kernel/platform/soc_i9/block_absent.tkb"
 BLOCK_MEMORY = "kernel/platform/soc_i9/block_memory.tkb"
-ROOT_BLOCKS = 128
 ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
            "riscv_trap_exception", "riscv_trap_interrupt",
            "riscv_stack_overflow",
@@ -285,11 +285,12 @@ EXEC_PLANTS = [
 ]
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 ROOT_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "root.ext2")
+# The same with the slides alone, for the SoC.
+SLIDES_ROOT_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "slides.ext2")
 VIEWER_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "viewer.elf")
 TIMEOUT = 60.0
 # The SoC (--soc): the slides root in takibi-hardware's Verilator simulation.
 SOC_LANE = "riscv32-core-soc-slides"
-SLIDES_MAIN = CORE + "soc_i9_slides.tkb"
 SOC_PROGRAM_MAIN = CORE + "soc_i9_program.tkb"
 SOC_RUN = CORE + "soc_i9_run.tkb"  # what the two roots share
 SLIDES_FILE = os.path.join(ROOT, "kernel", "build", "slides", "core.tks")
@@ -366,11 +367,11 @@ def program_object(takibi, name, out):
 
 
 def program_build(takibi, out):
-    """{base, None, "family" or "viewer": bytes} of the programs, static ELF32 files:
-    first.tkb linked at each base, moving.S, family.tkb with family.S, and viewer.tkb at
-    PROGRAM_BASE with slides_deck() in it. The kernel's sources embed the first and the viewer."""
+    """{name: bytes} of the programs, static ELF32 files: first.tkb by the base it
+    is linked at, moving.S by None, the others at PROGRAM_BASE; and of the root
+    file system with slides_deck(), "root". The kernel's roots embed the first,
+    the viewer and the root file system."""
     os.makedirs(out, exist_ok=True)
-    slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
     first, viewer, family, files, runs, second = [
         program_object(takibi, name, out)
         for name in ("first", "viewer", "family", "files", "exec", "second")]
@@ -394,8 +395,15 @@ def program_build(takibi, out):
                                   ["-pie", "--no-dynamic-linker"], ET_DYN)
     # write_file: two lanes of one tree may build at once.
     slides.write_file(PROGRAM_FILE, programs[PROGRAM_BASE])
+    # As long as the longest of OTHERS, so that each fits in its place.
+    programs["viewer"] = programs["viewer"].ljust(
+        max(len(programs[name]) for name, _, _ in OTHERS), b"\0")
     slides.write_file(VIEWER_FILE, programs["viewer"])
-    root_build(out, programs)
+    deck = slides.pack_deck(slides_deck())
+    slides.write_file(SLIDES_FILE, deck)
+    programs["root"] = slides_root(out, deck, programs)
+    slides.write_file(ROOT_FILE, programs["root"])
+    slides.write_file(SLIDES_ROOT_FILE, slides_root(out, deck))
     return programs
 
 
@@ -404,10 +412,21 @@ def data_file():
     return bytes((at * 31 + (at >> 8) + 7) & 0xFF for at in range(14000))
 
 
-def root_image(out, files, blocks):
-    """The bytes of an ext2 image of so many 1 KiB blocks. files: path, mode
-    and bytes, or None for a directory, parents first. The same input gives the
-    same bytes: every time, UUID and hash seed is fixed."""
+def root_image(out, files):
+    """The bytes of an ext2 image. files: path, mode and bytes, or None for a
+    directory, parents first. The same input gives the same bytes: every time,
+    UUID and hash seed is fixed. Two builds of it are compared."""
+    # 1 KiB blocks: the data, a block for each 256 that hold it, one a file for
+    # its last piece or its directory, and what the file system itself needs.
+    data = sum(len(data or b"") for _, _, data in files)
+    blocks = data // 1024 + data // 262144 + 3 * len(files) + 32
+    image = root_image_once(out, files, blocks)
+    if root_image_once(out, files, blocks) != image:
+        raise SystemExit("FAIL %s: two builds of the root file system differ" % LANE)
+    return image
+
+
+def root_image_once(out, files, blocks):
     path = os.path.join(out, "root.ext2")
     uuid = "00000000-0000-0000-0000-000000001563"
     env = dict(os.environ, E2FSPROGS_FAKE_TIME="1700000000")
@@ -458,12 +477,11 @@ def root_files(programs):
             ("/bin/wide", 0o755, second[:4] + b"\2" + second[5:])]
 
 
-def root_build(out, programs):
-    """Writes ROOT_FILE, which the kernel's roots embed."""
-    image = root_image(out, root_files(programs), ROOT_BLOCKS)
-    if root_image(out, root_files(programs), ROOT_BLOCKS) != image:
-        raise SystemExit("FAIL %s: two builds of the root file system differ" % LANE)
-    slides.write_file(ROOT_FILE, image)
+def slides_root(out, deck, programs=None):
+    """The root file system of a viewer's image; programs: with the files of the
+    other programs that take its place."""
+    return root_image(out, [("/slides.tks", 0o644, deck)]
+                      + (root_files(programs) if programs else []))
 
 
 def last_segment(program, bytes_in_memory):
@@ -671,7 +689,7 @@ def compile_only(takibi, out):
     for name, main in roots.items():
         compile_core(takibi, os.path.join(out, name), main)
     report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
-                "of its roots, and so do its programs", compiles=len(roots) + 3)
+                "of its roots, and so do its programs", compiles=len(roots) + 6)
     return 0
 
 
@@ -1157,9 +1175,12 @@ def build_images(takibi, out, controls):
         images["moving"] = other_program_image(
             images["kernel"], "moving", programs[PROGRAM_BASE], programs[None])
         return images
-    deck = slides.pack_deck(slides.test_deck())
     for name, _, other, _ in wrong_decks():
-        images[name] = other_program_image(images["slides"], name, deck, other)
+        # Padded, so that the file system has the same length.
+        images[name] = other_program_image(
+            images["slides"], name, programs["root"],
+            slides_root(out, other.ljust(len(slides.pack_deck(slides.test_deck())), b"\0"),
+                        programs))
     program = programs[PROGRAM_BASE]
     for name, _, other in PROGRAM_PLANTS:
         images[name] = other_program_image(
