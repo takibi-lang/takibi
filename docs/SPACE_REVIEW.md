@@ -2833,3 +2833,13 @@ image, storage class, pool or lifetime changes, so the pool measurement of the
 previous review is reused. The compiler allocates 888.5 M words for the QEMU
 kernel, 895.8 M before, and 984.0 M for the RPi5, 991.3 M before: the longer
 list costs 9 M and the older walk that went cost 16 M. Adopted.
+
+## stack-kernel-5: borrows that outlive their place (object comparison)
+
+Only verdicts of the compiler change, and no kernel source. The compiler before
+(60745aba9) and after the change gives the same object for every one of 167
+compile commands: both arm64 kernels with their production, debug and fixture
+images, the native programs and the riscv32 kernels. No image, storage class,
+pool or lifetime changes, so the pool measurement of the previous review is
+reused. The compiler allocates 885.0 M words for the QEMU kernel, 888.5 M
+before, and 979.7 M for the RPi5. Adopted.
