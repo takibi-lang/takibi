@@ -76,6 +76,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -969,6 +970,111 @@ def run_holes():
                 "Linux's bytes and i_blocks (#1087)", cases=len(lines))
 
 
+WALL_CLOCK_EPOCH = 1700000000   # kernel/lib/wall_clock.tkb
+TIMES_SPACING = 0.012           # past the tick host Linux stamps files with
+TIMES_OPS = (
+    f"mkdir {ROOT}/d", f"trunc {ROOT}/f", f"pwrite {ROOT}/f 0 1000 1",
+    f"mkdir {ROOT}/e", f"mkdir {ROOT}/e/s", f"trunc {ROOT}/e/g",
+    f"write {ROOT}/h text", f"trunc {ROOT}/h", f"trunc {ROOT}/h",
+    f"rename {ROOT}/e/g {ROOT}/d/g", f"write {ROOT}/old gone",
+    f"rename {ROOT}/f {ROOT}/old", f"unlink {ROOT}/h", f"rmdir {ROOT}/e/s",
+    f"pwrite {ROOT}/d/g 5000 10 2", f"rename {ROOT}/d/g {ROOT}/d/k")
+
+
+def tree_times(tree):
+    """{path: (change, modification)} of ROOT in a host directory, in ns."""
+    top = os.path.join(tree, ROOT)
+    paths = [top] + [os.path.join(where, name) for where, dirs, files in os.walk(top)
+                     for name in dirs + files]
+    return {os.path.relpath(path, tree): (os.stat(path).st_ctime_ns, os.stat(path).st_mtime_ns)
+            for path in paths}
+
+
+def image_times(image, paths):
+    """{path: (access, change, modification)} of PATHS, seconds of uptime."""
+    out, _err = ext2_eq.debugfs(image, [f'stat "/{path}"' for path in paths])
+    found = [int(value, 16) - WALL_CLOCK_EPOCH
+             for value in re.findall(r"^ *[acm]time: 0x([0-9a-f]+)", out, re.M)]
+    order = re.findall(r"^ *([acm])time: ", out, re.M)
+    if order != ["c", "a", "m"] * len(paths):
+        raise HostError(f"debugfs stat printed the times {order} for {len(paths)} paths")
+    return {path: (found[3 * i + 1], found[3 * i], found[3 * i + 2])
+            for i, path in enumerate(paths)}
+
+
+def run_times():
+    """GitHub issue #2165: each operation stamps the inodes host Linux
+    stamps, with the time it ran at, and an operation whose write is
+    rejected leaves every time as it was. Operation I runs at I * 100 s; on
+    host Linux an inode is stamped when its times moved."""
+    problems = []
+    undone = 0
+    with tempfile.TemporaryDirectory(prefix="ext2_host_times.") as work:
+        image = os.path.join(work, "kernel.img")
+        trial = os.path.join(work, "trial.img")
+        tree = os.path.join(work, "tree")
+        make_image(image)
+        os.makedirs(os.path.join(tree, ROOT))
+        run_program(image, [])
+        # What the operations so far leave: the setup ran at uptime 0.
+        expected = {ROOT: (0, 0, 0)}
+        for index, op in enumerate(TIMES_OPS):
+            now = (index + 1) * 100
+            # Every write of the operation rejected in turn, on a copy.
+            skip = 0
+            while True:
+                shutil.copyfile(image, trial)
+                out = run_program(trial, [f"clock {now}", f"fault {skip} reject", op])[3]
+                if "fault injected=" not in out:
+                    break
+                skip += 1
+                # Past the commit the operation happened; and `write` is two
+                # system calls, of which the open(2) may have.
+                if f"{op} -> 0" in out or (op.startswith("write ") and "written=" in out):
+                    continue
+                undone += 1
+                left = image_times(trial, sorted(expected))
+                if left != expected:
+                    problems.append(f"`{op}`, write {skip - 1} rejected: times {left}, "
+                                    f"before {expected}")
+            time.sleep(TIMES_SPACING)
+            before = tree_times(tree)
+            answer = linux_apply(tree, op)
+            after = tree_times(tree)
+            if answer != "0":
+                raise HostError(f"times: host Linux answered {answer} to `{op}`")
+            if op.startswith("rename"):
+                _name, old, new = op.split()
+                before[new] = before.pop(old)
+                expected[new] = expected.pop(old)
+            for path in after:
+                if path not in before:
+                    expected[path] = (now, now, now)
+                else:
+                    moved = [a != b for a, b in zip(after[path], before[path])]
+                    access, change, content = expected[path]
+                    expected[path] = (access, now if moved[0] else change,
+                                      now if moved[1] else content)
+            expected = {path: times for path, times in expected.items() if path in after}
+            out = run_program(image, [f"clock {now}", op])[3]
+            if f"{op} -> 0" not in out:
+                raise HostError(f"times: `{op}` failed:\n{out}")
+            found = image_times(image, sorted(expected))
+            for path, times in sorted(expected.items()):
+                if found[path] != times:
+                    problems.append(f"after `{op}` at {now}: {path} has (access, change, "
+                                    f"modification) {found[path]}, host Linux {times}")
+            expected = found
+        status, text = fsck(image)
+        if status != 0:
+            problems.append(f"fsck: {text.strip()[-300:]}")
+    if problems:
+        raise HostError("times (#2165): " + "; ".join(problems[:8]))
+    report_pass("ext2-host times", f"{len(TIMES_OPS)} operations stamp the inodes host Linux "
+                f"stamps, and {undone} rejected writes leave every time alone (#2165)",
+                cases=len(TIMES_OPS), failed_writes=undone)
+
+
 def self_test():
     match = RESULT_RE.match("3 pwrite eq/a 0 10 1 -> ENOSPC written=4 free=2/9")
     assert match and match.group(3) == "ENOSPC" and match.group(4) == "4", match
@@ -1043,6 +1149,7 @@ def main(argv):
     sub.add_parser("nearfull")
     sub.add_parser("fullgroup")
     sub.add_parser("holes")
+    sub.add_parser("times")
     args = parser.parse_args(argv[1:])
     try:
         if args.mode == "self-test":
@@ -1053,6 +1160,8 @@ def main(argv):
             run_fullgroup()
         elif args.mode == "holes":
             run_holes()
+        elif args.mode == "times":
+            run_times()
         elif args.mode == "eq":
             run_eq(args.ops)
         elif args.mode == "campaign":

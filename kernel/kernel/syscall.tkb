@@ -33,6 +33,7 @@ use "kernel/lib/occupancy.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/wait_queue.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
+use "kernel/lib/wall_clock.tkb";
 use "kernel/arch/@/kernel/debug_uart.tkb";
 
 // Current limitations (2026-08-26). Keep this list current as
@@ -10454,17 +10455,31 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
     }
 }
 
+// The device and the times of a struct stat; whole seconds, whose nanosecond
+// fields stay 0 as on a Linux ext2 with 128-byte inodes.
+struct SyscallStatOrigin { device: usize; accessed: u32; modified: u32; changed: u32; }
+
 // The asm-generic AArch64 struct stat: every field this kernel fills,
 // the rest zero.
 private fn syscall_stat_write(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
         size: usize, block_size: usize, sectors: usize) -> SyscallAction !{unsafe} {
+    let mut origin: SyscallStatOrigin = { 0, 0, 0, 0 };
+    return syscall_stat_write_from(current_authority, address, inode, mode, links,
+        rdev, size, block_size, sectors, origin);
+}
+
+private fn syscall_stat_write_from(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, inode: usize, mode: usize, links: usize, rdev: usize,
+        size: usize, block_size: usize, sectors: usize,
+        origin: SyscallStatOrigin) -> SyscallAction !{unsafe} {
     match user_range_check_write(current_authority, address, 128) {
         UserWriteRangeResult::Fault => {
             return SyscallAction::Resume(LINUX_EFAULT);
         }
         UserWriteRangeResult::Ok(range) => {
             let mut written = user_zero_fill(current_authority, range);
+            written = user_write_join(written, user_write_u64(current_authority, range, 0, origin.device as u64));
             written = user_write_join(written, user_write_u64(current_authority, range, 8, inode as u64));
             written = user_write_join(written, user_write_u32(current_authority, range, 16, mode as u32));
             written = user_write_join(written, user_write_u32(current_authority, range, 20, links as u32));
@@ -10472,6 +10487,9 @@ private fn syscall_stat_write(current_authority: borrow ProcessCurrent[process, 
             written = user_write_join(written, user_write_u64(current_authority, range, 48, size as u64));
             written = user_write_join(written, user_write_u32(current_authority, range, 56, block_size as u32));
             written = user_write_join(written, user_write_u64(current_authority, range, 64, sectors as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 72, origin.accessed as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 88, origin.modified as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, 104, origin.changed as u64));
             match written {
                 UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
                 UserWriteResult::Written => { return SyscallAction::Resume(0); }
@@ -10490,28 +10508,31 @@ private fn syscall_stat_write_procfs(current_authority: borrow ProcessCurrent[pr
     return syscall_stat_write(current_authority, address, inode, 0x8124, 1, 0, 0, 0, 0);
 }
 
-// An ext2 inode: a directory with its size, an applet link presented as an
-// executable regular file, or a regular file with its own mode (GitHub
-// issue #1147), size and allocated 512-byte sectors.
+// An ext2 inode with its own mode (GitHub issue #1147), size, allocated
+// 512-byte sectors and times, all from one read of the inode, and the
+// volume's device and block size (#2165). An applet link is presented as an
+// executable regular file.
 private fn syscall_stat_write_ext2(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, mount: borrow &Ext2Mount, inode_number: usize) -> SyscallAction !{unsafe} {
-    let inode_mode: usize = ext2_inode_mode(mount, inode_number);
-    if ((inode_mode & 0xF000) == 0x4000) {
-        return syscall_stat_write(current_authority, address, inode_number, inode_mode, 2, 0,
-            ext2_inode_size(mount, inode_number), 0, 0);
-    }
-    if (ext2_inode_is_symlink(mount, inode_number)) {
+    let found: Ext2InodeStat = match ext2_inode_stat(mount, inode_number) {
+        Ext2InodeStatResult::Invalid => { return SyscallAction::Resume(LINUX_EIO); }
+        Ext2InodeStatResult::Found(stat) => { stat }
+    };
+    let mut origin: SyscallStatOrigin = {
+        ext2_device_number(mount), found.accessed, found.modified, found.changed
+    };
+    let mut mode: usize = found.mode;
+    let mut links: usize = 1;
+    let mut size: usize = found.size;
+    if ((found.mode & 0xF000) == 0x4000) { links = 2; }
+    if ((found.mode & 0xF000) == 0xA000) {
         // Present the ext2-resident BusyBox target as an executable
         // regular file to ash's command probe.
-        return syscall_stat_write(current_authority, address, inode_number, 0x81ED, 1, 0, 0, 0, 0);
+        mode = 0x81ED;
+        size = 0;
     }
-    let metadata: (usize, usize) = match ext2_regular_file_stat(mount, inode_number) {
-        Ext2RegularFileStat::Invalid => { (0, 2) }
-        Ext2RegularFileStat::Found(fields) => { fields }
-    };
-    let (size, sectors) = metadata;
-    return syscall_stat_write(current_authority, address, inode_number, inode_mode, 1, 0,
-        size, 1024, sectors);
+    return syscall_stat_write_from(current_authority, address, inode_number, mode,
+        links, 0, size, KERNEL_BLOCK_SIZE, found.sectors, origin);
 }
 
 // An inode that is neither ext2 nor procfs: Linux's generic_fillattr
@@ -12608,7 +12629,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 // used to be the epoch alone, and stress-ng's
                 // stress_yield_sleep_ms -- sleep 1 ms until the realtime
                 // clock has moved 1 ms -- slept forever. There is no RTC,
-                // so the epoch is still the fixed 1700000000 (2023-11-14).
+                // so the epoch is still the fixed WALL_CLOCK_EPOCH (2023-11-14).
                 if (x0 != 0 && x0 != 1) {
                     return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                 }
@@ -12621,7 +12642,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 let remainder: u64 = ticks % frequency;
                 let nanos: u64 = (remainder * 1000000000) / frequency;
                 if (x0 == 0) {
-                    match u64_checked_add(whole, 1700000000) {
+                    wall_clock_note(whole);
+                    match u64_checked_add(whole, WALL_CLOCK_EPOCH) {
                         CheckedU64::Overflow => {
                             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
                         }

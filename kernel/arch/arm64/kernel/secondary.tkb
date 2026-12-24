@@ -28,9 +28,11 @@
 //   interrupts and says nothing about wall time.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/lib/wall_clock.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/kernel/online_cores.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/arch/arm64/kernel/timer.tkb";
 
 // Which core today's platform wrapper starts. The common path below accepts
 // every non-boot core reserved by KERNEL_MAX_CORES.
@@ -260,6 +262,8 @@ fn kernel_tick(frame: sink FrameRef[process, level])
         -> TimerSwitch !{interrupt, unsafe} {
     // GitHub issue #774: the timer was rearmed by the platform's
     // irq_timer_clear, which consumed the tick's claim before this call.
+    let frequency: u64 = counter_frequency();
+    if (frequency != 0) { wall_clock_note(counter_read() / frequency); }
     // GitHub issue #992: the interrupted level is the frame's own, read
     // from its SPSR, not a flag the entry passed beside it.
     match frame_level(frame) {

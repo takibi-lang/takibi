@@ -41,6 +41,8 @@
 //                           the line `fault injected=N` follows, with
 //                           ` fenced recover=ok|failed` when the failure
 //                           fenced the mount and ext2_recover then ran
+//   clock SECONDS           the wall clock reads SECONDS of uptime (it never
+//                           goes back), the time the next operations write
 //   walk                    read every directory and file reachable from
 //                           the root, and print what was read
 //   sync                    write the image back to fd 3
@@ -478,6 +480,10 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
         }
         bs"sync" => {
             if (store_image()) { uart_puts("sync ok\n"); } else { uart_puts("sync failed\n"); }
+            return;
+        }
+        bs"clock" => {
+            wall_clock_note(parse_number(a) as u64);
             return;
         }
         bs"fault" => {

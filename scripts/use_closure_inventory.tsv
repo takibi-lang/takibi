@@ -132,9 +132,6 @@ ref	kernel/arch/arm64/kernel/secondary.tkb	platform_irq_cpu_interface_init	fn	ke
 ref	kernel/arch/arm64/kernel/secondary.tkb	preempt_count_idle_reset	fn	kernel/kernel/cpu_authority.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	preempt_span_resume	fn	kernel/kernel/cpu_authority.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	process_image_pool_init_before_secondary	fn	kernel/mm/process_image.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	read_cntfrq	fn	kernel/arch/arm64/kernel/timer.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	read_cntpct	fn	kernel/arch/arm64/kernel/timer.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	timer_irq_setup	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	workload_profile_idle_enter	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/arch/arm64/kernel/timer.tkb	gic_timer_ppi_enable	fn	kernel/platform/qemu/timer_irq.tkb
 ref	kernel/arch/arm64/kernel/timer.tkb	gic_timer_ppi_enable	fn	kernel/platform/rpi5/timer_irq.tkb

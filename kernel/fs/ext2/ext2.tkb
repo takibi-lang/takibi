@@ -4,10 +4,15 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/lib/byte_slice.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
+use "kernel/lib/wall_clock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 
 const EXT2_SUPERBLOCK_BLOCK: usize = 1;
 const EXT2_MAGIC: u16 = 0xEF53;
+// Byte offsets of the inode's times, each 32 bits of seconds since 1970.
+const EXT2_INODE_ATIME: usize = 8;
+const EXT2_INODE_CTIME: usize = 12;
+const EXT2_INODE_MTIME: usize = 16;
 // i_block[0..11] are direct pointers; i_block[12] and i_block[13] are
 // singly/doubly indirect. Regular-file capacity is derived from geometry.
 const EXT2_MAX_DIRECT_BLOCKS: usize = 12;
@@ -1179,23 +1184,6 @@ private inline fn ext2_read_directory_chunk_with(slot: borrow Ext2Slot[0],
     }
 }
 
-fn ext2_inode_is_symlink(mount: borrow &Ext2Mount, inode_number: usize) -> bool {
-    let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result: bool = ext2_inode_is_symlink_with(slot, mount, inode_number);
-    ext2_slot_release(slot);
-    return result;
-}
-
-private inline fn ext2_inode_is_symlink_with(slot: borrow Ext2Slot[0],
-        mount: borrow &Ext2Mount, inode_number: usize) -> bool {
-    match ext2_read_inode(slot, mount, inode_number) {
-        Ext2InodeResult::Invalid => { return false; }
-        Ext2InodeResult::Inode(inode) => {
-            return (inode.mode & 0xF000) == 0xA000;
-        }
-    }
-}
-
 fn ext2_regular_file_size(mount: borrow &Ext2Mount, inode_number: usize) -> usize {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: usize = ext2_regular_file_size_with(slot, mount, inode_number);
@@ -1244,30 +1232,47 @@ private inline fn ext2_inode_size_with(slot: borrow Ext2Slot[0], mount: borrow &
     }
 }
 
-must_use variant Ext2RegularFileStat { Invalid; Found((usize, usize)); }
+// What stat reports of an inode, all from one read of it. Times are whole
+// seconds since 1970; sectors are 512 bytes.
+struct Ext2InodeStat {
+    mode: usize;
+    size: usize;
+    sectors: usize;
+    accessed: u32;
+    changed: u32;
+    modified: u32;
+}
+must_use variant Ext2InodeStatResult { Invalid; Found(Ext2InodeStat); }
 
-fn ext2_regular_file_stat(mount: borrow &Ext2Mount, inode_number: usize)
-        -> Ext2RegularFileStat {
+fn ext2_inode_stat(mount: borrow &Ext2Mount, inode_number: usize)
+        -> Ext2InodeStatResult {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result: Ext2RegularFileStat = ext2_regular_file_stat_with(slot, mount, inode_number);
+    let result: Ext2InodeStatResult = ext2_inode_stat_with(slot, mount, inode_number);
     ext2_slot_release(slot);
     return result;
 }
 
-private fn ext2_regular_file_stat_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
-        inode_number: usize) -> Ext2RegularFileStat {
+private fn ext2_inode_stat_with(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        inode_number: usize) -> Ext2InodeStatResult {
     match ext2_read_inode(slot, mount, inode_number) {
-        Ext2InodeResult::Invalid => { return Ext2RegularFileStat::Invalid; }
+        Ext2InodeResult::Invalid => { return Ext2InodeStatResult::Invalid; }
         Ext2InodeResult::Inode(inode) => {
-            if ((inode.mode & 0xF000) != 0x8000) {
-                return Ext2RegularFileStat::Invalid;
-            }
             // The slot still holds the inode table block read above.
             let mut inode_bytes: Ext2Bytes = ext2_at(ext2_metadata(), inode.table_offset);
-            let sectors: usize = ext2_u32(slot, inode_bytes, 28) as usize;
-            return Ext2RegularFileStat::Found((inode.size, sectors));
+            let mut stat: Ext2InodeStat = {
+                inode.mode, inode.size, ext2_u32(slot, inode_bytes, 28) as usize,
+                ext2_u32(slot, inode_bytes, EXT2_INODE_ATIME),
+                ext2_u32(slot, inode_bytes, EXT2_INODE_CTIME),
+                ext2_u32(slot, inode_bytes, EXT2_INODE_MTIME)
+            };
+            return Ext2InodeStatResult::Found(stat);
         }
     }
+}
+
+// The number stat's st_dev names this volume's disk by.
+fn ext2_device_number(mount: borrow &Ext2Mount) -> usize {
+    return block_device_number(mount.device);
 }
 
 #[test_only]
@@ -1906,9 +1911,11 @@ private inline fn ext2_recover_with(guard: borrow Ext2MutationGuard[&ext2_mutati
 //   recounts. A reboot in between loses them, as it loses the pending
 //   blocks above.
 // - A ROW HOLDS AT MOST EXT2_UNDO_BYTES, one inode record, and an operation
-//   logs at most EXT2_UNDO_ROWS rows (rmdir's five).
+//   logs at most EXT2_UNDO_ROWS rows (seven for a rename over a file: two
+//   entries, the times of two directories, the moved inode's, and the
+//   replaced inode's record and bit).
 // - The rejected-write model above: a torn write is not undone.
-const EXT2_UNDO_ROWS: usize = 6;
+const EXT2_UNDO_ROWS: usize = 7;
 const EXT2_UNDO_BYTES: usize = 128;
 
 struct Ext2UndoRow {
@@ -2293,7 +2300,8 @@ private fn ext2_inode_truncate_logged(guard: borrow Ext2MutationGuard[&ext2_muta
     let mut inode_bytes: Ext2Bytes =
         ext2_at(ext2_metadata(), file.table_offset);
     if (ext2_put_u32(slot, inode_bytes, 4, 0) == false ||
-        ext2_put_u32(slot, inode_bytes, 28, 0) == false) {
+        ext2_put_u32(slot, inode_bytes, 28, 0) == false ||
+        ext2_put_times(slot, inode_bytes, true) == false) {
         return false;
     }
     // i_block[0..15]: twelve direct, single, double, triple.
@@ -2303,6 +2311,50 @@ private fn ext2_inode_truncate_logged(guard: borrow Ext2MutationGuard[&ext2_muta
         }
     }
     return ext2_undo_write(guard, slot, mount, undo, file.table_block, false);
+}
+
+// GitHub issue #2165: the inode in INODE_BYTES changed now, and with
+// CONTENT its data (a directory's entries are its data). Reading a file
+// leaves its access time alone, as Linux does on a noatime mount.
+private fn ext2_put_times(slot: borrow Ext2Slot[0], inode_bytes: Ext2Bytes,
+                          content: bool) -> bool {
+    let now: u32 = wall_clock_seconds();
+    if (content && ext2_put_u32(slot, inode_bytes, EXT2_INODE_MTIME, now) == false) {
+        return false;
+    }
+    return ext2_put_u32(slot, inode_bytes, EXT2_INODE_CTIME, now);
+}
+
+// Logged: only an inode's times, for a change whose other writes are not to
+// the inode: an entry of a directory, or a file's name. Uses the metadata
+// buffer.
+private fn ext2_inode_times_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        undo: borrow mut Ext2Undo[0], file: Ext2Inode, content: bool)
+        -> bool !{unsafe} {
+    match block_read(mount.device, file.table_block,
+                     ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return false; }
+        BlockIoResult::Ok => { }
+    }
+    if (file.table_offset > KERNEL_BLOCK_SIZE - 128 ||
+        ext2_undo_save(guard, slot, undo, file.table_block, false,
+                       file.table_offset + EXT2_INODE_CTIME, 8) == false ||
+        ext2_put_times(slot, ext2_at(ext2_metadata(), file.table_offset),
+                       content) == false) {
+        return false;
+    }
+    return ext2_undo_write(guard, slot, mount, undo, file.table_block, false);
+}
+
+// Logged: a renamed inode's change time, as Linux's ext2_rename sets it.
+private fn ext2_renamed_logged(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
+        undo: borrow mut Ext2Undo[0], inode_number: usize) -> bool !{unsafe} {
+    match ext2_read_inode(slot, mount, inode_number) {
+        Ext2InodeResult::Invalid => { return false; }
+        Ext2InodeResult::Inode(file) => {
+            return ext2_inode_times_logged(guard, slot, mount, undo, file, false);
+        }
+    }
 }
 
 // Logged: an inode's link count.
@@ -2317,7 +2369,9 @@ private fn ext2_inode_links_logged(guard: borrow Ext2MutationGuard[&ext2_mutatio
     }
     if (file.table_offset > KERNEL_BLOCK_SIZE - 28 ||
         ext2_undo_save(guard, slot, undo, file.table_block, false,
-                       file.table_offset + 26, 2) == false ||
+                       file.table_offset + EXT2_INODE_CTIME, 16) == false ||
+        ext2_put_times(slot, ext2_at(ext2_metadata(), file.table_offset),
+                       false) == false ||
         ext2_put_u16(slot, ext2_at(ext2_metadata(), file.table_offset), 26,
                      links as u16) == false) {
         return false;
@@ -3299,7 +3353,8 @@ private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutati
                                  old_count, new_size, preserve_existing) +
                                new_pointer_blocks) * 2) as u32) == false ||
                 ext2_put_u32(slot, inode_bytes, 88,
-                        new_indirect as u32) == false) {
+                        new_indirect as u32) == false ||
+                ext2_put_times(slot, inode_bytes, true) == false) {
                 return ext2_write_abort(guard, slot, mount, allocations);
             }
             match ext2_block_write(mount, inode.table_block,
@@ -3787,7 +3842,10 @@ private fn ext2_inode_init_logged(guard: borrow Ext2MutationGuard[&ext2_mutation
         ext2_put_u32(slot, inode_bytes, 4, size as u32) == false ||
         ext2_put_u16(slot, inode_bytes, 26, links as u16) == false ||
         ext2_put_u32(slot, inode_bytes, 28, sectors as u32) == false ||
-        ext2_put_u32(slot, inode_bytes, 40, block as u32) == false) {
+        ext2_put_u32(slot, inode_bytes, 40, block as u32) == false ||
+        ext2_put_u32(slot, inode_bytes, EXT2_INODE_ATIME,
+                     wall_clock_seconds()) == false ||
+        ext2_put_times(slot, inode_bytes, true) == false) {
         return false;
     }
     return ext2_undo_write(guard, slot, mount, undo, table_block, false);
@@ -3947,6 +4005,7 @@ private fn ext2_directory_grow_logged(guard: borrow Ext2MutationGuard[&ext2_muta
                      (directory.size + KERNEL_BLOCK_SIZE) as u32) == false ||
         ext2_put_u32(slot, inode_bytes, 28,
                      sectors + added_sectors) == false ||
+        ext2_put_times(slot, inode_bytes, true) == false ||
         ext2_undo_write(guard, slot, mount, undo, directory.table_block,
                         false) == false) {
         return Ext2DirectoryAddResult::Invalid;
@@ -4049,7 +4108,9 @@ private fn ext2_directory_add_logged(guard: borrow Ext2MutationGuard[&ext2_mutat
                             return Ext2DirectoryAddResult::Invalid;
                         }
                         slice_copy(name_target, name);
-                        if (ext2_undo_write(guard, slot, mount, undo, block, true)) {
+                        if (ext2_undo_write(guard, slot, mount, undo, block, true) &&
+                            ext2_inode_times_logged(guard, slot, mount, undo,
+                                                    directory, true)) {
                             return Ext2DirectoryAddResult::Updated;
                         }
                         return Ext2DirectoryAddResult::Invalid;
@@ -4242,7 +4303,9 @@ private fn ext2_directory_rewrite_logged(guard: borrow Ext2MutationGuard[&ext2_m
                                 ext2_set_byte(slot, entry, 7, 0);
                             }
                             if (ext2_undo_write(guard, slot, mount, undo, block,
-                                                true)) {
+                                                true) &&
+                                ext2_inode_times_logged(guard, slot, mount, undo,
+                                                        directory, true)) {
                                 return Ext2DirectoryResult::Updated;
                             }
                             return Ext2DirectoryResult::Invalid;
@@ -4260,7 +4323,9 @@ private fn ext2_directory_rewrite_logged(guard: borrow Ext2MutationGuard[&ext2_m
                                          (previous_length + record_length) as u16) == false) {
                             return Ext2DirectoryResult::Invalid;
                         }
-                        if (ext2_undo_write(guard, slot, mount, undo, block, true)) {
+                        if (ext2_undo_write(guard, slot, mount, undo, block, true) &&
+                            ext2_inode_times_logged(guard, slot, mount, undo,
+                                                    directory, true)) {
                             return Ext2DirectoryResult::Updated;
                         }
                         return Ext2DirectoryResult::Invalid;
@@ -5030,8 +5095,8 @@ private fn ext2_unlink_release(guard: borrow Ext2MutationGuard[&ext2_mutation_lo
 // doubly-indirect block with its second-level blocks. GitHub issue #1088:
 // the inode write is logged and the blocks are freed after it by the one
 // bitmap write that commits, so a rejected write leaves the file as it was.
-// A hole (pointer 0) has nothing to release. A file already empty is
-// Truncated with nothing written.
+// A hole (pointer 0) has nothing to release. A file already empty has
+// only its times written, as on Linux.
 must_use variant Ext2TruncateResult { Invalid; Truncated; }
 
 fn ext2_truncate_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount, inode_number: usize)
@@ -5054,7 +5119,15 @@ private fn ext2_truncate_regular_file_with(guard: borrow Ext2MutationGuard[&ext2
             if ((file.mode & 0xF000) != 0x8000) {
                 return Ext2TruncateResult::Invalid;
             }
-            if (file.size == 0) { return Ext2TruncateResult::Truncated; }
+            if (file.size == 0) {
+                let mut undo: Ext2Undo[0] = ext2_undo_begin();
+                let stamped: bool = ext2_inode_times_logged(guard, slot, mount,
+                                                            undo, file, true);
+                // One row: a rejected write of it left nothing to put back.
+                ext2_undo_commit(undo);
+                if (stamped) { return Ext2TruncateResult::Truncated; }
+                return Ext2TruncateResult::Invalid;
+            }
             if (file.size > ext2_max_regular_file_size()) {
                 return Ext2TruncateResult::Invalid;
             }
@@ -5151,7 +5224,10 @@ private fn ext2_rename_over(guard: borrow Ext2MutationGuard[&ext2_mutation_lock]
             match ext2_directory_rewrite_logged(guard, slot, mount, undo,
                     old_parent, inode_number, old_name, 0) {
                 Ext2DirectoryResult::Invalid => { }
-                Ext2DirectoryResult::Updated => { moved = true; }
+                Ext2DirectoryResult::Updated => {
+                    moved = ext2_renamed_logged(guard, slot, mount, undo,
+                                                inode_number);
+                }
             }
         }
     }
@@ -5381,7 +5457,10 @@ private fn ext2_rename_new(guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
             match ext2_directory_rewrite_logged(guard, slot, mount, undo,
                     old_parent, inode_number, old_name, 0) {
                 Ext2DirectoryResult::Invalid => { }
-                Ext2DirectoryResult::Updated => { moved = true; }
+                Ext2DirectoryResult::Updated => {
+                    moved = ext2_renamed_logged(guard, slot, mount, undo,
+                                                inode_number);
+                }
             }
         }
     }
