@@ -59,7 +59,7 @@ fn riscv_interrupts_on() {
     csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
 }
 
-fn riscv_interrupts_off() {
+fn riscv_interrupts_off() !{masks_irq} {
     csrw_sstatus(csrr_sstatus() & (RISCV_HALF_MAX ^ RISCV_SSTATUS_SIE));
 }
 

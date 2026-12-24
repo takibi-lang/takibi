@@ -25387,6 +25387,37 @@ fn hidden_witnessed() -> usize {
        expect_type_error "irq_masking_guard annotation requires a linear returned guard type"
          "fn issue528_not_guard() -> usize !{irq_masking_guard} { return 0; }" ());
 
+  Alcotest.test_case
+    "issue #2228: a write of sstatus or sie may restore IRQs"
+    `Quick
+    (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+       let base =
+         "linear view G2228[id: usize];
+          fn enable2228() { csrw_sstatus(csrr_sstatus() | 2); }
+          fn mask2228() !{masks_irq} { csrw_sie(csrr_sie() & 1); }
+          fn restore2228(old: usize) !{restores_saved_irq} { csrw_sstatus(old); }
+          fn take2228() -> G2228[1] !{irq_masking_guard} { mask2228(); return view G2228[1]; }
+          fn put2228(g: sink G2228[1]) { restore2228(2); }
+          fn backoff2228() !{requires_irq_unmasked} {}
+          " in
+       let under what = base ^ "fn f() { let g = take2228(); " ^ what ^ " put2228(g); }" in
+       expect_type_error "reaches csrw_sstatus (enable2228 -> csrw_sstatus)"
+         (under "enable2228();") ();
+       expect_type_error "'csrw_sstatus' reaches csrw_sstatus" (under "csrw_sstatus(2);") ();
+       expect_type_error "'csrw_sie' reaches csrw_sie" (under "csrw_sie(0);") ();
+       (* What masks and what puts a saved state back say so. *)
+       expect_ok (under "mask2228(); restore2228(0); let s = csrr_sstatus();") ();
+       expect_ok (base ^ "fn f() { enable2228(); let g = take2228(); put2228(g); enable2228(); }") ();
+       (* #809: csrr_sstatus saves, and a restore puts back what it found. *)
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { mask2228(); backoff2228(); }") ();
+       expect_ok (base ^ "fn f() { let s = csrr_sstatus(); mask2228();
+                          restore2228(s); backoff2228(); }") ();
+       (* The read inside a write is no save: the restore after it belongs to
+          the save before the mask. *)
+       expect_ok (base ^ "fn f() { let s = csrr_sstatus(); mask2228();
+                          csrw_sstatus(csrr_sstatus() | 256); restore2228(s); backoff2228(); }") ()));
+
   (* GitHub issue #920: the kernel's IRQ mask moved from DAIF.I to the GIC
      priority mask, an MMIO store the #528/#809 checks cannot see. A
      `masks_irq` function is read as msr_daifset_irq is, and the DAIF.I
@@ -48345,10 +48376,11 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       contains "f" "linear struct Irq[unit: usize] { private flags: usize; }
         fn take() -> Irq[0] !{irq_masking_guard} {
           let old = csrr_sie(); csrw_sie(0); let mut g: Irq[0] = { old }; return g; }
-        fn give(g: sink Irq[0]) !{restores_saved_irq} { csrw_sie(g.flags); }
+        fn put_back(flags: usize) !{restores_saved_irq} { csrw_sie(flags); }
+        fn give(g: sink Irq[0]) { put_back(g.flags); }
         fn enable() { csrw_sstatus(csrr_sstatus() | 2); }
-        fn f() { let a = take(); enable(); give(a); csrw_sstatus(csrr_sstatus()); }"
-        [ "[interrupts masked by guard, may unmask]";
+        fn f() { enable(); let a = take(); give(a); csrw_sstatus(csrr_sstatus()); }"
+        [ "[interrupts not known, may unmask]";
           "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ());
     Alcotest.test_case "every public region operation has a row, and no other" `Quick (fun () ->
       let public = Hashtbl.create 64 in

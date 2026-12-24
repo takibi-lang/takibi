@@ -128,7 +128,7 @@ fn atomic_u64_cell_load(cell: &AtomicU64Cell) -> u64 {
 
 fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64) {
     let status: usize = csrr_sstatus();
-    csrw_sstatus(status & ~RISCV_SSTATUS_SIE);
+    riscv_interrupts_mask();
     let mut held: usize = 0;
     let mut taken: bool = false;
     while (taken == false) {
@@ -143,7 +143,5 @@ fn atomic_u64_cell_store(cell: &AtomicU64Cell, value: u64) {
     atomic_word_store(&(*cell).lo, (value & 0xFFFFFFFF) as usize);
     atomic_word_store(&(*cell).hi, (value >> 32) as usize);
     atomic_word_store(&(*cell).sequence, held + 2);
-    if ((status & RISCV_SSTATUS_SIE) != 0) {
-        csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
-    }
+    riscv_interrupts_restore(status);
 }

@@ -206,8 +206,8 @@ let lowest graph =
     (List.sort_uniq compare (List.map (fun (lock, _) -> rank lock) seeds));
   found
 
-(* " (a -> b -> c)", the shortest way from [start] to a function of [goal]. *)
-let chain ?(skip = fun _ -> false) graph start goal =
+(* The shortest way from [start] to a function of [goal], both included. *)
+let path ?(skip = fun _ -> false) graph start goal =
   let rec search frontier seen = match frontier with
     | [] -> None
     | (key, path) :: rest ->
@@ -216,10 +216,15 @@ let chain ?(skip = fun _ -> false) graph start goal =
           let next = List.filter (fun k -> not (List.mem k seen || skip k))
               (Option.value (Hashtbl.find_opt graph.callees key) ~default:[]) in
           search (rest @ List.map (fun k -> (k, key :: path)) next) (next @ seen) in
-  match search [(start, [])] [start] with
-  | Some (_ :: _ :: _ as keys) ->
+  Option.value (search [(start, [])] [start]) ~default:[]
+
+(* " (a -> b -> c)" *)
+let chain_text = function
+  | _ :: _ :: _ as keys ->
       " (" ^ String.concat " -> " (List.map Ir_ownership.source_name keys) ^ ")"
   | _ -> ""
+
+let chain ?skip graph start goal = chain_text (path ?skip graph start goal)
 
 type reach = {
   graph : graph;
@@ -253,7 +258,7 @@ let reach_of program =
       then Some key else None) graph.words));
     through_pointer = lazy (reaching graph [unknown]);
     given_back; masking;
-    unmasks = lazy (reaching graph [Instr_spec.irq_unmask]
+    unmasks = lazy (reaching graph Instr_spec.unmasking
       ~skip:(fun key -> List.mem key given_back));
     needs_open = (open_seeds, lazy (reaching graph open_seeds));
     interrupt = declaring graph "interrupt";
@@ -514,8 +519,12 @@ let analyse p reach (f : func) ~report ~visit =
               or restore through a function marked restores_saved_irq"
              (name_of key) guard (Lazy.force name)
              (if pointer then " may reach an unknown indirect call"
-              else " reaches msr_daifclr_irq" ^ chain reach.graph callee
-                  ((=) Instr_spec.irq_unmask) ~skip:(fun k -> List.mem k reach.given_back))
+              else
+                let keys = path reach.graph callee Instr_spec.may_unmask
+                    ~skip:(fun k -> List.mem k reach.given_back) in
+                let instruction = match List.rev keys with
+                  | last :: _ -> last | [] -> Instr_spec.irq_unmask in
+                " reaches " ^ instruction ^ chain_text keys)
          | None -> ());
       let seeds, needs = reach.needs_open in
       if seeds <> [] && Hashtbl.mem (Lazy.force needs) callee then
@@ -628,7 +637,7 @@ let analyse p reach (f : func) ~report ~visit =
         let s = if not mask_context then s
           else if callee = Instr_spec.irq_mask || List.mem callee reach.masking then
             { s with opened = false }
-          else if callee = Instr_spec.irq_unmask
+          else if Instr_spec.may_unmask callee
                || Hashtbl.mem (Lazy.force reach.unmasks) callee then { s with opened = true }
           else s in
         if follows result then fresh result s else s

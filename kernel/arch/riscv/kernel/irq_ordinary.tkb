@@ -10,7 +10,7 @@ inline fn irq_ordinary_masked() -> bool {
     return (csrr_sie() & RISCV_SIE_ORDINARY) == 0;
 }
 
-inline fn irq_ordinary_mask() {
+inline fn irq_ordinary_mask() !{masks_irq} {
     csrw_sie(csrr_sie() & (RISCV_WORD_ONES ^ RISCV_SIE_ORDINARY));
 }
 

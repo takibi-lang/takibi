@@ -18455,7 +18455,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let mask_transfer target ((current, depth, saved) as state) =
     if current = 0 then state
     else if StringSet.mem target mask_noreturn then mask_dead
-    else if target = Instr_spec.irq_save then mask_save state
+    else if Instr_spec.is_irq_save target then mask_save state
     else if target = Instr_spec.irq_mask
             || StringSet.mem target mask_primitives then (2, depth, saved)
     else if target = Instr_spec.irq_unmask then (1, depth, saved)
@@ -18473,7 +18473,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* Whether [mask_transfer target] keeps every state or drops every state. *)
   let mask_uniform target =
     StringSet.mem target mask_noreturn
-    || not (target = Instr_spec.irq_save || target = Instr_spec.irq_mask
+    || not (Instr_spec.is_irq_save target || target = Instr_spec.irq_mask
             || target = Instr_spec.irq_unmask
             || StringSet.mem target mask_primitives
             || StringSet.mem target mask_restorers)
@@ -18527,11 +18527,20 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     let masker = ref Instr_spec.irq_mask in
     let rec expr state (e : Ast.expr) = match e.desc with
       | Ast.Call (name, args) ->
+          let before = state in
           let state = List.fold_left expr state args in
           let target, demand = mask_call_info e name in
           mask_deps := StringSet.add target !mask_deps;
           if current_of state = 2 && demand <> Mask_free then
             on_masked_call e name demand !masker;
+          (* GitHub issue #2228: the read in csrw_sstatus(csrr_sstatus() | x)
+             is no save. Whether the write masks is not judged here: a
+             function that masks says masks_irq. *)
+          let state = match before, state with
+            | (_, depth, saved), (current, _, _)
+              when Instr_spec.is_irq_write target && current <> 0 ->
+                (current, depth, saved)
+            | _ -> state in
           let after = mask_transfer target state in
           if current_of after = 2 && current_of state <> 2 then masker := name;
           after

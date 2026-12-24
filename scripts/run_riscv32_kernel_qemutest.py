@@ -226,7 +226,7 @@ EVENT_SIE = EVENT_FAIL + b"the wait changed sstatus.SIE\n"
 EVENT_WAIT = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                           "event_wait.tkb")
 EVENT_USE = 'use "kernel/arch/@/kernel/event_wait.tkb";\n'
-EVENT_RESTORE = "    csrw_sstatus(csrr_sstatus() | found);\n"
+EVENT_RESTORE = "    riscv_interrupts_restore(found);\n"
 # name, what, the text in event_wait.tkb, its plant, the expected line.
 EVENT_PLANTS = [
     ("event-not-set", "a notify that sets no event",
@@ -238,7 +238,8 @@ EVENT_PLANTS = [
      "    csrw_sip(csrr_sip() & (RISCV_WORD_ONES ^ RISCV_SIP_SSIP));\n"
      + EVENT_RESTORE, EVENT_STOP),
     ("event-sets-sie", "a wait that always ends with SIE set",
-     "csrr_sstatus() & RISCV_SSTATUS_SIE;", "RISCV_SSTATUS_SIE;", EVENT_SIE)]
+     "found: usize = csrr_sstatus();", "found: usize = RISCV_SSTATUS_SIE;",
+     EVENT_SIE)]
 # trap.tkb plant: a trap return that sets no event.
 TRAP_EVENT = "    riscv_event_trap_return();\n"
 # GitHub issue #1841 slice 19: one tick inside el1_preempt_spin's loop.

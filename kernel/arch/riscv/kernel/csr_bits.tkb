@@ -11,3 +11,14 @@ const RISCV_SIE_ORDINARY: usize = 0x220;
 const RISCV_WORD_ONES: usize = 0xFFFFFFFF;
 // D58: the harts entry.S lets in; the others park.
 const RISCV_MAX_HARTS: usize = 4;
+
+// Interrupts off on this hart (sstatus.SIE).
+inline fn riscv_interrupts_mask() !{masks_irq} {
+    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
+}
+
+// Puts back the SIE of an sstatus read before riscv_interrupts_mask, and
+// changes nothing else.
+inline fn riscv_interrupts_restore(saved: usize) !{restores_saved_irq} {
+    csrw_sstatus(csrr_sstatus() | (saved & RISCV_SSTATUS_SIE));
+}

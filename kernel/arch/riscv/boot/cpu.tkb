@@ -111,7 +111,7 @@ inline fn irq_cpu_masked() -> bool {
     return (csrr_sstatus() & RISCV_SSTATUS_SIE) == 0;
 }
 
-inline fn irq_cpu_mask() {
+inline fn irq_cpu_mask() !{masks_irq} {
     csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
 }
 

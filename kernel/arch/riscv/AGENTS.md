@@ -17,6 +17,20 @@ the compiler from `exception_entry` / `exception_restore` (SPEC.md); do not
 hand-write a trap frame or its offsets in assembly. `scripts/buildcheck_riscv32_asm_invariants.py` (#1676)
 checks it on the linked image inside riscv32-kernel-qemu.
 
+The hardware leaves two things of the interrupted context alive in a trap, and
+the generated code ends both: the entry clears `sstatus.SUM` (#2065), and the
+restore runs an `sc.w` so that no load reservation outlives the trap (#2064).
+What a program put in a register is no evidence of where a trap came from: ask
+`sstatus.SPP` or the frame's saved `sstatus`, never `sp` (#2063).
+
+## Masking interrupts
+
+The compiler takes every write of `sstatus` or `sie` for one that may unmask
+(#2228). A function whose write only clears enables says `!{masks_irq}`, and
+one that puts back a saved state says `!{restores_saved_irq}`; for
+`sstatus.SIE` use `riscv_interrupts_mask` and `riscv_interrupts_restore`
+(`kernel/arch/riscv/kernel/csr_bits.tkb`).
+
 ## Waiting for an interrupt: wfi
 
 A loop that waits for a flag a trap handler sets keeps `sstatus.SIE`

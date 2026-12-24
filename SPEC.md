@@ -3296,7 +3296,10 @@ function that restores exactly a state its caller saved -- the kernel's
 trusts that claim. While a marked guard is live, calling a function from
 which `msr_daifclr_irq` is reachable through resolved direct calls, without
 passing through a `restores_saved_irq` function, is a compile error naming
-the guard. So is calling `msr_daifclr_irq` directly or calling through a
+the guard. On riscv32 the same holds for `csrw_sstatus` and `csrw_sie`
+(#2228): one write masks or unmasks as its value says, which is not judged,
+so a function that only masks declares `masks_irq`. So is calling one of
+these instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
 call is being released rather than held across it, and is not counted. This
@@ -3358,7 +3361,8 @@ row may carry it. Reaching it is a compile error in three places:
   unless the guard is passed to the call (the callee holds it and is checked
   the same way);
 - after a bare mask on the same path: `msr_daifset_irq` or a `masks_irq`
-  function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does) whose
+  function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does,
+  or `csrr_sstatus` outside a `csrw_sstatus` argument) whose
   `restores_saved_irq` restore has not yet run. Saves nest; an inner restore
   leaves IRQs masked. Branches join as "may be masked", and so do the ways
   past the right operand of `&&` and `||`; a loop body's end
