@@ -51,7 +51,7 @@ The pid, start time, kind and stack base, the handles of the fd context and
 the image record, and the address-space backing's handle move into cells that
 are private to `process_fixed_state.tkb`, `process_handle_state.tkb` and
 `process_backing_state.tkb`. The backing's handle is kept twice, once for the
-run lock and once for the process itself. Base: `f29a8f597`, the change above.
+run lock and once for the process itself. Base: the change above, on main.
 
 | | qemu base | qemu change | rpi5 base | rpi5 change |
 | --- | ---: | ---: | ---: | ---: |
@@ -67,4 +67,30 @@ the second copy of the handle. A chunk still holds five records.
 The end of a process takes the run lock once more than before: its teardown
 reads the image record's handle in a hold, where it read it without the lock.
 The two releases read and clear their handle in the one hold that used to
-clear it. No program was timed on the RPi5 for this step.
+clear it. RPi5, the same procedure as above, the two kernels in turn:
+
+| | base | change | medians |
+| --- | --- | --- | ---: |
+| stress-ng fork, ops/s | 171.57, 171.52, 171.79 | 171.70, 171.36, 171.38 | -0.1% |
+| stress-ng pipe, ops/s | 19441, 19605, 19593 | 19778, 19204, 19959 | +0.9% |
+| hackbench, s | 16.61, 16.23, 16.50 | 16.58, 16.51, 16.45 | +0.1% |
+
+All differences lie within the spread of the runs.
+
+## Both steps on the kernel branches of #1768, #2138, #2106 and #2492 (2026-12-24)
+
+Linked images, `llvm-size`, against the tree of those branches (`c9fdc41fa`):
+
+| | qemu base | qemu change | rpi5 base | rpi5 change |
+| --- | ---: | ---: | ---: | ---: |
+| text, production | 711468 | 714148 | 4158192 | 4160912 |
+| text, test root | 956940 | 961380 | 4404444 | 4409092 |
+| data, production | 3160 | 3160 | 4240 | 4240 |
+| bss, production | 1343488 | 1343488 | 1748992 | 1744896 |
+
+Production text grows by 2680 and 2720 bytes; the two steps on their own bases
+add up to 2680 and 2688. No data, BSS or read-only symbol changes its size, and
+the start of usable RAM does not move: on the RPi5 the longer text takes one
+page of the alignment before BSS. The other branches do not touch
+`ProcessRecord`, so its size and the five records of a chunk stay as measured
+above. No program was timed on this tree.
