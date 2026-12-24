@@ -822,7 +822,7 @@ $(LINUX_USER_DIR)/lz4/lz4_exe.o: kernel/lib/lz4.tkb kernel/lib/lz4_image.tkb $(L
 LINUX_USER_SLIDES_FIXTURE := $(LINUX_USER_BUILD_DIR)/slides/deck.tks
 $(LINUX_USER_SLIDES_FIXTURE): scripts/slides.py
 	python3 scripts/slides.py test-deck $@
-$(LINUX_USER_DIR)/slide_deck/slide_deck_exe.o: kernel/lib/slide_deck.tkb $(LINUX_USER_SLIDES_FIXTURE)
+$(LINUX_USER_DIR)/slide_deck/slide_deck_exe.o: kernel/lib/slide_deck.tkb kernel/tests/riscv32_core/program/fb_line.tkb $(LINUX_USER_SLIDES_FIXTURE)
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: LINUX_USER_EXTRA_SRCS := kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/signal_probe_gate/signal_probe_gate_exe.o: kernel/lib/signal_probe_gate.tkb

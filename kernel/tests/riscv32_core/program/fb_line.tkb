@@ -1,0 +1,63 @@
+// A line of pixels to a mapped framebuffer and back, in 32-bit accesses
+// (GitHub issue #1628). The device's memory is not cached, so each access is a
+// bus transfer whatever its width. Four words are read before four are written:
+// the SoC's data TLB has 8 entries, chosen by the low bits of the page number,
+// and when the file's page and the screen's share one, every change from the
+// one to the other walks the page table.
+//
+// Current limitations (2026-12-24):
+// - The caller answers for both addresses: raw memory, `bytes` long.
+// - Words only when both addresses are multiples of 4, as the core has no
+//   unaligned access; else, and for what is left of a line, bytes.
+private fn byte_ref(address: usize) -> *io u8 !{unsafe} { return unsafe { address as *io u8 }; }
+
+private fn word_ref(address: usize) -> *io u32 !{unsafe} { return unsafe { address as *io u32 }; }
+
+fn line_copy(to: usize, from: usize, bytes: usize) !{unsafe} {
+    let mut at: usize = 0;
+    if (to % 4 == 0 && from % 4 == 0) {
+        while (bytes - at >= 16) {
+            let source: *io u32 = word_ref(from + at);
+            let a: u32 = source[0];
+            let b: u32 = source[1];
+            let c: u32 = source[2];
+            let d: u32 = source[3];
+            let target: *io u32 = word_ref(to + at);
+            target[0] = a;
+            target[1] = b;
+            target[2] = c;
+            target[3] = d;
+            at = at + 16;
+        }
+        while (bytes - at >= 4) {
+            *word_ref(to + at) = *word_ref(from + at);
+            at = at + 4;
+        }
+    }
+    while (at < bytes) {
+        *byte_ref(to + at) = *byte_ref(from + at);
+        at = at + 1;
+    }
+}
+
+// `sum` carried over the line's bytes in the order of their addresses, which is
+// from a word's lowest byte to its highest.
+fn line_sum(from: usize, bytes: usize, sum: u32) -> u32 !{unsafe} {
+    let mut total: u32 = sum;
+    let mut at: usize = 0;
+    if (from % 4 == 0) {
+        while (bytes - at >= 4) {
+            let word: u32 = *word_ref(from + at);
+            total = total * 31 + (word & 0xFF) + 1;
+            total = total * 31 + ((word >> 8) & 0xFF) + 1;
+            total = total * 31 + ((word >> 16) & 0xFF) + 1;
+            total = total * 31 + (word >> 24) + 1;
+            at = at + 4;
+        }
+    }
+    while (at < bytes) {
+        total = total * 31 + (*byte_ref(from + at) as u32) + 1;
+        at = at + 1;
+    }
+    return total;
+}

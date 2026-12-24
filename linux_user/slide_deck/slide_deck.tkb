@@ -1,4 +1,5 @@
 use "kernel/lib/slide_deck.tkb";
+use "kernel/tests/riscv32_core/program/fb_line.tkb";
 use "linux_user/common/print.tkb";
 use "linux_user/common_linux/uart.tkb";
 
@@ -113,10 +114,48 @@ fn one_bit(copy: borrow &mut Deck) {
     show_line("one bit line 1", slide_line(deck, 0, 1));
 }
 
-fn app_main() {
+// The viewer's copy and sum of a line, at every distance of both ends from a
+// multiple of 4 and every length up to 40, against one byte at a time.
+fn lines_agree(copy: borrow &mut Deck) -> bool !{unsafe} {
+    let mut screen: [u32; 16];
+    for k: usize in 0..<16 { screen[k] = 0; }
+    let bytes = copy.bytes as []const u8;
+    let to: usize = (screen as *u32) as usize;
+    let from: usize = ((copy.bytes as *u8) as usize) + 96;
+    for ends: usize in 0..<16 {
+        for length: usize in 0..<41 {
+            for k: usize in 0..<16 { screen[k] = 0xEEEEEEEE; }
+            let start: usize = ends / 4;
+            line_copy(to + ends % 4, from + start, length);
+            let mut sum: u32 = 7;
+            for k: usize in 0..<16 {
+                for lane: usize in 0..<4 {
+                    let at: usize = 4 * k + lane;
+                    let shift: u32 = (8 * lane) as u32;
+                    let seen: u32 = (screen[k] >> shift) & 0xFF;
+                    let index: usize = 96 + start + (at - ends % 4);
+                    if (at < ends % 4 || at >= ends % 4 + length) {
+                        if (seen != 0xEE) { return false; }
+                    } else if (index < bytes.len) {
+                        if (seen != (bytes[index] as u32)) { return false; }
+                        sum = sum * 31 + seen + 1;
+                    }
+                }
+            }
+            if (line_sum(to + ends % 4, length, 7) != sum) { return false; }
+        }
+    }
+    return true;
+}
+
+fn app_main() !{unsafe} {
     let mut copy: Deck;
     zero_fill(copy.bytes as []u8);
     if (slice_copy(copy.bytes as []u8, file as []const u8) != SLIDE_FILE_BYTES) { return; }
+    // Slide 1's first pixels are one colour; these are not.
+    for k: usize in 0..<48 { copy.bytes[96 + k] = (k * 37 + 1) as u8; }
+    if (lines_agree(&copy)) { uart_puts("lines: agree\n"); }
+    else { uart_puts("lines: differ\n"); }
     let whole: usize = SLIDE_FILE_BYTES;
     say(&copy, "whole", whole);
     say(&copy, "one byte short", whole - 1);
