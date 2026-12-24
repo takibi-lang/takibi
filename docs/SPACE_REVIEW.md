@@ -2538,3 +2538,17 @@ EL0 programs, the riscv32 checks and linux_user were run with the compiler
 before and after: 179 of 181 objects are byte for byte the same, and the other
 two are the native programs whose source changed. The pool measurement of the
 previous review is reused.
+
+## #2227, #2209 and #2137 slice 1 together (object comparison)
+
+Three compiler branches on the five above, reviewed as one tree. The tree
+before them with its compiler and this tree with its own ran the same 205
+compile commands: the kernel roots, the net-wake and 37 race-window overlays,
+the nine fixture kernels, the riscv32 kernels and the linux_user programs. All
+commands succeed in both. 151 objects are the same. The 53 arm64 kernel objects
+differ in one way: the accessor `memory_map_pool_record_unlocked` is new (24
+bytes and its unwind entry; 36 and 44 bytes in the debug objects), and the nine
+functions that call it keep their instructions and name it in place of
+`memory_map_pool_record`. The other object is `linux_user/slice_from_field`,
+whose source changed for #2137. No data, storage or allocation changes, so the
+pool measurement of the previous review is reused.

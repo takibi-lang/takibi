@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "588dd78f54809c968698a6ba4c89e2fc32c77d903a44cc39e8166d0d5989eb22",
-  "workload": "Issue #2137 slice 1: a reference or a slice made through a raw pointer needs unsafe. Type checker only. Previous review: issue #1841 slice 25.",
+  "source_sha256": "eb638009820f3725c2659e435387659ee8171bc0702b8147e15cf25823c559b1",
+  "workload": "Issues #2227, #2209 and #2137 slice 1 in one tree, on the five compiler branches reviewed before it: the order of interrupt guards, declared arch interfaces, and unsafe for references through a raw pointer.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The arm64 pool measurement is reused. Every kernel object is byte for byte the same with the old and the new compiler. No data and no allocation is added.",
+  "assessment": "The pool measurement is reused. Of 205 compile commands, 151 objects are equal; each of the 53 arm64 kernel objects gains one 24-byte accessor (36 and 44 bytes in the debug objects) with its unwind entry, and nine functions name it instead of the locked one. No data, storage or allocation changes.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
