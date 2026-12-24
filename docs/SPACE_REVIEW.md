@@ -2631,3 +2631,30 @@ the readers of those words keep their instructions. Eight debugger words grow
 from 1 to 8 bytes in BSS (six of them in a production image); the size of the
 BSS span and `usable_ram_start` are the same in every image. No allocation
 changes. Adopted.
+
+## #1768, #2138, #2106, #2047, #2484, #2492 and #2490 on the compiler branches (linked images and object comparison)
+
+One tree on the compiler branches above, against those branches (linked images,
+`llvm-size`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | -152 | +1136 |
+| text, production | -304 | +912 |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+The three sections above say what the first branches add. New here: the
+virtqueue reads its used ring in two copies (640 bytes in two functions, 180
+less in a third, on QEMU), the RPi5 event ring poll looks at the Cycle bit
+first (296 bytes in two functions), and `virtio_blk_store` grows from 8 to 12
+bytes for the next avail index. `test_reverted_control` keeps its 8 bytes of
+data. No allocation class, pool or lifetime changes beyond the first section's,
+so its measurement is reused.
+
+The 205 compile commands were run three times: the compiler branches, the same
+sources with this tree's compiler (the two boot claims renamed to
+`region_of_unlocked`), and this tree. The compiler alone changes only the claim
+functions of the regions and their flags, and the two boot functions that name
+them. The sources change functions of the files that the branches edit, the
+callers that use `virtio_blk_store` or have a changed function inlined, and
+nothing else. Adopted.
