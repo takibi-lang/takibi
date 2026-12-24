@@ -2,11 +2,11 @@
   "date": "2026-12-24",
   "event": "incremental",
   "decision": "reuse",
-  "source_sha256": "07a2bf8ebe7afeaa81ca570cbe6c81e77a2b0d841d2367d61e84fb7af43bfba1",
-  "workload": "Issues #2308, #2185, #2301, #2288 and #2136 step 1 together: compiler sources only, on eccdbe430. Previous review: issue #1841 slice 25.",
+  "source_sha256": "520db7556e3dfae5bbac74f9722520b42068cd9020fa11fd69e45ca7a65a28bc",
+  "workload": "Issue #2227: the compiler refuses to give interrupt-mask guards back out of order, and 15 kernel functions declare irq_masking_guard, a checker-only word.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "The pool measurement is reused. The compilers before and after give the same exit code, diagnostics and object for 204 of 205 compile commands of the kernel roots, overlays, fixture kernels, riscv32 kernels and linux_user. The other is linux_user/wire_endian, whose source has new test lines. No data and no allocation is added to a kernel.",
+  "assessment": "The pool measurement is reused. The four arm64 kernel objects (QEMU and RPi5, test and production roots) are byte-equal between the compiler of eccdbe430 and this one. No storage, code or allocation is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
