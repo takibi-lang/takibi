@@ -2785,3 +2785,5 @@ fn user_pte_is_cow(pte: usize) -> bool;
 fn user_pte_make_cow(pte: usize) -> usize;
 fn user_pte_is_shared(pte: usize) -> bool;
 fn user_pte_make_shared(pte: usize) -> usize;
+fn user_device_pte_flags(writable: bool) -> UserDevicePteFlags;
+fn user_pte_is_device(pte: usize) -> bool;

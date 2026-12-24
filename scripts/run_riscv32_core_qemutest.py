@@ -114,8 +114,8 @@ NOT_STARTED = b"the program was not started"
 FB_PLANTS = [
     ("fb-geometry", "a wrong line length reported",
      {"kernel/drivers/video/fbdev.tkb": (
-         "fb_stride);         // line_length",
-         "fb_stride - 2);")},
+         "fb_stride_now());   // line_length",
+         "fb_stride_now() - 2);")},
      b"first: fb 640 480 4 318 153600\n", "a wrong pixel"),
     ("fb-past-end", "a mapping past the end of the buffer",
      {"kernel/kernel/syscall.tkb": (

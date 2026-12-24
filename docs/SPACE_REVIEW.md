@@ -3066,7 +3066,7 @@ made of memory, 39 pages (156 KiB) that the allocator does not get.
 ## #1628 slice 31 /dev/fb0 on the takibi-hardware SoC (linked image comparison)
 
 arm64: the boot line comes from a function of the architecture. Against
-6ab54781a the linked text changes by -4 bytes on QEMU and +4 on the RPi5, the
+slice 30 the linked text changes by -4 bytes on QEMU and +4 on the RPi5, the
 debug images by 0; data and BSS keep their sizes. No storage, pool or
 allocation changes, so the pool measurement of the previous review is reused.
 
