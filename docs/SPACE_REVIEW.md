@@ -3036,3 +3036,16 @@ pool measurement of the previous review is reused.
 riscv32, the slide image of the FPGA board: 1,565,896 bytes in flash, 460 KB
 of them the three test slides. Pages start at 0x80298000, which leaves
 5.4 MiB of the 8 MiB for the allocator.
+
+## #1563 slice 29 ELF32 images and the first riscv32 program (object comparison)
+
+arm64: the load plan reads both ELF classes through one record, and PID 1's
+start is split between two files. Only the ELF readers, execve's commit and
+PID 1's start change code. Linked text grows by 532 bytes on QEMU and by 588
+(production) and 652 on the RPi5; data and BSS keep their sizes. No storage,
+pool or allocation changes, so the pool measurement of the previous review is
+reused.
+
+riscv32: the program is 9 KB in the kernel image. Mapped, it takes 3 pages of
+its file, 128 of heap that are allocated at the start as on arm64, one stack
+page and what its stack touches.
