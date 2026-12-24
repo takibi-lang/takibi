@@ -5683,6 +5683,8 @@ publish_commit(w, sequence);             // consumes w, release-stores it
   destination as `&mut T` the same way. A record reached through a raw
   `*T` value keeps a raw token: the raw origin is the trust, and it is
   counted where the token is used.
+  `&p.record` through a raw `p` is such a reference, so it needs `unsafe`,
+  around the argument or around the call (GitHub issue #2137).
 - **`publish_begin` returns a LINEAR token.** A record left in flight is
   a compile error on every path that could leave it that way, not a slot
   that stays torn until something wraps over it.
@@ -5714,7 +5716,8 @@ or `match` counts a field only if every arm that falls through assigns it,
 and an arm that returns is not counted. A loop body may run no times, so
 what it assigns does not count after it. `publish_abandon` requires
 nothing. The check follows a token only under the name it was begun with, in
-`let w = publish_begin(...)` or a later `w = publish_begin(...)`. A commit of
+`let w = publish_begin(...)` or a later `w = publish_begin(...)`, also with
+`unsafe { ... }` around the call. A commit of
 a token that was renamed, or that came out of a call, a tuple, a variant, a
 `match` or a generic parameter, is refused (GitHub issue #2159). An array
 field is exempt, because it is written element by element

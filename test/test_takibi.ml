@@ -27039,6 +27039,28 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             let w = publish_begin(r); w.a = 1; publish_commit(w, 1); }
           fn go() { put(&y); put(&x); }" ());
 
+  (* A record behind a raw pointer is reached with `unsafe`, around the
+     reference or around the call. The commit rule still sees the token. *)
+  Alcotest.test_case
+    "issues #2137, #2159: a record behind a raw pointer is published in unsafe"
+    `Quick
+    (fun () ->
+       let program body =
+         "struct publish Ev { seq: usize; cpu: usize; code: usize; }
+          struct Holder { n: usize; ev: Ev; }
+          fn issue2137(p: *Holder, out: &mut Ev) !{unsafe} { " ^ body ^ " }" in
+       let commit = " w.cpu = 1; w.code = 2; publish_commit(w, 3);" in
+       List.iter (fun body ->
+         ignore (gen_codegen (program body));
+         Alcotest.(check int) body 0 (List.length !Llvm_gen.unnecessary_unsafe_sites))
+         [ "let w = publish_begin(unsafe { &p.ev });" ^ commit;
+           "let w = unsafe { publish_begin(&p.ev) };" ^ commit;
+           "let n = publish_copy(unsafe { &p.ev }, out);" ];
+       List.iter (fun (what, body) -> expect_type_error what (program body) ())
+         [ "through the raw pointer", "let w = publish_begin(&p.ev);" ^ commit;
+           "not assigned on every path",
+             "let w = unsafe { publish_begin(&p.ev) }; w.cpu = 1; publish_commit(w, 3);" ]);
+
   Alcotest.test_case
     "issue #299: the operations reject wrong arities and wrong arguments"
     `Quick

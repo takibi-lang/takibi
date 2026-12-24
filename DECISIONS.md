@@ -1014,5 +1014,4 @@ condition below applies, and reports the land afterwards.
   every result as the logs have it. [active] #2308
 
 - 2026-12-24 #2288 #1754 #2336 #2416 padding and byte views (maintainer): the padding of a struct is undefined after a whole-struct assignment, in a call result and in a by-value parameter; the gap and the unused payload bytes of a variant are padding; a byte view of a struct with padding through a reference (`borrow &S`, also `borrow init &S`) is refused. A struct is still sent as bytes after it is cleared, filled field by field and viewed in one function, or when its padding is a named field or it is packed. [active] #2288 #1754 #2336 #2416
-
 - 2026-12-24 #2137 what needs `unsafe` (maintainer): (a) the compiler derives whether making an authority gives access to memory, with no word on the type, and the error names the reason; (b) `&p.f` through a raw pointer needs `unsafe` only when the result is a reference or a slice, not when it is again a raw pointer; (c) an `extern fn` that is safe for every argument gets one reviewed wrapper with a single `unsafe` inside. Rejected: a `safe` word on extern declarations. [active] #2137

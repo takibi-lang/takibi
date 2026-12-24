@@ -2970,11 +2970,12 @@ let check_publish_definite_assignment (fdef : Ast.func) =
     (StringMap.add name !next_binding scope, IntMap.add !next_binding state env) in
   let bind_moved scope env names =
     List.fold_left (fun at n -> bind at n Moved_in) (scope, env) names in
-  let begun (e : Ast.expr) = match e.desc with
+  let rec begun (e : Ast.expr) = match e.desc with
     | Ast.Call ("publish_begin", _) ->
         (match Hashtbl.find_opt publish_begin_record e.loc with
          | Some record -> Begun (record, StringSet.empty)
          | None -> Moved_in)
+    | Ast.Unsafe e -> begun e
     | _ -> Moved_in
   in
   let state_of scope env w =
@@ -7388,10 +7389,15 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
          reference, not a raw pointer, so the token made from it and the
          stores through that token are not raw access. A raw `*T` argument
          keeps its raw meaning. *)
-      let infer_record_arg arg wrap =
+      let rec infer_record_arg arg wrap =
         match arg.Ast.desc with
         | Ast.AddrOf inner ->
             let t = infer_addrof_wrapped senv eenv tyenv fenv arg inner wrap in
+            Expr_types.record Expr_types.actual arg t;
+            t
+        (* The mark that a record behind a raw pointer needs (#2137). *)
+        | Ast.Unsafe ({ desc = Ast.AddrOf _; _ } as inner) ->
+            let t = in_unsafe_expr arg inner (fun () -> infer_record_arg inner wrap) in
             Expr_types.record Expr_types.actual arg t;
             t
         | _ -> infer_expr senv eenv tyenv fenv arg
