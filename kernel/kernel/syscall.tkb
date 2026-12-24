@@ -14131,7 +14131,9 @@ private fn syscall_exec_path_is_symlink(path: borrow []const u8) -> bool !{unsaf
         SyscallFilesystemReady::Configured(found) => { found }
     };
     match ext2_lookup_path(&mount, path[1..<path.len]) {
-        Ext2LookupResult::Found(inode) => { return ext2_inode_is_symlink(&mount, inode); }
+        Ext2LookupResult::Found(inode) => {
+            return (ext2_inode_mode(&mount, inode) & 0xF000) == 0xA000;
+        }
         Ext2LookupResult::NotFound => { return false; }
         Ext2LookupResult::Invalid => { return false; }
     }
