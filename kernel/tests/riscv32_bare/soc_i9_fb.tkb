@@ -20,11 +20,12 @@ fn stop() {
 fn main() !{unsafe} {
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase);
-    let fb: FbAttach = fb_attach(phase);
-    boot_phase_end(phase);
     if (attached == false) {
+        boot_phase_end(phase);
         while (true) { wfi(); }
     }
+    let fb: FbAttach = fb_attach(phase);
+    boot_phase_end(phase);
     if (fb_check_attached(fb) == false) {
         stop();
     }

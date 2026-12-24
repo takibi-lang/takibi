@@ -105,7 +105,10 @@ Verdicts over the programs of the unit tests, against the older pass:
 
 The maintainer decided the last three on 2026-12-24 (GitHub issue #2136). In
 the maintained tree (both kernels, their production images, the riscv32
-kernels, the EL0 programs and `linux_user`) no verdict changed.
+kernels, the EL0 programs and `linux_user`) one program was refused: the bare
+riscv32 test of the framebuffer (`soc_i9_fb.tkb`) held the status of the device
+in an endless loop when it had no console. It attaches the device after that
+check now.
 
 One correct shape is still refused. A slice is made from an owner before a
 loop, and the loop consumes the owner and leaves. The rule for derived values

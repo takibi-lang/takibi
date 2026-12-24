@@ -420,8 +420,8 @@ def build_mutant(scratch: Path) -> None:
          "(Some d)", "(Some (d - 1))"),
         ("lib/llvm_gen.ml", "| Le -> update n None           (Some d)       acc",
          "(Some d)", "(Some (d - 1))"),
-        ("lib/type_inf.ml", "if is_tracked_path p && ResourceFlow.may_be_consumed p moved then",
-         "if is", "if false && is"),
+        ("lib/ir_ownership.ml", "| Some ({ moved = Some at; _ } as s) ->",
+         "->", "when false ->"),
     ):
         path = scratch / file
         text = path.read_text()

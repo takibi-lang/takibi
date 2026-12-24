@@ -45571,11 +45571,15 @@ let ir_borrow_tests =
           Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
         program) in
   let listed ?regions ?riscv32 src =
+    let program = lowered ?regions ?riscv32 src in
+    (* The verdict leaves out the work for rows that refuse nothing. *)
+    if Ir_borrow.errors program <> Ir_borrow.errors ~verdict:false program then
+      Alcotest.fail "the verdict differs from the list";
     List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) ->
       Printf.sprintf "%s %s, %s%s" x.rule x.form
         (if x.certain then "certain" else "unproven")
         (if x.through = "-" then "" else ", " ^ x.through))
-      (Ir_borrow.findings (lowered ?regions ?riscv32 src))) in
+      (Ir_borrow.findings program)) in
   let case ?regions ?riscv32 name expected src =
     Alcotest.test_case name `Quick (fun () ->
       Alcotest.(check (list string)) name expected (listed ?regions ?riscv32 src)) in
