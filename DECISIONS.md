@@ -1036,3 +1036,15 @@ condition below applies, and reports the land afterwards.
   on Alpine's musl build until L3, because its gaps were measured with it.
   Rejected: a change to Debian now, which mixes glibc's needs into the CPython
   work. [active] #1357 #1533 #1711
+- 2026-12-24 #2493 reads of device-written memory (maintainer): a driver must
+  not be able to forget the order. Every snapshot observation names the field
+  read first, or says that no order is needed, else it is a compile error; the
+  compiler emits the order. Then #2494: a device takes a DMA address only from
+  a device span. Reason: both places where the order mattered were wrong
+  although they used the protocol types. Rejected: a repair and a link check
+  for each driver, which a new driver forgets. Speed is looked at when it
+  becomes a problem. [active] #2493 #2494
+- 2026-12-24 #2495 user programs at fixed addresses (maintainer): the kernel
+  loads ET_EXEC as well as ET_DYN, as Linux does; Takibi's riscv32 programs
+  are linked at fixed addresses, which gives slightly smaller code. arm64 stays
+  position independent. [active] #2495
