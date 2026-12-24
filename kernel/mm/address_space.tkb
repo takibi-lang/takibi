@@ -2402,7 +2402,7 @@ fn process_address_space_probe() -> bool !{unsafe} {
     kernel_process_activate_root_here();
     if (address_space_active_slot_here() != restore) { roots_ok = false; }
     let backing_ok: bool =
-        unassigned_ok &&
+        roots_ok && unassigned_ok &&
         address_space_l1_physical(root_a_root) != 0 &&
         address_space_branch_table_physical(root_a_root) != 0 &&
         address_space_l1_physical(root_b_root) != 0 &&
