@@ -1159,9 +1159,13 @@ let emit_device_barrier kind =
     let fn = get_or_declare_intrinsic "llvm.x86.sse2.mfence" void_fn in
     ignore (build_call void_fn fn [||] "" builder)
   end else if starts_with triple "riscv32" || starts_with triple "riscv64" then begin
+    (* GitHub issue #2179: an index or a completion word may be in main
+       memory as well as in a device register, so memory accesses are in both
+       sets. The consume fence also stands before the cbo.inval of
+       dma_finish_rx, which only a FENCE orders after the completion read. *)
     let asm = match kind with
-      | DmaPublish -> "fence w, o"
-      | DmaConsume -> "fence i, r"
+      | DmaPublish -> "fence w, ow"
+      | DmaConsume -> "fence ir, iorw"
     in
     let inline = const_inline_asm void_fn asm "~{memory}" true false in
     ignore (build_call void_fn inline [||] "" builder)

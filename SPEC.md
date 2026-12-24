@@ -4872,7 +4872,9 @@ before its later ones as a device sees them; `dma_consume()` orders the read
 that observed a completion before the CPU's later reads of the buffer. They
 are lowered per target (ARM/AArch64
 lower to `DSB SY`; AMD64 to `MFENCE`; RISC-V uses direction-preserving
-fences). Cache-aware: `dma_prepare_tx(ptr, len)`, `dma_prepare_rx(ptr,
+fences: `fence w, ow` to publish and `fence ir, iorw` to consume, so that an index
+or a completion word in main memory is ordered like a device register,
+GitHub issue #2179). Cache-aware: `dma_prepare_tx(ptr, len)`, `dma_prepare_rx(ptr,
 len)`, `dma_finish_rx(ptr, len)` (Cortex-M7 rounds to 32-byte cache
 lines and issues SCB DCCMVAC/DCIMVAC plus barriers; riscv32 has
 `DMA_CACHE_LINE` = 32 and issues Zicbom `cbo.clean` / `cbo.flush` /
@@ -5004,7 +5006,7 @@ may stand in a global's initializer. A riscv32 program without the function, and
 target (riscv64, x86), is a type error rather than a silent lowering to a
 racy `wfi` (#1557). `dma_prepare_tx` / `dma_prepare_rx` / `dma_finish_rx` are
 likewise rejected at type check on a target with no DMA cache-maintenance
-contract, which includes RISC-V; so are a device protocol's generated
+contract, which includes riscv64; so are a device protocol's generated
 cache steps and a `dma_fixed` record's allocation. The same rule covers
 `exception_entry` / `exception_restore` declarations (AArch64 and riscv32), the
 publication record operations `publish_begin` / `publish_commit` /
