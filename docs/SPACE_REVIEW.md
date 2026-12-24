@@ -2678,3 +2678,11 @@ path of their tree. Three test mains of the riscv32 board differ on purpose:
 they stop in a function of their own when there is no console, and attach the
 framebuffer after that check. Their text grows by 56, 56 and 64 bytes, with no
 data or bss. The pool measurement of the previous review is reused.
+
+## #2136 the ownership rules on the common IR (object comparison)
+
+Only verdicts of the compiler change. The compiler before (c22befeba) and after
+the change gives the same object for every one of 204 compile commands on the
+same sources: both arm64 kernels, the native programs, the riscv32 kernels for
+QEMU and for the board. No kernel source changes. The pool measurement of the
+previous review is reused.
