@@ -32,6 +32,55 @@ fn read_slot(p: *align(32) u8) -> u8 {
     return p[0];
 }
 
+// GitHub issue #2281: `*p = v` stores one element and leaves the next ones.
+noinline fn put_u8(p: *align(32) u8, v: u8) {
+    *p = v;
+}
+
+noinline fn put_i16(p: *align(32) i16, v: i16) {
+    *p = v;
+}
+
+noinline fn put_small(p: *align(32) {1..<9 as u8}) {
+    *p = 3;
+}
+
+noinline fn put_at(p: *u8 @ place, v: u8) {
+    *p = v;
+}
+
+noinline fn get_i16(p: *align(32) i16) -> i16 {
+    return *p;
+}
+
+let mut bytes: [u8; 4] align(32) = {1, 2, 3, 4};
+let mut halves: [i16; 2] align(32) = {1, 7};
+let mut small: [{1..<9 as u8}; 4] align(32) = {2, 2, 2, 2};
+let mut plain: [u8; 4] = {1, 2, 3, 4};
+
+fn test_narrow_store() {
+    put_u8(bytes, 9);
+    put_i16(halves, -5);
+    put_small(small);
+    put_at(&plain[0], 8);
+    for i: usize in 0..<4 {
+        uart_print(bytes[i]);
+        uart_puts(" ");
+    }
+    for i: usize in 0..<4 {
+        uart_print(plain[i]);
+        uart_puts(" ");
+    }
+    uart_puts("\r\n");
+    uart_print(get_i16(halves) as i32);
+    uart_puts(" ");
+    uart_print(halves[1] as i32);
+    uart_puts(" ");
+    // small[1] is still in its type's range, so the division is defined.
+    uart_print(100 / (small[1] as i32));
+    uart_puts("\r\n");
+}
+
 fn test_align_ptr_proof() {
     for i: isize in 0..<ALIGN_SLOT_COUNT {
         touch_slot(bufs + i * ALIGN_SLOT_SIZE, (i as u8) + 10);
@@ -47,4 +96,5 @@ fn test_align_ptr_proof() {
 
 fn app_main() {
     test_align_ptr_proof();
+    test_narrow_store();
 }

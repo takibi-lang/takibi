@@ -3647,6 +3647,21 @@ let function_value name =
       name));
   (TypeFn (param_asts, ret_ast, None), f)
 
+(* What `*p` reads or writes: the type of the value, and whether the access
+   is volatile. Every pointer form is named here and any other type is an
+   error: a form that is not known must not store a value at the 32 bits it
+   is carried in, or lose the volatile flag (GitHub issue #2281). *)
+let pointee_access (loc : Ast.loc) ty =
+  match Ast.strip_singleton ty with
+  | TypePtr inner | TypeAlignedPtr (_, inner)
+  | TypeRef inner | TypeRefMut inner ->
+      (match inner with
+       | TypeIo value -> (value, true)
+       | value -> (value, false))
+  | other -> raise (Error (Printf.sprintf
+      "line %d: dereference of non-pointer type %s"
+      loc.Lexing.pos_lnum (ty_str other)))
+
 (* -- Expression codegen --------------------------------------------------- *)
 (* Returns (ast_type, llvalue).  ast_type is needed for Deref to know
    the element type when emitting a load instruction (LLVM 19 opaque ptrs). *)
@@ -3855,15 +3870,10 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
 
   | Deref e1 ->
       let (ty1, v1) = gen_expr locals e1 in
-      (match ty1 with
-       | TypePtr (TypeIo inner_ty) ->
-           let inst = build_load (ltype_of_ast inner_ty) v1 "deref" builder in
-           set_volatile true inst;
-           (inner_ty, to_arith_width inner_ty inst)
-       | TypePtr inner_ty | TypeRef inner_ty | TypeRefMut inner_ty ->
-           let inst = build_load (ltype_of_ast inner_ty) v1 "deref" builder in
-           (inner_ty, to_arith_width inner_ty inst)
-       | _ -> raise (Error "dereference of non-pointer type"))
+      let (inner_ty, is_volatile) = pointee_access e1.loc ty1 in
+      let inst = build_load (ltype_of_ast inner_ty) v1 "deref" builder in
+      if is_volatile then set_volatile true inst;
+      (inner_ty, to_arith_width inner_ty inst)
 
   | AddrOf inner ->
       (match inner.desc with
@@ -6398,17 +6408,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            (TypeVoid, const_null (i1_type context))
        | Deref ptr_expr ->
            let (ptr_ty, ptr_v) = gen_expr locals ptr_expr in
-           let pointee_ty = match ptr_ty with
-             | TypePtr (TypeIo inner) | TypePtr inner | TypeRefMut inner -> Some inner
-             | _ -> None
-           in
-           let (src, val_v) = gen_expr ?expected_ty:pointee_ty locals rhs in
-           let (is_volatile, coerced) = match ptr_ty with
-             | TypePtr (TypeIo inner) -> (true,  coerce ~src val_v inner)
-             | TypePtr inner | TypeRefMut inner -> (false, coerce ~src val_v inner)
-             | _                      -> (false, val_v)
-           in
-           let inst = build_store coerced ptr_v builder in
+           let (inner_ty, is_volatile) = pointee_access ptr_expr.loc ptr_ty in
+           let (src, val_v) = gen_expr ~expected_ty:inner_ty locals rhs in
+           let inst = build_store (coerce ~src val_v inner_ty) ptr_v builder in
            if is_volatile then set_volatile true inst;
            (TypeVoid, const_null (i1_type context))
        | Index (base, idx) ->
@@ -6536,7 +6538,7 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
          | TypeRefMut (TypeSlice _ as slice_ty) ->
              let fat = load_place ~name:"slice_field" slice_ty (Place value) false in
              (slice_ty, value_ll fat, false)
-         | _ -> (ty, value, match ty with TypePtr (TypeIo _) -> true | _ -> false))
+         | _ -> (ty, value, snd (pointee_access inner.loc ty)))
     | FieldGet (parent, parent_field) ->
         (match gen_field_access locals parent parent_field with
          | FieldPlace ((TypeSlice _ as ty), place, is_volatile) ->

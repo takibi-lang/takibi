@@ -411,6 +411,8 @@ parameter value, or top-level declaration name.
     aligned `*align(K) T`) used where `*align(N) T` is required is a
     compile error pointing at the proof sources above and `unsafe` as the
     escape hatch.
+  - **Access**: `*p` and `*p = v` read and write exactly the bytes of `T`,
+    as through `*T`.
   - **Element-stride proof** (Stage 2): `aligned_array + i` for ANY
     integer `i` (not just a provable multiple of N) stays `*align(N) T`
     when the pointee is a struct declared with its own `align(M)` where
@@ -4739,6 +4741,7 @@ project's usual practice.
 - `io T` is a volatile-qualified *value* type (same LLVM representation
   as `T`). `*io T` (`= TypePtr(TypeIo T)`) is a volatile pointer.
 - `*p` where `p: *io T` is a volatile load; `*p = v` is a volatile store.
+  The same holds for `p: *align(N) io T` and for `p: *io T @ place`.
 - `*p` where `p: *T` (regular pointer) is non-volatile (LLVM may
   optimize/reorder/eliminate it).
 - Any direct access to a variable declared `io T` (e.g. `let flag: io

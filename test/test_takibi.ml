@@ -31206,6 +31206,47 @@ fn check() {
          expect_type_error "after_switch"
            (rv_frame_src ^ "exception_restore r { frame: RvFrame; after_switch: absent; }") ()));
 
+  (* GitHub issue #2281: a store through a pointer form that code generation
+     did not name kept the 32 bits a narrow value is carried in, and lost the
+     volatile flag. Every form of `*p` is checked at the pointee's width. *)
+  Alcotest.test_case "issue #2281: *p is an access of the pointee's own width and volatility for every pointer form" `Quick
+    (fun () ->
+       let check triple src rows = with_codegen_target triple (fun () ->
+         expect_codegen_ok src ();
+         List.iter (fun (name, texts) ->
+           let body = match Llvm.lookup_function name !Llvm_gen.the_module with
+             | Some f -> Llvm.string_of_llvalue f
+             | None -> Alcotest.failf "no function %s" name in
+           List.iter (fun text ->
+             Alcotest.(check bool) (triple ^ " " ^ name ^ ": " ^ text) true
+               (contains_substring body text)) texts) rows) in
+       List.iter (fun triple ->
+         check triple
+           "noinline fn wu8(p: *align(16) u8, v: u8) { *p = v; }
+            noinline fn wi8(p: *align(16) i8, v: i8) { *p = v; }
+            noinline fn wu16(p: *align(16) u16, v: u16) { *p = v; }
+            noinline fn wbe(p: *align(16) u16be, v: u16be) { *p = v; }
+            noinline fn wr(p: *align(16) {1..<9 as u8}) { *p = 3; }
+            noinline fn wsum(p: *align(16) u8, v: u8) { *(p + 16) = v; }
+            noinline fn wat(p: *u8 @ l, v: u8) { *p = v; }
+            noinline fn wio(p: *align(16) io u32) { *p = 1; *p = 2; *p = 3; }
+            noinline fn wio8(p: *align(16) io u8, v: u8) { *p = v; }"
+           ["wu8", ["store i8 %trunc"]; "wi8", ["store i8 %trunc"];
+            "wu16", ["store i16 %trunc"]; "wbe", ["store i16 "];
+            "wr", ["store i8 3,"]; "wsum", ["store i8 %trunc"];
+            "wat", ["store i8 %trunc"];
+            "wio", ["store volatile i32 1,"; "store volatile i32 2,";
+                    "store volatile i32 3,"];
+            "wio8", ["store volatile i8 "]];
+         check triple
+           "noinline fn ru8(p: *align(16) u8) -> u8 { return *p; }
+            noinline fn ri16(p: *align(16) i16) -> i16 { return *p; }
+            noinline fn rat(p: *i16 @ l) -> i16 { return *p; }
+            noinline fn rio(p: *align(16) io u32) -> bool { return *p == 3; }"
+           ["ru8", ["load i8,"; "zext i8"]; "ri16", ["load i16,"; "sext i16"];
+            "rat", ["load i16,"; "sext i16"]; "rio", ["load volatile i32,"]])
+         ["x86_64-pc-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+
   (* GitHub issue #1866: publication records lower on riscv32 with the
      atomics' RVWMO mapping. The commit word is released (fence rw,w; sw)
      by begin and commit, and copy reads it with an acquire (lw; fence
