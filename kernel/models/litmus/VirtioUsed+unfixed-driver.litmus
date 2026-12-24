@@ -1,5 +1,5 @@
 AArch64 VirtioUsed+unfixed-driver
-"virtqueue used ring (#2047): the device writes an entry, then idx; the driver reads both from one copy"
+"virtqueue used ring (#2484): the device writes an entry, then idx; the driver reads both from one copy"
 {
 0:X1=entry; 0:X3=idx;
 1:X1=entry; 1:X3=idx;

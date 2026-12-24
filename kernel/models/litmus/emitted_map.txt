@@ -79,3 +79,9 @@ callorder LogRingClaim P1 kernel_log_retain_line kernel_log_reserve kernel_log_w
 # UserWindow (#2106): the ISB is the first word of the assembly leaf
 # user_access_open, whose exact words the check pins in every linked kernel.
 elsewhere UserWindow scripts/buildcheck_kernel_asm_invariants.py:PAN_LEAF_WORDS an assembly leaf, not a compiled access
+
+# VirtioAvail (#2047) and VirtioUsed (#2484): the driver's thread is spread over
+# functions that take the ring's address as a value, and the RPi5 object has
+# the block driver only. The check reads every linked kernel.
+elsewhere VirtioAvail scripts/buildcheck_kernel_asm_invariants.py:check_virtio_avail_order the barrier and the idx store are in two functions, and rows do not see a barrier
+elsewhere VirtioUsed scripts/buildcheck_kernel_asm_invariants.py:check_virtio_used_order the ring is reached through its owner, not by a global's name

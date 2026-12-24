@@ -19,3 +19,8 @@ LogRingClaim+unfixed-writer Sometimes
 UserWindow Never
 UserWindow+unfixed-none Sometimes
 UserWindow+unfixed-peer Sometimes
+# GitHub issues #2047 and #2484: a virtqueue's two rings.
+VirtioAvail Never
+VirtioAvail+unfixed-driver Sometimes
+VirtioUsed Never
+VirtioUsed+unfixed-driver Sometimes

@@ -28,6 +28,58 @@ def verdict(insns):
     return checker.check_sctlr_allows_normal_memory_unaligned_access(insns)
 
 
+def virtqueue_order_controls():
+    """GitHub issues #2047 and #2484: each planted order must be refused."""
+    index, entries, peek = checker.USED_INDEX, checker.USED_ENTRIES, checker.USED_PEEK
+    good = {
+        "memory_barrier_full": ["dsb ish", "ret"],
+        checker.AVAIL_INDEX: ["mov x29, sp", "dsb ish", "ret"],
+        "avail_publish": ["add x19, x8, x1, lsl #8", f"bl 0x1 <{checker.AVAIL_INDEX}>",
+                          "str x0, [sp, #0x18]", "strh w0, [x19, #0x82]", "dsb sy", "ret"],
+        checker.USED_SNAPSHOT: [f"bl 0x1 <{index}>", "mov w3, w1", f"bl 0x1 <{entries}>", "ret"],
+        index: [f"bl 0x1 <{peek}>", "ret"],
+        entries: ["mov w20, w3", f"bl 0x1 <{peek}>", "strh w25, [x19, #0x4]",
+                  "strh w20, [x19, #0x6]", "ret"],
+        peek: ["ldp x0, x1, [x29, #-0xa0]", "dsb sy", "ldp q6, q7, [x0, #0x20]", "ret"],
+    }
+
+    def problems(changes):
+        CASES.note()
+        insns, pc = [], 0x1000
+        for name, texts in dict(good, **changes).items():
+            for text in texts:
+                insns.append((pc, text, name))
+                pc += 4
+        return (checker.check_virtio_avail_order(insns), checker.check_virtio_used_order(insns))
+
+    assert problems({}) == ([], []), problems({})
+    # A debug kernel calls the barrier instead of inlining it.
+    called = {checker.AVAIL_INDEX: ["bl 0x1 <memory_barrier_full>", "ret"]}
+    assert problems(called) == ([], [])
+    for changes, side, diagnostic in (
+            ({checker.AVAIL_INDEX: ["mov x29, sp", "nop", "ret"]}, 0, "has no barrier"),
+            ({checker.AVAIL_INDEX: ["dsb ishld", "ret"]}, 0, "has no barrier"),
+            (dict(called, memory_barrier_full=["nop", "ret"]), 0, "has no barrier"),
+            ({checker.AVAIL_INDEX: []}, 0, "is not in this image"),
+            ({"avail_publish": ["strh w0, [x19, #0x82]", "ret"]}, 0, "nothing calls"),
+            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "strh w3, [x8, #0x84]",
+                                "strh w0, [x19, #0x82]", "ret"]}, 0, "must be avail.idx"),
+            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "bl 0x1 <avail_ring_set>",
+                                "strh w0, [x19, #0x82]", "ret"]}, 0, "must be avail.idx"),
+            ({peek: ["nop", "ldp q6, q7, [x0, #0x20]", "dsb sy", "ret"]}, 1, "no barrier before it"),
+            ({peek: ["dsb ishst", "ldp q6, q7, [x0, #0x20]", "ret"]}, 1, "no barrier before it"),
+            ({checker.USED_SNAPSHOT: [f"bl 0x1 <{entries}>", f"bl 0x1 <{index}>", "ret"]},
+             1, "the idx is read before"),
+            ({checker.USED_SNAPSHOT: [f"bl 0x1 <{entries}>", "ret"]}, 1, "the idx is read before"),
+            ({checker.USED_SNAPSHOT: []}, 1, "is not in this image"),
+            ({"other_reader": [f"bl 0x1 <{peek}>", "ret"]}, 1, "must be called once"),
+            ({entries: ["mov w20, w3", f"bl 0x1 <{peek}>", "ldrh w25, [sp, #0xa]",
+                        "strh w25, [x19, #0x6]", "ret"]}, 1, "must return the idx it was given")):
+        found = problems(changes)
+        assert not found[1 - side], (changes, found)
+        assert len(found[side]) == 1 and diagnostic in found[side][0], (changes, found)
+
+
 def check_ext2_reader_drop_controls():
     name = checker.READER_DROP
     prologue = ["adrp x8, 0x2000 <counter>", "nop", "nop"]
@@ -694,6 +746,7 @@ def main():
         CASES.note()
         assert checker.check_invariant_stop_capture(mutated), replacement
 
+    virtqueue_order_controls()
     check_ext2_reader_drop_controls()
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
@@ -710,7 +763,8 @@ def main():
         "a mapped stack release bypassing its broadcast, a boot identity-table "
         "return bypassing its post-write barrier, and an L3 return "
         "bypassing its ASID guard, a reader drop bypassing its decrement/barrier, "
-        "or a crash output lacking its exact extent are refused; both close-caller "
+        "a crash output lacking its exact extent, or a virtqueue without the barrier "
+        "before avail.idx (#2047) or after used.idx (#2484) are refused; both close-caller "
         "debug frame shapes are accepted and four weakened ones refused",
         cases=CASES.ran)
     return 0

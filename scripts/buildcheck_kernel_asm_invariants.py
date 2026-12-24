@@ -1515,6 +1515,89 @@ def check_firmware_request_cleaned(insns, elf_path):
     return failures + firmware_request_clean_problems(body)
 
 
+# GitHub issues #2047 and #2484: the two orders of a virtqueue, which QEMU's
+# TCG cannot show on an x86-64 host. The types make each barrier part of the
+# only way to the value (virtio_ring.tkb, virtio_used.tkb); that the linked
+# code still has it, and that nothing moved across it, is checked here.
+AVAIL_INDEX = "virtio_avail_index_after_entries"
+USED_SNAPSHOT = "virtio_used_snapshot"
+USED_INDEX = "virtio_used_live_index"
+USED_ENTRIES = "virtio_used_live_entries"
+USED_PEEK = "VirtioUsed_virtio_used_peek"
+STORE_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ish|st|ishst)")
+LOAD_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ish|ld|ishld)")
+# A store or load through a register other than the stack and frame pointers.
+SHARED_STORE_RE = re.compile(r"st\w+ .*\[x(?!29\b)\d+")
+SHARED_LOAD_RE = re.compile(r"ld\w+ .*\[x(?!29\b)\d+")
+AVAIL_IDX_STORE_RE = re.compile(r"strh w0, \[x\d+, #0x82\]")
+
+
+def linked_body_with_barrier_calls(insns, name):
+    """The body's texts, with a call of memory_barrier_full (which a debug
+    kernel does not inline) replaced by that function's own code."""
+    helper = list(linked_function_body(insns, "memory_barrier_full").values())
+    texts = []
+    for text in linked_function_body(insns, name).values():
+        texts += helper if text.endswith("<memory_barrier_full>") else [text]
+    return texts
+
+
+def check_virtio_avail_order(insns):
+    """#2047: a barrier, then avail.idx, with no store of an entry between."""
+    made = linked_body_with_barrier_calls(insns, AVAIL_INDEX)
+    if not made:
+        return [f"{AVAIL_INDEX} is not in this image: the avail.idx order (#2047) is unverified"]
+    failures = []
+    if not any(STORE_BARRIER_RE.fullmatch(text) for text in made):
+        failures.append(f"{AVAIL_INDEX} has no barrier: the device may see avail.idx "
+                        "before the ring entry or the descriptor (#2047)")
+    callers = sorted({fn for _, text, fn in insns if text.endswith(f"<{AVAIL_INDEX}>")})
+    if not callers:
+        failures.append(f"nothing calls {AVAIL_INDEX}: the avail.idx order (#2047) is unverified")
+    for caller in callers:
+        body = linked_function_body(insns, caller)
+        for call in linked_calls(body, AVAIL_INDEX):
+            after = next((text for pc, text in sorted(body.items())
+                          if pc > call and (SHARED_STORE_RE.match(text)
+                                            or linked_transfer(text))), "nothing")
+            if not AVAIL_IDX_STORE_RE.fullmatch(after):
+                failures.append(f"{caller}: the first store after {AVAIL_INDEX} must be "
+                                f"avail.idx, found `{after}` (#2047)")
+    return failures
+
+
+def check_virtio_used_order(insns, debug=False):
+    """#2484: used.idx from one copy, a barrier, then the entries' copy."""
+    body = linked_function_body(insns, USED_SNAPSHOT)
+    if not body:
+        return [f"{USED_SNAPSHOT} is not in this image: the used ring order (#2484) is unverified"]
+    failures = []
+    first, second = linked_calls(body, USED_INDEX), linked_calls(body, USED_ENTRIES)
+    if (len(first) != 1 or len(second) != 1
+            or not check_l3_linked_order(body, set(first), set(second), set())):
+        failures.append(f"{USED_SNAPSHOT} must call {USED_INDEX} before {USED_ENTRIES}: "
+                        "the idx is read before the entries (#2484)")
+    peekers = sorted(fn for _, text, fn in insns if text.endswith(f"<{USED_PEEK}>"))
+    if peekers != sorted([USED_INDEX, USED_ENTRIES]):
+        failures.append(f"{USED_PEEK} must be called once by {USED_INDEX} and once by "
+                        f"{USED_ENTRIES}, found {peekers} (#2484)")
+    peek = list(linked_function_body(insns, USED_PEEK).values())
+    load = next((i for i, text in enumerate(peek) if SHARED_LOAD_RE.match(text)), None)
+    if load is None or not any(LOAD_BARRIER_RE.fullmatch(text) for text in peek[:load]):
+        failures.append(f"{USED_PEEK} loads the ring with no barrier before it: the "
+                        "entries may be older than the idx (#2484)")
+    # A debug kernel returns the copy byte by byte through its frame.
+    if not debug:
+        entries = list(linked_function_body(insns, USED_ENTRIES).values())
+        kept = {m[1] for text in entries if (m := re.fullmatch(r"mov (w\d+), w3", text))}
+        stored = {m[1] for text in entries
+                  if (m := re.fullmatch(r"strh (w\d+), \[x\d+, #0x6\]", text))}
+        if len(stored) != 1 or not stored <= kept | {"w3"}:
+            failures.append(f"{USED_ENTRIES} must return the idx it was given, not the "
+                            "one of its own copy (#2484)")
+    return failures
+
+
 def linked_function_body(insns, name):
     return {pc: " ".join(text.split("//", 1)[0].split())
             for pc, text, fn in insns if fn == name}
@@ -2907,6 +2990,8 @@ def main():
         + check_tlb_invalidate_all_is_broadcast(insns)
         + check_timer_tick_sends_no_sev(insns)
         + check_firmware_request_cleaned(insns, elf_path)
+        + check_virtio_avail_order(insns)
+        + check_virtio_used_order(insns, debug="debug" in elf_path)
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
         + check_crash_snapshot_output(insns)
@@ -2939,7 +3024,7 @@ def main():
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the user window opening with an ISB (#2106), the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
-          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), mapped stack retirement "
+          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047) and between its used.idx and the entries (#2484), mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
           "the exact crash snapshot output extent, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "

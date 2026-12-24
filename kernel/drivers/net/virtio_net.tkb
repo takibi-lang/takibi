@@ -1,10 +1,11 @@
 // QEMU `virt` machine virtio-net driver (GitHub issue #237 M4). The
 // vring/MMIO/IRQ engine below is a close port of examples/common_qemu/
-// virtio_mmio.tkb (hardware-proven -- net_echo/arp_reply/icmp_echo/
+// virtio_mmio.tkb (net_echo/arp_reply/icmp_echo/
 // tcp_echo/http_server/kvs_server all run against it in that tree's own
 // QEMU test suite), with boot-DTB transport discovery (a lone
-// virtio-net-device is not guaranteed to land on MMIO slot 0) and the same
-// dma_publish/dma_consume barrier placement. Since GitHub issue #740 (U2)
+// virtio-net-device is not guaranteed to land on MMIO slot 0). The barriers
+// differ from that file's: one stands before avail.idx (GitHub issue #2047)
+// and one between used.idx and the entries (#2484). Since #740 (U2)
 // it drives the modern transport (Version 2, VIRTIO_F_VERSION_1 and the
 // FEATURES_OK handshake): each queue's descriptor table and avail ring
 // share one small array, and its used ring is a region of its own, read

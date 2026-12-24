@@ -73,3 +73,18 @@ That is why the ISB is where the access begins. The model is the architecture
 without FEAT_ETS2; it says nothing about how often a real core does this.
 QEMU's TCG cannot show the fault. An `elsewhere` row in emitted_map.txt names
 the check that ties the test to the linked kernel.
+
+## The virtqueue rings (GitHub issues #2047 and #2484)
+
+In VirtioAvail P0 is the driver: it stores a descriptor and a ring entry,
+executes the DSB ISH of `virtio_avail_index_after_entries` and stores
+`avail.idx`. P1 is the device, which orders its own loads. The forbidden
+outcome is the new idx with the old descriptor or entry. In VirtioUsed P0 is
+the device: it stores a used entry, then `used.idx`. P1 is the driver: it loads
+idx from one copy of the ring, executes the barrier of the next
+`VirtioUsed_virtio_used_peek`, and loads the entry from the second copy. The
+forbidden outcome is the new idx with the old entry.
+
+Each `+unfixed-driver` control removes the driver's barrier and is allowed.
+The device's own barriers are what the virtio specification asks of it; the
+model assumes them. QEMU's TCG on an x86-64 host shows neither defect.
