@@ -4,13 +4,16 @@
 // (QueueDeviceLow/High), so each used ring is a region backing global of
 // its own, declared by the driver that owns the queue, and nothing reads it
 // except through a snapshot observation (decision E1): the generated peek
-// invalidates the ring's lines and copies it whole. The driver compares the
-// copy's idx with its shadow and reads the entries from the copy.
+// reads idx first and then copies the ring whole (GitHub issue #2493). The
+// driver compares the copy's idx with its shadow and reads the entries from
+// the copy.
 //
 // This is a device-semantics file (kernel/DEVICE_SEMANTICS_FILES); what it
 // trusts:
 //   - virtio_used_peek: any copy is a coherent view of the ring; it ends no
 //     device access and grants nothing, so it always answers UsedCopy. The
+//     `first idx` is the device's order: it writes an entry before the idx
+//     that covers it (virtio 1.x, 2.7.8.2). The
 //     drivers' own completes observations (virtio_net_tx_dma.tkb,
 //     virtio_blk_dma.tkb) decide from the copy's idx.
 //   - virtio_used_quiet: the block reset entry observes that the
@@ -177,45 +180,8 @@ must_use variant VirtioUsedSeen {
     Seen(VirtqUsedRing);
 }
 
-// The idx of a live ring, from a copy of its own.
-private fn virtio_used_live_index(live: borrow VirtioUsed_Live[b, o, 1, r]) -> Place(VirtioRingIndex) {
-    match VirtioUsed_virtio_used_peek(live, 0) {
-        VirtioUsed_virtio_used_peek_Outcome::UsedCopy(entry) => {
-            let mut copy: VirtqUsedRing = VirtioUsed_UsedCopy_value(entry);
-            VirtioUsed_UsedCopy_release(live, entry);
-            return Place::Full(copy.idx);
-        }
-        VirtioUsed_virtio_used_peek_Outcome::UsedUnread => { return Place::Empty; }
-    }
-}
-
-// The entries of queue `i`'s live ring, with the idx that was read before
-// them. It parks the owner itself, so that its caller holds fewer copies of
-// the ring on the stack below the peek.
-private fn virtio_used_live_entries(i: usize,
-        live: sink VirtioUsed_Live[b, o, 1, r],
-        index: VirtioRingIndex) -> VirtioUsedSeen {
-    match VirtioUsed_virtio_used_peek(live, 0) {
-        VirtioUsed_virtio_used_peek_Outcome::UsedCopy(entry) => {
-            let mut copy: VirtqUsedRing = VirtioUsed_UsedCopy_value(entry);
-            VirtioUsed_UsedCopy_release(live, entry);
-            virtio_used_park(i, VirtioUsedHeld::Live(live));
-            copy.idx = index;
-            return VirtioUsedSeen::Seen(copy);
-        }
-        VirtioUsed_virtio_used_peek_Outcome::UsedUnread => {
-            virtio_used_park(i, VirtioUsedHeld::Live(live));
-            return VirtioUsedSeen::Unavailable;
-        }
-    }
-}
-
 // Queue `i`'s live used ring: idx, and entries at least as new as idx.
-// The device writes an entry and then idx, but the loads of one copy have no
-// order among them, so one copy can pair the new idx with the old entry
-// (GitHub issue #2484). The idx is therefore read first, and the entries come
-// from a second copy: each peek executes a full barrier before it loads, and
-// the second one's stands between the two.
+// The device writes an entry and then idx (GitHub issue #2484).
 fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
     let Place::Full(held) = virtio_used_take(i) else {
         Place::Empty => { return VirtioUsedSeen::Unavailable; }
@@ -226,12 +192,17 @@ fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
             return VirtioUsedSeen::Unavailable;
         }
     };
-    match virtio_used_live_index(live) {
-        Place::Empty => {
+    match VirtioUsed_virtio_used_peek(live, 0) {
+        VirtioUsed_virtio_used_peek_Outcome::UsedCopy(entry) => {
+            let mut copy: VirtqUsedRing = VirtioUsed_UsedCopy_value(entry);
+            VirtioUsed_UsedCopy_release(live, entry);
+            virtio_used_park(i, VirtioUsedHeld::Live(live));
+            return VirtioUsedSeen::Seen(copy);
+        }
+        VirtioUsed_virtio_used_peek_Outcome::UsedUnread => {
             virtio_used_park(i, VirtioUsedHeld::Live(live));
             return VirtioUsedSeen::Unavailable;
         }
-        Place::Full(index) => { return virtio_used_live_entries(i, live, index); }
     }
 }
 

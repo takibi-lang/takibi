@@ -29,18 +29,12 @@ def verdict(insns):
 
 
 def virtqueue_order_controls():
-    """GitHub issues #2047 and #2484: each planted order must be refused."""
-    index, entries, peek = checker.USED_INDEX, checker.USED_ENTRIES, checker.USED_PEEK
+    """GitHub issue #2047: each planted order must be refused."""
     good = {
         "memory_barrier_full": ["dsb ish", "ret"],
         checker.AVAIL_INDEX: ["mov x29, sp", "dsb ish", "ret"],
         "avail_publish": ["add x19, x8, x1, lsl #8", f"bl 0x1 <{checker.AVAIL_INDEX}>",
                           "str x0, [sp, #0x18]", "strh w0, [x19, #0x82]", "dsb sy", "ret"],
-        checker.USED_SNAPSHOT: [f"bl 0x1 <{index}>", "mov w3, w1", f"bl 0x1 <{entries}>", "ret"],
-        index: [f"bl 0x1 <{peek}>", "ret"],
-        entries: ["mov w20, w3", f"bl 0x1 <{peek}>", "strh w25, [x19, #0x4]",
-                  "strh w20, [x19, #0x6]", "ret"],
-        peek: ["ldp x0, x1, [x29, #-0xa0]", "dsb sy", "ldp q6, q7, [x0, #0x20]", "ret"],
     }
 
     def problems(changes):
@@ -50,72 +44,61 @@ def virtqueue_order_controls():
             for text in texts:
                 insns.append((pc, text, name))
                 pc += 4
-        return (checker.check_virtio_avail_order(insns), checker.check_virtio_used_order(insns))
-
-    assert problems({}) == ([], []), problems({})
-    # A debug kernel calls the barrier instead of inlining it.
-    called = {checker.AVAIL_INDEX: ["bl 0x1 <memory_barrier_full>", "ret"]}
-    assert problems(called) == ([], [])
-    for changes, side, diagnostic in (
-            ({checker.AVAIL_INDEX: ["mov x29, sp", "nop", "ret"]}, 0, "has no barrier"),
-            ({checker.AVAIL_INDEX: ["dsb ishld", "ret"]}, 0, "has no barrier"),
-            (dict(called, memory_barrier_full=["nop", "ret"]), 0, "has no barrier"),
-            ({checker.AVAIL_INDEX: []}, 0, "is not in this image"),
-            ({"avail_publish": ["strh w0, [x19, #0x82]", "ret"]}, 0, "nothing calls"),
-            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "strh w3, [x8, #0x84]",
-                                "strh w0, [x19, #0x82]", "ret"]}, 0, "must be avail.idx"),
-            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "bl 0x1 <avail_ring_set>",
-                                "strh w0, [x19, #0x82]", "ret"]}, 0, "must be avail.idx"),
-            ({peek: ["nop", "ldp q6, q7, [x0, #0x20]", "dsb sy", "ret"]}, 1, "no barrier before it"),
-            ({peek: ["dsb ishst", "ldp q6, q7, [x0, #0x20]", "ret"]}, 1, "no barrier before it"),
-            ({checker.USED_SNAPSHOT: [f"bl 0x1 <{entries}>", f"bl 0x1 <{index}>", "ret"]},
-             1, "the idx is read before"),
-            ({checker.USED_SNAPSHOT: [f"bl 0x1 <{entries}>", "ret"]}, 1, "the idx is read before"),
-            ({checker.USED_SNAPSHOT: []}, 1, "is not in this image"),
-            ({"other_reader": [f"bl 0x1 <{peek}>", "ret"]}, 1, "must be called once"),
-            ({entries: ["mov w20, w3", f"bl 0x1 <{peek}>", "ldrh w25, [sp, #0xa]",
-                        "strh w25, [x19, #0x6]", "ret"]}, 1, "must return the idx it was given")):
-        found = problems(changes)
-        assert not found[1 - side], (changes, found)
-        assert len(found[side]) == 1 and diagnostic in found[side][0], (changes, found)
-
-
-def xhci_event_order_controls():
-    """GitHub issue #2492: each planted order must be refused."""
-    written, ready, poll = checker.EVENT_WRITTEN, checker.EVENT_READY, checker.EVENT_POLL
-    good = {
-        checker.EVENT_NEXT: [f"bl 0x1 <{written}>", "tbz w0, #0x0, 0x100c <xhci_event_next+0xc>",
-                             f"bl 0x1 <{poll}>", "ret"],
-        written: [f"bl 0x1 <{ready}>", "ret"],
-        ready: ["ldr w8, [x0]", "ret"],
-        poll: ["ldp x8, x9, [sp, #0x10]", "dsb sy", "ldp w23, w24, [x0]", "ret"],
-    }
-
-    def problems(changes):
-        CASES.note()
-        insns, pc = [], 0x1000
-        for name, texts in dict(good, **changes).items():
-            for text in texts:
-                insns.append((pc, text, name))
-                pc += 4
-        return checker.check_xhci_event_order(insns)
+        return checker.check_virtio_avail_order(insns)
 
     assert problems({}) == [], problems({})
+    # A debug kernel calls the barrier instead of inlining it.
+    called = {checker.AVAIL_INDEX: ["bl 0x1 <memory_barrier_full>", "ret"]}
+    assert problems(called) == []
     for changes, diagnostic in (
-            ({poll: ["nop", "ldp w23, w24, [x0]", "dsb sy", "ret"]}, "no barrier before it"),
-            ({poll: ["dsb ish", "ldp w23, w24, [x0]", "ret"]}, "no barrier before it"),
-            ({poll: ["dsb st", "ldp w23, w24, [x0]", "ret"]}, "no barrier before it"),
-            ({checker.EVENT_NEXT: [f"bl 0x1 <{poll}>", f"bl 0x1 <{written}>", "ret"]},
-             "is read before the TRB"),
-            ({checker.EVENT_NEXT: ["tbz w0, #0x0, 0x1008 <xhci_event_next+0x8>",
-                                   f"bl 0x1 <{written}>", f"bl 0x1 <{poll}>", "ret"]},
-             "is read before the TRB"),
-            ({checker.EVENT_NEXT: [f"bl 0x1 <{poll}>", "ret"]}, "is read before the TRB"),
-            ({checker.EVENT_NEXT: []}, "is not in this image"),
-            ({"other_reader": [f"bl 0x1 <{poll}>", "ret"]}, "must be called once"),
-            ({written: ["ret"]}, "must be called once")):
+            ({checker.AVAIL_INDEX: ["mov x29, sp", "nop", "ret"]}, "has no barrier"),
+            ({checker.AVAIL_INDEX: ["dsb ishld", "ret"]}, "has no barrier"),
+            (dict(called, memory_barrier_full=["nop", "ret"]), "has no barrier"),
+            ({checker.AVAIL_INDEX: []}, "is not in this image"),
+            ({"avail_publish": ["strh w0, [x19, #0x82]", "ret"]}, "nothing calls"),
+            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "strh w3, [x8, #0x84]",
+                                "strh w0, [x19, #0x82]", "ret"]}, "must be avail.idx"),
+            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "bl 0x1 <avail_ring_set>",
+                                "strh w0, [x19, #0x82]", "ret"]}, "must be avail.idx")):
         found = problems(changes)
-        assert any(diagnostic in problem for problem in found), (changes, found)
+        assert len(found) == 1 and diagnostic in found[0], (changes, found)
+
+
+def first_field_order_controls():
+    """GitHub issue #2493: each planted order must be refused."""
+    name = "XhciEvents_xhci_evt_poll"
+    refresh = ["dsb sy", "dc ivac, x13", "dsb ish", "isb", "dsb sy"]
+    first, rest = "ldr w19, [x0, #0xc]", "ldp w1, w2, [x8]"
+
+    def problems(texts, offset="0xc"):
+        CASES.note()
+        insns = [(0x1000 + 4 * i, text, name) for i, text in enumerate(texts)]
+        return checker.check_first_field_order(insns, {name: offset})
+
+    good = ["ldp x8, x9, [sp, #0x10]", *refresh, first, *refresh, rest, "ret"]
+    assert problems(good) == [], problems(good)
+    # The first field at offset 0 has no offset in its text.
+    zero = [text.replace(", #0xc", "") for text in good]
+    assert problems(zero, "0x0") == [], problems(zero, "0x0")
+    # A debug kernel's frame, reached through a register that is set from sp.
+    framed = ["add x20, sp, #0xd0", "ldp x0, x1, [x20, #0x108]", *good]
+    assert problems(framed) == [], problems(framed)
+    for texts, offset, diagnostic in (
+            (["add x20, sp, #0xd0", "mov x20, x0", "ldr x1, [x20]", *good], "0xc",
+             "the first load must be"),
+            ([], "0xc", "is not in this image"),
+            (["dsb sy", "ret"], "0xc", "loads nothing"),
+            ([*refresh, rest, *refresh, first, "ret"], "0xc", "the first load must be"),
+            ([*refresh, "ldp q6, q7, [x0]", "ret"], "0xc", "the first load must be"),
+            (good, "0x2", "the first load must be"),
+            ([*refresh, first, rest, "ret"], "0xc", "no barrier and invalidate"),
+            ([*refresh, first, rest, *refresh, "ret"], "0xc", "no barrier and invalidate"),
+            ([*refresh, first, "dsb sy", rest, "ret"], "0xc", "no barrier and invalidate"),
+            ([*refresh, first, "dc ivac, x13", "dsb sy", rest], "0xc", "no barrier and invalidate"),
+            ([*refresh, first, "dsb ish", "dc ivac, x13", rest], "0xc", "no barrier and invalidate"),
+            ([*refresh, first, "dsb st", "dc ivac, x13", rest], "0xc", "no barrier and invalidate")):
+        found = problems(texts, offset)
+        assert len(found) == 1 and diagnostic in found[0], (texts, found)
 
 
 def check_ext2_reader_drop_controls():
@@ -785,7 +768,7 @@ def main():
         assert checker.check_invariant_stop_capture(mutated), replacement
 
     virtqueue_order_controls()
-    xhci_event_order_controls()
+    first_field_order_controls()
     check_ext2_reader_drop_controls()
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
@@ -803,8 +786,8 @@ def main():
         "return bypassing its post-write barrier, and an L3 return "
         "bypassing its ASID guard, a reader drop bypassing its decrement/barrier, "
         "a crash output lacking its exact extent, a virtqueue without the barrier "
-        "before avail.idx (#2047) or after used.idx (#2484), or an xHCI event taken "
-        "before its Cycle bit (#2492) are refused; both close-caller "
+        "before avail.idx (#2047), or a device snapshot that does not read its "
+        "first field before the rest (#2493) are refused; both close-caller "
         "debug frame shapes are accepted and four weakened ones refused",
         cases=CASES.ran)
     return 0

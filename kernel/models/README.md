@@ -1489,10 +1489,11 @@ other object out of them.
 `dma_prepare_rx`, which emits `dc ivac` over the range, `dsb ish; isb`,
 then `dsb sy`. `dma_finish_owned_rx` is `dma_finish_rx`: `dsb sy`, the
 same `dc ivac` loop, `dsb ish; isb`, `dsb sy`. `usb_await_event`'s poll
-takes XhciEvents snapshots of the entry at the dequeue index, one for the
-Cycle bit and then one for the TRB (GitHub issue #2492). Each is the same
-`dma_finish_rx` lowering over that entry's lines; its leading `dsb sy` also
-completes any earlier maintenance before the completion is read.
+takes an XhciEvents snapshot of the entry at the dequeue index: the word with
+the Cycle bit, and then the TRB (`snapshot first dw3`, GitHub issue #2493).
+Before each of the two reads stands the same `dma_finish_rx` lowering over that
+entry's lines; its leading `dsb sy` also completes any earlier maintenance
+before the completion is read.
 
 **Hardware assumptions.** These are enabling conditions of actions, not
 properties, and the model proves nothing about them:

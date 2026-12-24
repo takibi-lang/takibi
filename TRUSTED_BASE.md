@@ -592,8 +592,12 @@ rules globally.
   A snapshot observation (decision E1) trusts its lowering's validity test:
   that an element whose ownership marker says "written" (for an xHCI event
   ring, a Cycle bit equal to the consumer cycle state) was completely
-  written by the device before the marker, so that the one copy taken after
-  invalidating its lines is a whole entry; and that the release lowering
+  written by the device before the marker. That the marker is read before the
+  rest is not trusted: the observation names it (`snapshot first f`) and the
+  compiler emits the order (GitHub issue #2493). Trusted instead: that `f` is
+  the field the device writes last, and that no order is needed where the
+  observation says `unordered` (xhci_out_read, one word); and that the release
+  lowering
   tells the device only about entries the consumer has copied.
   The virtio-net packet buffers (`kernel/drivers/net/virtio_net_tx_dma.tkb`)
   are the #740 pool, `txrx` owners: trusted, that a used RX entry naming a

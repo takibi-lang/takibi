@@ -301,7 +301,11 @@ and for received data the cache lines are invalidated in between.
   kept for retransmission
 - one element of a buffer the device writes may be copied out through a
   `snapshot` observation, which invalidates its cache lines first. The copy
-  may be stale or half written, and it is not a fact about the buffer
+  may be stale or half written, and it is not a fact about the buffer. The
+  observation declares its read order (GitHub issue #2493): `first f` reads the
+  field that the device writes last, orders it before the rest, and decides
+  from it alone, so the other fields are at least as new as `f`; `unordered`
+  promises nothing about the order
 
 **D5. A ring that is never idle changes hands one element at a time.** The
 ring as a whole stays with the device. Its descriptors are read by snapshot,
@@ -577,7 +581,7 @@ still let some programs through; they are in the issue tracker, not here.
 | P1 per-CPU by value | partly: a whole element cannot be passed to a function. A borrow of a field compiles, and can outlive the block | no issue yet |
 | P4 fields shared with a handler | not enforced: compiles without masking | no issue yet; #2138 covers plain globals |
 | D1 `io` only for registers | an `io` type protects nothing, so S1 refuses the global where S1 is enforced | #2138 |
-| D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked | trusted; #2047 |
+| D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted; #2047, #2494 |
 | D6 page-table entries | trusted code | trusted |
 | F1, F2 facts and writes | enforced for ranges, nonzero divisors, slice minimum lengths, `i < s.len` facts, lock identities of an indexed place and scratch selectors: a name whose address the function takes, or a mutable global, keeps none of them. The rule is per function and by name, not by the borrow | #2136 |
 | F3 facts under a guard | range facts about a guarded field are not kept at all today. Other facts are not tied to the acquisition | #2140 |

@@ -1515,20 +1515,14 @@ def check_firmware_request_cleaned(insns, elf_path):
     return failures + firmware_request_clean_problems(body)
 
 
-# GitHub issues #2047 and #2484: the two orders of a virtqueue, which QEMU's
-# TCG cannot show on an x86-64 host. The types make each barrier part of the
-# only way to the value (virtio_ring.tkb, virtio_used.tkb); that the linked
-# code still has it, and that nothing moved across it, is checked here.
+# GitHub issue #2047: the order of a virtqueue's stores, which QEMU's TCG
+# cannot show on an x86-64 host. The type makes the barrier part of the only
+# way to the value (virtio_ring.tkb); that the linked code still has it, and
+# that nothing moved across it, is checked here.
 AVAIL_INDEX = "virtio_avail_index_after_entries"
-USED_SNAPSHOT = "virtio_used_snapshot"
-USED_INDEX = "virtio_used_live_index"
-USED_ENTRIES = "virtio_used_live_entries"
-USED_PEEK = "VirtioUsed_virtio_used_peek"
 STORE_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ish|st|ishst)")
-LOAD_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ish|ld|ishld)")
-# A store or load through a register other than the stack and frame pointers.
+# A store through a register other than the stack and frame pointers.
 SHARED_STORE_RE = re.compile(r"st\w+ .*\[x(?!29\b)\d+")
-SHARED_LOAD_RE = re.compile(r"ld\w+ .*\[x(?!29\b)\d+")
 AVAIL_IDX_STORE_RE = re.compile(r"strh w0, \[x\d+, #0x82\]")
 
 
@@ -1566,68 +1560,62 @@ def check_virtio_avail_order(insns):
     return failures
 
 
-def check_virtio_used_order(insns, debug=False):
-    """#2484: used.idx from one copy, a barrier, then the entries' copy."""
-    body = linked_function_body(insns, USED_SNAPSHOT)
-    if not body:
-        return [f"{USED_SNAPSHOT} is not in this image: the used ring order (#2484) is unverified"]
-    failures = []
-    first, second = linked_calls(body, USED_INDEX), linked_calls(body, USED_ENTRIES)
-    if (len(first) != 1 or len(second) != 1
-            or not check_l3_linked_order(body, set(first), set(second), set())):
-        failures.append(f"{USED_SNAPSHOT} must call {USED_INDEX} before {USED_ENTRIES}: "
-                        "the idx is read before the entries (#2484)")
-    peekers = sorted(fn for _, text, fn in insns if text.endswith(f"<{USED_PEEK}>"))
-    if peekers != sorted([USED_INDEX, USED_ENTRIES]):
-        failures.append(f"{USED_PEEK} must be called once by {USED_INDEX} and once by "
-                        f"{USED_ENTRIES}, found {peekers} (#2484)")
-    peek = list(linked_function_body(insns, USED_PEEK).values())
-    load = next((i for i, text in enumerate(peek) if SHARED_LOAD_RE.match(text)), None)
-    if load is None or not any(LOAD_BARRIER_RE.fullmatch(text) for text in peek[:load]):
-        failures.append(f"{USED_PEEK} loads the ring with no barrier before it: the "
-                        "entries may be older than the idx (#2484)")
-    # A debug kernel returns the copy byte by byte through its frame.
-    if not debug:
-        entries = list(linked_function_body(insns, USED_ENTRIES).values())
-        kept = {m[1] for text in entries if (m := re.fullmatch(r"mov (w\d+), w3", text))}
-        stored = {m[1] for text in entries
-                  if (m := re.fullmatch(r"strh (w\d+), \[x\d+, #0x6\]", text))}
-        if len(stored) != 1 or not stored <= kept | {"w3"}:
-            failures.append(f"{USED_ENTRIES} must return the idx it was given, not the "
-                            "one of its own copy (#2484)")
-    return failures
-
-
-# GitHub issue #2492: the same order for the xHCI event ring, on the RPi5
-# only. One copy sees the Cycle bit, a later one gives the TRB.
-EVENT_NEXT = "xhci_event_next"
-EVENT_WRITTEN = "xhci_event_written"
-EVENT_READY = "XhciEvents_xhci_evt_ready"
-EVENT_POLL = "XhciEvents_xhci_evt_poll"
+# GitHub issues #2484, #2492 and #2493: the kernel's `snapshot first`
+# observations. The device writes the first field last. The compiler emits
+# the order (test_takibi.ml, protocol-snapshots); here it is read in the
+# linked kernel, after every later optimization.
+FIRST_FIELD_SNAPSHOTS = {
+    "VirtioUsed_virtio_used_peek": "0x2",   # VirtqUsedRing.idx
+}
+RPI5_FIRST_FIELD_SNAPSHOTS = {
+    "XhciEvents_xhci_evt_poll": "0xc",      # Trb.dw3
+    "GemRxRing_gem_rx_ring_peek": "0x0",    # GemDesc.addr_lo
+    "GemTxRing_gem_tx_ring_peek": "0x4",    # GemDesc.ctrl
+}
+FIRST_FIELD_LOAD_RE = re.compile(r"ldrh? w\d+, \[x\d+(?:, #(0x[0-9a-f]+))?\]")
 # The controller is behind PCIe, outside the inner shareable domain.
 DEVICE_LOAD_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ld)")
 
 
-def check_xhci_event_order(insns):
-    """#2492: the Cycle bit from one copy, a barrier, then the TRB's copy."""
-    body = linked_function_body(insns, EVENT_NEXT)
-    if not body:
-        return [f"{EVENT_NEXT} is not in this image: the event ring order (#2492) is unverified"]
+def element_loads(body):
+    """The indices of the loads that do not read the frame. A debug kernel
+    also reaches its frame through a register set from sp."""
+    frame, found = {"sp", "x29"}, []
+    for i, text in enumerate(body):
+        load = re.match(r"ld\w+ .*\[(\w+)", text)
+        if load and load[1] not in frame:
+            found.append(i)
+        target = re.match(r"(?!st|cmp|cb|tb)\w+ (x\d+), ?(\w*)", text)
+        if target and target[1] != "x29":
+            derived = re.fullmatch(r"(?:add|mov) x\d+, (\w+)(?:, #0x[0-9a-f]+)?", text)
+            if derived and derived[1] in frame:
+                frame.add(target[1])
+            else:
+                frame.discard(target[1])
+    return found
+
+
+def check_first_field_order(insns, snapshots):
+    """The first field, a barrier, an invalidate, then the element."""
     failures = []
-    first, second = linked_calls(body, EVENT_WRITTEN), linked_calls(body, EVENT_POLL)
-    if (len(first) != 1 or len(second) != 1
-            or not check_l3_linked_order(body, set(first), set(second), set())):
-        failures.append(f"{EVENT_NEXT} must call {EVENT_WRITTEN} before {EVENT_POLL}: "
-                        "the Cycle bit is read before the TRB (#2492)")
-    for callee, caller in ((EVENT_READY, EVENT_WRITTEN), (EVENT_POLL, EVENT_NEXT)):
-        callers = [fn for _, text, fn in insns if text.endswith(f"<{callee}>")]
-        if callers != [caller]:
-            failures.append(f"{callee} must be called once, by {caller}, found {callers} (#2492)")
-    poll = list(linked_function_body(insns, EVENT_POLL).values())
-    load = next((i for i, text in enumerate(poll) if SHARED_LOAD_RE.match(text)), None)
-    if load is None or not any(DEVICE_LOAD_BARRIER_RE.fullmatch(text) for text in poll[:load]):
-        failures.append(f"{EVENT_POLL} loads the TRB with no barrier before it: the "
-                        "pointer may be older than the Cycle bit (#2492)")
+    for name, offset in snapshots.items():
+        body = list(linked_function_body(insns, name).values())
+        loads = element_loads(body)
+        if not loads:
+            failures.append(f"{name} loads nothing or is not in this image: its read "
+                            "order (#2493) is unverified")
+            continue
+        first = FIRST_FIELD_LOAD_RE.fullmatch(body[loads[0]])
+        if not first or (first[1] or "0x0") != offset:
+            failures.append(f"{name}: the first load must be the field at {offset}, "
+                            f"found `{body[loads[0]]}` (#2493)")
+            continue
+        between = body[loads[0]:loads[1]] if len(loads) > 1 else body[loads[0]:]
+        barrier = next((i for i, text in enumerate(between)
+                        if DEVICE_LOAD_BARRIER_RE.fullmatch(text)), None)
+        if barrier is None or not any(text.startswith("dc ivac,") for text in between[barrier:]):
+            failures.append(f"{name}: no barrier and invalidate between the first field "
+                            "and the next load: the element may be older than the field (#2493)")
     return failures
 
 
@@ -3024,8 +3012,8 @@ def main():
         + check_timer_tick_sends_no_sev(insns)
         + check_firmware_request_cleaned(insns, elf_path)
         + check_virtio_avail_order(insns)
-        + check_virtio_used_order(insns, debug="debug" in elf_path)
-        + (check_xhci_event_order(insns) if "rpi5" in elf_path else [])
+        + check_first_field_order(insns, FIRST_FIELD_SNAPSHOTS)
+        + (check_first_field_order(insns, RPI5_FIRST_FIELD_SNAPSHOTS) if "rpi5" in elf_path else [])
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
         + check_crash_snapshot_output(insns)
@@ -3058,7 +3046,7 @@ def main():
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the user window opening with an ISB (#2106), the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
-          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047) and between its used.idx and the entries (#2484), the RPi5 xHCI event's Cycle bit read before its TRB (#2492), mapped stack retirement "
+          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047), the declared first field of a device snapshot read before a barrier, an invalidate and the rest (#2493), mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
           "the exact crash snapshot output extent, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "

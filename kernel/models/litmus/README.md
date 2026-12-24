@@ -80,18 +80,21 @@ In VirtioAvail P0 is the driver: it stores a descriptor and a ring entry,
 executes the DSB ISH of `virtio_avail_index_after_entries` and stores
 `avail.idx`. P1 is the device, which orders its own loads. The forbidden
 outcome is the new idx with the old descriptor or entry. In VirtioUsed P0 is
-the device: it stores a used entry, then `used.idx`. P1 is the driver: it loads
-idx from one copy of the ring, executes the barrier of the next
-`VirtioUsed_virtio_used_peek`, and loads the entry from the second copy. The
-forbidden outcome is the new idx with the old entry.
+the device: it stores a used entry, then `used.idx`. P1 is the driver: the
+generated `VirtioUsed_virtio_used_peek` loads idx, executes the barrier of its
+second refresh, and copies the ring. The forbidden outcome is the new idx with
+the old entry.
 
 Each `+unfixed-driver` control removes the driver's barrier and is allowed.
 The device's own barriers are what the virtio specification asks of it; the
 model assumes them. QEMU's TCG on an x86-64 host shows neither defect.
 
-VirtioUsed also stands for the RPi5 xHCI event ring (GitHub issue #2492):
-the controller writes a TRB and then its Cycle bit, and `xhci_event_next`
-sees the bit in the copy of `xhci_evt_ready`, executes the barrier of
-`xhci_evt_poll` and loads the TRB from that second copy. The entry is the
-TRB's pointer and the idx is its Cycle bit. The order of the controller's own
-writes is xHCI 1.2, 4.9.4; the model assumes it.
+VirtioUsed stands for every `snapshot first` observation (GitHub issue
+#2493), because the compiler generates one shape for all: load the first
+field, barrier, invalidate, copy the element. In the RPi5 xHCI event ring
+(#2492) the entry is a TRB's pointer and the idx is its Cycle bit; in the GEM
+rings the idx is the descriptor's ownership or USED bit. That the device
+writes the first field last is the device's rule (xHCI 1.2, 4.9.4, for the
+event ring); the model assumes it. The pair has no cache: it does not show
+why the barrier alone is not enough where DMA is not coherent, which is the
+stale line of `kernel/models/DmaCacheVisibility.tla`.
