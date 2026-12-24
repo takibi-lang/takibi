@@ -1700,7 +1700,7 @@ let check
     | Ast.IntLit _ | Ast.SizeOf _ -> true
     (* fold-not-proof: only tests whether this syntax names a constant;
        link_terminal reads its value through lin/leaf_const below. *)
-    | Ast.Var n -> binding_id e n = None && Const_env.find n <> None
+    | Ast.Var n -> binding_id e n = None && Const_env.mem n
     | Ast.BinOp ((Ast.Add | Ast.Sub | Ast.Mul), a, b) -> link_constant a && link_constant b
     | _ -> false in
   let link_terminal st p e = if not (link_constant e) then false else

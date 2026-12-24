@@ -28610,31 +28610,32 @@ fn check() {
      operand's base width (Type_inf.fold_at_base). Each case below read
      0xFFFFFFFFFFFFFFFF / 64 as -1 / 64 = 0 through a raw
      Const_env.folded_value and proved a range the machine value (2^58 - 1
-     and its neighbours) breaks; each refined argument is now unproven. *)
+     and its neighbours) breaks. The folds are exact (#2439), so most
+     messages name the range that the value has. *)
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Band mask" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { return f(x & (0xFFFFFFFFFFFFFFFF / 64)); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Mod divisor" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { return f(x % (0xFFFFFFFFFFFFFFFF / 0x2000000000000000 + 1)); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Add constant" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { let i = x & 0; return f(i + 0xFFFFFFFFFFFFFFFF / 64); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: constant Add" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
@@ -28648,28 +28649,28 @@ fn check() {
         fn h(x: u64) -> u64 { let i = x & 0; return f(i - 0xFFFFFFFFFFFFFFFF / 64); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: constant Sub" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { let i = x & 0; return g((0xFFFFFFFFFFFFFFFF / 64 + 1) - i); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: Mul factor" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { let i = x & 1; return f2(i * (0xFFFFFFFFFFFFFFFF / 64 + 1)); }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: comparison narrowing" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
         fn h(x: u64) -> u64 { if (x < 0xFFFFFFFFFFFFFFFF / 64 + 1) { return f(x); } return 0; }");
   Alcotest.test_case
     "#956 a misfolded u64 constant proves nothing: annotated for-loop bound" `Quick
-    (expect_type_error "cannot pass unproven"
+    (expect_type_error "refined int range mismatch"
        "fn f(i: {0..<1 as u64}) -> u64 { return i; }
         fn f2(i: {0..<2 as u64}) -> u64 { return i; }
         fn g(i: {1..<2 as u64}) -> u64 { return i; }
@@ -46545,6 +46546,114 @@ struct H { a: u32; b: u32; }|} [
       "too short", "fn f(p: *H @ l) !{unsafe} { let s = unsafe { p as [const u8; 9..] }; }", Some "sizeof(H) is not provable" ] ]
 
 (* #2525: every way by which an access to a register can lose `io`. *)
+(* GitHub issues #2438 to #2441: the compiler computes with exact integers. *)
+let exact_constant_tests =
+  (* The value of the constant N, or what [f] returns. *)
+  let value ?(decl = "") name ty expr expected = Alcotest.test_case name `Quick (fun () ->
+    with_codegen_target "aarch64-none-elf" @@ fun () ->
+    expect_codegen_ok (Printf.sprintf "%s\nfn f() -> %s { return %s; }" decl ty expr) ();
+    let text = match Llvm.lookup_global "N" !Llvm_gen.the_module with
+      | Some n -> Llvm.string_of_llvalue (Option.get (Llvm.global_initializer n))
+      | None -> (match Llvm.lookup_function "f" !Llvm_gen.the_module with
+        | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f") in
+    (* A debug location may follow the value. *)
+    if text <> expected
+       && List.for_all (fun after ->
+            Text_search.find_sub text 0 ("ret " ^ expected ^ after) < 0) ["\n"; ","] then
+      Alcotest.failf "expected %s in %s" expected text) in
+  let const ty init = Printf.sprintf "const N: %s = %s;" ty init in
+  let g range = Printf.sprintf "fn g(k: {%s}) {}\n" range in
+  List.concat [
+    [ value "#2439: 2^31 * 2^32" "u64" "N" ~decl:(const "u64" "2147483648 * 4294967296")
+        "i64 -9223372036854775808";
+      value "#2439: 2^62 - 1 + 1" "u64" "N" ~decl:(const "u64" "4611686018427387903 + 1")
+        "i64 4611686018427387904";
+      value "#2439: a const of 2^62" "u64" "N" ~decl:(const "u64" "0x4000000000000000")
+        "i64 4611686018427387904";
+      value "#2439: (2^64 - 1) / 64" "u64" "N" ~decl:(const "u64" "0xFFFFFFFFFFFFFFFF / 64")
+        "i64 288230376151711743";
+      value "#2439: a const over 2^63 divided" "u64" "N"
+        ~decl:"const M: u64 = 0xFFFFFFFFFFFFFFFF;\nconst N: u64 = M / 64;"
+        "i64 288230376151711743";
+      value "#2439: a wrapped const divided" "usize" "N"
+        ~decl:"const M: usize = 0 - 8;\nconst N: usize = M / 2;"
+        "i64 9223372036854775804";
+      value "control: a negative i64 const divided" "i64" "N"
+        ~decl:"const M: i64 = 0 - 8;\nconst N: i64 = M / 2;" "i64 -4";
+      value "control: the smallest i64" "i64" "0 - 0x8000000000000000"
+        "i64 -9223372036854775808";
+      value "control: a usize below zero wraps" "usize" "0 - 4 + 8" "i64 4";
+      value "control: an enum value of 2^64 - 1" "u64" "E::A as u64"
+        ~decl:"enum E: u64 { A = 0xFFFFFFFFFFFFFFFF; B = 1; }" "i64 -1" ];
+    issue 2439 ~before:"" ~after:"" [
+      "2^32 * 2^32 in a const", const "u64" "4294967296 * 4294967296",
+        Some "leaves the 64-bit integers";
+      "2^63 at i64", const "i64" "4611686018427387904 + 4611686018427387904",
+        Some "does not fit i64";
+      "an array size", "struct S { a: [u8; 4294967296 * 4294967296 + 4]; }",
+        Some "leaves the 64-bit integers";
+      "an array size of 0 - 1", "struct S { a: [u8; 0 - 1]; }", Some "is below zero";
+      "an array size above 2^62", "const N: u64 = 0 - 1;\nstruct S { a: [u8; N]; }",
+        Some "too large to represent";
+      "a bound that wrapped to 4", g "0..<4294967296 * 4294967296 + 4 as u64",
+        Some "leaves the 64-bit integers";
+      "a bound that wrapped below zero",
+        g "4611686018427387903 + 4611686018427387903..<8 as i64",
+        Some "too large to represent";
+      "a bound from 2^62 on", g "0xF000000000000000..<0xF000000000000002 as u64",
+        Some "too large to represent";
+      "a literal of 65 bits", "fn f() -> u64 { return 18446744073709551616; }",
+        Some "does not fit in 64 bits";
+      "a hexadecimal literal of 65 bits", "fn f() -> u64 { return 0x10000000000000000; }",
+        Some "does not fit in 64 bits";
+      "a product above u64", "fn f() -> u64 { return 4294967296 * 4294967296; }",
+        Some "does not fit u64";
+      "a sum above u64", "fn f() -> u64 { return 0xFFFFFFFFFFFFFFFF + 1; }",
+        Some "does not fit u64";
+      "a sum above i64", "fn f() -> i64 { return 0x7FFFFFFFFFFFFFFF + 1; }",
+        Some "does not fit i64";
+      "a sum above i32 that nothing types",
+        "fn f() -> bool { return 2147483647 + 1 > 0; }", Some "does not fit i32";
+      "an enum value above u8", "enum E: u8 { A = 300; B = 1; }", Some "does not fit u8";
+      "an enum value of 64 bits at u8", "enum E: u8 { A = 0xFFFFFFFFFFFFFFFF; }",
+        Some "does not fit u8";
+      "a local with the name of a const above 2^62",
+        "const N: u64 = 0x8000000000000000;\nfn f(N: u64) -> u64 { return N; }",
+        Some "shadows a global constant";
+      "a shift of a number above 2^63",
+        g "0..<4 as u64" ^ "fn f() { g(0xC000000000000000 >> 62); }", None;
+      "a shift of a const above 2^63",
+        g "0..<4 as u64" ^ const "u64" "0xC000000000000000" ^ "fn f() { g(N >> 62); }", None;
+      "the same shift out of range",
+        g "0..<3 as u64" ^ "fn f() { g(0xC000000000000000 >> 62); }",
+        Some "does not fit" ];
+    issue 2440 ~before:(g "0..<8 as usize" ^ "fn h(k: {7..<8 as usize}) {}\nfn f() {")
+      ~after:"}" [
+      "min of a composed operand", "g(min(40 - 8, 7));", None;
+      "max of a composed operand", "h(max(4 - 3, 7));", None;
+      "a nested min", "h(max(min(40 - 8, 3), 7));", None;
+      "the result is out of range", "g(min(40 - 8, 9));", Some "range mismatch";
+      "a max out of range", "g(max(40 - 8, 7));", Some "range mismatch" ];
+    issue 2441 ~before:(g "0..<8 as usize" ^ "fn f() {") ~after:"}" [
+      "a sum", "let a = 3; let b = a + 1; g(b);", None;
+      "a sum as the argument", "let a = 3; g(a + 1);", None;
+      "a chain", "let a = 3; let b = a + 1; let c = b * 2 - 1; g(c);", None;
+      "a shift", "let a = 1; let k = a << 2; g(k);", None;
+      "a shift amount", "let a = 2; let k = 1 << a; g(k);", None;
+      "a name twice", "let a = 3; g(a + a);", None;
+      "both uses", "let a = 3; g(a); g(a + 1);", None;
+      "min of a name", "let a = 40; g(min(a, 7));", None;
+      "an inner scope", "let a: usize = 100; { let b = 3; g(b + 1); }", None;
+      "one above the range", "let a = 7; g(a + 1);", Some "8 is used where";
+      "below zero", "let a = 0; g(a - 1);", Some "not known here";
+      "a mutable name", "let mut a = 3; a = a + 9; g(a + 1);", Some "not known here";
+      "a division by a name of zero", "let a = 0; g(5 / a);", Some "not known here" ];
+    issue 2438 ~before:"generic variant Maybe(T: type) { Nothing; Just(T); }" ~after:"" [
+      "the size of a generic instance in a const", "const N: usize = sizeof(Maybe(u8));",
+        Some "write `sizeof` in a function (GitHub issue #2438)";
+      "control: in a function", "fn f() -> usize { return sizeof(Maybe(u8)); }", None ];
+  ]
+
 let io_place_tests =
   let types = {|struct Sub { a: u32; b: u32; }
 struct G { dr: u32; s: Sub; ar: [u32; 4]; subs: [Sub; 2]; }
@@ -49989,6 +50098,7 @@ let named_groups_unisolated = [
   "value-rules", value_rule_tests;
   "pointer-forms", pointer_form_tests;
   "io-places", io_place_tests;
+  "exact-constants", exact_constant_tests;
   "private-names", private_name_tests;
   "two-bindings", two_bindings_tests;
   "ir-ownership", ir_ownership_tests;

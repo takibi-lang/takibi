@@ -234,8 +234,12 @@ parameter value, or top-level declaration name.
   That type is checked when it is known (GitHub issues #2145, #2144,
   #2146). It must be an integer type. If it is refined, the literal must be
   in the range, and an operator's result must be a constant that the
-  compiler can compute and that is in the range; a sum of two names is not,
-  so annotate the binding and test the range. A number written as a side of
+  compiler can compute and that is in the range. It knows the value of a
+  `let` name whose initializer is made of numbers, constants and such names
+  (GitHub issue #2441): `let a = 3; g(a + 1);` is right. The name itself has
+  the type of the result, so `let a = 100; g(a - 98);` is refused for
+  `{0..<8 as u32}`. It does not know a `let mut` or a name bound by a tuple
+  pattern; annotate the binding and test the range. A number written as a side of
   a comparison (`k < 8`) is not asked for the range. The rule covers a literal
   inside a tuple or a variant payload. A pointer takes a literal only where
   the literal is written, never through a name or an operator. At a
@@ -260,8 +264,8 @@ parameter value, or top-level declaration name.
   An operand of literals under a cast to `usize`/`isize` is such an
   expression, so `(65536 * 65536) as usize` and `(1 << 40) as usize` are
   refused there (GitHub issue #1716).
-  On 64-bit targets these rules accept every program (a `usize` shift by
-  64 or more stays a code generation error).
+  On 64-bit targets the rule for 64-bit constants below applies (a `usize`
+  shift by 64 or more stays a code generation error).
 - Fixed-width literals (GitHub issue #1565): on every target, a literal
   unified with `u8`/`u16`/`u32` (and `u16be`/`u32be`) outside
   `0..2^N-1`, or with `i8`/`i16`/`i32` outside `0..2^(N-1)-1`, is a type
@@ -273,6 +277,19 @@ parameter value, or top-level declaration name.
   these types whose folded value (or a folded sub-expression's) lies
   outside the type's range is also a type error (GitHub issue #1652):
   `let v: u8 = 200 + 100;` and `let w: u32 = 0 - 1;` are rejected.
+- 64-bit constants (GitHub issue #2439): the compiler computes constants
+  exactly. A literal of more than 64 bits is an error. So is a constant
+  `+`/`-`/`*` step above the largest value of `u64`, `i64`, or a 64-bit
+  `usize`/`isize`, or below the smallest value of `i64`/`isize`. A step
+  below zero at `u64` or `usize` wraps: `const M: usize = 0 - 8;` is
+  2^64 - 8 on a 64-bit target, and `M / 2` is 2^63 - 4. In an expression
+  whose type nothing else decides, a step has to fit `i32`, or `i64` if a
+  literal needs it. In an array size and in the bound of a range, every step
+  has to fit 64 bits and the result has to be below 2^62. The value of an
+  enum case has to fit the enum's base.
+- `sizeof` of an instance of a generic type (`sizeof(Maybe(u8))`) has no
+  value in a declaration (a `const`, an array size, a range bound); write it
+  in a function (GitHub issue #2438).
 - Character literals: `'a'`, `'\n'`, `'\r'`, `'\t'`, `'\0'`, `'\\'` --
   desugared to an integer literal (`Char.code c`).
   Array/slice indices and subslice bounds use `usize` exclusively; bare
@@ -6729,14 +6746,11 @@ what its signature states.
   ```
 - Bounds are validated against the chosen base's own representable range
   at parse time (e.g. `{0..<300 as u8}` is a compile error; `i64`/`u64`
-  impose no upper-bound check, since their true range doesn't fit the
-  bound-storage representation anyway). Bounds themselves are stored as
-  native signed integers in the compiler. Within the language's 64-bit
-  literal representation, a non-negative value with its sign bit set is
-  rejected rather than reinterpreted as a negative bound. As elsewhere in
-  the language, a digit string wider than 64 bits has already wrapped to its
-  low 64 bits in the lexer before this bound-specific check. Negative bounds
-  remain available through arithmetic such as `0 - 1`.
+  impose no upper-bound check). A bound is stored as a native signed integer
+  of the compiler, so it has to be in `-2^62..<2^62` for every base: a range
+  such as `{0xF000000000000000..<0xF000000000000002 as u64}` cannot be
+  written (GitHub issue #2439). Negative bounds are available through
+  arithmetic such as `0 - 1`.
 - A range is a claim about the value the machine has. A cast is evaluated
   at its operand's type and then at its target, at every step of a nested
   one. A range over a counter whose type is still open must fit the type

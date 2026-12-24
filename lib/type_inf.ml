@@ -234,6 +234,47 @@ let active_binding_exclusions : Value_facts.integer list IntMap.t ref =
 let active_parameter_bindings = ref IntSet.empty
 let binding_fact_sources : (Local_bindings.id, Ast.expr * ty) Hashtbl.t =
   Hashtbl.create 64
+(* GitHub issue #2441: the initializer and the type of an immutable `let`
+   without a written type, when the initializer is made of numbers, constants
+   and such names only. *)
+let number_bindings : (Local_bindings.id, Ast.expr * ty) Hashtbl.t = Hashtbl.create 64
+
+(* [e] with the name of such a binding replaced by its initializer, when
+   [only] accepts the binding's type. None when there is none, or for more than 64 nodes: `b = a + a; c = b + b; ...`
+   doubles the size at each step. *)
+let with_number_bindings ?(only = fun _ -> true) (e : Ast.expr) =
+  if Hashtbl.length number_bindings = 0 then None else
+  let found = ref false and nodes = ref 0 in
+  let exception Too_large in
+  let rec go (e : Ast.expr) =
+    incr nodes;
+    if !nodes > 64 then raise Too_large;
+    match e.desc with
+    | Ast.Var _ ->
+        let initializer_ = Option.bind !active_local_bindings (fun bindings ->
+          Option.bind (Local_bindings.id_for_expr bindings e)
+            (Hashtbl.find_opt number_bindings)) in
+        (match initializer_ with
+         | Some (value, ty) when only (repr ty) -> found := true; go value
+         | _ -> e)
+    | Ast.BinOp (op, a, b) ->
+        let a = go a in { e with desc = Ast.BinOp (op, a, go b) }
+    | Ast.Bnot a -> { e with desc = Ast.Bnot (go a) }
+    | Ast.Call (("min" | "max") as name, [a; b]) ->
+        let a = go a in { e with desc = Ast.Call (name, [a; go b]) }
+    | _ -> e in
+  match go e with
+  | value when !found -> Some value
+  | _ | exception Too_large -> None
+
+let rec is_number (e : Ast.expr) =
+  match e.desc with
+  | Ast.IntLit _ -> true
+  | Ast.Var name -> Const_env.mem name
+  | Ast.BinOp (_, a, b) | Ast.Call (("min" | "max"), [a; b]) -> is_number a && is_number b
+  | Ast.Bnot a -> is_number a
+  | _ -> false
+
 (* A sizeof or alignof whose value is known only to be nonzero, by its node:
    `sizeof(S) * k` starts at the same position (#2095). *)
 let intrinsic_nonzero : unit Local_bindings.Expr_table.t =
@@ -402,34 +443,37 @@ let obligation_operand t = match repr t with
    derived from; every call in the refined-range rules passes it
    (scripts/check_refined_range_constructor.py), so each derived range is
    re-checked by z3 under --facts rangeobl (#952). *)
-(* GitHub issue #952: Const_env folds on the checker's native ints; a fold
-   is the machine's value only when nothing wraps at the base's width
-   (Const_env.folded_value_within). None for a base without one. *)
-let fold_limits_of_bits ~signed bits =
-  let limit = product_limit_of_base_bits ~signed bits in
-  if signed then (- limit, limit) else (0, limit)
-
-(* ?bound: [e] is an exclusive upper bound (a for-loop's hi), which may be
+(* GitHub issue #952: a fold is the machine's value only when nothing wraps
+   at the base's width (Const_env.fold_exact). None for a base without one.
+   ?bound: [e] is an exclusive upper bound (a for-loop's hi), which may be
    one past the base's largest value. *)
-let fold_at_base ?(bound = false) base e =
+let fold_exact_at_base ?(bound = false) base e =
+  let fold signed bits =
+    let lo, hi = Exact_int.limits ~signed bits in
+    let hi = if bound
+      then Option.value (Exact_int.add hi (Exact_int.of_int 1)) ~default:hi
+      else hi in
+    Const_env.fold_exact ~signed (lo, hi) e in
+  match repr base with
+  | TI8 -> fold true 8 | TI16 -> fold true 16
+  | TI32 -> fold true 32 | TI64 -> fold true 64
+  | TU8 -> fold false 8 | TU16 -> fold false 16
+  | TU32 -> fold false 32 | TU64 -> fold false 64
+  | TUsize -> fold false (Target_info.pointer_bit_width ())
+  | TIsize -> fold true (Target_info.pointer_bit_width ())
+  | _ -> None
+
+(* The same as a native int, which is what the bounds of a range are. *)
+let fold_at_base ?bound base e =
   (* fold-not-proof: fault control only (#960), plants #956's native fold
      so the range obligation control shows z3 refutes it. *)
   if !Range_obligation.fault_native_fold then Const_env.folded_value e else
   match repr base with
-  | TI8 | TI16 | TI32 | TI64 | TIsize | TU8 | TU16 | TU32 | TU64 | TUsize ->
-      (match product_limit_of_ty (repr base) with
-       | Some limit ->
-           let signed = (match repr base with
-             | TI8 | TI16 | TI32 | TI64 | TIsize -> true | _ -> false) in
-           Const_env.folded_value_within (if signed then - limit else 0)
-             (if bound && limit < max_int then limit + 1 else limit) e
-       | None -> None)
-  | TVar _ ->
-      (* A literal-only operand whose type is not resolved yet (#791's
-         refined-argument context): accept only a fold every base agrees
-         on (Const_env.folded_value_unresolved, #956). *)
-      Const_env.folded_value_unresolved e
-  | _ -> None
+  (* A literal-only operand whose type is not resolved yet (#791's
+     refined-argument context): accept only a fold every base agrees
+     on (Const_env.folded_value_unresolved, #956). *)
+  | TVar _ -> Const_env.folded_value_unresolved e
+  | base -> Const_env.native (fold_exact_at_base ?bound base e)
 
 (* GitHub issue #961: the compile-time value of a bare literal or const
    leaf (Const_env.bound_value's shapes) at [base]'s width. bound_value
@@ -2200,10 +2244,8 @@ let value_facts_base_of_ty t =
 (* GitHub issue #952: a folded constant is exact only when no step wraps
    at the base's width. *)
 let fold_within_facts_base (base : Value_facts.base) expr =
-  let (lo, hi) = fold_limits_of_bits
-      ~signed:(base.Value_facts.signedness = Value_facts.Signed)
-      base.Value_facts.bits in
-  Const_env.folded_value_within lo hi expr
+  let signed = base.Value_facts.signedness = Value_facts.Signed in
+  Const_env.fold_exact ~signed (Exact_int.limits ~signed base.Value_facts.bits) expr
 
 (* The type an operand has by itself. A literal has none: it takes the type
    of the place it stands in. A field, a call, a dereference or an element
@@ -2258,7 +2300,7 @@ let rec value_facts_of_expr ty (expr : Ast.expr) =
        | BinOp (Add, size, addend)
          when Local_bindings.Expr_table.mem intrinsic_nonzero size
               && (match fold_within_facts_base base addend with
-                  | Some k -> k >= 0 && k <= 0x7FFFFFFF | None -> false) ->
+                  | Some k -> within (zero, of_int 0x7FFFFFFF) k | None -> false) ->
            Some (prove_nonzero (unknown base))
        | BinOp (Mul, left, right) ->
            (match value_facts_of_expr ty left, value_facts_of_expr ty right with
@@ -2313,25 +2355,12 @@ let rec value_facts_of_expr ty (expr : Ast.expr) =
                            | None -> Some facts))
                  | None ->
                      (match fold_within_facts_base base expr with
-                      | Some value ->
-                          let mathematical = match base.signedness with
-                            | Signed -> of_signed_int64 (Int64.of_int value)
-                            | Unsigned -> of_unsigned_int64 (Int64.of_int value)
-                          in
-                          (try Some (exact base mathematical)
-                           with Invalid_argument _ -> Some (unknown base))
+                      | Some value -> Some (exact base value)
                       | None -> Some (unknown base)))
             | None -> Some (unknown base))
        | _ ->
            match fold_within_facts_base base expr with
-           | Some value ->
-               let value = Int64.of_int value in
-               let mathematical = match base.signedness with
-                 | Signed -> of_signed_int64 value
-                 | Unsigned -> of_unsigned_int64 value
-               in
-               (try Some (exact base mathematical)
-                with Invalid_argument _ -> Some (unknown base))
+           | Some value -> Some (exact base value)
            | None -> Some (unknown base))
 
 (* GitHub issue #103: validate refined destinations through the same
@@ -2364,9 +2393,8 @@ let check_expected_type_value loc (e : Ast.expr) (target : ty) =
               pattern the checker reads as negative) gives the unifier
               nothing to prove its range with; refuse it rather than let a
               type variable take the refined type unproven, as
-              `g(0 - 2 + 5)` did for `g(i: {0..<3 as u32})`.
-              fold-not-proof: the raw fold only detects a constant. *)
-           if Const_env.folded_value e <> None then
+              `g(0 - 2 + 5)` did for `g(i: {0..<3 as u32})`. *)
+           if Const_env.is_constant e then
              raise (TypeError (loc, Printf.sprintf
                "constant expression has no exact value at type '%s' (a step \
                 leaves the type's range), so it cannot be proved to fit the \
@@ -2543,10 +2571,11 @@ let check_owned_site tyenv (site : owned_site) =
            if Int64.compare n 0L < 0
               || Int64.compare n (Int64.of_int site.owned_stride) >= 0
            then fail ()
-       | Var c when Const_env.find c <> None
+       | Var c when Const_env.mem c
                     && not (StringMap.mem c tyenv) ->
-           let n = Option.get (Const_env.find c) in
-           if n < 0 || n >= site.owned_stride then fail ()
+           (match Const_env.find c with
+            | Some n when n >= 0 && n < site.owned_stride -> ()
+            | _ -> fail ())
        | Var v ->
            let ty = match StringMap.find_opt v tyenv with
              | Some (t, _) -> t
@@ -4050,6 +4079,9 @@ let open_number_operands : unit Local_bindings.Expr_table.t =
 
 (* Numbers written as a side of a comparison (`k < 8`). They take the type of
    the other side but do not become a value of it, so no range is asked. *)
+let number_values : Ast.expr Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 64
+
 let compared_numbers : unit Local_bindings.Expr_table.t =
   Local_bindings.Expr_table.create 64
 
@@ -4079,6 +4111,8 @@ let record_open_number (e : Ast.expr) ty =
          | Ast.BinOp (_, a, b) -> [a; b]
          | Ast.Bnot a -> [a]
          | _ -> []);
+      Option.iter (Local_bindings.Expr_table.replace number_values e)
+        (with_number_bindings e);
       pending_pointer_width_checks :=
         Open_number (e, ty) :: !pending_pointer_width_checks
   | _ -> ()
@@ -4094,7 +4128,9 @@ let open_number_error (e : Ast.expr) ty =
      (GitHub issue #2145)" what (to_string target)) in
   let value target base holds claim =
     if Local_bindings.Expr_table.mem compared_numbers e then None else
-    match fold_at_base base e with
+    let known = Option.value ~default:e
+        (Local_bindings.Expr_table.find_opt number_values e) in
+    match fold_at_base base known with
     | Some k when holds k -> None
     | Some k -> Some (Printf.sprintf
         "%d is used where %s is expected, and it is not %s (GitHub issue #2144)"
@@ -4241,6 +4277,47 @@ let shift_amount_check ~bits err loc t1 t2 (amount : Ast.expr) =
                    (GitHub issue #1927)"
                   (to_string t) w w (w - 1))))
 
+(* GitHub issue #2439 (D47 at 64 bits): why the step [e] over constants has
+   no value in a 64-bit type or in a number whose type stays open, which is
+   an i32, or an i64 when a leaf needs one. Every step is judged by itself.
+   A result below zero at usize or u64 wraps, as in a const (#1567). *)
+let constant_step_overflows ~signed bits (e : Ast.expr) =
+  let open Exact_int in
+  let ones = positive Int64.minus_one in
+  (* `0 - 0x8000000000000000` is the smallest i64, not a step above it. *)
+  let rec minimum (e : Ast.expr) = match e.desc with
+    | Ast.BinOp (Ast.Sub, { desc = Ast.IntLit 0L; _ },
+                 ({ desc = Ast.IntLit k; _ } as literal))
+      when signed && Int64.equal k Int64.min_int -> literal
+    | Ast.BinOp (op, a, b) ->
+        { e with desc = Ast.BinOp (op, minimum a, minimum b) }
+    | _ -> e in
+  let value e = Const_env.fold_exact ~signed (neg ones, ones) e in
+  match (minimum e).desc with
+  | Ast.BinOp (op, a, b) ->
+      let step = match op with
+        | Ast.Add -> Some add | Ast.Sub -> Some sub | Ast.Mul -> Some mul
+        | _ -> None in
+      (match step, value a, value b with
+       | Some step, Some a, Some b ->
+           let lo, hi = limits ~signed bits in
+           let lo = if signed then lo else neg ones in
+           (match step a b with
+            | Some v when within (lo, hi) v -> None
+            | Some v -> Some ("folds to " ^ to_string v)
+            | None -> Some "leaves the 64-bit integers")
+       | _ -> None)
+  | _ -> None
+
+let open_number_bits (e : Ast.expr) =
+  let rec small (e : Ast.expr) = match e.desc with
+    | Ast.IntLit k -> width_literal_fits ~signed:true 32 k
+    | Ast.Var _ -> (match Const_env.folded_value_unresolved e with
+        | Some k -> k < 0x8000_0000 | None -> false)
+    | Ast.BinOp (_, a, b) -> small a && small b
+    | _ -> true in
+  if small e then 32 else 64
+
 let check_pointer_width_constants () =
   (* Inference-only callers configure no target and keep the historical
      width-agnostic acceptance, like #1548's instruction rows. *)
@@ -4287,6 +4364,19 @@ let check_pointer_width_constants () =
                     k (Types.to_string (repr (canon_ty (repr t)))))
               | _ -> ()))
     | Width_folded (e, t) ->
+        let wide = match repr (canon_ty (repr t)), bits with
+          | TU64, _ | TUsize, 64 -> Some (false, 64, false)
+          | TI64, _ | TIsize, 64 -> Some (true, 64, false)
+          | TVar _, _ -> Some (true, open_number_bits e, true)
+          | _ -> None in
+        Option.iter (fun (signed, bits, is_open) ->
+          Option.iter (fun why ->
+            err e.loc (Printf.sprintf
+              "constant expression %s, which does not fit %s (GitHub issue #2439)"
+              why (if is_open then Printf.sprintf
+                    "i%d, the type of a number that no other type decides" bits
+                  else Types.to_string (repr (canon_ty (repr t))))))
+            (constant_step_overflows ~signed bits e)) wide;
         (match pointer_sized_base t with
          | Some signed when bits < 64 && not (has_unfit_literal_leaf ~signed bits e) ->
              (* fold-not-proof: a rejection; a fold outside the width is refused. *)
@@ -5368,6 +5458,26 @@ let refuse_io_slice loc ty = match repr (strip_singleton ty) with
       raise (TypeError (loc, io_slice_message ("`" ^ to_string elem ^ "` elements")))
   | _ -> ()
 
+(* GitHub issue #2441: the second check of a function (#2353) gives a `let`
+   the type that a later use settled, `{0..<8 as u32}` for `let a = 3;`. An
+   operator over it computes its range from that type, and `a + 1` could be
+   8. The value is known, so the result has the range of the value. *)
+let number_with_refined_operand (e : Ast.expr) ty =
+  let refined = function TRefinedInt _ -> true | _ -> false in
+  match e.desc, repr ty with
+  | (Ast.BinOp _ | Ast.Bnot _),
+    (TI8 | TI16 | TI32 | TI64 | TU8 | TU16 | TU32 | TU64 | TIsize | TUsize
+    | TRefinedInt _ as t) ->
+      let base = match t with TRefinedInt (_, _, base) -> repr base | t -> t in
+      (match with_number_bindings ~only:refined e with
+       | None -> ty
+       | Some _ ->
+           let value = Option.value (with_number_bindings e) ~default:e in
+           match fold_at_base base value with
+           | Some k -> TRefinedInt (k, k + 1, base)
+           | None -> ty)
+  | _ -> ty
+
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
   (match e.desc, repr (strip_singleton ty) with
@@ -5379,6 +5489,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
         | _ -> ())
    | _ -> ());
   refuse_io_slice e.loc ty;
+  let ty = number_with_refined_operand e ty in
   Expr_types.record Expr_types.actual e ty;
   record_open_number e ty;
   ty
@@ -8408,11 +8519,24 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             | t -> raise (TypeError (e.loc, Printf.sprintf
                 "`%s` compares integers, and its operands have type %s"
                 fname (to_string t))));
+           (* GitHub issue #2440: a composed operand (`40 - 8`, or a `let` of
+              a number) has its value like a literal. Without it the result
+              has the operands' open type, and each operand is judged by the
+              range that the result has to be in. *)
+           let value (ae : Ast.expr) (aty : ty) =
+             match bound_at_base base ae, repr aty with
+             | Some k, _ -> Some (k, ae)
+             | None, t ->
+                 let known = match with_number_bindings ae, t with
+                   | None, TVar { contents = Unbound _ } -> Some ae
+                   | known, _ -> known in
+                 Option.bind known (fun known ->
+                   Option.map (fun k -> k, known) (fold_at_base base known)) in
            let range_of (ae : Ast.expr) (aty : ty) =
              (* #961: at the result's base, so max(x, 0xFFFFFFFFFFFFFFFF)
                 on u64 is not {..} below x's range. *)
-             match bound_at_base base ae with
-             | Some k -> Some (k, k + 1)
+             match value ae aty with
+             | Some (k, _) -> Some (k, k + 1)
              | None -> (match repr aty with TRefinedInt (x, y, _) -> Some (x, y) | _ -> None)
            in
            let ra = range_of a at and rb = range_of b bt in
@@ -8424,13 +8548,13 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               one its range, anything else any value of the base. *)
            (match min_max_range fname base ra rb with
             | Some (lo, hi) ->
-                let operand (ae : Ast.expr) r = match bound_at_base base ae, r with
-                  | Some _, _ -> Range_obligation.Const ae
+                let operand (ae : Ast.expr) aty r = match value ae aty, r with
+                  | Some (_, known), _ -> Range_obligation.Const known
                   | None, Some (x, y) -> Range_obligation.Range (x, y)
                   | None, None -> Range_obligation.Any in
                 let rule = if fname = "min" then Range_obligation.Min
                   else Range_obligation.Max in
-                refined_or_base ~ob:(e.loc, rule, operand a ra, Some (operand b rb))
+                refined_or_base ~ob:(e.loc, rule, operand a at ra, Some (operand b bt rb))
                   base (Some lo) (Some hi)
             | None -> base)
            (* refined-range rules end *)
@@ -10417,7 +10541,11 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       (match is_mut, expr_opt, !active_local_bindings with
        | false, Some init, Some bindings ->
            (match Local_bindings.ids_for_stmt bindings s with
-            | id :: _ -> Hashtbl.replace binding_fact_sources id (init, bind_ty)
+            | id :: _ ->
+                Hashtbl.replace binding_fact_sources id (init, bind_ty);
+                let value = Option.value (with_number_bindings init) ~default:init in
+                if ty_opt = None && is_number value then
+                  Hashtbl.replace number_bindings id (value, bind_ty)
             | [] -> ())
        | _ -> ());
       ( StringMap.add name (bind_ty, is_mut) tyenv,
@@ -11145,7 +11273,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                           vtype cname));
                       infer_arm_body tyenv rl body
                   | Some schema, Some (Ast.PayloadBind (name, is_mutable)) ->
-                      if Const_env.find name <> None then
+                      if Const_env.mem name then
                         raise (TypeError (s.loc, Printf.sprintf
                           "'%s' shadows a global constant of the same name" name));
                       if StringMap.mem name tyenv then
@@ -11379,18 +11507,18 @@ let check_const_shadowing (fdef : Ast.func) =
        the local" name))
   in
   List.iter (fun (pname, _) ->
-    if Const_env.find pname <> None then reject fdef.def_loc pname
+    if Const_env.mem pname then reject fdef.def_loc pname
   ) fdef.params;
   let rec go_stmt (s : Ast.stmt) = match s.desc with
     | Ast.Let (_, name, _, _, _) ->
-        if Const_env.find name <> None then reject s.loc name
+        if Const_env.mem name then reject s.loc name
     | Ast.Block ss | Ast.UnsafeBlock ss | Ast.While (_, ss) -> List.iter go_stmt ss
     | Ast.If (_, t, e) -> List.iter go_stmt t; List.iter go_stmt e
     | Ast.For (name, _, _, _, body) ->
-        if Const_env.find name <> None then reject s.loc name;
+        if Const_env.mem name then reject s.loc name;
         List.iter go_stmt body
     | Ast.ForEach (name, _, body) ->
-        if Const_env.find name <> None then reject s.loc name;
+        if Const_env.mem name then reject s.loc name;
         List.iter go_stmt body
     | Ast.Match (_, arms) -> go_arms s.loc arms
     (* GitHub issue #1930 (#1713): tuple and let-match binders are locals
@@ -11398,9 +11526,9 @@ let check_const_shadowing (fdef : Ast.func) =
        compile error here rather than a silent `_` pass. *)
     | Ast.LetTuple (names, _) ->
         List.iter (fun name ->
-          if Const_env.find name <> None then reject s.loc name) names
+          if Const_env.mem name then reject s.loc name) names
     | Ast.LetMatch (_, name, _, _, arms) ->
-        if Const_env.find name <> None then reject s.loc name;
+        if Const_env.mem name then reject s.loc name;
         go_arms s.loc arms
     | Ast.Return _ | Ast.Expr _ | Ast.Yield _ | Ast.Break | Ast.Continue
     | Ast.StaticAssert _ -> ()
@@ -11408,7 +11536,7 @@ let check_const_shadowing (fdef : Ast.func) =
     List.iter (function
       | Ast.ArmVariant (_, _, binding, b) ->
           Option.iter (function Ast.PayloadBind (name, _) ->
-              if Const_env.find name <> None then reject loc name
+              if Const_env.mem name then reject loc name
             | Ast.PayloadIgnore -> ()) binding;
           List.iter go_stmt b
       | Ast.ArmWild b | Ast.ArmMiss b            -> List.iter go_stmt b
@@ -11628,6 +11756,7 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     runtime_bounds := Runtime_bounds.without !address_taken_names !runtime_bounds;
     Hashtbl.reset active_binding_types;
     Hashtbl.reset binding_fact_sources;
+    Hashtbl.reset number_bindings;
     Local_bindings.Expr_table.reset intrinsic_nonzero;
     active_overflow_audit_sites := [];
     pending_value_proofs := [];
@@ -12044,6 +12173,7 @@ let reset_compilation_state () =
   while_fact_drops := [];
   Local_bindings.Expr_table.reset refined_cast_proven;
   Hashtbl.reset binding_fact_sources;
+  Hashtbl.reset number_bindings;
   Local_bindings.Expr_table.reset intrinsic_nonzero;
   active_binding_exclusions := IntMap.empty;
   active_parameter_bindings := IntSet.empty;
@@ -13819,6 +13949,18 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
          | Some base -> raise (TypeError (at.enum_loc, Printf.sprintf
              "enum '%s' has the base '%s'; the base of an enum is a primitive \
               integer type" ename (to_string (of_ast base)))));
+        (* GitHub issue #2439: 300 in an enum over u8 used to be 44. *)
+        let base = Option.value base ~default:Ast.TypeU32 in
+        List.iter2 (fun (name, value) loc ->
+          match value, Const_env.integer_type base with
+          | Some v, Some (signed, bits)
+            (* A pattern of 64 bits is read with the sign of the base. *)
+            when not Exact_int.(within (limits ~signed bits) (of_int v))
+                 && not (bits = 64 && v < 0) ->
+              raise (TypeError (loc, Printf.sprintf
+                "the value %Lu of '%s::%s' does not fit %s (GitHub issue #2439)"
+                (Int64.of_int v) ename name (to_string (of_ast base))))
+          | _ -> ()) cases at.case_locs;
         ignore (List.fold_left2 (fun seen (name, _) loc ->
           reject_repeated loc (Printf.sprintf "case '%s::%s'" ename) (name :: seen);
           name :: seen) [] cases at.case_locs)

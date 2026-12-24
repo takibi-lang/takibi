@@ -741,7 +741,7 @@ let discover_value_generic_params
   let order = ref [] in
   let record n =
     if (not (List.mem n type_params)) && (not (Hashtbl.mem found n))
-       && Const_env.find n = None
+       && not (Const_env.mem n)
     then begin Hashtbl.replace found n (); order := n :: !order end
   in
   let rec scan_ty (t : type_expr) = match t with

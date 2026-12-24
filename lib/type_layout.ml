@@ -233,8 +233,10 @@ let rec size_align_of_type pos seen ty =
         | _ -> Printf.sprintf " (as a field of %s)" (String.concat " <- " seen)
       in
       fail pos (Printf.sprintf
-        "generic instantiation '%s(...)' is not implemented yet \
-         (GitHub issue #207)%s" name where)
+        "the size of '%s(...)' is not known in a declaration: a generic type \
+         gets its layout after the constants, array sizes and range bounds \
+         are read; write `sizeof` in a function (GitHub issue #2438)%s"
+        name where)
   | TypeIntLit _ -> fail pos
       "BUG: a bare generic value argument reached layout unresolved -- \
        Monomorphize.run should have substituted it"

@@ -741,6 +741,8 @@ and unify_inner t1 t2 =
           (sort_name sort1) (sort_name sort2)))
       end;
       unify body1 (subst_in_ty binder2 binder1 body2)
+  (* `a + a` for a `let a = 3;` whose type is still open. *)
+  | TVar a, TVar b when a == b -> ()
   | TVar rv, t | t, TVar rv ->
       (match !rv with
        | Link t' -> unify t' t

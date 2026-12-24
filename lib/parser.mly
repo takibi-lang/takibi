@@ -120,8 +120,8 @@ let power_of_two_alignment pos n =
   else raise (Types.TypeError (pos, Printf.sprintf
     "align(%d): an alignment must be a power of two (1, 2, 4, 8, ...)" n))
 
-let refined_const_bound pos name : int =
-  match Const_env.find name with
+let refined_const_bound pos name : Exact_int.integer =
+  match Const_env.find_exact name with
   | Some n -> Module_scope.note_const_ref name pos; n
   | None ->
       raise (Types.TypeError (pos,
@@ -130,20 +130,45 @@ let refined_const_bound pos name : int =
            (declare it earlier as `const %s: T = N;`)"
           name name))
 
-let narrow_refined_bound pos (n : Int64.t) : int =
-  (* INT tokens are digit strings and therefore never denote a negative
-     source value. The lexer preserves their raw 64-bit pattern, so a
-     literal with bit 63 set arrives here as a negative Int64.t (for
-     example 0xFFFFFFFFFFFFFFFF arrives as -1L). The general narrow_int64
-     helper deliberately preserves that bit-pattern convention for such
-     grammar positions as array-size arithmetic; a refined bound instead
-     describes a mathematical interval, so reinterpreting the literal as
-     -1 would create a false proof. Genuinely negative bounds remain
-     expressible as arithmetic such as `0 - 1`. *)
-  if Int64.compare n 0L < 0 then
-    raise (Types.TypeError (pos,
-      Printf.sprintf "refined type bound value %Lu is too large to represent" n));
-  narrow_int64 pos "refined type bound" n
+(* A constant expression in a declaration: an exact value, or a symbolic one
+   with an enclosing generic's parameter in it. It becomes a native int only
+   at the end, where a value that does not fit is an error (#2439). *)
+type size =
+  | Number of int64  (* one INT token *)
+  | Known of Exact_int.integer
+  | Symbolic of Ast.array_size_expr
+
+let native_value pos what (v : Exact_int.integer) : int =
+  match Exact_int.to_int v with
+  | Some i -> i
+  | None -> raise (Types.TypeError (pos, Printf.sprintf
+      "%s value %s is too large to represent" what (Exact_int.to_string v)))
+
+let known = function
+  | Number n -> Known (Exact_int.of_unsigned_int64 n)
+  | size -> size
+
+let native_size pos size = match known size with
+  | Number _ -> assert false
+  | Known { sign = Exact_int.Negative; _ } ->
+      raise (Types.TypeError (pos, "an array size is below zero (GitHub issue #2439)"))
+  | Known v -> Ast.ASLit (native_value pos "array size" v)
+  | Symbolic s -> s
+
+let exact_step pos what f a b =
+  match f a b with
+  | Some v -> v
+  | None when b.Exact_int.sign = Exact_int.Zero ->
+      raise (Types.TypeError (pos, what ^ " expression: division by zero"))
+  | None ->
+      raise (Types.TypeError (pos, Printf.sprintf
+        "%s expression: a step leaves the 64-bit integers (GitHub issue #2439)"
+        what))
+
+let size_step pos f symbolic a b =
+  match known a, known b with
+  | Known x, Known y -> Known (exact_step pos "array size" f x y)
+  | _ -> Symbolic (symbolic (native_size pos a) (native_size pos b))
 
 (* GitHub issue #184: an arm body's LAST statement (for BOTH plain
    `match` and `let mut id: ty = match disc { arms };`) must be `Yield e`
@@ -433,7 +458,7 @@ entry:
 
 item:
   | func_def { FuncDef $1 }
-  | p = private_flag CONST name = IDENT COLON ty = type_expr ASSIGN n = array_size SEMI
+  | p = private_flag CONST name = IDENT COLON ty = type_expr ASSIGN n = const_size SEMI
     { let loc = $symbolstartpos in
       if p then Module_scope.note_private_const name loc;
       if Const_env.is_builtin name then
@@ -462,25 +487,26 @@ item:
          silently drift from what it was meant to equal -- exactly the
          KERNEL_SOCKET_FD_MAX vs PROCESS_FD_MAX drift issue #295's audit
          found. *)
-      let literal = match n with
-        | Ast.ASLit v -> v
-        (* ASSizeof is unreachable here for the same reason ASParam is: it
-           is produced only when the type mentions an enclosing generic's
-           own type parameter, and a top-level const has no enclosing
-           generic. A `sizeof(ConcreteType)` initializer folds to ASLit
-           above and is entirely legal. *)
-        | Ast.ASParam _ | Ast.ASSizeof _ | Ast.ASAdd _ | Ast.ASSub _
-        | Ast.ASMul _ | Ast.ASDiv _ ->
+      let literal = (match n with Number _ -> true | _ -> false) in
+      let value = match known n with
+        | Known v -> v
+        (* Unreachable: a symbolic size mentions a parameter of an enclosing
+           generic, and a top-level const has none. *)
+        | Number _ | Symbolic _ ->
             raise (Types.TypeError (loc,
               Printf.sprintf
                 "const '%s' initializer is not a fully resolved compile-time \
                  integer constant" name))
       in
-      let e = { desc = IntLit (Int64.of_int literal); loc } in
+      let word = match Const_env.define_const name ty ~literal value with
+        | Ok word -> word
+        | Error value -> raise (Types.TypeError (loc, Printf.sprintf
+            "const '%s': the value %s does not fit %s (GitHub issue #2439)"
+            name value (Types.to_string (Types.of_ast ty)))) in
+      let e = { desc = IntLit word; loc } in
       Const_env.record_if_wrapped name $startpos(n) $endpos(n) e;
-      Const_env.define_if_literal name (Some e);
       ConstDef (name, ty, e, loc) }
-  | private_flag CONST name = IDENT COLON type_expr ASSIGN array_size error
+  | private_flag CONST name = IDENT COLON type_expr ASSIGN const_size error
   | private_flag CONST name = IDENT COLON type_expr ASSIGN error
     (* GitHub issue #1645: name what a const initializer may be instead
        of a bare "Syntax error" (e.g. `const A: u32 = 1 << 6;`). *)
@@ -1669,7 +1695,7 @@ base_type_expr:
 generic_arg:
   | t = type_expr
     { (match t with
-       | TypeNamed n when Const_env.find n <> None
+       | TypeNamed n when Const_env.mem n
                           || not (Generic_scope.mem n || Generic_scope.mem_type n) ->
            Module_scope.note_const_ref n $symbolstartpos
        | _ -> ());
@@ -1731,12 +1757,15 @@ view_static_args:
    name is actually involved. Const generics follow-up to GitHub issue
    #207. *)
 array_size:
-  | n = INT   { Ast.ASLit (narrow_int64 $symbolstartpos "array size" n) }
+  | n = const_size { native_size $symbolstartpos n }
+
+const_size:
+  | n = INT   { Number n }
   | name = IDENT
-    { match Const_env.find name with
-      | Some n -> Module_scope.note_const_ref name $symbolstartpos; Const_env.note_wrapped_name $symbolstartpos name; Ast.ASLit n
+    { match Const_env.find_exact name with
+      | Some n -> Module_scope.note_const_ref name $symbolstartpos; Const_env.note_wrapped_name $symbolstartpos name; Known n
       | None ->
-          if Generic_scope.mem name then Ast.ASParam name
+          if Generic_scope.mem name then Symbolic (Ast.ASParam name)
           else raise (Types.TypeError ($symbolstartpos,
             Printf.sprintf
               "array size '%s' is not a known compile-time integer constant \
@@ -1744,37 +1773,27 @@ array_size:
               name name)) }
   | SIZEOF LPAREN t = type_expr RPAREN
     (* Eager whenever it can be: for a concrete type the layout is already
-       known here, and folding to an ASLit keeps every downstream pass
+       known here, and folding to a number keeps every downstream pass
        seeing a plain integer, exactly as before. A type mentioning the
        enclosing generic's own type parameter has no layout until
        Monomorphize.run binds it, so that case -- and only that case --
        defers to a symbolic ASSizeof, the type-parameter counterpart of
        the ASParam the IDENT case above produces for value parameters. *)
-    { if Generic_scope.mentions_type_param t then Ast.ASSizeof t
-      else Ast.ASLit (Type_layout.fold_parser_sizeof $symbolstartpos t) }
-  | LPAREN n = array_size RPAREN { n }
-  | a = array_size PLUS  b = array_size
-    { match a, b with
-      | Ast.ASLit x, Ast.ASLit y -> Ast.ASLit (x + y)
-      | _ -> Ast.ASAdd (a, b) }
-  | a = array_size MINUS b = array_size
-    { match a, b with
-      | Ast.ASLit x, Ast.ASLit y ->
-          if x - y < 0 then Const_env.note_negative_fold $symbolstartpos;
-          Ast.ASLit (x - y)
-      | _ -> Ast.ASSub (a, b) }
-  | a = array_size TIMES b = array_size
-    { match a, b with
-      | Ast.ASLit x, Ast.ASLit y -> Ast.ASLit (x * y)
-      | _ -> Ast.ASMul (a, b) }
-  | a = array_size DIV   b = array_size
-    { match a, b with
-      | Ast.ASLit x, Ast.ASLit y ->
-          if y = 0 then
-            raise (Types.TypeError ($symbolstartpos,
-              "array size expression: division by zero"))
-          else Ast.ASLit (x / y)
-      | _ -> Ast.ASDiv (a, b) }
+    { if Generic_scope.mentions_type_param t then Symbolic (Ast.ASSizeof t)
+      else Known (Exact_int.of_int (Type_layout.fold_parser_sizeof $symbolstartpos t)) }
+  | LPAREN n = const_size RPAREN { n }
+  | a = const_size PLUS  b = const_size
+    { size_step $symbolstartpos Exact_int.add (fun a b -> Ast.ASAdd (a, b)) a b }
+  | a = const_size MINUS b = const_size
+    { let v = size_step $symbolstartpos Exact_int.sub (fun a b -> Ast.ASSub (a, b)) a b in
+      (match v with
+       | Known { sign = Exact_int.Negative; _ } -> Const_env.note_negative_fold $symbolstartpos
+       | _ -> ());
+      v }
+  | a = const_size TIMES b = const_size
+    { size_step $symbolstartpos Exact_int.mul (fun a b -> Ast.ASMul (a, b)) a b }
+  | a = const_size DIV   b = const_size
+    { size_step $symbolstartpos Exact_int.div (fun a b -> Ast.ASDiv (a, b)) a b }
 
 (* GitHub issue #1581 follow-up: every align(N) (struct, variable and
    pointer forms share this rule) needs N a power of two, as SPEC.md says.
@@ -1851,26 +1870,31 @@ type_expr:
    integer that merely equals it today. Any other bound shape records None. *)
 refined_bound_named:
   | name = IDENT
-    { (refined_const_bound $symbolstartpos name, Some name) }
-  | n = refined_bound_nonname { (n, None) }
+    { (native_value $symbolstartpos "refined type bound"
+         (refined_const_bound $symbolstartpos name), Some name) }
+  | v = bound_value_nonname
+    { (native_value $symbolstartpos "refined type bound" v, None) }
 
 refined_bound:
-  | name = IDENT { refined_const_bound $symbolstartpos name }
-  | n = refined_bound_nonname { n }
+  | v = bound_value { native_value $symbolstartpos "refined type bound" v }
 
-refined_bound_nonname:
-  | n = INT { narrow_refined_bound $symbolstartpos n }
+bound_value:
+  | name = IDENT { refined_const_bound $symbolstartpos name }
+  | v = bound_value_nonname { v }
+
+bound_value_nonname:
+  | n = INT { Exact_int.of_unsigned_int64 n }
   | SIZEOF LPAREN t = type_expr RPAREN
-    { Type_layout.fold_parser_sizeof $symbolstartpos t }
-  | LPAREN n = refined_bound RPAREN { n }
-  | a = refined_bound PLUS  b = refined_bound { a + b }
-  | a = refined_bound MINUS b = refined_bound { a - b }
-  | a = refined_bound TIMES b = refined_bound { a * b }
-  | a = refined_bound DIV   b = refined_bound
-    { if b = 0 then
-        raise (Types.TypeError ($symbolstartpos,
-          "refined type bound expression: division by zero"))
-      else a / b }
+    { Exact_int.of_int (Type_layout.fold_parser_sizeof $symbolstartpos t) }
+  | LPAREN v = bound_value RPAREN { v }
+  | a = bound_value PLUS  b = bound_value
+    { exact_step $symbolstartpos "refined type bound" Exact_int.add a b }
+  | a = bound_value MINUS b = bound_value
+    { exact_step $symbolstartpos "refined type bound" Exact_int.sub a b }
+  | a = bound_value TIMES b = bound_value
+    { exact_step $symbolstartpos "refined type bound" Exact_int.mul a b }
+  | a = bound_value DIV   b = bound_value
+    { exact_step $symbolstartpos "refined type bound" Exact_int.div a b }
 
 (* Restricted to the primitive integer types {lo..<hi as base} is allowed
    to name -- matches the "by convention" restriction on TRefinedInt's own
