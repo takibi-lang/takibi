@@ -3073,3 +3073,26 @@ allocation changes, so the pool measurement of the previous review is reused.
 riscv32: the SoC image maps the hardware's framebuffer window, so no page of
 RAM holds pixels there. A hart without ASID bits flushes its TLB on every
 address space switch; it stores nothing for it.
+
+## #2420, #1841, #1844, #1563 and #1628 the riscv32 core on the kernel branches (linked images)
+
+The five sections above as one tree on the ProcessRecord slices, against those
+(linked images, `llvm-size`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +232 | +328 |
+| text, production | +216 | +280 |
+| data and `usable_ram_start` | 0 | 0 |
+
+No data, BSS or read-only symbol changes size; the BSS of the RPi5 test image
+starts one page later. By symbol the text is what the sections name: the ELF
+plan for two classes, PID 1's start in two files, and one open for the devices.
+No storage, pool or allocation changes on arm64, so the measurements of the
+sections before are reused.
+
+riscv32, the test image of 8 MiB on QEMU: 845 KB of text, 34 KB of constants,
+208 KB of unwind tables, 727 KB of BSS, 393 KB of stacks and the 156 KiB
+framebuffer. 951 pages are left for the allocator, 8 more than before the
+rebase, and 109 processes fit, one more. After each reset every page and stack
+slot is back. Adopted.

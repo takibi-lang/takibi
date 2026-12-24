@@ -52,7 +52,7 @@ Always, in langcheck (so cicheck and allcheck) whatever the tier:
 | `riscv32-kernel-qemu` (#1671, D58) | yes | yes | 0.11 s boot (one leased vCPU) |
 | `riscv32-kernel-qemu-controls` | yes | yes | 9.3 s (three 3 s timeouts) |
 | `riscv32-core-qemu` (#1841) | yes | yes | 2.8 s boot; with `riscv32-kernel-qemu` 32 s wall and 33.5 CPU-s, each image compiled once and before the vCPU lease (#2486, 2026-12-24) |
-| `riscv32-core-qemu-controls` | yes | yes | 356 CPU-s, 8 min 38 s wall (nine images, twelve boots; 2026-12-24, when each image was still compiled twice) |
+| `riscv32-core-qemu-controls` | yes | yes | 5 min 17 s wall (nine images, twelve boots, each image compiled once; 2026-12-24) |
 | `riscv32-core-soc-slides` (Verilator, #1628) | no | no | in no aggregate; 56 min: a program that draws through `/dev/fb0`, 28 min (193 million cycles), then the slides, 28 min (2026-12-24) |
 | `hardware-linux-sim` (Verilator) | no | yes | about 42 min |
 | `riscv32-bare-soc` (Verilator) | no | yes | 25.5 s (20 s model build) |
