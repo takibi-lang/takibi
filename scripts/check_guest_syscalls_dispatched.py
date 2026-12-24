@@ -21,6 +21,7 @@ Guest forms collected (lexical, comments stripped):
 - `.S` and `.c` under kernel/: `mov x8, #N` immediately before `svc #0`, and
   in a C file that contains `svc #0`, `call(N, ...)` of its raw-ABI wrapper.
 Kernel side: `number == N` and `number == NAME` inside the dispatch function,
+or in a function `syscall_is_NAME(number: usize)` that it asks,
 NAME resolved against syscall.tkb's own constants.
 
 GitHub issue #1726: Takibi's private calls are numbered once, in
@@ -31,6 +32,11 @@ file. The former private numbers 451-453 are Linux's (cachestat, fchmodat2,
 map_shadow_stack) and answer ENOSYS: a guest that still issues one is
 refused, so a missed swap to the shared constant cannot pass as an ordinary
 unimplemented call.
+
+GitHub issue #2516: the numbers that riscv32 programs may use are the table of
+kernel/lib/syscall_number_rv32.tkb. Every canonical number there must have an
+arm too, whether or not a guest here issues it: the table says that the call is
+served. RV32_UNSERVED lists the reviewed exceptions, and refuses a stale one.
 
 Controls: scripts/check_guest_syscalls_dispatched_controls.py.
 """
@@ -60,6 +66,7 @@ FORWARD_RE = re.compile(r"\bfn\s+svc[0-9]+_\w+\(\s*number\s*:\s*usize\s*,"
 ASM_RE = re.compile(r"mov\s+x8\s*,\s*#?" + NUM + r"\s*(?:\\n\s*)?(?:\n\s*)?svc\s+#0")
 C_CALL_RE = re.compile(r"\bcall\(\s*" + NUM + r"\s*,")
 DISPATCH_HEADER_RE = function_header(DISPATCH_FN + r"\b")
+ASKED_RE = re.compile(r"\bif \((syscall_is_\w+)\(number\)\)")
 DISPATCH_RE = re.compile(r"\bnumber\s*==\s*([A-Za-z_0-9]+)\b")
 
 
@@ -204,7 +211,16 @@ def dispatched_uncached(raw: str):
         count = shared.get("TAKIBI_NR_PRIVATE_COUNT")
         if base is not None and count is not None:
             numbers.update(range(base, base + count))
-    for m in DISPATCH_RE.finditer(body):
+    # `if (syscall_is_statx(number))`: the comparison is in that function.
+    arms = body
+    for name in sorted(set(ASKED_RE.findall(body))):
+        asked = re.search(r"\bfn " + name + r"\(number: usize\) -> bool \{(.*?)\n\}",
+                          text, re.S)
+        if asked is None:
+            problems.append(f"{SYSCALL_TKB}: no `fn {name}(number: usize) -> bool` found")
+        else:
+            arms += asked.group(1)
+    for m in DISPATCH_RE.finditer(arms):
         arg = m.group(1)
         if re.fullmatch(NUM, arg):
             numbers.add(to_int(arg))
@@ -214,6 +230,27 @@ def dispatched_uncached(raw: str):
             problems.append(f"{SYSCALL_TKB}: dispatch compares number with `{arg}`, "
                             "not a literal or a const of the file")
     return numbers, problems
+
+
+# canonical number -> why the rv32 table lists it before the kernel answers it.
+RV32_UNSERVED: dict = {278: "getrandom is being added for both architectures (#2368)"}
+
+RV32_TKB = "kernel/lib/syscall_number_rv32.tkb"
+RV32_TABLE_RE = re.compile(r"\bSYSCALL_RV32_TABLE\s*:\s*\[u16;\s*([0-9]+)\]\s*=\s*\{([^}]*)\}")
+
+
+def rv32_table(sources: dict):
+    """The (rv32, canonical) rows of the riscv32 table, or None when the check
+    cannot read as many numbers as the table declares."""
+    found = RV32_TABLE_RE.findall(code_only(sources[RV32_TKB]))
+    if len(found) != 1:
+        return None
+    cells = [cell.strip() for cell in found[0][1].split(",") if cell.strip()]
+    if len(cells) != int(found[0][0]) or len(cells) % 2 or not all(
+            re.fullmatch(NUM, cell) for cell in cells):
+        return None
+    numbers = [to_int(cell) for cell in cells]
+    return list(zip(numbers[::2], numbers[1::2]))
 
 
 def problems(sources: dict, expected: dict = None):
@@ -234,6 +271,19 @@ def problems(sources: dict, expected: dict = None):
                          f"but {SYSCALL_TKB} has no `number == {number}` arm in "
                          f"{DISPATCH_FN} (implement it, or list it in EXPECTED_ENOSYS "
                          "with the reason)")
+    rows = rv32_table(sources)
+    if not rows:
+        found.append(f"{RV32_TKB}: SYSCALL_RV32_TABLE is not one list of as many "
+                     "numbers as it declares; the check cannot read it")
+    for number in sorted(RV32_UNSERVED):
+        if number in dispatched or number not in {row[1] for row in rows or []}:
+            found.append(f"RV32_UNSERVED lists {number}, which the kernel dispatches or "
+                         f"{RV32_TKB} does not list: stale, remove it")
+    for raw, canonical in rows or []:
+        if canonical not in dispatched and canonical not in RV32_UNSERVED:
+            found.append(f"{RV32_TKB} maps the rv32 syscall {raw} to {canonical}, "
+                         f"but {SYSCALL_TKB} has no `number == {canonical}` arm in "
+                         f"{DISPATCH_FN}: a program gets ENOSYS for a listed call")
     for number in sorted(expected):
         if number in dispatched:
             found.append(f"EXPECTED_ENOSYS lists {number}, but the kernel dispatches it: stale")
@@ -254,7 +304,9 @@ def main() -> int:
     files = {where.split(":")[0] for sites in issued.values() for where in sites}
     report_pass("guest-syscalls-dispatched",
                 f"{len(issued)} guest syscall numbers from {len(files)} files, "
-                f"all among {len(dispatched)} dispatched",
+                f"and {len(rv32_table(sources))} rows of the rv32 table, "
+                f"all among {len(dispatched)} dispatched but {len(RV32_UNSERVED)} "
+                "reviewed exception",
                 numbers=len(issued), files=len(files), dispatched=len(dispatched))
     return 0
 

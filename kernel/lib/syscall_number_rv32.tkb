@@ -34,14 +34,15 @@
 // - The list is hand-maintained against asm-generic/unistd.h; the test
 //   checks that no rv32 or canonical number appears twice and that the
 //   colliding and time32 numbers are Absent, not that the list is complete.
+//   scripts/check_guest_syscalls_dispatched.py checks that the dispatcher has
+//   an arm for every canonical number here.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 56;
+const SYSCALL_RV32_ENTRIES: usize = 53;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 112] = {
+let SYSCALL_RV32_TABLE: [u16; 106] = {
     17, 17,      // getcwd
-    23, 23,      // dup
     24, 24,      // dup3
     29, 29,      // ioctl (termios and winsize: same layout on both ABIs)
     34, 34,      // mkdirat
@@ -68,8 +69,6 @@ let SYSCALL_RV32_TABLE: [u16; 112] = {
     103, 103,    // setitimer
     124, 124,    // sched_yield
     129, 129,    // kill
-    130, 130,    // tkill
-    131, 131,    // tgkill
     132, 132,    // sigaltstack (stack_t per user ABI)
     133, 133,    // rt_sigsuspend (8-byte sigset on both)
     134, 134,    // rt_sigaction (struct sigaction per user ABI)

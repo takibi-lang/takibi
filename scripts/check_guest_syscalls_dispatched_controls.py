@@ -2,12 +2,13 @@
 """Controls for check_guest_syscalls_dispatched.py (#792)."""
 
 from control_patch import replace_once
-from check_guest_syscalls_dispatched import SYSCALL_TKB, kernel_sources, problems
+from check_guest_syscalls_dispatched import RV32_TKB, SYSCALL_TKB, kernel_sources, problems
 from pass_line import report_pass
 
 PROBE = 'kernel/arch/arm64/kernel/protocol_trace_probe.tkb'
 ASM = 'kernel/arch/arm64/kernel/signal_boundary_asm.S'
 C_WORKLOAD = 'kernel/benchmarks/service_space/workload.c'
+STATX_ARM = 'if (syscall_is_statx(number)) {'
 YIELD_ARM = 'if (number == AARCH64_NR_SCHED_YIELD) {'
 
 
@@ -58,6 +59,16 @@ def main() -> int:
         'private range no longer dispatched': {
             SYSCALL_TKB: replace_once(kernel, 'if (takibi_private_syscall(number)) {',
                                       'if (takibi_private_syscall(number + 1)) {')},
+        # #2516: statx, whose only caller is a riscv32 program, without its arm.
+        'an arm that only the rv32 table needs removed': {
+            SYSCALL_TKB: replace_once(kernel, STATX_ARM, 'if (number == 99999) {')},
+        'a listed exception that has an arm': {
+            SYSCALL_TKB: replace_once(kernel, STATX_ARM,
+                                      'if (number == 278) {}\n    ' + STATX_ARM)},
+        'a row of the rv32 table without an arm': {
+            RV32_TKB: replace_once(sources[RV32_TKB], '    414, 73 ', '    414, 72 ')},
+        'an rv32 table shorter than it declares': {
+            RV32_TKB: replace_once(sources[RV32_TKB], '    291, 291,', '    291,')},
     }
     for name, change in controls.items():
         for path, text in change.items():
