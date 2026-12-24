@@ -652,6 +652,18 @@ let unused reached (f : func) add result_error =
 let endless_entries (f : func) reached =
   let blocks = Hashtbl.create 16 in
   List.iter (fun (b : block) -> Hashtbl.replace blocks b.label b) f.blocks;
+  (* Most functions have no such loop: every block leads to an exit. *)
+  let leaves (b : block) = match b.term with
+    | Return _ | Unreachable -> true | _ -> false in
+  let escapes = Hashtbl.create 16 and changed = ref true in
+  let backward = List.rev f.blocks in
+  while !changed do
+    changed := false;
+    List.iter (fun (b : block) ->
+      if not (Hashtbl.mem escapes b.label)
+         && (leaves b || List.exists (Hashtbl.mem escapes) (successors b.term)) then begin
+        Hashtbl.replace escapes b.label (); changed := true end) backward
+  done;
   let after label =
     let seen = Hashtbl.create 16 in
     let rec visit label = List.iter (fun next ->
@@ -660,12 +672,10 @@ let endless_entries (f : func) reached =
       (successors (Hashtbl.find blocks label).term) in
     visit label; seen in
   let endless = List.filter_map (fun (b : block) ->
-    let seen = after b.label in
-    let leaves label = match (Hashtbl.find blocks label).term with
-      | Return _ | Unreachable -> true | _ -> false in
-    if Hashtbl.mem reached b.label && Hashtbl.mem seen b.label
-       && not (Hashtbl.fold (fun label () acc -> acc || leaves label) seen false)
-    then Some (b, seen) else None) f.blocks in
+    if Hashtbl.mem escapes b.label || not (Hashtbl.mem reached b.label) then None
+    else
+      let seen = after b.label in
+      if Hashtbl.mem seen b.label then Some (b, seen) else None) f.blocks in
   List.filter_map (fun ((b : block), seen) ->
     let from_outside = List.exists (fun (a : block) ->
       Hashtbl.mem reached a.label && List.mem b.label (successors a.term)

@@ -399,12 +399,15 @@ let under_guard place =
 
 (* A place and the places of the authorities it is reached with. *)
 let rec nested_places place =
-  place :: List.concat_map (function
+  if not (List.exists (function Under _ -> true | _ -> false) place.path) then [place]
+  else place :: List.concat_map (function
     | Under a -> List.concat_map nested_places (authority_places a)
     | Field _ | Index _ | Case _ | View_as _ -> []) place.path
 
-let place_operands place =
-  List.concat_map (fun place ->
+let place_operands place = match place with
+  | { root = Local _ | Global _; path = []; _ } -> []
+  | { root = Pointee o; path = []; _ } -> [o]
+  | _ -> List.concat_map (fun place ->
     (match place.root with Pointee o -> [o] | Local _ | Global _ -> [])
     @ List.filter_map (function
         | Index { index; _ } -> Some index
@@ -418,8 +421,7 @@ let op_places = function
   | _ -> []
 
 let op_operands op =
-  List.concat_map place_operands (op_places op) @
-  (match op with
+  let others = match op with
    | Storage_live _ | Storage_dead _ | Load _ | Borrow _ | Discriminant _
    | Cpu_begin _ | Cpu_end _ -> []
    | Mint (_, os) -> os
@@ -455,8 +457,11 @@ let op_operands op =
         | Io_read_span o | Io_write_span o | Io_span_length o | Io_span_end o -> [o]
         | Io_readv { fd; spans } | Io_writev { fd; spans } -> fd :: spans)
    | Call { callee; arguments; _ } ->
-       (match callee with Indirect o -> [o] | Direct _ | Extern _ -> [])
-       @ arguments)
+       (match callee with
+        | Indirect o -> o :: arguments | Direct _ | Extern _ -> arguments) in
+  match List.concat_map place_operands (op_places op) with
+  | [] -> others
+  | of_places -> of_places @ others
 
 let term_operands = function
   | Branch (o, _, _) | Switch { on = o; _ } | Return (Some o) -> [o]
