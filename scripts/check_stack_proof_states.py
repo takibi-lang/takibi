@@ -16,7 +16,8 @@ new place without reading the owner. This check pins the shape:
   reap that also took it is gone, #693 step 5);
 - the state constructors are called only from the named mint functions, and
   a token is never written as a literal anywhere else;
-- every mint function reads `stack_owner_cpu`.
+- every mint function reads `stack_owner_cpu`, itself or through its named
+  predicate, whose refusal it must return on.
 
 The same file also pins the frame handle (GitHub issue #661, #637 stage 1 group
 C). A saved exception frame is a `FrameRef`, made only by `frame_ref_from_entry`
@@ -53,6 +54,8 @@ STARTABLE_MINTS = {"scheduled_process_ready_take",
                    "scheduled_process_start_check",
                    "scheduled_process_restart_check"}
 REAPABLE_MINTS = {"scheduled_process_exited_take"}
+# The take asks the predicate that the scheduler's pick also asks (#2154).
+PREDICATES = {"scheduled_process_ready_take": "scheduled_process_ready_takeable"}
 CONSUMERS = {
     "scheduled_process_start_on": "Startable",
     "scheduled_process_reap_teardown": "Reapable",
@@ -175,6 +178,16 @@ def functions(text: str) -> dict[str, tuple[str, str]]:
     return found
 
 
+def reads_owner(table, mint: str) -> bool:
+    if "stack_owner_cpu" in table[mint][1]:
+        return True
+    predicate = PREDICATES.get(mint)
+    if predicate not in table or "stack_owner_cpu" not in table[predicate][1]:
+        return False
+    body = " ".join(table[mint][1].split())
+    return body.startswith(f"{{ if ({predicate}(guard, handle) == false) {{ return ")
+
+
 def check(text: str) -> tuple[list[str], int]:
     failures = []
     # GitHub issue #818: a signature, a constructor call or a
@@ -201,7 +214,7 @@ def check(text: str) -> tuple[list[str], int]:
     for mint in sorted(STARTABLE_MINTS | REAPABLE_MINTS):
         if mint not in table:
             failures.append(f"{mint} is missing")
-        elif "stack_owner_cpu" not in table[mint][1]:
+        elif not reads_owner(table, mint):
             failures.append(f"{mint} mints a token without reading "
                             "stack_owner_cpu")
     for state, ctor in LITERALS.items():

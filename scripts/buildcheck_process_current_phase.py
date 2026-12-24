@@ -19,10 +19,10 @@ def main():
     process = Path('kernel/kernel/process.tkb')
     source = (repo / process).read_text(encoding='ascii')
     cases = []
-    # GitHub issue #829: the block queues on a tick-wake list, so it takes
-    # the run guard first.
+    # GitHub issues #829, #2154: the block queues on a tick-wake queue and
+    # the yield on a Ready queue, so each takes the run guard first.
     for phase, transition, lead, extra in [
-            ('Running', 'scheduled_process_yield', '', ''),
+            ('Running', 'scheduled_process_yield', 'guard, ', ''),
             ('Running', 'scheduled_process_block', 'guard, ', ', ProcessWaitReason::ChildExit'),
             ('Running', 'scheduled_process_exit', '', ''),
             ('Constructing', 'scheduled_process_finish_clone', '', ', frame'),
@@ -50,12 +50,13 @@ private fn current_phase_control(
 ''', False))
     cases.append(('consume before transition', '''
 private fn current_phase_control(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         current: ProcessCurrent[process, ProcessState::Running],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Running]) -> usize {
     let pid: usize = process_fixed_pid(&scheduled_process_record_current(current).fixed);
     process_current_end(current);
-    let next = scheduled_process_yield(owner, state);
+    let next = scheduled_process_yield(guard, owner, state);
     scheduled_process_state_drop(next);
     return pid;
 }

@@ -112,6 +112,14 @@ struct ProcessStateCell {
     private value: ProcessRecordState;
 }
 
+// GitHub issue #2154: a process that has just become Ready and is on no Ready
+// queue yet. Every transition to Ready hands this out, and only the queueing
+// takes it, so a transition that forgets to queue does not compile. A Ready
+// process that is on no queue would never run again.
+private linear view ProcessReadyOwed[unit: usize];
+
+fn process_ready_owed_settle(owed: sink ProcessReadyOwed[0]) {}
+
 must_use variant ProcessWaitKeep {
     Kept;
     Refused;
@@ -165,24 +173,23 @@ fn process_state_free(cell: &mut ProcessStateCell) {
     (*cell).value = ProcessRecordState::Free;
 }
 
-// A new record: Ready when it may run at once, otherwise Constructing.
-fn process_state_new(cell: &mut ProcessStateCell, runnable_now: bool) {
-    if (runnable_now) {
-        (*cell).value = ProcessRecordState::Ready;
-    } else {
-        (*cell).value = ProcessRecordState::Constructing;
-    }
+// A new record whose first frame is not installed yet.
+fn process_state_new(cell: &mut ProcessStateCell) {
+    (*cell).value = ProcessRecordState::Constructing;
+}
+
+// A new record that may run at once.
+fn process_state_new_ready(cell: &mut ProcessStateCell) -> ProcessReadyOwed[0] {
+    (*cell).value = ProcessRecordState::Ready;
+    return view ProcessReadyOwed[0];
 }
 
 // GitHub issue #831: PID 1's first frame is installed on its own kernel
 // stack, and any CPU its mask allows may now start it.
-fn process_state_publish(cell: &mut ProcessStateCell) {
-    match (*cell).value {
-        ProcessRecordState::Constructing => {
-            (*cell).value = ProcessRecordState::Ready;
-        }
-        _ => {}
-    }
+// Its caller holds the Constructing token, so the state is Constructing.
+fn process_state_publish(cell: &mut ProcessStateCell) -> ProcessReadyOwed[0] {
+    (*cell).value = ProcessRecordState::Ready;
+    return view ProcessReadyOwed[0];
 }
 
 // A clone's frame is installed and it runs.
@@ -229,20 +236,18 @@ fn process_state_start(cell: &mut ProcessStateCell) {
 
 // The process gives up the CPU. A continuation not yet settled is owed
 // again.
-fn process_state_yield(cell: &mut ProcessStateCell) {
+fn process_state_yield(cell: &mut ProcessStateCell) -> ProcessReadyOwed[0] {
     let prior = (*cell).value;
     match prior {
         ProcessRecordState::Resuming(child) => {
             (*cell).value = ProcessRecordState::ReadyWait4(child);
-            return;
         }
         ProcessRecordState::ResumingExt2Limited(reason) => {
             process_state_yield_ext2(cell, reason);
-            return;
         }
-        _ => {}
+        _ => { (*cell).value = ProcessRecordState::Ready; }
     }
-    (*cell).value = ProcessRecordState::Ready;
+    return view ProcessReadyOwed[0];
 }
 
 // The one place a process becomes Blocked: state and reason change
@@ -253,7 +258,7 @@ fn process_state_block(cell: &mut ProcessStateCell, reason: ProcessWaitReason) {
 
 // Preserve a drain continuation's scheduling restriction until commit.
 // A wake leaves nothing pending.
-fn process_state_wake(cell: &mut ProcessStateCell) {
+fn process_state_wake(cell: &mut ProcessStateCell) -> ProcessReadyOwed[0] {
     match (*cell).value {
         ProcessRecordState::Blocked(reason) => {
             if (process_wait_uses_ext2_limited_resume(reason)) {
@@ -264,6 +269,7 @@ fn process_state_wake(cell: &mut ProcessStateCell) {
         }
         _ => { (*cell).value = ProcessRecordState::Ready; }
     }
+    return view ProcessReadyOwed[0];
 }
 
 fn process_state_commit_ext2_limited(cell: &mut ProcessStateCell) {
@@ -277,8 +283,10 @@ fn process_state_commit_ext2_limited(cell: &mut ProcessStateCell) {
 
 // A ChildExit waiter woken by `child` that cannot be resumed now: it stays
 // Ready with its wait4 pending, and names the child.
-fn process_state_wake_keeping_wait4(cell: &mut ProcessStateCell, child: usize) {
+fn process_state_wake_keeping_wait4(cell: &mut ProcessStateCell, child: usize)
+        -> ProcessReadyOwed[0] {
     (*cell).value = ProcessRecordState::ReadyWait4(child);
+    return view ProcessReadyOwed[0];
 }
 
 // A pending wait4 continuation is consumed: a Ready parent stays Ready and a
@@ -315,7 +323,7 @@ fn process_state_probe_ready_wait4(cell: &mut ProcessStateCell, child: usize)
 }
 
 // Boot probe only: the negative control that republishes a Constructing
-// record as Ready, and puts it back.
+// record as Ready, and puts it back. The probe queues the record itself.
 #[test_only]
 fn process_state_probe_set(cell: &mut ProcessStateCell, kind: ProcessSlotState) {
     match kind {

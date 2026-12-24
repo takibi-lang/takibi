@@ -235,7 +235,7 @@ fn fd_refcount_contention_probe() -> bool !{unsafe} {
         // Keep the successfully published fixture for the same subsequent
         // table reset as before, returning its reservation to Ready.
         let run_guard = process_run_lock();
-        let ready = scheduled_process_yield(owner, running);
+        let ready = scheduled_process_yield(run_guard, owner, running);
         scheduled_process_release(owner, ready);
         process_run_unlock(run_guard);
         // The object needs a real descriptor holding it before any

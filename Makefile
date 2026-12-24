@@ -628,6 +628,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/workload_evidence.tkb \
 	kernel/kernel/workload_profile.tkb \
 	kernel/lib/peer_tick_window.tkb \
+	kernel/lib/tick_wheel.tkb \
 	kernel/lib/peer_round.tkb \
 	kernel/lib/byte_slice.tkb \
 	kernel/lib/diagnostic_ring.tkb \
@@ -754,7 +755,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue slide_deck
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -808,6 +809,8 @@ $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: LINUX_USER_EXTRA_SRCS := kernel/kernel/wait_status.tkb
 $(LINUX_USER_DIR)/signal_probe_gate/signal_probe_gate_exe.o: kernel/lib/signal_probe_gate.tkb
 $(LINUX_USER_DIR)/signal_probe_gate/signal_probe_gate_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/signal_probe_gate.tkb
+$(LINUX_USER_DIR)/tick_wheel/tick_wheel_exe.o: kernel/lib/tick_wheel.tkb
+$(LINUX_USER_DIR)/tick_wheel/tick_wheel_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/tick_wheel.tkb
 $(LINUX_USER_DIR)/wait_queue/wait_queue_exe.o: kernel/lib/wait_queue.tkb
 $(LINUX_USER_DIR)/wait_queue/wait_queue_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/wait_queue.tkb
 # GitHub issue #470: the kernel's device-tree reader, run against a blob
