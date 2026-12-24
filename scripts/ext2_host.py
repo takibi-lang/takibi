@@ -157,9 +157,11 @@ def run_program(image, lines, exe=EXE):
     return (status, mount_free, results, stdout)."""
     script = f"mkdir {ROOT}\n" + "".join(line + "\n" for line in lines) + "sync\n"
     fd = os.open(image, os.O_RDWR)
+    # 3 is named too: a caller that holds fd 3 makes fd another number, and
+    # what pass_fds does not name is closed after the dup2.
     try:
         done = subprocess.run([exe], input=script.encode(), capture_output=True,
-                              pass_fds=(fd,), timeout=TIMEOUT,
+                              pass_fds=(fd, 3), timeout=TIMEOUT,
                               preexec_fn=lambda: os.dup2(fd, 3))
     finally:
         os.close(fd)
@@ -461,7 +463,7 @@ def run_mount_driver_controls(image):
     fd = os.open(image, os.O_RDWR)
     try:
         done = subprocess.run([EXE], input=b"mount-driver\n", capture_output=True,
-                              pass_fds=(fd,), timeout=TIMEOUT,
+                              pass_fds=(fd, 3), timeout=TIMEOUT,
                               preexec_fn=lambda: os.dup2(fd, 3))
     finally:
         os.close(fd)
