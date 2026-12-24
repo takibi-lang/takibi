@@ -5655,7 +5655,11 @@ field to have been assigned through the token on every path reaching it**
 or `match` counts a field only if every arm that falls through assigns it,
 and an arm that returns is not counted. A loop body may run no times, so
 what it assigns does not count after it. `publish_abandon` requires
-nothing. An array field is exempt, because it is written element by element
+nothing. The check follows a token only under the name it was begun with, in
+`let w = publish_begin(...)` or a later `w = publish_begin(...)`. A commit of
+a token that was renamed, or that came out of a call, a tuple, a variant, a
+`match` or a generic parameter, is refused (GitHub issue #2159). An array
+field is exempt, because it is written element by element
 and usually in a loop. Its unwritten elements read as the scrub leaves them,
 and a record carrying one says how much of it is meaningful in a scalar
 field, which is required. That exemption is why the scrub stays: it is what
@@ -5765,7 +5769,8 @@ position; `protocol` itself is the one contextual keyword.
   TLA+ model: it checks region authority only, and says nothing about the
   data.
 - `init Name;` -- exactly one parameterless initial state, holding the whole
-  region as CPU-available authority.
+  region as CPU-available authority. A `device` state is refused here
+  (GitHub issue #2194).
 - `transition name(Input[args], Witness[args]) mods -> Alt | Label(Alt);` --
   consumes one input state and produces exactly one of the alternatives; the
   grammar has no way to drop or duplicate the retained region. A result
@@ -5778,7 +5783,19 @@ position; `protocol` itself is the one contextual keyword.
   bound by its subject. `completes` ends device access (only on a `device`
   subject), `quiesces` ends it for a stop/reset, and an unmarked outcome is
   not evidence about the span. A transition's witness must be an outcome
-  observed on that transition's own input state, with the same arguments.
+  observed on that transition's own input state, with the same arguments:
+  each one must be the input's argument at the position that the observation
+  names (GitHub issue #2329). The names may differ, so after `observe
+  arrival(Fly[req, prev]) -> Done[req] completes`, a transition may take
+  `(Fly[a, z], Done[a])` but not `(Fly[a, z], Done[z])`.
+- An observation only borrows the owner, so it can be made twice and leave a
+  spare witness. A `completes` or `quiesces` witness of a `device` state must
+  therefore not fit a later request (GitHub issue #2185): if the edges can
+  give the region to the device again and come back to that state with every
+  identity that the witness names in its old place, the declaration is
+  refused at the edge that gives it again. Write `fresh` for one of them. An
+  edge between two `device` states that consumes such a witness counts as
+  giving the region again.
 - `transition name(Input[args], Witness[args], x: T, ...)` and `observe
   name(Subject[args], x: T, ...)` (GitHub issue #1159) -- after the subject
   (and a transition's optional witness) an action may take value arguments,
@@ -6010,7 +6027,9 @@ is accepted only in a file named by `--device-semantics-file <path>`: its
 byte extent must be whole cache lines, and every region that reaches
 `P_init` must start on a line: the compiler follows each region argument
 from `P_init` back through direct calls to where its identity and element
-offset are concrete (GitHub issue #779), and requires that identity to be
+offset are concrete (GitHub issue #779), also when the region travels inside
+an owner struct, a variant or another protocol's owner (GitHub issue #2189),
+and requires that identity to be
 a region backing global declared `align(L)` for the line size L and the
 offset, in bytes, to be a multiple of L. A region split from a larger one
 at constant points is accepted when it starts on a line; one whose identity

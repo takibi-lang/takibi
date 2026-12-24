@@ -2919,85 +2919,182 @@ let publish_required_fields record =
    field was published as the scrub's zero, indistinguishable from a zero
    the writer meant.
 
-   A token cannot leave the function that began it -- its type name is not
-   one a parameter can spell -- so one walk per function body sees
-   everything that happens to it. State per live token: the fields assigned
-   on every path so far. An `if` or `match` merges its arms by
-   intersection; an arm that returns reaches nothing after it and is left
-   out. A loop body may run no times, so what it assigns does not survive
-   it, though a commit inside it is checked against what the body did.
-   publish_abandon has no requirement: abandoning says the record is not
-   being published. *)
-let check_publish_definite_assignment (body : Ast.stmt list) =
-  let arm_body = function
-    | Ast.ArmVariant (_, _, _, b) | Ast.ArmWild b | Ast.ArmMiss b | Ast.ArmIntLit (_, b)
-    | Ast.ArmByteSliceLit (_, b) -> b
+   The walk follows a token only under the name it was begun with, and it is
+   closed: a commit of anything it does not follow is an error, never a
+   commit without a check (GitHub issue #2159). A token's type name is not one
+   a parameter can spell, but a generic parameter, another binding, a tuple or
+   a variant can carry one. State per binding: [Begun], the fields assigned on
+   every path so far; or [Moved_in], a value from elsewhere. A binding that was
+   committed or abandoned is absent, and the linear pass has already refused
+   its use.
+
+   An `if` or `match` merges its arms by intersection; an arm that returns
+   reaches nothing after it and is left out. A loop body starts from what
+   holds at entry and at the end of every earlier turn. The code after a loop
+   starts from the loop's condition or from a `break`. publish_abandon has no
+   requirement: abandoning says the record is not being published. *)
+type publish_token =
+  | Begun of string * StringSet.t  (* record type, fields assigned *)
+  | Moved_in
+
+let check_publish_definite_assignment (fdef : Ast.func) =
+  let arm_parts = function
+    | Ast.ArmVariant (_, _, Some (Ast.PayloadBind (n, _)), b) -> ([n], b)
+    | Ast.ArmVariant (_, _, _, b) | Ast.ArmWild b | Ast.ArmMiss b
+    | Ast.ArmIntLit (_, b) | Ast.ArmByteSliceLit (_, b) -> ([], b)
   in
-  let merge results =
-    match List.filter (fun (_, dead) -> not dead) results with
-    | [] -> (StringMap.empty, true)
-    | (first, _) :: rest ->
-        (List.fold_left (fun acc (m, _) ->
-           StringMap.merge (fun _ a b -> match a, b with
-             | Some (r, s1), Some (_, s2) -> Some (r, StringSet.inter s1 s2)
-             | Some x, None | None, Some x -> Some x
-             | None, None -> None) acc m) first rest, false)
+  (* [None] is a point that no path reaches. *)
+  let merge a b = match a, b with
+    | None, x | x, None -> x
+    | Some a, Some b ->
+        Some (IntMap.union (fun _ x y -> match x, y with
+          | Begun (record, s1), Begun (_, s2) ->
+              Some (Begun (record, StringSet.inter s1 s2))
+          | Moved_in, _ | _, Moved_in -> Some Moved_in) a b)
   in
-  let rec walk env stmts =
-    List.fold_left (fun (env, dead) s ->
-      if dead then (env, dead) else walk_stmt env s) (env, false) stmts
-  and walk_stmt env (s : Ast.stmt) = match s.desc with
+  let same = Option.equal (IntMap.equal (fun x y -> match x, y with
+    | Begun (r1, s1), Begun (r2, s2) -> r1 = r2 && StringSet.equal s1 s2
+    | Moved_in, Moved_in -> true
+    | _ -> false)) in
+  (* States are kept per binding, not per name: [scope] says which binding a
+     name means here, so an inner `let w` neither ends nor changes what is
+     known of the outer one. *)
+  let next_binding = ref 0 in
+  let bind (scope, env) name state =
+    incr next_binding;
+    (StringMap.add name !next_binding scope, IntMap.add !next_binding state env) in
+  let bind_moved scope env names =
+    List.fold_left (fun at n -> bind at n Moved_in) (scope, env) names in
+  let begun (e : Ast.expr) = match e.desc with
+    | Ast.Call ("publish_begin", _) ->
+        (match Hashtbl.find_opt publish_begin_record e.loc with
+         | Some record -> Begun (record, StringSet.empty)
+         | None -> Moved_in)
+    | _ -> Moved_in
+  in
+  let state_of scope env w =
+    Option.bind (StringMap.find_opt w scope) (fun id -> IntMap.find_opt id env) in
+  let commit scope env (e : Ast.expr) (token : Ast.expr) =
+    let followed = match token.desc with
+      | Ast.Var w -> state_of scope env w
+      | _ -> None in
+    match followed with
+    | Some (Begun (record, set)) ->
+        let missing = List.filter (fun f -> not (StringSet.mem f set))
+            (publish_required_fields record) in
+        if missing <> [] then
+          raise (TypeError (e.loc, Printf.sprintf
+            "publish_commit publishes '%s' with payload field%s %s not \
+             assigned on every path to it: a forgotten field would be \
+             published as publish_begin's zero, which no reader can tell \
+             from a zero that was meant. Assign %s through the token on \
+             every path, or publish_abandon the record"
+            record (if List.length missing = 1 then "" else "s")
+            (String.concat ", " (List.map (fun f -> "'" ^ f ^ "'") missing))
+            (if List.length missing = 1 then "it" else "them")))
+    | Some Moved_in | None ->
+        raise (TypeError (e.loc,
+          "publish_commit takes a token that was not begun under this name, \
+           so its payload fields cannot be checked: write \
+           `let w = publish_begin(&record);` and commit `w` itself in the \
+           same function (GitHub issue #2159)"))
+  in
+  (* Operands in the order they run, then the operation. *)
+  let rec expr scope env (e : Ast.expr) = match e.desc with
+    | Ast.BinOp ((Ast.And | Ast.Or), a, b) ->
+        let left = expr scope env a in
+        Option.get (merge (Some left) (Some (expr scope left b)))
+    | _ ->
+        let env = List.fold_left (fun env operand -> match operand with
+          | Ast.Value x | Ast.Place x | Ast.Target x -> expr scope env x)
+          env (Ast.operands e) in
+        let set w state = match StringMap.find_opt w scope with
+          | Some id -> IntMap.add id state env
+          | None -> env in
+        let consumed w = match StringMap.find_opt w scope with
+          | Some id -> IntMap.remove id env
+          | None -> env in
+        (match e.desc with
+         | Ast.Assign ({ desc = Ast.FieldGet ({ desc = Ast.Var w; _ }, f); _ }, _) ->
+             (match state_of scope env w with
+              | Some (Begun (record, fields)) ->
+                  set w (Begun (record, StringSet.add f fields))
+              | Some Moved_in | None -> env)
+         | Ast.Assign ({ desc = Ast.Var w; _ }, value) -> set w (begun value)
+         (* A pointer to the binding can replace the token in it. *)
+         | Ast.AddrOf { desc = Ast.Var w; _ } -> set w Moved_in
+         | Ast.Call ("publish_commit", token :: _) ->
+             commit scope env e token;
+             (match token.desc with Ast.Var w -> consumed w | _ -> env)
+         | Ast.Call ("publish_abandon", { desc = Ast.Var w; _ } :: _) -> consumed w
+         | _ -> env)
+  in
+  let breaks = ref None and continues = ref None in
+  let rec block scope env stmts =
+    snd (List.fold_left (fun (scope, env) s -> match env with
+      | None -> (scope, None)
+      | Some env -> stmt scope env s) (scope, Some env) stmts)
+  and arms scope env l =
+    List.fold_left (fun acc arm ->
+      let (names, body) = arm_parts arm in
+      let (scope, env) = bind_moved scope env names in
+      merge acc (block scope env body)) None l
+  (* [enter] runs before every turn; its result is also the way out. *)
+  and loop scope env enter names body =
+    let outer_breaks = !breaks and outer_continues = !continues in
+    (* The bindings of one turn are gone at its end. *)
+    let known = env in
+    let close = Option.map (IntMap.filter (fun id _ ->
+      StringMap.exists (fun _ id' -> id' = id) scope || IntMap.mem id known)) in
+    let rec turn head =
+      breaks := None; continues := None;
+      let entered = enter head in
+      let (inner, start) = bind_moved scope entered names in
+      let last = block inner start body in
+      let next = merge (Some head) (close (merge last !continues)) in
+      if same next (Some head) then close (merge (Some entered) !breaks)
+      else turn (Option.get next)
+    in
+    let after = turn env in
+    breaks := outer_breaks; continues := outer_continues;
+    after
+  and stmt scope env (s : Ast.stmt) =
+    let same_scope env = (scope, env) in
+    match s.desc with
     | Ast.Let (_, name, _, init, _) ->
-        let env = StringMap.remove name env in
-        (match init with
-         | Some ({ desc = Ast.Call ("publish_begin", _); _ } as call) ->
-             (match Hashtbl.find_opt publish_begin_record call.loc with
-              | Some record ->
-                  (StringMap.add name (record, StringSet.empty) env, false)
-              | None -> (env, false))
-         | _ -> (env, false))
-    | Ast.LetTuple (names, _) ->
-        (List.fold_left (fun env n -> StringMap.remove n env) env names, false)
-    | Ast.LetMatch (_, name, _, _, arms) ->
-        let (env, dead) = merge (List.map (fun a -> walk env (arm_body a)) arms) in
-        (StringMap.remove name env, dead)
-    | Ast.Expr e -> (walk_expr env e, false)
-    | Ast.Return _ -> (env, true)
-    | Ast.Block b | Ast.UnsafeBlock b -> walk env b
-    | Ast.If (_, yes, no) -> merge [walk env yes; walk env no]
-    | Ast.Match (_, arms) -> merge (List.map (fun a -> walk env (arm_body a)) arms)
-    | Ast.While (_, loop) | Ast.For (_, _, _, _, loop)
-    | Ast.ForEach (_, _, loop) ->
-        ignore (walk env loop);
-        (env, false)
-    | _ -> (env, false)
-  and walk_expr env (e : Ast.expr) = match e.desc with
-    | Ast.Assign ({ desc = Ast.FieldGet ({ desc = Ast.Var w; _ }, f); _ }, _) ->
-        (match StringMap.find_opt w env with
-         | Some (record, set) -> StringMap.add w (record, StringSet.add f set) env
-         | None -> env)
-    | Ast.Call ("publish_commit", { desc = Ast.Var w; _ } :: _) ->
-        (match StringMap.find_opt w env with
-         | Some (record, set) ->
-             let missing = List.filter (fun f -> not (StringSet.mem f set))
-                 (publish_required_fields record) in
-             if missing <> [] then
-               raise (TypeError (e.loc, Printf.sprintf
-                 "publish_commit publishes '%s' with payload field%s %s not \
-                  assigned on every path to it: a forgotten field would be \
-                  published as publish_begin's zero, which no reader can tell \
-                  from a zero that was meant. Assign %s through the token on \
-                  every path, or publish_abandon the record"
-                 record (if List.length missing = 1 then "" else "s")
-                 (String.concat ", " (List.map (fun f -> "'" ^ f ^ "'") missing))
-                 (if List.length missing = 1 then "it" else "them")));
-             StringMap.remove w env
-         | None -> env)
-    | Ast.Call ("publish_abandon", { desc = Ast.Var w; _ } :: _) ->
-        StringMap.remove w env
-    | _ -> env
+        let env = Option.fold ~none:env ~some:(expr scope env) init in
+        let (scope, env) = bind (scope, env) name
+            (Option.fold ~none:Moved_in ~some:begun init) in
+        (scope, Some env)
+    | Ast.LetTuple (names, e) ->
+        let (scope, env) = bind_moved scope (expr scope env e) names in
+        (scope, Some env)
+    | Ast.LetMatch (_, name, _, e, l) ->
+        (match arms scope (expr scope env e) l with
+         | None -> (scope, None)
+         | Some env ->
+             let (scope, env) = bind (scope, env) name Moved_in in
+             (scope, Some env))
+    | Ast.Expr e | Ast.Yield e | Ast.StaticAssert (e, _) ->
+        same_scope (Some (expr scope env e))
+    | Ast.Return e -> ignore (Option.map (expr scope env) e); same_scope None
+    | Ast.Break -> breaks := merge !breaks (Some env); same_scope None
+    | Ast.Continue -> continues := merge !continues (Some env); same_scope None
+    | Ast.Block b | Ast.UnsafeBlock b -> same_scope (block scope env b)
+    | Ast.If (c, yes, no) ->
+        let env = expr scope env c in
+        same_scope (merge (block scope env yes) (block scope env no))
+    | Ast.Match (e, l) -> same_scope (arms scope (expr scope env e) l)
+    | Ast.While (c, body) ->
+        same_scope (loop scope env (fun env -> expr scope env c) [] body)
+    | Ast.For (n, _, lo, hi, body) ->
+        same_scope (loop scope (expr scope (expr scope env lo) hi) Fun.id [n] body)
+    | Ast.ForEach (n, e, body) ->
+        same_scope (loop scope (expr scope env e) Fun.id [n] body)
   in
-  ignore (walk StringMap.empty body)
+  let (scope, env) =
+    bind_moved StringMap.empty IntMap.empty (List.map fst fdef.params) in
+  ignore (block scope env fdef.body)
 
 let is_linear_ptr_ty t = match repr t with
   | TPtr (TStruct n) | TRefMut (TStruct n) -> StringSet.mem n !linear_opaque_names
@@ -18936,7 +19033,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* GitHub issue #476: after the linear pass has proved every token is
      consumed on every path, prove each commit saw every field written. *)
   List.iter (function
-    | Ast.FuncDef f -> check_publish_definite_assignment f.Ast.body
+    | Ast.FuncDef f -> check_publish_definite_assignment f
     | _ -> ()) prog;
   (* Effects are checker-only facts. Operational call effects are transitive properties of
      direct calls and effect-contracted indirect calls; `interrupt` and

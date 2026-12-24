@@ -60,6 +60,9 @@ type state = {
 type outcome = {
   o_name : string;
   o_args : string list;
+  o_positions : int list;
+  (* The subject's parameter that each argument names, by position: the
+     observation and a transition may give one parameter different names. *)
   o_subject : string;
   o_effect : [ `Plain | `Completes | `Quiesces | `Snapshot ];
 }
@@ -183,6 +186,68 @@ let state_directions loc (p : t) =
             and rx; give each direction its own state" n) all;
       List.sort_uniq compare all
 
+(* GitHub issue #2185: an observation only borrows the owner, so a program
+   can hold several witnesses of one request. A spare one must not fit a
+   later publication, so between two publications that the same witness could
+   finish, one of the identities it names must be new.
+
+   For each finishing outcome of a device state, follow the identities it
+   names along the edges, from the observed state on. [held] has, for each
+   argument, the positions of the current state that still carry it. If a path
+   gives the region to the device again and comes back to the observed state
+   with every identity in its old position, the old witness fits: the
+   declaration is refused at the edge that published again. An edge between
+   device states that consumes a finishing witness counts as such an edge,
+   because the request it completed is over. *)
+let check_stale_witness (d : protocol_decl) states outcomes =
+  let device n = (List.find (fun s -> s.s_name = n) states).s_device in
+  let ends o = o.o_effect = `Completes || o.o_effect = `Quiesces in
+  let edges = List.concat_map (function
+    | PTransition (n, (input : proto_ref), witness, _, alts, _, tloc) ->
+        let bound = List.map fst input.pr_args in
+        let finished = match witness with
+          | None -> false
+          | Some (w : proto_ref) ->
+              ends (List.find (fun o -> o.o_name = w.pr_name) outcomes) in
+        List.map (fun a ->
+          let target = a.pa_state in
+          let sources = List.map (fun (x, fresh) ->
+            if fresh then None else List.find_index (String.equal x) bound)
+            target.pr_args in
+          let again = device target.pr_name
+            && (finished || not (device input.pr_name)) in
+          (input.pr_name, target.pr_name, sources,
+           if again then Some (n, tloc) else None)) alts
+    | _ -> []) d.proto_items in
+  List.iter (fun o ->
+    if ends o && device o.o_subject then begin
+      let seen = Hashtbl.create 16 in
+      let rec follow at held published =
+        match published with
+        | Some (n, tloc) when at = o.o_subject
+            && List.for_all2 List.mem o.o_positions held ->
+            fail tloc "transition '%s' gives the region to the device again \
+              under the same '%s', so a witness '%s' kept from the earlier \
+              request would end the new one; write 'fresh' for a new identity"
+              n (String.concat "', '" o.o_args) o.o_name
+        | _ ->
+            let key = (at, held, published <> None) in
+            if not (Hashtbl.mem seen key) then begin
+              Hashtbl.add seen key ();
+              List.iter (fun (from, target, sources, again) ->
+                if from = at then begin
+                  let held = List.map (fun positions ->
+                    List.concat (List.mapi (fun i source -> match source with
+                      | Some p when List.mem p positions -> [ i ]
+                      | _ -> []) sources)) held in
+                  if not (List.mem [] held) then
+                    follow target held
+                      (if again <> None then again else published)
+                end) edges
+            end in
+      follow o.o_subject (List.map (fun p -> [ p ]) o.o_positions) None
+    end) outcomes
+
 (* Validate one declaration into the checked representation. *)
 let validate (d : protocol_decl) : t =
   let loc = d.proto_loc in
@@ -246,6 +311,13 @@ let validate (d : protocol_decl) : t =
         let s = find_state r.pr_loc r.pr_name in
         if s.s_params <> [] then
           fail r.pr_loc "initial state '%s' cannot take parameters" s.s_name;
+        (* GitHub issue #2194: P_init publishes nothing and P_release asks
+           for no witness, so the region must be the CPU's here. *)
+        if s.s_device then
+          fail r.pr_loc "initial state '%s' cannot be a 'device' state: the \
+            region enters the protocol from the CPU and is released to it \
+            without a witness; start in a CPU state and publish with a \
+            transition" s.s_name;
         s.s_name
     | [] -> fail loc "protocol '%s' has no 'init' state" d.proto_name
     | _ -> fail loc "protocol '%s' has more than one 'init' state" d.proto_name in
@@ -289,6 +361,8 @@ let validate (d : protocol_decl) : t =
           if List.exists (fun st -> st.s_name = r.pr_name) states then
             fail r.pr_loc "outcome '%s' has the name of a state" r.pr_name;
           { o_name = r.pr_name; o_args = List.map fst r.pr_args;
+            o_positions = List.map (fun (a, _) ->
+              Option.get (List.find_index (String.equal a) bound)) r.pr_args;
             o_subject = s.s_name; o_effect = eff }) outs
     | _ -> []) d.proto_items in
   check_distinct loc "observation outcome" (List.map (fun o -> o.o_name) outcomes);
@@ -359,6 +433,15 @@ let validate (d : protocol_decl) : t =
                 if f || not (List.mem a bound) then
                   fail w.pr_loc "witness argument '%s' is not bound by the \
                     input state" a) w.pr_args;
+              (* GitHub issue #2329: the witness is about the parameter that
+                 the observation named, not about any bound name. *)
+              List.iter2 (fun (a, _) position ->
+                let expected = List.nth bound position in
+                if a <> expected then
+                  fail w.pr_loc "witness argument '%s' of transition '%s' \
+                    must be '%s': '%s' is observed about parameter %d of \
+                    state '%s'" a n expected o.o_name (position + 1) s.s_name)
+                w.pr_args o.o_positions;
               if o.o_effect = `Snapshot then
                 fail w.pr_loc "transition '%s' consumes snapshot '%s': a snapshot \
                   is released through its own generated function, not a \
@@ -426,6 +509,7 @@ let validate (d : protocol_decl) : t =
                t_alts = alts; t_split = split; t_prepared = prepared;
                t_edge = edge }
     | _ -> None) d.proto_items in
+  check_stale_witness d states outcomes;
   (* Only transitions produce states: an unreachable state would need an
      outside constructor, which the declaration does not have. *)
   let rec reach seen = function

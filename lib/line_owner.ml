@@ -13,8 +13,8 @@
    - the `__protocol_dma_own_lines(memory)` call in each generated P_init,
      with the region type's identity and offset statics in terms of
      P_init's own signature parameters (`b`, `b__off`), and
-   - every call of a function whose parameters carry a region type, with
-     the callee's signature statics and the call's instantiated ones.
+   - every direct call, with the callee's signature statics and the call's
+     instantiated ones.
    After every body is inferred (the static variables are solved), [solve]
    carries each requirement from callee to caller through those calls.
    A requirement whose statics end in a global and a constant reaches its
@@ -60,15 +60,6 @@ let reset () =
   Hashtbl.reset values;
   Hashtbl.reset Device_protocol_registry.reaching
 
-let rec mentions_region t =
-  match repr t with
-  | TIndexedStruct (n, _) ->
-      String.length n > 8 && String.sub n 0 8 = "region__"
-  | TFun (ps, _, _, _) -> List.exists mentions_region ps
-  | TTuple ts -> List.exists mentions_region ts
-  | TPtr t | TRef t | TRefMut t -> mentions_region t
-  | _ -> false
-
 let record_signature key (scope : static_scope) =
   let names = Hashtbl.create 8 in
   Hashtbl.iter (fun name term ->
@@ -79,9 +70,12 @@ let record_signature key (scope : static_scope) =
 
 let record_seed key b o proto loc = seeds := (key, b, o, proto, loc) :: !seeds
 
+(* Every direct call is recorded: the region may travel inside an owner
+   struct, a variant or another protocol's owner, whose type names its identity
+   and offset too (GitHub issue #2189). [solve] looks only at the calls of a
+   function that has a requirement. *)
 let record_call ~caller ~callee loc ~formal ~actual =
-  if mentions_region formal then
-    calls := { caller; callee; loc; formal; actual } :: !calls
+  calls := { caller; callee; loc; formal; actual } :: !calls
 
 let record_value name loc =
   if not (Hashtbl.mem values name) then Hashtbl.replace values name loc

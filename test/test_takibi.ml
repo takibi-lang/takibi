@@ -26916,6 +26916,60 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
             publish_commit(w, 1);
           }" ());
 
+  (* The check follows a token under the name it was begun with, and refuses
+     a commit of anything else instead of skipping it. *)
+  Alcotest.test_case
+    "issue #2159: every commit is checked, however the token reaches it"
+    `Quick
+    (fun () ->
+       let record =
+         "struct publish Ev { seq: usize; cpu: usize; ok: bool; }
+          let mut ev: Ev;
+          let mut other: Ev;
+          generic variant Maybe2159(T: type) { Nothing; Just(T); }
+          " in
+       let missing = "not assigned on every path" in
+       let moved = "not begun under this name" in
+       let full = "w.cpu = 1; w.ok = true; " in
+       List.iter (fun (what, body) ->
+         expect_type_error what (record ^ "fn issue2159(n: usize) { " ^ body ^ " }") ())
+         [ missing, "let w = publish_begin(&ev);
+             match n { 0 => { publish_commit(w, 1) } _ => { publish_abandon(w) } }";
+           missing, "let w = publish_begin(&ev); { let w: usize = 1; } publish_commit(w, 3);";
+           missing, "let mut w = publish_begin(&ev); " ^ full ^ "publish_commit(w, 5);
+             w = publish_begin(&ev); publish_commit(w, 6);";
+           missing, "let mut w = publish_begin(&ev); " ^ full ^ "
+             { publish_commit(w, 1); w = publish_begin(&ev); let w: usize = 1; }
+             publish_commit(w, 2);";
+           (* The second turn commits what the first turn began. *)
+           missing, "let mut w = publish_begin(&ev); " ^ full ^ "
+             for i: i32 in 0..<2 { publish_commit(w, 1); w = publish_begin(&ev); }
+             publish_abandon(w);";
+           moved, "let w = publish_begin(&ev); let v = w; publish_commit(v, 2);";
+           moved, "publish_commit(publish_begin(&ev), 4);";
+           moved, "let (w, k) = (publish_begin(&ev), 5 as usize); publish_commit(w, k);";
+           moved, "let w = match n { 0 => { publish_begin(&ev) } _ => { publish_begin(&other) } };
+             publish_commit(w, 7);";
+           moved, "match Maybe2159::Just(publish_begin(&ev)) {
+               Maybe2159::Just(w) => { publish_commit(w, 8); } Maybe2159::Nothing => {} }" ];
+       List.iter (fun body ->
+         expect_ok (record ^ "fn issue2159(n: usize) { " ^ body ^ " }") ())
+         [ "let w = publish_begin(&ev); " ^ full ^ "
+             match n { 0 => { publish_commit(w, 1) } _ => { publish_abandon(w) } }";
+           "let w = publish_begin(&ev); { w.cpu = 1; let w: usize = 1; }
+             w.ok = true; publish_commit(w, 1);";
+           "let mut w = publish_begin(&ev);
+             for i: i32 in 0..<2 { " ^ full ^ "publish_commit(w, 1); w = publish_begin(&ev); }
+             publish_abandon(w);" ];
+       (* Each instance of a generic function is checked for its own record. *)
+       expect_type_error "payload field 'b' not assigned"
+         "struct publish A { seq: usize; a: usize; }
+          struct publish B { seq: usize; a: usize; b: usize; }
+          let mut x: A; let mut y: B;
+          fn put(T: type, r: &mut T) {
+            let w = publish_begin(r); w.a = 1; publish_commit(w, 1); }
+          fn go() { put(&y); put(&x); }" ());
+
   Alcotest.test_case
     "issue #299: the operations reject wrong arities and wrong arguments"
     `Quick
@@ -39844,6 +39898,69 @@ let protocol_tests = [
        "leaves device state 'InFlight' for 'Ready'");
   Alcotest.test_case "missing initial state" `Quick
     (protocol_mutant ~sub:"init Ready;" ~by:"" "has no 'init' state");
+  Alcotest.test_case "issue #2194: a device state is not initial" `Quick
+    (fun () ->
+      expect_type_error "initial state 'Live' cannot be a 'device' state"
+        (protocol_src "state Live device; init Live;
+           observe quiet(Live) -> Quiet quiesces | Busy;
+           transition go(Live) -> Live;
+           property disjoint; model cells 2;") ());
+  (* GitHub issue #2329: the witness is about the parameter that the
+     observation named, whatever each side calls it. *)
+  Alcotest.test_case "issue #2329: a witness about another parameter" `Quick
+    (fun () ->
+      let body take = "state Ready access write; state Filled[g] access write;
+          state Fly[req, prev] device; init Ready;
+          transition first(Ready) -> Filled[fresh g];
+          transition post(Filled[prev]) -> Fly[fresh req, prev];
+          observe arrival(Fly[req, prev]) -> Done[req] completes | Not;
+          transition take(" ^ take ^ ";
+          property disjoint; model cells 1;" in
+      let refused fragment take =
+        expect_type_error fragment (protocol_src (body take)) () in
+      refused "witness argument 'prev' of transition 'take' must be 'req'"
+        "Fly[req, prev], Done[prev]) -> Filled[req]";
+      refused "witness argument 'z' of transition 'take' must be 'a'"
+        "Fly[a, z], Done[z]) -> Filled[a]";
+      refused "witness argument 'req' of transition 'take' must be 'prev'"
+        "Fly[prev, req], Done[req]) -> Filled[prev]";
+      ignore (Protocol_decl.extract
+        (parse (protocol_src (body "Fly[a, z], Done[a]) -> Filled[a]")))));
+  (* GitHub issue #2185: an observation can be made twice, so a spare witness
+     must not fit a later publication. *)
+  Alcotest.test_case "issue #2185: publishing again under a finished identity" `Quick
+    (fun () ->
+      let body items = "state Ready access write; state Filled[g] access write;
+          state Fly[req, prev] device; init Ready;
+          transition first(Ready) -> Filled[fresh g];
+          transition post(Filled[g]) -> Fly[fresh req, g];
+          transition drop(Filled[g]) -> Ready;
+          " ^ items ^ " property disjoint; model cells 1;" in
+      let refused edge items =
+        expect_type_error ("transition '" ^ edge ^
+            "' gives the region to the device again under the same")
+          (protocol_src (body items)) () in
+      let accepted items =
+        ignore (Protocol_decl.extract (parse (protocol_src (body items)))) in
+      let done_req = "observe arrival(Fly[req, prev]) -> Done[req] completes | Not;" in
+      let take = "transition take(Fly[req, prev], Done[req]) -> Filled[req];" in
+      accepted (done_req ^ take);
+      refused "repost" (done_req ^ take ^
+        "transition repost(Filled[g]) -> Fly[g, fresh prev];");
+      accepted (done_req ^ take ^
+        "transition repost(Filled[g]) -> Fly[fresh req, g];");
+      (* The identity comes back to its place two publications later. *)
+      refused "swap" (done_req ^ take ^
+        "state Held[a, b] access write;
+         transition hold(Fly[r, p], Done[r]) -> Held[r, p];
+         transition swap(Held[a, b]) -> Fly[b, a];");
+      (* A witness that names two identities needs only one of them new. *)
+      accepted "observe arrival(Fly[r, p]) -> Done[r, p] completes | Not;
+         transition take(Fly[r, p], Done[r, p]) -> Filled[r];
+         transition repost(Filled[g]) -> Fly[g, fresh prev];";
+      (* The completed request stays with the device: also a new one. *)
+      refused "again" (done_req ^ take ^
+        "transition again(Fly[r, p], Done[r]) -> Fly[r, p];"));
 ]
 
 (* GitHub issue #720, acceptance items 1 and 2: the generated sealed owners.
@@ -40928,6 +41045,46 @@ let device_protocol_tests = [
       | exception Types.TypeError (_, msg) ->
           Alcotest.(check bool) msg true
             (contains_substring msg "starts at element 32 of 'buf', 32 bytes in"));
+  (* GitHub issue #2189: the region reaches the function that calls P_init
+     inside another owner, whose type still names its identity and offset. *)
+  Alcotest.test_case "device protocol: a wrapped region is followed" `Quick
+    (fun () ->
+      let use ~size ~split wrapper start =
+        let base = Printf.sprintf "private region let mut buf: [u8; %s;
+%s
+fn start(%s }
+fn main() -> i32 {
+    let RegionOf(u8)::Taken(whole) = region_of(buf) else {
+        RegionOf(u8)::Gone => { return 1; }
+    };
+" size wrapper start in
+        base ^ (if split then
+          "    let (head, memory) = region_split_static(whole, 32);
+    region_release(head);\n" else "    let memory = whole;\n")
+        ^ "    region_release(Rx_release(start(wrap(memory))));
+    return 0;
+}\n" in
+      let struct_ =
+        ("linear struct Cap[b: addr, b__off: usize] { private memory: region(u8)[b, 64]; }
+fn wrap(m: region(u8)[b, 64]) -> Cap[b, b__off] { let mut c: Cap[b, b__off] = { m }; return c; }",
+         "c: Cap[b, o]) -> Rx_Ready[b, o, 64] { return Rx_init(c.memory);") in
+      let variant_ =
+        ("variant V[b: addr, b__off: usize] { R(region(u8)[b, 64]); }
+fn wrap(m: region(u8)[b, 64]) -> V[b, b__off] { return V::R(m); }",
+         "v: V[b, o]) -> Rx_Ready[b, o, 64] { match v { V::R(m) => { return Rx_init(m); } }") in
+      let refused fragment use =
+        match compile_device ~use () with
+        | _ -> Alcotest.fail "expected a wrapped region off a line to be refused"
+        | exception (Types.TypeError (_, msg) | Llvm_gen.Error msg) ->
+            Alcotest.(check bool) msg true (contains_substring msg fragment) in
+      List.iter (fun (wrapper, start) ->
+        refused "starts at element 32 of 'buf', 32 bytes in"
+          (use ~size:"96] align(64)" ~split:true wrapper start);
+        refused "must be declared align(64)"
+          (use ~size:"64]" ~split:false wrapper start);
+        ignore (compile_device
+          ~use:(use ~size:"64] align(64)" ~split:false wrapper start) ()))
+        [ struct_; variant_ ]);
   Alcotest.test_case "device protocol: a run-time split point is refused" `Quick
     (fun () ->
       let use = {|private region let mut buf: [u8; 128] align(64);
