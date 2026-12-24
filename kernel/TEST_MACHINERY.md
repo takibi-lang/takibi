@@ -150,6 +150,9 @@ the change is reported as never woken.
   Blocked in wait4 but still stands on its stack. Its reverted kernel drops
   `kernel_process_child_exit`'s stack-owner test on the direct start, and
   fail-stops with `start-on-owned-stack`.
+  The hold is for a wait4 sleeper only. It outlasts a tick, and every tick wakes
+  an in-place ppoll, so a held poller kept its core from the process it waited
+  for.
 - Window 603 opens where wait4 has recorded ChildExit and chosen to block,
   so the child exits first and the block is abandoned. The decision is kept
   apart from the published wait, so an abandoned block leaves nothing for
@@ -166,6 +169,21 @@ the change is reported as never woken.
   puts that write back and returns the pid read afterwards, and the churn
   shell is left waiting on a signal with no children, which DDB reports as a
   pid of 3 or more blocked on `event=signal`.
+  The holds of 609, 603 and 633 are times and stay so: they open at every such
+  block or wait, and nothing there says whether a peer is on its way. A
+  reverted run that is not crossed is recorded, not a failure.
+- Window 678 opens where the freelist probe's primary has done its rounds. It
+  waits until every peer has asked for the phase again and was refused, or, in
+  the reverted kernel, has done a round too many; the probe judges the least of
+  the peers' counts, so the control needs all of them.
+- Window 1211 opens where the UART receive interrupt has echoed a line end. The
+  drain that follows waits until a writer sleeps on that echo; the reverted
+  kernel does not wake it.
+- Window 1339-load-store holds a claim of the profile session between its load
+  and its store until the second of two writers has loaded.
+- In 678, 1211 and 2181 a limit only ends a boot whose two sides did not meet.
+  That boot says `armed hold never ran`, and the lane reports a missed window
+  instead of a control that passed.
 - Window 2181 opens in `kernel_process_orphan_children`, between clearing an
   orphan's `has_parent` and setting its `orphaned`. The orphan check of
   `/lib/syscall-fixture` forks a parent whose child exits with status 118, and

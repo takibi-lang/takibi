@@ -23,6 +23,7 @@ import sys
 
 from layout_text import AnchorCountError, layout_replace_once
 from patch_reverted_control import CONTROLS
+from profile_kernel_session import TWO_STOPPER_START, TWO_WRITER_START
 
 
 FIXED_REASON = "an injected race window runs on a named core"
@@ -46,6 +47,32 @@ def spin(label: str, peer_only: bool) -> str:
     )
 
 
+# A window whose two sides wait for each other's step and not for a time
+# (GitHub issues #2502, #2512) writes HELD where the sides have met; the build
+# puts the window's own record there, and the boot reports whether it was
+# reached. The limit only ends a boot whose window was missed.
+HELD = "// race window held"
+MEET_LIMIT_SECONDS = 20
+RACE_678_REFUSED = (
+    "    // race window 678 (scripts/build_qemu_race_window.py)\n"
+    "    let race_678_phase: usize =\n"
+    "        atomic_word_load(freelist_probe_locked_phase_address()) + 1;\n"
+    "    if (atomic_word_load(freelist_probe_armed_address()) == 1 &&\n"
+    "        peer_tally_count(&freelist_probe_tally, cpu) >= FREELIST_CONTENTION_ROUNDS) {\n"
+    "        atomic_word_store(&race_678_refused[cpu], race_678_phase);\n"
+    "    }\n")
+RACE_609_ENTRY = ("kernel/process.tkb",
+                  "fn kernel_process_stack_idle_blocked() {\n"
+                  "    preempt_off (execution_cpu) {\n"
+                  "        let core: usize = cpu_id();\n")
+RACE_678_ARMED = ("fn freelist_contention_is_armed(cpu: {0..<KERNEL_MAX_CORES as usize})"
+                  " -> bool !{unsafe} {\n")
+RACE_678_DONE = (
+    "    // With per-round rendezvous this is the slowest peer's completion count\n"
+    "    // at the instant the primary finishes, not a scheduler-granularity\n"
+    "    // metric.\n")
+
+
 # name -> the spin (file, the text it follows, peer only) and the check
 # (file, its text, what --revert leaves in its place). A window whose defect
 # the fix removed by construction lists several edits: --revert then puts back
@@ -56,16 +83,46 @@ WINDOWS = {
     # GitHub issue #860: per-peer arming keeps a completed peer out of the
     # probe by construction, so --revert also puts back the arming that
     # admitted it.
+    # The primary waits until every peer that finished its rounds has asked
+    # for the phase again: refused, or, in the reverted kernel, one round past
+    # the last (GitHub issue #2512). The control needs every peer: the probe
+    # judges the least of their counts.
     "678": {
-        "spin": ("kernel/freelist_contention_evidence.tkb",
-                 "    // With per-round rendezvous this is the slowest peer's completion count\n"
-                 "    // at the instant the primary finishes, not a scheduler-granularity\n"
-                 "    // metric.\n",
-                 False),
+        "spin": None,
+        "words": "let mut race_678_refused: [AtomicWord; KERNEL_MAX_CORES];\n",
+        "prepare": [
+            ("kernel/freelist_contention_evidence.tkb", RACE_678_ARMED,
+             RACE_678_ARMED + RACE_678_REFUSED),
+            ("kernel/freelist_contention_evidence.tkb", RACE_678_DONE,
+             RACE_678_DONE +
+             "    // race window 678 (scripts/build_qemu_race_window.py)\n"
+             "    let race_678_phase: usize =\n"
+             "        atomic_word_load(freelist_probe_locked_phase_address()) + 1;\n"
+             "    let race_678_start: u64 = counter_read();\n"
+             "    let mut race_678_waiting: usize = 1;\n"
+             "    #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peers have asked again\")]\n"
+             "    while (race_678_waiting != 0 &&\n"
+             f"           counter_read() - race_678_start < counter_frequency() * {MEET_LIMIT_SECONDS}) {{\n"
+             "        race_678_waiting = 0;\n"
+             "        for race_678_peer: usize in 1..<KERNEL_MAX_CORES {\n"
+             "            if (race_678_peer < peer_tally_online(&freelist_probe_tally) &&\n"
+             "                atomic_word_load(&race_678_refused[race_678_peer]) != race_678_phase &&\n"
+             "                peer_tally_count(&freelist_probe_tally, race_678_peer) <=\n"
+             "                    FREELIST_CONTENTION_ROUNDS) {\n"
+             "                race_678_waiting = race_678_waiting + 1;\n"
+             "            }\n"
+             "        }\n"
+             "    }\n"
+             "    if (race_678_waiting == 0) {\n"
+             f"        {HELD}\n"
+             "    }\n"),
+        ],
         "check": [("kernel/freelist_contention_evidence.tkb",
                    "    return atomic_word_load(freelist_probe_armed_address()) == 1 &&\n"
                    "           peer_tally_count(&freelist_probe_tally, cpu) < FREELIST_CONTENTION_ROUNDS;\n",
                    "    return atomic_word_load(freelist_probe_armed_address()) == 1;\n"),
+                  # This kernel refuses nobody, so only the extra round counts.
+                  ("kernel/freelist_contention_evidence.tkb", RACE_678_REFUSED, ""),
                   ("kernel/freelist_contention_evidence.tkb",
                   '    // The idle loop may enter again before the primary disarms this phase.\n'
                   "    // Keep the round in the phase's published count, not a fresh local loop:\n"
@@ -118,12 +175,25 @@ WINDOWS = {
     # it. A child exiting on core 0 meanwhile must not start the parent on
     # that stack; kernel_process_child_exit's direct start asks
     # scheduled_process_start_check, whose owner read is the check.
+    # The hold is for a process blocked in wait4 alone. It is longer than a
+    # tick, and every tick wakes an in-place ppoll: held for a poller, a core
+    # found it Ready again each time, took it first, and never ran the process
+    # whose write it waited for (/lib/syscall-fixture's exit wakes).
     "609": {
-        "spin": ("kernel/process.tkb",
-                 "fn kernel_process_stack_idle_blocked() {\n"
-                 "    preempt_off (execution_cpu) {\n"
-                 "        let core: usize = cpu_id();\n",
-                 True),
+        "spin": None,
+        "prepare": [
+            (RACE_609_ENTRY[0], RACE_609_ENTRY[1],
+             RACE_609_ENTRY[1]
+             + "    let race_609_guard = process_run_lock();\n"
+             "    let race_609_wait4: bool = scheduled_process_wait_reason_of_locked(\n"
+             "        race_609_guard, execution_state[execution_cpu].stack_handle) ==\n"
+             "            ProcessWaitReason::ChildExit;\n"
+             "    process_run_unlock(race_609_guard);\n"
+             "    if (race_609_wait4) {\n"
+             + "".join("    " + line for line in
+                       spin("609", True).splitlines(keepends=True))
+             + "    }\n"),
+        ],
         "check": ("kernel/process.tkb",
                   "    if (scheduled_process_record_owned(owner).stack_owner_cpu !=\n"
                   "            PROCESS_STACK_UNOWNED) {\n"
@@ -486,8 +556,22 @@ WINDOWS["638-zero-pid"] = {
     ],
 }
 
+# GitHub issue #1211: the RX interrupt has echoed a line end, and its resume
+# drain, which empties the queue, waits until a writer has gone to sleep on the
+# pending echo (GitHub issue #2512). Not every line has a writer behind it, so
+# a wait gives up after a second, and after 62 ms once the two have met.
+RACE_1211_BLOCK = (
+    "fn scheduled_process_block(\n"
+    "        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],\n"
+    "        owner: borrow ScheduledProcessOwner[process],\n"
+    "        state: sink ScheduledProcessState[process, ProcessState::Running],\n"
+    "        reason: ProcessWaitReason)\n"
+    "        -> ScheduledProcessState[process, ProcessState::Blocked] "
+    "!{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {\n")
 WINDOWS["1211"] = {
     "spin": None,
+    "words": ("let mut race_1211_slept: AtomicWord;\n"
+              "let mut race_1211_met: AtomicWord;\n"),
     "prepare": [
         ("init/exec.tkb",
          "    terminal_io_receive(guard, c);\n"
@@ -496,11 +580,21 @@ WINDOWS["1211"] = {
          "    process_run_unlock(guard);\n"
          "    // race window 1211 (scripts/build_qemu_race_window.py)\n"
          "    if ((c == 10 || c == 13) && terminal_echo_pending()) {\n"
-         "        let race_window_start: u64 = counter_read();\n"
-         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core for wall time\")]\n"
-        "        while (counter_read() - race_window_start <\n"
-         "               (counter_frequency() >> 4)) {}\n"
+         "        atomic_word_store(&race_1211_slept, 0);\n"
+         "        let race_1211_start: u64 = counter_read();\n"
+         "        let mut race_1211_limit: u64 = counter_frequency();\n"
+         "        if (atomic_word_load(&race_1211_met) != 0) { race_1211_limit = race_1211_limit >> 4; }\n"
+         "        #[expect(wall_clock_hold, reason = \"an injected race window holds this core until a writer sleeps\")]\n"
+         "        while (atomic_word_load(&race_1211_slept) == 0 &&\n"
+         "               counter_read() - race_1211_start < race_1211_limit) { }\n"
+         "        if (atomic_word_load(&race_1211_slept) != 0) {\n"
+         "            atomic_word_store(&race_1211_met, 1);\n"
+         f"            {HELD}\n"
+         "        }\n"
          "    }\n"),
+        ("kernel/process.tkb", RACE_1211_BLOCK,
+         RACE_1211_BLOCK +
+         "    if (reason == ProcessWaitReason::UartTx) { atomic_word_store(&race_1211_slept, 1); }\n"),
     ],
     "check": ("printk/log.tkb",
               "    if (atomic_word_load(&kernel_log_tx_writer_wake_owed) != 0) { uart_tx_irq_enable(); }\n",
@@ -523,12 +617,33 @@ WINDOWS["905-late-wake"] = {
 }
 
 # GitHub issue #1339: the session mode claimed by a load and a store instead of
-# a compare-and-swap, the two held apart so that two writers released together
-# both pass the load. kernelcheck-profile-qemu must then see two winners, of a
-# stop and of a start: without the spin the window is nanoseconds and the same
-# fixture passes.
+# a compare-and-swap, the two held apart until both of two writers released
+# together have passed the load. kernelcheck-profile-qemu must then see two
+# winners, of a stop and of a start: without the hold the window is nanoseconds
+# and the same fixture passes. The fixture also starts and stops a session with
+# one writer; the sample count of its start tells the two apart, and one that
+# is alone does not wait.
+RACE_1339_MEET = (
+    "// race window 1339-load-store (scripts/build_qemu_race_window.py)\n"
+    "let mut race_1339_started: AtomicWord;\n"
+    "let mut race_1339_stopped: AtomicWord;\n"
+    "let mut race_1339_samples: AtomicWord;\n"
+    "\n"
+    "// The first of a pair waits for the second. A first that waited in vain\n"
+    "// counts for both, so that the next pair starts even.\n"
+    "fn race_1339_meet(arrived: *AtomicWord) {\n"
+    "    let ticket: usize = atomic_word_fetch_add(arrived, 1);\n"
+    "    if ((ticket & 1) != 0) { return; }\n"
+    "    let start: u64 = counter_read();\n"
+    "    #[expect(wall_clock_hold, reason = \"an injected race window holds this core until its peer has loaded\")]\n"
+    "    while (atomic_word_load(arrived) == ticket + 1 &&\n"
+    f"           counter_read() - start < counter_frequency() * {MEET_LIMIT_SECONDS}) {{ }}\n"
+    "    if (atomic_word_load(arrived) == ticket + 1) { atomic_word_store(arrived, ticket + 2); }\n"
+    "}\n"
+    "\n")
 WINDOWS["1339-load-store"] = {
     "spin": None,
+    "words": RACE_1339_MEET,
     "check": [
         ("kernel/profile_session.tkb",
          "    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_IDLE,\n"
@@ -542,7 +657,8 @@ WINDOWS["1339-load-store"] = {
          "        race_window_mode != PROFILE_MODE_STOPPED) {\n"
          "        return ProfileStartResult::Busy;\n"
          "    }\n"
-         + spin("1339-load-store", False) +
+         "    atomic_word_store(&race_1339_samples, samples);\n"
+         f"    if (samples == {TWO_WRITER_START.split()[2]}) {{ race_1339_meet(&race_1339_started); }}\n"
          "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STARTING);\n"),
         ("kernel/profile_session.tkb",
          "    if (atomic_word_compare_exchange(&profile_session_mode, PROFILE_MODE_SAMPLING,\n"
@@ -552,7 +668,9 @@ WINDOWS["1339-load-store"] = {
          "    if (atomic_word_load(&profile_session_mode) != PROFILE_MODE_SAMPLING) {\n"
          "        return false;\n"
          "    }\n"
-         + spin("1339-load-store", False) +
+         f"    if (atomic_word_load(&race_1339_samples) == {TWO_STOPPER_START.split()[2]}) {{\n"
+         "        race_1339_meet(&race_1339_stopped);\n"
+         "    }\n"
          "    atomic_word_store(&profile_session_mode, PROFILE_MODE_STOPPED);\n"),
     ],
 }
@@ -926,8 +1044,6 @@ RACE_2181_MASKED = 3
 RACE_2181_SAW_CLEAR = 4
 RACE_2181_READ = 5
 RACE_2181_LIMIT_SECONDS = 20
-RACE_2181_WORD = ("let mut race_2181_phase: AtomicWord;\n"
-                  "let mut race_2181_child: AtomicWord;\n")
 RACE_2181_TAKE = (
     "    let unlink_guard = process_run_lock();\n"
     "    let taken = scheduled_process_exited_take(unlink_guard, child);\n")
@@ -943,6 +1059,8 @@ RACE_2181_EXIT = (
 RACE_2181_MARK = "        orphan.orphaned = true;\n"
 WINDOWS["2181"] = {
     "spin": None,
+    "words": ("let mut race_2181_phase: AtomicWord;\n"
+              "let mut race_2181_child: AtomicWord;\n"),
     "check": [],
     "prepare": [
         ("kernel/process.tkb", RACE_2181_MARK,
@@ -1056,7 +1174,7 @@ def shared_word() -> str:
         "// race windows (scripts/build_qemu_race_window.py --shared, #1802)\n"
         "let mut test_race_window: AtomicWord = "
         "atomic_word_initial(REVERTED_CONTROL_NONE);\n"
-        + held + RACE_2181_WORD +
+        + held + "".join(WINDOWS[name].get("words", "") for name in SHARED_ARMED) +
         "\n"
         "fn race_window_selected(bit: usize) -> bool {\n"
         "    return (atomic_word_load(&test_race_window) & bit) != 0;\n"
@@ -1064,12 +1182,12 @@ def shared_word() -> str:
         "\n")
 
 
-def shared_report() -> str:
-    out = "    // race windows held (scripts/build_qemu_race_window.py --shared, #1802)\n"
-    for name in SHARED_ARMED:
+def held_report(names, selected: str) -> str:
+    out = "    // race windows held (scripts/build_qemu_race_window.py, #1802)\n"
+    for name in names:
         bit = shared_bit(name)
         out += (
-            f"    if (race_window_selected({bit})) {{\n"
+            f"    if ({selected.format(bit=bit)}) {{\n"
             f"        if (atomic_word_load(&race_window_held_{bit}) != 0) {{\n"
             f"            kernel_boot_log(\"{HELD_LINE.format(name=name)}\\n\");\n"
             "        } else {\n"
@@ -1080,9 +1198,14 @@ def shared_report() -> str:
 
 
 def mark_holds(text: str, bit: int) -> str:
-    """TEXT with a record after each hold loop (a line ending in `{}`)."""
+    """TEXT with a record after each hold loop (a line ending in `{}`), and
+    in place of each HELD line."""
     out = []
     for line in text.splitlines(keepends=True):
+        if line.strip() == HELD:
+            indent = line[:len(line) - len(line.lstrip())]
+            out.append(f"{indent}atomic_word_store(&race_window_held_{bit}, 1);\n")
+            continue
         out.append(line)
         if line.rstrip().endswith(") {}"):
             indent = line[:len(line) - len(line.lstrip())]
@@ -1150,7 +1273,8 @@ def build_shared(source_root: Path, overlay_root: Path) -> None:
             edits.append((spin_file, anchor,
                           anchor + gate(spin(name, peer_only), bit)))
     edits.append((SHARED_REPORT_FILE, SHARED_REPORT_ANCHOR,
-                  shared_report() + SHARED_REPORT_ANCHOR))
+                  held_report(SHARED_ARMED, "race_window_selected({bit})")
+                  + SHARED_REPORT_ANCHOR))
     edited = {file for file, _, _ in edits} | {STALL_PROBE_FILE, SHARED_WORD_FILE}
     overlay_kernel = overlay_root / "kernel"
     mirror(source_root / "kernel", overlay_kernel, edited)
@@ -1179,7 +1303,21 @@ def main() -> None:
     checks = window["check"]
     if isinstance(checks, tuple):
         checks = [checks]
-    preparation = window.get("prepare", [])
+    preparation = list(window.get("prepare", []))
+    words = window.get("words", "")
+    if words and args[2] in SHARED_ARMED:
+        # A window that waits for its peer also reports whether they met, so
+        # that a control whose window was missed is not taken for one that
+        # passed.
+        bit = shared_bit(args[2])
+        preparation = [(file, before, mark_holds(after, bit))
+                       for file, before, after in preparation]
+        words += f"let mut race_window_held_{bit}: AtomicWord;\n"
+        preparation.append((SHARED_REPORT_FILE, SHARED_REPORT_ANCHOR,
+                            held_report([args[2]], "true") + SHARED_REPORT_ANCHOR))
+    if words:
+        preparation.append((SHARED_WORD_FILE, SHARED_WORD_ANCHOR,
+                            words + SHARED_WORD_ANCHOR))
     edited_files = {check_file for check_file, _, _ in checks + preparation}
     # GitHub issue #665: every race-window kernel carries the stall probes,
     # which every other build compiles out.

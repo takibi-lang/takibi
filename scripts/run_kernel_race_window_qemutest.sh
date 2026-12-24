@@ -231,13 +231,15 @@ fi
 # before QEMU starts leaves an earlier run's capture there, whose signature
 # would pass for this one's (seen while repeating #2502's control).
 rm -f "$(signature_file)"
+# GitHub issues #2502, #2512: a window whose two sides did not meet says so at
+# the end of the boot; that is not the kernel surviving without its check.
+window_missed() {
+    grep -aEqs "^race-window ${WINDOW%%-unlocked}: armed hold never ran\$" \
+        "$(signature_file)"
+}
 if run_variant reverted; then
     if [ "${KERNEL_QEMU_RACE_WINDOW_REQUIRE_FAILURE:-0}" = 1 ]; then
-        # GitHub issue #2502: a shared armed window whose two sides did not
-        # meet says so at the end of the boot; that is not the kernel
-        # surviving without its check.
-        if grep -aEq "^race-window ${WINDOW%%-unlocked}: armed hold never ran\$" \
-                "$(signature_file)"; then
+        if window_missed; then
             echo "FAIL $LABEL: the window was missed (its armed hold never ran), so the negative control was not exercised" >&2
             exit 1
         fi
@@ -270,6 +272,9 @@ if [ "$WINDOW" = 633 ] && [ "$WORKLOAD" = churn ] &&
 fi
 if ! grep -aEq "$SIGNATURE" "$(signature_file)"; then
     echo "FAIL $LABEL: with the check reverted the $WORKLOAD failed, but no line matched $SIGNATURE" >&2
+    if window_missed; then
+        echo "  the window was missed (its armed hold never ran)" >&2
+    fi
     # The boot report's core 1 Started result admits the freelist probe.
     # A later EL0 run on that core cannot recover the missing control.
     if [ "$WINDOW" = 678 ] && [ "$WORKLOAD" = suite ] &&
