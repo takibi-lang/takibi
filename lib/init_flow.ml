@@ -2221,10 +2221,14 @@ let check
       | Ast.AddrOf b -> if reached b then expr_ty b else None
       | _ -> reference e in
     match shown with Some ty when padded ty -> Some ty | _ -> None in
-  (* The types a callee can store through an argument of this type. *)
+  let is_raw ty = match ty with
+    | Some (Ast.TypePtr _ | Ast.TypeAlignedPtr _) -> true | _ -> false in
+  (* The types a callee can store through an argument of this type, and
+     whether a raw pointer leads there. *)
   let rec stored seen ty = match whole_param ty with
     | Ast.TypeRefMut t | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t)
-    | Ast.TypeSlice (t, _, Ast.SliceWritable) -> t :: stored seen t
+    | Ast.TypeSlice (t, _, Ast.SliceWritable) as pointer ->
+        (t, is_raw (Some pointer)) :: stored seen t
     | Ast.TypeRef t | Ast.TypeSlice (t, _, _) | Ast.TypeArray (t, _) -> stored seen t
     | Ast.TypeNamed n | Ast.TypeIndexed (n, _) when not (List.mem n seen) ->
         let seen = n :: seen in
@@ -2254,7 +2258,48 @@ let check
     if List.exists (fun (path, _) -> is_pad path) r.leaves then key :: acc else acc) roots [] in
   let forget_roots st keys = List.fold_left (fun st root ->
     forget_padding st { root; path = []; inside = false }) st (List.sort compare keys) in
-  let forget_all_padding st = forget_roots st (padded_roots ()) in
+  (* GitHub issue #2442: a store of a [written] that names no tracked place. A
+     reference or a slice of that type leads only to a place that has one
+     inside, or that can itself be a part of one: a scratch element or what a
+     parameter refers to. A raw pointer may lead anywhere, because a cast that
+     changes its type needs no `unsafe`. *)
+  let rec contains seen part ty = match whole_param ty, part with
+    | Ast.TypeArray (t, _), Ast.TypeArray (part, _) -> contains seen part t
+    | t, Ast.TypeArray (part, _) -> contains seen part t
+    | Ast.TypeArray (t, _), _ -> contains seen part t
+    | (Ast.TypeNamed n | Ast.TypeIndexed (n, _) | Ast.TypeVariant (n, _, _)) as t, _ ->
+        (match part with
+         | Ast.TypeNamed p | Ast.TypeIndexed (p, _) | Ast.TypeVariant (p, _, _) -> p = n
+         | _ -> false)
+        || (match t with
+            | Ast.TypeVariant (_, _, args) -> List.exists (contains seen part) args
+            | _ -> false)
+        || not (List.mem n seen) && (let inside = contains (n :: seen) part in
+          match struct_fields n, variant_cases n with
+          | Some fields, _ -> List.exists (fun (_, t) -> inside t) fields
+          | None, Some cases -> List.exists (fun (case, _) ->
+              Option.fold ~none:false ~some:inside (variant_payload n case)) cases
+          | None, None -> false)
+    | _ -> false in
+  let root_type key =
+    let name = String.sub key 1 (String.length key - 1) in
+    if key.[0] = 'L' then Option.map (fun t -> match whole_param (through t) with
+        | Ast.TypeSlice (t, _, _) -> t | t -> t)
+      (Option.bind (int_of_string_opt name) id_type)
+    else StringMap.find_opt (List.hd (String.split_on_char '[' name)) scratch_names in
+  let forget_reached st ~raw written =
+    forget_roots st (if raw then padded_roots () else
+      let written = whole_param written in
+      List.filter (fun key -> match root_type key with
+        | None -> true
+        | Some ty -> contains [] written ty
+            || (key.[0] = 'G' || (Hashtbl.find roots key).out_param)
+               && contains [] (whole_param ty) written) (padded_roots ())) in
+  let rec through_raw (e : Ast.expr) = match e.desc with
+    | Ast.Deref b | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.SliceOf (b, _, _) ->
+        is_raw (expr_ty b) || through_raw b
+    | Ast.Unsafe b -> through_raw b
+    | _ -> false in
   (* A struct stored through [lhs], which is no place of its own. *)
   let stored_through st (lhs : Ast.expr) =
     if padded_roots () = [] || global_storage lhs then st else
@@ -2264,7 +2309,8 @@ let check
       when (match Option.map strip (leaf_type p.root p.path) with
             | Some (Ast.TypeArray _) -> true | _ -> false) ->
         forget_array_padding st { p with inside = false }
-    | _ -> forget_all_padding st in
+    | _, Some t -> forget_reached st ~raw:(through_raw lhs) t
+    | _, None -> forget_roots st (padded_roots ()) in
   let rec expr st (e : Ast.expr) : state =
     let result = expr_inner st e in
     if not linked_contract && Init_link.Values.is_empty result.extras.links then result else
@@ -2797,13 +2843,14 @@ let check
                   | Some _ as t -> t | None -> expr_ty arg)
               | None -> expr_ty arg in
             let targets = Option.fold ~none:[] ~some:(stored []) ty in
-            if not (List.exists padded targets) then st else
             let direct, deeper = match Option.map whole_param ty, targets with
               | Some (Ast.TypeRefMut _ | Ast.TypePtr _ | Ast.TypeAlignedPtr _
-                     | Ast.TypeSlice (_, _, Ast.SliceWritable)), t :: rest -> padded t, rest
-              | _ -> false, targets in
-            if List.exists padded deeper then forget_all_padding st
-            else if not direct || global_storage arg then st
+                     | Ast.TypeSlice (_, _, Ast.SliceWritable)), first :: rest -> [first], rest
+              | _ -> [], targets in
+            let reached st = List.fold_left (fun st (t, raw) ->
+              if padded t then forget_reached st ~raw t else st) st in
+            let st = reached st deeper in
+            if not (List.exists (fun (t, _) -> padded t) direct) || global_storage arg then st
             else match view_of st arg, fill_target arg with
               | Some v, _ -> forget_padding st v.vp
               | None, (`Whole (p, _) | `Element (p, _) | `Short (p, _)) -> forget_padding st p
@@ -2813,8 +2860,8 @@ let check
                    | Some p when not p.inside || (match Option.map strip (leaf_type p.root p.path) with
                        | Some (Ast.TypeArray _) -> true | _ -> false) ->
                        forget_padding st { p with inside = false }
-                   | _ -> forget_all_padding st)
-              | None, `Other -> forget_all_padding st)
+                   | _ -> reached st direct)
+              | None, `Other -> reached st direct)
             st (List.mapi (fun i arg -> i, arg) args) in
         let st =
           let element name key = String.starts_with ~prefix:("G" ^ name ^ "[") key in

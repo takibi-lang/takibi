@@ -1295,8 +1295,13 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
 - A struct with padding that is stored where the text names no tracked place
   may land in any of them (GitHub issue #2287). A store through a reference,
   a pointer or a mutable slice, and a call that can store such a struct
-  through an argument of that kind, make the padding of every tracked place
-  `uninit`. An argument that names a tracked place or a part of it (`&v`,
+  through an argument of that kind, make the padding of every place that it
+  may reach `uninit`. A reference or a slice reaches a local whose type has
+  the stored struct inside, and a scratch element or what a `borrow uninit`
+  parameter refers to also when the stored struct has that type inside
+  (GitHub issue #2442). A raw pointer reaches every tracked place, because a
+  cast can change its type. A branch that may have made the store counts, as
+  in every merge. An argument that names a tracked place or a part of it (`&v`,
   `&v[i]`, `&v.f`) affects that place only, and one that names a global
   affects none. A type without padding never does. A call also makes the
   padding of the `scratch` globals its body may write `uninit`; when its

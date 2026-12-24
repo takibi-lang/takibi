@@ -289,6 +289,9 @@ let evidence st proven =
   else if st.scope <> None && not st.checked then Ir.Trusted
   else Ir.Checked
 
+(* A control only: the lowering of `&&` and `||` before #2273. *)
+let fault_operand_scope = ref false
+
 let unit_value = Ir.Const (Ir.Unit, TypeVoid)
 
 let extend place projection place_ty =
@@ -1119,7 +1122,8 @@ and condition st (e : expr) yes no = match e.desc with
       (* What this operand needed ends before the branch. The block that skips
          the operand never had it (#2273). *)
       let result = ref None in
-      scoped st e.loc (fun () -> result := Some (value st plain e));
+      let operand () = result := Some (value st plain e) in
+      if !fault_operand_scope then operand () else scoped st e.loc operand;
       finish st e.loc (Branch (Option.get !result, yes, no))
 
 (* ---- Statements ----------------------------------------------------------- *)

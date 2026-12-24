@@ -36931,6 +36931,26 @@ fn release1512(s: sink Lease1512[0]) {}
       "fn f() -> u8 { let mut bytes: [u8; 4]; bytes[1] = 7; return bytes[0]; }");
     t "local array: sparse written element reads" (expect_codegen_ok
       "fn f() -> u8 { let mut bytes: [u8; 4]; bytes[1] = 7; return bytes[1]; }");
+    t "#945 local array: a parameter as index rejects" (expect_type_error "initialized"
+      "fn f(i: {0..<4 as usize}) -> u8 { let mut a: [u8; 4]; return a[i]; }");
+    t "#945 local array: a copy of the whole rejects" (expect_type_error "initialized"
+      "fn f() -> u8 { let mut a: [u8; 4]; let b = a; return b[0]; }");
+    t "#945 local array: a view for a function value rejects" (expect_type_error "initialized"
+      "fn g(p: []const u8) -> usize { return p.len; } fn f() -> usize { let mut a: [u8; 4]; let h = g; return h(a as []const u8); }");
+    t "#945 local array: a reference to an element rejects" (expect_type_error "initialized"
+      "struct S { x: u32; y: u32; } fn g(s: &S) -> u32 { return s.x; } fn f() -> u32 { let mut a: [S; 2]; return g(&a[1]); }");
+    t "#945 local array: a store on one path rejects" (expect_type_error "initialized"
+      "fn f(c: bool) -> u8 { let mut a: [u8; 4]; if (c) { a[1] = 1; } return a[1]; }");
+    t "#945 local array: a fill left by break rejects" (expect_type_error "initialized"
+      "fn f(i: {0..<4 as usize}, n: usize) -> u8 { let mut a: [u8; 4]; for k: usize in 0..<4 { if (k == n) { break; } a[k] = 1; } return a[i]; }");
+    t "#945 local array: a fill with continue rejects" (expect_type_error "initialized"
+      "fn f(i: {0..<4 as usize}, n: usize) -> u8 { let mut a: [u8; 4]; for k: usize in 0..<4 { if (k == n) { continue; } a[k] = 1; } return a[i]; }");
+    t "#945 local array: a declaration in a loop starts again rejects" (expect_type_error "initialized"
+      "fn f() -> u8 { let mut r: u8 = 0; for k: usize in 0..<4 { let mut a: [u8; 4]; if (k > 0) { r = a[0]; } a[0] = 1; } return r; }");
+    t "#945 local array: every constant index is accepted" (expect_codegen_ok
+      "fn f(i: {0..<4 as usize}) -> u8 { let mut a: [u8; 4]; a[0] = 1; a[1] = 2; a[2] = 3; a[3] = 4; return a[i]; }");
+    t "#945 local array: a counted fill of an array in a struct is accepted" (expect_codegen_ok
+      "struct R { v: [u32; 2]; } struct S { r: R; } fn f(i: {0..<2 as usize}) -> u32 { let mut s: S; for k: usize in 0..<2 { s.r.v[k] = 1; } return s.r.v[i]; }");
     t "local array: complete counted fill reads" (expect_codegen_ok
       "fn f() -> u8 { let mut bytes: [u8; 4]; for i: usize in 0..<4 { bytes[i] = 7; } return bytes[3]; }");
     t "counted fill: conditional missing store rejects" (expect_type_error "uninitialized"
@@ -48394,6 +48414,38 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         { b with instrs = List.rev b.instrs }) g.blocks } in
       Alcotest.(check bool) "used above its instruction" true
         (says "before it is computed" reversed));
+    Alcotest.test_case "#2518: storage is live where it ends" `Quick (fun () ->
+      let src = "fn yes(b: bool) -> bool { return b; }
+        struct P { a: u32; b: u32; }
+        fn mk(n: u32) -> P { let mut p: P = { n, 1 }; return p; }
+        fn g(c: bool, n: usize) -> usize {
+          let mut r: usize = 0;
+          for i: usize in 0..<n { if (c) { let k: usize = i; r = k; } else { break; } }
+          while (yes(c)) { if (yes(c) && mk(1).a == 2) { r = 1; } }
+          return r; }" in
+      let g = lowered "g" src in
+      Alcotest.(check (list string)) "sound" [] (Ir.problems g);
+      let edit f = { g with blocks = List.map (fun (b : Ir.block) ->
+        { b with instrs = List.concat_map f b.instrs }) g.blocks } in
+      let starts = List.concat_map (fun (b : Ir.block) -> List.filter_map
+        (fun (i : Ir.instr) -> match i.op with Storage_live n -> Some n | _ -> None)
+        b.instrs) g.blocks in
+      let says f = List.exists (fun p ->
+        contains_substring p "which is not live on every path") (Ir.problems f) in
+      Alcotest.(check bool) "it has locals" true (List.length starts > 3);
+      let ends = List.filter (fun n -> List.exists (fun (b : Ir.block) ->
+        List.exists (fun (i : Ir.instr) -> i.op = Storage_dead n) b.instrs) g.blocks) starts in
+      List.iter (fun n ->
+        Alcotest.(check bool) "no start" true (says (edit (fun i ->
+          if i.op = Storage_live n then [] else [i])));
+        Alcotest.(check bool) "two ends" true (says (edit (fun i ->
+          if i.op = Storage_dead n then [i; { i with id = i.id + 1000 }] else [i])))) ends;
+      Ir_lower.fault_operand_scope := true;
+      Fun.protect ~finally:(fun () -> Ir_lower.fault_operand_scope := false) (fun () ->
+        match result "g" src with
+        | Error [{ construct; _ }] -> Alcotest.(check bool) "the lowering before #2273" true
+            (contains_substring construct "which is not live on every path")
+        | Error _ | Ok _ -> Alcotest.fail "the lowering before #2273 is not reported"));
     Alcotest.test_case "nothing is recorded unless the IR is asked for" `Quick (fun () ->
       ignore (infer "fn f(n: usize) -> usize { return n + 1; }");
       Alcotest.(check int) "types" 0 (Expr_types.Table.length Expr_types.actual));
@@ -48853,6 +48905,8 @@ fn fill(o: borrow uninit &mut P, k: usize) -> R
   let ok name src = Alcotest.test_case (name ^ " keeps padding") `Quick (expect_ok src) in
   let array body = base ^ "fn f() -> u8 { let mut v: [P; 2]; zero_fill(&v as []u8); "
                    ^ body ^ use in
+  let other body = base ^ "struct Q { a: u8; b: u64; }\n" ^ Printf.sprintf body
+      "let mut v: P; zero_fill(&v as []u8); zero_fill(&v);" use in
   [ bad "#2285: a loop body" (f "for i in 0..<n { v = q; }");
     bad "#2285: a while body" (f "let mut i: usize = 0; while (i < n) { v = q; i = i + 1; }");
     bad "#2285: a loop body two steps away"
@@ -48899,6 +48953,33 @@ fn fill(o: borrow uninit &mut P, k: usize) -> R
     ok "#2287: a pointer to a scalar" (f "let p: *usize = &word; num(p); *p = 3;");
     ok "#2287: a store to a global struct" (f "put(&gl); gl.a = 3; gl = q;");
     ok "#2287: a field store through a reference" (f "let r: &mut P = &v; r.b = 7;");
+    (* GitHub issue #2442: only what the store may reach. *)
+    ok "#2442: a store through a reference to another struct"
+      (other "fn f(q: &mut Q, x: Q) -> u8 { %s *q = x;%s");
+    ok "#2442: the same store on one path"
+      (other "fn f(q: &mut Q, x: Q, c: bool) -> u8 { %s if (c) { *q = x; }%s");
+    ok "#2442: a call that stores another struct"
+      (other "fn putq(q: &mut Q, x: Q) { *q = x; }
+        fn f(q: &mut Q, x: Q) -> u8 { %s putq(q, x);%s");
+    ok "#2442: a slice of another struct"
+      (other "fn f(q: []Q, x: Q) -> u8 { %s if (0 < q.len) { q[0] = x; }%s");
+    ok "#2442: a struct that has this one inside is larger than the local"
+      (other "struct Holds { p: P; n: u64; }
+        fn f(q: &mut Holds, x: Holds) -> u8 { %s *q = x;%s");
+    bad "#2442: a store through a reference to a part"
+      (base ^ "struct Holds { p: P; n: u64; }
+        fn f(n: usize) -> u8 { let mut v: Holds; zero_fill(&v as []u8); zero_fill(&v);
+          let mut q: P; q.a = 1; q.b = 2; let r: &mut P = &v.p; *r = q;
+          return bytes(&v as []const u8); }");
+    bad "#2442: a store through a raw pointer to another struct"
+      (other "fn f(q: *Q, x: Q) -> u8 { %s unsafe { *q = x; }%s");
+    bad "#2442: a call that stores through a raw pointer to another struct"
+      (other "fn putq(q: *Q, x: Q) { unsafe { *q = x; } }
+        fn f(q: *Q, x: Q) -> u8 { %s putq(q, x);%s");
+    bad "#2442: a call with a struct that holds a slice of this one"
+      (other "struct View { s: []P; }
+        fn putv(w: &View) { let s = w.s; let mut q: P; q.a = 1; q.b = 2; if (0 < s.len) { s[0] = q; } }
+        fn f(w: &View) -> u8 { %s putv(w);%s");
     ok "a right operand without effect" (f "if (n > 3 && big(n)) { return 1; }");
     ok "a loop that stores fields" (f "for i in 0..<n { v.b = 3; look(&v); }");
     ok "a loop that clears the bytes again"

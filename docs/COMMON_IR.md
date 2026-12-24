@@ -154,8 +154,10 @@ All unsupported constructs of a function are reported, at most one for each
 statement. There is no partial function to use by mistake.
 
 **Checked after lowering.** `Ir.problems` looks for an id used twice, a jump
-to a missing block, a local without a declaration, and a value that is used
-where some path has not computed it. A problem makes the function an error.
+to a missing block, a local without a declaration, a value that is used where
+some path has not computed it, and a `storage_dead` that some path reaches
+without the storage of its local live: before a `storage_live`, or a second
+time. A problem makes the function an error.
 
 **Running it.** `--internal-ir DIR` lowers the program and writes `DIR/ir.txt`
 (section 8, then the functions that lower) and `DIR/ir-coverage.tsv`.
