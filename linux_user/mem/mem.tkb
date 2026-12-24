@@ -1,5 +1,6 @@
 // memset / memcpy demo using a stack-allocated [u8; 5] array.
 // Carry this fixture's capacity and initialized prefix across helper calls.
+use "linux_user/common/print.tkb";
 
 fn my_memset(p: borrow uninit [u8; 5..], val: u8, n: {0..<6 as usize})
         ensures init(p[0..<n]) {
