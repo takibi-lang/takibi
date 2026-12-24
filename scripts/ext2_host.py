@@ -47,6 +47,9 @@ Modes:
                     succeeds (#1086)
   fullgroup         every block of a full 8192-block group is claimed, refused
                     at zero and given back (#1998)
+  groups            a filesystem of four block groups (#536): claims pass from
+                    one to the next, and a rejected write in an operation
+                    that touches two leaves both right
   holes             writes past end of file leave holes, as on Linux (#1087)
   self-test         the parsers and the oracle, without the program
 
@@ -115,21 +118,33 @@ def pattern_byte(offset, seed):
     return (offset * 31 + (offset >> 8) + seed * 101 + 7) & 0xFF
 
 
+# pattern_byte over one 256-byte row: 31 * 256 is a multiple of 256, so only
+# the low byte of the offset is scaled and a row is one of 256.
+PATTERN_ROWS = [bytes((low * 31 + shift) & 0xFF for low in range(256))
+                for shift in range(256)]
+
+
 def pattern(offset, length, seed):
-    return bytes(pattern_byte(offset + i, seed) for i in range(length))
+    first = offset >> 8
+    rows = b"".join(PATTERN_ROWS[pattern_byte(row << 8, seed)]
+                    for row in range(first, (offset + length + 255) >> 8))
+    return rows[offset - (first << 8):][:length]
 
 
 # --------------------------------------------------------------- images
 
-def make_image(path, blocks=FS_BLOCKS, inodes=FS_INODES):
+def make_image(path, blocks=FS_BLOCKS, inodes=FS_INODES, group_blocks=None):
     """The fixture's mke2fs line (Makefile, KERNEL_EXT2_IMAGE), smaller, in
     a file of the extent the USB device exposes. /eq is made by the first
-    operation of every run (run_program), as the tier-B script makes it."""
+    operation of every run (run_program), as the tier-B script makes it.
+    GROUP_BLOCKS makes the block groups smaller than their 8192 blocks, so
+    several fit into the extent (#536)."""
     with open(path, "wb") as handle:
         handle.truncate(IMAGE_LEN)
     env = dict(os.environ, E2FSPROGS_FAKE_TIME=FAKE_TIME)
     subprocess.run(["mke2fs", "-q", "-t", "ext2", "-b", "1024", "-I", "128",
                     "-N", str(inodes), "-O", "none", "-F",
+                    *(["-g", str(group_blocks)] if group_blocks else []),
                     "-U", "00000000-0000-0000-0000-000000001035",
                     "-E", "hash_seed=00000000-0000-0000-0000-000000001035",
                     path, str(blocks)],
@@ -664,12 +679,13 @@ def generate(seed, count, largest=80000):
     return lines
 
 
-def campaign(seeds, ops, every, first=0, exe=EXE, quiet=False):
-    """Return the first failure as (seed, prefix, problems), or None."""
+def campaign(seeds, ops, every, first=0, exe=EXE, quiet=False, image=None):
+    """Return the first failure as (seed, prefix, problems), or None. IMAGE
+    is make_image's arguments, for another geometry than its default."""
     checks = 0
     with tempfile.TemporaryDirectory(prefix="ext2_host_campaign.") as work:
         pristine = os.path.join(work, "pristine.img")
-        make_image(pristine)
+        make_image(pristine, **(image or {}))
         for seed in range(first, first + seeds):
             lines = generate(seed, ops)
             for prefix in list(range(every, ops, every)) + [ops]:
@@ -693,7 +709,7 @@ def report_failure(failure):
 
 # --------------------------------------------------------------- faults
 
-def run_faults(seeds, ops, first=0, exe=EXE, modes=("reject",)):
+def run_faults(seeds, ops, first=0, exe=EXE, modes=("reject",), image=None):
     """For every operation of each sequence and every disk write it makes
     (all of the first FAULT_DENSE, then at doubling distances), that write
     fails (rejected; torn too with --torn). Each system call must be all or nothing:
@@ -703,7 +719,7 @@ def run_faults(seeds, ops, first=0, exe=EXE, modes=("reject",)):
     failures = []
     with tempfile.TemporaryDirectory(prefix="ext2_host_faults.") as work:
         pristine = os.path.join(work, "pristine.img")
-        make_image(pristine)
+        make_image(pristine, **(image or {}))
         for seed in range(first, first + seeds):
             # small files: a fault run fails every write an operation makes,
             # so a large one makes thousands of disk writes to fail
@@ -712,21 +728,33 @@ def run_faults(seeds, ops, first=0, exe=EXE, modes=("reject",)):
                 if lines[index].split()[0] in FAULT_KNOWN:
                     continue
                 for mode in modes:
-                    k = 0
-                    while True:
-                        fault = (index, f"fault {k} {mode}")
-                        problems, results = compare_run(pristine, lines[:index + 1], work,
-                                                        exe, fault)
-                        if problems is None:
-                            break
-                        checked += 1
-                        if problems:
-                            failures.append(f"seed {seed} op {index + 1} `{lines[index]}` "
-                                            f"{fault[1]}: " + "; ".join(problems[:3]))
-                            if len(failures) >= 10:
-                                return checked, failures
-                        k = k + 1 if k < FAULT_DENSE else k * 2
+                    found, wrong = fail_each_write(pristine, lines[:index + 1], work, exe, mode)
+                    checked += found
+                    failures += [f"seed {seed} {text}" for text in wrong]
+                    if len(failures) >= 10:
+                        return checked, failures[:10]
     return checked, failures
+
+
+def fail_each_write(pristine, lines, work, exe=EXE, mode="reject"):
+    """Fail the disk writes of the last of LINES one at a time, each in a run
+    of its own; return (how many were failed, what went wrong)."""
+    checked = 0
+    failures = []
+    index = len(lines) - 1
+    k = 0
+    while True:
+        fault = (index, f"fault {k} {mode}")
+        problems, _results = compare_run(pristine, lines, work, exe, fault)
+        if problems is None:
+            return checked, failures
+        checked += 1
+        if problems:
+            failures.append(f"op {index + 1} `{lines[index]}` {fault[1]}: " +
+                            "; ".join(problems[:3]))
+            if len(failures) >= 10:
+                return checked, failures
+        k = k + 1 if k < FAULT_DENSE else k * 2
 
 
 # --------------------------------------------------------------- hostile
@@ -945,6 +973,106 @@ def run_fullgroup():
                 cases=len(lines))
 
 
+# GitHub issue #536: four groups of 256 blocks and 32 inodes. A file of 264
+# blocks and its indirect block lies in three of them when the first is
+# nearly full.
+GROUPS_IMAGE = {"blocks": 1024, "inodes": 128, "group_blocks": 256}
+
+
+def group_free(image):
+    """[(free blocks, free inodes)] of each group, from its descriptor."""
+    done = subprocess.run(["dumpe2fs", image], capture_output=True, text=True, check=True)
+    return [(int(b), int(i)) for b, i in
+            re.findall(r"^\s+(\d+) free blocks, (\d+) free inodes", done.stdout, re.M)]
+
+
+def run_groups(seeds, ops, fault_ops):
+    """GitHub issue #536: a filesystem of several block groups. Inodes and
+    blocks are found in the group that owns them, a claim goes on into the
+    next group when one is full, and the counts of every group stay right
+    (e2fsck checks each), also when a write is rejected in an operation that
+    touches the bitmaps of two groups."""
+    checks = 0
+    spare = GROUPS_IMAGE["inodes"] - 12          # 10 reserved, lost+found, /eq
+    with tempfile.TemporaryDirectory(prefix="ext2_host_groups.") as work:
+        pristine = os.path.join(work, "pristine.img")
+        make_image(pristine, **GROUPS_IMAGE)
+        kernel = os.path.join(work, "kernel.img")
+        whole = group_free(pristine)
+        if len(whole) != 4:
+            raise HostError(f"groups (#536): the image has {len(whole)} groups, not 4")
+        # One block of group 0 went to /eq; the lead leaves it ten.
+        lead = filler_lines(whole[0][0] - 1 - 10)
+        big = f"pwrite {ROOT}/big 0 {264 * 1024} 1"
+        # Every inode taken, one of them in the last group, then given back.
+        create = [f"mkdir {ROOT}/d{i}" if i % 8 == 0 else f"write {ROOT}/f{i} text{i}"
+                  for i in range(spare)]
+        remove = [f"rmdir {ROOT}/d{i}" if i % 8 == 0 else f"unlink {ROOT}/f{i}"
+                  for i in range(spare)]
+        # (name, operations, the free inodes and blocks left in each group)
+        rows = [
+            ("a file across three groups", lead + [big], lambda now: now[0][0] == 0 and
+             now[1][0] == 0 and 0 < now[2][0] < whole[2][0]),
+            ("the file unlinked", lead + [big, f"unlink {ROOT}/big"],
+             lambda now: now[0][0] == 10 and now[1:] == whole[1:]),
+            ("every inode", create, lambda now: [i for _b, i in now] == [0, 0, 0, 0]),
+            ("no inode left", create + [f"write {ROOT}/more x"],
+             lambda now: [i for _b, i in now] == [0, 0, 0, 0]),
+            ("every inode given back", create + remove, lambda now: now[1:] == whole[1:]),
+            ("every block", filler_lines(sum(b for b, _i in whole) - 1),
+             lambda now: [b for b, _i in now] == [0, 0, 0, 0]),
+        ]
+        for name, lines, wanted in rows:
+            problems, results = compare_run(pristine, lines, work)
+            checks += 1
+            last = results[-1]["errno"] if results else "no result"
+            if last != ("ENOSPC" if name == "no inode left" else "0"):
+                problems.append(f"the last operation answered {last}")
+            if not wanted(group_free(kernel)):
+                problems.append(f"free blocks and inodes by group: {group_free(kernel)}, "
+                                f"{whole} before")
+            if problems:
+                raise HostError(f"groups (#536), {name}: " + "; ".join(problems[:4]))
+        # Group 0 left with one free block: a new directory's block and the
+        # block its parent grows into then lie in two groups. The names are
+        # long, so that the parent is full.
+        names = [f"{ROOT}/{'n' * 240}{i}" for i in range(4)]
+        fill = [f"write {name} x" for name in names[:3]]
+        full = filler_lines(whole[0][0] - 1 - len(fill) - 1)
+        for name, lines in (
+                ("unlink", lead + [big, f"unlink {ROOT}/big"]),
+                ("truncate", lead + [big, f"trunc {ROOT}/big"]),
+                ("rename over", lead + [big, f"write {ROOT}/new x",
+                                        f"rename {ROOT}/new {ROOT}/big"]),
+                ("mkdir", fill + full + [f"mkdir {names[3]}"])):
+            if name == "mkdir":
+                compare_run(pristine, lines[:-1], work)
+                before = group_free(kernel)
+                compare_run(pristine, lines, work)
+                after = group_free(kernel)
+                if not (before[0][0] == 1 and after[0][0] == 0 and
+                        after[1][0] < before[1][0]):
+                    raise HostError("groups (#536): the mkdir row no longer claims "
+                                    f"blocks in two groups: {before} then {after}")
+            checked, failures = fail_each_write(pristine, lines, work)
+            checks += checked
+            if failures or checked == 0:
+                raise HostError(f"groups (#536), a rejected write in {name}: " +
+                                " | ".join(failures[:3] or ["no write was rejected"]))
+    failure, found = campaign(seeds, ops, 50, quiet=True, image=GROUPS_IMAGE)
+    checks += found
+    if failure:
+        raise HostError(f"groups (#536): seed {failure[0]}, prefix {failure[1]}: " +
+                        "; ".join(failure[2][:4]))
+    checked, failures = run_faults(1, fault_ops, image=GROUPS_IMAGE)
+    checks += checked
+    if failures:
+        raise HostError("groups (#536), rejected writes: " + " | ".join(failures[:3]))
+    report_pass("ext2-host groups", "four block groups: inodes and blocks of each are "
+                "claimed, refused at zero and given back, and a rejected write leaves "
+                "every group's counts right (#536)", checks=checks)
+
+
 def run_holes():
     """GitHub issue #1087: a write past end of file leaves the skipped
     blocks as holes, as on Linux -- same bytes and the same i_blocks --
@@ -1043,6 +1171,10 @@ def main(argv):
     sub.add_parser("nearfull")
     sub.add_parser("fullgroup")
     sub.add_parser("holes")
+    p = sub.add_parser("groups")
+    p.add_argument("--seeds", type=int, default=2)
+    p.add_argument("--ops", type=int, default=100)
+    p.add_argument("--fault-ops", type=int, default=8)
     args = parser.parse_args(argv[1:])
     try:
         if args.mode == "self-test":
@@ -1053,6 +1185,8 @@ def main(argv):
             run_fullgroup()
         elif args.mode == "holes":
             run_holes()
+        elif args.mode == "groups":
+            run_groups(args.seeds, args.ops, args.fault_ops)
         elif args.mode == "eq":
             run_eq(args.ops)
         elif args.mode == "campaign":
