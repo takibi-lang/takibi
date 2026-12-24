@@ -96,8 +96,10 @@ fn locked_record_roundtrip() -> usize !{unsafe} {
     if (cleared.value != 0 || cleared.words.pair[0] != 0 || cleared.words.pair[1] != 0) {
         linux_exit(96);
     }
-    // A part of the record goes on by `&mut` (GitHub issue #2476).
-    locked_record_touch(&record.words);
+    // A part of the record goes on by `&mut` (GitHub issue #2476). The load
+    // above ended the first reference, so this needs a new one.
+    let again = locked_cell_record(guard, &record_cell);
+    locked_record_touch(&again.words);
     let mut touched: LockedRecord = locked_cell_load(guard, &record_cell);
     if (touched.words.pair[1] != 5 || touched.value != 0) { linux_exit(90); }
     if (locked_cell_is_held(&record_cell) == false) { linux_exit(97); }

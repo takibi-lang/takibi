@@ -240,7 +240,9 @@ def main():
         return 1
     report_pass("global-protection-controls",
                 f"{len(checked)} controls refused or passed as specified; allow-list {len(tracked)} rows",
-                rows=len(tracked))
+                # No row is the goal of the list, so the rows do not count as
+                # what was examined.
+                controls=len(checked))
     return 0
 
 
