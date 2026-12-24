@@ -297,8 +297,11 @@ SOC_LANE = "riscv32-core-soc-slides"
 SOC_PROGRAM_MAIN = CORE + "soc_i9_program.tkb"
 SOC_RUN = CORE + "soc_i9_run.tkb"  # what the two roots share
 SLIDES_FILE = os.path.join(ROOT, "kernel", "build", "slides", "core.tks")
-SOC_CYCLES = 240000000
-SOC_TIMEOUT = 3600.0
+# Boot and the five draws take about 349 million cycles by the time stamps of
+# the board's UART (#2517); a run that needs much more is a finding, not a
+# reason for a higher limit. The simulator does 0.115 to 0.13 million a second.
+SOC_CYCLES = 400000000
+SOC_TIMEOUT = 4500.0
 # The program on the SoC (soc_i9_program.tkb): the driver that decodes the
 # HDMI pins, what it links from the pinned takibi-hardware checkout, and a
 # cycle bound. Both keys are typed as soon as the program has its geometry.
