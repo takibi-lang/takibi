@@ -3116,3 +3116,19 @@ in 8 MiB are as before, and every page and stack slot comes back. The first
 program's own text and constants are 3526 bytes instead of 3881, although it
 does one check more: its strings and data need no functions that return their
 addresses. Its 12 KiB of pages stay.
+
+## #1628 the slide viewer in U (linked images)
+
+arm64: the four linked kernels (`kernel.elf` and `kernel-production.elf` for QEMU
+and RPi5) are byte for byte those of the previous review, compared with `cmp`.
+
+riscv32: the first image of `riscv32-core-qemu` keeps its 951 pages and 109
+processes. The viewer is a second image. Its ELF file has 475616 bytes, of which
+three slides are 461024, and maps 117 pages; the file also lies in the kernel's
+image, which leaves 839 pages for the allocator. So a slide costs 153664 bytes
+twice. Each process also gets 128 pages of heap at its start. Run on QEMU in 8
+MiB, 10 slides start and 11 are refused for lack of memory. For the
+takibi-hardware SoC a calculation from the linked image, which agrees with both
+QEMU runs, gives 17; it was not run. With one copy the link script and the flash
+slot would each allow 33, also calculated. Accepted for this slice; another
+source for the slides is a decision of its own (#1628).
