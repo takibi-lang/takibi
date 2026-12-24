@@ -242,14 +242,15 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 55 direct edges into
+The normal QEMU and RPi5 call graphs agree on 58 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
 boot-only writes from `kernel_syscall_subset_probe`,
 `syscall_vectored_connected_read_probe` and
 `syscall_vectored_prefix_wait_probe`, as well as the root-isolation
-fixture described below. The graph deduplicates calls from the same
+fixture described below. Three are `syscall_statx_write`'s, which clears the
+checked 256-byte span before its fields and runs on riscv32 only. The graph deduplicates calls from the same
 function to the same writer. The kernel build compares this edge count,
 the target agreement and the absence of value references with both
 graphs; it does not check the dispatcher arm tally below. The ordinary dispatcher has seven direct
