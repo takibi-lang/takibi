@@ -7505,7 +7505,8 @@ fn probe() {
 
   Alcotest.test_case "region table: give, take by handle, free" `Quick
     (fun () -> ignore (infer_regions (table_use
-      "region_slot_at(slot).key = 1;
+      "region_slot_zero(slot);
+       region_slot_at(slot).key = 1;
        let mut h: RegionHandle(Node) = region_give(a, slot);
        match region_take(a, h) {
          RegionTake(Node)::Stale => {}
@@ -15607,6 +15608,7 @@ fn use745() -> usize !{unsafe} {
         RegionPoolAlloc(Rec745)::Full => { region_pool_unlock(g); return 0; }
         RegionPoolAlloc(Rec745)::Exhausted => { region_pool_unlock(g); return 0; }
     };
+    region_slot_zero(slot);
     let mut held: RegionHeld(Rec745) = region_hold(g, slot);
     let mut v: usize = 0;
     match region_probe_held(g, held) {
@@ -48874,6 +48876,147 @@ fn f(i: usize) { let g = mk(i); { let i: usize = 3; out = i; } end(i, g); }|});
     "fn f() { { let state: usize = 1; if (state == 2) { return; } } state = 7; }";
   ]
 
+(* GitHub issues #2139 and #2243: a slot that a pool or a table hands out is
+   uninitialized until it is zeroed or all of it is written. *)
+let slot_init_tests =
+  let base = {|struct In { x: u32; y: u32; }
+struct Rec { k: {0..<8 as usize}; n: usize; a: [u32; 4]; s: In; }
+private let mut pool: RegionPool(Rec);
+let mut seen: usize;
+fn look(r: &Rec) -> usize { return r.n; }
+fn raw(r: *Rec) -> usize { return 1; }
+fn out(r: borrow uninit &mut Rec) { zero_fill(r); }
+fn part(r: borrow uninit &mut Rec) ensures init(r.n) { r.n = 1; }
+fn clear(s: borrow RegionSlot(Rec)[p, i]) !{unsafe} { region_slot_zero(s); }
+fn twice(s: borrow RegionSlot(Rec)[p, i]) !{unsafe} { clear(s); }
+fn sometimes(s: borrow RegionSlot(Rec)[p, i], c: bool) !{unsafe} { if (c) { region_slot_zero(s); } }
+fn only_n(s: borrow RegionSlot(Rec)[p, i]) -> usize !{unsafe} { return region_slot_record(s).n; }
+fn same(s: sink RegionSlot(Rec)[p, i]) -> RegionSlot(Rec)[p, i] { return s; }
+fn park(s: sink RegionSlot(Rec)[p, i]) -> Place(RegionSlot(Rec)[p, i]) { return Place::Full(s); }
+|} in
+  let f ?(all = "region_free(g, s);") body = base ^ {|
+fn f(c: bool, n: usize) !{unsafe} {
+  let g = region_pool_lock(&pool);
+  let RegionPoolAlloc(Rec)::Allocated(s) = region_alloc(g) else {
+    RegionPoolAlloc(Rec)::Full => { region_pool_unlock(g); return; }
+    RegionPoolAlloc(Rec)::Exhausted => { region_pool_unlock(g); return; }
+  };
+  |} ^ body ^ all ^ " region_pool_unlock(g); }" in
+  let give = "let mut h: RegionHandle(Rec) = region_give(g, s);" in
+  let fields = "r.k = 1; r.n = 2; r.s.x = 1; r.s.y = 2; " in
+  let r = "let r: &mut Rec = region_slot_record(s); " in
+  let ok name src = Alcotest.test_case (name ^ " is accepted") `Quick
+      (fun () -> ignore (infer_regions src)) in
+  let bad ?(what = "") name src = Alcotest.test_case (name ^ " is refused") `Quick (fun () ->
+      expect_region_error "is not written on every path to here" src ();
+      expect_region_error what src ()) in
+  [ (* Reads. *)
+    bad "#2243: a refined field of a fresh slot" ~what:"its field 'k'"
+      (f "seen = region_slot_record(s).k;");
+    bad "a field through a local reference" (f (r ^ "seen = r.n;"));
+    bad "a field through region_slot_at" (f "let q = region_slot_at(s); seen = unsafe { q.n };");
+    bad "a field that only one path writes" (f (r ^ "if (c) { r.n = 1; } seen = r.n;"));
+    bad "another field than the one written" ~what:"its field 'n'" (f (r ^ "r.k = 1; seen = r.n;"));
+    bad "a nested struct with one field written" ~what:"its field 's.y'"
+      (f (r ^ "r.s.x = 1; let mut v: In = r.s; seen = v.x as usize;"));
+    bad "an element at another index" (f (r ^ "r.a[0] = 1; seen = r.a[1] as usize;"));
+    bad "a reference argument" ~what:"passed to 'look'" (f "seen = look(region_slot_record(s));");
+    bad "a raw pointer argument" (f "seen = raw(region_slot_at(s));");
+    ok "a field that is written" (f (r ^ "r.n = 1; seen = r.n;"));
+    ok "a field that both paths write" (f (r ^ "if (c) { r.n = 1; } else { r.n = 2; } seen = r.n;"));
+    ok "an element at the index that is written" (f (r ^ "r.a[1] = 1; seen = r.a[1] as usize;"));
+    (* The slot leaves the function. *)
+    bad "a slot given as it is" (f ~all:give "");
+    bad "a slot held as it is" (f ~all:"let mut h: RegionHeld(Rec) = region_hold(g, s);" "");
+    bad "some fields and then the whole slot" ~what:"its field 'a'" (f ~all:give (r ^ fields));
+    bad "a slot zeroed on one path" (f ~all:give "if (c) { region_slot_zero(s); }");
+    bad "a slot zeroed in a loop" (f ~all:give "for i: usize in 0..<n { region_slot_zero(s); }");
+    ok "a zeroed slot" (f ~all:give "region_slot_zero(s);");
+    ok "a slot that is freed as it is" (f "");
+    ok "a slot that is abandoned as it is" (f ~all:"region_slot_abandon(s);" "");
+    ok "a slot whose record is cleared" (f ~all:give "zero_fill(region_slot_record(s));");
+    ok "every field, the array at each index"
+      (f ~all:give (r ^ fields ^ "r.a[0] = 1; r.a[1] = 1; r.a[2] = 1; r.a[3] = 1;"));
+    bad "every field, the array at all but one index" ~what:"'a[2]'"
+      (f ~all:give (r ^ fields ^ "r.a[0] = 1; r.a[1] = 1; r.a[3] = 1;"));
+    ok "the whole array cleared" (f ~all:give (r ^ fields ^ "zero_fill(r.a as []u32);"));
+    bad "a part of the array cleared" (f ~all:give (r ^ fields ^ "zero_fill(r.a[0..<2]);"));
+    ok "a claim in unsafe" (f ~all:give "unsafe { assume_init(region_slot_record(s)); }");
+    (* A loop that fills the array. *)
+    ok "a counted loop over the array"
+      (f ~all:give (r ^ fields ^ "for i: usize in 0..<4 { r.a[i] = 1; }"));
+    ok "a while loop over the array"
+      (f ~all:give (r ^ fields ^ "let mut i: usize = 0; while (i < 4) { r.a[i] = 1; i = i + 1; }"));
+    bad "a loop that stops early"
+      (f ~all:give (r ^ fields ^ "for i: usize in 0..<4 { if (i == n) { break; } r.a[i] = 1; }"));
+    bad "a loop that skips an element"
+      (f ~all:give (r ^ fields ^ "for i: usize in 0..<4 { if (i == n) { continue; } r.a[i] = 1; }"));
+    bad "a loop over a part" (f ~all:give (r ^ fields ^ "for i: usize in 0..<3 { r.a[i] = 1; }"));
+    bad "a loop that starts at one" (f ~all:give (r ^ fields ^ "for i: usize in 1..<4 { r.a[i] = 1; }"));
+    bad "a loop that also moves its counter"
+      (f ~all:give (r ^ fields ^ "let mut i: usize = 0;
+        while (i < 4) { r.a[i] = 1; i = i + 1; if (c) { i = i + 1; } }"));
+    bad "a loop that starts at two"
+      (f ~all:give (r ^ fields ^ "let mut i: usize = 2;
+        while (i < 4) { r.a[i] = 1; i = i + 1; }"));
+    (* Between functions. *)
+    ok "a slot that a callee clears" (f ~all:give "clear(s);");
+    ok "a slot that a callee of a callee clears" (f ~all:give "twice(s);");
+    bad "a slot that a callee may clear" (f ~all:give "sometimes(s, c);");
+    bad "a callee that reads a field" ~what:"passed to 'only_n' here, which reads it"
+      (f "seen = only_n(s);");
+    ok "a callee that reads a field that is written" (f (r ^ "r.n = 1; seen = only_n(s);"));
+    ok "an output parameter" (f ~all:give "out(region_slot_record(s));");
+    bad "an output parameter with a smaller promise"
+      (f ~all:give "part(region_slot_record(s));");
+    bad "a slot that comes back from a callee"
+      (f ~all:"let t = same(s); let mut h: RegionHandle(Rec) = region_give(g, t);" "");
+    ok "a cleared slot that comes back from a callee"
+      (f ~all:"let t = same(s); let mut h: RegionHandle(Rec) = region_give(g, t);"
+        "region_slot_zero(s);");
+    bad "a slot from a function that allocates it" (base ^ {|
+fn make(g: borrow RegionPoolGuard(Rec)[b]) -> RegionPoolAlloc(Rec)[b] !{unsafe} {
+  return region_alloc(g);
+}
+fn f(g: borrow RegionPoolGuard(Rec)[b]) !{unsafe} {
+  match make(g) {
+    RegionPoolAlloc(Rec)::Allocated(s) => { seen = region_slot_record(s).n; region_free(g, s); }
+    RegionPoolAlloc(Rec)::Full => {}
+    RegionPoolAlloc(Rec)::Exhausted => {}
+  }
+}|});
+    bad "a slot of the second turn of a loop" (base ^ {|
+fn f(g: borrow RegionPoolGuard(Rec)[b]) !{unsafe} {
+  for t: usize in 0..<2 {
+    match region_alloc(g) {
+      RegionPoolAlloc(Rec)::Allocated(s) => { if (t == 1) { seen = region_slot_record(s).n; } region_slot_zero(s); region_free(g, s); }
+      RegionPoolAlloc(Rec)::Full => {}
+      RegionPoolAlloc(Rec)::Exhausted => {}
+    }
+  }
+}|});
+    bad "a slot of a table" (base ^ {|
+private region let mut cells: [Rec; 4];
+fn f() !{unsafe} {
+  let RegionTableOf(Rec)::Taken(t) = region_table_of(cells) else {
+    RegionTableOf(Rec)::Gone => { return; }
+  };
+  match region_alloc(t) {
+    RegionAlloc(Rec)::Full => {}
+    RegionAlloc(Rec)::Allocated(s) => { seen = region_slot_record(s).n; region_free(t, s); }
+  }
+  region_table_keep(t);
+}|});
+    (* A slot that was stored is initialized. *)
+    ok "a slot that is taken out again" (f ~all:give ("region_slot_zero(s); ") ^ {|
+fn t(g: borrow RegionPoolGuard(Rec)[b], h: RegionHandle(Rec)) !{unsafe} {
+  match region_take(g, h) {
+    RegionTake(Rec)::Stale => {}
+    RegionTake(Rec)::Taken(s) => { seen = region_slot_record(s).n; region_free(g, s); }
+  }
+}|});
+  ]
+
 (* GitHub issues #2019, #2285, #2286, #2287: a struct value brings no padding,
    so padding that was written becomes undefined again. Every way in which
    that can happen has to reach the state of the place. *)
@@ -49402,6 +49545,7 @@ let named_groups_unisolated = [
   "interface-decl", interface_decl_tests;
   "partial-fill", partial_fill_tests;
   "padding-loss", padding_loss_tests;
+  "slot-init", slot_init_tests;
   "value-padding", value_padding_tests;
   "binding-names", binding_name_tests;
   "common-ir", common_ir_tests;

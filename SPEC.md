@@ -5389,11 +5389,30 @@ the list is under "Unsafe Operations", with the cast rule of #772).
 `region_slot_zero` is refused for a slot whose type does not admit zero,
 by the rule of `zero_fill`.
 
-The bytes of a fresh pool slot are not covered yet. `region_alloc` hands
-out a slot with the bytes that its chunk, or its last occupant, left in it,
-and no rule asks the program to zero or fill it before it reads a field.
-Until #2139 adds that rule, a program must do so itself when `T` claims
-more than its bytes.
+A slot that `region_alloc` hands out is uninitialized (GitHub issue #2139):
+it holds what its chunk, or its last occupant, left in it. This is so for a
+pool and for a table, and whatever `T` claims. A field may be read once it is
+written on every path to the read. The whole slot has to be written before it
+is given back to the pool as a stored record (`region_give`, `region_hold`),
+stored in memory, copied, or passed by pointer to a function. `region_free`
+and `region_slot_abandon` take it as it is. What counts as written:
+
+- `region_slot_zero(slot)`, or `zero_fill` of the record;
+- an assignment to the field, to all fields of a nested struct, or to every
+  element of an array by constant index;
+- a loop that fills an array: `for i: usize in 0..<N { r.a[i] = e; }`, or the
+  same loop as a `while` that starts at 0 and steps by one. Leaving it early,
+  skipping an element or changing the counter elsewhere takes this away;
+- a function that is given the slot and writes it on every return, and an
+  argument for a `borrow uninit` parameter without an `ensures init` contract;
+- `unsafe { assume_init(record) }`.
+
+A function that takes the slot itself needs no annotation: the compiler works
+out what it reads before it writes, and refuses a call that has not written
+that. What the compiler cannot follow counts as not written: an element at any
+other index, a write through a byte pointer, and a write to one of several
+slots that share a name. Such a program calls `region_slot_zero` first. The
+compiler never adds the zeroing itself. Padding is not followed here.
 
 **Arrays of places** (GitHub issue #749, first phase) make every element
 of a region a place of its own. `places_from(r, tags)` turns
@@ -5481,6 +5500,7 @@ let RegionTableOf(Node)::Taken(pool) = region_table_of(pool_arena) else { ... };
 match region_alloc(pool) {                          // a Free slot, handed out
     RegionAlloc(Node)::Full => { ... }
     RegionAlloc(Node)::Allocated(slot) => {         // RegionSlot(Node)[b, k]
+        region_slot_zero(slot);                     // it holds old bytes
         region_slot_at(slot).key = 42;
         let mut handle: RegionHandle(Node) = region_give(pool, slot);  // storable
         match region_take(pool, handle) {           // generation-checked
@@ -5518,6 +5538,7 @@ match region_alloc(pool) {
     RegionAlloc(Node)::Full => { region_table_unlock(pool); }
     RegionAlloc(Node)::Allocated(slot) => {
         region_table_unlock(pool);             // the slot outlives the lock
+        region_slot_zero(slot);
         region_slot_at(slot).key = 5;
         let again = region_table_lock(shared_arena);
         let mut handle: RegionHandle(Node) = region_give(again, slot);
