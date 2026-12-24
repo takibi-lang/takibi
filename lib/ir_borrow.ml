@@ -633,16 +633,36 @@ let analyse p (f : func) ~ended ~report =
   let to_number (i : instr) = match i.op, i.ty with
     | Convert { operand; _ }, Some t -> not (holds p t) && holds p (type_of operand)
     | _ -> false in
+  (* A result that holds no pointer, but that the signature ties to an argument
+     all the same: `-> CpuHere borrows(span -> span)`. It is followed as such a
+     number is. A scalar read from it is a copy and free of the tie. *)
+  let tied_result (i : instr) = match i.op, i.ty with
+    | Call { callee = Direct key; arguments; _ }, Some t when not (holds p t) ->
+        (match Option.map (fun (f : func) -> f.tied_to) (Hashtbl.find_opt p.functions key) with
+         | Some (From { authorities = []; data }) ->
+             List.filter_map (List.nth_opt arguments) data
+         | _ -> [])
+    | _ -> [] in
+  let tied = Hashtbl.create 4 and tied_locals = Hashtbl.create 4 in
   let each_instr f' = List.iter (fun b -> List.iter f' b.instrs) f.blocks in
-  each_instr (fun i -> if to_number i then Hashtbl.replace numbers i.id ());
+  each_instr (fun i ->
+    if to_number i then Hashtbl.replace numbers i.id ()
+    else if tied_result i <> [] then begin
+      Hashtbl.replace numbers i.id (); Hashtbl.replace tied i.id () end);
   let more = ref (Hashtbl.length numbers > 0) in
   while !more do
     more := false;
     let add table id = if not (Hashtbl.mem table id) then begin
       Hashtbl.replace table id (); more := true end in
     each_instr (fun i -> match i.op with
-      | Store ({ root = Local id; _ }, _, v) when is_number v -> add number_locals id
-      | Load ({ root = Local id; _ }, _, _) when Hashtbl.mem number_locals id -> add numbers i.id
+      | Store ({ root = Local id; _ }, _, v) when is_number v ->
+          add number_locals id;
+          (match v with
+           | Value v when Hashtbl.mem tied v -> add tied_locals id | _ -> ())
+      | Load ({ root = Local id; path; _ }, _, _) when Hashtbl.mem number_locals id ->
+          let whole = Hashtbl.mem tied_locals id in
+          if path = [] || not whole then add numbers i.id;
+          if path = [] && whole then add tied i.id
       | (Binary _ | Bitnot _ | Compute _ | Convert _ | Aggregate _ | Component _) as op
         when i.ty <> Some Ast.TypeBool && List.exists is_number (op_operands op) ->
           add numbers i.id
@@ -1365,6 +1385,23 @@ let analyse p (f : func) ~ended ~report =
       Refs.map (fun r -> { target = { r.target with exact = false }; loan = Some i.id }) given
     end in
 
+  (* The same for [tied_result]: what it was made from ends with the argument. *)
+  let tied_from (i : instr) arguments =
+    let rs = List.fold_left (fun all o -> Refs.union all (refs o)) Refs.empty arguments in
+    let given = Refs.map (fun r ->
+      { target = extend r.target (Inside { pool = false; key = Any }); loan = None }) rs in
+    let targets = Refs.union given (Refs.map (fun r -> { r with loan = None }) rs) in
+    if Refs.is_empty rs then Refs.empty
+    else begin
+      (match Hashtbl.find_opt loans i.id with
+       | Some l -> l.targets <- Refs.union l.targets targets
+       | None -> Hashtbl.replace loans i.id { id = i.id; exclusive = false; targets; at = i.loc;
+           range = false; authority = true; view = true; raw = true; number = true; others = [];
+           owners = List.map authority_type arguments });
+      Refs.union (number_from i rs)
+        (Refs.map (fun r -> { r with loan = Some i.id }) given)
+    end in
+
   let limit rs =
     if Refs.cardinal rs <= 8 then rs
     else Refs.map (fun r ->
@@ -1490,6 +1527,7 @@ let analyse p (f : func) ~ended ~report =
           if reserve then { state with reserved = Ints.add i.id state.reserved }
           else state in
     let call ?pool ?selects key arguments sources =
+      if tied_result i <> [] then set (tied_from i (tied_result i));
       let rs, is_loan = call_result ?pool ?selects i key arguments sources in
       let lent = if is_loan then (Hashtbl.find loans i.id).targets else Refs.empty in
       (* What the callee only lends to its caller is checked as a borrow here. *)
@@ -1583,7 +1621,8 @@ let analyse p (f : func) ~ended ~report =
           | _ -> Read) places;
         if not holding then begin
           (match place.root with
-           | Local id when Hashtbl.mem number_locals id -> set (as_number (held state id))
+           | Local id when Hashtbl.mem number_locals id && is_number (Value i.id) ->
+               set (as_number (held state id))
            | _ -> ()); state end
         else begin
           let rs = content state place.place_ty places in
@@ -1719,6 +1758,13 @@ let analyse p (f : func) ~ended ~report =
       (* Whether the conflict is between two arguments of one call: the loan is
          an argument of the call this instruction prepares, and ends there. *)
       let next_call = if not check_calls then no_call else fun id l ->
+        (* The operand was there before this instruction. One that is read only
+           after it is a later use, not an operand that waits for its call. *)
+        let waits m = function
+          | Const _ -> false
+          | Value v ->
+              let rec after k = k < m && (instrs.(k).id = v || after (k + 1)) in
+              not (after (n + 1)) in
         let rec find m = if m >= count then false
           else match instrs.(m).op with
             | Call { arguments; _ } | Pool { arguments; _ } | Protocol { arguments; _ }
@@ -1731,7 +1777,11 @@ let analyse p (f : func) ~ended ~report =
                      List.mem (Value id) arguments
                      || List.exists (fun o -> Refs.exists (fun r -> r.loan = Some id) (refs o))
                        arguments
-                     || m > n && not (Ints.mem l.id !state.reserved))
+                     || m > n && not (Ints.mem l.id !state.reserved)
+                        && List.exists (fun o -> waits m o
+                             && (o = Value l.id
+                                 || Refs.exists (fun r -> r.loan = Some l.id) (refs o)))
+                          arguments)
                 && not (Ints.mem l.id (live_loans !state after.(m + 1)))
             | _ -> find (m + 1) in
         find n in

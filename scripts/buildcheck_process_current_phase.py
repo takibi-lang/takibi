@@ -433,7 +433,7 @@ private fn clone_parent_walk_scope_control(
 {body}
     return result;
 }}
-''', accepts, "guard 'walk' is derived from linear value 'span' and cannot be used after", image))
+''', accepts, "cannot end authority 'span' while derived guard 'walk' is live", image))
 
     def judge(case, result):
         name, _, accepts = case[:3]

@@ -134,6 +134,9 @@ the variable is used again.
 - An address kept as a number is a value from the owner, through arithmetic,
   too: a use after the owner ended is listed. It conflicts with nothing else.
   A comparison of it is no address.
+- A result that holds no pointer, but that the signature ties to an argument, as
+  `-> CpuHere borrows(span -> span)` does, is followed in the same way. A scalar
+  field read from it is a copy and is not followed.
 - The list compares the places that pointers name, not how far they reach:
   `p[3]` with `p` made from `&buf[0]` has no row. The interpreter reports it.
 - A reference stored outside of the function's locals counts as live to the

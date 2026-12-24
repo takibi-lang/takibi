@@ -5857,7 +5857,7 @@ fn end_during_call() {
   checked_origin(&row.lock, finish_origin(slot));
 }
 |}) ();
-      List.iter (fun call -> expect_type_error "already consumed" (api ^ {|
+      List.iter (fun call -> expect_type_error "pointer 'lock' is derived from linear value 'slot' and cannot be used after" (api ^ {|
 fn checked_pointer(lock: *OriginLock) borrows(lock) {}
 fn borrowed_pointer(lock: borrow *OriginLock) {}
 fn late_origin() {
@@ -9762,7 +9762,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   Alcotest.test_case
     "match through reference: a sibling cannot end the lent variant's authority (#1651)"
     `Quick
-    (expect_type_error "already consumed when the call that is lent it runs"
+    (expect_type_error "pointer 'lent' is derived from linear value 'o' and cannot be used after"
       (shared_variant_fixture ^
         "fn lent_two(r: borrow &Lent, x: u8) -> u8 { return lent_peek(r) + x; }
          fn lent_case() -> u8 {
@@ -46413,6 +46413,25 @@ let ir_borrow_tests =
     case "B3 control: a comparison of an address is no address" []
       (derived "fn f() -> bool { let o = own(1); let n: usize = (part(o) as *u8) as usize;
          let b = n == 0; done(o); return b; }");
+    refused "B3: a value without a pointer that the signature ties to its owner" "value 'h' is derived from linear value 'o' and cannot be used after 'o' is consumed"
+      ["B3 outlives its place, certain, authority"; "B9 view plus owner, certain, authority"]
+      (derived "struct Here1748 { core: usize; }
+         fn here(o: borrow Own1748[n]) -> Here1748 borrows(o -> o) {
+           let mut h: Here1748 = { o.id }; return h; }
+         fn core_of(h: Here1748) -> usize borrows(h) { return h.core; }
+         fn f() -> usize { let o = own(1); let mut h: Here1748 = here(o); done(o); return core_of(h); }");
+    case "B3 control: such a value is used before its owner ends" []
+      (derived "struct Here1748 { core: usize; }
+         fn here(o: borrow Own1748[n]) -> Here1748 borrows(o -> o) {
+           let mut h: Here1748 = { o.id }; return h; }
+         fn core_of(h: Here1748) -> usize borrows(h) { return h.core; }
+         fn f() -> usize { let o = own(1); let mut h: Here1748 = here(o); let c = core_of(h); done(o); return c; }");
+    case "B3 control: a scalar read from such a value is a copy" []
+      (derived "struct Here1748 { core: usize; }
+         fn here(o: borrow Own1748[n]) -> Here1748 borrows(o -> o) {
+           let mut h: Here1748 = { o.id }; return h; }
+         fn core_of(h: Here1748) -> usize borrows(h) { return h.core; }
+         fn f() -> usize { let o = own(1); let mut h: Here1748 = here(o); let c = h.core; done(o); return c; }");
     refused "B9: a record ends while an element of a slot is used" "may invalidate live derived value"
       ["B9 callee ends the record, unproven, token"]
       (derived "fn f() -> u8 { let o = own(1); let s = slot(1); let r = &rows[s.index]; kill(o);
