@@ -1,6 +1,6 @@
-// The program of kernel/tests/riscv32_core/program/ as PID 1, for the images
-// of the linked riscv32 core that run one: core_boot.tkb on QEMU and
-// soc_i9_program.tkb on the takibi-hardware SoC (GitHub issues #1563, #1628).
+// A program of kernel/tests/riscv32_core/program/ as PID 1, for the images of
+// the linked riscv32 core (GitHub issues #1563, #1628): core_boot.tkb and
+// slides_boot.tkb on QEMU, and soc_i9_run.tkb's on the takibi-hardware SoC.
 //
 // Current limitations (2026-12-24):
 // - Run once, last, by the boot thread: it hands the machine to the program
@@ -12,27 +12,28 @@ use "kernel/init/init_program.tkb";
 use "kernel/kernel/syscall.tkb";
 use "kernel/arch/@/kernel/user_entry_extern.tkb";
 
-// Written by the runner before every compile.
-private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
+// `file` is the program, `name` its one argument, with the NUL. The caller makes
+// the record first: none may be made while a slice such as `file` is lent.
+#[test_only]
+fn core_program_start(created: InitProcessCreateResult, file: []const u8, name: borrow []const u8)
+        !{unsafe} {
+    match created {
+        InitProcessCreateResult::Full => {}
+        InitProcessCreateResult::Created(init) => {
+            match kernel_init_program_start(init, file, name, 1) {
+                KernelInitStartResult::NotStarted => {}
+                KernelInitStartResult::Published => { return; }
+            }
+        }
+    }
+    kernel_boot_log("FAIL riscv32 core: the program was not started\n");
+}
 
+// Nothing runs the program before the handoff.
 #[test_only]
 fn core_program_run() !{unsafe} {
     let mut driver_phase =
         test_driver_phase_begin(kernel_test_driver_phase_premise());
-    let mut started: bool = false;
-    match kernel_process_init_create() {
-        InitProcessCreateResult::Full => {}
-        InitProcessCreateResult::Created(init) => {
-            match kernel_init_program_start(
-                    init, program_file as []const u8, bs"first\0", 1) {
-                KernelInitStartResult::NotStarted => {}
-                KernelInitStartResult::Published => { started = true; }
-            }
-        }
-    }
-    if (started == false) {
-        kernel_boot_log("FAIL riscv32 core: the program was not started\n");
-    }
     kernel_process_boot_handoff(driver_phase);
     kernel_boot_log("core: idle\n");
     kernel_idle_boot_enter();

@@ -5,8 +5,8 @@
 fpga_i9_slides.py <tty> <deck.tks> <hdmi_capture.sh> <out-dir> -- <program...>
 
 Opens the serial port, runs the program command (flash and load), and waits
-for soc_i9_slides.tkb's line for slide 1 (the kernel harness's, or the
-linked kernel's of the same name; both print the same lines). Then it types keys and expects one
+for the line of slide 1 (from the kernel harness, or from the viewer that the
+linked kernel runs in U; both print the same lines). Then it types keys and expects one
 line for each slide drawn, with the sum the slide file gives: n up to the
 last slide, a key without a meaning and n once more (no line for either), p,
 and f. Slide 1 to the last are captured as they first appear and slide 1 again

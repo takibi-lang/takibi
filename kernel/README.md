@@ -261,10 +261,12 @@ pool accounting rows matched that base.
 the takibi-hardware contract: `kernel/drivers/video/fb.tkb` is the device,
 `kernel/drivers/video/fbdev.tkb` the ioctls, and `kernel/kernel/syscall.tkb`
 the descriptor and `mmap` (`kernel/SYSCALLS.md`, rows 29 and 222). It exists
-where a platform calls `fbdev_attach` at boot, which today are two riscv32
-images: that of `riscv32-core-qemu`, whose device is made of memory, and
-`kernel/tests/riscv32_core/soc_i9_program.tkb` on the takibi-hardware SoC,
-whose HDMI pins `riscv32-core-soc-slides` decodes; arm64 links
+where a platform calls `fbdev_attach` at boot, which today are the riscv32
+images of `kernel/tests/riscv32_core/` that run a program: `core_boot.tkb` and
+`slides_boot.tkb` for `riscv32-core-qemu`, whose device is made of memory, and
+`soc_i9_program.tkb` and `soc_i9_slides.tkb` on the takibi-hardware SoC, for
+`riscv32-core-soc-slides`. The two with `slides` in their names start the slide
+viewer, `program/viewer.tkb` (#1628). arm64 links
 `kernel/drivers/video/framebuffer_absent.tkb` (`kernel/arch/@/kernel/framebuffer.tkb`
 chooses) and has no such name.
 

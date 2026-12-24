@@ -1,0 +1,153 @@
+// GitHub issue #1628, stage c: the slide viewer, a user program. It has the
+// slide file in its own read-only data, draws through a mapping of /dev/fb0
+// and changes the slide on the keys of kernel/lib/slide_deck.tkb (n, p, f),
+// one at a time and without echo.
+//
+// For each slide it prints the lines of the kernel's viewer
+// (kernel/tests/riscv32_kernel_soc/soc_i9_slides.tkb), so that the same scripts
+// judge both: "slide 2/3 draw 4 sum 1234abcd", then the prompt "> " as a line.
+//
+// Current limitations (2026-12-24):
+// - The slides lie in RAM twice, in the kernel's image and in this program's
+//   pages, which bounds how many fit (docs/FPGA_I9.md, "Slides").
+// - All 16 colours are black while a slide is drawn, so that no frame shows
+//   one slide in the other's colours. There is no second buffer to draw in.
+// - The sum has the pixels as read back through the mapping, but the palette
+//   as it was asked for: /dev/fb0 has no FBIOGETCMAP (#2496).
+// - The screen must have the slides' width, height and depth, 4 bits.
+use "kernel/lib/slide_deck.tkb";
+use "kernel/tests/riscv32_core/program/user.tkb";
+
+// Written by the runner before every compile (scripts/slides.py).
+private let slides_file = embed_file("kernel/build/slides/core.tks");
+
+const COLOURS: usize = 16;
+
+private let mut slides_draws: usize;
+
+private fn stop(why: *u8) -> usize !{unsafe} {
+    put("slides: ");
+    put(why);
+    put("\n");
+    return 1;
+}
+
+private fn black(fd: usize) -> bool !{unsafe} {
+    for k: usize in 0..<COLOURS { fb_colour_put(k, 0); }
+    return fb_colours_set(fd);
+}
+
+must_use variant Shown {
+    // The sum of what is on the screen now.
+    Sum(u32);
+    NoSuchSlide;
+    NoColours;
+}
+
+private fn show(fd: usize, pixels: usize, shape: FbShape, deck: SlideDeck, number: u32)
+        -> Shown !{unsafe} {
+    let file: []const u8 = slides_file as []const u8;
+    if (black(fd) == false) { return Shown::NoColours; }
+    let line_bytes: usize = (shape.width * shape.depth + 7) / 8;
+    for y: usize in 0..<shape.height {
+        match slide_line(deck, number, y as u32) {
+            SlideOffset::Outside => { return Shown::NoSuchSlide; }
+            SlideOffset::At(start) => {
+                let row: *u8 = bytes_at(pixels + y * shape.line);
+                for k: usize in 0..<line_bytes {
+                    let index: usize = start + k;
+                    if (index < file.len) { row[k as isize] = file[index]; }
+                }
+            }
+        }
+    }
+    let mut sum: u32 = 0;
+    for k: usize in 0..<COLOURS {
+        match slide_palette(file, deck, number, k) {
+            SlideWord::Outside => { return Shown::NoSuchSlide; }
+            SlideWord::Word(rgb) => {
+                fb_colour_put(k, rgb);
+                sum = sum * 31 + rgb + 1;
+            }
+        }
+    }
+    if (fb_colours_set(fd) == false) { return Shown::NoColours; }
+    // Every 8th line and the last one, as scripts/slides.py's shown_sum.
+    for y: usize in 0..<shape.height {
+        if ((y & 7) == 0 || y == shape.height - 1) {
+            let row: *u8 = bytes_at(pixels + y * shape.line);
+            for k: usize in 0..<line_bytes {
+                sum = sum * 31 + (row[k as isize] as u32) + 1;
+            }
+        }
+    }
+    return Shown::Sum(sum);
+}
+
+// 0, or the program's exit status.
+private fn show_and_say(fd: usize, pixels: usize, shape: FbShape, deck: SlideDeck,
+                        number: u32) -> usize !{unsafe} {
+    match show(fd, pixels, shape, deck, number) {
+        Shown::NoSuchSlide => { return stop("no such slide"); }
+        Shown::NoColours => { return stop("no palette"); }
+        Shown::Sum(sum) => {
+            slides_draws = slides_draws + 1;
+            put("slide ");
+            put_number((number + 1) as usize);
+            put("/");
+            put_number(slide_count(deck) as usize);
+            put(" draw ");
+            put_number(slides_draws);
+            put(" sum ");
+            put_digits(sum as usize, 16, 8);
+            put("\n");
+            put("> \n");
+            return 0;
+        }
+    }
+}
+
+fn program_main(stack: *usize) -> usize !{unsafe} {
+    let mut deck: SlideDeck = match slide_deck_open(slides_file as []const u8) {
+        SlideDeckOpen::Ready(found) => { found }
+        SlideDeckOpen::TooShort => { return stop("file too short"); }
+        SlideDeckOpen::WrongMagic => { return stop("wrong magic"); }
+        SlideDeckOpen::WrongVersion(version) => { return stop("wrong version"); }
+        SlideDeckOpen::BadShape => { return stop("bad shape"); }
+        SlideDeckOpen::BadCount(count) => { return stop("bad count"); }
+        SlideDeckOpen::BadLength => { return stop("bad length"); }
+    };
+    let fd: usize = fb_open();
+    if (fd > 100) { return stop("no framebuffer"); }
+    let mut shape: FbShape = match fb_shape(fd) {
+        FbShapeResult::NoVariable => { return stop("no framebuffer shape"); }
+        FbShapeResult::NoFixed => { return stop("no framebuffer shape"); }
+        FbShapeResult::Shape(found) => { found }
+    };
+    if (slide_width(deck) as usize != shape.width
+        || slide_height(deck) as usize != shape.height
+        || slide_depth(deck) as usize != shape.depth
+        || slide_palette_entries(deck) != COLOURS) {
+        return stop("the framebuffer has another shape");
+    }
+    let pixels: usize = fb_map(fd, shape.bytes, PROT_READ_WRITE, 0);
+    if (pixels % PAGE_BYTES != 0) { return stop("the framebuffer cannot be mapped"); }
+    if (single_keys() == false) { return stop("no terminal"); }
+    let mut current: u32 = 0;
+    let mut failed: usize = show_and_say(fd, pixels, shape, deck, current);
+    while (failed == 0) {
+        match key_read() {
+            UserKey::Ended => { return stop("no more keys"); }
+            UserKey::Key(pressed) => {
+                match slide_key(deck, current, pressed) {
+                    SlideKey::Ignored => {}
+                    SlideKey::Show(number) => {
+                        current = number;
+                        failed = show_and_say(fd, pixels, shape, deck, current);
+                    }
+                }
+            }
+        }
+    }
+    return failed;
+}

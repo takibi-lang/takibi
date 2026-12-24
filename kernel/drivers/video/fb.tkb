@@ -15,8 +15,8 @@
 //   serialises later callers. The callers are test roots, one an image:
 //   kernel/tests/riscv32_bare/soc_i9_fb.tkb and, under
 //   kernel/tests/riscv32_kernel_soc/, soc_i9_fb.tkb and soc_i9_slides.tkb,
-//   and riscv32_core/soc_i9_slides.tkb and soc_i9_program.tkb, on the linked
-//   kernel. After the attach, fbdev.tkb (/dev/fb0) sets palette entries from system calls.
+//   and, on the linked kernel, riscv32_core/soc_i9_run.tkb and the stand-in of
+//   riscv32_core/fb_standin.tkb. After the attach, fbdev.tkb (/dev/fb0) sets palette entries from system calls.
 // - Only FB_FORMAT_INDEXED4_LE is drawn; any other FORMAT is refused at
 //   attach time rather than drawn wrongly.
 // - fb_wait_frames bounds its wait by a poll count, not a clock: the bare

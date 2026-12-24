@@ -327,7 +327,8 @@ def slide_pixels(shape, one):
 
 def shown_sum(shape, one):
     """What kernel/drivers/video/slide_view.tkb's slide_view_sum reads back:
-    the palette, then every 8th line and the last."""
+    the palette, then every 8th line and the last. The viewer in U
+    (riscv32_core/program/viewer.tkb) reads back the lines only."""
     palette, body = one
     total = 0
     for v in palette:

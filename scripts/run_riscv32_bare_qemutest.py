@@ -314,13 +314,14 @@ OUT_OF_CYCLES = "simulator exit"
 
 
 def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
-             console=False, typed=None, stop=None):
+             console=False, typed=None, stop=None, besides=None):
     """Return (refusal or None, transcript, seconds). console: soc_i9.tkb
     prints SOC_CONSOLE_PASS first (#1942); the riscv32 kernel lanes, which
     also call this, do not. typed: lines, each ending in \\r, that the
     simulator types one after each prompt "> " on the UART (#1628). stop: the
     line that ends the run, when it is not expected's last one: a control
-    that prints another line ends at it, not at the timeout."""
+    that prints another line ends at it, not at the timeout. besides: text
+    that may stand among the expected lines, and is taken out first."""
     hw = hardware_checkout()
     sim = os.path.join(hw, "_build/default/designs/soc_i9/sim/main.exe")
     rom = os.path.join(hw, "_build/default/sw/linux/boot/boot.bin")
@@ -371,7 +372,8 @@ def boot_soc(image, expected, timeout, fb=False, max_cycles=None,
     # newline, and the UART text comes last on stdout after the model
     # build's output: the expected lines must be the whole last lines.
     want = expected.rstrip(b"\n").split(b"\n")
-    got = proc.stdout.split(b"\n")[-len(want):]
+    got = (proc.stdout.replace(besides, b"") if besides else proc.stdout
+           ).split(b"\n")[-len(want):]
     if got != want:
         return (WRONG_LINES + " %r, expected %r (log %s)"
                 % ([g[-80:] for g in got], want, log), proc.stdout, secs)

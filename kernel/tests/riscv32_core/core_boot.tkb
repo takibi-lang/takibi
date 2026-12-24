@@ -14,6 +14,9 @@ use "kernel/drivers/video/fbdev.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 
+// Written by the runner before every compile.
+private let program_file = embed_file("kernel/build/riscv32_core/program.elf");
+
 // A key must wake the sleeping hart, twice. An idle pass is one look for
 // work and one wait, so a hart that sleeps makes a few passes between two
 // keys (the log's own transmit interrupts end a wait too) and one that spins
@@ -210,5 +213,6 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     }
     uart_set_rx_handler(core_key);
     irq_uart_rx_unmask();
+    core_program_start(kernel_process_init_create(), program_file as []const u8, bs"first\0");
     core_program_run();
 }

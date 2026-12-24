@@ -22,9 +22,9 @@
 #                            test slides) in the harness kernel, written as
 #                            hdmi-fb does; every slide is asked for over the
 #                            UART, captured and compared
-#   fpga_i9.sh hdmi-core-slides [FILE.tks]  the same check of the linked
-#                            kernel (riscv32_core/soc_i9_slides.tkb), whose
-#                            keys arrive as interrupts
+#   fpga_i9.sh hdmi-core-slides [FILE.tks]  the same check of the viewer
+#                            in U (riscv32_core/program/viewer.tkb) that the
+#                            linked kernel runs
 #   fpga_i9.sh hw-ci [CHECK...]  takibi-hardware's make ci set and the extra
 #                            checks its docs/WORKFLOW.md names, pass/fail each
 #

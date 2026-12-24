@@ -26,17 +26,22 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     output enable with fb_picture's own formulas: nothing the kernel or the
     program says about the picture counts. A second boot has program/moving.S,
     a static position-independent file (ET_DYN), in the place of the first
-    program's bytes: the kernel loads both kinds. Requires the boot line
+    program's bytes: the kernel loads both kinds. A third boot is another root,
+    slides_boot.tkb, whose program is the slide viewer, program/viewer.tkb
+    (#1628): keys change its slides, and QEMU writes out the device's memory at
+    each of its prompts, which must be that slide of the slide file, to the
+    pixel. Requires the boot line
     that names S-mode (#2434), "core: boot thread ready", the three PASS lines,
     the program's lines and no FAIL line.
 
---compile-only compiles the program and each root and boots nothing: langcheck
+--compile-only compiles the programs and each root and boots nothing: langcheck
 runs it, so that a gate that skips riscvcheck compiles them too (#1973).
 
 --soc runs another root of the same core, soc_i9_slides.tkb, in the
-takibi-hardware SoC's simulation with its framebuffer (#1628): three slides,
-changed by typed keys, each line compared with the slide file. Before that it
-runs a third root there, soc_i9_program.tkb, which starts the same program:
+takibi-hardware SoC's simulation with its framebuffer (#1628): it starts the
+viewer, whose lines for three slides, changed by typed keys, are compared with
+the slide file. Before that it runs soc_i9_program.tkb there, which starts
+first.tkb:
 SCREEN_SOURCE simulates the SoC, decodes what its HDMI pins send, and the frame
 that begins after the program's end must be fb_picture's to the pixel. Nobody
 cleans a cache in between, so a store of the program that stayed in one would
@@ -51,7 +56,9 @@ may print the line it breaks. The same for the unplanted kernel with a DTB
 that names source 10, and with none; with three faults in the kernel's own
 sources (FB_PLANTS): a wrong line length reported, no bound on a mapping, and a
 mapping whose every page is the buffer's last one, which only the comparison of
-the pixels can see; and with the same program linked at LOW_BASE, where a
+the pixels can see; with a slide file in the viewer that has one pixel changed
+which the viewer's sum does not cover, with two slides exchanged, with a wrong
+magic number and with slides of another shape; and with the first program linked at LOW_BASE, where a
 linker puts it when nobody says otherwise, below the user window, and with a
 segment whose size wraps 2^32, both of which must be refused before they run."""
 import json
@@ -75,6 +82,7 @@ ROOT = harness.ROOT
 LANE = "riscv32-core-qemu"
 CORE = "kernel/tests/riscv32_core/"
 MAIN = CORE + "core_boot.tkb"
+SLIDES_QEMU_MAIN = CORE + "slides_boot.tkb"
 ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
            "riscv_trap_exception", "riscv_trap_interrupt",
            "__udivdi3", "__umoddi3"] + [
@@ -140,13 +148,20 @@ PROGRAM_DIR = CORE + "program/"
 # window's start alone is wrong. And the linkers' own choice for riscv32.
 PROGRAM_BASE, LOW_BASE = 0x40010000, 0x10000
 ET_EXEC, ET_DYN = 2, 3
+# The kernel's own line at the first read that waits for a key. It comes after
+# the viewer's first prompt.
+KERNEL_WAITS = b"\ninteractive shell: uart blocked\n"
+# The viewer ends only when it cannot go on.
+VIEWER_END = b"init: PID 1 exited unexpectedly status="
 MOVING_LINES = (b"moving: up\n", b"init: PID 1 exited unexpectedly status=21")
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
+VIEWER_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "viewer.elf")
 TIMEOUT = 60.0
 # The SoC (--soc): the slides root in takibi-hardware's Verilator simulation.
 SOC_LANE = "riscv32-core-soc-slides"
 SLIDES_MAIN = CORE + "soc_i9_slides.tkb"
 SOC_PROGRAM_MAIN = CORE + "soc_i9_program.tkb"
+SOC_RUN = CORE + "soc_i9_run.tkb"  # what the two roots share
 SLIDES_FILE = os.path.join(ROOT, "kernel", "build", "slides", "core.tks")
 SOC_CYCLES = 240000000
 SOC_TIMEOUT = 3600.0
@@ -198,29 +213,38 @@ def program_link(objects, elf, flags, kind):
     return data
 
 
-def program_build(takibi, out):
-    """{base or None: bytes} of the programs, static ELF32 files. The one at
-    PROGRAM_BASE goes where the kernel's source embeds it."""
-    os.makedirs(out, exist_ok=True)
-    source = PROGRAM_DIR + "first.tkb"
-    first, start, moving = [os.path.join(out, name) for name in (
-        "first.o", "start.o", "moving.o")]
+def program_object(takibi, name, out):
+    """The object of PROGRAM_DIR's Takibi program name."""
+    source, obj = PROGRAM_DIR + name + ".tkb", os.path.join(out, name + ".o")
     harness.run([takibi, source, "--target", harness.TRIPLE, "--features",
                  "+m,+a", "--check-unused-file", source,
-                 "--external-entry", "program_main", "-o", first])
+                 "--external-entry", "program_main", "-o", obj])
+    return obj
+
+
+def program_build(takibi, out):
+    """{base, None or "viewer": bytes} of the programs, static ELF32 files:
+    first.tkb linked at each base, moving.S, and viewer.tkb at PROGRAM_BASE with
+    slides_deck() in it. The kernel's sources embed the first and the viewer."""
+    os.makedirs(out, exist_ok=True)
+    slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
+    first, viewer = [program_object(takibi, name, out)
+                     for name in ("first", "viewer")]
+    start, moving = [os.path.join(out, name) for name in ("start.o", "moving.o")]
     harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "start.S"), start)
     harness.assemble(os.path.join(ROOT, PROGRAM_DIR, "moving.S"), moving)
-    programs = {base: program_link(
-        [start, first], os.path.join(out, "first-%x.elf" % base),
-        ["-static", "-z", "separate-code", "--image-base=%#x" % base], ET_EXEC)
-        for base in (PROGRAM_BASE, LOW_BASE)}
+
+    def fixed(obj, name, base):
+        return program_link([start, obj], os.path.join(out, name + ".elf"), [
+            "-static", "-z", "separate-code", "--image-base=%#x" % base], ET_EXEC)
+    programs = {base: fixed(first, "first-%x" % base, base)
+                for base in (PROGRAM_BASE, LOW_BASE)}
+    programs["viewer"] = fixed(viewer, "viewer", PROGRAM_BASE)
     programs[None] = program_link([moving], os.path.join(out, "moving.elf"),
                                   ["-pie", "--no-dynamic-linker"], ET_DYN)
-    # Two lanes of one tree may build at once: write aside, then rename.
-    aside = "%s.%d" % (PROGRAM_FILE, os.getpid())
-    with open(aside, "wb") as f:
-        f.write(programs[PROGRAM_BASE])
-    os.replace(aside, PROGRAM_FILE)
+    # write_file: two lanes of one tree may build at once.
+    slides.write_file(PROGRAM_FILE, programs[PROGRAM_BASE])
+    slides.write_file(VIEWER_FILE, programs["viewer"])
     return programs
 
 
@@ -236,11 +260,11 @@ def wrapping_program(program):
 
 
 def other_program_image(elf, name, program, other):
-    """The linked kernel with other in place of the embedded program."""
+    """The linked kernel with other in place of program, bytes embedded in it."""
     with open(elf, "rb") as f:
         image = f.read()
     if image.count(program) != 1 or len(other) > len(program):
-        raise SystemExit("FAIL %s: no single place for the program %s in %s"
+        raise SystemExit("FAIL %s: no single place for %s in %s"
                          % (LANE, name, elf))
     path = "%s.%s" % (elf, name)
     with open(path, "wb") as f:
@@ -259,9 +283,10 @@ def fb_picture():
     return pixels, palette
 
 
-def fb_fault(registers, window):
-    """What is wrong with the device's memory, or None."""
-    pixels, palette = fb_picture()
+def fb_fault(registers, window, picture=None):
+    """What is wrong with the device's memory, or None. picture: the pixels and
+    the palette it must hold, by default the first program's."""
+    pixels, palette = picture or fb_picture()
 
     def word(offset):
         return int.from_bytes(registers[offset:offset + 4], "little")
@@ -408,24 +433,21 @@ def slides_deck():
         return slides.read_deck(f.read(), given)
 
 
-def slides_write():
-    slides.write_file(SLIDES_FILE, slides.pack_deck(slides_deck()))
-
-
 def compile_only(takibi, out):
     program_build(takibi, os.path.join(out, "program"))
-    compile_core(takibi, os.path.join(out, "kernel"), MAIN)
-    slides_write()
-    compile_core(takibi, os.path.join(out, "slides"), SLIDES_MAIN)
-    compile_core(takibi, os.path.join(out, "soc-program"), SOC_PROGRAM_MAIN)
+    roots = {"kernel": MAIN, "slides-qemu": SLIDES_QEMU_MAIN,
+             "slides": SLIDES_MAIN, "soc-program": SOC_PROGRAM_MAIN}
+    for name, main in roots.items():
+        compile_core(takibi, os.path.join(out, name), main)
     report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
-                "of its roots, and so does its program", compiles=4)
+                "of its roots, and so do its programs", compiles=len(roots) + 2)
     return 0
 
 
-def slides_build(takibi, out, main_text=None):
-    slides_write()
-    return build(takibi, out, main_text, main=SLIDES_MAIN, soc=True)
+def slides_build(takibi, out, cwd=ROOT):
+    """The SoC's image with the viewer; scripts/fpga_i9.sh calls it too."""
+    program_build(takibi, os.path.join(out, "program"))
+    return build(takibi, out, main=SLIDES_MAIN, soc=True, cwd=cwd)
 
 
 def slides_lines(deck):
@@ -548,9 +570,6 @@ def soc_program(takibi, out, controls):
 
 def main_soc(takibi, out, controls):
     from run_riscv32_bare_qemutest import OUT_OF_CYCLES, WRONG_LINES, boot_soc
-    if os.environ.get("TAKIBI_SLIDES"):
-        raise SystemExit("FAIL %s: runs on the test slides; unset "
-                         "TAKIBI_SLIDES" % SOC_LANE)
     if not soc_program(takibi, out, controls):
         return 1
     typed = "".join(keys + "\\r" for keys, _ in harness.SLIDES_TYPED)
@@ -559,7 +578,7 @@ def main_soc(takibi, out, controls):
 
     def sim(image, lines, stop=None, cycles=SOC_CYCLES):
         return boot_soc(image, lines, SOC_TIMEOUT, fb=True, max_cycles=cycles,
-                        typed=typed, stop=stop)
+                        typed=typed, stop=stop, besides=KERNEL_WAITS)
     bad, text, seconds = sim(kernel, want)
     sys.stdout.write(text.decode(errors="replace"))
     if bad:
@@ -567,19 +586,14 @@ def main_soc(takibi, out, controls):
         return 1
     if not controls:
         report_pass(SOC_LANE, "a program in U drew through /dev/fb0 and the "
-                    "SoC's HDMI pins sent its picture; the linked kernel drew "
-                    "three slides, changed by typed keys that came as "
-                    "interrupts, and read back what the slide file holds, in "
+                    "SoC's HDMI pins sent its picture; the viewer in U drew "
+                    "three slides, changed by typed keys, and read back the "
+                    "pixels that the slide file holds, in "
                     "%.2fs" % seconds, boots=2)
         return 0
-    with open(os.path.join(ROOT, SLIDES_MAIN)) as f:
-        source = f.read()
-    needle = "    irq_uart_rx_unmask();\n"
-    if source.count(needle) != 1:
-        raise SystemExit("FAIL %s-controls: %r not once in %s"
-                         % (SOC_LANE, needle, SLIDES_MAIN))
-    deaf = slides_build(takibi, os.path.join(out, "deaf"),
-                        source.replace(needle, ""))
+    with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+        deaf = slides_build(takibi, os.path.join(out, "deaf"), planted_tree(
+            tmp, planted_texts({SOC_RUN: ("    irq_uart_rx_unmask();\n", "")})))
     first = want.split(b"\n", 1)[0] + b"\n"
     wrong = first[:-2] + (b"0" if first[-2:-1] != b"0" else b"1") + b"\n"
     for what, image, lines, stop, refusal in (
@@ -668,8 +682,8 @@ def write_dtb(out, name, uart_source):
 # qemu-tick-window: host-ceiling one hart and no guest timer; the verdict is
 # the printed lines, and a count of idle passes that does not depend on time.
 def device_memory(path, elf):
-    """The stand-in's registers and pixels, written out by QEMU, which is
-    stopped first, over its QMP socket at path."""
+    """The stand-in's registers and pixels, written out by QEMU, over its QMP
+    socket at path. The guest is stopped meanwhile."""
     out = path + ".memory"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qmp:
         qmp.settimeout(QMP_TIMEOUT)
@@ -696,8 +710,10 @@ def device_memory(path, elf):
                 return f.read()
         ask("qmp_capabilities")
         ask("stop")
-        return (memory("fb_standin_registers", FB_REGISTERS),
+        seen = (memory("fb_standin_registers", FB_REGISTERS),
                 memory("fb_standin_pixels", FB_WINDOW))
+        ask("cont")
+        return seen
 
 
 # Programs that must be refused before they run: name, what, which bytes.
@@ -713,46 +729,114 @@ def boot(rom, elf, dtb, end=END):
     """The transcript up to end, or until the kernel is silent too long, and
     the framebuffer's registers and pixels, None before end.
     dtb: the blob in the flash window, or None for an erased one."""
+    def ready(text, sent):
+        return WAITS[sent] in text
+    text, seconds, screens = session(rom, elf, dtb, ready, KEYS, KEY_AFTER, end)
+    return text, seconds, screens[-1] if end in text else None
+
+
+def boot_slides(rom, elf, dtb):
+    """The viewer's transcript, and the framebuffer at each of its prompts:
+    the keys of SLIDES_TYPED, each string sent at the next prompt. It ends at
+    the prompt after the last, or when the viewer does."""
+    def ready(text, sent):
+        return text.count(b"> \n") > sent
+    keys = [typed.encode() for typed, _ in harness.SLIDES_TYPED] + [b""]
+    text, _, screens = session(rom, elf, dtb, ready, keys, 0.0, VIEWER_END, True)
+    return text, screens
+
+
+def session(rom, elf, dtb, ready, keys, after, end, every=False):
+    """(transcript without returns, seconds, screens). keys[k] is sent once
+    ready(transcript, k) has held for `after` seconds; the framebuffer is read
+    then when `every` is set, and at end."""
     with tempfile.TemporaryDirectory(prefix="riscv32-core-") as own:
-        return boot_with(rom, elf, dtb, os.path.join(own, "qmp"), end)
+        qmp = os.path.join(own, "qmp")
+        loader = [] if dtb is None else [
+            "-device", "loader,file=%s,addr=%#x,force-raw=on"
+            % (dtb, SOC_DTB_ADDRESS)]
+        process = subprocess.Popen(
+            [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
+             "-m", "8M", "-smp", "1"]
+            + loader + ["-bios", rom, "-kernel", elf, "-nographic", "-monitor",
+                        "none", "-qmp", "unix:%s,server=on,wait=off" % qmp,
+                        "-serial", "stdio"],
+            env=dict(os.environ, TAKIBI_QEMU_ARCH="riscv32"),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)
+        text, start, sent, waits_since = b"", time.monotonic(), 0, None
+        limit = start + TIMEOUT
+        screens = []
+        try:
+            while (end not in text and time.monotonic() < limit
+                   and not (every and sent == len(keys))):
+                some, _, _ = select.select([process.stdout], [], [], 0.1)
+                if some:
+                    piece = os.read(process.stdout.fileno(), 4096)
+                    if not piece:
+                        break
+                    text = (text + piece).replace(b"\r", b"")
+                if sent < len(keys) and ready(text, sent):
+                    now = time.monotonic()
+                    waits_since = waits_since or now
+                    if now - waits_since >= after:
+                        if every:
+                            screens.append(device_memory(qmp, elf))
+                        process.stdin.write(keys[sent])
+                        process.stdin.flush()
+                        sent, waits_since = sent + 1, None
+                        limit = time.monotonic() + KEY_ANSWER
+            if end in text and not every:
+                screens.append(device_memory(qmp, elf))
+        finally:
+            process.kill()
+            process.wait()
+    return text, time.monotonic() - start, screens
 
 
-def boot_with(rom, elf, dtb, qmp, end):
-    loader = [] if dtb is None else [
-        "-device", "loader,file=%s,addr=%#x,force-raw=on"
-        % (dtb, SOC_DTB_ADDRESS)]
-    process = subprocess.Popen(
-        [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
-         "-m", "8M", "-smp", "1"]
-        + loader + ["-bios", rom, "-kernel", elf, "-nographic", "-monitor", "none",
-           "-qmp", "unix:%s,server=on,wait=off" % qmp, "-serial", "stdio"],
-        env=dict(os.environ, TAKIBI_QEMU_ARCH="riscv32"),
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT)
-    text, start, sent, waits_since = b"", time.monotonic(), 0, None
-    limit = start + TIMEOUT
-    screen = None
-    try:
-        while end not in text and time.monotonic() < limit:
-            ready, _, _ = select.select([process.stdout], [], [], 0.1)
-            if ready:
-                piece = os.read(process.stdout.fileno(), 4096)
-                if not piece:
-                    break
-                text += piece
-            if sent < len(WAITS) and WAITS[sent] in text.replace(b"\r", b""):
-                now = time.monotonic()
-                waits_since = waits_since or now
-                if now - waits_since >= KEY_AFTER:
-                    process.stdin.write(KEYS[sent])
-                    process.stdin.flush()
-                    sent, waits_since, limit = sent + 1, None, now + KEY_ANSWER
-        if end in text:
-            screen = device_memory(qmp, elf)
-    finally:
-        process.kill()
-        process.wait()
-    return text, time.monotonic() - start, screen
+def slides_fault(text, screens):
+    """What is wrong with a run of the viewer on the test slides, or None: each
+    screen must be its slide's in the slide file, to the pixel, and then the
+    lines must be the file's."""
+    deck = slides.test_deck()
+    numbers = [1] + [number for _, number in harness.SLIDES_TYPED]
+    for draw, (number, screen) in enumerate(zip(numbers, screens), 1):
+        palette, pixels = deck.slides[number - 1]
+        fault = fb_fault(*screen, picture=(pixels, palette))
+        if fault:
+            return "slide %d, draw %d: %s" % (number, draw, fault)
+    if len(screens) != len(numbers):
+        return "%d screens, not %d" % (len(screens), len(numbers))
+    if FAIL in text or MODE not in text or not text.replace(KERNEL_WAITS, b"").endswith(
+            slides_lines(deck) + b"> \n"):
+        return "wrong lines"
+    return None
+
+
+def wrong_decks():
+    """name, what, slide file, and how the lane must refuse it: the start of
+    slides_fault's answer, or the viewer's own line."""
+    good = slides.test_deck()
+    one, two, three = good.slides
+    # The first pixel of line 1, which slides.shown_sum does not cover.
+    pixels = bytearray(two[1])
+    pixels[good.shape.stride] ^= 1
+    small = slides.Shape(320, 240, 4)
+    return [
+        ("one-pixel", "a slide with one wrong pixel",
+         slides.pack_deck(slides.Deck(good.shape, [
+             one, (two[0], bytes(pixels)), three])),
+         "slide 2, draw 2: a wrong pixel: the first of 1 bytes is that of (0, 1)"),
+        ("exchanged", "two slides exchanged",
+         slides.pack_deck(slides.Deck(good.shape, [one, three, two])),
+         "slide 2, draw 2: a wrong "),
+        ("magic", "a slide file with a wrong magic number",
+         b"X" + slides.pack_deck(good)[1:], b"slides: wrong magic\n"),
+        ("shape", "slides of another shape",
+         slides.pack_deck(slides.Deck(small, [slides.slide(
+             [[0] * small.width] * small.height, "small", shape=small)])),
+         b"slides: the framebuffer has another shape\n"),
+    ]
 
 
 def build_images(takibi, out, controls):
@@ -760,12 +844,17 @@ def build_images(takibi, out, controls):
     images = {"rom": harness.build_rom(os.path.join(out, "rom"))}
     programs = program_build(takibi, os.path.join(out, "program"))
     images["kernel"] = build(takibi, os.path.join(out, "kernel"))
+    images["slides"] = build(takibi, os.path.join(out, "slides"),
+                             main=SLIDES_QEMU_MAIN)
     images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
     images["source10.dtb"] = write_dtb(out, "source10.dtb", 10)
     if not controls:
         images["moving"] = other_program_image(
             images["kernel"], "moving", programs[PROGRAM_BASE], programs[None])
         return images
+    deck = slides.pack_deck(slides.test_deck())
+    for name, _, other, _ in wrong_decks():
+        images[name] = other_program_image(images["slides"], name, deck, other)
     program = programs[PROGRAM_BASE]
     for name, _, other in PROGRAM_PLANTS:
         images[name] = other_program_image(
@@ -795,6 +884,9 @@ def main(argv):
     takibi, out = os.path.abspath(args[0]), os.path.abspath(args[1])
     if "--compile-only" in argv[1:]:
         return compile_only(takibi, out)
+    if os.environ.get("TAKIBI_SLIDES"):
+        raise SystemExit("FAIL %s: runs on the test slides; unset "
+                         "TAKIBI_SLIDES" % LANE)
     if "--soc" in argv[1:]:
         return main_soc(takibi, out, controls)
     # Every image first: the vCPU lease is for the boots alone (#2486).
@@ -816,6 +908,14 @@ def main(argv):
     if fault:
         print("FAIL %s: the framebuffer holds %s" % (LANE, fault), file=sys.stderr)
         return 1
+    text, screens = boot_slides(rom, images["slides"], good)
+    for draw, screen in enumerate(screens, 1):
+        fb_image(os.path.join(out, "slides-draw%d.ppm" % draw), *screen)
+    fault = slides_fault(text, screens)
+    if fault:
+        sys.stdout.write(text.decode(errors="replace"))
+        print("FAIL %s: the slide viewer: %s" % (LANE, fault), file=sys.stderr)
+        return 1
     if not controls:
         text, _, _ = boot(rom, images["moving"], good, MOVING_LINES[-1])
         if FAIL in text or not all(
@@ -827,8 +927,9 @@ def main(argv):
                     "stack slots, got every stack back, slept, was "
                     "woken by two keys and gave them to a program in U, whose "
                     "picture is in the framebuffer to the pixel, in "
-                    "%.2fs; a program of the other ELF type ran too"
-                    % seconds, boots=2)
+                    "%.2fs; the slide viewer in U showed %d slides on keys, "
+                    "each to the pixel; a program of the other ELF type ran too"
+                    % (seconds, len(screens)), boots=3)
         return 0
     for name, what, _, _, reason, broken in PLANTS:
         text, _, _ = boot(rom, images[name], good)
@@ -859,6 +960,16 @@ def main(argv):
                   % (LANE, what, seen, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused%s" % (what, ": " + seen if seen else ""))
+    for name, what, _, refusal in wrong_decks():
+        text, screens = boot_slides(rom, images[name], good)
+        fault = slides_fault(text, screens)
+        # The viewer cannot see a pixel that its sum does not cover.
+        if (refusal not in text or b" draw " in text if isinstance(refusal, bytes)
+                else not (fault or "").startswith(refusal)):
+            print("FAIL %s-controls: %s was not refused (%s): %r"
+                  % (LANE, what, fault, text[-1500:]), file=sys.stderr)
+            return 1
+        print("control: %s: refused: %s" % (what, fault))
     for name, what, _ in PROGRAM_PLANTS:
         text, _, _ = boot(rom, images[name], good)
         if FAIL + NOT_STARTED not in text or PROGRAM_UP.strip() in text:
@@ -867,8 +978,10 @@ def main(argv):
             return 1
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
-                % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS) + 2),
-                boots=3 + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS))
+                % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                   + len(wrong_decks()) + 2),
+                boots=4 + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                + len(wrong_decks()))
     return 0
 
 

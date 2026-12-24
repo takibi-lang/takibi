@@ -1,13 +1,14 @@
 // The slide file (GitHub issue #1628): what scripts/slides.py writes and the
-// framebuffer viewer (kernel/drivers/video/slide_view.tkb) shows. The layout
+// framebuffer viewers show: kernel/drivers/video/slide_view.tkb in a kernel,
+// and the user program kernel/tests/riscv32_core/program/viewer.tkb. The layout
 // is in that script's header: eight little-endian words, then per slide a
 // palette of 16 words and the pixels, 4 bits each.
 //
-// The file is untrusted: today it is built into the image, later the same
-// reader takes it from flash. slide_deck_open checks every header word
-// before a slide is named, and each read below compares its index with the
-// slice it is given, so a wrong file gives a refusal or wrong colours, never
-// an access outside the slice.
+// The file is untrusted: today it is built into the image or the program,
+// later the same reader takes it from flash. slide_deck_open checks every
+// header word before a slide is named, and each read below compares its index
+// with the slice it is given, so a wrong file gives a refusal or wrong
+// colours, never an access outside the slice.
 //
 // Current limitations (2026-12-23). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
