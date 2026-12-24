@@ -3985,7 +3985,8 @@ length rule applies unchanged. A slice made from an array place reached
 through a shared `&T`, or rooted in an immutable global array, is readonly
 whatever slice type the cast spells.
 
-A pointer to a struct or array (`&T`, `&mut T`, `*T`, `*align(N) T`) can be
+A pointer to a struct or array (`&T`, `&mut T`, `*T`, `*align(N) T`, and each
+of them with `@ place`) can be
 viewed as its bytes with `p as []const u8` (GitHub issue #794): the length
 is `sizeof(T)` on the target, and the static minimum is what `sizeof` can
 prove without the target layout (0 otherwise). Both access modes reject
@@ -3995,6 +3996,15 @@ checks still apply. `p as []u8` needs a mutable source, and `unsafe` when `T`
 holds a field whose type claims more than its bytes (Unsafe Operations).
 When the pointer is a raw one, either view needs `unsafe`, unless it is the
 address of a place written there (`&x as []u8`) that no raw pointer reaches.
+
+**No slice covers `io` storage** (GitHub issue #2522): the accesses through a
+slice are not volatile, so one over registers would silently drop `io`. The
+type `[]io T` is a compile error wherever it is written, as are the slice,
+cast or range of an array of `io` elements, of a field reached through
+`*io Struct` or an `IoHandle`, and the bytes of a value that holds an `io`
+field. `unsafe` does not change that. A slice of structs that have an `io`
+field, and a slice of pointers `*io T`, are accepted: their registers are
+still read and written as `io`.
 
 **Creation**:
 - `bs"literal"` -- a readonly bounded byte-slice literal with compile-time minimum
@@ -4020,7 +4030,7 @@ address of a place written there (`&x as []u8`) that no raw pointer reaches.
   is mandatory. This is the standard way a driver turns a raw MMIO/DMA
   buffer pointer into a slice at a driver boundary, after which every
   further access through the slice is bounds-governed normally. Rejected
-  on `*io T` (slice access is non-volatile).
+  on `*io T`, as every slice of `io` storage is (next paragraph).
 - `"literal" as []u8` -- the older explicit conversion remains valid;
   compile-time byte length (NUL excluded) becomes the minimum. It produces
   a readonly slice even when the cast spells `[]u8` or `[u8; N..]`.
@@ -4916,6 +4926,7 @@ project's usual practice.
   the interrupt. An `io` type protects nothing, so a mutable `io` global is
   refused as any unprotected global is ("Mutable Globals").
 - `p.field` where `p: *io Struct` is a volatile field load.
+- No slice covers `io` storage; see "Slices".
 - An integer literal can be assigned directly to an MMIO pointer type
   (`let dr: *io u8 = unsafe { 0x09000000 };`) -- coerces via `inttoptr`.
   As of GitHub issue #316, this requires `unsafe` like any other `*io`
@@ -5906,7 +5917,7 @@ publish_commit(w, sequence);             // consumes w, release-stores it
   place) returns a `&mut` token, and the payload stores through it are not
   raw access; `publish_copy(&src, &dst)` takes its source as `&T` and its
   destination as `&mut T` the same way. A record reached through a raw
-  `*T` value keeps a raw token: the raw origin is the trust, and it is
+  `*T` or `*align(N) T` value keeps a raw token: the raw origin is the trust, and it is
   counted where the token is used.
   `&p.record` through a raw `p` is such a reference, so it needs `unsafe`,
   around the argument or around the call (GitHub issue #2137).

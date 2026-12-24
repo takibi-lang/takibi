@@ -5303,6 +5303,27 @@ let in_unsafe_expr (e : Ast.expr) (e1 : Ast.expr) check =
     Hashtbl.replace type_checker_consumed_unsafe_at e.loc ();
   t
 
+(* GitHub issue #2522: loads and stores through a slice are not volatile. *)
+let io_slice_message = Printf.sprintf
+  "cannot make a slice of %s: slice accesses are non-volatile and would \
+   silently drop io; read and write the registers one by one through `*io T` \
+   or an IoHandle"
+
+(* Registers that a byte view of a value of this type would cover. *)
+let rec holds_io (senv : senv) (ty : Ast.type_expr) = match ty with
+  | Ast.TypeIo _ -> true
+  | Ast.TypeArray (t, _) -> holds_io senv t
+  | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
+      (match StringMap.find_opt name senv with
+       | Some (fields, _, _) -> List.exists (fun (_, t) -> holds_io senv t) fields
+       | None -> false)
+  | _ -> false
+
+let refuse_io_slice loc ty = match repr (strip_singleton ty) with
+  | TSlice (elem, _, _) when (match repr elem with TIo _ -> true | _ -> false) ->
+      raise (TypeError (loc, io_slice_message ("`" ^ to_string elem ^ "` elements")))
+  | _ -> ()
+
 let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
   let ty = infer_expr_unrecorded senv eenv tyenv fenv e in
   (match e.desc, repr (strip_singleton ty) with
@@ -5313,6 +5334,7 @@ let rec infer_expr senv eenv tyenv fenv (e : Ast.expr) : ty =
               Open_range (e.loc, lo, hi, base) :: !pending_pointer_width_checks
         | _ -> ())
    | _ -> ());
+  refuse_io_slice e.loc ty;
   Expr_types.record Expr_types.actual e ty;
   record_open_number e ty;
   ty
@@ -6152,7 +6174,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                      it a second time
                    - another slice (min-length may only be relaxed) *)
                 let el_want = of_ast el_ast in
-                (match repr src_ty with
+                (match strip_singleton src_ty with
                  | TSlice (el_s, m, src_access) ->
                      unify_elements_at e.loc want_access el_s el_want;
                      if m < want_min then
@@ -6170,7 +6192,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                      check_raw_lend_needs_unsafe e.loc "slice"
                        (match e.desc, strip_singleton src_ty with
                         | Ast.AddrOf place, _ ->
-                            raw_pointer_behind_place senv eenv tyenv fenv place
+                            pointer_behind_slice senv eenv tyenv fenv place
                         | _, (TPtr _ | TAlignedPtr _) -> Some src_ty
                         | _ -> None);
                      byte_view_cast senv eenv e src_ty tgt el_want want_min
@@ -6220,7 +6242,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                                     than the required minimum %d" n (to_string tgt) want_min));
                                Hashtbl.replace slice_cast_len e.loc n;
                                check_raw_lend_needs_unsafe e.loc "slice"
-                                 (raw_pointer_behind_place senv eenv tyenv fenv e);
+                                 (pointer_behind_slice senv eenv tyenv fenv e);
                                let access =
                                  if readonly_place senv eenv tyenv fenv e <> None
                                  then Ast.SliceReadonly
@@ -6757,7 +6779,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                      TSlice (elem, min_after, access)))
        | TArray (elem, n) ->
            check_raw_lend_needs_unsafe e.loc "slice"
-             (raw_pointer_behind_place senv eenv tyenv fenv base);
+             (pointer_behind_slice senv eenv tyenv fenv base);
            let array_access =
              if readonly_place senv eenv tyenv fenv base <> None
              then Ast.SliceReadonly else Ast.SliceWritable in
@@ -6794,9 +6816,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
               makes that visible when writing and when reading. *)
            (match repr elem with
             | TIo _ ->
-                raise (TypeError (e.loc,
-                  "cannot make a slice from a volatile (*io) pointer: slice \
-                   accesses are non-volatile and would silently drop io"))
+                raise (TypeError (e.loc, io_slice_message
+                  (Printf.sprintf "storage behind %s" (to_string (TPtr elem)))))
             | _ ->
                 if !unsafe_depth = 0 then
                   raise (TypeError (e.loc,
@@ -7500,7 +7521,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
       in
       let record_of_ty t (arg : Ast.expr) what =
         match strip_singleton (repr t) with
-        | TPtr inner | TRef inner | TRefMut inner ->
+        | TPtr inner | TAlignedPtr (_, inner) | TRef inner | TRefMut inner ->
             (match strip_singleton (repr inner) with
              | TStruct name when Publish_registry.is_publish name -> name
              | _ ->
@@ -9096,6 +9117,24 @@ and raw_pointer_behind_place senv eenv tyenv fenv (e : Ast.expr) : ty option =
       through (infer_expr senv eenv tyenv fenv pointer) (fun () -> None)
   | _ -> None
 
+(* The same for a slice of the place. A register block behind an IoHandle
+   counts as `*io Block`, whichever way the handle is reached (#2522). *)
+and pointer_behind_slice senv eenv tyenv fenv (e : Ast.expr) : ty option =
+  let rec block (e : Ast.expr) = match e.desc with
+    | FieldGet (base, field) ->
+        let rec named ty = match strip_singleton ty with
+          | TPtr t | TAlignedPtr (_, t) | TRef t | TRefMut t -> named t
+          | TStruct name -> io_block_behind name field
+          | _ -> None in
+        (match named (infer_expr senv eenv tyenv fenv base) with
+         | Some name -> Some (TPtr (TIo (TStruct name)))
+         | None -> block base)
+    | Index (base, _) -> block base
+    | _ -> None in
+  match block e with
+  | Some _ as io -> io
+  | None -> raw_pointer_behind_place senv eenv tyenv fenv e
+
 (* GitHub issue #2137: a reference or a slice claims that its storage is live
    and lent by the rules, and a raw pointer is no evidence of that. This is
    `raw as &T` in another spelling. A result that is again a raw pointer
@@ -9103,6 +9142,10 @@ and raw_pointer_behind_place senv eenv tyenv fenv (e : Ast.expr) : ty option =
 and check_raw_lend_needs_unsafe loc what (raw : ty option) =
   match raw with
   | None -> ()
+  (* #2522: `unsafe` does not make the accesses volatile. *)
+  | Some ty when what = "slice" && is_io_pointer_ty (strip_singleton ty) ->
+      raise (TypeError (loc, io_slice_message
+        (Printf.sprintf "storage behind %s" (to_string ty))))
   | Some _ when !unsafe_depth > 0 -> note_type_checker_unsafe_use ()
   | Some ty -> raise (TypeError (loc, Printf.sprintf
       "making a %s through the raw pointer type %s asserts live storage that \
@@ -9442,7 +9485,7 @@ and infer_field_access ?(slice_source = false) ~decay senv eenv tyenv fenv
    (`h as []const u8` for `h: &Hdr`)? Not when `e` names an array place:
    that one decays to an element pointer and keeps the #372 array path. *)
 and byte_view_source senv eenv tyenv fenv (e : Ast.expr) (src_ty : ty) : bool =
-  let pointee_known = match repr src_ty with
+  let pointee_known = match strip_singleton src_ty with
     | TRef p | TRefMut p | TPtr p | TAlignedPtr (_, p) ->
         (* Only an aggregate: `*u8 as []u8` must keep saying that a raw
            pointer carries no length, rather than become a 1-byte view. *)
@@ -9467,10 +9510,13 @@ and byte_view_source senv eenv tyenv fenv (e : Ast.expr) (src_ty : ty) : bool =
    must respect the independent no_copy/guarded_by storage boundary.
    Writable bytes need a mutable source and unsafe for value claims. *)
 and byte_view_cast senv eenv (e : Ast.expr) src_ty tgt el_want want_min want_access : ty =
-  let pointee, shared = match repr src_ty with
+  let pointee, shared = match strip_singleton src_ty with
     | TRef p -> p, true
     | TRefMut p | TPtr p | TAlignedPtr (_, p) -> p, false
     | _ -> assert false in
+  if holds_io senv (to_ast pointee) then
+    raise (TypeError (e.loc, io_slice_message
+      (Printf.sprintf "the bytes of %s, which holds io storage" (to_string pointee))));
   reject_bulk_access senv e.loc pointee;
   (try unify el_want TU8 with _ -> ());
   if repr el_want <> TU8 then
@@ -12771,6 +12817,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         raise (TypeError (loc, Printf.sprintf
           "*align(N) %s: '%s' is an opaque struct, which has no layout to \
            align; write *%s" name name name))
+    | Ast.TypeSlice (Ast.TypeIo _ as elem, _, _) ->
+        raise (TypeError (loc, io_slice_message
+          ("`" ^ to_string (of_ast elem) ^ "` elements")))
     | Ast.TypePtr t | Ast.TypeIo t | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t
     | Ast.TypeRefined (_, _, t, _) | Ast.TypeMultiple (_, t) | Ast.TypeAlignedPtr (_, t)

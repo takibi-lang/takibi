@@ -4611,7 +4611,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 (* GitHub issue #794: a pointer's pointee viewed as bytes;
                    v is the pointer, the length is sizeof(pointee). *)
                 let min_n = Hashtbl.find Type_inf.byte_view_len src_e.loc in
-                let pointee = match src_ty with
+                let pointee = match Ast.strip_singleton src_ty with
                   | TypeRef p | TypeRefMut p | TypePtr p | TypeAlignedPtr (_, p) -> p
                   | _ -> raise (Error "BUG: byte view of a non-pointer source") in
                 let dl = match !target_data with

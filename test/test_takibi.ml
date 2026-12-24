@@ -46326,6 +46326,76 @@ fn f(c: {0..<8 as usize}, d: {0..<8 as usize}) {
       Alcotest.(check (list (pair string string))) "pair" ["a", "a%2"]
         (Binding_name.bound_twice "a vs a%2")) ]
 
+(* #2522, #2499: a slice never covers io storage; pointer forms of a record. *)
+let pointer_form_tests =
+  let io = "non-volatile and would silently drop io" in
+  let body name texts src = Alcotest.test_case name `Quick (fun () ->
+    with_codegen_target "aarch64-none-elf" @@ fun () ->
+    expect_codegen_ok src ();
+    let text = match Llvm.lookup_function "f" !Llvm_gen.the_module with
+      | Some f -> Llvm.string_of_llvalue f | None -> Alcotest.fail "no f" in
+    List.iter (fun part ->
+      Alcotest.(check bool) part true (contains_substring text part)) texts) in
+  List.concat [
+    issue 2522 ~after:"" ~before:{|struct R { r: [io u32; 4]; }
+struct One { a: io u32; b: u32; }
+struct Plain { dr: u32; ar: [u32; 4]; }
+io struct Rg { dr: u32 at 0x00; ar: [u32; 4] at 0x10; }
+generic variant Opt(T: type) { Some(T); None; }
+let mut regs: [io u32; 4];|} [
+      "a parameter", "fn f(s: []io u32) -> usize { return s.len; }", Some io;
+      "a parameter with a least length", "fn f(s: [io u32; 4..]) -> usize { return s.len; }", Some io;
+      "a readonly parameter", "fn f(s: borrow []const io u32) -> usize { return s.len; }", Some io;
+      "a result", "fn f(s: []u32) -> []io u32 { return s; }", Some io;
+      "an extern parameter", "extern fn f(p: []io u32);", Some io;
+      "a function pointer", "fn f(p: fn([]io u32) -> usize) -> usize { return 1; }", Some io;
+      "a field", "struct H { s: []io u32; }\nfn f(h: &H) -> usize { return 1; }", Some io;
+      "a global", "let mut g: []io u32;\nfn f() {}", Some io;
+      "a local", "fn f() { let mut s: []io u32; }", Some io;
+      "a payload", "variant V { A([]io u32); B; }\nfn f() -> V { return V::B; }", Some io;
+      "a generic argument", "fn f(o: borrow Opt([]io u32)) -> usize { return 1; }", Some io;
+      "an element of a slice", "fn f(s: [][]io u32) -> usize { return s.len; }", Some io;
+      "sizeof", "fn f() -> usize { return sizeof([]io u32); }", Some io;
+      "a cast of an array", "fn f() -> usize { let s = regs as []io u32; return s.len; }", Some io;
+      "a range of an array", "fn f() -> usize { let s = regs[0..<2]; return s.len; }", Some io;
+      "a cast of a field", "fn f(p: &mut R) -> usize { let s = p.r as []io u32; return s.len; }", Some io;
+      "a range of a field", "fn f(p: &mut R) -> usize { let s = p.r[1..<3]; return s.len; }", Some io;
+      "a loop", "fn f() -> u32 { let mut t: u32 = 0; for x in regs as []io u32 { t = t | x; } return t; }", Some io;
+      "a range of a pointer", "fn f(p: *io u32) -> usize !{unsafe} { let s = unsafe { p[0..<2] }; return s.len; }", Some io;
+      "a field behind *io, cast", "fn f(p: *io Plain) -> usize !{unsafe} { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
+      "a field behind *io, range", "fn f(p: *io Plain) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
+      "a register array, cast", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
+      "a register array, range", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
+      "a register array of a handle, cast", "fn f(h: &IoHandle(Rg)) -> usize { let s = h.ar as []u32; return s.len; }", Some io;
+      "a register array of a handle, range", "fn f(h: &IoHandle(Rg)) -> usize { let s = h.ar[0..<2]; return s.len; }", Some io;
+      "the bytes of a record", "fn f(p: &One) -> usize { let s = p as []const u8; return s.len; }", Some io;
+      "control: ordinary elements", "fn f(s: []u32, p: &mut Plain) -> usize { let n = p.ar[0..<2].len; let t = p.ar as []u32; return s.len + n + t.len; }", None;
+      "control: pointers to registers", "fn f(s: []*io u32) -> usize { return s.len; }", None;
+      "control: the bytes of an ordinary record", "fn f(p: &Plain) -> usize { let s = p as []const u8; return s.len; }", None ];
+    [ body "#2522: an io field of an element stays volatile" ["load volatile i32"]
+        {|struct One { a: io u32; b: u32; }
+noinline fn f(s: []One) -> u32 { if (0 < s.len) { return s[0].a; } return 0; }|};
+      body "#2499: publish_begin of *align(N) T" ["stlr"; "store i64 0"]
+        {|struct publish Ev { seq: usize; a: usize; }
+noinline fn f(r: *align(8) Ev) { let w = publish_begin(r); w.a = 3; publish_commit(w, 1); }|};
+      body "#2499: publish_copy of *align(N) T" ["ldar"]
+        {|struct publish Ev { seq: usize; a: usize; }
+noinline fn f(r: *align(8) Ev, d: *align(8) Ev) -> usize { return publish_copy(r, d); }|};
+      body "#2499: the bytes of *T @ place" ["i64 8"]
+        {|struct H { a: u32; b: u32; }
+noinline fn f(p: *H @ l) -> usize !{unsafe} { let s = unsafe { p as []const u8 }; return s.len; }|} ];
+    issue 2499 ~after:"" ~before:{|struct publish Ev { seq: usize; a: usize; }
+struct H { a: u32; b: u32; }|} [
+      "*align(N) of another struct", "fn f(r: *align(8) H) { let w = publish_begin(r); publish_abandon(w); }",
+        Some "a pointer to a `struct publish` record";
+      "the bytes of *T @ place need unsafe", "fn f(p: *H @ l) -> usize { let s = p as []const u8; return s.len; }",
+        Some "asserts live storage";
+      "the bytes of *align(N) T @ place", "fn f(p: *align(8) H @ l) -> usize !{unsafe} { let s = unsafe { p as []const u8 }; return s.len; }", None;
+      "the bytes of &T @ place", "fn f(p: &H @ l) -> usize { let s = p as []const u8; return s.len; }", None;
+      "a shared reference with a place is not writable", "fn f(p: &H @ l) { let s = p as []u8; if (0 < s.len) { s[0] = 1; } }",
+        Some "shared";
+      "too short", "fn f(p: *H @ l) !{unsafe} { let s = unsafe { p as [const u8; 9..] }; }", Some "sizeof(H) is not provable" ] ]
+
 let value_rule_tests =
   let ro = "cannot write to a part of immutable" in
   let slice = "cannot write through readonly slice" in
@@ -49557,6 +49627,7 @@ let named_groups_unisolated = [
   "ir-borrow", ir_borrow_tests;
   "issue-programs", issue_program_tests;
   "value-rules", value_rule_tests;
+  "pointer-forms", pointer_form_tests;
   "private-names", private_name_tests;
   "two-bindings", two_bindings_tests;
   "ir-ownership", ir_ownership_tests;
