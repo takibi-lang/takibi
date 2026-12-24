@@ -412,7 +412,7 @@ struct ProcessRecord {
     // Linux.
     itimer_real_due: u64;
     itimer_real_interval_ticks: u64;
-    itimer_real_interval_us: usize;
+    itimer_real_interval_us: u64;
     // GitHub issue #1309: CPU time for getrusage and /proc/<pid>/stat, in
     // timer ticks (PROCESS_CPU_TICKS_PER_SECOND). Sampled: the tick charges
     // whichever process it interrupted, by the level it interrupted, so a
@@ -10785,7 +10785,7 @@ private let mut kernel_process_itimer_due: AtomicU64Cell;
 struct ProcessItimerReal {
     due: u64;
     interval_ticks: u64;
-    interval_us: usize;
+    interval_us: u64;
 }
 
 // Replace the caller's ITIMER_REAL with `timer` (due 0 disarms) and answer

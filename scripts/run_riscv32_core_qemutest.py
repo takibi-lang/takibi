@@ -189,7 +189,7 @@ FAMILY_LINES = [b"family: %s\n" % part for part in (
     b"a handler on another stack", b"blocked signals wait",
     b"default actions kill", b"a wait is interrupted",
     b"a child's end is a signal", b"a reservation ends at a trap",
-    b"a call without a stack")]
+    b"a call without a stack", b"a timer of a day")]
 # Faults in the kernel's sources: name, what, {file: (text, replacement)}, and
 # what the transcript must hold.
 FAMILY_PLANTS = [
@@ -252,6 +252,11 @@ FAMILY_PLANTS = [
      {"kernel/kernel/syscall.tkb": (
          "if ((interruption.flags & LINUX_SA_RESTART) != 0 &&", "if (false &&")},
      b"family: a wait is interrupted failed at 5\n"),
+    ("short-timer", "a timer whose microseconds end at 32 bits",
+     {"kernel/kernel/syscall.tkb": (
+         "                value_us = value;",
+         "                value_us = min(value, 0xFFFFFFFF);")},
+     b"family: a timer of a day failed at 4\n"),
 ]
 # What program/files.tkb prints, and its faults in the same form.
 FILES_LINES = [b"files: %s\n" % part for part in (

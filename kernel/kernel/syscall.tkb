@@ -1904,7 +1904,7 @@ private fn getrusage_write_timeval(current_authority: borrow ProcessCurrent[proc
         range: borrow UserWriteRange[process], offset: usize,
                                    ticks: usize) -> UserWriteResult !{unsafe} {
     let seconds: usize = ticks / PROCESS_CPU_TICKS_PER_SECOND;
-    let micros: usize = (ticks % PROCESS_CPU_TICKS_PER_SECOND) * (MICROS_PER_SECOND / PROCESS_CPU_TICKS_PER_SECOND);
+    let micros: usize = (ticks % PROCESS_CPU_TICKS_PER_SECOND) * (MICROS_PER_SECOND as usize / PROCESS_CPU_TICKS_PER_SECOND);
     let written = user_write_u64(current_authority, range, offset, seconds as u64);
     return user_write_join(written, user_write_u64(current_authority, range, offset + 8, micros as u64));
 }
@@ -9379,54 +9379,54 @@ const LINUX_SS_AUTODISARM: usize = 0x80000000;
 // ITIMER_PROF would need per-process CPU-time accounting this kernel does
 // not keep, so they are EINVAL, as is any other `which`.
 const LINUX_ITIMER_REAL: usize = 0;
-const MICROS_PER_SECOND: usize = 1000000;
-// A time too large to count in ticks is never reached; a saturated due
-// time stands for it.
-let ITIMER_NEVER: usize = 0 - 1;
-// The same in counter ticks, which are u64 at every pointer width (#1560).
-const ITIMER_NEVER_TICKS: u64 = 0xFFFFFFFFFFFFFFFF;
+// Microseconds and counter ticks are u64 at every pointer width: 32 bits of
+// microseconds end after 4294 s (#2206, #1560).
+const MICROS_PER_SECOND: u64 = 1000000;
+// A time too large to count is never reached; a saturated due time stands for
+// it, in microseconds and in ticks.
+const ITIMER_NEVER: u64 = 0xFFFFFFFFFFFFFFFF;
 
 // One struct timeval of a user itimerval as microseconds, saturated; false
 // when it is not a valid timeval (negative, or tv_usec past a second), as
 // Linux's timeval_valid.
 fn itimer_timeval_us(range: borrow UserReadRange[process], offset: usize)
-        -> (bool, usize) !{unsafe} {
+        -> (bool, u64) !{unsafe} {
     // GitHub issue #1563: a timeval is two user words (long).
     let (seconds_ok, seconds) = user_read_word(range, offset);
     let (micros_ok, micros) = user_read_word(
         range, offset + user_abi_word_bytes(user_abi_current()));
     if (seconds_ok == false || micros_ok == false) { return (false, 0); }
-    if (seconds >= ~(~(0 as usize) >> 1) || micros >= MICROS_PER_SECOND) {
+    if (seconds >= ~(~(0 as usize) >> 1) || micros as u64 >= MICROS_PER_SECOND) {
         return (false, 0);
     }
-    let mut whole: usize = ITIMER_NEVER;
-    match checked_mul_usize(seconds, MICROS_PER_SECOND) {
-        CheckedUsize::Overflow => {}
-        CheckedUsize::Value(value) => { whole = value; }
+    let mut whole: u64 = ITIMER_NEVER;
+    match u64_checked_mul(seconds as u64, MICROS_PER_SECOND) {
+        CheckedU64::Overflow => {}
+        CheckedU64::Value(value) => { whole = value; }
     }
-    match checked_add_usize(whole, micros) {
-        CheckedUsize::Overflow => { return (true, ITIMER_NEVER); }
-        CheckedUsize::Value(value) => { return (true, value); }
+    match u64_checked_add(whole, micros as u64) {
+        CheckedU64::Overflow => { return (true, ITIMER_NEVER); }
+        CheckedU64::Value(value) => { return (true, value); }
     }
 }
 
 // Microseconds as generic-counter ticks, rounded up so a timer never fires
 // early; saturated.
-fn itimer_us_ticks(micros: usize) -> u64 {
+fn itimer_us_ticks(micros: u64) -> u64 {
     let frequency: u64 = counter_frequency();
-    let per_second: u64 = MICROS_PER_SECOND as u64;
-    let whole: u64 = match u64_checked_mul((micros as u64) / per_second, frequency) {
-        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+    let per_second: u64 = MICROS_PER_SECOND;
+    let whole: u64 = match u64_checked_mul(micros / per_second, frequency) {
+        CheckedU64::Overflow => { return ITIMER_NEVER; }
         CheckedU64::Value(value) => { value }
     };
     // Below 10^6 * 2^32, so the product does not overflow for any counter
     // frequency under 2^32 Hz; checked all the same.
-    let part: u64 = match u64_checked_mul((micros as u64) % per_second, frequency) {
-        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+    let part: u64 = match u64_checked_mul(micros % per_second, frequency) {
+        CheckedU64::Overflow => { return ITIMER_NEVER; }
         CheckedU64::Value(value) => { value }
     };
     match u64_checked_add(whole, (part + per_second - 1) / per_second) {
-        CheckedU64::Overflow => { return ITIMER_NEVER_TICKS; }
+        CheckedU64::Overflow => { return ITIMER_NEVER; }
         CheckedU64::Value(value) => { return value; }
     }
 }
@@ -9435,7 +9435,7 @@ fn itimer_us_ticks(micros: usize) -> u64 {
 // until the next expiry (0 when disarmed).
 fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                       address: usize, timer: ProcessItimerReal) -> bool !{unsafe} {
-    let mut remaining_us: usize = 0;
+    let mut remaining_us: u64 = 0;
     if (timer.due != 0) {
         let now: u64 = counter_read();
         if (timer.due > now) {
@@ -9444,17 +9444,17 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
             if (frequency == 0) { return false; }
             let seconds: u64 = left / frequency;
             // The remainder is below the frequency, so the product fits.
-            let mut part: usize = 0;
-            match u64_checked_mul(left % frequency, MICROS_PER_SECOND as u64) {
+            let mut part: u64 = 0;
+            match u64_checked_mul(left % frequency, MICROS_PER_SECOND) {
                 CheckedU64::Overflow => {}
-                CheckedU64::Value(value) => { part = (value / frequency) as usize; }
+                CheckedU64::Value(value) => { part = value / frequency; }
             }
             remaining_us = ITIMER_NEVER - MICROS_PER_SECOND;
-            match u64_checked_mul(seconds, MICROS_PER_SECOND as u64) {
+            match u64_checked_mul(seconds, MICROS_PER_SECOND) {
                 CheckedU64::Overflow => {}
                 CheckedU64::Value(value) => {
-                    if (value < (ITIMER_NEVER - MICROS_PER_SECOND) as u64) {
-                        remaining_us = (value as usize) + part;
+                    if (value < ITIMER_NEVER - MICROS_PER_SECOND) {
+                        remaining_us = value + part;
                     }
                 }
             }
@@ -9466,10 +9466,10 @@ fn itimer_write_value(current_authority: borrow ProcessCurrent[current_process, 
                                  user_abi_itimerval_bytes(abi)) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
-            let mut written = user_write_word(current_authority, range, 0, timer.interval_us / MICROS_PER_SECOND);
-            written = user_write_join(written, user_write_word(current_authority, range, word, timer.interval_us % MICROS_PER_SECOND));
-            written = user_write_join(written, user_write_word(current_authority, range, 2 * word, remaining_us / MICROS_PER_SECOND));
-            written = user_write_join(written, user_write_word(current_authority, range, 3 * word, remaining_us % MICROS_PER_SECOND));
+            let mut written = user_write_word(current_authority, range, 0, (timer.interval_us / MICROS_PER_SECOND) as usize);
+            written = user_write_join(written, user_write_word(current_authority, range, word, (timer.interval_us % MICROS_PER_SECOND) as usize));
+            written = user_write_join(written, user_write_word(current_authority, range, 2 * word, (remaining_us / MICROS_PER_SECOND) as usize));
+            written = user_write_join(written, user_write_word(current_authority, range, 3 * word, (remaining_us % MICROS_PER_SECOND) as usize));
             match written {
                 UserWriteResult::Fault => { return false; }
                 UserWriteResult::Written => { return true; }
@@ -9486,8 +9486,8 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
                      which: usize, value_address: usize, old_address: usize)
         -> SyscallAction !{unsafe} {
     if (which != LINUX_ITIMER_REAL) { return SyscallAction::Resume(LINUX_EINVAL); }
-    let mut interval_us: usize = 0;
-    let mut value_us: usize = 0;
+    let mut interval_us: u64 = 0;
+    let mut value_us: u64 = 0;
     if (value_address != 0) {
         let abi: UserAbi = user_abi_current();
         match user_range_check_read(current_authority, value_address,
@@ -9507,7 +9507,7 @@ fn syscall_setitimer(current_authority: borrow ProcessCurrent[current_process, P
     }
     let mut timer: ProcessItimerReal = { 0, 0, 0 };
     if (value_us != 0) {
-        timer.due = ITIMER_NEVER_TICKS;
+        timer.due = ITIMER_NEVER;
         match u64_checked_add(counter_read(), itimer_us_ticks(value_us)) {
             CheckedU64::Overflow => {}
             CheckedU64::Value(value) => { timer.due = value; }

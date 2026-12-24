@@ -12,6 +12,8 @@ use "kernel/tests/riscv32_core/program/user.tkb";
 
 const SYS_PIPE2: usize = 59;
 const SYS_SCHED_YIELD: usize = 124;
+const SYS_GETITIMER: usize = 102;
+const SYS_SETITIMER: usize = 103;
 const SYS_GETPID: usize = 172;
 const SYS_WAIT4: usize = 260;
 const P_ALL: usize = 0;
@@ -526,6 +528,28 @@ private fn reservation_ends() -> usize !{unsafe} {
     return 0;
 }
 
+// struct itimerval of rv32: the interval's seconds and microseconds, then the
+// value's.
+private let mut timer: [u32; 4];
+
+// GitHub issue #2206: 32 bits of microseconds end after 4294 s. A day until the
+// signal and 5000 s between two are kept as they were given. Nothing waits here.
+private fn long_timer() -> usize !{unsafe} {
+    let record: usize = (timer as *u32) as usize;
+    timer[0] = 5000;
+    timer[1] = 250000;
+    timer[2] = 86400;
+    timer[3] = 0;
+    if (user_syscall(SYS_SETITIMER, 0, record, 0) != 0) { return 1; }
+    for i: usize in 0..<4 { timer[i] = UNTOUCHED; }
+    if (user_syscall(SYS_GETITIMER, 0, record, 0) != 0) { return 2; }
+    if (timer[0] != 5000 || timer[1] != 250000) { return 3; }
+    // A run of this lane takes less than a minute.
+    if (timer[2] < 86340 || timer[2] >= 86400 || timer[3] >= 1000000) { return 4; }
+    if (user_syscall(SYS_SETITIMER, 0, 0, 0) != 0) { return 5; }
+    return 0;
+}
+
 fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "fork copies", fork_copies()) == false) { return 1; }
     if (part("family", "wait refusals", wait_refusals()) == false) { return 2; }
@@ -541,5 +565,6 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "a child's end is a signal", child_signal()) == false) { return 12; }
     if (part("family", "a reservation ends at a trap", reservation_ends()) == false) { return 13; }
     if (part("family", "a call without a stack", call_with_no_stack()) == false) { return 14; }
+    if (part("family", "a timer of a day", long_timer()) == false) { return 15; }
     return 60;
 }
