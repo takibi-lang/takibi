@@ -21,14 +21,9 @@ let is_borrow = function
   | Ast.TypeBorrow _ | TypeBorrowMut _ -> true
   | _ -> false
 
-let rec is_must_use t = match Ir_lower.shape t with
-  | TypeVariant (name, _, _) -> Hashtbl.mem Type_inf.must_use_variants name
-  | TypeTuple ts -> List.exists is_must_use ts
-  | _ -> false
-
 (* Whether it must be consumed on every path. An affine value may be dropped. *)
 let must_end t =
-  not (is_borrow t) && (Type_inf.is_linear_type t || is_must_use t)
+  not (is_borrow t) && (Type_inf.is_linear_type t || Ir_lower.is_must_use t)
 
 let owns t = must_end t || (not (is_borrow t) && Type_inf.is_affine_type t)
 

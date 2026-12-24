@@ -17,7 +17,7 @@ after the issue or development session which produced it has ended.
 - `IR_INTERPRETER.md` describes the reference interpreter of the common IR: what
   it checks, what it does not check yet and what it refuses.
 - `BORROW_LIST.md` describes the compiler's list of places that break a rule for
-  borrows, and what a missing row does not mean.
+  borrows, which of them are errors, and what a missing row does not mean.
 - `OWNERSHIP_LIST.md` describes the compiler's list of owners that are used
   twice or lost on the common IR, and what a missing row does not mean.
 - `MEMORY_SAFETY_CONTRACT.md` is the matching inventory of evidence and

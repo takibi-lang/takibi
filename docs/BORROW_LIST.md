@@ -2,9 +2,10 @@
 
 `lib/ir_borrow.ml` reads a program's common IR ([COMMON_IR.md](COMMON_IR.md))
 and lists the places that break the rules for borrows of
-[MEMORY_MODEL.md](MEMORY_MODEL.md), B1 to B9, E4 and F5, on every path. It rejects
-nothing and changes no generated code. It is step 1 of GitHub issue #2135: the
-list says what must change before the compiler can reject these places.
+[MEMORY_MODEL.md](MEMORY_MODEL.md), B1 to B9, E4 and F5, on every path. It changes no
+generated code. Two forms are errors, see "What is refused"; the others are
+step 1 of GitHub issue #2135: the list says what must change before the
+compiler can reject these places too.
 
 ## Running it
 
@@ -40,6 +41,19 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 | signature does not name it | the result refers to a `borrow` parameter or an authority that the signature does not name (B3). The caller cannot know how long it may use the result. The same for a guard, also one that came in as a parameter |
 | guard outlives its authority | a guard or a span is not consumed yet when what it depends on ends (B3): the authority is consumed, also by the call that takes the guard, it is overwritten, its scope ends, or it never had a name |
 | callee ends the record | a call can end records (`record_mutates_KIND`, in the callee, below it, or behind a function pointer) while a pointer into such a record is still used (B9) |
+
+## What is refused
+
+`Ir_borrow.refused` says which rows are errors of every compile (GitHub issue
+#2136). The maintained tree has none of them.
+
+- **One call is lent a value and the value is consumed for it**, `two(t, t)`
+  with `two(keep: borrow Tok[a], last: sink Tok[b])`, or
+  `poke(guarded_ref(g, state.batch)[4..<8], give(g))`. The row has the access
+  `move`, and the borrow is an operand of the same call. A move in a later
+  statement is only listed.
+- **An authority ends before a guard that depends on it**: the form "guard
+  outlives its authority".
 
 ## What it follows
 

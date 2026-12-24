@@ -593,8 +593,7 @@ let () =
     (* HM type inference -- catches type errors and produces resolved types *)
     enter "type-check";
     Type_inf.set_held_guard_audit_enabled facts_on;
-    Expr_types.enabled := !ir_borrows <> "" || !ir_ownership <> "" ||
-      !ir_dir <> "" || !require_ir || !ir_run <> "";
+    Expr_types.enabled := true;
     let prog_types = Typechecker.infer_program prog in
     if !dma_fixed_module <> "" then
       Module_scope.check_record_module ~name:!dma_fixed_module
@@ -741,7 +740,7 @@ let () =
       if errors <> [] then exit 1
     end;
 
-    if !Expr_types.enabled then begin
+    begin
       enter "ir";
       if !ir_dir <> "" then mkdir_p !ir_dir;
       let program, missing = Ir_lower.write
@@ -752,12 +751,13 @@ let () =
                    @ if !require_ir then [fact Ir_lower.table_file] else [])
           ~sources:compiled_files ~entries:(List.rev !external_entries)
           prog_types prog in
-      List.iter (fun (what, { Ir_lower.construct; at }) ->
-        report_error (Ast.source_loc at) (Printf.sprintf
-          "%s has no common IR: %s has no lowering yet" what construct)) missing;
-      if missing <> [] then exit 1;
+      let refuse errors =
+        List.iter (fun (loc, message) -> report_error (Ast.source_loc loc) message) errors;
+        if errors <> [] then exit 1 in
+      refuse (Ir_check.missing_errors missing);
       if !ir_borrows <> "" then Ir_borrow.write !ir_borrows program;
       if !ir_ownership <> "" then Ir_ownership.write !ir_ownership program;
+      refuse (Ir_check.errors program);
       if !ir_run <> "" then begin
         let entry = match List.find_opt (function
             | Ast.FuncDef f -> f.name = !ir_run && f.params = []

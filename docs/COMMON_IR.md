@@ -5,8 +5,9 @@ what the surface syntax leaves implicit: which place is accessed, in which
 order, with which kind of access, and what the checker proved there. The
 analyses of #2135 to #2140 and the reference interpreter (#2134) read it.
 
-It is for analysis only. Nothing is generated from it, and a normal compile
-does not build it. `docs/MEMORY_MODEL.md` defines the terms used here (place,
+It is for analysis only: nothing is generated from it. Every compile builds it
+after type inference, because rules of the language are decided on it
+(`lib/ir_check.ml`). `docs/MEMORY_MODEL.md` defines the terms used here (place,
 access, borrow, E1 to E4); this document says how the IR expresses them.
 
 Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
@@ -158,9 +159,9 @@ where some path has not computed it. A problem makes the function an error.
 **Running it.** `--internal-ir DIR` lowers the program and writes `DIR/ir.txt`
 (section 8, then the functions that lower) and `DIR/ir-coverage.tsv`.
 `--require-ir` with `--facts DIR` does the same without the text, for a build
-that only wants to know that everything lowers. With either flag, a function
-or global that does not lower is an error for each construct, and the compile
-exits with status 1. Without them nothing is recorded, lowered or reported.
+that wants the table of what lowers. With or without them, a function or
+global that does not lower is an error for each construct, and the compile
+exits with status 1.
 
 **Kept apart from external tools.** The IR has no notion of LLVM, Rust MIR or
 an SMT encoding. An adapter for one of them reads this IR (#2141, #2182).

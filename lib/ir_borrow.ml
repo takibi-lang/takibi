@@ -1,6 +1,7 @@
 (* GitHub issue #2135, step 1: a list of what breaks the rules for borrows
    (docs/MEMORY_MODEL.md, B1 to B9, E4 and F5), computed on the common IR for all
-   paths. It reports and rejects nothing; docs/BORROW_LIST.md describes it.
+   paths. docs/BORROW_LIST.md describes it and names the two forms that refuse
+   a program ([refused]).
 
    Each borrow an instruction makes is a loan of a place. A loan is live while
    something that was made from it can still be used. An access to a place
@@ -173,6 +174,8 @@ type finding = {
   certain : bool;
   access : access;
   against : bool;              (* the loan is exclusive *)
+  one_call : bool;             (* both are operands of one call *)
+  moved : string;              (* the kind of the owner that is moved away *)
   text : string;
 }
 
@@ -285,6 +288,8 @@ let guard_types (program : Ir.program) = List.filter_map (fun (f : func) ->
   | From { authorities = _ :: _; _ } when Type_inf.is_linear_type f.ret -> guard_name f.ret
   | _ -> None) program.functions
 
+let outlived_guard = "guard outlives its authority"
+
 (* [ends] is told every instruction where an authority in a local ends
    without being consumed: its scope ends, or another value replaces it. *)
 let follow_guards p (f : func) ~guard_types ~ends ~report =
@@ -334,12 +339,12 @@ let follow_guards p (f : func) ~guard_types ~ends ~report =
   let row ~loc ~form ~access text guard =
     if !settled then Option.iter (fun add -> add
       { through = "authority"; func = f.key; loc; made = made guard; rule = "B3"; form;
-        certain = true; access; against = false; text }) report in
+        certain = true; access; against = false; one_call = false; moved = ""; text }) report in
   let end_of ~loc ending guards =
     Origins.iter (fun g ->
       match Origins.choose_opt (Origins.inter (tied g) ending) with
       | Some authority when not (Origins.mem g ending) ->
-          row ~loc ~form:"guard outlives its authority" ~access:End
+          row ~loc ~form:outlived_guard ~access:End
             (name authority ^ " / " ^ name g) g
       | _ -> ()) guards in
   (* A local's own authorities, not those a borrow gave it. *)
@@ -367,7 +372,7 @@ let follow_guards p (f : func) ~guard_types ~ends ~report =
                 tie (inside state l.local_id);
                 (* An authority without a name ends with this statement. *)
                 if l.kind = Slot && owns l.local_id then
-                  row ~loc:i.loc ~form:"guard outlives its authority" ~access:End
+                  row ~loc:i.loc ~form:outlived_guard ~access:End
                     ("(unnamed) / " ^ name (Made i.id)) (Made i.id))
             (List.nth_opt arguments n)) authorities;
           { state with guards = Origins.add (Made i.id) state.guards }
@@ -754,7 +759,7 @@ let analyse p (f : func) ~ended ~report =
             Option.iter (fun add -> add
               { through = "-"; func = f.key; loc = instr.loc; made = l.at; rule = "B8";
                 form = "write through a shared borrow"; certain = true; access;
-                against = false; text = place_text r.target }) report
+                against = false; one_call = false; moved = ""; text = place_text r.target }) report
         | _ -> ()) places;
       let live_set = live_loans state live in
       Refs.iter (fun r ->
@@ -811,7 +816,15 @@ let analyse p (f : func) ~ended ~report =
                     else if either (fun t -> t.under = Token_held) then "token" else "-" in
                   Option.iter (fun add -> add
                     { through; func = f.key; loc = instr.loc; made = l.at; rule; form; certain;
-                      access; against = l.exclusive;
+                      access; against = l.exclusive; one_call =
+                        (* The operand may be a borrow of what [l] gives. *)
+                        in_call || is_reserved || Ints.exists (fun x ->
+                          Ints.mem id (above Ints.empty x)
+                          && (Ints.mem x state.reserved
+                              || not by_callee && call (Hashtbl.find loans x))) live_set;
+                      moved = (match instr.op with
+                        | Load (place, _, Move) -> Ir_lower.kind_word place.place_ty
+                        | _ -> "linear");
                       text = place_text r.target ^ " / " ^ place_text lent.target }) report)
               l.targets) live_set) places
     end;
@@ -840,6 +853,7 @@ let analyse p (f : func) ~ended ~report =
                 then "pool" else "authority";
               func = f.key; loc = instr.loc; made = l.at; rule = "B9";
               form = "view plus owner"; certain = false; access = Share; against = true;
+              one_call = false; moved = "";
               text = place_text owner.target ^ " / " ^ place_text lent.target }) report)
           owners) l.targets) (live_loans state live) in
 
@@ -891,7 +905,7 @@ let analyse p (f : func) ~ended ~report =
         certain; access;
         against = (match Option.bind r.loan (Hashtbl.find_opt loans) with
           | Some l -> l.exclusive | None -> false);
-        text = where ^ place_text r.target }) report in
+        one_call = false; moved = ""; text = where ^ place_text r.target }) report in
   (* These are stored at [target], or where nothing is known of it (None). *)
   let leaves ~loc ty target rs = if borrows p ty then
     let where = match target with Some t -> place_text t ^ " / " | None -> "" in
@@ -1489,6 +1503,29 @@ let findings (program : Ir.program) =
     | Some old when old.certain || not x.certain -> ()
     | _ -> Hashtbl.replace found key x));
   List.sort compare (Hashtbl.fold (fun _ x acc -> x :: acc) found [])
+
+(* The two forms that refuse a program (GitHub issue #2136); the others are
+   listed until #2135 decides them:
+   - one call is lent a value, or what it gives, and the value is consumed
+     before the call runs;
+   - an authority ends before a guard that depends on it. *)
+let refused x =
+  x.access = Give && x.one_call || x.form = outlived_guard
+
+let errors program = List.filter_map (fun x ->
+  if not (refused x) then None else
+    let first, second = match Text_search.find_sub x.text 0 " / " with
+      | -1 -> (x.text, x.text)
+      | i -> (String.sub x.text 0 i,
+              String.sub x.text (i + 3) (String.length x.text - i - 3)) in
+    let made = Ir_lower.seen_from x.loc x.made in
+    Some (x.loc, if x.form = outlived_guard
+      then Printf.sprintf
+          "cannot end authority '%s' while derived guard '%s' is live: the guard \
+           was made from it at %s and has to be consumed first" first second made
+      else Printf.sprintf
+          "%s value '%s' was already consumed when the call that is lent it runs: \
+           it is an operand at %s too" x.moved first made)) (findings program)
 
 let access_text = function
   | Read -> "read" | Write -> "write" | Share -> "shared borrow"

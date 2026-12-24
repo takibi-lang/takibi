@@ -120,6 +120,21 @@ let rec map_statics f t =
 
 let is_owning t = Type_inf.is_linear_type t || Type_inf.is_affine_type t
 
+let rec is_must_use t = match shape t with
+  | TypeVariant (name, _, _) -> Hashtbl.mem Type_inf.must_use_variants name
+  | TypeTuple ts -> List.exists is_must_use ts
+  | _ -> false
+
+(* For the messages of the analyses: what kind of owner a type is, and a
+   place as an error at [from] names it. *)
+let kind_word t =
+  if Type_inf.is_linear_type t then "linear"
+  else if is_must_use t then "must-use" else "affine"
+
+let seen_from (from : loc) (at : loc) =
+  if at.pos_fname = from.pos_fname then Printf.sprintf "line %d" at.pos_lnum
+  else Printf.sprintf "%s:%d" (source_file_of_loc at) at.pos_lnum
+
 let struct_name t = match shape t with
   | TypeNamed s | TypeIndexed (s, _) -> Some s
   | _ -> None

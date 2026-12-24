@@ -118,14 +118,14 @@ let parse src =
 let infer src =
   let prog = fst (Protocol_decl.extract (parse src)) in
   Interface_decl.check prog;
-  Type_inf.infer_program
+  Ir_check.infer_program
     (Declared_type_resolver.run
        (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))))
 
 let unused_errors ?(external_entries = ["main"]) src =
   let prog = Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (parse src)))) in
-  let types = Type_inf.infer_program prog in
+  let types = Ir_check.infer_program prog in
   Unused_functions.check ~external_entries ~check_files:[] prog types
 
 (* GitHub issue #987: the --facts callgraph.tsv table for one source, written
@@ -147,7 +147,7 @@ let call_graph_rows ?(regions = false) src =
   let prog = Monomorphize.run (Dma_fixed_record.run (Publish_record.run parsed)) in
   let prog = Declared_type_resolver.run
       (if regions then Region_builtin.lower prog else prog) in
-  let types = Type_inf.infer_program prog in
+  let types = Ir_check.infer_program prog in
   Out_channel.with_open_bin table (fun oc -> Call_graph.write_table oc (Call_graph.collect prog types) types);
   let lines = In_channel.with_open_bin table In_channel.input_all
     |> String.split_on_char '\n' |> List.filter (( <> ) "") in
@@ -177,7 +177,7 @@ let infer_files files =
     Lexing.set_filename lexbuf filename;
     Parser.program Lexer.read lexbuf
   ) files in
-  Type_inf.infer_program
+  Ir_check.infer_program
     (Declared_type_resolver.run
        (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))))
 
@@ -215,7 +215,7 @@ let gen_codegen ?diagnostic_event_file src =
   let prog =
     Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (parse src)))) in
-  let prog_types = Type_inf.infer_program prog in
+  let prog_types = Ir_check.infer_program prog in
   let result = Llvm_gen.gen_program ~prog_types ?diagnostic_event_file prog in
   emit_default_object machine;
   result
@@ -253,7 +253,7 @@ let expect_trap_sites_files expected files () =
   let prog =
     Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
-  (match Llvm_gen.gen_program ~prog_types:(Type_inf.infer_program prog) prog with
+  (match Llvm_gen.gen_program ~prog_types:(Ir_check.infer_program prog) prog with
    | _ -> emit_default_object machine
    | exception Llvm_gen.Error msg -> Alcotest.failf "unexpected codegen Error: %s" msg);
   Alcotest.(check int) "recorded trap sites"
@@ -382,7 +382,7 @@ fn deferred() -> usize {
     return offsetof(Loose, len);
 }
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.offsetof_decisions in
         match occurrences types with
         | [(_, _, Some 1); (_, second, Some 1); (_, _, None)] ->
@@ -406,7 +406,7 @@ fn check() {
     static_assert(true || offsetof(Hdr, tag) == 5);
 }
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.offsetof_decisions in
         match occurrences types with
         | [(_, direct, Some 1); (_, skipped, Some 0)] ->
@@ -434,7 +434,7 @@ let LEN_OFFSET: usize = offsetof(Hdr, len);
 let OFFSETS: Offsets = { 1, { offsetof(Hdr, len), offsetof(Hdr, crc) } };
 let NARROW: u8 = offsetof(Hdr, crc) as u8;
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.offsetof_decisions in
         match occurrences types with
         | [(_, direct, Some 1); (_, nested, Some 1); (_, sibling, Some 5); (_, narrow, Some 5)] ->
@@ -475,7 +475,7 @@ fn deferred() -> usize {
     return sizeof(usize);
 }
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.sizeof_decisions in
         let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
           (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
@@ -505,7 +505,7 @@ fn check() {
     static_assert(true || sizeof(u8) == 0);
 }
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.sizeof_decisions in
         let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
           (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
@@ -543,7 +543,7 @@ fn run(small: *u16, large: *u32) {
     check_size(large);
 }
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.sizeof_decisions in
         let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
           (size, expr) :: acc) facts []
@@ -573,7 +573,7 @@ fn run(small: *u16, large: *u32) {
         let prog = Declared_type_resolver.run (Monomorphize.run (parse {|let FIRST_SIZE: usize = sizeof(u32);
 let SECOND_SIZE: usize = sizeof(u32);
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.sizeof_decisions in
         let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
           (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
@@ -620,7 +620,7 @@ let SECOND_SIZE: usize = sizeof(u32);
 }
 let SIZES: Sizes = { 1, { sizeof(u16), sizeof(u32) } };
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.sizeof_decisions in
         let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
           (expr.Ast.loc.Lexing.pos_cnum, expr, size) :: acc) facts []
@@ -671,7 +671,7 @@ let SIZES: Sizes = { 1, { sizeof(u16), sizeof(u32) } };
         let prog = Declared_type_resolver.run (Monomorphize.run (parse {|let NARROW: u8 = sizeof(u32) as u8;
 let NEGATED: i64 = -(sizeof(u16) as i64);
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.sizeof_decisions in
         let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
           (expr.Ast.loc.Lexing.pos_lnum, expr, size) :: acc) facts []
@@ -714,7 +714,7 @@ let NEGATED: i64 = -(sizeof(u16) as i64);
       with_codegen_target "aarch64-none-elf" (fun () ->
         let prog = Declared_type_resolver.run (Monomorphize.run (parse {|let SIZED: *u8 = unsafe { sizeof(u64) as *u8 };
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let facts = types.Types.sizeof_decisions in
         let occurrences = Local_bindings.Expr_table.fold (fun expr size acc ->
           (expr, size) :: acc) facts [] in
@@ -774,7 +774,7 @@ fn use_slot() -> u8 {
     return slot.storage[0];
 }
 |})) in
-          ignore (Type_inf.infer_program prog);
+          ignore (Ir_check.infer_program prog);
           let texts = Hashtbl.fold (fun _ (text, sites) acc ->
             (text, Hashtbl.fold (fun site () acc -> site :: acc) sites []) :: acc)
             Range_obligation.table [] in
@@ -821,7 +821,7 @@ fn pick(x: usize, b: usize) -> usize {
     return (x >> ((b % W) * 8)) & 0xFF;
 }
 |})) in
-              ignore (Type_inf.infer_program prog);
+              ignore (Ir_check.infer_program prog);
               let word = if ptr32 then 4 else 8 in
               let fold ty = Type_layout.fold_parser_sizeof Lexing.dummy_pos ty in
               Alcotest.(check int) "usize" word (fold Ast.TypeUsize);
@@ -883,7 +883,7 @@ fn offsets() -> usize {
 }
 |})) in
               Hashtbl.reset Range_obligation.deferred_offsets;
-              let types = Type_inf.infer_program prog in
+              let types = Ir_check.infer_program prog in
               ignore (Llvm_gen.gen_program ~prog_types:types prog);
               let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
                   Range_obligation.table [] in
@@ -962,7 +962,7 @@ fn layouts() -> usize {
         + offsetof(Outer, inner) + sizeof(HasLined);
 }
 |})) in
-              let types = Type_inf.infer_program prog in
+              let types = Ir_check.infer_program prog in
               ignore (Llvm_gen.gen_program ~prog_types:types prog);
               let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
                   Range_obligation.table [] in
@@ -1032,7 +1032,7 @@ fn layouts() -> usize {
         + sizeof(G(u8)) + sizeof(Place(u16)) + offsetof(H, c) + alignof(G(u64));
 }
 |})) in
-              let types = Type_inf.infer_program prog in
+              let types = Ir_check.infer_program prog in
               ignore (Llvm_gen.gen_program ~prog_types:types prog);
               let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
                   Range_obligation.table [] in
@@ -1228,7 +1228,7 @@ fn layouts() -> usize {
         + offsetof(WithE, f) + offsetof(WithE, g) + offsetof(WithE, big);
 }
 |})) in
-              let types = Type_inf.infer_program prog in
+              let types = Ir_check.infer_program prog in
               ignore (Llvm_gen.gen_program ~prog_types:types prog);
               let texts = Hashtbl.fold (fun _ (text, _) acc -> text :: acc)
                   Range_obligation.table [] in
@@ -1268,7 +1268,7 @@ fn use_them() -> usize {
     return small.generation + big.generation;
 }
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let folds = List.rev !Types.parser_sizeof_folds in
         let generic = List.filter (fun (pos, _, _) -> pos == Lexing.dummy_pos) folds in
         let sizes = List.sort_uniq compare (List.map (fun (_, _, n) -> n) generic) in
@@ -1298,7 +1298,7 @@ fn index(i: {0..<sizeof(u64) as usize}) -> usize {
     return i as usize;
 }
 |})) in
-        let types = Type_inf.infer_program prog in
+        let types = Ir_check.infer_program prog in
         let folds = List.rev !Types.parser_sizeof_folds in
         match folds with
         | [(array_pos, _, 8); (bound_pos, _, 8)] ->
@@ -3803,7 +3803,7 @@ let infer_region_files files =
     Lexing.set_filename lexbuf filename;
     Parser.program Lexer.read lexbuf) files in
   let prog = Region_builtin.run ~enabled:true program in
-  Type_inf.infer_program
+  Ir_check.infer_program
     (Declared_type_resolver.run
        (Region_builtin.lower
           (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog)))))
@@ -6799,7 +6799,7 @@ fn ordinary() -> usize {
       ] in
       List.iter (fun (expected, src) ->
         let raw = Monomorphize.run (parse src) in
-        expect_bad expected (fun () -> Type_inf.infer_program raw);
+        expect_bad expected (fun () -> Ir_check.infer_program raw);
         expect_bad expected (fun () -> Llvm_gen.gen_program raw)
       ) cases;
       let owner = Monomorphize.run (parse
@@ -6814,7 +6814,7 @@ fn ordinary() -> usize {
              return BoundaryOkVariant::None;
            }") ) in
       Declared_type_resolver.validate normalized;
-      ignore (Type_inf.infer_program normalized));
+      ignore (Ir_check.infer_program normalized));
 
   (* GitHub issue #327 Stage 1: two independently-broken functions in one
      program both get reported, instead of the second's error being
@@ -30430,7 +30430,7 @@ fn check() {
     "global let initializer: referencing a `let mut` global is rejected -- \
      a mutable global's value can change at runtime, so it is never a \
      compile-time constant" `Quick
-    (expect_codegen_error "not a compile-time constant"
+    (expect_type_error "not a compile-time constant"
        "let mut GLOBALCONST_MUT_A: i32 = 1;
         let GLOBALCONST_MUT_B: i32 = GLOBALCONST_MUT_A;
         fn codegen_globalconst_mut_ref_use() -> i32 { return GLOBALCONST_MUT_B; }");
@@ -30439,7 +30439,7 @@ fn check() {
     "global let initializer: referencing a global declared LATER in the \
      source is rejected (no forward references, same convention as \
      Const_env's array-size constants)" `Quick
-    (expect_codegen_error "not a compile-time constant"
+    (expect_type_error "not a compile-time constant"
        "let GLOBALCONST_FWD_B: i32 = GLOBALCONST_FWD_A;
         let GLOBALCONST_FWD_A: i32 = 1;
         fn codegen_globalconst_fwd_ref_use() -> i32 { return GLOBALCONST_FWD_B; }");
@@ -35941,7 +35941,7 @@ let raw_authority_policy_tests = [
     (fun () ->
       let source = "fn dormant(T: type, value: T) !{unsafe} { unsafe { let pointer = (value as usize) as *usize; } } fn main() -> usize { return 42; }" in
       let source_program = parse source in
-      ignore (Type_inf.infer_program
+      ignore (Ir_check.infer_program
         (Declared_type_resolver.run (Monomorphize.run source_program)));
       Alcotest.(check int) "template emits no typed assertion" 0
         (List.length (Type_inf.unsafe_authority_sites ()));
@@ -35977,7 +35977,7 @@ let raw_authority_policy_tests = [
      them without type-checking first never sees an earlier test's sites. *)
   Alcotest.test_case "parse clears Type_inf's site tables of an earlier compilation" `Quick
     (fun () ->
-      ignore (Type_inf.infer_program (Declared_type_resolver.run (Monomorphize.run
+      ignore (Ir_check.infer_program (Declared_type_resolver.run (Monomorphize.run
         (parse "fn f() !{unsafe} { unsafe { let dr: *io u8 = 0x09000000; } } fn main() -> usize { return 42; }"))));
       Alcotest.(check bool) "the earlier compilation recorded a site" true
         (Type_inf.unsafe_authority_sites () <> []);
@@ -36132,7 +36132,7 @@ let raw_authority_policy_tests = [
   Alcotest.test_case "a missing --check-unused-file entry is rejected" `Quick
     (fun () ->
       let prog = parse "fn main() -> usize { return 42; }" in
-      let types = Type_inf.infer_program prog in
+      let types = Ir_check.infer_program prog in
       match Unused_functions.check ~external_entries:["main"]
               ~check_files:["takibi-796-gone.tkb"] prog types with
       | [Unused_functions.Missing_check_file _] -> ()
@@ -36155,7 +36155,7 @@ let raw_authority_policy_tests = [
         let absolute = Filename.concat (Sys.getcwd ()) rel in
         List.iter (fun (label, def_name, check_name) ->
           let prog = parse_as def_name in
-          let types = Type_inf.infer_program prog in
+          let types = Ir_check.infer_program prog in
           match Unused_functions.check ~external_entries:["main"]
                   ~check_files:[check_name] prog types with
           | [Unused_functions.Unused f] ->
@@ -38562,7 +38562,7 @@ let infer_production_boot_snapshot code =
         guard: borrow KernelLogSnapshotGuard[&kernel_log_snapshot_lock]) {}
   |} in
   let consumer = parse_at "boot_snapshot_consumer.tkb" code in
-  Type_inf.infer_program (Declared_type_resolver.run
+  Ir_check.infer_program (Declared_type_resolver.run
     (Monomorphize.run (Dma_fixed_record.run
       (Publish_record.run (primitives @ phase @ mutex @ snapshot @ storage @ consumer)))))
 
@@ -38604,7 +38604,7 @@ let infer_production_spinlock code =
       ["SpinLock"; "SpinLockGuard"]
       ["spinlock_acquire"; "spinlock_release"] in
   let consumer = parse_at "spinlock_consumer.tkb" code in
-  Type_inf.infer_program (Declared_type_resolver.run
+  Ir_check.infer_program (Declared_type_resolver.run
     (Monomorphize.run (Dma_fixed_record.run
       (Publish_record.run
         (primitives @ authority_private @ span @ lock @ consumer)))))
@@ -38765,7 +38765,7 @@ let infer_production_retx code =
   let retx = select "kernel/net/tcp.tkb" ["RetxGuard"]
       ["retx_lock"; "retx_unlock"] in
   let consumer = parse_at "kernel/net/tcp.tkb" code in
-  Type_inf.infer_program (Declared_type_resolver.run
+  Ir_check.infer_program (Declared_type_resolver.run
     (Monomorphize.run (primitives @ span @ mutex @ retx @ consumer)))
 
 let production_retx_guard_tests =
@@ -38914,7 +38914,7 @@ let infer_production_stop_boundary ?(clock = false)
   let prog = Declared_type_resolver.run
     (Monomorphize.run (Dma_fixed_record.run
       (Publish_record.run (primitives @ clocks @ boundary @ harness @ consumer)))) in
-  let inferred = Type_inf.infer_program prog in
+  let inferred = Ir_check.infer_program prog in
   if codegen then begin
     with_codegen_target "aarch64-none-elf" (fun () ->
       ignore (Llvm_gen.gen_program ~prog_types:inferred prog);
@@ -39045,9 +39045,14 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
   let channel = open_in_bin path in
   let source = Fun.protect ~finally:(fun () -> close_in channel)
       (fun () -> really_input_string channel (in_channel_length channel)) in
+  (* The sources stand for one file, for what is private to it. Each starts
+     at a line of its own: the checker keys what it resolved by position. *)
+  let first_line = ref 1 in
   let parse_here source =
     let lexbuf = Lexing.from_string source in
-    Lexing.set_filename lexbuf "kernel/lib/occupancy.tkb";
+    Lexing.set_position lexbuf { pos_fname = "kernel/lib/occupancy.tkb";
+      pos_lnum = !first_line; pos_bol = 0; pos_cnum = 0 };
+    first_line := !first_line + 100_000;
     Parser.program Lexer.read lexbuf in
   let primitives = parse {|
     const KERNEL_MAX_CORES: usize = 4;
@@ -39178,7 +39183,7 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
       return &record;
     }
   |} ^ code) in
-  Type_inf.infer_program (Declared_type_resolver.run
+  Ir_check.infer_program (Declared_type_resolver.run
     (Monomorphize.run (Dma_fixed_record.run
       (Publish_record.run (primitives @ boundary @ issuers @ mutations @ harness)))))
 
@@ -40328,7 +40333,7 @@ let stopped_store_tests =
           }" in
         let prog = Declared_type_resolver.run
             (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (parse src)))) in
-        ignore (Type_inf.infer_program prog);
+        ignore (Ir_check.infer_program prog);
         let path = Filename.temp_file "stopped-store-uses-" ".tsv" in
         Fun.protect ~finally:(fun () -> Sys.remove path) (fun () ->
           Out_channel.with_open_bin path (fun out -> Global_protection.write_uses out prog);
@@ -40606,7 +40611,7 @@ let protocol_tests = [
       let prog = parse (protocol_src protocol_ok_body) in
       let rest, protos = Protocol_decl.extract prog in
       Alcotest.(check int) "protocol removed" 1 (List.length rest);
-      ignore (Type_inf.infer_program rest);
+      ignore (Ir_check.infer_program rest);
       let tla = Protocol_decl.to_tla (List.hd protos) in
       List.iter (fun frag ->
         if not (contains_substring tla frag) then
@@ -40848,7 +40853,7 @@ let sealed_program ?(proto = sealed_protocol) ?(use = sealed_consumer) () =
 
 let infer_sealed ?(codegen = false) ?proto ?use () =
   let prog = sealed_program ?proto ?use () in
-  let inferred = Type_inf.infer_program prog in
+  let inferred = Ir_check.infer_program prog in
   if codegen then ignore (Llvm_gen.gen_program ~prog_types:inferred prog);
   inferred
 
@@ -41377,7 +41382,7 @@ let compile_device ?(triple = "aarch64-none-elf") ?(device_files = [ "dev.tkb" ]
       let prog = Declared_type_resolver.run
           (Region_builtin.lower
              (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog)))) in
-      let prog_types = Type_inf.infer_program prog in
+      let prog_types = Ir_check.infer_program prog in
       ignore (Llvm_gen.gen_program ~prog_types prog);
       Llvm.string_of_llmodule !Llvm_gen.the_module)
 
@@ -43638,7 +43643,7 @@ let caller_policy_result ~direct value_use =
      b, caller_body] in
   let prog = Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
-  let types = Type_inf.infer_program prog in
+  let types = Ir_check.infer_program prog in
   let graph = Call_graph.collect prog types in
   let rules = Filename.temp_file "allowed_callers_1008" ".tsv" in
   Out_channel.with_open_text rules (fun oc ->
@@ -43700,7 +43705,7 @@ let process_run_guard_policy planted =
      other, other_src] in
   let prog = Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
-  let types = Type_inf.infer_program prog in
+  let types = Ir_check.infer_program prog in
   let graph = Call_graph.collect prog types in
   (* dune runs the test in _build/default/test; the rows name repository
      paths, so read and check from _build/default. *)
@@ -45481,7 +45486,7 @@ let ir_place_tests =
    listed; its control is correct and must not be. The list is only trusted
    for what is planted here. *)
 let ir_borrow_tests =
-  let listed ?(regions = false) ?(riscv32 = false) src =
+  let lowered ?(regions = false) ?(riscv32 = false) src =
     if riscv32 then Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf"
     else Target_info.configure ~pointer_bits:64 "x86_64-linux-gnu";
     Protocol_decl.device_semantics_files := [""];
@@ -45499,11 +45504,13 @@ let ir_borrow_tests =
             ~entries:[] types prog in
         List.iter (fun (what, u) ->
           Alcotest.failf "%s does not lower: %s" what u.Ir_lower.construct) missing;
-        List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) ->
-          Printf.sprintf "%s %s, %s%s" x.rule x.form
-            (if x.certain then "certain" else "unproven")
-            (if x.through = "-" then "" else ", " ^ x.through))
-          (Ir_borrow.findings program))) in
+        program) in
+  let listed ?regions ?riscv32 src =
+    List.sort_uniq compare (List.map (fun (x : Ir_borrow.finding) ->
+      Printf.sprintf "%s %s, %s%s" x.rule x.form
+        (if x.certain then "certain" else "unproven")
+        (if x.through = "-" then "" else ", " ^ x.through))
+      (Ir_borrow.findings (lowered ?regions ?riscv32 src))) in
   let case ?regions ?riscv32 name expected src =
     Alcotest.test_case name `Quick (fun () ->
       Alcotest.(check (list string)) name expected (listed ?regions ?riscv32 src)) in
@@ -45552,6 +45559,20 @@ let ir_borrow_tests =
     Type_inf.fault_ownership := true;
     Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
       Alcotest.(check (list string)) name expected (listed src))) in
+  let one_line src = String.concat " " (String.split_on_char '\n' src) in
+  let guarded_batch = "struct Lock { private word: usize; } let mut lock: Lock;
+    linear struct Guard[l: addr] { private cpu: usize; }
+    struct State { private batch: [u8; 8] guarded_by(lock); } private let mut state: State;
+    fn take() -> Guard[&lock] { let mut g: Guard[&lock] = { 0 }; return g; }
+    fn give(g: sink Guard[&lock]) -> usize { let c: usize = g.cpu; return c; }
+    fn poke(out: borrow [u8; 4..], v: usize) { out[1] = v as u8; } " in
+  (* The two forms that refuse a program (#2136), with the older rules off. *)
+  let verdict name expected src = Alcotest.test_case name `Quick (fun () ->
+    Type_inf.fault_ownership := true;
+    Fun.protect ~finally:(fun () -> Type_inf.fault_ownership := false) (fun () ->
+      Alcotest.(check (list string)) name expected
+        (List.map (fun ((at : Lexing.position), text) ->
+           Printf.sprintf "%d: %s" at.pos_lnum text) (Ir_borrow.errors (lowered src))))) in
   let row text = "struct Row { bytes: [u8; 2]; } let mut kept: []u8; let mut kept_row: *Row;
     let mut still: Row; extern fn unknown(row: &mut Row); extern fn known(row: borrow &mut Row);
     fn keep(row: &mut Row) { kept_row = row as *Row; }
@@ -45704,6 +45725,28 @@ let ir_borrow_tests =
     body "B6 control: two places" [] "both(&v, &u); mix(&v, &u);";
     body "B6 control: one place shared twice" [] "u.len = read_two(&v, &v);";
     (* GitHub issue #1747. *)
+    verdict "#2136: one call is lent an owner and consumes it"
+      ["4: linear value 'o' was already consumed when the call that is lent it runs: \
+        it is an operand at line 3 too"]
+      (one_line base ^ "\nfn f() { let o = make(1); keep_and_end(\no,\no); }");
+    verdict "#2136 control: the call is lent another owner" []
+      (base ^ "fn f() { let o = make(1); let p = make(2); keep_and_end(o, p); done(o); }");
+    verdict "#2136 control: the owner is consumed after the call" []
+      (base ^ "fn f() { let o = make(1); look(o); done(o); }");
+    verdict "#2136: an operand consumes the guard of a slice"
+      ["2: linear value 'g' was already consumed when the call that is lent it runs: \
+        it is an operand at line 2 too"]
+      (one_line guarded_batch ^ "\nfn f() { let g = take(); poke(guarded_ref(g, state.batch)[4..<8], give(g)); }");
+    verdict "#2136 control: the guard is given back after the call" []
+      (guarded_batch ^ "fn f() { let g = take(); poke(guarded_ref(g, state.batch)[4..<8], 1); let n = give(g); }");
+    verdict "#2136: an authority ends before its guard"
+      ["2: cannot end authority 'p' while derived guard 'g' is live: the guard was made \
+        from it at line 2 and has to be consumed first"]
+      (one_line (scope "") ^ "\nfn f() { let p = scope_phase(); let g = scope_begin(p); scope_end(p); scope_close(g); }");
+    verdict "#2136 control: the guard ends first" []
+      (scope "fn f() { let p = scope_phase(); let g = scope_begin(p); scope_close(g); scope_end(p); }");
+    verdict "#2136: the other forms do not refuse a program yet" []
+      (base ^ "fn f() -> usize { let o = make(1); let r = inside(o); done(o); return r.v; }");
     owner_twice "B6: one owner as borrow and as sink"
       (base ^ "fn f() { let o = make(1); keep_and_end(o, o); }");
     body "B6 control: two owners" []
