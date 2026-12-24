@@ -2702,3 +2702,12 @@ No allocation class, pool or lifetime changes, so the pool measurement of the
 previous review is reused. The compiler allocates 1006.8 M words for the QEMU
 kernel, 97 % of its budget: 898.9 M before the join, the rest is the common IR
 that every compile builds. Adopted.
+
+## #2135 a lock in the same struct (object comparison)
+
+Verdicts of the compiler and one new declaration that no kernel source uses
+yet. The kernel objects of QEMU and of the RPi5 are byte-identical to those of
+the tree before the change, so no image, storage class, pool or lifetime
+changes, and the pool measurement of the previous review is reused. The
+compiler allocates 1006.98 M words for the QEMU kernel, 0.02 % more, and
+1107.4 M for the RPi5.
