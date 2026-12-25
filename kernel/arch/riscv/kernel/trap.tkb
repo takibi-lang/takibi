@@ -3,7 +3,9 @@
 // compiler's (exception_entry / exception_restore, SPEC.md), including the
 // sscratch convention: sscratch holds the kernel stack top while the hart
 // runs in U and 0 while it runs in S. This file declares the frame, names
-// the entry and the resume, and decides what each cause does.
+// the entry and the resume, and decides what each cause does. kernel_trap.S
+// parts the interrupts, whose root is declared `interrupt`, from the
+// exceptions, under which a system call runs (#2563), as in kernel_trap.tkb.
 // kernel/arch/riscv/boot/entry.S points stvec (direct mode) at
 // riscv_trap_entry once it has checked S-mode, with sscratch 0.
 //
@@ -36,7 +38,7 @@ use "kernel/arch/@/kernel/event_wait.tkb";
 
 exception_entry riscv_trap_entry {
     frame: TrapFrame;
-    dispatch: riscv_trap_dispatch;
+    dispatch: riscv_trap_split;
 }
 
 // The resume half: a frame address in a0, restored and sret'd.
@@ -57,8 +59,7 @@ const SCAUSE_S_SOFTWARE: usize = 0x80000001;
 const RISCV_INSN_BYTES: usize = 4;
 
 enum TrapCause {
-    Breakpoint; IllegalInstruction; SupervisorTimer; SupervisorSoftware;
-    UserEcall; PageFault; Other;
+    Breakpoint; IllegalInstruction; UserEcall; PageFault; Other;
 }
 
 // What the trap path has seen, for the harness to check. Any hart may take
@@ -78,8 +79,6 @@ fn riscv_trap_timer_count(hart: {0..<RISCV_MAX_HARTS as usize}) -> usize {
 fn trap_cause_decode(scause: usize) -> TrapCause {
     if (scause == SCAUSE_BREAKPOINT) { return TrapCause::Breakpoint; }
     if (scause == SCAUSE_ILLEGAL_INSTRUCTION) { return TrapCause::IllegalInstruction; }
-    if (scause == SCAUSE_S_TIMER) { return TrapCause::SupervisorTimer; }
-    if (scause == SCAUSE_S_SOFTWARE) { return TrapCause::SupervisorSoftware; }
     if (scause == SCAUSE_ECALL_FROM_U) { return TrapCause::UserEcall; }
     if (scause == SCAUSE_INSTRUCTION_PAGE_FAULT || scause == SCAUSE_LOAD_PAGE_FAULT
             || scause == SCAUSE_STORE_PAGE_FAULT) {
@@ -88,7 +87,7 @@ fn trap_cause_decode(scause: usize) -> TrapCause {
     return TrapCause::Other;
 }
 
-// A saved frame by address. Only riscv_trap_dispatch and
+// A saved frame by address. Only the two trap roots and
 // riscv_trap_frame_user make one; the accessors below are the only code
 // that reads or writes its words.
 struct no_copy RiscvTrapFrameRef { private sp: usize; }
@@ -142,9 +141,9 @@ fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize,
     return frame_sp;
 }
 
-// The assembly ABI seam: the generated entry passes the frame address in
-// a0 and resumes from the address returned.
-fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
+// The assembly ABI seam, for this root and the next: kernel_trap.S passes the
+// frame address in a0, and the entry resumes from the address returned.
+fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
     let from_user: bool =
@@ -158,20 +157,6 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
         TrapCause::IllegalInstruction => {
             atomic_word_fetch_add(&riscv_trap_illegal_instructions, 1);
             trap_frame_step_over(&frame);
-        }
-        TrapCause::SupervisorTimer => {
-            atomic_word_fetch_add(&riscv_trap_timer_ticks[riscv_hart_id()], 1);
-            riscv_timer_disarm();
-        }
-        TrapCause::SupervisorSoftware => {
-            // The SSWI write set sip.SSIP; S clears it here, or the
-            // interrupt is taken again on sret, and before it reads why
-            // (ipi_reason.tkb, ORDER).
-            riscv_ipi_acknowledge();
-            atomic_word_fetch_add(&riscv_trap_software_interrupts, 1);
-            let reasons: usize = riscv_ipi_reasons_take(
-                riscv_hart_id(), irq_ordinary_masked());
-            if (reasons != 0) { riscv_trap_stop_requested(reasons); }
         }
         TrapCause::UserEcall => {
             trap_frame_user_syscall(&frame);
@@ -191,6 +176,30 @@ fn riscv_trap_dispatch(frame_sp: usize) -> usize !{unsafe} {
                 trap_frame_word(&frame, offsetof(TrapFrame, stval)));
         }
     }
+    riscv_event_trap_return();
+    return frame_sp;
+}
+
+fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
+    let mut frame: RiscvTrapFrameRef = { frame_sp };
+    let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
+    if (scause == SCAUSE_S_TIMER) {
+        atomic_word_fetch_add(&riscv_trap_timer_ticks[riscv_hart_id()], 1);
+        riscv_timer_disarm();
+    } else if (scause == SCAUSE_S_SOFTWARE) {
+        // The SSWI write set sip.SSIP; S clears it here, or the interrupt is
+        // taken again on sret, and before it reads why (ipi_reason.tkb, ORDER).
+        riscv_ipi_acknowledge();
+        atomic_word_fetch_add(&riscv_trap_software_interrupts, 1);
+        let reasons: usize = riscv_ipi_reasons_take(
+            riscv_hart_id(), irq_ordinary_masked());
+        if (reasons != 0) { riscv_trap_stop_requested(reasons); }
+    } else {
+        riscv_trap_unexpected(scause,
+            trap_frame_word(&frame, offsetof(TrapFrame, sepc)),
+            trap_frame_word(&frame, offsetof(TrapFrame, stval)));
+    }
+    // Last: whoever waits must look again at what this trap changed.
     riscv_event_trap_return();
     return frame_sp;
 }

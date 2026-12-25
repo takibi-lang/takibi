@@ -115,6 +115,8 @@ PROBES = os.path.join(HARNESS, "probes.S")
 # calls as the irqsoff walk does.
 CALLER_FRAME = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
                             "caller_frame.S")
+TRAP_SPLIT = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
+                          "kernel_trap.S")
 # The spin a preemption interrupts (#1841 slice 19). QEMU virt's kernel only:
 # the SoC harness roots do not call it.
 SPIN = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel",
@@ -129,7 +131,9 @@ CONTEXT_PROBE = os.path.join(HARNESS, "context_probe.S")
 # (hart 0) and secondary_main (harts 1-3) and points stvec at the
 # generated trap entry.
 TRAP_ENTRY = "riscv_trap_entry"
-ASM_ENTRIES = "main secondary_main " + TRAP_ENTRY
+# The two roots that kernel_trap.S parts the entry's traps to (#2563).
+TRAP_ROOTS = ["riscv_trap_exception", "riscv_trap_interrupt"]
+ASM_ENTRIES = " ".join(["main", "secondary_main", TRAP_ENTRY] + TRAP_ROOTS)
 # user_entry.S enters the idle loop and the stop report.
 USER_ENTRY_ENTRIES = (" kernel_idle_exit_reenter kernel_idle_yield_reenter "
                       "kernel_idle_block_reenter kernel_idle_tick_reenter "
@@ -212,8 +216,8 @@ STOPS_UNMASK_BARE = "    csrw_sie(csrr_sie() | RISCV_SIE_ORDINARY);\n"
 TRAP = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel", "trap.tkb")
 TRAP_USE = 'use "kernel/arch/@/kernel/trap.tkb";\n'
 TRAP_MASKED = "irq_ordinary_masked());"
-TRAP_ACK = "            riscv_ipi_acknowledge();\n"
-TRAP_SERVE = ("            if (reasons != 0) { "
+TRAP_ACK = "        riscv_ipi_acknowledge();\n"
+TRAP_SERVE = ("        if (reasons != 0) { "
               "riscv_trap_stop_requested(reasons); }\n")
 # GitHub issue #85: arch_event_wait and arch_event_notify
 # (kernel/arch/riscv/kernel/event_wait.tkb). QEMU runs every store in order,
@@ -244,7 +248,8 @@ EVENT_PLANTS = [
      "found: usize = csrr_sstatus();", "found: usize = RISCV_SSTATUS_SIE;",
      EVENT_SIE)]
 # trap.tkb plant: a trap return that sets no event.
-TRAP_EVENT = "    riscv_event_trap_return();\n"
+TRAP_EVENT = ("    // Last: whoever waits must look again at what this trap changed.\n"
+              "    riscv_event_trap_return();\n")
 # GitHub issue #1841 slice 19: one tick inside el1_preempt_spin's loop.
 SPIN_PASS = EVENT_PASS + (b"PASS riscv32 spin: registers survived a tick "
                            b"inside the loop\n")
@@ -621,6 +626,7 @@ def compile_main(takibi, main, obj, platform):
          "--target", TRIPLE, "--features", features, "--regions",
          "--arch-dir", "kernel/arch/riscv",
          "--external-entry", "main", "--external-entry", "secondary_main",
+         *[arg for root in TRAP_ROOTS for arg in ("--external-entry", root)],
          "--check-unused-file", main, "-o", obj] + caller_rules(main))
     run([sys.executable, os.path.join(ROOT, "scripts", "buildcheck_ir_coverage.py"),
          obj + ".facts"])
@@ -662,7 +668,9 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
     assemble(probes, probes_o)
     caller_o = os.path.join(out, "caller_frame.o")
     assemble(CALLER_FRAME, caller_o)
-    arch_o = [caller_o]
+    split_o = os.path.join(out, "kernel_trap.o")
+    assemble(TRAP_SPLIT, split_o)
+    arch_o = [caller_o, split_o]
     if not platform:
         spin = SPIN
         if spin_text is not None:
@@ -670,7 +678,7 @@ def build_kernel(takibi, out, start_text=None, probes_text=None,
             with open(spin, "w") as f:
                 f.write(spin_text)
         arch_o.append(os.path.join(out, "el1_preempt_spin.o"))
-        assemble(spin, arch_o[1])
+        assemble(spin, arch_o[-1])
         user_entry = USER_ENTRY
         if user_entry_text is not None:
             user_entry = os.path.join(out, "planted_user_entry.S")
@@ -998,7 +1006,8 @@ def main(argv):
              os.path.join(d, "kernel.elf"), "--takibi-object",
              os.path.join(d, "boot.o"), "--asm-entries", ASM_ENTRIES,
              "--trap-entry", TRAP_ENTRY, "--wfi-symbols", WFI_SYMBOLS,
-             os.path.join(d, "entry.o"), os.path.join(d, "probes.o")],
+             os.path.join(d, "entry.o"), os.path.join(d, "probes.o"),
+             os.path.join(d, "kernel_trap.o")],
             capture_output=True, text=True, cwd=ROOT)
         if proc.returncode == 0 or want not in proc.stderr:
             print("FAIL %s-controls: the image check did not refuse %s "

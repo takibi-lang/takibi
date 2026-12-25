@@ -85,7 +85,7 @@ kernel/tests/riscv32_kernel/boot.tkb	11	2	5	riscv32 harness probes in probes.S, 
 kernel/tests/riscv32_kernel/context_check.tkb	9	1	8	riscv32 harness run of user_entry.S: the callers with known registers in context_probe.S, and the addresses of the close slot, the hand-made frame's stack and the probe results (#1841); unsafe 0 -> 9: a call of an extern function says unsafe (#2137)
 kernel/tests/riscv32_kernel_soc/harness.tkb	3	0	2	the same harness on the takibi-hardware SoC: probes in probes.S and the identity-mapped addresses of its Sv32 tables, user pages and trap stack (#1628); unsafe 0 -> 3: a call of an extern function says unsafe (#2137)
 kernel/arch/riscv/boot/boot_extern.tkb	1	0	1	the DTB address entry.S keeps from the boot ROM, the analogue of the arm64 row (#1841); unsafe 0 -> 1: a call of an extern function says unsafe (#2137)
-kernel/arch/riscv/kernel/kernel_trap.tkb	0	0	1	the split of the one direct-mode vector into an interrupt root and an exception root, in kernel_trap.S (#1844)
+kernel/arch/riscv/kernel/trap_frame.tkb	0	0	1	the split of the one direct-mode vector into an interrupt root and an exception root, in kernel_trap.S (#1844)
 kernel/arch/riscv/kernel/caller_frame_extern.tkb	2	0	3	the riscv caller frame and stack read by caller_frame.S for the irqsoff walk, the analogue of the arm64 row (#1890); unsafe 0 -> 2: a call of an extern function says unsafe (#2137)
 kernel/arch/riscv/kernel/el1_preempt_spin_extern.tkb	3	0	4	the riscv preemption spin and its loop bounds in el1_preempt_spin.S, declared by user_entry_extern.tkb on arm64 (#1841); unsafe 0 -> 3: a call of an extern function says unsafe (#2137)
 kernel/arch/arm64/kernel/arch_frame.tkb	5	0	0	one call of an extern function in each wrapper, safe for every argument (#2137)

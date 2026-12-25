@@ -123,9 +123,8 @@ ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
     "kernel_idle_%s_reenter" % why
     for why in ("exit", "block", "yield", "tick", "boot")]
 # What the assembly enters, and where a wfi may stand: the kernel harness's
-# names, the two trap roots, and neutral code's park.
-ASM_ENTRIES = (harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
-               + " riscv_trap_exception riscv_trap_interrupt")
+# names, and neutral code's park.
+ASM_ENTRIES = harness.ASM_ENTRIES + harness.USER_ENTRY_ENTRIES
 WFI_SYMBOLS = (harness.WFI_SYMBOLS + " cpu_wait_for_interrupt")
 MODE = b"takibi kernel: S-mode\n"
 READY = b"core: boot thread ready"
