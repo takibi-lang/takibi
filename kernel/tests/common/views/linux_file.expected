@@ -20,6 +20,7 @@ userspace itimer: ITIMER_REAL one-shot and interval SIGALRM, getitimer and old v
 userspace credentials: a non-root child gets EPERM for other ids, EINVAL for setuid(-1), EFAULT, and its ids across fork, EAFNOSUPPORT for an unknown socket family, and no reboot, higher hard limit, or kill and affinity of others' processes ok
 userspace getrandom: 2496 bytes, flags 0 to 5, EINVAL for 6 to 8, EFAULT, streams differ across calls and fork; FIOCLEX and FIONCLEX move close-on-exec ok
 userspace path slashes: runs of slashes and one after a directory open, stat, access and truncate as one slash; one after a file fails ok
+userspace positioned I/O: pread64 and pwrite64 keep the position, zeros past the old end, EINVAL, EFAULT, EBADF, EISDIR, ESPIPE; fsync and fdatasync ok
 userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok
 userspace signal xfail #946: fault SIGSEGV killed without running the handler
 userspace signal xfail #911: rt_sigtimedwait did not fill siginfo

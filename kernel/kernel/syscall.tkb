@@ -71,6 +71,10 @@ use "kernel/arch/@/kernel/debug_uart.tkb";
 //   the file that has the path then (GitHub issue #2007).
 //
 const AARCH64_NR_WRITE: usize = 64;
+const AARCH64_NR_PREAD64: usize = 67;
+const AARCH64_NR_PWRITE64: usize = 68;
+const AARCH64_NR_FSYNC: usize = 82;
+const AARCH64_NR_FDATASYNC: usize = 83;
 const AARCH64_NR_IOCTL: usize = 29;
 const AARCH64_NR_GETRANDOM: usize = 278;
 const AARCH64_NR_MMAP: usize = 222;
@@ -8702,7 +8706,8 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
         return SyscallExt2ReadMode::Park;
     }
     if (number == 71 ||
-        ((number == 63 || number == AARCH64_NR_READV) &&
+        ((number == 63 || number == AARCH64_NR_READV ||
+          number == AARCH64_NR_PREAD64) &&
          kernel_syscall_file_readable(fd))) {
         return SyscallExt2ReadMode::Park;
     }
@@ -11687,7 +11692,7 @@ fn kernel_ext2_reclaim_idle_pass() !{unsafe} {
     }
 }
 
-enum SyscallPositionIo { Seek; Read; ReadVector; Write; WriteVector; Sendfile; }
+enum SyscallPositionIo { Seek; Read; ReadVector; Write; WriteVector; Sendfile; ReadAt; WriteAt; }
 
 private fn syscall_readv_position(
         position: borrow Ext2PositionGuard[records, key],
@@ -11882,11 +11887,24 @@ private fn syscall_write_position(
     return answer;
 }
 
+// GitHub issue #2376: pread64 and pwrite64 are a read and a write at a
+// position of their own. It stands in the open file's position while this
+// call holds the position lock, so no other user of the file sees it, and
+// the shared position is back before the lock is given.
+private inline fn syscall_position_give_back(
+        position: borrow Ext2PositionGuard[records, key],
+        positioned: bool, shared: usize) !{unsafe} {
+    if (positioned) { ext2_position_set(position, shared); }
+}
+
+// `operand` is llseek's result pointer for Seek and the file position for
+// ReadAt and WriteAt; the other modes do not read it.
 private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
         fd: usize, offset: usize, whence: usize, mode: SyscallPositionIo,
-        result: usize) -> SyscallAction !{unsafe} {
+        operand: usize) -> SyscallAction !{unsafe} {
+    let positioned: bool = mode == SyscallPositionIo::ReadAt || mode == SyscallPositionIo::WriteAt;
     let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
         SyscallFilesystemReady::Unconfigured => {
             if (mode == SyscallPositionIo::WriteVector) {
@@ -11911,8 +11929,12 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
                     syscall_io_action(current, syscall_read_segment(reader, current, fd, offset, whence)), current);
             }
+            if (positioned) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(LINUX_EBADF), current);
+            }
             return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(reader, fd, offset, whence))), current);
+                SyscallAction::Resume(syscall_seek_result(current, operand, syscall_lseek(reader, fd, offset, whence))), current);
         }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -11952,8 +11974,12 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
                     syscall_io_action(current, syscall_read_segment(reader, current, fd, offset, whence)), current);
             }
+            if (positioned) {
+                return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(LINUX_EBADF), current);
+            }
             return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(reader, fd, offset, whence))), current);
+                SyscallAction::Resume(syscall_seek_result(current, operand, syscall_lseek(reader, fd, offset, whence))), current);
         }
         Ext2PositionOperationResult::Exhausted => {
             kernel_process_close_slot_end(reserved);
@@ -11978,7 +12004,13 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
             LINUX_EAGAIN
         }
         Ext2PositionGuardTake::Acquired(position) => {
+            let mut shared: usize = 0;
+            if (positioned) {
+                shared = ext2_position_get(position);
+                ext2_position_set(position, operand);
+            }
             if (mode == SyscallPositionIo::Read || mode == SyscallPositionIo::ReadVector ||
+                mode == SyscallPositionIo::ReadAt ||
                 mode == SyscallPositionIo::Sendfile) {
                 let mut read_error: usize = LINUX_EBADF;
                 if (mode == SyscallPositionIo::ReadVector && snapshot.readable == false) {
@@ -12015,6 +12047,7 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
                         if (mode != SyscallPositionIo::Sendfile) {
                             read_answer = SyscallPositionAnswer::Value(read_error);
                         }
+                        syscall_position_give_back(position, positioned, shared);
                         let done = syscall_ext2_position_give(position);
                         ext2_position_operation_end_in(cleanup, done);
                         return syscall_finish_inode_retirement(reader, entry, resumed, reserved,
@@ -12022,12 +12055,14 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
                     }
                     ProcessRunningHere::Idle => {}
                 }
+                syscall_position_give_back(position, positioned, shared);
                 let done = syscall_ext2_position_give(position);
                 ext2_position_operation_end_in(cleanup, done);
                 return syscall_finish_inode_retirement_without_current(reader, reserved, &mount, cleanup);
             }
             let mut result: usize = LINUX_EBADF;
-            if (mode == SyscallPositionIo::Write || mode == SyscallPositionIo::WriteVector) {
+            if (mode == SyscallPositionIo::Write || mode == SyscallPositionIo::WriteVector ||
+                mode == SyscallPositionIo::WriteAt) {
                 if (snapshot.writable || mode == SyscallPositionIo::WriteVector) {
                     result = syscall_write_position(position, entry, original, &mount,
                         snapshot.inode, offset, whence, cleanup,
@@ -12037,6 +12072,7 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
                 result = syscall_lseek_position_answer(
                     position, reader, entry, original, &mount, inode, offset, whence);
             }
+            syscall_position_give_back(position, positioned, shared);
             let done = syscall_ext2_position_give(position);
             ext2_position_operation_end_in(cleanup, done);
             result
@@ -12046,7 +12082,7 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
         ProcessRunningHere::Running(resumed) => {
             let mut finished: usize = answer;
             if (mode == SyscallPositionIo::Seek) {
-                finished = syscall_seek_result(resumed, result, answer);
+                finished = syscall_seek_result(resumed, operand, answer);
             }
             return syscall_finish_inode_retirement(reader, entry, resumed, reserved,
                 &storage_area, &mount, cleanup, SyscallPositionAnswer::Value(finished));
@@ -12054,6 +12090,75 @@ private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
         ProcessRunningHere::Idle => {
             return syscall_finish_inode_retirement_without_current(reader, reserved, &mount, cleanup);
         }
+    }
+}
+
+must_use variant SyscallPositioned { Refused(usize); Device; File(usize); }
+
+// pread64 and pwrite64 (GitHub issue #2376), in the order of Linux's
+// ksys_pread64 and vfs_read: the position, the descriptor, then whether its
+// kind has a position at all. /dev/null and /dev/zero ignore it. `high` is
+// the next argument, which on ilp32 has the position's high word.
+private noinline fn syscall_positioned_target(fd: usize, pos: usize, high: usize,
+                                              read: bool) -> SyscallPositioned {
+    let UserAbiFilePosition::At(offset) =
+            user_abi_file_position(user_abi_current(), pos, high) else {
+        UserAbiFilePosition::Invalid => { return SyscallPositioned::Refused(LINUX_EINVAL); }
+    };
+    match unified_fd_kind(kernel_syscall_process_key(), fd) {
+        UnifiedFdKind::Empty => { return SyscallPositioned::Refused(LINUX_EBADF); }
+        UnifiedFdKind::Terminal => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::Listener => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::Connection => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::PipeRead => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::PipeWrite => { return SyscallPositioned::Refused(LINUX_ESPIPE); }
+        UnifiedFdKind::Directory => {
+            if (read) { return SyscallPositioned::Refused(LINUX_EISDIR); }
+            return SyscallPositioned::Refused(LINUX_EBADF);
+        }
+        UnifiedFdKind::NullDevice => { return SyscallPositioned::Device; }
+        UnifiedFdKind::ZeroDevice => { return SyscallPositioned::Device; }
+        UnifiedFdKind::OpenFile => {
+            if (procfs_inode_is_ours(kernel_syscall_file_inode(fd))) {
+                return SyscallPositioned::Refused(LINUX_ESPIPE);
+            }
+            return SyscallPositioned::File(offset);
+        }
+    }
+}
+
+// The two devices take a whole write and discard it.
+private noinline fn syscall_positioned_device(reader: borrow &SyscallExt2Reader,
+        current: borrow ProcessCurrent[process, ProcessState::Running], read: bool,
+        fd: usize, address: usize, length: usize) -> SyscallAction !{unsafe} {
+    if (read) {
+        return syscall_io_action(current, syscall_read_segment(reader, current, fd, address, length));
+    }
+    if (unified_device_allows(kernel_syscall_process_key(), fd, true)) {
+        return SyscallAction::Resume(length);
+    }
+    return SyscallAction::Resume(LINUX_EBADF);
+}
+
+// fsync and fdatasync (GitHub issue #2376). An ext2 write returns only when
+// the block device has its data, its inode and its bitmaps, and reports an
+// error itself, so nothing is left to wait for. What has no fsync operation
+// on Linux is EINVAL there too.
+private fn syscall_fsync(fd: usize) -> usize {
+    match unified_fd_kind(kernel_syscall_process_key(), fd) {
+        UnifiedFdKind::Empty => { return LINUX_EBADF; }
+        UnifiedFdKind::Directory => { return 0; }
+        UnifiedFdKind::OpenFile => {
+            if (procfs_inode_is_ours(kernel_syscall_file_inode(fd))) { return LINUX_EINVAL; }
+            return 0;
+        }
+        UnifiedFdKind::Terminal => { return LINUX_EINVAL; }
+        UnifiedFdKind::Listener => { return LINUX_EINVAL; }
+        UnifiedFdKind::Connection => { return LINUX_EINVAL; }
+        UnifiedFdKind::PipeRead => { return LINUX_EINVAL; }
+        UnifiedFdKind::PipeWrite => { return LINUX_EINVAL; }
+        UnifiedFdKind::ZeroDevice => { return LINUX_EINVAL; }
+        UnifiedFdKind::NullDevice => { return LINUX_EINVAL; }
     }
 }
 
@@ -12631,6 +12736,43 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
         return syscall_finish_ext2_reader(ext2_reader, frame, syscall_io_action(current_authority, syscall_read_segment(ext2_reader, current_authority, x0, x1, x2)), current_authority);
+    }
+
+    if (number == AARCH64_NR_PREAD64 || number == AARCH64_NR_PWRITE64) {
+        let fd: usize = x0;
+        let buf: usize = x1;
+        let count: usize = x2;
+        let pos: usize = x3;
+        let MaybeFrame::Frame(entry) = frame else {
+            // Only the kernel's own dispatch has no frame.
+            MaybeFrame::NoFrame => {
+                return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
+                    SyscallAction::Resume(LINUX_EBADF), current_authority);
+            }
+        };
+        let position: usize = match syscall_positioned_target(fd, pos,
+                frame_syscall_argument(entry, 4), number == AARCH64_NR_PREAD64) {
+            SyscallPositioned::Refused(errno) => {
+                return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry),
+                    SyscallAction::Resume(errno), current_authority);
+            }
+            SyscallPositioned::Device => {
+                return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry),
+                    syscall_positioned_device(ext2_reader, current_authority,
+                        number == AARCH64_NR_PREAD64, fd, buf, count),
+                    current_authority);
+            }
+            SyscallPositioned::File(offset) => { offset }
+        };
+        let mut mode = SyscallPositionIo::WriteAt;
+        if (number == AARCH64_NR_PREAD64) { mode = SyscallPositionIo::ReadAt; }
+        return syscall_with_position(ext2_reader, entry, current_authority, fd, buf, count,
+                                     mode, position);
+    }
+
+    if (number == AARCH64_NR_FSYNC || number == AARCH64_NR_FDATASYNC) {
+        let fd: usize = x0;
+        return syscall_finish_current(frame, SyscallAction::Resume(syscall_fsync(fd)), current_authority);
     }
 
     if (number == AARCH64_NR_PIPE2) {

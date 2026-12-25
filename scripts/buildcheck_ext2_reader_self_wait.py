@@ -85,9 +85,9 @@ def close_release_edge(rows: dict[str, dict]) -> tuple[str, str] | None:
 # statement order. Keep the reviewed release-to-call edges tied to the bodies
 # and keep inspecting every other edge.
 POSITION_RELEASE_BODIES = {
-    (POSITION, POSITION_WRITE): "4165bec338917159906045f193b24e83",
-    (POSITION, "syscall_write_segment"): "4165bec338917159906045f193b24e83",
-    (POSITION, "syscall_writev_current"): "4165bec338917159906045f193b24e83",
+    (POSITION, POSITION_WRITE): "7d7e1a6ad7ad64cc73b464029876c4e5",
+    (POSITION, "syscall_write_segment"): "7d7e1a6ad7ad64cc73b464029876c4e5",
+    (POSITION, "syscall_writev_current"): "7d7e1a6ad7ad64cc73b464029876c4e5",
     # #1626: the inactive retirement leaves its reader before one checked try.
     (INACTIVE_RETIREMENT, "kernel_ext2_reclaim_without_task"): "9ca5b6ee330137abe59e0100b2496131",
 }

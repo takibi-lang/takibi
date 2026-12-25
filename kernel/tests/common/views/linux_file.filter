@@ -20,5 +20,6 @@
 ^userspace credentials:
 ^userspace getrandom:
 ^userspace path slashes:
+^userspace positioned I/O:
 ^userspace signal conformance:
 ^userspace signal xfail #

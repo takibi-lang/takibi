@@ -117,6 +117,17 @@ inline fn user_abi_seek_arguments(abi: UserAbi, x1: usize, x2: usize,
     }
 }
 
+// pread64's and pwrite64's file position: one argument in lp64, two in ilp32,
+// the low word first. A negative one, or one above every usize position, is
+// Invalid (EINVAL).
+must_use variant UserAbiFilePosition { Invalid; At(usize); }
+
+inline fn user_abi_file_position(abi: UserAbi, x3: usize, x4: usize) -> UserAbiFilePosition {
+    let position: u64 = user_abi_u64_argument(abi, x3, x4);
+    if (position > ((~(0 as usize)) >> 1) as u64) { return UserAbiFilePosition::Invalid; }
+    return UserAbiFilePosition::At(position as usize);
+}
+
 // Whether lseek's answer goes back through a result pointer (llseek).
 inline fn user_abi_seek_writes_result(abi: UserAbi) -> bool {
     match abi {
