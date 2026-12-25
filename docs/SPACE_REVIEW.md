@@ -3539,3 +3539,21 @@ the slides image by 2868; BSS by 32 bytes. The embedded viewer keeps its 16 KiB
 window on its stack now and not in its BSS. The deepest path of the RPi5 debug
 kernel is 10208 bytes, all of its budget: the lines together had 10256, and the
 record of a timed-out block request left the path of a read. Adopted.
+
+## 2026-12-25: the scheduler's published PIDs are one word each (#2562)
+
+The linked images against those of the base (180829cbc), in bytes of
+llvm-size:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | -964 | -8 | 0 |
+| QEMU production | -964 | -8 | 0 |
+| RPi5 test | -908 | -8 | +4096 |
+| RPi5 production | -876 | -8 | 0 |
+
+`usable_ram_start` does not change in any image. The stop request's copy of the
+scheduler state is gone, 192 bytes for four CPUs, and so is the live bit beside
+each published PID, 8 bytes. In the RPi5 test image the shorter text lets bss
+start one page lower, and it ends where it did, before the stacks. Context switch: the two publishers are 4 and 2 instructions
+shorter on QEMU, 3 and 2 on RPi5. Timer interrupt: no change.
