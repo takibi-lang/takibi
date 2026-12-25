@@ -21551,6 +21551,24 @@ let codegen_tests = [
              Alcotest.failf "%s: layouts disagree: %s" triple msg)
          ["x86_64-unknown-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
 
+  (* A part's declared align(2) is below the 4 that the other part needs. *)
+  Alcotest.test_case
+    "#2075: a small align(N) in a tuple does not lower the tuple's alignment" `Quick
+    (fun () ->
+       let (_ : Llvm_target.TargetMachine.t) =
+         Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
+       ignore (gen_codegen
+         "struct packed Low2075 align(2) { a: [u8; 8]; }
+          fn make() -> (Low2075, u32) { let mut h: Low2075; zero_fill(&h); return (h, 2); }
+          fn pass() -> (Low2075, u32) { return make(); }");
+       let lines = String.split_on_char '\n'
+           (Llvm.string_of_llmodule !Llvm_gen.the_module) in
+       let slots = List.filter (fun line ->
+         contains_substring line "%ret.slot" && contains_substring line "alloca") lines in
+       Alcotest.(check bool) "there is a result slot" true (slots <> []);
+       Alcotest.(check bool) (String.concat "; " slots) false
+         (List.exists (fun line -> String.ends_with ~suffix:"align 2" line) slots));
+
   Alcotest.test_case
     "#2075: the copy of a publish record's array field states its alignment" `Quick
     (fun () ->
