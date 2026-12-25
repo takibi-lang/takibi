@@ -64,7 +64,7 @@ def main() -> int:
         'an arm that only the rv32 table needs removed': {
             SYSCALL_TKB: replace_once(kernel, STATX_ARM, 'if (number == 99999) {')},
         'a row of the rv32 table without an arm': {
-            RV32_TKB: replace_once(sources[RV32_TKB], '    414, 73 ', '    414, 72 ')},
+            RV32_TKB: replace_once(sources[RV32_TKB], '    414, 73 ', '    414, 74 ')},
         'an rv32 table shorter than it declares': {
             RV32_TKB: replace_once(sources[RV32_TKB], '    291, 291,', '    291,')},
     }

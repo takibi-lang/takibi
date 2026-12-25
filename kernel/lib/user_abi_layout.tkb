@@ -84,6 +84,13 @@ inline fn user_abi_siginfo_pid_offset(abi: UserAbi) -> usize {
     }
 }
 
+// The bytes pselect6 reads and writes of a descriptor set of `nfds` bits: a
+// set is an array of unsigned long, so whole user words (Linux's FDS_BYTES).
+inline fn user_abi_fd_set_bytes(abi: UserAbi, nfds: usize) -> usize {
+    let word: usize = user_abi_word_bytes(abi);
+    return (nfds + 8 * word - 1) / (8 * word) * word;
+}
+
 // struct rusage: two timevals and 14 longs.
 inline fn user_abi_rusage_bytes(abi: UserAbi) -> usize {
     return 18 * user_abi_word_bytes(abi);

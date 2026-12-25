@@ -61,7 +61,16 @@ fn offset_pages(offset: UserAbiMmapOffset, want: usize) -> bool {
     }
 }
 
+fn fd_set_is(abi: UserAbi, at_1: usize, at_32: usize, at_33: usize, at_65: usize) -> bool {
+    return user_abi_fd_set_bytes(abi, 0) == 0 && user_abi_fd_set_bytes(abi, 1) == at_1 &&
+           user_abi_fd_set_bytes(abi, 32) == at_32 && user_abi_fd_set_bytes(abi, 33) == at_33 &&
+           user_abi_fd_set_bytes(abi, 64) == 8 && user_abi_fd_set_bytes(abi, 65) == at_65 &&
+           user_abi_fd_set_bytes(abi, 1024) == 128;
+}
+
 fn app_main() {
+    expect("descriptor sets are whole user words: ",
+           fd_set_is(UserAbi::Lp64, 8, 8, 8, 16) && fd_set_is(UserAbi::Ilp32, 4, 4, 8, 12));
     let mut buffer: Buffer;
     zero_fill(&buffer);
     let lp = UserAbi::Lp64;

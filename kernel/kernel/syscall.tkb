@@ -6200,19 +6200,31 @@ private fn syscall_ppoll_pipe_register(table: sink PollTable[waiter],
 variant SyscallPollSource { Array(usize); Sets((usize, usize, usize)); }
 
 // One descriptor set of a pselect6: the words the caller gave and the words
-// the call answers. A set is at most POLL_MAX bits.
+// the call answers. A set is at most POLL_MAX bits. The caller's set is an
+// array of its own words (user_abi_fd_set_bytes); both ABIs are little endian,
+// so two words of ilp32 lie as one u64 here, and an odd last one is read and
+// written alone, never the bytes after it.
 const SELECT_SET_WORDS: usize = POLL_MAX / 64;
+
+private inline fn syscall_select_half_word(bytes: usize, offset: usize) -> bool {
+    return user_abi_word_bytes(user_abi_current()) == 4 && bytes - offset == 4;
+}
 
 private fn syscall_select_set_read(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, words: usize, given: borrow [u64; SELECT_SET_WORDS..])
+        address: usize, bytes: usize, given: borrow [u64; SELECT_SET_WORDS..])
         -> bool !{unsafe} {
     if (address == 0) { return true; }
-    match user_range_check_read(current_authority, address, words * 8) {
+    match user_range_check_read(current_authority, address, bytes) {
         UserReadRangeResult::Fault => { return false; }
         UserReadRangeResult::Ok(range) => {
             for index: usize in 0..<SELECT_SET_WORDS {
-                if (index >= words) { break; }
+                if (index * 8 >= bytes) { break; }
+                if (syscall_select_half_word(bytes, index * 8)) {
+                    let (half_ok, half) = user_read_u32(range, index * 8);
+                    given[index] = half as u64;
+                    return half_ok;
+                }
                 let (read_ok, value) = user_read_u64(range, index * 8);
                 if (read_ok == false) { return false; }
                 given[index] = value;
@@ -6224,14 +6236,21 @@ private fn syscall_select_set_read(
 
 private fn syscall_select_set_write(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, words: usize, answer: borrow [u64; SELECT_SET_WORDS..])
+        address: usize, bytes: usize, answer: borrow [u64; SELECT_SET_WORDS..])
         -> bool !{unsafe} {
     if (address == 0) { return true; }
-    match user_range_check_write(current_authority, address, words * 8) {
+    match user_range_check_write(current_authority, address, bytes) {
         UserWriteRangeResult::Fault => { return false; }
         UserWriteRangeResult::Ok(range) => {
             for index: usize in 0..<SELECT_SET_WORDS {
-                if (index >= words) { break; }
+                if (index * 8 >= bytes) { break; }
+                if (syscall_select_half_word(bytes, index * 8)) {
+                    match user_write_u32(current_authority, range, index * 8,
+                                         answer[index] as u32) {
+                        UserWriteResult::Fault => { return false; }
+                        UserWriteResult::Written => { return true; }
+                    }
+                }
                 match user_write_u64(current_authority, range, index * 8, answer[index]) {
                     UserWriteResult::Fault => { return false; }
                     UserWriteResult::Written => {}
@@ -6264,18 +6283,18 @@ private fn syscall_select_scan(
         { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
     let mut except: [u64; SELECT_SET_WORDS] =
         { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-    let words: usize = (nfds + 63) / 64;
-    if (syscall_select_set_read(current_authority, read_address, words,
+    let bytes: usize = user_abi_fd_set_bytes(user_abi_current(), nfds);
+    if (syscall_select_set_read(current_authority, read_address, bytes,
                                 read as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_read(current_authority, write_address, words,
+        syscall_select_set_read(current_authority, write_address, bytes,
                                 write as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_read(current_authority, except_address, words,
+        syscall_select_set_read(current_authority, except_address, bytes,
                                 except as [u64; SELECT_SET_WORDS..]) == false) {
         return SyscallAction::Resume(LINUX_EFAULT);
     }
     let mut ready_count: usize = 0;
     for index: usize in 0..<SELECT_SET_WORDS {
-        if (index >= words) { break; }
+        if (index * 64 >= nfds) { break; }
         let mut named: u64 = read[index] | write[index] | except[index];
         // Bits at and past nfds are not looked at and answer 0.
         if (nfds - index * 64 < 64) {
@@ -6318,11 +6337,11 @@ private fn syscall_select_scan(
         except[index] = 0;
     }
     if (ready_count == 0) { return SyscallAction::Resume(0); }
-    if (syscall_select_set_write(current_authority, read_address, words,
+    if (syscall_select_set_write(current_authority, read_address, bytes,
                                  read as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_write(current_authority, write_address, words,
+        syscall_select_set_write(current_authority, write_address, bytes,
                                  write as [u64; SELECT_SET_WORDS..]) == false ||
-        syscall_select_set_write(current_authority, except_address, words,
+        syscall_select_set_write(current_authority, except_address, bytes,
                                  except as [u64; SELECT_SET_WORDS..]) == false) {
         return SyscallAction::Resume(LINUX_EFAULT);
     }
@@ -6338,14 +6357,14 @@ private fn syscall_poll_expired(
         SyscallPollSource::Array(_) => { return 0; }
         SyscallPollSource::Sets(sets) => {
             let (read_address, write_address, except_address) = sets;
-            let words: usize = (nfds + 63) / 64;
+            let bytes: usize = user_abi_fd_set_bytes(user_abi_current(), nfds);
             let mut none: [u64; SELECT_SET_WORDS] =
                 { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
-            if (syscall_select_set_write(current_authority, read_address, words,
+            if (syscall_select_set_write(current_authority, read_address, bytes,
                                          none as [u64; SELECT_SET_WORDS..]) &&
-                syscall_select_set_write(current_authority, write_address, words,
+                syscall_select_set_write(current_authority, write_address, bytes,
                                          none as [u64; SELECT_SET_WORDS..]) &&
-                syscall_select_set_write(current_authority, except_address, words,
+                syscall_select_set_write(current_authority, except_address, bytes,
                                          none as [u64; SELECT_SET_WORDS..])) {
                 return 0;
             }
@@ -6357,47 +6376,50 @@ private fn syscall_poll_expired(
 // pselect6(nfds, read, write, except, timeout, {sigmask, sigsetsize}), on
 // ppoll's in-place sleep. An nfds past POLL_MAX is looked at up to POLL_MAX,
 // as Linux clips it to the size of the caller's descriptor table.
-private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, called: MaybeFrame,
+private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
         current_authority: sink ProcessCurrent[process, ProcessState::Running],
         n: usize, inp: usize, outp: usize, exp: usize, tsp: usize)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
-    // The sixth argument is read from the frame, which every EL0 call has.
-    let MaybeFrame::Frame(entry) = called else {
+    // The sixth argument is read from the frame, which every EL0 call has, and
+    // here, not in the dispatcher: an argument past the registers would make
+    // its frame larger, and that lies under every nested exec.
+    let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
             return syscall_finish_current(MaybeFrame::NoFrame,
                 SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
     };
     let sig: usize = frame_syscall_argument(entry, 5);
-    let frame: MaybeFrame = MaybeFrame::Frame(entry);
     let mut nfds: usize = n & 0xFFFFFFFF;
     if (nfds >= 0x80000000) {
-        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+        return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL), current_authority);
     }
     if (nfds > POLL_MAX) { nfds = POLL_MAX; }
     let mut sigmask_address: usize = 0;
     if (sig != 0) {
-        match user_range_check_read(current_authority, sig, 16) {
+        // The pair is two user words: a pointer and a size_t.
+        let word: usize = user_abi_word_bytes(user_abi_current());
+        match user_range_check_read(current_authority, sig, 2 * word) {
             UserReadRangeResult::Fault => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT),
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EFAULT),
                                               current_authority);
             }
             UserReadRangeResult::Ok(range) => {
-                let (address_ok, address) = user_read_u64(range, 0);
-                let (size_ok, size) = user_read_u64(range, 8);
+                let (address_ok, address) = user_read_word(range, 0);
+                let (size_ok, size) = user_read_word(range, word);
                 if (address_ok == false || size_ok == false) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT),
+                    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EFAULT),
                                                   current_authority);
                 }
                 if (address != 0 && size != 8) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL),
+                    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL),
                                                   current_authority);
                 }
-                sigmask_address = address as usize;
+                sigmask_address = address;
             }
         }
     }
-    return syscall_ppoll_in_place(reader, frame, current_authority,
+    return syscall_ppoll_in_place(reader, MaybeFrame::Frame(entry), current_authority,
         SyscallPollSource::Sets((inp, outp, exp)), nfds, tsp, sigmask_address);
 }
 
@@ -6585,6 +6607,16 @@ private fn syscall_ppoll_in_place(reader: borrow &mut SyscallExt2Reader, frame: 
         }
     }
     return SyscallAction::Unreachable;
+}
+
+// ppoll's own way in. The variant is built here, not in the dispatcher, whose
+// frame lies under every nested exec.
+private noinline fn syscall_ppoll_array(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
+        current: sink ProcessCurrent[process, ProcessState::Running],
+        fds_address: usize, nfds: usize, timeout_address: usize, sigmask_address: usize)
+        -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    return syscall_ppoll_in_place(reader, frame, current, SyscallPollSource::Array(fds_address),
+                                  nfds, timeout_address, sigmask_address);
 }
 
 // Results from -4095 to -1 are errnos.
@@ -14609,8 +14641,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         };
         if (syscall_ppoll_in_place_wanted(current_authority, x0, x1, x3)) {
-            return syscall_ppoll_in_place(ext2_reader, MaybeFrame::Frame(entry), current_authority,
-                                          SyscallPollSource::Array(x0), x1, x2, x3);
+            return syscall_ppoll_array(ext2_reader, MaybeFrame::Frame(entry), current_authority,
+                                       x0, x1, x2, x3);
         }
         return syscall_ppoll_rewound(ext2_reader, MaybeFrame::Frame(entry), current_authority,
                                      x0, x1, x2, x3);

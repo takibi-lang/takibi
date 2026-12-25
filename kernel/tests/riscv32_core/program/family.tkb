@@ -23,6 +23,7 @@ const WEXITED: usize = 4;
 const CLD_EXITED: u32 = 1;
 const ECHILD: usize = 0xFFFFFFF6;
 const EINVAL: usize = 0xFFFFFFEA;
+const EBADF: usize = 0xFFFFFFF7;
 const ENOSYS: usize = 0xFFFFFFDA;
 const EFAULT: usize = 0xFFFFFFF2;
 const UNTOUCHED: u32 = 0x55555555;
@@ -559,7 +560,9 @@ const SYS_WRITEV: usize = 66;
 const SYS_PRLIMIT64: usize = 261;
 const SYS_CLOCK_GETTIME64: usize = 403;
 const SYS_CLOCK_NANOSLEEP_TIME64: usize = 407;
+const SYS_PSELECT6_TIME64: usize = 413;
 const SYS_PPOLL_TIME64: usize = 414;
+const FIONREAD: usize = 0x541B;
 const CLOCK_MONOTONIC: usize = 1;
 const RLIMIT_NOFILE: usize = 7;
 const POLLIN: u32 = 1;
@@ -642,6 +645,67 @@ private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     return 0;
 }
 
+// pselect6's sets, arrays of 32-bit unsigned long here: `from` has bytes to read
+// and `to` room. The call must not touch the word after a set, which a kernel
+// that counts in 64-bit words would. The read set is at `skew`, the write set
+// at + 16, a timeout of zero at + 32, {sigmask, size} at + 48, the mask at + 64.
+private fn sets_at(skew: {1..<4 as usize}, from: usize, to: usize) -> usize !{unsafe} {
+    if (from >= 32 || to >= 32) { return 31; }
+    let from_bit: u32 = (1 as u32) << (from as u32);
+    let to_bit: u32 = (1 as u32) << (to as u32);
+    odd_clear();
+    for k: usize in 0..<4 { odd_put(skew + 32 + 4 * k, 0); }
+    odd_put(skew + 48, odd_address(skew + 64) as u32);
+    odd_put(skew + 52, 8);
+    odd_put(skew + 64, 0);
+    odd_put(skew + 68, 0);
+    // One word each, both ready.
+    odd_put(skew, from_bit | to_bit);
+    odd_put(skew + 16, to_bit);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), odd_address(skew + 16), 0,
+                      odd_address(skew + 32), odd_address(skew + 48)) != 2 ||
+        odd_word(skew) != from_bit || odd_word(skew + 16) != to_bit ||
+        odd_around(skew, skew + 4) == false || odd_around(skew + 16, skew + 20) == false) {
+        return 32;
+    }
+    // Three words, none ready: the timeout is over, and they are cleared.
+    odd_put(skew, to_bit);
+    odd_put(skew + 4, 0);
+    odd_put(skew + 8, 0);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 65, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) != 0 ||
+        odd_word(skew) != 0 || odd_around(skew, skew + 12) == false) {
+        return 33;
+    }
+    // Descriptor 33 is closed: not looked at below 33, EBADF above.
+    odd_put(skew, from_bit);
+    odd_put(skew + 4, 2);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 33, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) != 1 ||
+        odd_word(skew) != from_bit || odd_word(skew + 4) != 0) {
+        return 34;
+    }
+    odd_put(skew + 4, 2);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 34, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), 0) != EBADF ||
+        odd_word(skew) != from_bit || odd_word(skew + 4) != 2) {
+        return 35;
+    }
+    // A sigset_t is 8 bytes on rv32 too.
+    odd_put(skew + 52, 4);
+    if (user_syscall6(SYS_PSELECT6_TIME64, 32, odd_address(skew), 0, 0,
+                      odd_address(skew + 32), odd_address(skew + 48)) != EINVAL) {
+        return 36;
+    }
+    // FIONREAD's int, of a terminal with nothing typed.
+    odd_clear();
+    if (user_syscall(SYS_IOCTL, 0, FIONREAD, odd_address(skew)) != 0 ||
+        odd_word(skew) != 0 || odd_around(skew, skew + 4) == false) {
+        return 37;
+    }
+    return 0;
+}
+
 // The same for descriptors, waits and clocks.
 private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
     // The two descriptors of pipe2, then an array of struct iovec with one byte
@@ -667,6 +731,8 @@ private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
         odd_word(skew + 4) != (POLLIN | (POLLIN << 16)) || odd_around(skew, skew + 8) == false) {
         return 23;
     }
+    let sets: usize = sets_at(skew, from, to);
+    if (sets != 0) { return sets; }
     odd_clear();
     for k: usize in 0..<2 {
         odd_put(skew + 8 * k, odd_address(skew + 32 + 8 * k) as u32);

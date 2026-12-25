@@ -119,6 +119,7 @@ ENTRIES = {
         "user_abi_sigaction_has_restorer", "user_abi_sigaction_restorer_offset",
         "user_abi_itimerval_bytes", "user_abi_stack_bytes",
         "user_abi_stack_flags_offset", "user_abi_stack_size_offset",
+        "user_abi_fd_set_bytes",
         "user_abi_siginfo_pid_offset", "user_abi_rusage_bytes",
         "user_abi_waits_by_waitid", "user_abi_stats_by_statx",
         "user_abi_elf_program_header_bytes", "user_abi_u64_argument",

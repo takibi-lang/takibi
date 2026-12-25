@@ -1,3 +1,4 @@
+descriptor sets are whole user words: PASS
 word bytes: PASS
 iovec layout: PASS
 timespec64 layout: PASS

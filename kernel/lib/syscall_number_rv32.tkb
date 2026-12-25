@@ -8,8 +8,8 @@
 // listed here; every other rv32 number is Absent and answers ENOSYS. Both
 // ABIs number from asm-generic/unistd.h, so most entries are the same
 // number; rv32 has only the time64 variants of the time syscalls (403
-// clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 414
-// ppoll_time64 for 73), so the time32 numbers are Absent on rv32 even
+// clock_gettime64 for 113, 407 clock_nanosleep_time64 for 115, 413
+// pselect6_time64 for 72, 414 ppoll_time64 for 73), so the time32 numbers are Absent on rv32 even
 // though AArch64 serves them. 451-453 are Linux's cachestat, fchmodat2 and
 // map_shadow_stack, which this kernel does not implement: they are Absent,
 // as they now are on AArch64. Takibi's private calls are not in this table:
@@ -38,10 +38,10 @@
 //   an arm for every canonical number here.
 // - Purely arithmetic; no shared state.
 
-const SYSCALL_RV32_ENTRIES: usize = 54;
+const SYSCALL_RV32_ENTRIES: usize = 55;
 
 // rv32 number, canonical number; one row per entry.
-let SYSCALL_RV32_TABLE: [u16; 108] = {
+let SYSCALL_RV32_TABLE: [u16; 110] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
@@ -96,6 +96,8 @@ let SYSCALL_RV32_TABLE: [u16; 108] = {
     291, 291,    // statx
     403, 113,    // clock_gettime64 -> clock_gettime
     407, 115,    // clock_nanosleep_time64 -> clock_nanosleep
+    413, 72,     // pselect6_time64 -> pselect6 (sets and the sigmask pair
+                 // per user ABI)
     414, 73      // ppoll_time64 -> ppoll
 };
 
