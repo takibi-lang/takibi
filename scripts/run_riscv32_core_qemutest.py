@@ -1146,7 +1146,9 @@ def session(rom, elf, dtb, ready, keys, after, end, every=False):
                         process.stdin.flush()
                         sent, waits_since = sent + 1, None
                         limit = time.monotonic() + KEY_ANSWER
-            if has_come(end, text) and not every:
+            # After a misaligned access no QEMU is left to ask.
+            if (has_come(end, text) and not every
+                    and qemu_alignment.REFUSED not in text):
                 screens.append(device_memory(qmp, elf))
         finally:
             process.kill()
