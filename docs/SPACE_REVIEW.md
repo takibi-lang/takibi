@@ -3519,3 +3519,23 @@ EL0 payload grows by 272 bytes, and `ext2.tkz`, which holds the programs, by
 160. In the `-g` image 34 more functions differ, because an argument is a
 named local there, and the frames of 16 of them grow by 16 bytes. No data, bss
 or allocation class changes.
+
+## stack-kernel-10: the M2 line on the riscv32 line (linked images)
+
+arm64 against main 5f3b35b3b: text grows by 11976 bytes in the QEMU kernel and
+11376 in the RPi5 kernel, 11504 and 11500 in the production images; data by 96
+and 56 bytes. The new storage is that of the two lines, reviewed above:
+ext2_file_maps (4992), the virtio tables and their slots, and the owner words of
+the regions. The allocator starts at the same address in both test kernels and
+in the QEMU production kernel. The RPi5 production kernel's BSS grows by
+253952 bytes, 249856 more than its storage: its .bss begins at 0x601000 now, so the DMA
+arena, which is aligned to 256 KiB, moves from 0x600000 to 0x640000, and free
+memory begins 256 KiB (64 pages) later than on the riscv32 line. That is padding which depends on
+the size of the text and not a new object.
+
+riscv32 against the riscv32 line 361cd96d8, since main has no core image: the
+kernel image of the core lane grows by 2908 bytes of text and read-only data and
+the slides image by 2868; BSS by 32 bytes. The embedded viewer keeps its 16 KiB
+window on its stack now and not in its BSS. The deepest path of the RPi5 debug
+kernel is 10208 bytes, all of its budget: the lines together had 10256, and the
+record of a timed-out block request left the path of a read. Adopted.
