@@ -25582,7 +25582,10 @@ fn hidden_witnessed() -> usize {
        expect_type_error "'csrw_sstatus' reaches csrw_sstatus" (under "csrw_sstatus(2);") ();
        expect_type_error "'csrw_sie' reaches csrw_sie" (under "csrw_sie(0);") ();
        (* What masks and what puts a saved state back say so. *)
-       expect_ok (under "mask2228(); restore2228(0); let s = csrr_sstatus();") ();
+       expect_ok (under "mask2228(); let s = csrr_sstatus(); restore2228(s);") ();
+       (* #2472 holds here too: this state is from before the guard. *)
+       expect_type_error "gives back a saved interrupt mask that no guard holds"
+         (base ^ "fn f() { let s = csrr_sstatus(); let g = take2228(); restore2228(s); put2228(g); }") ();
        expect_ok (base ^ "fn f() { enable2228(); let g = take2228(); put2228(g); enable2228(); }") ();
        (* #809: csrr_sstatus saves, and a restore puts back what it found. *)
        expect_type_error "masked them with no guard"
@@ -25719,7 +25722,7 @@ fn hidden_witnessed() -> usize {
        let program role body =
          "fn open2560() { msr_daifclr_irq(); }
           extern fn back2560(flags: usize) !{restores_saved_irq};
-          fn helper2560() { " ^ body ^ " }
+          fn helper2560() !{unsafe} { " ^ body ^ " }
           fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
        List.iter (fun (body, path) ->
          expect_type_error ("nmi function 'stop2560' may unmask interrupts via \
@@ -25728,7 +25731,7 @@ fn hidden_witnessed() -> usize {
            ["interrupt"; "exception"; "debug_stopped"])
          ["msr_daifclr_irq();", "msr_daifclr_irq";
           "open2560();", "open2560 -> msr_daifclr_irq";
-          "back2560(1);", "back2560"];
+          "unsafe { back2560(1); }", "back2560"];
        expect_ok (program "nmi" "") ()));
 
   (* GitHub issue #920 (decisions 2 and 3): the debug/crash stop escalates
@@ -51716,8 +51719,6 @@ let packed_alignment_tests =
               struct Inner { a: u32; b: u32; }\n\
               struct packed Outer { t: u8; inner: Inner; }\n\
               struct packed Row align(4) { rows: [H; 2]; }\n\
-              let mut g: H; let mut al: A; let mut p: P; let mut pa: PA;\n\
-              let mut l: L; let mut o: Outer; let mut row: Row;\n\
               fn word(s: *u32) -> u32 { return *s; }\n\
               fn sum(s: borrow []u16) -> u16 { let mut n: u16 = 0; for x in s { n = x; } return n; }\n\
               fn bytes(s: borrow []u8) -> usize { return s.len; }\n" in
@@ -51777,23 +51778,23 @@ let packed_alignment_tests =
     on rv "align(8) keeps whole words" (a ^ half) [ "lw" ];
     on a64 "align(8) keeps whole words" (a ^ half) [ "ldr" ];
     refused "the address of a field" "the address of field 'w' needs 4-byte"
-      "fn f() -> u32 { return word(&g.w); }";
+      "fn f(g: &mut H) -> u32 { return word(&g.w); }";
     refused "an atomic on a field" "the address of field 'w'"
-      "fn f() -> usize { return atomic_word_load(&p.w); }";
+      "fn f(p: &mut P) -> usize { return atomic_word_load(&p.w); }";
     refused "a slice of an array field" "array field 'a' needs 2-byte"
-      "fn f() -> u16 { return sum(l.a as []u16); }";
+      "fn f(l: &mut L) -> u16 { return sum(l.a as []u16); }";
     refused "a subslice of an array field" "a slice of this array needs 2-byte"
-      "fn f() -> u16 { return sum(l.a[0..<2]); }";
+      "fn f(l: &mut L) -> u16 { return sum(l.a[0..<2]); }";
     refused "an array field as a pointer" "array field 'a' needs 2-byte"
-      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(l.a); }";
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f(l: &mut L) -> u16 { return first(l.a); }";
     refused "the address of an element" "the address of an element needs 2-byte"
-      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(&l.a[1]); }";
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f(l: &mut L) -> u16 { return first(&l.a[1]); }";
     refused "a plain struct in a packed one" "the address of field 'inner'"
-      "fn rd(s: &Inner) -> u32 { return s.b; }\nfn f() -> u32 { return rd(&o.inner); }";
+      "fn rd(s: &Inner) -> u32 { return s.b; }\nfn f(o: &mut Outer) -> u32 { return rd(&o.inner); }";
     refused "a field of a plain struct in a packed one" "the address of field 'b'"
-      "fn f() -> u32 { return word(&o.inner.b); }";
+      "fn f(o: &mut Outer) -> u32 { return word(&o.inner.b); }";
     refused "a field at an offset that align(N) does not cover"
-      "but only 1 is proven" "fn f() -> u32 { return word(&al.r); }";
+      "but only 1 is proven" "fn f(al: &mut A) -> u32 { return word(&al.r); }";
     refused "an io field" "`io` field 'R.w' at offset 1 needs 4-byte"
       "struct packed R { t: u8; w: io u32; }";
     refused "an io field that align(N) does not cover" "at offset 2 needs 4-byte"
@@ -51805,18 +51806,18 @@ let packed_alignment_tests =
     refused "an io field of a plain struct in a packed one"
       "a volatile (`io`) access needs 4-byte"
       "struct Reg { v: io u32; }\nstruct packed R { t: u8; reg: Reg; }\n\
-       let mut r: R;\nfn f() -> u32 { return r.reg.v; }";
+       fn f(r: &mut R) -> u32 { return r.reg.v; }";
     accepted "every form with align(N)"
-      "fn f() -> u32 { atomic_word_store(&pa.w, 1); return word(&al.w) + (sum(al.h as []u16) as u32) + (sum(al.h[0..<2]) as u32); }";
+      "fn f(al: &mut A, pa: &mut PA) -> u32 { atomic_word_store(&pa.w, 1); return word(&al.w) + (sum(al.h as []u16) as u32) + (sum(al.h[0..<2]) as u32); }";
     accepted "bytes of any packed struct"
-      "fn f() -> usize { return bytes(l.b as []u8) + bytes(l.b[1..<3]); }\n\
-       fn t(s: *u8) -> u8 { return *s; }\nfn k() -> u8 { return t(&g.t); }";
+      "fn f(l: &mut L) -> usize { return bytes(l.b as []u8) + bytes(l.b[1..<3]); }\n\
+       fn t(s: *u8) -> u8 { return *s; }\nfn k(g: &mut H) -> u8 { return t(&g.t); }";
     accepted "the address of a packed struct in a packed one"
-      "fn rd(s: &H) -> u32 { return s.w; }\nfn f() -> u32 { return rd(&row.rows[1]); }";
+      "fn rd(s: &H) -> u32 { return s.w; }\nfn f(row: &mut Row) -> u32 { return rd(&row.rows[1]); }";
     accepted "io fields with align(N), and io bytes"
-      "struct packed R align(4) { w: io u32; t: io u8; }\nlet mut r: R;\n\
-       fn f() -> u32 { r.t = 1; return r.w; }\n\
-       struct packed B { a: u8; b: io u8; }\nlet mut b: B;\nfn k() -> u8 { return b.b; }\n\
+      "struct packed R align(4) { w: io u32; t: io u8; }\n\
+       fn f(r: &mut R) -> u32 { r.t = 1; return r.w; }\n\
+       struct packed B { a: u8; b: io u8; }\nfn k(b: &B) -> u8 { return b.b; }\n\
        fn m(x: *io A) -> u32 { return x.w; }";
   ]
 
