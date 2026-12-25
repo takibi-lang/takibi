@@ -3825,16 +3825,34 @@ fn mmap_region_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 
 struct MmapRegionPopulation {
     root: AddressSpaceRoot;
+    walk: AddressSpaceWalk;
     populated: bool;
 }
 
-// Return the same root to range validation so admission needs one lookup.
+// Whether every page of the range has its PTE already, so there is nothing to
+// populate and no need to look the bitmap up.
+private fn mmap_region_range_present(walk: AddressSpaceWalk, address: usize,
+                                     length: usize) -> bool {
+    let (span_ok, first, last) = user_range_leaf_table_span(address, length);
+    if (span_ok == false) { return false; }
+    let mut page: usize = first;
+    while (page <= last) {
+        if (address_space_walk_pte(walk, page) == 0) { return false; }
+        page = page + 1;
+    }
+    return true;
+}
+
+// Return the same root and walk to range validation so admission needs one
+// lookup.
 inline fn mmap_region_populate_current(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, length: usize) -> MmapRegionPopulation !{unsafe} {
     let mut root: AddressSpaceRoot = kernel_process_current_root(current);
-    let populated: bool = mmap_region_populate(root, address, length);
-    let mut result: MmapRegionPopulation = { root, populated };
+    let mut walk: AddressSpaceWalk = address_space_walk_of(root);
+    let populated: bool = mmap_region_range_present(walk, address, length) ||
+                          mmap_region_populate(root, address, length);
+    let mut result: MmapRegionPopulation = { root, walk, populated };
     return result;
 }
 
