@@ -3542,6 +3542,15 @@ cpython-canary-qemu: build cpython-canary-image
 	@$(if $(CPYTHON_CANARY_KERNEL),:,$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_QEMU_PRODUCTION_ELF))
 	@python3 scripts/run_cpython_canary.py --kernel $(or $(CPYTHON_CANARY_KERNEL),$(KERNEL_QEMU_PRODUCTION_ELF)) --image $(CPYTHON_CANARY_IMAGE) --stage $(CPYTHON_CANARY_DIR)/stage $(CPYTHON_CANARY_FLAGS)
 
+## cpythonsh-qemu: kernelsh-qemu's terminal session with the canary's image and
+## kernel: type python3 at the prompt. Exit miniterm with Ctrl-].
+.PHONY: cpythonsh-qemu
+cpythonsh-qemu: build cpython-canary-image
+	@$(if $(CPYTHON_CANARY_KERNEL),:,$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_QEMU_PRODUCTION_ELF))
+	@TAKIBI_EXT2_POSTCHECK=report-only KERNEL_QEMU_SHELL_SKIP_NETWORK=1 \
+		KERNEL_QEMU_SHELL_ELF=$(or $(CPYTHON_CANARY_KERNEL),$(KERNEL_QEMU_PRODUCTION_ELF)) \
+		KERNEL_SHELL_EXT2_IMAGE=$(CPYTHON_CANARY_IMAGE) bash scripts/run_kernel_shell_qemu.sh
+
 ## linux-reference-qemu / linux-reference-rpi5 / rpi5-sdcard: the Linux
 ## reference environment, reproducible from make (#1158, maintainer decision
 ## D51: no full-device backup). Each builds or fetches pinned, SHA-256-checked

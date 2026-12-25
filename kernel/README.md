@@ -583,6 +583,10 @@ at its limit of 1800 s). The files are in `_build/cpython-canary-qemu/`;
   command instead; `scripts/run_cpython_canary.py --help` lists the limits.
 - `CPYTHON_CANARY_KERNEL=ELF` boots a kernel built elsewhere.
 
+`make cpythonsh-qemu` boots the same kernel and image with your terminal as the
+console, as `make kernelsh-qemu` does for BusyBox. Type `python3` at the prompt;
+Ctrl-] ends the session. It has no network device.
+
 The downloaded packages are kept outside the tree
 (`~/.takibi-sessions/cache/cpython-canary`, or `~/.cache/takibi/cpython-canary`;
 `TAKIBI_CPYTHON_CANARY_CACHE` overrides both), so neither `make clean` nor a
