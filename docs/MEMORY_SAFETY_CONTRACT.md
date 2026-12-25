@@ -242,7 +242,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 45 direct edges into
+The normal QEMU and RPi5 call graphs agree on 46 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes

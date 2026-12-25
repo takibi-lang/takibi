@@ -24,7 +24,10 @@ boundary: poll-linux negative fd skipped with revents 0: as Linux
 boundary: poll-linux closed fd POLLNVAL, POLLHUP and POLLERR unrequested: as Linux
 boundary: poll-linux nfds above RLIMIT_NOFILE EINVAL, equal to it accepted: as Linux
 boundary: poll-linux sigsetsize not 8 EINVAL, with a mask only: as Linux
-boundary: poll-linux pselect6: EBADF leaves the sets, 0 clears them: differs from Linux (xfail #1957)
+boundary: poll-linux pselect6: EBADF leaves the sets, 0 clears them: as Linux
+boundary: poll-linux pselect6: ready bits counted per set, below nfds only: as Linux
+boundary: poll-linux pselect6: EINTR leaves the sets, writes the time left, handler under its mask: as Linux
+boundary: poll-linux pselect6: sigsetsize not 8 EINVAL, expiry clears the sets and the timeout: as Linux
 boundary: spin handler outside the spin left x21 alone
 boundary: spinning process ran its SIGCHLD handler, registers intact
 boundary: kill from CPU 0 ran a handler on spinning CPU 1, registers intact

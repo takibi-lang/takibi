@@ -11,6 +11,10 @@ extern symbol signal_boundary_handler;
 extern symbol signal_boundary_restorer;
 extern fn signal_interrupt_svc(number: usize, a0: usize, a1: usize, a2: usize,
                                a3: usize, ran: borrow *usize) -> usize;
+extern fn signal_interrupt_select(read_set: usize, timeout: usize, sigmask_pair: usize,
+                                  ran: borrow *usize) -> usize;
+extern fn signal_select(nfds: usize, read_set: usize, write_set: usize, except_set: usize,
+                        timeout: usize, sigmask_pair: usize) -> usize;
 extern symbol signal_interrupt_handler;
 extern fn signal_spin_run() -> usize;
 extern fn signal_spin_stray(pid: usize, signum: usize) -> usize;
@@ -684,6 +688,7 @@ private fn interrupt_svc_output(number: usize, a0: usize, a1: usize, a2: usize,
 // its line moves to "as Linux".
 const PL_SIGUSR1_BIT: usize = 0x200;
 const PL_EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
+const PL_EBADF: usize = 0xFFFFFFFFFFFFFFF7;
 
 private fn pl_row(name: borrow []const u8, ok: bool) !{unsafe} {
     boundary_line(bs"boundary: poll-linux ");
@@ -895,9 +900,65 @@ private fn boundary_poll_linux() !{unsafe} {
 
     // pselect6 (core_sys_select): a closed fd in a set is EBADF and the
     // sets are not rewritten; a zero-timeout return of 0 clears them.
-    // pselect6 is not dispatched, and an unimplemented syscall stops the
-    // QEMU lane at DDB, so the row is not issued until it is (#1957).
-    pl_row(bs"pselect6: EBADF leaves the sets, 0 clears them", false);
+    let mut wanted: [usize; 1];
+    wanted[0] = (1 << (read_fd & 63)) | (1 << 63);
+    let wanted_at: usize = wanted as *usize as usize;
+    let given: usize = wanted[0];
+    let closed: usize = signal_select(64, wanted_at, 0, 0, zero_at, 0);
+    let kept: bool = closed == PL_EBADF && wanted[0] == given;
+    wanted[0] = 1 << (read_fd & 63);
+    let none: usize = signal_select(64, wanted_at, 0, 0, zero_at, 0);
+    pl_row(bs"pselect6: EBADF leaves the sets, 0 clears them",
+           kept && none == 0 && wanted[0] == 0);
+
+    // do_select: a descriptor counts once in every set it is ready in, and
+    // the sets come back with the ready bits alone. An nfds that stops below
+    // a bit leaves that descriptor out.
+    svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0);
+    wanted[0] = (1 << (read_fd & 63)) | (1 << (write_fd & 63));
+    let mut writable: [usize; 1];
+    writable[0] = wanted[0];
+    let mut urgent: [usize; 1];
+    urgent[0] = wanted[0];
+    let both: usize = signal_select(64, wanted_at, writable as *usize as usize,
+                                    urgent as *usize as usize, zero_at, 0);
+    let both_ok: bool = both == 2 && wanted[0] == 1 << (read_fd & 63) &&
+        writable[0] == 1 << (write_fd & 63) && urgent[0] == 0;
+    wanted[0] = 1 << (read_fd & 63);
+    let below: usize = signal_select(read_fd, wanted_at, 0, 0, zero_at, 0);
+    svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
+    pl_row(bs"pselect6: ready bits counted per set, below nfds only",
+           both_ok && below == 0 && wanted[0] == 0);
+
+    // Interrupted: the sets as given, the time left written back, and the
+    // handler run under the call's own mask, as ppoll above.
+    pl_mask(0);
+    wanted[0] = 1 << (read_fd & 63);
+    left[0] = 4;
+    left[1] = 0;
+    let mut pair: [usize; 2];
+    pair[0] = empty_at;
+    pair[1] = 8;
+    let select_sender: usize = interrupt_sender(me, 10, 100, 0);
+    let selected: usize = signal_interrupt_select(wanted_at,
+        left as *usize as usize, pair as *usize as usize, ran as *usize);
+    let select_reaped: bool = interrupt_reap(select_sender);
+    pl_row(bs"pselect6: EINTR leaves the sets, writes the time left, handler under its mask",
+           selected == INTERRUPT_EINTR && ran[0] == 1 && select_reaped &&
+           wanted[0] == 1 << (read_fd & 63) && left[0] == 3 && left[1] != 0 &&
+           (pl_mask(0) & PL_SIGUSR1_BIT) != 0);
+    pl_mask(1);
+    left[0] = 0;
+    left[1] = 100000000;
+    pair[1] = 16;
+    let mis_paired: usize = signal_interrupt_select(wanted_at,
+        left as *usize as usize, pair as *usize as usize, ran as *usize);
+    pair[1] = 8;
+    let lapsed: usize = signal_interrupt_select(wanted_at,
+        left as *usize as usize, pair as *usize as usize, ran as *usize);
+    pl_row(bs"pselect6: sigsetsize not 8 EINVAL, expiry clears the sets and the timeout",
+           mis_paired == PL_EINVAL && lapsed == 0 && wanted[0] == 0 &&
+           left[0] == 0 && left[1] == 0);
     svc5(57, read_fd, 0, 0, 0, 0);
     svc5(57, write_fd, 0, 0, 0, 0);
 }
