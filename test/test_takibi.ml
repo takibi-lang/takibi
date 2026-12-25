@@ -45574,14 +45574,14 @@ let per_cpu_interrupt_tests =
     private let mut slots: [Slot; 1];
     private fn preempt_off_enter() -> Cpu { let mut c: Cpu = { 0 }; return c; }
     private fn preempt_off_exit() {}
-    let mut masked: usize = 0;
+    let mut masked: AtomicWord;
     private linear struct Mask[unit: usize] { private flags: usize; }
     fn mask() -> Mask[0] !{irq_masking_guard} {
-      let mut m: Mask[0] = { masked }; masked = 1; return m;
+      let mut m: Mask[0] = { atomic_word_load(&masked) }; atomic_word_store(&masked, 1); return m;
     }
     private fn word(m: sink Mask[0]) -> usize { return m.flags; }
     fn unmask(m: sink Mask[0]) !{restores_saved_irq} {
-      masked = word(m);
+      atomic_word_store(&masked, word(m));
     }
     private linear view PreemptCountZero;
     must_use variant PreemptCount { Open; Zero(PreemptCountZero); }
@@ -45615,7 +45615,7 @@ let per_cpu_interrupt_tests =
     refused "read by the handler, written with preemption off only" written
       (reader ^ tick "let v = read();" ^ "fn g() { preempt_off (c) { slots[c].value = 1; } }");
     refused "the handler hands on the function" written
-      (bump ^ "fn none() {} let mut hook: fn() = none;\n" ^ tick "hook = bump;");
+      (bump ^ "fn none() {}\n" ^ tick "let mut hook: fn() = none; hook = bump;");
     refused "a switch from an interrupt without the proof" read
       ("fn switch_bare(v: u64) { preempt_off (c) { slots[c].value = v; } }\n"
        ^ reader ^ "fn quiet() -> u64 { let m = mask(); let v = read(); unmask(m); return v; }\n"
