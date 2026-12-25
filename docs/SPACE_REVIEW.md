@@ -3428,3 +3428,7 @@ three boot probes and the instances of `claim_cell_*` change. The context
 switch, the syscall entry and exit and the timer interrupt have the same
 instructions. Test-only text falls by 8 bytes on QEMU and 40 on RPi5 against
 its ceilings. Nothing is allocated. Adopted.
+
+Joined onto stack-kernel-9 (`a00ad4b11`), linked images: text +264 QEMU and +280
+RPi5, production +216 and +268; data, bss and `usable_ram_start` 0, because the
+64 bytes of bss fall into padding.
