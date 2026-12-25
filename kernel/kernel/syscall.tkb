@@ -1,3 +1,4 @@
+use "kernel/kernel/file_lock.tkb";
 use "kernel/kernel/ddb_output.tkb";
 use "kernel/net/listener_queue.tkb";
 use "kernel/lib/set_once.tkb";
@@ -159,6 +160,8 @@ const LINUX_MSG_NOSIGNAL: usize = 0x4000;
 // lseek(0, -n, SEEK_CUR), which on a pipe is ESPIPE (GitHub issue #1042).
 const AARCH64_NR_LSEEK: usize = 62;
 let LINUX_ESPIPE: usize = 0 - 29;
+let LINUX_ENOLCK: usize = 0 - 37;
+let LINUX_EOVERFLOW: usize = 0 - 75;
 let LINUX_EBADF: usize = 0 - 9;
 let LINUX_EFAULT: usize = 0 - 14;
 let LINUX_ERANGE: usize = 0 - 34;
@@ -251,6 +254,9 @@ const LINUX_GRND_INSECURE: usize = 4;
 const GETRANDOM_BYTES_MAX: usize = 33554431;
 const LINUX_F_GETFL: usize = 3;
 const LINUX_F_DUPFD_CLOEXEC: usize = 1030;
+const LINUX_F_GETLK: usize = 5;
+const LINUX_F_SETLK: usize = 6;
+const LINUX_F_SETLKW: usize = 7;
 const LINUX_WNOHANG: usize = 1;
 
 const LINUX_PROT_READ: usize = 1;
@@ -8811,6 +8817,114 @@ private fn syscall_fcntl_socket_admits(cmd: usize) -> usize {
     return LINUX_EBADF;
 }
 
+// struct flock of both user ABIs: l_type and l_whence (16 bits each) at 0,
+// l_start at 8, l_len at 16 and l_pid (32 bits) at 24.
+private const FLOCK_BYTES: usize = 32;
+private const FLOCK_READ: u32 = 0;
+private const FLOCK_WRITE: u32 = 1;
+private const FLOCK_UNLOCK: u32 = 2;
+
+must_use variant SyscallLockRange { Errno(usize); Bytes((usize, usize)); }
+
+// The bytes l_start and l_len name from BASE, first and last, as Linux's
+// flock64_to_posix_lock: a negative length ends just before the start.
+private fn syscall_lock_range(base: usize, start: u64, length: u64) -> SyscallLockRange {
+    let end: u64 = file_lock_end() as u64;
+    let half: u64 = (~(0 as u64)) >> 1;
+    let mut first: u64 = base as u64;
+    if (start <= half) {
+        if (start > end - first) { return SyscallLockRange::Errno(LINUX_EOVERFLOW); }
+        first = first + start;
+    } else {
+        let back: u64 = (~start) + 1;
+        if (back > first) { return SyscallLockRange::Errno(LINUX_EINVAL); }
+        first = first - back;
+    }
+    if (length == 0) { return SyscallLockRange::Bytes((first as usize, file_lock_end())); }
+    if (length <= half) {
+        if (length - 1 > end - first) { return SyscallLockRange::Errno(LINUX_EOVERFLOW); }
+        return SyscallLockRange::Bytes((first as usize, (first + (length - 1)) as usize));
+    }
+    let back: u64 = (~length) + 1;
+    if (back > first) { return SyscallLockRange::Errno(LINUX_EINVAL); }
+    return SyscallLockRange::Bytes(((first - back) as usize, (first - 1) as usize));
+}
+
+// F_GETLK, F_SETLK and F_SETLKW (GitHub issue #2377) on an open ext2 file.
+private fn syscall_fcntl_lock(current: borrow ProcessCurrent[process, ProcessState::Running],
+        fd: usize, cmd: usize, address: usize) -> usize !{unsafe} {
+    let UserReadRangeResult::Ok(range) = user_range_check_read(current, address, FLOCK_BYTES) else {
+        UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+    };
+    let (kind_ok, kind_word) = user_read_u32(range, 0);
+    let (start_ok, start) = user_read_u64(range, 8);
+    let (length_ok, length) = user_read_u64(range, 16);
+    if (kind_ok == false || start_ok == false || length_ok == false) { return LINUX_EFAULT; }
+    let kind: u32 = kind_word & 0xFFFF;
+    let whence: u32 = kind_word >> 16;
+    let mut base: usize = 0;
+    if (whence == 1) {
+        base = kernel_syscall_file_offset(fd);
+    } else if (whence != 0) {
+        return LINUX_EINVAL;
+    }
+    let SyscallLockRange::Bytes(bytes) = syscall_lock_range(base, start, length) else {
+        SyscallLockRange::Errno(errno) => { return errno; }
+    };
+    let (first, last) = bytes;
+    let owner: usize = kernel_syscall_process_key();
+    let inode: usize = kernel_syscall_file_inode(fd);
+    if (cmd == LINUX_F_GETLK) {
+        if (kind != FLOCK_READ && kind != FLOCK_WRITE) { return LINUX_EINVAL; }
+        let UserWriteRangeResult::Ok(answer) =
+                user_range_check_write(current, address, FLOCK_BYTES) else {
+            UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        };
+        // With no lock in the way l_type is F_UNLCK and the rest as it was.
+        let written: UserWriteResult = match file_lock_test(owner, inode, first, last,
+                                                            kind == FLOCK_WRITE) {
+            FileLockTest::Free => {
+                user_write_u32(current, answer, 0, (kind_word & 0xFFFF0000) | FLOCK_UNLOCK)
+            }
+            FileLockTest::Held(lock) => { syscall_fcntl_lock_held(current, answer, lock) }
+        };
+        match written {
+            UserWriteResult::Fault => { return LINUX_EFAULT; }
+            UserWriteResult::Written => { return 0; }
+        }
+    }
+    let mut wanted = FileLockKind::Unlock;
+    if (kind == FLOCK_READ) {
+        if (kernel_syscall_file_readable(fd) == false) { return LINUX_EBADF; }
+        wanted = FileLockKind::Read;
+    } else if (kind == FLOCK_WRITE) {
+        if (kernel_syscall_file_writable(fd) == false) { return LINUX_EBADF; }
+        wanted = FileLockKind::Write;
+    } else if (kind != FLOCK_UNLOCK) {
+        return LINUX_EINVAL;
+    }
+    match file_lock_set(owner, kernel_process_current_pid(), inode, first, last, wanted) {
+        FileLockSet::Done => { return 0; }
+        FileLockSet::Conflict => { return LINUX_EAGAIN; }
+        FileLockSet::Full => {
+            kernel_boot_log_resource_exhausted("file locks", FILE_LOCK_SLOTS);
+            return LINUX_ENOLCK;
+        }
+    }
+}
+
+// F_GETLK's answer: the lock in the way.
+private fn syscall_fcntl_lock_held(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        range: borrow UserWriteRange[process], lock: FileLock) -> UserWriteResult !{unsafe} {
+    let mut length: usize = 0;
+    if (lock.last != file_lock_end()) { length = lock.last - lock.first + 1; }
+    let mut written = user_write_u32(current, range, 0, lock.write as u32);
+    written = user_write_join(written, user_write_u64(current, range, 8, lock.first as u64));
+    written = user_write_join(written, user_write_u64(current, range, 16, length as u64));
+    return user_write_join(written, user_write_u32(current, range, 24, lock.pid as u32));
+}
+
 // GitHub issue #627: asynchronous SIGCHLD handlers, rt_sigsuspend and
 // rt_sigreturn -- what BusyBox ash's `wait` builtin needs. It masks SIGCHLD,
 // then loops on sigsuspend until its handler has set a flag; with neither
@@ -12894,6 +13008,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                     }
                 }
             }
+        }
+        if ((cmd == LINUX_F_GETLK || cmd == LINUX_F_SETLK || cmd == LINUX_F_SETLKW) &&
+            kernel_syscall_file_is_open(fd) &&
+            procfs_inode_is_ours(kernel_syscall_file_inode(fd)) == false) {
+            return syscall_finish_current(frame, SyscallAction::Resume(
+                syscall_fcntl_lock(current_authority, fd, cmd, arg)), current_authority);
         }
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOSYS), current_authority);
     }

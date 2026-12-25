@@ -9,6 +9,7 @@ use "kernel/lib/locked_cell.tkb";
 use "kernel/kernel/pipe.tkb";
 use "kernel/kernel/process_wait.tkb";
 use "kernel/kernel/ext2_file_position.tkb";
+use "kernel/kernel/file_lock.tkb";
 use "kernel/printk/number.tkb";
 
 // Current limitations (2026-08-24, issues #295/#392/#391). Keep this list
@@ -3411,6 +3412,12 @@ private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
     };
     if (entries.slot[index].kind != UnifiedFdKind::Empty &&
         unified_object_matches(handle)) {
+        // GitHub issue #2377: closing any descriptor of a file drops the
+        // process's record locks on it, also when a copy stays open (POSIX).
+        // The descriptor still holds the inode, so its number is no other's.
+        if (entries.slot[index].kind == UnifiedFdKind::OpenFile) {
+            file_lock_drop(process, unified_file_inode(handle));
+        }
         let copy_only: bool =
             entries.slot[index].kind == UnifiedFdKind::Connection &&
             last_connection == false;

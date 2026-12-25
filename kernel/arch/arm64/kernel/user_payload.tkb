@@ -1352,6 +1352,7 @@ fn initial_user_payload() !{unsafe} {
         getrandom_probe(true);
         path_slash_probe();
         positioned_io_probe();
+        file_lock_probe();
         signal_conformance_probe();
         // GitHub issue #1373: an EL0 fault the kernel does not resolve ends
         // only the faulting child, so the #946 row runs its fault here.
@@ -3284,6 +3285,123 @@ fn positioned_io_probe() !{unsafe} {
     fail_if(src_loc(), svc5(215, area, 12288, 0, 0, 0) != 0);
     let message: []const u8 =
         bs"userspace positioned I/O: pread64 and pwrite64 keep the position, zeros past the old end, EINVAL, EFAULT, EBADF, EISDIR, ESPIPE; fsync and fdatasync ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issue #2377: fcntl's record locks, F_SETLK and F_GETLK, which
+ * sqlite3 takes around each transaction. A lock is a process's, so each row
+ * about another process runs in a fork child, whose exit status counts the
+ * wrong answers. `file_lock_probe_alone` runs under qemu-aarch64 in
+ * `make linuxcheck` against this line of the linux_file view. */
+const F_GETLK: usize = 5;
+const F_SETLK: usize = 6;
+const F_SETLKW: usize = 7;
+const F_RDLCK: usize = 0;
+const F_WRLCK: usize = 1;
+const F_UNLCK: usize = 2;
+const EOVERFLOW_RC: usize = 0xFFFFFFFFFFFFFFB5;
+
+fn file_lock_probe_alone() !{unsafe} {
+    file_lock_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+// One call with struct flock at the start of AREA; TYPE carries l_whence in
+// its second half-word.
+private fn lock_probe_call(area: usize, fd: usize, cmd: usize, type_word: usize,
+                           start: usize, length: usize) -> usize !{unsafe} {
+    let bytes: *u8 = unsafe { area as *u8 };
+    payload_write_u64(bytes, 0, type_word);
+    payload_write_u64(bytes, 8, start);
+    payload_write_u64(bytes, 16, length);
+    payload_write_u64(bytes, 24, 0);
+    return svc5(25, fd, cmd, area, 0, 0);
+}
+
+private fn lock_probe_end(child: usize) !{unsafe} {
+    let mut status: [u8; 8];
+    payload_put_u64(status[0..<8], 0xFF);
+    fail_if(src_loc(), svc5_buffer(260, child, status[0..<8], 0, 0, 0) != child);
+    fail_if(src_loc(), (payload_get_u64(status[0..<8]) & 0xFFFFFFFF) != 0);
+}
+
+// While the parent holds write locks on 0..9 and 20..29 and a read lock on
+// 10..19.
+private fn lock_probe_first_child(area: usize, fd: usize, parent: usize) -> usize !{unsafe} {
+    let bytes: *u8 = unsafe { area as *u8 };
+    let mut wrong: usize = 0;
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 5, 1) != EAGAIN_RC) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_WRLCK, 15, 1) != EAGAIN_RC) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 12, 2) != 0) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLKW, F_WRLCK, 30, 0) != 0) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_GETLK, F_WRLCK, 0, 0) != 0) as usize);
+    wrong = wrong + ((payload_read_u64(bytes, 0) != F_WRLCK || payload_read_u64(bytes, 8) != 0 ||
+                     payload_read_u64(bytes, 16) != 10 ||
+                     payload_read_u64(bytes, 24) != parent) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_GETLK, F_RDLCK, 10, 10) != 0) as usize);
+    wrong = wrong + ((payload_read_u64(bytes, 0) != F_UNLCK || payload_read_u64(bytes, 8) != 10 ||
+                     payload_read_u64(bytes, 16) != 10) as usize);
+    return wrong;
+}
+
+// After the parent unlocked 3..6: the two ends of its first lock stand.
+private fn lock_probe_split_child(area: usize, fd: usize) -> usize !{unsafe} {
+    let mut wrong: usize = 0;
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_WRLCK, 3, 4) != 0) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 2, 1) != EAGAIN_RC) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 7, 1) != EAGAIN_RC) as usize);
+    return wrong;
+}
+
+fn file_lock_probe() !{unsafe} {
+    let area: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
+    fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
+    let path: *u8 = "lock-probe";
+    let fd: usize = positioned_probe_open(path, 0xC2);
+    let read_only: usize = positioned_probe_open(path, 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, path as usize, 0, 0, 0) != 0);
+    let pid: usize = svc5(172, 0, 0, 0, 0, 0);
+
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 10) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 10, 20) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 10, 10) != 0);
+    let first: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (first == 0) { svc5(93, lock_probe_first_child(area, fd, pid), 0, 0, 0, 0); }
+    lock_probe_end(first);
+    // The child's exit dropped its locks.
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 30, 0) != 0);
+
+    // From the position, 10, back to 3: whence 1.
+    fail_if(src_loc(), svc5(62, fd, 10, 0, 0, 0) != 10);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK | 0x10000, 0 - 7, 4) != 0);
+    let split: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (split == 0) { svc5(93, lock_probe_split_child(area, fd), 0, 0, 0, 0); }
+    lock_probe_end(split);
+
+    // Closing any descriptor of the file drops them all.
+    let copy: usize = svc5(25, fd, 0, 0, 0, 0);
+    fail_if(src_loc(), copy >= 0x8000000000000000 || svc5(57, copy, 0, 0, 0, 0) != 0);
+    let last: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (last == 0) {
+        svc5(93, (lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 0) != 0) as usize, 0, 0, 0, 0);
+    }
+    lock_probe_end(last);
+
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, 3, 0, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_GETLK, F_UNLCK, 0, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, 0x50000, 0, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 0 - 1, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 4, 0 - 5) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, (~(0 as usize)) >> 1, 2) != EOVERFLOW_RC);
+    fail_if(src_loc(), lock_probe_call(area, read_only, F_SETLK, F_WRLCK, 0, 1) != EBADF_RC);
+    fail_if(src_loc(), svc5(25, fd, F_SETLK, 8, 0, 0) != EFAULT_RC);
+    fail_if(src_loc(), svc5(57, read_only, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 0, 1) != EBADF_RC);
+    fail_if(src_loc(), svc5(215, area, 4096, 0, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace record locks: another process gets EAGAIN and F_GETLK's answer, locks join and split, a close and an exit drop them, EINVAL, EOVERFLOW, EBADF, EFAULT ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

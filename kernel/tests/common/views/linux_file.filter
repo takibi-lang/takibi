@@ -21,5 +21,6 @@
 ^userspace getrandom:
 ^userspace path slashes:
 ^userspace positioned I/O:
+^userspace record locks:
 ^userspace signal conformance:
 ^userspace signal xfail #
