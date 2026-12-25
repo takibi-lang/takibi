@@ -48,7 +48,7 @@ kernel/arch/arm64/kernel/timer.tkb	0	0	1	present when the trusted-module list wa
 kernel/arch/arm64/kernel/user_access_extern.tkb	0	0	4	present when the trusted-module list was added (#1622)
 kernel/arch/riscv/kernel/user_access_extern.tkb	0	0	4	the riscv32 user-access window leaves (sstatus.SUM) in user_access.S, the same names as the arm64 file (#1841)
 kernel/arch/arm64/kernel/user_entry_extern.tkb	4	2	30	present when the trusted-module list was added (#1622)
-kernel/arch/arm64/kernel/user_payload.tkb	72	232	16	#2433: the file attribute probe reads its shared buffer by address and prints its message; before, #2377: the record lock probe reads its struct flock by address and prints its message; before, #2376: the positioned I/O probe reads its buffer by address and prints its message; before, #2094: the path slash probe gives its file's name by address and prints its message; before, present when the trusted-module list was added (#1622); two unsafe blocks and three casts are the getrandom probe's buffers and message (#2368); two unsafe blocks, eight casts and two externs are the file mapping probe's paths, mapped words and assembly calls (#2371)
+kernel/arch/arm64/kernel/user_payload.tkb	73	232	16	#2433: the file attribute probe reads its shared buffer by address and prints its message; before, #2377: the record lock probe reads its struct flock by address and prints its message; before, #2376: the positioned I/O probe reads its buffer by address and prints its message; before, #2094: the path slash probe gives its file's name by address and prints its message; before, present when the trusted-module list was added (#1622); two unsafe blocks and three casts are the getrandom probe's buffers and message (#2368); two unsafe blocks, eight casts and two externs are the file mapping probe's paths, mapped words and assembly calls (#2371); payload_write_u64 marks its raw store (#2158)
 kernel/arch/arm64/kernel/vector_table.tkb	0	0	2	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/mm/mmu.tkb	2	2	4	present when the trusted-module list was added (#1622)
 kernel/arch/riscv/mm/mmu.tkb	2	2	2	the Sv32 page-table entry read and write over resolved physical tables, the analogue of the arm64 mmu.tkb entry accessors; the linker's kernel text bounds and the address of the shared text leaf table, for the W^X kernel identity (#1841)
@@ -65,7 +65,7 @@ kernel/kernel/syscall.tkb	0	0	1	present when the trusted-module list was added (
 kernel/mm/address_space.tkb	0	0	1	present when the trusted-module list was added (#1622)
 kernel/mm/memory_map.tkb	5	3	0	present when the trusted-module list was added (#1622); unsafe 5 -> 6: boot RAM bytes read as PageMeta records, a claim that was made with no mark before #2243; unsafe 6 -> 7, casts 4 -> 5: #2227, the pool record under a guard taken without the lock, the same cast as under the locked guard, because that guard now has a type of its own
 kernel/mm/page.tkb	0	0	2	present when the trusted-module list was added (#1622)
-kernel/mm/user_memory.tkb	11	9	0	present when the trusted-module list was added (#1622)
+kernel/mm/user_memory.tkb	12	9	0	present when the trusted-module list was added (#1622); user_zero_fill marks its raw store (#2158)
 kernel/platform/qemu/device_map.tkb	2	2	0	present when the trusted-module list was added (#1622)
 kernel/platform/rpi5/pcie.tkb	0	0	1	present when the trusted-module list was added (#1622)
 kernel/platform/rpi5/usb_xhci_bus.tkb	1	1	0	present when the trusted-module list was added (#1622)
