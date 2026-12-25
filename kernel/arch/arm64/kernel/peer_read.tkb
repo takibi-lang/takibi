@@ -188,6 +188,9 @@ fn core_read() {
     }
     if (peer_ready == false) { svc5(EXIT_SYSCALL, 1, 0, 0, 0, 0); }
     for attempt: usize in 0..<64 {
+        // The kernel empties its block caches here, so this pass and the
+        // peer's read from the device and not from the store.
+        svc5(WORKLOAD_PROGRESS_SYSCALL, PEER_CORE_READY_TAG, 0, 0, 0, 0);
         let fd: usize = svc5(OPENAT_SYSCALL, 0,
                               "/peer-read.bin" as *u8 as usize,
                               0, 0, 0);

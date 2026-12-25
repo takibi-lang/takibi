@@ -1107,7 +1107,13 @@ fn workload_peer_read_reaped(pid: usize) {
 // Tag 10 belongs to /bin/core-read. Record that the core-0 reader has
 // completed its affinity handoff, then wait until the peer reader has done
 // the same on CPU 1 before either starts block I/O.
-fn workload_peer_core_read_ready() -> usize {
+//
+// It asks again before each pass over the file. Both readers want the same 96
+// blocks, and a block in the store (block_store.tkb) holds the device mutex
+// for one copy only, so the two would hardly ever meet: the boot's whole
+// count of waits fell from about 60 on each CPU to 1 to 5. An answer of 1
+// therefore empties the block caches, and the pass reads from the device.
+fn workload_peer_core_read_ready() -> usize !{unsafe} {
     let guard = process_run_lock();
     if (kernel_process_parent_is_root_locked(guard) == false || cpu_id() != 0) {
         atomic_word_store(&workload_busy_pair.refused, atomic_word_load(&workload_busy_pair.refused) + 1);
@@ -1117,7 +1123,10 @@ fn workload_peer_core_read_ready() -> usize {
     atomic_word_store(&workload_busy_pair.peer_read_core_ready, 1);
     let ready: bool = (atomic_word_load(&workload_busy_pair.peer_read_peer_ready) != 0);
     process_run_unlock(guard);
-    if (ready) { return 1; }
+    if (ready) {
+        block_forget_all();
+        return 1;
+    }
     return 0;
 }
 
