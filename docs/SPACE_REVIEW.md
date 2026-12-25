@@ -3248,3 +3248,13 @@ by 22548 bytes of text and read-only data and 2000 bytes of BSS. That is what
 main brought: private file mappings, getrandom, ext2 with several block groups,
 the timer wheels. No page pool, allocation class or lifetime is added by the
 join itself. Adopted.
+
+## #2521, a file's read keeps the inode and a pointer block (linked images)
+
+arm64: ext2_file_maps is 4992 bytes of BSS, 1248 for each of the four ext2
+slots: the inode, its 14 block names, one pointer block of 1024 bytes and three
+stamps. Text grows by 2812 bytes (QEMU) and 2772 (RPi5). The maps are fixed
+storage beside the slots' scratch buffers; no page pool, allocation class,
+lifetime or large stack frame is added. For it, a sequential read of BusyBox
+(1116408 bytes) copies 1102 blocks for 6268. Extents would be smaller for most
+files and have no bound for a fragmented one. Adopted.
