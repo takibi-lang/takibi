@@ -150,6 +150,7 @@ type machine = {
   variants : (string, string list * (string * type_expr option) list) Hashtbl.t;
   views : (string, unit) Hashtbl.t;
   layouts : (type_expr, int * int) Hashtbl.t;
+  padded : (type_expr, bool) Hashtbl.t; (* some byte may be no part of a value *)
   globals : (string, (type_expr * (allocation, string) result)) Hashtbl.t;
   strings : (string, allocation) Hashtbl.t;
   code_addresses : (string, allocation) Hashtbl.t;
@@ -422,6 +423,50 @@ let decode m t b off =
       blit b off part 0 size ~pointer_size:(pointer_size ());
       Whole part
 
+(* Whether a value of the type may leave bytes of its storage alone. *)
+let rec has_padding m t = match Hashtbl.find_opt m.padded t with
+  | Some known -> known
+  | None ->
+      let gaps ts = List.exists (has_padding m) ts
+        || List.fold_left (fun n t -> n + size_of m t) 0 ts < size_of m t in
+      let found = match form m t with
+        | Erased | Scalar _ | Pointer | Slice -> false
+        | Array_form (t, _) -> has_padding m t
+        | Struct_form (fields, _, _) -> gaps (List.map snd fields)
+        | Tuple_form ts -> gaps ts
+        | Variant_form cases -> List.exists (fun (_, payload) ->
+            gaps (TypeU32 :: Option.to_list payload)) cases in
+      Hashtbl.replace m.padded t found; found
+
+(* GitHub issue #2468: a value of a struct, variant or tuple brings no
+   padding, as in the compiled program, where it is loaded and stored part by
+   part. So a store leaves the padding of its target unwritten, whatever the
+   target or the source held there. The bytes between the parts, and those of
+   other cases of a variant, are padding. *)
+let rec forget_padding m t b off = if has_padding m t then
+  let parts found =
+    let last = List.fold_left (fun at (t, from) ->
+      Bytes.fill b.init (off + at) (from - at) '\000';
+      forget_padding m t b (off + from);
+      from + size_of m t) 0 found in
+    Bytes.fill b.init (off + last) (size_of m t - last) '\000' in
+  match form m t with
+  | Erased | Scalar _ | Pointer | Slice -> ()
+  | Array_form (t, n) ->
+      for i = 0 to n - 1 do forget_padding m t b (off + i * size_of m t) done
+  | Struct_form (fields, packed, align) ->
+      let types = List.map snd fields in
+      parts (List.combine types (fst (walk m ~packed ?align types)))
+  | Tuple_form ts -> parts (List.combine ts (fst (walk m ts)))
+  | Variant_form cases ->
+      (* Without a case it holds no value, and a read of it is reported. *)
+      if initialized b off 4 then
+        let tag = Int64.to_int (get_word b off 4 ~signed:false) in
+        match List.nth_opt cases tag with
+        | Some (_, Some payload) ->
+            parts [(TypeU32, 0); (payload, payload_offset m cases tag)]
+        | Some (_, None) | None -> parts [(TypeU32, 0)]
+
 let encode m t v b off = match form m t, v with
   | Erased, _ -> ()
   | Scalar { size; wire; _ }, Word (n, origin) ->
@@ -435,7 +480,8 @@ let encode m t v b off = match form m t, v with
       let size = size_of m t in
       if Bytes.length part.data <> size then
         refuse "internal: %d bytes stored as '%s'" (Bytes.length part.data) (text t);
-      blit part 0 b off size ~pointer_size:(pointer_size ())
+      blit part 0 b off size ~pointer_size:(pointer_size ());
+      forget_padding m t b off
   | _ -> refuse "internal: a value of another form stored as '%s'" (text t)
 
 (* ---- Accesses ----------------------------------------------------------- *)
@@ -1434,7 +1480,11 @@ let rec instruction m frame (i : Ir.instr) : value =
            let n = count * size_of m elem in
            if a == b && i < j + n && j < i + n then
              violation "slice_copy between ranges of '%s' that overlap" a.name;
-           blit a.content i b.content j n ~pointer_size:(pointer_size ())
+           blit a.content i b.content j n ~pointer_size:(pointer_size ());
+           if has_padding m elem then
+             for k = 0 to count - 1 do
+               forget_padding m elem b.content (j + k * size_of m elem)
+             done
        | _ -> ());
       Word (Int64.of_int count, None)
   | Zero_range o ->
@@ -1620,6 +1670,7 @@ let create ?(output = fun _ _ -> ()) ?(limit = max_int) (program : Ir.program) =
   let table () = Hashtbl.create 64 in
   let m = { program; functions = table (); compiled = table (); structs = table ();
             enums = table (); variants = table (); views = table (); layouts = table ();
+            padded = table ();
             globals = table (); strings = table (); code_addresses = table (); output;
             live = Addresses.empty; next_address = 0x100000; steps = limit; stack = [];
             current = ("", Lexing.dummy_pos, lazy ""); frames = [];

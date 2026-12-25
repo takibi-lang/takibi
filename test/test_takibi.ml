@@ -46622,6 +46622,18 @@ let ir_interp_tests =
     fn main() !{unsafe} { let t = make(3); " ^ second ^ " }" in
   let copy target = "fn main() !{unsafe} { let mut a: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
       slice_copy(a[" ^ target ^ "], a[0..<4]); linux_exit(a[7] as i32); }" in
+  (* #2468: reads the byte [at] bytes after the byte [from] in memory. *)
+  let byte_after ?(decls = "") body from at = Printf.sprintf "struct P { a: u8; b: u64; }
+    struct Q { a: u32; b: u32; } struct Outer { n: u64; p: P; }
+    variant V { Y(P); Small(u8); N; } %s
+    fn cleared() -> P { let mut s: P; zero_fill(&s as []u8); s.a = 1; s.b = 2; return s; }
+    fn main() !{unsafe} { let mut v: P; zero_fill(&v as []u8); v.a = 3; v.b = 2;
+      let mut n: u8 = 0; %s let q: usize = (&%s as *u8 as usize) + %d;
+      unsafe { n = *(q as *u8); } linux_exit(n as i32); }" decls body from at in
+  let element body = byte_after ~decls:"fn peek(s: borrow []P) -> u8 !{unsafe} {
+      let mut n: u8 = 0; if (1 < s.len) { let q: usize = (&s[1].a as *u8 as usize) + 1;
+        unsafe { n = *(q as *u8); } } return n; }"
+    ("let mut w: [P; 2]; zero_fill(&w as []u8); " ^ body ^ " n = peek(w as []P);") "v.a" 0 in
   let vector body = "struct V { len: usize; other: usize; }
     fn both(a: &mut V, b: &mut V) { a.len = 1; b.other = 2; }
     fn push(a: &mut V, n: usize) { a.len = a.len + n; }
@@ -46933,6 +46945,44 @@ let ir_interp_tests =
       (position "let q = p.r[0..<fill(&p)]; g[3] = q[0];");
     exits ~broken_checker:true "control: the value is computed first" 5
       (position "let v = fill(&p) as u8; g[p.n] = v;");
+    (* GitHub issue #2468: a stored value brings no padding. *)
+    violates "the padding of a struct copy (#2468)" "before it was written"
+      (byte_after "let mut w: P; w = v;" "w.a" 1);
+    violates "the same over a cleared struct (#2468)" "before it was written"
+      (byte_after "let mut w: P; zero_fill(&w as []u8); w = v;" "w.a" 7);
+    violates "the padding of a declared copy (#2468)" "before it was written"
+      (byte_after "let mut w: P = v;" "w.a" 1);
+    violates "the padding of a call result (#2468)" "before it was written"
+      (byte_after "let mut w: P = cleared();" "w.a" 1);
+    violates "the padding of a by-value argument (#2468)" "before it was written"
+      (byte_after ~decls:"fn look(p: P) -> u8 !{unsafe} { let mut c: P = p; let mut n: u8 = 0;
+           let q: usize = (&p.a as *u8 as usize) + 1; unsafe { n = *(q as *u8); } return n; }"
+         "n = look(v);" "v.a" 0);
+    violates "the padding of a struct in a struct (#2468)" "before it was written"
+      (byte_after "let mut w: Outer; zero_fill(&w as []u8); w.p = v;" "w.p.a" 1);
+    violates "the padding of an array element (#2468)" "before it was written"
+      (element "w[1] = v;");
+    violates "the padding of a variant payload (#2468)" "before it was written"
+      (byte_after "let x: V = V::Y(v); match (x) { V::Y(mut w) => {
+           let q: usize = (&w.a as *u8 as usize) + 1; unsafe { n = *(q as *u8); } }
+         V::Small(b) => { n = b; } V::N => {} }" "v.a" 0);
+    violates "the padding of a tuple part (#2468)" "before it was written"
+      (byte_after ~decls:"fn two(p: P) -> (V, u8) { return (V::Y(p), 1); }"
+         "let (x, k) = two(v); n = k; match (x) { V::Y(mut w) => {
+           let q: usize = (&w.a as *u8 as usize) + 1; unsafe { n = *(q as *u8); } }
+         V::Small(b) => { n = b; } V::N => {} }" "v.a" 0);
+    violates "the padding of what slice_copy wrote (#2468)" "before it was written"
+      (element "let mut s: [P; 2]; zero_fill(&s as []u8); slice_copy(w as []P, s as []const P);");
+    exits "control: array elements that were cleared (#2468)" 3 (element "");
+    exits "control: padding that was cleared (#2468)" 0 (byte_after "" "v.a" 1);
+    exits "control: a field store leaves cleared padding (#2468)" 0
+      (byte_after "v.a = 9; v.b = 8;" "v.a" 1);
+    exits "control: a copy has every field (#2468)" 3
+      (byte_after "let mut w: P; w = v;" "w.a" 0);
+    exits "control: a copied struct without padding (#2468)" 7
+      (byte_after "let mut s: Q = { 5, 7 }; let mut w: Q; w = s;" "w.a" 4);
+    exits "control: a struct cleared again after the copy (#2468)" 0
+      (byte_after "let mut w: P = v; zero_fill(&w as []u8);" "w.a" 1);
     checker_misses (expect_type_error "after 'f' is consumed")
       "a slice whose bound releases its owner (#2257)" "had ended"
       (frame "let q = bytes(f); n = first(q[finish(f)..<16]); }" "n");
