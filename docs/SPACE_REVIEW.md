@@ -3338,3 +3338,18 @@ a release kernel. Here `AsidState` has 88 bytes in place of 24, so
 stack, because the guard ends between the load and the return: 96 more bytes of
 code and 96 of stack, at boot and in a report only. No storage, pool or lifetime
 is added. Adopted.
+
+## Issues #2494 and #1171: a type for each bus's DMA addresses (compiled objects)
+
+The kernel objects against those of 1e7a6a646 (`llvm-size`, before linking):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text | +752 | +1560 |
+| data and bss | 0 | 0 |
+
+Each new type is one integer in a struct: no table, descriptor or register
+block changes its size. The virtio and GEM descriptor writes compile to the
+same instructions as before. The text is mostly the out-of-line copies of small
+inline functions, which the link may drop; the setup functions of the virtio
+queues grow by 32 and 40 bytes. Nothing is allocated. Adopted.
