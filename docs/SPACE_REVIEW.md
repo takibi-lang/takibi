@@ -3585,3 +3585,11 @@ Deepest static path, in bytes:
 | QEMU debug | 10288 | 9600 | 10112 (was 10320) |
 | RPi5 test | 7248 | 6912 | 7168 (was 7296) |
 | QEMU test | 7344 | 7008 | 7264 (was 7408) |
+
+## 2026-12-25: a probed pool record ends with its lock (#2140)
+
+A change of the borrow analysis and of the IR interpreter, not of code
+generation or of kernel source. The kernel object of each platform
+(`main.o`) and the objects of the 128 linux_user programs, compiled by the
+compiler of the base (7474ba15e) and by this one, are byte for byte the same.
+No storage, allocation class or workload changes, so no image is measured.
