@@ -22,8 +22,10 @@
 const ALIGN_SLOT_SIZE:  isize = 32;
 const ALIGN_SLOT_COUNT: isize = 4;
 
-fn touch_slot(p: *align(32) u8, v: u8) {
-    p[0] = v;
+fn touch_slot(p: *align(32) u8, v: u8) !{unsafe} {
+    // Raw writes (#2158): the raw writes here go to this file's own aligned
+    // globals.
+    unsafe { p[0] = v; }
 }
 
 fn read_slot(p: *align(32) u8) -> u8 {
@@ -31,20 +33,20 @@ fn read_slot(p: *align(32) u8) -> u8 {
 }
 
 // GitHub issue #2281: `*p = v` stores one element and leaves the next ones.
-noinline fn put_u8(p: *align(32) u8, v: u8) {
-    *p = v;
+noinline fn put_u8(p: *align(32) u8, v: u8) !{unsafe} {
+    unsafe { *p = v; }
 }
 
-noinline fn put_i16(p: *align(32) i16, v: i16) {
-    *p = v;
+noinline fn put_i16(p: *align(32) i16, v: i16) !{unsafe} {
+    unsafe { *p = v; }
 }
 
-noinline fn put_small(p: *align(32) {1..<9 as u8}) {
-    *p = 3;
+noinline fn put_small(p: *align(32) {1..<9 as u8}) !{unsafe} {
+    unsafe { *p = 3; }
 }
 
-noinline fn put_at(p: *u8 @ place, v: u8) {
-    *p = v;
+noinline fn put_at(p: *u8 @ place, v: u8) !{unsafe} {
+    unsafe { *p = v; }
 }
 
 noinline fn get_i16(p: *align(32) i16) -> i16 {

@@ -38,8 +38,12 @@ fn app_main() !{unsafe} {
     intrusive_pool_unlock(&pool, g);
     match r {
         IntrusivePoolInsertResult::Allocated(o) => {
-            intrusive_pool_ref(&pool, o).a = 7;
-            intrusive_pool_ref(&pool, o).b = 9;
+            // Raw writes (#2158): a slot is written while this test has it
+            // allocated.
+            unsafe {
+                intrusive_pool_ref(&pool, o).a = 7;
+                intrusive_pool_ref(&pool, o).b = 9;
+            }
             uart_puts("allocate, write and read back through the bound ");
             uart_puts("provider (values, pages taken): ");
             uart_print(intrusive_pool_ref(&pool, o).a == 7 &&

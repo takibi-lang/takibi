@@ -401,7 +401,9 @@ fn test_generation_exhaustion() !{unsafe} {
     // the last-issued counter one allocation before its 46-bit limit.
     static_assert(sizeof(RegionPool(Node)) == 24, "generation injection needs three words");
     let metadata: *PoolCounterInjection = unsafe { (&exhaustion_pool) as *PoolCounterInjection };
-    metadata.words[2] = 0x3ffffffffffe;
+    // Raw writes (#2158): the region or handle in hand is the right to these
+    // elements.
+    unsafe { metadata.words[2] = 0x3ffffffffffe; }
     match region_alloc(guard) {
         RegionPoolAlloc(Node)::Full => {}
         RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(guard); uart_puts("exhaustion: full burned a stamp\n"); return; }
@@ -479,13 +481,13 @@ private fn store_region_probe(pending: PendingRegionProbe[b, o, n])
 
 private region let mut retained_region_arena: [u8; 8];
 
-fn test_retained_region() {
+fn test_retained_region() !{unsafe} {
     let RegionOf(u8)::Taken(memory) = region_of(retained_region_arena) else {
         RegionOf(u8)::Gone => { uart_puts("retained: already claimed\n"); return; }
     };
     let (head, tail) = region_split_static(memory, 3);
     let stored = store_region_probe(retain_region_probe(tail));
-    *region_at(head, 0) = 7;
+    unsafe { *region_at(head, 0) = 7; }
     match stored {
         Place::Empty => {
             region_release(head);
@@ -493,7 +495,7 @@ fn test_retained_region() {
         }
         Place::Full(pending) => {
             let back = restore_region_probe(pending);
-            *region_at(back, 0) = 9;
+            unsafe { *region_at(back, 0) = 9; }
             let whole = region_merge(head, back);
             uart_puts("retained: prefix=");
             uart_print(*region_at(whole, 0) as usize);

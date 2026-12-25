@@ -3824,9 +3824,10 @@ fn payload_read_u64(base: borrow *u8, offset: usize) -> usize {
     return value;
 }
 
-fn payload_write_u64(base: borrow *u8, offset: usize, value: usize) {
+fn payload_write_u64(base: borrow *u8, offset: usize, value: usize) !{unsafe} {
     for i: usize in 0..<8 {
-        base[(offset + i) as isize] = ((value >> (i * 8)) & 0xFF) as u8;
+        // The caller's buffer or mapping holds the eight bytes at offset.
+        unsafe { base[(offset + i) as isize] = ((value >> (i * 8)) & 0xFF) as u8; }
     }
 }
 

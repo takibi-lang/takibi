@@ -3190,16 +3190,17 @@ fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
                                   mrs_far_el1())) {
         kernel_ddb_memory_access[cpu].active = false;
         kernel_ddb_memory_access[cpu].faulted = true;
-        let fault_frame: *ExceptionFrame = unsafe {
-            frame_sp as *ExceptionFrame
-        };
-        fault_frame.elr_el1 = kernel_ddb_memory_fault_return;
+        // entry.S passes the address of the frame that it saved, and returns
+        // through it: nothing else uses the frame meanwhile.
+        unsafe {
+            (frame_sp as *ExceptionFrame).elr_el1 = kernel_ddb_memory_fault_return;
+        }
         return frame_sp;
     }
     if (((esr >> 26) & 0x3F) == 0x3C && (esr & 0xFFFF) == 0x544B) {
         kernel_ddb_enter(frame_sp, 2, 0x544B);
-        let frame: *ExceptionFrame = unsafe { frame_sp as *ExceptionFrame };
-        frame.elr_el1 = frame.elr_el1 + 4;
+        // The same frame as above; the debugger has given it back.
+        unsafe { (frame_sp as *ExceptionFrame).elr_el1 += 4; }
         return frame_sp;
     }
     kernel_current_sync_fail_stop_leveled(

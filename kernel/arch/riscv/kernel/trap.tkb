@@ -99,8 +99,8 @@ private fn trap_frame_word(frame: &RiscvTrapFrameRef, offset: usize) -> usize !{
 }
 
 private fn trap_frame_word_set(frame: &RiscvTrapFrameRef, offset: usize, value: usize) !{unsafe} {
-    let word: *usize = unsafe { (frame.sp + offset) as *usize };
-    *word = value;
+    // The trap frame of this hart, which its handler alone uses.
+    unsafe { *((frame.sp + offset) as *usize) = value; }
 }
 
 // Resume after the trapping instruction rather than re-executing it.

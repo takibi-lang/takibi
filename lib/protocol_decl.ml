@@ -1035,6 +1035,15 @@ let element_bytes (prog : toplevel list) (d : protocol_decl) : int option =
         | _ -> None) prog
   | _ -> None
 
+(* Whether region_at gives a reference to the element. A primitive element is
+   reached through a raw pointer, so a write to it needs `unsafe` (#2158). *)
+let element_is_record (prog : toplevel list) (d : protocol_decl) : bool =
+  let _, elem, _ = d.proto_region in
+  match elem with
+  | TypeNamed n -> List.exists (function
+      | StructDef (n', _, _, _, _, _) -> n' = n | _ -> false) prog
+  | _ -> false
+
 (* GitHub issue #2493: the type of the field that `snapshot first f` reads
    before the rest. One load must read it, or its parts have no order: it is
    an integer or enum, no wider than a register and at its natural
@@ -1088,7 +1097,7 @@ let value_params (d : protocol_decl) (vs : proto_arg list) =
 let value_args (vs : proto_arg list) =
   String.concat "" (List.map (fun v -> ", " ^ v.pv_name) vs)
 
-let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
+let source_of ?bytes_field ?(record = true) (d : protocol_decl) (p : t) : string =
   let _, elem, idx = d.proto_region in
   let b, n = match idx with [ b; n ] -> (b, n) | _ -> assert false in
   let elem = type_source d.proto_loc elem in
@@ -1163,10 +1172,11 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
       means (s.s_name ^ "_read") Element_read;
       if s.s_write then begin
         means (s.s_name ^ "_write") Element_write;
-        add "inline fn %s_%s_write(s: borrow %s, i: usize @ k, value: %s) where k < %s {"
-          pn s.s_name owner elem count;
+        add "inline fn %s_%s_write(s: borrow %s, i: usize @ k, value: %s)%s where k < %s {"
+          pn s.s_name owner elem (if record then "" else " !{unsafe}") count;
         add "    let element = region_at(s.memory, i);";
-        add "    *element = value;";
+        add "    %s" (if record then "*element = value;"
+                      else "unsafe { *element = value; }");
         add "}"
       end;
       (* GitHub issue #740: an element struct with a `bytes: [u8; M]` field
@@ -1698,7 +1708,8 @@ let lower (prog : toplevel list) : toplevel list =
         check_device d p;
         check_lowering prog d p;
         `Generated (seal_setters d p (parse_generated p.name
-                      (source_of ?bytes_field:(element_bytes prog d) d p)))
+                      (source_of ?bytes_field:(element_bytes prog d)
+          ~record:(element_is_record prog d) d p)))
     | item -> `Item item) prog in
   let program = List.filter_map (function `Item i -> Some i | _ -> None) expanded in
   let generated = List.filter_map (function `Generated g -> Some g | _ -> None) expanded in
@@ -1717,5 +1728,6 @@ let generated_sources (prog : toplevel list) : (string * string) list =
   List.filter_map (function
     | ProtocolDef d ->
         let p = validate d in
-        Some (p.name, source_of ?bytes_field:(element_bytes prog d) d p)
+        Some (p.name, source_of ?bytes_field:(element_bytes prog d)
+          ~record:(element_is_record prog d) d p)
     | _ -> None) prog

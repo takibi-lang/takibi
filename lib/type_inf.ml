@@ -7343,6 +7343,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            let guard_lock =
              place_guard_lock op guard (infer_expr senv eenv tyenv fenv guard) in
            let bt = infer_expr senv eenv tyenv fenv base_expr in
+           check_place_write_needs_unsafe senv eenv tyenv fenv e.loc field_expr;
            let (sname, static_args) = match struct_instance (repr bt) with
              | Some x -> x
              | None -> raise (TypeError (base_expr.loc,
@@ -7450,6 +7451,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                 (op ^ " mutex and owner field must belong to the same \
                  syntactic container"))));
            let bt = infer_expr senv eenv tyenv fenv base_expr in
+           check_place_write_needs_unsafe senv eenv tyenv fenv e.loc field_expr;
            let (sname, static_args) = match struct_instance (repr bt) with
              | Some x -> x
              | None -> raise (TypeError (base_expr.loc,
@@ -7669,7 +7671,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                  if is_owner_prefix_field sname fld then
                    raise (TypeError (place.loc,
                      "cannot change the stored owner of a prefix invariant; consume the whole packet"));
-                 if value <> None then check_place_writable senv eenv tyenv fenv base;
+                 if value <> None then begin
+                   check_place_writable senv eenv tyenv fenv base;
+                   check_place_write_needs_unsafe senv eenv tyenv fenv e.loc place
+                 end;
                  infer_field_access ~decay:false senv eenv tyenv fenv
                    place.Ast.loc base fld
              | _ -> raise (TypeError (place.Ast.loc, Printf.sprintf
@@ -7743,7 +7748,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                is not a pointer" fname what (to_string t)))
       in
       let record_of_ptr ?(wrap = `RefMut) arg what =
-        record_of_ty (infer_record_arg arg wrap) arg what
+        let t = infer_record_arg arg wrap in
+        let name = record_of_ty t arg what in
+        if wrap = `RefMut then
+          check_pointee_write_needs_unsafe senv eenv tyenv fenv arg t;
+        name
       in
       let check_copy_records src dst =
         let src_name = record_of_ptr ~wrap:`Ref src "a source" in
@@ -7819,6 +7828,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                     name field why)))
                     (Byte_claim.zero_store (byte_claim senv eenv ty))) fields
             | None -> ());
+           check_pointee_write_needs_unsafe senv eenv tyenv fenv record record_ty;
            let token = TStruct (Publish_registry.token_name name) in
            (match strip_singleton (repr record_ty) with
             | TRef _ | TRefMut _ -> TRefMut token
@@ -7828,6 +7838,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              "publish_begin expects one argument: publish_begin(&record)"))
        | "publish_commit", [token; seq] ->
            let _ = token_record token in
+           check_pointee_write_needs_unsafe senv eenv tyenv fenv token
+             (infer_expr senv eenv tyenv fenv token);
            let st = infer_expr senv eenv tyenv fenv seq in
            unify_at seq.loc st TUsize;
            TVoid
@@ -8483,6 +8495,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             | _ -> raise (TypeError (d.loc, Printf.sprintf
                 "%s expects a writable slice or a pointer (e.g. `%s(&v)` or \
                  `%s(buf as []u8)`)" fname fname fname)));
+           if fname = "zero_fill" then
+             check_pointee_write_needs_unsafe senv eenv tyenv fenv d dt;
            TVoid
        | _ -> raise (TypeError (e.loc, Printf.sprintf
            "%s expects 1 argument" fname)))
@@ -8903,7 +8917,9 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
          is not itself a readable value in this language (see Ast.Assign's
          own comment for why). *)
       if guarded_ref_rooted lhs then mark_guarded_ref_bases lhs;
-      (match lhs.desc with
+      (* `guarded_ref(g, p.f) = v` comes back here as `p.f = v`. *)
+      let under_guard = !guarded_ref_permit <> None in
+      let assigned = match lhs.desc with
        | Call ("guarded_ref", args) ->
            (* GitHub issue #1159: `guarded_ref(g, r.f) = v` stores to r.f
               with the permit open for that one field check. *)
@@ -9200,7 +9216,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                "cannot store an indexed owner into a struct field: it would escape obligation tracking"));
            TVoid
        | _ ->
-           raise (TypeError (lhs.loc, "not an assignable expression")))
+           raise (TypeError (lhs.loc, "not an assignable expression")) in
+      (* Last, so that a more specific refusal of the store comes first. *)
+      if not under_guard then
+        check_place_write_needs_unsafe senv eenv tyenv fenv e.loc lhs;
+      assigned
 
 (* A by-value call produces an SSA aggregate, not writable storage.
    Follow embedded struct fields back to that root, but stop at pointers:
@@ -9214,6 +9234,10 @@ and check_no_temporary_field_place ~operation senv eenv tyenv fenv
        | Ast.Call _ ->
            raise (TypeError (base.loc, Printf.sprintf
              "cannot %s a field of a call's result: it is a temporary" operation))
+       | Ast.Unsafe _ when operation = "assign to" ->
+           raise (TypeError (base.loc,
+             "cannot assign to a field of the value of `unsafe { ... }`: it is \
+              a copy; write `unsafe { place.field = value; }`"))
        | Ast.FieldGet (parent, _) ->
            let parent_ty = infer_expr senv eenv tyenv fenv parent in
            check_no_temporary_field_place ~operation
@@ -9422,6 +9446,63 @@ and check_raw_lend_needs_unsafe loc what (raw : ty option) =
        nothing else lends, with no evidence; write `unsafe { ... }` to mark \
        it, or reach the place through a `&T` or `&mut T` (GitHub issue #2137)"
       what (to_string ty)))
+
+(* GitHub issue #2158: `&T` becomes `*T` freely, so a raw pointer says nothing
+   about who may write its storage. A write through one needs `unsafe`. *)
+and check_raw_write_needs_unsafe loc (raw : ty option) =
+  match raw with
+  | None -> ()
+  | Some _ when !unsafe_depth > 0 -> note_type_checker_unsafe_use ()
+  | Some ty -> raise (TypeError (loc, Printf.sprintf
+      "writing through the raw pointer type %s asserts live storage that the \
+       program may change, with no evidence: a `&T` becomes a raw pointer \
+       freely; write `unsafe { ... }` to mark the write, or reach the place \
+       through a `&mut T` or a slice (GitHub issue #2158)"
+      (to_string ty)))
+
+(* The same for the place [e]. A register has rules of its own: `*io T` is
+   made in `unsafe` only. *)
+and check_place_write_needs_unsafe senv eenv tyenv fenv loc (e : Ast.expr) =
+  match raw_pointer_behind_place senv eenv tyenv fenv e with
+  | None -> ()
+  | Some _ as raw ->
+      let is_io ty = match repr ty with TIo _ -> true | _ -> false in
+      (* The type of [e] from its base: to infer [e] would record a read. *)
+      let holds_register () = match e.desc with
+        | FieldGet (base, field) ->
+            (match struct_instance (infer_expr senv eenv tyenv fenv base) with
+             | Some (name, _) ->
+                 (match StringMap.find_opt name senv with
+                  | Some (fields, _, _) ->
+                      (match List.assoc_opt field fields with
+                       | Some (Ast.TypeIo _) -> true
+                       | _ -> false)
+                  | None -> false)
+             | None -> false)
+        | Index (base, _) ->
+            (match repr (place_undecayed_type senv eenv tyenv fenv base) with
+             | TArray (t, _) | TPtr t | TAlignedPtr (_, t) -> is_io t
+             | _ -> false)
+        | _ -> false in
+      let register = io_behind_place senv eenv tyenv fenv e <> None
+                     || holds_register () in
+      if not register then check_raw_write_needs_unsafe loc raw
+
+(* The same for a built-in that writes what its argument [arg] points to.
+   `&place` and an array as the argument are raw pointers only by their type,
+   so the place decides. *)
+and check_pointee_write_needs_unsafe senv eenv tyenv fenv (arg : Ast.expr) ty =
+  let is_array () = match repr (place_undecayed_type senv eenv tyenv fenv arg) with
+    | TArray _ -> true
+    | _ -> false in
+  match arg.desc, strip_singleton ty with
+  | AddrOf place, _ ->
+      check_place_write_needs_unsafe senv eenv tyenv fenv arg.loc place
+  | (Var _ | FieldGet _), _ when is_array () ->
+      check_place_write_needs_unsafe senv eenv tyenv fenv arg.loc arg
+  | _, (TPtr _ | TAlignedPtr _) when not (is_io_pointer_ty (strip_singleton ty)) ->
+      check_raw_write_needs_unsafe arg.loc (Some ty)
+  | _ -> ()
 
 and check_place_writable senv eenv tyenv fenv (e : Ast.expr) : unit =
   match readonly_place senv eenv tyenv fenv e with

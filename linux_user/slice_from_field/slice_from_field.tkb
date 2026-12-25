@@ -43,7 +43,7 @@ fn frame_bytes(frame: *NetFrame) -> [u8; FRAME_MAX..] !{unsafe} {
     return unsafe { frame.bytes as [u8; FRAME_MAX..] };
 }
 
-fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) {
+fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) !{unsafe} {
     let bytes = frame_bytes(frame);
     for i: usize in 0..<count {
         if (i < FRAME_MAX) {
@@ -51,7 +51,8 @@ fn frame_fill(frame: *NetFrame, first: u8, count: {0..<FRAME_MAX + 1 as usize}) 
             bytes[bi] = (first as usize + i) as u8;
         }
     }
-    frame.len = count;
+    // Raw writes (#2158): the frame is the caller's own.
+    unsafe { frame.len = count; }
 }
 
 // A subslice of a field slice, at an offset -- what a wire builder does to

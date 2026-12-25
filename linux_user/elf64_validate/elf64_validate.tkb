@@ -26,31 +26,35 @@ fn image_backing_claim() {
 fn image_storage() -> *Image !{unsafe} {
     return unsafe { atomic_word_load(&image_backing_address) as *Image };
 }
-fn image_bytes(image: *Image) -> [u8; 256..] !{unsafe} {
-    return unsafe { image.bytes as [u8; 256..] };
+fn image_bytes(image: &mut Image) -> [u8; 256..] {
+    return image.bytes as [u8; 256..];
 }
 
-fn put_u16(image: *Image, offset: usize, value: u16) {
+fn put_u16(image: &mut Image, offset: usize, value: u16) !{unsafe} {
     let p: *u8 = image.bytes as *u8;
-    p[offset as isize] = value as u8;
-    p[(offset + 1) as isize] = (value >> 8) as u8;
+    // Raw writes (#2158): the image is this file's global; the offsets are
+    // inside its bytes.
+    unsafe {
+        p[offset as isize] = value as u8;
+        p[(offset + 1) as isize] = (value >> 8) as u8;
+    }
 }
 
-fn put_u32(image: *Image, offset: usize, value: u32) {
+fn put_u32(image: &mut Image, offset: usize, value: u32) !{unsafe} {
     let p: *u8 = image.bytes as *u8;
     for i: usize in 0..<4 {
-        p[(offset + i) as isize] = (value >> ((i * 8) as u32)) as u8;
+        unsafe { p[(offset + i) as isize] = (value >> ((i * 8) as u32)) as u8; }
     }
 }
 
-fn put_u64(image: *Image, offset: usize, value: u64) {
+fn put_u64(image: &mut Image, offset: usize, value: u64) !{unsafe} {
     let p: *u8 = image.bytes as *u8;
     for i: usize in 0..<8 {
-        p[(offset + i) as isize] = (value >> ((i * 8) as u64)) as u8;
+        unsafe { p[(offset + i) as isize] = (value >> ((i * 8) as u64)) as u8; }
     }
 }
 
-fn valid_image_init(image: *Image) {
+fn valid_image_init(image: &mut Image) {
     for i: usize in 0..<256 {
         image.bytes[i] = 0;
     }
@@ -79,7 +83,7 @@ fn valid_image_init(image: *Image) {
     put_u64(image, 112, 8);      // p_align
 }
 
-fn print_result(image: *Image, label: *u8, expected_valid: bool, image_len: usize) {
+fn print_result(image: &mut Image, label: *u8, expected_valid: bool, image_len: usize) {
     uart_puts(label);
     let result: Elf64Validation = elf64_validate_load(
         image as usize, image_len, 0x40000000);
@@ -116,7 +120,7 @@ fn print_result(image: *Image, label: *u8, expected_valid: bool, image_len: usiz
 // GitHub issue #1058: inputs only the maintained kernel validator refuses,
 // because its mapper would otherwise refuse them after execve's point of no
 // return. The common validator does not judge them.
-fn print_kernel_result(image: *Image, label: *u8, expected_valid: bool) {
+fn print_kernel_result(image: &mut Image, label: *u8, expected_valid: bool) {
     uart_puts("kernel ");
     uart_puts(label);
     match distro_elf_validate_with_length(image_bytes(image), 256) {
@@ -133,7 +137,7 @@ fn print_kernel_result(image: *Image, label: *u8, expected_valid: bool) {
 
 // A second PT_LOAD at 120, file offset 128 like the first, whose p_vaddr
 // the caller picks.
-fn second_load_init(image: *Image, virtual_address: u64) {
+fn second_load_init(image: &mut Image, virtual_address: u64) {
     valid_image_init(image);
     put_u16(image, 56, 2);
     put_u32(image, 120, 1);      // PT_LOAD
@@ -145,7 +149,7 @@ fn second_load_init(image: *Image, virtual_address: u64) {
     put_u64(image, 168, 8);      // p_align
 }
 
-fn kernel_mapper_agreement_probe(image: *Image) {
+fn kernel_mapper_agreement_probe(image: &mut Image) {
     valid_image_init(image);
     put_u32(image, 68, 5);
     print_kernel_result(image, "text flags: ", true);
@@ -192,7 +196,7 @@ fn kernel_plan_slot_is(plan: borrow &DistroElfLoadPlan, index: usize, access: us
 // page span, a slot past the table is NotLoad, and a header rewritten
 // after validation into one the rule refuses comes back Refused rather
 // than being mapped under a rule of the mapper's own.
-fn kernel_plan_segments_probe(image: *Image) {
+fn kernel_plan_segments_probe(image: &mut Image) !{unsafe} {
     second_load_init(image, 0x1080);
     put_u32(image, 68, 5);       // first PT_LOAD: PF_R|PF_X
     match distro_elf_validate_with_length(image_bytes(image), 256) {
@@ -208,7 +212,9 @@ fn kernel_plan_segments_probe(image: *Image) {
             }
             let accepted: bool = kernel_plan_slot_is(&plan, 0, 5, 0, 1) &&
                 kernel_plan_slot_is(&plan, 1, 6, 1, 2) && past_ok;
-            put_u32(image, 68, 7);
+            // The plan borrows the image: this write is the change behind the
+            // mapper's back that the test is about, so it goes around the borrow.
+            unsafe { image_storage().bytes[68] = 7; }
             let mut refused_ok: bool = false;
             match distro_elf_plan_segment(&plan, 0) {
                 DistroElfPlanSegment::Refused => { refused_ok = true; }
@@ -227,7 +233,7 @@ fn kernel_plan_segments_probe(image: *Image) {
 
 // Execute the production mint's packed record copies and prove that later
 // source edits cannot change the returned header values.
-fn kernel_header_copy_probe(image: *Image) {
+fn kernel_header_copy_probe(image: &mut Image) {
     valid_image_init(image);
     let whole = image_bytes(image);
     let mut header: KernelElf64Header =
@@ -243,9 +249,9 @@ fn kernel_header_copy_probe(image: *Image) {
     else { uart_puts("kernel header copies: FAIL\n"); }
 }
 
-fn app_main() {
+fn app_main() !{unsafe} {
     image_backing_claim();
-    let image: *Image = image_storage();
+    let image: &mut Image = unsafe { image_storage() as &mut Image };
     valid_image_init(image);
     print_result(image, "valid: ", true, 256);
 

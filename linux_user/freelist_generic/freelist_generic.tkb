@@ -213,9 +213,13 @@ fn app_main() !{unsafe} {
     uart_print(freelist_owner_index(c));
     uart_puts("\n");
 
-    *freelist_ref(usize_pool, a) = 10;
-    *freelist_ref(usize_pool, b) = 20;
-    *freelist_ref(usize_pool, c) = 30;
+    // Raw writes (#2158): a reference is written while its slot is allocated to
+    // this test.
+    unsafe {
+        *freelist_ref(usize_pool, a) = 10;
+        *freelist_ref(usize_pool, b) = 20;
+        *freelist_ref(usize_pool, c) = 30;
+    }
 
     freelist_remove(usize_pool, a);
     freelist_remove(usize_pool, b);
@@ -261,8 +265,10 @@ fn app_main() !{unsafe} {
     uart_print(*freelist_ref(usize_pool, r2));
     uart_puts("\n");
 
-    *freelist_ref(usize_pool, r1) = 100;
-    *freelist_ref(usize_pool, r2) = 200;
+    unsafe {
+        *freelist_ref(usize_pool, r1) = 100;
+        *freelist_ref(usize_pool, r2) = 200;
+    }
     uart_puts("after reset: ");
     uart_print(*freelist_ref(usize_pool, r1));
     uart_puts(" ");
@@ -308,10 +314,12 @@ fn app_main() !{unsafe} {
         FreelistPopResult::Popped(o) => { o }
     };
 
-    freelist_ref(point_pool, p1).x = 1;
-    freelist_ref(point_pool, p1).y = 2;
-    freelist_ref(point_pool, p2).x = 3;
-    freelist_ref(point_pool, p2).y = 4;
+    unsafe {
+        freelist_ref(point_pool, p1).x = 1;
+        freelist_ref(point_pool, p1).y = 2;
+        freelist_ref(point_pool, p2).x = 3;
+        freelist_ref(point_pool, p2).y = 4;
+    }
 
     uart_puts("points: ");
     uart_print(freelist_ref(point_pool, p1).x);

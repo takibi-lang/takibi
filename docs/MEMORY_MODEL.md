@@ -414,7 +414,7 @@ and "goal" is the rule.
 | computed integer to pointer | none | nothing | now yes, goal yes |
 | literal address to `*T` | none | nothing | now no, goal no |
 | any address to `*io T`; `*T` to a type with a stricter claim | none | nothing | now yes, goal yes |
-| `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | now no, goal yes |
+| `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | a write: now yes (#2158); a read: now no; goal yes |
 | `*p`, `p.f` for `*io T` | the address is a device register | nothing; F4 | now no, goal yes |
 | `p[a..<b]`, `raw as &T`, `raw as &mut T`; `&p.f`, `p.f as []T` or `p as []const u8` as a reference or a slice, for `p: *T` | the pointee is live and initialized, and the borrow rules hold | nothing | now yes, goal yes |
 | **Calls** | | | |
@@ -568,7 +568,7 @@ still let some programs through; they are in the issue tracker, not here.
 | B3, B4 length of a borrow, reborrow | enforced as B1 and B2 are. A use after the owner was consumed, got another value or left its scope is rejected, on every path and in every turn of a loop. A borrow of a local that is returned, stored outside the function or used after the local's scope is rejected (F5), and so is what a `borrow` parameter lent when it is stored | `lib/ir_borrow.ml`; the rest #2135 |
 | B5, B6 conflicts in a call | enforced where the places certainly overlap. Two indices that are not constants compile | `lib/ir_borrow.ml`; the rest #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
-| B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
+| B8 no write through a shared borrow | enforced. The cast to `*T` is free and a write through the pointer needs `unsafe`; inside `unsafe` a write through a pointer made from `&T` is not refused | `lib/type_inf.ml`, Alcotest group `raw-write`; the rest #2158 |
 | B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected where they certainly overlap; so are two results of a function that returns `&guarded_ref(g, r.f)`, and an access to `r.f` beside one. A guard given to a call while a view is live compiles, if the call does not borrow the record too. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
 | E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected, and so is a write or a second exclusive borrow of a place that certainly overlaps: `put(&v, set(&v, 6))` | `lib/ir_borrow.ml`; the rest #2135, #2136 |
@@ -587,7 +587,8 @@ still let some programs through; they are in the issue tracker, not here.
 | F4 globals and cells | enforced: neither gives a fact | - |
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for a reference or a slice made through a raw pointer | enforced | - |
-| `unsafe` for raw access, `extern fn`, mints, `unsafe fn` | not enforced | #2137 |
+| `unsafe` for a write through `*T` | enforced; not for `*io T` | - |
+| `unsafe` for a raw read, any `*io T` access, `extern fn`, mints, `unsafe fn` | not enforced | #2137 |
 | `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
 
 The common IR (#2133) must be able to express every row of the operation

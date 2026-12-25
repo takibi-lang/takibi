@@ -349,7 +349,10 @@ parameter value, or top-level declaration name.
   readonly access even when spelled `as []T`. They cannot be stored through,
   passed as writable slices, or decay to writable raw pointers. A shared
   reference to a struct element is permitted; a writable reference or raw
-  element address is not. This adds no uninitialized immutable storage form
+  element address is not. The shared reference still becomes a `*T` freely.
+  A write through that pointer needs `unsafe` (GitHub issue #2158) and is wrong
+  there too: the element is read-only storage. The compiler does not refuse
+  the marked write yet. This adds no uninitialized immutable storage form
   and does not make a pointer stored in an element's value deeply readonly.
   The same rule applies when the array type is inferred from `embed_file`
   or an array value copy, including uses in later global initializers.
@@ -4766,7 +4769,7 @@ field-race exclusion or that an arbitrary remote free honors the protocol.
 - An uninitialized global array/variable (`let mut heap: [u8; 256];`) is
   emitted as LLVM `undef`, relying on `startup.S`'s BSS zero-clear for a
   well-defined runtime value.
-- `p[i]`, `p[i] = v`, and `unsafe { p[lo..<hi] }` on a raw pointer `*T`
+- `p[i]`, `unsafe { p[i] = v }`, and `unsafe { p[lo..<hi] }` on a raw pointer `*T`
   are low-level signed-displacement operations, distinct from array/slice
   indexing: they require `isize` (or a refined integer whose own base is
   `isize`), carry no array-length guarantee, and get no runtime bounds
@@ -4882,8 +4885,11 @@ fn f() {
   explicit `(*r).field` places. Their addresses may produce a shared
   reference, but cannot produce a mutable reference or a writable raw alias
   through a shared reference. Widening the shared reference itself to `*T` is
-  accepted, and the compiler does not stop a write through that pointer; the
-  write breaks the memory model.
+  accepted, since most such pointers only read. A write through any `*T` needs
+  `unsafe` (GitHub issue #2158; see "unsafe { ... }"), so safe code cannot
+  write what a `&T` names. Still open: inside `unsafe` the compiler does not
+  refuse a write through a pointer made from `&T`, although the write breaks
+  the memory model unless the storage is a cell.
   An inline array reached through a shared reference becomes a readonly
   slice (`[]const T`) when converted with `as []T` or subsliced, at any
   field, index, or `(*r)` depth (GitHub issue #724). The readonly type
@@ -7150,6 +7156,19 @@ Currently gates these categories:
   `unsafe` when the result is again a raw pointer, nor when the place is
   reached through a reference, a slice or a variable. In `unsafe { &p.f }` the
   expected type still decides which reference is made.
+- A write through a raw pointer `*T` or `*align(N) T` (GitHub issue #2158):
+  `*p = v`, `p.f = v`, `p[i] = v`, a part at any depth such as
+  `p.rows[i].f = v`, the compound forms, `zero_fill(p)`, `field_put`,
+  `place_take` and `place_put` on a field behind `p`, `publish_begin(p)`, the
+  target of `publish_copy`, and a store or a commit through a publish token
+  that is a raw pointer. A `&T` becomes a `*T` freely, so the pointer does not
+  show that the program may change the storage. No mark is needed for a place
+  reached through a `&mut T`, a slice or a variable, for `zero_fill(&v)` of
+  such a place, nor for `guarded_ref(g, p.f) = v`, where the guard is the
+  evidence. An `AtomicWord` keeps its operations without a mark: it is the
+  type for a word that changes while shared. Registers (`*io T`, `io struct`)
+  keep the rules below. Like any `unsafe`, the mark also covers an index
+  inside it whose bounds are not proved, so keep such an index out of it.
 - A literal written where a pointer is expected, without a cast, follows the
   rules of the literal with that cast: null, alignment, handles, private
   types and pointees that claim more than their bytes.
@@ -7223,8 +7242,8 @@ An integer, a `bool` or a pointer cannot be cast to a function pointer, a
 variant, an array or a struct at all, inside `unsafe` either (GitHub issue
 #2038). A function pointer comes from a function's name.
 
-The compiler does **not** yet ask for `unsafe` on a raw pointer dereference,
-on field access or indexing through a raw pointer, on a call of an `extern
+The compiler does **not** yet ask for `unsafe` on a read through a raw
+pointer, on any access through an `*io T`, on a call of an `extern
 fn`, or on a literal that makes an authority. These still carry the
 obligations of [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and
 #2137 makes `unsafe` required there. Until then `unsafe` around a raw access or

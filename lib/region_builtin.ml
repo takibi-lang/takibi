@@ -69,7 +69,7 @@ fn __region_claim__@T@(address: usize, count: usize @ n, claimed: *usize,
 fn __region_claim_unlocked__@T@(address: usize, count: usize @ n, claimed: *usize,
                   witness: *@T@ @ b) -> @O@[b, n] !{unsafe} {
     if (*claimed != 0) { return @O@::Gone; }
-    *claimed = 1;
+    unsafe { *claimed = 1; }
     let mut r: @R@[b, 0, n] = { address, count };
     return @O@::Taken(r);
 }
@@ -142,7 +142,7 @@ fn places_from(r: sink @R@[b, o, n], tags: sink region__u8[c, p, n])
     let mut i: usize = 0;
     while (i < r.length) {
         let tag: *u8 = unsafe { (tags.address + i) as *u8 };
-        *tag = 1;
+        unsafe { *tag = 1; }
         i = i + 1;
     }
     region_discharge(r);
@@ -168,7 +168,7 @@ fn places_from_bytes(r: sink @R@[b, o, n], tags: sink region__u8[c, p, m])
     let mut i: usize = 0;
     while (i < r.length) {
         let tag: *u8 = unsafe { (tags.address + i) as *u8 };
-        *tag = 1;
+        unsafe { *tag = 1; }
         i = i + 1;
     }
     region_discharge(r);
@@ -190,7 +190,7 @@ fn __places_take(a: borrow @PL@[b, o, n], i: usize @ k)
         -> Place(@R@[b, o + k, 1]) !{unsafe} where k < n {
     let tag: *u8 = places_tag(a, i);
     if (*tag == 0) { return Place::Empty; }
-    *tag = 0;
+    unsafe { *tag = 0; }
     return Place::Full(places_element(a, i));
 }
 
@@ -199,7 +199,7 @@ fn __places_take(a: borrow @PL@[b, o, n], i: usize @ k)
 fn __places_restore(a: borrow @PL@[b, o, n], i: usize @ k, v: sink @R@[b, o + k, 1])
         !{unsafe} where k < n {
     let tag: *u8 = places_tag(a, i);
-    *tag = 1;
+    unsafe { *tag = 1; }
     region_discharge(v);
 }
 
@@ -209,7 +209,7 @@ fn __places_put(a: borrow @PL@[b, o, n], i: usize @ k, v: sink @R@[b, o + k, 1])
         -> Place(@R@[b, o + k, 1]) !{unsafe} where k < n {
     let tag: *u8 = places_tag(a, i);
     if (*tag != 0) { return Place::Full(v); }
-    *tag = 1;
+    unsafe { *tag = 1; }
     region_discharge(v);
     return Place::Empty;
 }
@@ -252,7 +252,7 @@ fn places_put_back(a: borrow @PL@[b, o, n], v: sink @R@[c, p, m]) -> @PB@
     }
     i = 0;
     while (i < count) {
-        *places_tag(a, first + i) = 1;
+        unsafe { *places_tag(a, first + i) = 1; }
         i = i + 1;
     }
     region_discharge(v);
@@ -300,7 +300,7 @@ fn places_take_run(a: borrow @PL@[b, o, n], first: usize, count: usize @ m)
     }
     i = 0;
     while (i < count) {
-        *places_tag(a, first + i) = 0;
+        unsafe { *places_tag(a, first + i) = 0; }
         i = i + 1;
     }
     return @PT@::Taken(places_run__@T@(a, first, count));
@@ -444,7 +444,7 @@ fn region_alloc(t: borrow @TBL@[b, n]) -> @A@[b] !{unsafe} {
     let mut slot: usize = 0;
     while (slot < t.length) {
         if (*region_table_state(t, slot) == @T@__REGION_FREE) {
-            *region_table_state(t, slot) = @T@__REGION_OUT;
+            unsafe { *region_table_state(t, slot) = @T@__REGION_OUT; }
             return @A@::Allocated(region_slot(t, slot));
         }
         slot = slot + 1;
@@ -456,7 +456,7 @@ fn region_alloc(t: borrow @TBL@[b, n]) -> @A@[b] !{unsafe} {
 // of another table does not type-check.
 fn region_give(t: borrow @TBL@[b, n], s: sink @SL@[b, k]) -> @H@ !{unsafe} {
     let slot: usize = region_slot_of(t, s);
-    *region_table_state(t, slot) = @T@__REGION_LIVE;
+    unsafe { *region_table_state(t, slot) = @T@__REGION_LIVE; }
     let mut h: @H@ = { 0, slot, *region_table_generation(t, slot) };
     region_slot_discharge(s);
     return h;
@@ -470,7 +470,7 @@ fn region_take(t: borrow @TBL@[b, n], h: @H@) -> @TK@[b] !{unsafe} {
         *region_table_generation(t, h.slot) != h.generation) {
         return @TK@::Stale;
     }
-    *region_table_state(t, h.slot) = @T@__REGION_OUT;
+    unsafe { *region_table_state(t, h.slot) = @T@__REGION_OUT; }
     return @TK@::Taken(region_slot(t, h.slot));
 }
 
@@ -490,10 +490,10 @@ fn region_free(t: borrow @TBL@[b, n], s: sink @SL@[b, k]) !{unsafe} {
     let slot: usize = region_slot_of(t, s);
     let generation: usize = *region_table_generation(t, slot);
     if (generation >= @T@__REGION_LAST_GENERATION) {
-        *region_table_state(t, slot) = @T@__REGION_RETIRED;
+        unsafe { *region_table_state(t, slot) = @T@__REGION_RETIRED; }
     } else {
-        *region_table_state(t, slot) = @T@__REGION_FREE;
-        *region_table_generation(t, slot) = generation + 1;
+        unsafe { *region_table_state(t, slot) = @T@__REGION_FREE; }
+        unsafe { *region_table_generation(t, slot) = generation + 1; }
     }
     region_slot_discharge(s);
 }
@@ -605,11 +605,11 @@ fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n])
     if (bytes < 64 + sizeof(@T@) + 8) { return @GR@::TooSmall(chunk); }
     let address: usize = chunk.address;
     let count: usize = (bytes - 48) / (sizeof(@T@) + 8);
-    *pool_word(address, 1) = count;
-    *pool_word(address, 2) = bytes;
+    unsafe { *pool_word(address, 1) = count; }
+    unsafe { *pool_word(address, 2) = bytes; }
     let mut i: usize = 0;
     while (i < count) { pool_slot_store(address, i, 0); i = i + 1; }
-    *pool_word(address, 0) = *pool_word(g.pool, 1);
+    unsafe { *pool_word(address, 0) = *pool_word(g.pool, 1); }
     // Released: region_pool_first_unproven walks from it with no lock, and
     // must find the three words above and the slots' (#2229).
     unsafe { atomic_store_release(pool_word(g.pool, 1) as usize, address); }
@@ -628,7 +628,7 @@ fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
         while (i < count) {
             if ((pool_slot_load(chunk, i) & 3) == @T@__REGION_FREE) {
                 let next: usize = generation + 1;
-                *pool_word(g.pool, 2) = next;
+                unsafe { *pool_word(g.pool, 2) = next; }
                 pool_slot_store(chunk, i,
                     (next << @T@__POOL_GEN_SHIFT) | @T@__REGION_OUT);
                 return @PA@::Allocated(pool_slot(g,
@@ -1165,8 +1165,8 @@ fn region_pool_shrink(g: borrow @PG@[b]) -> @SH@ !{unsafe, changes_witness_@IV@}
         }
         if (all_free) {
             let next: usize = *pool_word(chunk, 0);
-            if (previous == 0) { *pool_word(g.pool, 1) = next; }
-            else { *pool_word(previous, 0) = next; }
+            if (previous == 0) { unsafe { *pool_word(g.pool, 1) = next; } }
+            else { unsafe { *pool_word(previous, 0) = next; } }
             return @SH@::Chunk(region_bytes_mint(chunk, *pool_word(chunk, 2)));
         }
         previous = chunk;
@@ -1238,7 +1238,7 @@ fn region_slot_zero(s: borrow @SL@[p, k]) !{unsafe} {
     let bytes: *u8 = unsafe { s.address as *u8 };
     let mut i: usize = 0;
     while (i < sizeof(@T@)) {
-        bytes[i as isize] = 0;
+        unsafe { bytes[i as isize] = 0; }
         i = i + 1;
     }
 }
@@ -1392,14 +1392,14 @@ let io_source = {|
 struct IoHandle__@T@ { private address: usize; }
 
 fn io_handle_attach(handle: *IoHandle__@T@, window: sink region__u8[c, 0, n])
-        -> IoAttach {
+        -> IoAttach !{unsafe} {
     let address: usize = window.address;
     let length: usize = window.length;
     region_discharge(window);
     if (length < sizeof(@T@) || (address & (alignof(@T@) - 1)) != 0) {
         return IoAttach::TooSmall;
     }
-    handle.address = address;
+    unsafe { handle.address = address; }
     return IoAttach::Attached;
 }
 |}
@@ -1723,7 +1723,7 @@ fn slots_from_bytes__@P@(bytes: sink region__u8[c, o, m]) -> SlotsFrom__@P@ !{un
     let mut i: usize = 0;
     while (i < length) {
         let byte: *u8 = unsafe { (address + i) as *u8 };
-        *byte = 0;
+        unsafe { *byte = 0; }
         i = i + 1;
     }
     return SlotsFrom__@P@::Made(
@@ -1745,7 +1745,7 @@ fn __places_take(a: borrow slots__@P@[b, o, n], i: usize @ k) -> Place(@EX@)
         !{unsafe} where k < n {
     let cell: *SlotsCell__@P@ = slots_cell__@P@(a, i);
     let g = slots_guard__@P@(&cell.lock);
-    let previous: Place(@EX@) = place_take(g, &cell.lock, cell.value);
+    let previous: Place(@EX@) = unsafe { place_take(g, &cell.lock, cell.value) };
     slots_guard_end__@P@(g);
     return previous;
 }
@@ -1754,7 +1754,7 @@ fn __places_put(a: borrow slots__@P@[b, o, n], i: usize @ k, v: sink @EXV@)
         -> Place(@EX@) !{unsafe} where k < n {
     let cell: *SlotsCell__@P@ = slots_cell__@P@(a, i);
     let g = slots_guard__@P@(&cell.lock);
-    let previous: Place(@EX@) = place_put(g, &cell.lock, cell.value, v);
+    let previous: Place(@EX@) = unsafe { place_put(g, &cell.lock, cell.value, v) };
     slots_guard_end__@P@(g);
     return previous;
 }
