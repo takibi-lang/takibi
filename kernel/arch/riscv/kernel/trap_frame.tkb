@@ -4,7 +4,9 @@
 // exception_entry and exception_restore (SPEC.md) save and restore exactly
 // these fields in this order.
 
-struct packed TrapFrame {
+// align(4) (GitHub issue #2160): the generated entry moves sp by a multiple
+// of 16. Without it a word read as a field would be read byte by byte.
+struct packed TrapFrame align(4) {
     x1: usize; x2: usize; x3: usize; x4: usize; x5: usize; x6: usize;
     x7: usize; x8: usize; x9: usize; x10: usize; x11: usize; x12: usize;
     x13: usize; x14: usize; x15: usize; x16: usize; x17: usize; x18: usize;

@@ -160,7 +160,8 @@ struct packed VirtqAvail {
 // padded to the 256 bytes the queue has always taken. The driver writes
 // both through checked indexes; the device reads them at the addresses
 // virtio_queue_setup programs (#637: no pointer arithmetic).
-struct packed VirtqNetQueue {
+// align(16) as in virtio_blk.tkb: avail.idx is stored whole (#2160).
+struct packed VirtqNetQueue align(16) {
     desc: [VirtqDesc; QNUM];
     avail: VirtqAvail;
     reserved: [u8; 108];

@@ -49763,6 +49763,123 @@ fn op_find(at: usize) -> bool;
         ("fn op_fill(b: borrow [u8; 8..]) ensures init(b[0..<8]) {}\n" ^ sum));
   ]
 
+(* GitHub issue #2160: a struct packed has the alignment that its own
+   align(N) declares, 1 without one. The refusals come from code generation,
+   which knows the layout of the target. *)
+let packed_alignment_tests =
+  let decl = "struct packed H { t: u8; w: u32; h: u16; q: u64; }\n\
+              struct packed A align(8) { q: u64; w: u32; h: [u16; 2]; b: u8; r: u32; }\n\
+              struct no_copy AtomicWord { private value: usize; }\n\
+              struct packed P { t: u8; w: AtomicWord; }\n\
+              struct packed PA align(8) { t: usize; w: AtomicWord; }\n\
+              struct packed L { t: u16; a: [u16; 4]; b: [u8; 3]; }\n\
+              struct Inner { a: u32; b: u32; }\n\
+              struct packed Outer { t: u8; inner: Inner; }\n\
+              struct packed Row align(4) { rows: [H; 2]; }\n\
+              let mut g: H; let mut al: A; let mut p: P; let mut pa: PA;\n\
+              let mut l: L; let mut o: Outer; let mut row: Row;\n\
+              fn word(s: *u32) -> u32 { return *s; }\n\
+              fn sum(s: borrow []u16) -> u16 { let mut n: u16 = 0; for x in s { n = x; } return n; }\n\
+              fn bytes(s: borrow []u8) -> usize { return s.len; }\n" in
+  let targets = [ "riscv32-unknown-none-elf", "+m,+a"; "aarch64-none-elf", "" ] in
+  let with_target (triple, features) f =
+    Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+      ignore (Llvm_gen.setup_target ~triple ~features ()); f ()) in
+  let refused name fragment src =
+    Alcotest.test_case ("refused: " ^ name) `Quick (fun () ->
+      List.iter (fun target -> with_target target (fun () ->
+        match gen_codegen (decl ^ src) with
+        | _ -> Alcotest.failf "%s accepted on %s" name (fst target)
+        | exception Types.TypeError (_, msg) ->
+            if not (contains_substring msg fragment) then
+              Alcotest.failf "%S does not contain %S" msg fragment)) targets) in
+  let accepted name src =
+    Alcotest.test_case ("accepted: " ^ name) `Quick (fun () ->
+      List.iter (fun target ->
+        with_target target (expect_codegen_ok (decl ^ src))) targets) in
+  (* The accesses of one function of the riscv32 or strict AArch64 object. *)
+  let accesses name triple features src expected =
+    Alcotest.test_case ("accesses: " ^ name) `Quick (fun () ->
+      let seen = disassembled_instructions (disassemble ~features triple src)
+        |> List.filter_map (fun i ->
+             match String.split_on_char '\t' i with
+             | op :: args when List.exists (contains_substring op)
+                   [ "lb"; "lh"; "lw"; "sb"; "sh"; "sw"; "ld"; "st" ]
+                 && not (List.exists (fun a -> contains_substring a "sp") args) ->
+                 Some (String.trim op)
+             | _ -> None)
+        |> List.sort_uniq compare in
+      Alcotest.(check (list string)) name expected seen) in
+  let rv = "riscv32-unknown-none-elf", "+m,+a" in
+  let a64 = "aarch64-none-elf", "" in
+  let h = "struct packed H { t: u8; w: u32; h: u16; q: u64; }\n" in
+  let a = "struct packed A align(8) { q: u64; w: u32; }\n" in
+  let on (triple, features) name src expected =
+    accesses (name ^ ", " ^ triple) triple features src expected in
+  let load = "fn f(p: &H) -> u32 !{mmu_off} { return p.w; }" in
+  let store = "fn f(p: &mut H, v: u64) !{mmu_off} { p.q = v; }" in
+  let elem = "struct packed E { t: u8; a: [u32; 4]; }\n\
+              fn f(p: &mut E, i: {0..<4 as usize}) !{mmu_off} { p.a[i] = p.a[3 - i] + 1; }" in
+  let nested = "struct In { a: u32; }\nstruct packed Out { t: u8; i: In; }\n\
+                fn f(p: &Out) -> u32 !{mmu_off} { return p.i.a; }" in
+  let copied = "struct In { a: u32; b: u32; }\nstruct packed Out { t: u8; i: In; }\n\
+                fn f(p: &Out, q: &mut In) !{mmu_off} { *q = p.i; }" in
+  let half = "fn f(p: &A) -> u32 !{mmu_off} { return p.w; }" in
+  [
+    on rv "load of a field at offset 1" (h ^ load) [ "lbu" ];
+    on a64 "load of a field at offset 1" (h ^ load) [ "ldrb" ];
+    on rv "store of a field at offset 7" (h ^ store) [ "sb" ];
+    on a64 "store of a field at offset 7" (h ^ store) [ "strb" ];
+    on rv "an element of an array field" elem [ "lbu"; "sb" ];
+    on a64 "an element of an array field" elem [ "ldrb"; "strb" ];
+    on rv "a field of a plain struct in a packed one" nested [ "lbu" ];
+    on rv "a plain struct copied out of a packed one" copied [ "lbu"; "sw" ];
+    on rv "align(8) keeps whole words" (a ^ half) [ "lw" ];
+    on a64 "align(8) keeps whole words" (a ^ half) [ "ldr" ];
+    refused "the address of a field" "the address of field 'w' needs 4-byte"
+      "fn f() -> u32 { return word(&g.w); }";
+    refused "an atomic on a field" "the address of field 'w'"
+      "fn f() -> usize { return atomic_word_load(&p.w); }";
+    refused "a slice of an array field" "array field 'a' needs 2-byte"
+      "fn f() -> u16 { return sum(l.a as []u16); }";
+    refused "a subslice of an array field" "a slice of this array needs 2-byte"
+      "fn f() -> u16 { return sum(l.a[0..<2]); }";
+    refused "an array field as a pointer" "array field 'a' needs 2-byte"
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(l.a); }";
+    refused "the address of an element" "the address of an element needs 2-byte"
+      "fn first(s: *u16) -> u16 { return *s; }\nfn f() -> u16 { return first(&l.a[1]); }";
+    refused "a plain struct in a packed one" "the address of field 'inner'"
+      "fn rd(s: &Inner) -> u32 { return s.b; }\nfn f() -> u32 { return rd(&o.inner); }";
+    refused "a field of a plain struct in a packed one" "the address of field 'b'"
+      "fn f() -> u32 { return word(&o.inner.b); }";
+    refused "a field at an offset that align(N) does not cover"
+      "but only 1 is proven" "fn f() -> u32 { return word(&al.r); }";
+    refused "an io field" "`io` field 'R.w' at offset 1 needs 4-byte"
+      "struct packed R { t: u8; w: io u32; }";
+    refused "an io field that align(N) does not cover" "at offset 2 needs 4-byte"
+      "struct packed R align(4) { t: u16; w: io u32; }";
+    refused "a field through *io" "a volatile (`io`) access needs 4-byte"
+      "fn f(r: *io H) -> u32 { return r.w; }";
+    refused "a store through *io" "a volatile (`io`) access needs 4-byte"
+      "fn f(r: *io H) { r.w = 1; }";
+    refused "an io field of a plain struct in a packed one"
+      "a volatile (`io`) access needs 4-byte"
+      "struct Reg { v: io u32; }\nstruct packed R { t: u8; reg: Reg; }\n\
+       let mut r: R;\nfn f() -> u32 { return r.reg.v; }";
+    accepted "every form with align(N)"
+      "fn f() -> u32 { atomic_word_store(&pa.w, 1); return word(&al.w) + (sum(al.h as []u16) as u32) + (sum(al.h[0..<2]) as u32); }";
+    accepted "bytes of any packed struct"
+      "fn f() -> usize { return bytes(l.b as []u8) + bytes(l.b[1..<3]); }\n\
+       fn t(s: *u8) -> u8 { return *s; }\nfn k() -> u8 { return t(&g.t); }";
+    accepted "the address of a packed struct in a packed one"
+      "fn rd(s: &H) -> u32 { return s.w; }\nfn f() -> u32 { return rd(&row.rows[1]); }";
+    accepted "io fields with align(N), and io bytes"
+      "struct packed R align(4) { w: io u32; t: io u8; }\nlet mut r: R;\n\
+       fn f() -> u32 { r.t = 1; return r.w; }\n\
+       struct packed B { a: u8; b: io u8; }\nlet mut b: B;\nfn k() -> u8 { return b.b; }\n\
+       fn m(x: *io A) -> u32 { return x.w; }";
+  ]
+
 let named_groups_unisolated = [
   "interface-decl", interface_decl_tests;
   "partial-fill", partial_fill_tests;
@@ -49876,6 +49993,7 @@ let named_groups_unisolated = [
   "result-range", result_range_tests;
   "text-search", text_search_tests;
   "wait-queue", wait_queue_tests;
+  "packed-alignment", packed_alignment_tests;
 ]
 
 (* Each Alcotest case represents a fresh compiler invocation. In particular,

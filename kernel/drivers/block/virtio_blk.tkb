@@ -47,7 +47,10 @@ struct packed VirtioBlkAvail {
 }
 // Descriptor table (8 x 16 B) and avail ring (20 B), padded to 256 B and
 // written through checked indexes (#1161: no pointer arithmetic).
-struct packed VirtioBlkQueue {
+// align(16) is what virtio asks of the table; it also proves the alignment of
+// every field below, so avail.idx, which the device reads, is stored whole
+// (GitHub issue #2160).
+struct packed VirtioBlkQueue align(16) {
     desc: [VirtioBlkDesc; VIRTIO_QNUM];
     avail: VirtioBlkAvail;
     reserved: [u8; 108];

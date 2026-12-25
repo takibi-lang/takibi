@@ -893,6 +893,26 @@ skips it; they do not count as effects on every path.
   exactly. **`packed be`** additionally auto-promotes eligible fields to
   `u16be`/`u32be` (see "Endian-Aware Integer Types" below) -- pure sugar,
   not a distinct mechanism.
+- **A `packed` struct has alignment 1** unless it declares `align(N)`
+  (GitHub issue #2160). A field at offset F of a place aligned to A is
+  aligned to the largest power of two that divides both; the same holds for
+  an element of an array field, with the element's size. That is the proven
+  alignment, and it is worked out per target:
+  - A field is read and written with its proven alignment. Below the
+    alignment of its type this costs several accesses on riscv32 and in
+    AArch64 code that an `!{mmu_off}` function reaches: bytes, for a word.
+  - `&p.f`, `&p.a[i]`, an array field as a pointer, `p.a as []T` and
+    `p.a[x..<y]` are compile errors when the proven alignment is below that
+    of the type they give, since a `*T`, a `&T` and a `[]T` carry no doubt
+    about their alignment. So is an atomic operation, which takes `&p.f`.
+    Bytes can always be addressed. Copy the value, or declare `align(N)`.
+  - An `io` field, and a field reached through `*io P`, is one access and
+    must stay whole: a proven alignment below its type's is a compile error.
+  - `align(N)` of the struct is a promise about every address the struct is
+    used at. The compiler keeps it for variables, elements and fields. A cast
+    of an address to `*P` makes it without a check, as a cast to `*u32`
+    promises a multiple of 4. A header overlay cannot make it (see "Header
+    overlays"). `align(N)` on one variable of the type proves nothing here.
 - **`align(N)`** (N a power of two) aligns every variable, every element
   of a `[Name; K]` array, and every embedded field of that struct type to
   N bytes, with tail padding automatically appended so

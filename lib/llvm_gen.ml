@@ -3720,7 +3720,7 @@ type index_storage =
    binding boundary, not in Takibi's lowering API: an addressable place must
    be explicitly loaded (or have its address requested) before a value-only
    operation can consume it. *)
-and llvm_place = Place of llvalue
+and llvm_place = Place of llvalue * int option
 and llvm_value = Value of llvalue
 
 type field_access =
@@ -3728,14 +3728,72 @@ type field_access =
       (* declared field type, address, volatile-through-base *)
   | FieldValue of Ast.type_expr * llvm_value
 
-let place_ptr (Place ptr) = ptr
+let place_ptr (Place (ptr, _)) = ptr
 let value_ll (Value value) = value
 
-let load_place ?(name="place") ty (Place ptr) is_volatile =
-  let storage_ty = match ty with TypeIo inner -> inner | _ -> ty in
+(* The alignment of a place (GitHub issue #2160). [Place (ptr, None)] is
+   aligned as its type asks. [Place (ptr, Some n)] was reached through a
+   field: n is what the struct's own alignment and the offsets on the path
+   prove, which is less than the type asks in a `struct packed`. *)
+let data_layout () = match !target_data with
+  | Some dl -> dl
+  | None -> raise (Error "BUG: a place before the data layout")
+
+let rec type_align ty =
+  let natural t = Llvm_target.DataLayout.abi_align (ltype_of_ast t) (data_layout ()) in
+  match ty with
+  | TypeIo t -> type_align t
+  | TypeArray (t, _) -> type_align t
+  | TypeNamed n | TypeIndexed (n, _) ->
+      max (natural ty) (Option.value ~default:1 (Hashtbl.find_opt struct_alignments n))
+  | _ -> natural ty
+
+(* The largest power of two that divides both; [offset] 0 changes nothing. *)
+let align_at_offset align offset =
+  if offset = 0 then align else min align (offset land (- offset))
+
+let field_place_align base_align base_ty llty idx =
+  let base = match base_align with Some n -> n | None -> type_align base_ty in
+  let offset = Llvm_target.DataLayout.offset_of_element llty idx (data_layout ()) in
+  Some (align_at_offset base (Int64.to_int offset))
+
+let element_place_align array_align elem_ty =
+  Option.map (fun n ->
+    align_at_offset n (Int64.to_int
+      (Llvm_target.DataLayout.abi_size (ltype_of_ast elem_ty) (data_layout ()))))
+    array_align
+
+(* An address of its own (`&p.f`, a decayed or sliced array) is a pointer
+   to [ty], and every user of it relies on [ty]'s alignment. *)
+let require_place_align loc what ty (Place (_, align)) =
+  match align with
+  | Some n when n < type_align ty ->
+      raise (Types.TypeError (loc, Printf.sprintf
+        "%s needs %d-byte alignment for %s, but only %d is proven here: a \
+         struct packed has the alignment that its own align(N) declares, 1 \
+         without one; declare align(%d) or larger on the struct if the \
+         field's offset allows it, or copy the value"
+        what (type_align ty) (ty_str ty) n (type_align ty)))
+  | _ -> ()
+
+(* Give a load or store the alignment of its place when that is below the
+   type's. A volatile access is one access of a device or of shared memory
+   and must stay whole, so it is refused instead of split. *)
+let align_access loc ty (Place (_, align) as place) is_volatile inst =
+  if is_volatile then
+    require_place_align loc "a volatile (`io`) access" ty place;
+  (match align with
+   | Some n when n < Llvm_target.DataLayout.abi_align
+                       (ltype_of_ast ty) (data_layout ()) ->
+       set_alignment n inst
+   | _ -> ());
+  if is_volatile then set_volatile true inst
+
+let load_place ?(name="place") loc ty (Place (ptr, _) as place) is_volatile =
+  let storage_ty, is_volatile = match ty with
+    | TypeIo inner -> inner, true | _ -> ty, is_volatile in
   let loaded = build_load (ltype_of_ast storage_ty) ptr name builder in
-  if is_volatile || (match ty with TypeIo _ -> true | _ -> false) then
-    set_volatile true loaded;
+  align_access loc storage_ty place is_volatile loaded;
   Value (to_arith_width storage_ty loaded)
 
 (* A function's name as a value: the function pointer and its type. *)
@@ -4006,6 +4064,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
        | FieldGet (base_expr, fname) ->
            (match gen_field_access locals base_expr fname with
             | FieldPlace (field_ty, place, _) ->
+                require_place_align e.loc
+                  (Printf.sprintf "the address of field '%s'" fname) field_ty place;
                 (TypePtr field_ty, place_ptr place)
             | FieldValue _ ->
                 raise (Error (Printf.sprintf
@@ -4015,6 +4075,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            gen_expr locals pointer
        | Index (base, idx) ->
            let (elem_ty, place, _) = gen_index_place locals base idx inner.loc in
+           require_place_align e.loc "the address of an element" elem_ty place;
            (TypePtr elem_ty, place_ptr place)
        | _ ->
            raise (Error
@@ -4841,7 +4902,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            (target_ty, to_arith_width target_ty (coerce ~src:src_ty v target_ty))))
 
   | FieldGet (base_expr, fname) ->
-      field_access_value ~decay:true
+      field_access_value ~decay:true e.loc
         (gen_field_access locals base_expr fname) fname
 
   | Index (base, idx) ->
@@ -4878,7 +4939,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (* Array load [T; N]: type inference records the ValueFacts bounds
          decision for this exact index expression. An unsafe access remains
          an explicit "trust me" when that proof is absent. *)
-      let load_from_array ?(is_volatile = false) elem_ty n arr_ptr =
+      let load_from_array ~is_volatile elem_ty n (Place (arr_ptr, arr_align)) =
         let checker_proven =
           Hashtbl.mem Type_inf.array_index_proven_in_bounds_at idx.loc
           || Hashtbl.mem Type_inf.arithmetic_array_index_proven_at (!current_runtime_bounds_key, idx.loc) in
@@ -4888,6 +4949,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         let arr_ll = array_type (ltype_of_ast elem_ty) n in
         let zero   = const_int (i32_type context) 0 in
         let ep = build_in_bounds_gep arr_ll arr_ptr [|zero; idx_v|] "idx_ptr" builder in
+        let place = Place (ep, element_place_align arr_align elem_ty) in
         match elem_ty with
         | TypeNamed sname when Hashtbl.mem enum_underlying sname ->
             (* Enum array element: load the integer value (unlike struct,
@@ -4901,14 +4963,16 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                crashing the compiler instead of miscompiling. *)
             let ut = Hashtbl.find enum_underlying sname in
             let v  = build_load (ltype_of_ast ut) ep "idx_val" builder in
+            align_access e.loc elem_ty place false v;
             (elem_ty, v)
         | TypeNamed _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
+            align_access e.loc elem_ty place false v;
             (elem_ty, v)
         | _ ->
             let v = build_load (ltype_of_ast elem_ty) ep "idx_val" builder in
             (* An io struct's register array (#637 step A). *)
-            if is_volatile then set_volatile true v;
+            align_access e.loc elem_ty place is_volatile v;
             (elem_ty, to_arith_width elem_ty v)
       in
       let load_through_ptr elem_ty ptr_v is_volatile =
@@ -4951,7 +5015,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       in
       (match storage with
        | IdxArray (elem_ty, n, arr_place, is_volatile) ->
-           load_from_array ~is_volatile elem_ty n (place_ptr arr_place)
+           load_from_array ~is_volatile elem_ty n arr_place
        | IdxSlice (elem_ty, min_len, fat) ->
            load_from_slice elem_ty min_len (value_ll fat)
        | IdxPtr (elem_ty, ptr_v, is_volatile) ->
@@ -5159,7 +5223,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       in
       (match resolve_index_storage ~op:"SliceOf" locals base with
        | IdxSlice (el, m, fat) -> sub_of_slice el m (value_ll fat)
-       | IdxArray (el, n, place, _) -> sub_of_array el n (place_ptr place)
+       | IdxArray (el, n, place, _) ->
+           require_place_align e.loc "a slice of this array" el place;
+           sub_of_array el n (place_ptr place)
        | IdxPtr (el, ptr_v, _is_volatile) -> sub_of_ptr el (value_ll ptr_v))
 
   | Unsafe e1 ->
@@ -5943,7 +6009,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let tag_ptr = build_struct_gep (ltype_of_ast value_ty)
         (place_ptr field_place) 0 (fname ^ ".tag.ptr") builder in
       let tag = build_load (i32_type context) tag_ptr (fname ^ ".tag") builder in
-      if is_volatile then set_volatile true tag;
+      align_access e.loc TypeI32 field_place is_volatile tag;
       (TypeBool, build_icmp Icmp.Ne tag (const_int (i32_type context) 0)
          (fname ^ ".full") builder)
 
@@ -5975,9 +6041,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          slot, matching ordinary left-to-right call evaluation. *)
       let old_value = build_load (ltype_of_ast value_ty) field_ptr
         (fname ^ ".stable_old") builder in
-      if is_volatile then set_volatile true old_value;
+      align_access e.loc value_ty field_place is_volatile old_value;
       let store = build_store (coerce ~src replacement_v value_ty) field_ptr builder in
-      if is_volatile then set_volatile true store;
+      align_access e.loc value_ty field_place is_volatile store;
       (value_ty, old_value)
 
   | Call ("guarded_ref", [_; place]) ->
@@ -5994,24 +6060,23 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       (* No authority value escapes or executes. Compute a checked inline
          destination even inside unsafe; the RHS keeps its ordinary context. *)
       let previous = !unsafe_depth in
-      let ty, ptr, volatile = Fun.protect
+      let ty, stored, volatile = Fun.protect
           ~finally:(fun () -> unsafe_depth := previous)
           (fun () ->
             unsafe_depth := 0;
             match place.desc with
             | FieldGet (base, field) ->
                 (match gen_field_access locals base field with
-                 | FieldPlace (ty, p, io) -> ty, place_ptr p, io
+                 | FieldPlace (ty, p, io) -> ty, p, io
                  | FieldValue _ -> raise (Error "BUG: stopped_store temporary"))
             | Index (base, index) ->
-                let ty, p, io = gen_index_place locals base index place.loc in
-                ty, place_ptr p, io
+                gen_index_place locals base index place.loc
             | _ -> raise (Error "BUG: invalid stopped_store place")) in
       let target = match ty with TypeIo t -> t | t -> t in
       let src, v = gen_expr ~expected_ty:target locals value in
-      let store = build_store (coerce ~src v target) ptr builder in
-      if volatile || (match ty with TypeIo _ -> true | _ -> false)
-      then set_volatile true store;
+      let store = build_store (coerce ~src v target) (place_ptr stored) builder in
+      align_access place.loc target stored
+        (volatile || (match ty with TypeIo _ -> true | _ -> false)) store;
       (TypeVoid, const_null (i1_type context))
 
   | Call ("src_loc", []) ->
@@ -6521,7 +6586,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            in
            let elem_ty_hint = peek_index_elem_ty locals base in
            let (src, rhs_v) = gen_expr ?expected_ty:elem_ty_hint locals rhs in
-           let store_to_array ?(is_volatile = false) elem_ty n arr_ptr =
+           let store_to_array ~is_volatile elem_ty n (Place (arr_ptr, arr_align)) =
              let checker_proven =
                Hashtbl.mem Type_inf.array_index_proven_in_bounds_at idx.loc
           || Hashtbl.mem Type_inf.arithmetic_array_index_proven_at (!current_runtime_bounds_key, idx.loc) in
@@ -6533,7 +6598,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              let zero   = const_int (i32_type context) 0 in
              let ep = build_in_bounds_gep arr_ll arr_ptr [|zero; idx_v|] "idx_ptr" builder in
              let inst = build_store (coerce ~src rhs_v elem_ty) ep builder in
-             if is_volatile then set_volatile true inst
+             align_access e.loc elem_ty
+               (Place (ep, element_place_align arr_align elem_ty)) is_volatile inst
            in
            let store_through_ptr elem_ty ptr_v is_volatile =
              let ep = build_gep (ltype_of_ast elem_ty) ptr_v [|idx_v|] "idx_ptr" builder in
@@ -6556,7 +6622,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            in
            (match storage with
             | IdxArray (elem_ty, n, arr_place, is_volatile) ->
-                store_to_array ~is_volatile elem_ty n (place_ptr arr_place)
+                store_to_array ~is_volatile elem_ty n arr_place
             | IdxSlice (elem_ty, min_len, fat) ->
                 store_to_slice elem_ty min_len (value_ll fat)
             | IdxPtr (elem_ty, ptr_v, is_volatile) ->
@@ -6572,8 +6638,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
            in
            let (src, val_v) = gen_expr ~expected_ty:field_ty locals rhs in
            let inst = build_store (coerce ~src val_v field_ty) (place_ptr place) builder in
-           if through_io || (match field_ty with TypeIo _ -> true | _ -> false)
-           then set_volatile true inst;
+           align_access e.loc
+             (match field_ty with TypeIo t -> t | t -> t) place
+             (through_io || (match field_ty with TypeIo _ -> true | _ -> false)) inst;
            (TypeVoid, const_null (i1_type context))
        | _ ->
            raise (Error "BUG: not an assignable expression (should have been rejected by type_inf.ml)"))
@@ -6614,47 +6681,52 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
   match base_expr.desc with
   | Call ("guarded_ref", [_; place]) -> gen_field_access locals place fname
   | _ ->
-  let (base_ty, base_v, inherited_volatile) = match base_expr.desc with
+  let (base_ty, base_v, base_align, inherited_volatile) = match base_expr.desc with
     | Deref inner ->
         let (ty, value) = gen_expr locals inner in
         (match ty with
          | TypePtr (TypeSlice _ as slice_ty)
          | TypeRef (TypeSlice _ as slice_ty)
          | TypeRefMut (TypeSlice _ as slice_ty) ->
-             let fat = load_place ~name:"slice_field" slice_ty (Place value) false in
-             (slice_ty, value_ll fat, false)
-         | _ -> (ty, value, snd (pointee_access inner.loc ty)))
+             let fat = load_place ~name:"slice_field" inner.loc slice_ty
+                 (Place (value, None)) false in
+             (slice_ty, value_ll fat, None, false)
+         | _ -> (ty, value, None, snd (pointee_access inner.loc ty)))
     | FieldGet (parent, parent_field) ->
         (match gen_field_access locals parent parent_field with
          | FieldPlace ((TypeSlice _ as ty), place, is_volatile) ->
-             let fat = load_place ~name:parent_field ty place is_volatile in
-             (ty, value_ll fat, is_volatile)
-         | FieldPlace (ty, place, is_volatile) ->
-             (ty, place_ptr place, is_volatile)
-         | FieldValue (ty, value) -> (ty, value_ll value, false))
+             let fat = load_place ~name:parent_field base_expr.loc ty place
+                 is_volatile in
+             (ty, value_ll fat, None, is_volatile)
+         | FieldPlace (ty, Place (ptr, align), is_volatile) ->
+             (ty, ptr, align, is_volatile)
+         | FieldValue (ty, value) -> (ty, value_ll value, None, false))
     | Index (indexed_base, index) ->
         let (ty, place, is_volatile) =
           gen_index_place locals indexed_base index base_expr.loc in
         (match ty with
          | TypeSlice _ ->
-             let fat = load_place ~name:"indexed_slice" ty place is_volatile in
-             (ty, value_ll fat, is_volatile)
-         | _ -> (ty, place_ptr place, is_volatile))
+             let fat = load_place ~name:"indexed_slice" base_expr.loc ty place
+                 is_volatile in
+             (ty, value_ll fat, None, is_volatile)
+         | _ ->
+             let Place (ptr, align) = place in
+             (ty, ptr, align, is_volatile))
     | Var name ->
         (match local_find_opt locals name with
          | Some (Mut (((TypeNamed _ | TypeIndexed _) as ty), ptr)) ->
-             (ty, ptr, false)
+             (ty, ptr, None, false)
          | Some _ ->
              let (ty, value) = gen_expr locals base_expr in
-             (ty, value, false)
+             (ty, value, None, false)
          | None ->
              (match Hashtbl.find_opt global_vars name with
               | Some (((TypeNamed _ | TypeIndexed _) as ty), ptr) ->
-                  (ty, ptr, false)
+                  (ty, ptr, None, false)
               | _ -> let (ty, value) = gen_expr locals base_expr in
-                     (ty, value, false)))
+                     (ty, value, None, false)))
     | _ -> let (ty, value) = gen_expr locals base_expr in
-           (ty, value, false)
+           (ty, value, None, false)
   in
   match base_ty, fname with
   | TypeSlice _, "len" ->
@@ -6670,7 +6742,9 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         let field_ptr = build_in_bounds_gep llty base_v
           [| const_int (i32_type context) 0; const_int (i32_type context) idx |]
           (fname ^ "_ptr") builder in
-        FieldPlace (field_ty, Place field_ptr, false)
+        FieldPlace (field_ty,
+          Place (field_ptr, field_place_align base_align (TypeNamed sname) llty idx),
+          false)
       end
   | _ ->
       let (sname, through_io) = match base_ty with
@@ -6709,7 +6783,9 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         let field_ptr = build_in_bounds_gep block_llty block_ptr
           [| const_int (i32_type context) 0; const_int (i32_type context) idx |]
           (fname ^ "_reg") builder in
-        FieldPlace (field_ty, Place field_ptr, true)
+        FieldPlace (field_ty,
+          Place (field_ptr, field_place_align None (TypeNamed block) block_llty idx),
+          true)
       end else
       let (idx, field_ty) = field_info sname fname in
       let llty = Hashtbl.find struct_lltypes sname in
@@ -6724,21 +6800,25 @@ and gen_field_access locals (base_expr : Ast.expr) (fname : string)
         in
         (* An io struct is a register block: every field access is
            volatile, however the struct was reached (#637 step A). *)
-        FieldPlace (field_ty, Place field_ptr,
+        FieldPlace (field_ty,
+                    Place (field_ptr, field_place_align base_align
+                             (TypeNamed sname) llty idx),
                     through_io || Io_struct_registry.is_io sname)
       end
 
-and field_access_value ~decay access name : Ast.type_expr * llvalue =
+and field_access_value ~decay loc access name : Ast.type_expr * llvalue =
   match access with
   | FieldValue (ty, value) -> (ty, value_ll value)
   | FieldPlace (TypeArray (elem_ty, n), place, _) when decay ->
+      require_place_align loc
+        (Printf.sprintf "a pointer or slice to array field '%s'" name) elem_ty place;
       let arr_ty = array_type (ltype_of_ast elem_ty) n in
       let zero = const_int (i32_type context) 0 in
       let ptr = build_in_bounds_gep arr_ty (place_ptr place) [| zero; zero |]
         (name ^ "_decay") builder in
       (TypePtr elem_ty, ptr)
   | FieldPlace (ty, place, is_volatile) ->
-      let value = load_place ~name ty place is_volatile |> value_ll in
+      let value = load_place ~name loc ty place is_volatile |> value_ll in
       let value_ty = match ty with TypeIo inner -> inner | _ -> ty in
       (value_ty, value)
 
@@ -6770,9 +6850,10 @@ and gen_index_place locals (base : Ast.expr) (idx : Ast.expr) loc
       else if needs_check then note_unsafe_use ();
       let arr_ty = array_type (ltype_of_ast elem_ty) n in
       let zero = const_int (i32_type context) 0 in
-      let ptr = build_in_bounds_gep arr_ty (place_ptr array_place)
+      let Place (array_ptr, array_align) = array_place in
+      let ptr = build_in_bounds_gep arr_ty array_ptr
         [| zero; idx_v |] "idx_ptr" builder in
-      (elem_ty, Place ptr, is_volatile)
+      (elem_ty, Place (ptr, element_place_align array_align elem_ty), is_volatile)
   | IdxSlice (elem_ty, min_len, fat_value) ->
       let fat = value_ll fat_value in
       let proven =
@@ -6787,11 +6868,11 @@ and gen_index_place locals (base : Ast.expr) (idx : Ast.expr) loc
       else if not proven then note_unsafe_use ();
       let ptr = build_gep (ltype_of_ast elem_ty) (slice_ptr fat)
         [| idx_v |] "idx_ptr" builder in
-      (elem_ty, Place ptr, false)
+      (elem_ty, Place (ptr, None), false)
   | IdxPtr (elem_ty, ptr_value, is_volatile) ->
       let ptr = build_gep (ltype_of_ast elem_ty) (value_ll ptr_value)
         [| idx_v |] "idx_ptr" builder in
-      (elem_ty, Place ptr, is_volatile)
+      (elem_ty, Place (ptr, None), is_volatile)
 
 (* GitHub issue #217: resolve an Index/SliceOf base -- a bare variable
    (the ONLY shape possible before this issue; exact same lookup/error
@@ -6809,7 +6890,7 @@ and resolve_index_storage ~op locals (base : Ast.expr) : index_storage =
   | Ast.Var id ->
       (match local_find_opt locals id with
        | Some (Mut (TypeArray (elem_ty, n), ptr)) ->
-           IdxArray (elem_ty, n, Place ptr, false)
+           IdxArray (elem_ty, n, Place (ptr, None), false)
        | Some (Mut (TypeSlice (elem_ty, m, acc), alloca_ptr)) ->
            let fat = build_load (ltype_of_ast (TypeSlice (elem_ty, m, acc))) alloca_ptr id builder in
            IdxSlice (elem_ty, effective_slice_min id m, Value fat)
@@ -6834,7 +6915,7 @@ and resolve_index_storage ~op locals (base : Ast.expr) : index_storage =
        | None ->
            (match Hashtbl.find_opt global_vars id with
             | Some (TypeArray (elem_ty, n), gptr) ->
-                IdxArray (elem_ty, n, Place gptr, false)
+                IdxArray (elem_ty, n, Place (gptr, None), false)
             | Some (TypeSlice (elem_ty, m, acc), gptr) ->
                 let fat = build_load (ltype_of_ast (TypeSlice (elem_ty, m, acc))) gptr id builder in
                 IdxSlice (elem_ty, effective_slice_min id m, Value fat)
@@ -6856,14 +6937,14 @@ and resolve_index_storage ~op locals (base : Ast.expr) : index_storage =
            (* A register array in an io struct stays volatile per element. *)
            IdxArray (elem_ty, n, place, is_volatile)
        | FieldPlace (TypeSlice (elem_ty, m, _) as ty, place, is_volatile) ->
-           IdxSlice (elem_ty, m, load_place ~name:fname ty place is_volatile)
+           IdxSlice (elem_ty, m, load_place ~name:fname base.loc ty place is_volatile)
        | FieldPlace ((TypePtr (TypeIo elem_ty)
                     | TypeAlignedPtr (_, TypeIo elem_ty)) as ty,
                     place, is_volatile) ->
-           IdxPtr (elem_ty, load_place ~name:fname ty place is_volatile, true)
+           IdxPtr (elem_ty, load_place ~name:fname base.loc ty place is_volatile, true)
        | FieldPlace ((TypePtr elem_ty | TypeAlignedPtr (_, elem_ty)) as ty,
                     place, is_volatile) ->
-           IdxPtr (elem_ty, load_place ~name:fname ty place is_volatile, false)
+           IdxPtr (elem_ty, load_place ~name:fname base.loc ty place is_volatile, false)
        | FieldValue (TypeSlice (elem_ty, m, _), fat) ->
            IdxSlice (elem_ty, m, fat)
        | FieldValue (TypePtr (TypeIo elem_ty), ptr_v)
