@@ -3629,3 +3629,20 @@ lib/generic_scope.ml names the types that its last arm took. The Makefile
 changes are a check target and the prerequisites of the linux_user objects.
 `main.o` and `main-production.o` of both arm64 kernels are byte for byte those
 of 95ec0f594, so the measurement of stack-kernel-10 above stands.
+
+## 2026-12-25: #2140, the M4 line and the compiler source check joined (linked images)
+
+Against eb9696011, in bytes of llvm-size:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | +880 | 0 | 0 |
+| QEMU production | +688 | 0 | 0 |
+| RPi5 test | +800 | 0 | 0 |
+| RPi5 production | +608 | 0 | 0 |
+| riscv32 core | +140 | 0 | 0 |
+
+These are the figures that the branches measured alone: region_pool_grow's
+checks on arm64, and on riscv32 those (832) less the generation word (544) and
+the SIE instructions (148). The allocator starts at the same address in each
+arm64 image. The deepest static paths are the same as before the join. Adopted.
