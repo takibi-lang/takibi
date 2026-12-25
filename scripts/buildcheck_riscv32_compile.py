@@ -690,6 +690,10 @@ ARCH_ROOTS = [
     # Slice 24: the rv32 numbers onto the dispatcher's.
     (["kernel/arch/riscv/kernel/syscall_number.tkb"],
      "kernel/arch/riscv/kernel/syscall_number.tkb"),
+    # #1711: how many blocks kernel/drivers/block/block_store.tkb keeps, none
+    # here. The store itself is in CORE_SET, behind the block device's lock.
+    (["kernel/arch/riscv/kernel/block_store_size.tkb"],
+     "kernel/arch/riscv/kernel/block_store_size.tkb"),
 ]
 # Roots whose closure uses region built-ins (IoHandle), compiled with
 # --regions and the harness's +m,+a as the kernel images are (the region
