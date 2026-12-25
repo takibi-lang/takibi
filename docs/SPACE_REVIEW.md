@@ -3507,14 +3507,15 @@ kernel's network probes spill and reload it.
 
 ## 2026-12-25: calls of extern functions stand in unsafe (#2137)
 
-`unsafe` marks, inline wrappers and renamed assembly symbols. The 182 recorded
-compile commands of the arm64, riscv32 and linux_user builds that need no
-generated source copy were run on the tree before and after. In every optimized
-object each function that existed before has the same instructions; the line
-numbers that `src_loc()` passes are the one difference, in two EL0 programs. An
+`unsafe` marks, inline wrappers and renamed assembly symbols. The 189 recorded
+compile commands of the arm64, riscv32 and linux_user builds were run on the
+tree before and after. In the optimized objects each function that existed
+before has the same instructions, with two kinds of constant changed: the line
+numbers that `src_loc()` passes in two EL0 programs, and the length of the
+embedded file system `ext2.tkz` in two functions of the RPi5 objects. An
 object gains the out-of-line body of its wrappers, 1264 bytes of text in the
-QEMU `main.o`, which `--gc-sections` removes from the kernel. The EL0 payload
-is linked whole and grows by 272 bytes. In the `-g` image 34
-functions differ, because an argument is a named local there, and the frames of
-16 of them grow by 16 bytes. No
-data, bss, storage or allocation class changes.
+QEMU `main.o`, which `--gc-sections` removes from the kernel. The object of the
+EL0 payload grows by 272 bytes, and `ext2.tkz`, which holds the programs, by
+160. In the `-g` image 34 more functions differ, because an argument is a
+named local there, and the frames of 16 of them grow by 16 bytes. No data, bss
+or allocation class changes.
