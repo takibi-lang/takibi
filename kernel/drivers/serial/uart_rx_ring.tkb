@@ -123,6 +123,29 @@ fn kernel_uart_rx_queued(state: borrow &mut UartRxState) -> usize {
     return KERNEL_UART_RX_CAPACITY - tail + head;
 }
 
+// What FIONREAD answers. A canonical reader can take only committed lines,
+// and the EOF that ended one is a mark, not a byte, so neither an unfinished
+// line nor an EOF counts (Linux n_tty's inq_canon).
+fn kernel_uart_rx_readable(state: borrow &mut UartRxState,
+        marks: borrow [u8; KERNEL_UART_RX_CAPACITY..]) -> {0..<KERNEL_UART_RX_CAPACITY as usize} {
+    let tail: usize = state.tail;
+    let queued: usize = kernel_uart_rx_queued(state);
+    let mut bytes: usize = 0;
+    let mut committed: usize = 0;
+    for offset: usize in 0..<KERNEL_UART_RX_CAPACITY {
+        if (offset < queued) {
+            let index: usize = (tail + offset) % KERNEL_UART_RX_CAPACITY;
+            if (index < KERNEL_UART_RX_CAPACITY) {
+                if (marks[index] != 2) { bytes = bytes + 1; }
+                if (marks[index] != 0) { committed = bytes; }
+            }
+        }
+    }
+    if (state.canonical == false) { committed = queued; }
+    if (committed < KERNEL_UART_RX_CAPACITY) { return committed; }
+    return 0;
+}
+
 private fn kernel_uart_rx_count_drop() -> UartRxPushResult {
     atomic_word_fetch_add(&kernel_uart_rx_dropped, 1);
     return UartRxPushResult::Dropped;
