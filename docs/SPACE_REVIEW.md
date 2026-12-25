@@ -3230,3 +3230,11 @@ that build or read network headers, which are packed and start at any address,
 take bytes for a word; the core image and the slides image are 92 bytes of text
 smaller, because loading bytes in wire order also saves the swap. No data or BSS
 changes. Adopted.
+
+## #2531, #2530 and #2537: user words, dup, iovec fields (linked images)
+
+arm64: the functions take 88 bytes of text more in all, a new one for dup and
+F_DUPFD against 136 bytes less in the dispatcher; the text of the linked files
+grows by 112 bytes (QEMU) and 320 (RPi5) with its padding. riscv32: 48 bytes of
+kernel text more. The core image also grows by 4112 bytes of read-only data,
+which is its larger embedded test program. No data or BSS changes. Adopted.
