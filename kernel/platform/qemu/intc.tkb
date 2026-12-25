@@ -29,6 +29,7 @@ use "kernel/kernel/uart_irq_affinity.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/platform/qemu/irq_source.tkb";
 use "kernel/arch/@/kernel/irq_finish.tkb";
+use "kernel/kernel/tick.tkb";
 
 // GitHub issue #1013: written once from the boot DTB, read by every
 // interrupt afterwards (kernel/lib/boot_once.tkb).

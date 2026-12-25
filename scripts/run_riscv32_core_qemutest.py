@@ -283,12 +283,16 @@ FAMILY_PLANTS = [
      {"kernel/kernel/syscall.tkb": (
          "        kernel_process_current_suspend_mask_install(mask);\n"
          "        masked = true;", "")},
-     b"family: pselect6 sleeps failed at 15\n"),
+     # SIGUSR2 ends the call early: EINTR still, but too much time is left.
+     b"family: pselect6 sleeps failed at 16\n"),
+    # The call's return would put the mask back too (signal_deliver), so both go.
     ("kept-mask", "a pselect6 that keeps its own mask after a wake",
-     {"kernel/kernel/syscall.tkb": (
-         "        if (count != 0) {\n"
-         "            if (masked) { kernel_process_current_suspend_mask_restore(); }",
-         "        if (count != 0) {")},
+     {"kernel/kernel/syscall.tkb": [
+         ("        if (count != 0) {\n"
+          "            if (masked) { kernel_process_current_suspend_mask_restore(); }",
+          "        if (count != 0) {"),
+         ("            if (at_return == false) { kernel_process_current_suspend_mask_restore(); }\n",
+          "")]},
      b"family: pselect6 sleeps failed at 7\n"),
     ("late-timeout", "a pselect6 whose timeout does not end its sleep",
      {"kernel/kernel/syscall.tkb": (

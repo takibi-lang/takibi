@@ -53,6 +53,7 @@ use "kernel/platform/rpi5/xhci_irq_affinity.tkb";
 use "kernel/arch/@/kernel/gicv2.tkb";
 use "kernel/platform/rpi5/irq_source.tkb";
 use "kernel/arch/@/kernel/irq_finish.tkb";
+use "kernel/kernel/tick.tkb";
 
 const RP1_UART0_VECTOR: u32 = 25;
 const RPI5_UART0_GIC_INTID: u32 = 185; // 32 + (MIP0 SPI base 128 + vector 25)
