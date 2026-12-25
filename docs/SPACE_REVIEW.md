@@ -3504,3 +3504,17 @@ bytes, aligned to 1024. No allocation class is added.
 The ceiling of test-only text on QEMU rises by 520 bytes: the receive
 capability lost its two avail counters, so it travels in registers, and the
 kernel's network probes spill and reload it.
+
+## 2026-12-25: calls of extern functions stand in unsafe (#2137)
+
+`unsafe` marks, inline wrappers and renamed assembly symbols. The 182 recorded
+compile commands of the arm64, riscv32 and linux_user builds that need no
+generated source copy were run on the tree before and after. In every optimized
+object each function that existed before has the same instructions; the line
+numbers that `src_loc()` passes are the one difference, in two EL0 programs. An
+object gains the out-of-line body of its wrappers, 1264 bytes of text in the
+QEMU `main.o`, which `--gc-sections` removes from the kernel. The EL0 payload
+is linked whole and grows by 272 bytes. In the `-g` image 34
+functions differ, because an argument is a named local there, and the frames of
+16 of them grow by 16 bytes. No
+data, bss, storage or allocation class changes.
