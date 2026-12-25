@@ -13166,10 +13166,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* GitHub issue #2519: a new static name has no value, so `T[SIZE]` would
      accept every index and not only the constant's. *)
   let refuse_constant_as_static loc name =
-    if Const_env.mem name then raise (TypeError (loc, Printf.sprintf
-      "'%s' is a constant, and a static argument does not read it: here the \
-       name would bind a new static parameter, which any index matches; \
-       write the number, or use another name (GitHub issue #2519)" name)) in
+    if Const_env.mem name then
+      raise (TypeError (loc, Const_env.not_a_static_name name)) in
   (* A static parameter that a declaration names with its sort. *)
   let bind_static loc name sort =
     refuse_constant_as_static loc name;
@@ -14143,6 +14141,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
              raise (TypeError (f.def_loc,
                "stable owner containers cannot be returned by value"))
          | None -> Option.iter (validate_nonparam_type f.def_loc) f.ret_type);
+        let rec refuse_constants = function
+          | Ast.StaticName name -> refuse_constant_as_static f.def_loc name
+          | Ast.StaticAdd (a, b) | Ast.StaticSub (a, b) | Ast.StaticMul (a, b) ->
+              refuse_constants a; refuse_constants b
+          | Ast.StaticInt _ | Ast.StaticEnum _ | Ast.StaticGlobal _ -> () in
+        List.iter (fun (a, _, b) -> refuse_constants a; refuse_constants b)
+          f.where_clauses;
         allow_implicit_static := false;
         List.iter validate_stmt_types f.body
     | Ast.ExternFuncDef (name, params, ret, effects, eloc) ->

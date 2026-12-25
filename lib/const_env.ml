@@ -71,6 +71,13 @@ let find_exact name = Hashtbl.find_opt table name
    native int is one too, so [find name <> None] does not answer this. *)
 let mem name = Hashtbl.mem table name
 
+(* GitHub issue #2519: the refusal of a constant's name where a static name is
+   bound or used. *)
+let not_a_static_name name = Printf.sprintf
+  "'%s' is a constant, and a static argument does not read it: here the \
+   name would bind a new static parameter, which any index matches; \
+   write the number, or use another name (GitHub issue #2519)" name
+
 (* The value when a native int holds it. None sends every caller to its
    conservative case. *)
 let find name = Option.bind (find_exact name) Exact_int.to_int

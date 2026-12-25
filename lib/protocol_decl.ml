@@ -253,12 +253,33 @@ let check_stale_witness (d : protocol_decl) states outcomes =
       follow o.o_subject (List.map (fun p -> [ p ]) o.o_positions) None
     end) outcomes
 
+(* GitHub issue #2519: every name that a declaration binds, or takes from what
+   it bound, is a static name. The generated code would refuse a constant's
+   name only where the program reaches it, and in a file nobody wrote. The
+   region's count is the one place that reads a constant. *)
+let check_no_constant_names (d : protocol_decl) =
+  let name loc n =
+    if Const_env.mem n then fail loc "%s" (Const_env.not_a_static_name n) in
+  let refs = List.iter (fun (r : proto_ref) ->
+    List.iter (fun (a, _) -> name r.pr_loc a) r.pr_args) in
+  List.iter (fun (n, _) -> name d.proto_loc n) d.proto_params;
+  (match d.proto_region with
+   | _, _, base :: _ -> name d.proto_loc base
+   | _ -> ());
+  List.iter (function
+    | PState (r, _, _) | PInit r -> refs [ r ]
+    | PTransition (_, input, witness, _, alts, _, _) ->
+        refs (input :: Option.to_list witness @ List.map (fun a -> a.pa_state) alts)
+    | PObserve (_, subject, _, outcomes, _) -> refs (subject :: List.map fst outcomes)
+    | PProperty _ | PModel _ -> ()) d.proto_items
+
 (* Validate one declaration into the checked representation. *)
 let validate (d : protocol_decl) : t =
   let loc = d.proto_loc in
   let _, _, idx = d.proto_region in
   if List.length idx <> 2 then
     fail loc "protocol '%s' must retain region(T)[base, length]" d.proto_name;
+  check_no_constant_names d;
   let states = List.filter_map (function
     | PState (r, attrs, fields) ->
         List.iter (fun (a, fresh) ->

@@ -1522,9 +1522,10 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
   do not add fields or ABI words. Unbound static names in function signatures
   are implicitly universally quantified and instantiated freshly per call.
 - The name of a constant is refused as a static name (GitHub issue #2519), in
-  a signature, in `exists` and as a declared static parameter. `T[SIZE]` would
-  bind a new name and accept every index, not only the constant's value. Write
-  the number.
+  a signature, its `where` clause, in `exists`, as a declared static parameter
+  and as a name in a `protocol` (whose region count alone reads a constant).
+  `T[SIZE]` would bind a new name and accept every index, not only the
+  constant's value. Write the number.
 - Integer literals have their literal static identity. Reusing one immutable
   runtime variable preserves one hidden rigid identity; two independent
   unknown runtime expressions receive distinct identities. Slice 1 does not

@@ -47798,6 +47798,18 @@ affine struct U[n: usize] { private id: usize @ n; }|} ~after:"" [
       Some "'SIZE' is a constant";
     "exists in a payload", "variant V { A(exists SIZE: usize. U[SIZE]); B; }",
       Some "'SIZE' is a constant";
+    "a private view's own parameter", "private linear view V[SIZE: usize];",
+      Some "'SIZE' is a constant";
+    "an ordinary struct's own parameter", "struct V[SIZE: usize] { id: usize @ SIZE; }",
+      Some "'SIZE' is a constant";
+    "a function type", "fn f(g: fn(borrow U[SIZE])) {}", Some "'SIZE' is a constant";
+    "a generic variant's payload",
+      "generic variant V(X: type) { N; J(X); K(exists SIZE: usize. U[SIZE]); }\n\
+       fn f(m: sink V(u8)) {}", Some "'SIZE' is a constant";
+    "a pointer's address name", "fn f(p: *u8 @ SIZE) {}", Some "'SIZE' is a constant";
+    "a where clause", "fn f(i: usize @ k) where k < SIZE {}", Some "'SIZE' is a constant";
+    "a sum in a where clause", "fn f(i: usize @ k) where k + SIZE <= 9 {}",
+      Some "'SIZE' is a constant";
     "control: the number", "fn f(t: sink T[8]) { let c = t.id; }", None;
     "control: a new name", "fn f(t: sink T[size]) { let c = t.id; }", None;
     "control: the constant in an array and a bound",
@@ -47811,6 +47823,24 @@ affine struct U[n: usize] { private id: usize @ n; }|} ~after:"" [
         let program, generated = Protocol_decl.extract (parse source) in
         ignore program;
         if generated = [] then Alcotest.fail "nothing generated") ]
+  @ List.map (fun (label, inst, base, state, used) ->
+      Alcotest.test_case ("#2519 a protocol: " ^ label) `Quick (fun () ->
+        let source = Printf.sprintf "const RING_BYTES: usize = 64;
+          const SIZE: usize = 8;
+          protocol Ring[%s: usize] retains region(u8)[%s, RING_BYTES] {
+            state Ready access write; state Busy[%s] access write; init Ready;
+            transition go(Ready) -> Busy[fresh r];
+            transition back(Busy[%s]) -> Ready;
+            property disjoint; model cells 2; }" inst base state used in
+        match Protocol_decl.extract (parse source) with
+        | _ -> Alcotest.fail "accepted"
+        | exception Types.TypeError (_, message) ->
+            Alcotest.(check bool) message true
+              (contains_substring message "'SIZE' is a constant")))
+      [ "its own parameter", "SIZE", "b", "r", "r";
+        "the region's name", "inst", "SIZE", "r", "r";
+        "a state's parameter", "inst", "b", "SIZE", "r";
+        "a transition's argument", "inst", "b", "r", "SIZE" ]
 
 (* GitHub issue #2104: an affine value is read once, or not at all. *)
 let owner_memory_tests =
