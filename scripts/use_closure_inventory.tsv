@@ -1047,8 +1047,6 @@ ref	kernel/platform/rpi5/usb_xhci.tkb	timer_tick_period	fn	kernel/arch/arm64/ker
 ref	kernel/platform/rpi5/usb_xhci.tkb	workload_profile_interrupt_wait	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/platform/rpi5/usb_xhci_bus.tkb	BlockDeviceGuard	type	kernel/drivers/block/device_lock.tkb
 ref	kernel/platform/rpi5/usb_xhci_bus.tkb	block_device_lock	global	kernel/drivers/block/device_lock.tkb
-ref	kernel/platform/rpi5/usb_xhci_bus.tkb	boot_once_get	fn	kernel/lib/boot_once.tkb
-ref	kernel/platform/rpi5/usb_xhci_bus.tkb	rp1_dma_pci_offset	global	kernel/platform/rpi5/pcie.tkb
 ref	kernel/platform/rpi5/usb_xhci_bus.tkb	rp1_xhci_op	global	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_xhci_dma.tkb	BlockDeviceGuard	type	kernel/drivers/block/device_lock.tkb
 ref	kernel/platform/rpi5/usb_xhci_dma.tkb	MSC_MAX_TRANSFER_SECTORS	const	kernel/platform/rpi5/usb_xhci.tkb
@@ -1075,7 +1073,6 @@ ref	kernel/platform/rpi5/usb_xhci_dtb.tkb	fdt_find_compatible_pcie_reg_at	fn	ker
 ref	kernel/platform/rpi5/usb_xhci_dtb.tkb	rp1_usbhost0_base	global	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_xhci_dtb.tkb	rp1_usbhost0_dtb_status	global	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_xhci_rings.tkb	BlockDeviceGuard	type	kernel/drivers/block/device_lock.tkb
-ref	kernel/platform/rpi5/usb_xhci_rings.tkb	Trb	type	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_xhci_rings.tkb	XhciEventWant	type	kernel/drivers/usb/xhci_event_match.tkb
 ref	kernel/platform/rpi5/usb_xhci_rings.tkb	block_device_lock	global	kernel/drivers/block/device_lock.tkb
 ref	kernel/platform/rpi5/usb_xhci_rings.tkb	kernel_invariant_stop	fn	kernel/arch/arm64/kernel/cpu_stop_extern.tkb

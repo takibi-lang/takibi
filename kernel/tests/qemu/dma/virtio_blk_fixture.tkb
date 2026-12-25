@@ -15,6 +15,14 @@ io struct DmaFixtureRegs {
     queue_device_low: u32 at 0xA0;
     queue_device_high: u32 at 0xA4;
 }
+// A descriptor as the device reads it: the address is a number here. The
+// driver's own type does not give one.
+struct packed DmaFixtureDesc {
+    addr: usize;
+    len: u32;
+    flags: u16;
+    next: u16;
+}
 let mut dma_fixture_register_file: [AtomicWord; 64];
 let mut dma_fixture_net_register_file: [AtomicWord; 64];
 let mut dma_fixture_registers: IoHandle(DmaFixtureRegs);
@@ -55,9 +63,9 @@ fn dma_fixture_notify() !{unsafe} {
     let mode: usize = atomic_word_load(&dma_fixture_mode);
     if (mode == 0 || mode == 3 || mode == 4) {
         // Like a device, find the rings from the queue address registers.
-        let descs: *VirtioBlkDesc = unsafe {
+        let descs: *DmaFixtureDesc = unsafe {
             dma_fixture_register_address(dma_fixture_registers.queue_desc_low,
-                                         dma_fixture_registers.queue_desc_high) as *VirtioBlkDesc };
+                                         dma_fixture_registers.queue_desc_high) as *DmaFixtureDesc };
         let status: *io u8 = unsafe { descs[2].addr as *io u8 };
         let mut response: u8 = 0;
         if (mode == 0) { response = 1; }

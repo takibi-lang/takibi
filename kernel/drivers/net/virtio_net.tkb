@@ -144,7 +144,7 @@ private fn net_rx_packet(held: sink NetRxRetained[pb, po],
 }
 
 struct packed VirtqDesc {
-    addr: usize;
+    addr: VirtioDmaAddress;
     len: u32;
     flags: u16;
     next: u16;
@@ -220,7 +220,7 @@ struct VirtioNetQueueStorage {
     private queues: [VirtqNetQueue; 2] guarded_by(block_device_lock);
 }
 private let mut virtio_net_queues: VirtioNetQueueStorage align(64);
-// The used rings' addresses as programmed (RX, TX), for DDB and the native
+// The used rings' CPU addresses (RX, TX), for DDB and the native
 // fixture's stand-in device.
 let mut virtio_net_used_addr: [AtomicWord; 2];
 // The pool slot whose buffer each RX descriptor holds (VIRTIO_PKT_NONE
@@ -301,8 +301,9 @@ private fn virtio_queue_setup(guard: borrow BlockDeviceGuard[&block_device_lock]
     virtio_net_regs.queue_sel = queue as i32;
     if (virtio_net_regs.queue_num_max < QNUM as u32) { return false; }
     virtio_net_regs.queue_num = QNUM as i32;
-    let used: usize = virtio_used_go(used_queue);
-    if (used == 0) { return false; }
+    let VirtioUsedStart::Live(used) = virtio_used_go(used_queue) else {
+        VirtioUsedStart::NotReady => { return false; }
+    };
     static_assert(offsetof(VirtioNetQueueStorage, queues) == 0,
                   "queue array must retain its device address");
     static_assert(sizeof(VirtioNetQueueStorage) == 512,
@@ -313,16 +314,18 @@ private fn virtio_queue_setup(guard: borrow BlockDeviceGuard[&block_device_lock]
                   "descriptor table must start at the queue base");
     static_assert(offsetof(VirtqNetQueue, avail) == 128,
                   "avail ring must follow eight descriptors");
-    let desc: usize = (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, desc);
-    let avail: usize = (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, avail);
-    virtio_net_regs.queue_desc_low = (desc & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_desc_high = ((desc as u64) >> 32) as u32;
-    virtio_net_regs.queue_driver_low = (avail & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_driver_high = ((avail as u64) >> 32) as u32;
-    virtio_net_regs.queue_device_low = (used & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_device_high = ((used as u64) >> 32) as u32;
+    let mut desc: VirtioDmaAddress = virtio_table_address(
+        (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, desc));
+    let mut avail: VirtioDmaAddress = virtio_table_address(
+        (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, avail));
+    virtio_net_regs.queue_desc_low = virtio_dma_low(desc);
+    virtio_net_regs.queue_desc_high = virtio_dma_high(desc);
+    virtio_net_regs.queue_driver_low = virtio_dma_low(avail);
+    virtio_net_regs.queue_driver_high = virtio_dma_high(avail);
+    virtio_net_regs.queue_device_low = virtio_dma_low(used.device);
+    virtio_net_regs.queue_device_high = virtio_dma_high(used.device);
     virtio_net_regs.queue_ready = 1;
-    atomic_word_store(&virtio_net_used_addr[queue], used);
+    atomic_word_store(&virtio_net_used_addr[queue], used.cpu);
     return true;
 }
 
@@ -335,7 +338,7 @@ fn virtio_notify(queue_idx: i32) {
     virtio_net_regs.queue_notify = queue_idx;
 }
 
-fn desc_set(guard: borrow BlockDeviceGuard[&block_device_lock], queue: {0..<2 as usize}, i: {0..<8 as usize}, addr: usize, len: isize, flags: i32) {
+fn desc_set(guard: borrow BlockDeviceGuard[&block_device_lock], queue: {0..<2 as usize}, i: {0..<8 as usize}, addr: VirtioDmaAddress, len: isize, flags: i32) {
     guarded_ref(guard, virtio_net_queues.queues)[queue].desc[i].addr = addr;
     guarded_ref(guard, virtio_net_queues.queues)[queue].desc[i].len = len as u32;
     guarded_ref(guard, virtio_net_queues.queues)[queue].desc[i].flags = flags as u16;
@@ -570,7 +573,7 @@ private fn virtio_net_rx_post(guard: borrow BlockDeviceGuard[&block_device_lock]
         VirtioPktHeld::Unconfirmed(p) => { virtio_pkt_park(pool_slot, VirtioPktHeld::Unconfirmed(p)); return false; }
         VirtioPktHeld::Kept(p) => { virtio_pkt_park(pool_slot, VirtioPktHeld::Kept(p)); return false; }
     };
-    let mut address: usize = 0;
+    let mut address: VirtioDmaAddress = virtio_dma_none();
     match VirtioPkt_virtio_pkt_post_rx(free) {
         VirtioPkt_virtio_pkt_post_rx_Result::RxPosted(posted) => {
             address = virtio_pkt_rx_address(posted);
@@ -791,7 +794,7 @@ private fn net_transmit(reply: sink NetRxReplyReady[pb, po, net]) -> NetTxInFlig
     // header is all zero (no offloads are negotiated).
     let header = VirtioPkt_Filled_bytes(pkt, 0);
     for i: usize in 0..<VIRTIO_NET_HDR_LEN { header[i] = 0; }
-    let mut address: usize = 0;
+    let mut address: VirtioDmaAddress = virtio_dma_none();
     match VirtioPkt_virtio_pkt_post_tx(pkt) {
         VirtioPkt_virtio_pkt_post_tx_Result::TxPosted(posted) => {
             address = virtio_pkt_tx_address(posted);
@@ -893,7 +896,7 @@ fn net_packet_kept_resend(ready: sink NetRxCanAcquire[net], kept: sink NetPacket
         return r;
     }
     workload_profile_note_network_tx(len as usize);
-    let mut address: usize = 0;
+    let mut address: VirtioDmaAddress = virtio_dma_none();
     match VirtioPkt_virtio_pkt_post_tx(kept.pkt) {
         VirtioPkt_virtio_pkt_post_tx_Result::TxPosted(posted) => {
             address = virtio_pkt_tx_address(posted);
@@ -956,7 +959,7 @@ private fn virtio_net_send_built(r: borrow mut NetRxCanAcquire[net], slot: usize
     for i: usize in 0..<VIRTIO_NET_HDR_LEN { out[i] = 0; }
     slice_copy(out[VIRTIO_NET_HDR_LEN..<VIRTIO_NET_HDR_LEN + (safe_len as usize)],
                bytes[0..<safe_len as usize]);
-    let mut address: usize = 0;
+    let mut address: VirtioDmaAddress = virtio_dma_none();
     match VirtioPkt_virtio_pkt_send(free) {
         VirtioPkt_virtio_pkt_send_Result::TxPosted(posted) => {
             address = virtio_pkt_tx_address(posted);
@@ -971,7 +974,7 @@ private fn virtio_net_send_built(r: borrow mut NetRxCanAcquire[net], slot: usize
 
 // The doorbell for one transmit: descriptor 0 at the address its TxPosted
 // owner's span gave (virtio_pkt_tx_address).
-fn virtio_net_tx_ring(r: borrow mut NetRxCanAcquire[net], address: usize, length: usize) {
+fn virtio_net_tx_ring(r: borrow mut NetRxCanAcquire[net], address: VirtioDmaAddress, length: usize) {
     let guard = block_device_take_unaccounted();
     desc_set(guard, 1, 0, address, length as isize, 0);
     avail_ring_set(guard, 1, 0, 0);

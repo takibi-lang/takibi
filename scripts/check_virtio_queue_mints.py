@@ -3,7 +3,9 @@
 
 Ordinary CPU access uses guarded_ref. The language still permits taking a
 container's address; this repository policy closes that trusted mint to an
-exact setup body, immutable address locals and low/high MMIO sinks. It is
+exact setup body, its two virtio_table_address calls and low/high MMIO
+sinks. That a register takes only a virtio address is the compiler's
+(kernel/drivers/dma_address.tkb, #2494). It is
 not general integer noninterference, device ownership or quiescence proof.
 """
 import sys
@@ -30,8 +32,9 @@ BODY = '''{
     virtio_blk_regs.queue_sel = 0;
     if (virtio_blk_regs.queue_num_max < VIRTIO_QNUM as u32) { return false; }
     virtio_blk_regs.queue_num = VIRTIO_QNUM as i32;
-    let used: usize = virtio_used_go(VIRTIO_USED_BLK);
-    if (used == 0) { return false; }
+    let VirtioUsedStart::Live(used) = virtio_used_go(VIRTIO_USED_BLK) else {
+        VirtioUsedStart::NotReady => { return false; }
+    };
     static_assert(offsetof(VirtioBlkQueueStorage, queue) == 0,
                   "queue payload must retain its device address");
     static_assert(sizeof(VirtioBlkQueueStorage) == 256,
@@ -42,14 +45,16 @@ BODY = '''{
                   "descriptor table must start at the queue base");
     static_assert(offsetof(VirtioBlkQueue, avail) == 128,
                   "avail ring must follow eight descriptors");
-    let desc: usize = (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, desc);
-    let avail: usize = (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, avail);
-    virtio_blk_regs.queue_desc_low = (desc & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_desc_high = ((desc as u64) >> 32) as u32;
-    virtio_blk_regs.queue_driver_low = (avail & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_driver_high = ((avail as u64) >> 32) as u32;
-    virtio_blk_regs.queue_device_low = (used & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_device_high = ((used as u64) >> 32) as u32;
+    let mut desc: VirtioDmaAddress = virtio_table_address(
+        (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, desc));
+    let mut avail: VirtioDmaAddress = virtio_table_address(
+        (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, avail));
+    virtio_blk_regs.queue_desc_low = virtio_dma_low(desc);
+    virtio_blk_regs.queue_desc_high = virtio_dma_high(desc);
+    virtio_blk_regs.queue_driver_low = virtio_dma_low(avail);
+    virtio_blk_regs.queue_driver_high = virtio_dma_high(avail);
+    virtio_blk_regs.queue_device_low = virtio_dma_low(used.device);
+    virtio_blk_regs.queue_device_high = virtio_dma_high(used.device);
     virtio_blk_regs.queue_ready = 1;
     return true;
 }'''
@@ -71,8 +76,9 @@ NET_BODY = """{
     virtio_net_regs.queue_sel = queue as i32;
     if (virtio_net_regs.queue_num_max < QNUM as u32) { return false; }
     virtio_net_regs.queue_num = QNUM as i32;
-    let used: usize = virtio_used_go(used_queue);
-    if (used == 0) { return false; }
+    let VirtioUsedStart::Live(used) = virtio_used_go(used_queue) else {
+        VirtioUsedStart::NotReady => { return false; }
+    };
     static_assert(offsetof(VirtioNetQueueStorage, queues) == 0,
                   "queue array must retain its device address");
     static_assert(sizeof(VirtioNetQueueStorage) == 512,
@@ -83,16 +89,18 @@ NET_BODY = """{
                   "descriptor table must start at the queue base");
     static_assert(offsetof(VirtqNetQueue, avail) == 128,
                   "avail ring must follow eight descriptors");
-    let desc: usize = (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, desc);
-    let avail: usize = (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, avail);
-    virtio_net_regs.queue_desc_low = (desc & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_desc_high = ((desc as u64) >> 32) as u32;
-    virtio_net_regs.queue_driver_low = (avail & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_driver_high = ((avail as u64) >> 32) as u32;
-    virtio_net_regs.queue_device_low = (used & 0xFFFFFFFF) as u32;
-    virtio_net_regs.queue_device_high = ((used as u64) >> 32) as u32;
+    let mut desc: VirtioDmaAddress = virtio_table_address(
+        (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, desc));
+    let mut avail: VirtioDmaAddress = virtio_table_address(
+        (&virtio_net_queues as usize) + queue * sizeof(VirtqNetQueue) + offsetof(VirtqNetQueue, avail));
+    virtio_net_regs.queue_desc_low = virtio_dma_low(desc);
+    virtio_net_regs.queue_desc_high = virtio_dma_high(desc);
+    virtio_net_regs.queue_driver_low = virtio_dma_low(avail);
+    virtio_net_regs.queue_driver_high = virtio_dma_high(avail);
+    virtio_net_regs.queue_device_low = virtio_dma_low(used.device);
+    virtio_net_regs.queue_device_high = virtio_dma_high(used.device);
     virtio_net_regs.queue_ready = 1;
-    atomic_word_store(&virtio_net_used_addr[queue], used);
+    atomic_word_store(&virtio_net_used_addr[queue], used.cpu);
     return true;
 }"""
 NET_ACCESS = 'guarded_ref(guard, virtio_net_queues.queues)'

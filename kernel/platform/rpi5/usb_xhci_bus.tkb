@@ -3,8 +3,11 @@
 // table through its fixed bus mapping after cache writeback. This file
 // confines the address conversion and cache operation to that table.
 
+use "kernel/drivers/dma_address.tkb";
+use "kernel/drivers/usb/xhci_trb.tkb";
+
 struct XhciDcbaa {
-    private words: [u32; 65 * 2] guarded_by(block_device_lock);
+    private entries: [XhciPtr; 65] guarded_by(block_device_lock);
 }
 
 private let mut xhci_dcbaa: XhciDcbaa align(64);
@@ -12,17 +15,16 @@ private let mut xhci_dcbaa: XhciDcbaa align(64);
 // The device reads the offset-zero table after writeback. Both operations
 // need the same guard as the CPU stores. Keep the raw conversion here.
 fn xhci_dcbaa_program(guard: borrow BlockDeviceGuard[&block_device_lock]) !{unsafe} {
-    static_assert(offsetof(XhciDcbaa, words) == 0, "DCBAA words start at the device address");
-    static_assert(sizeof(XhciDcbaa) == 65 * 2 * 4, "DCBAA retains its device extent");
-    let base: usize = &xhci_dcbaa as usize;
-    let dma: usize = base + boot_once_get(&rp1_dma_pci_offset);
-    rp1_xhci_op.dcbaap_lo = (dma & 0xFFFFFFFF) as u32;
-    rp1_xhci_op.dcbaap_hi = ((dma >> 32) & 0xFFFFFFFF) as u32;
+    static_assert(offsetof(XhciDcbaa, entries) == 0, "DCBAA entries start at the device address");
+    static_assert(sizeof(XhciDcbaa) == 65 * 8, "DCBAA retains its device extent");
+    let mut dma: Rp1DmaAddress = rp1_table_address(&xhci_dcbaa as usize);
+    rp1_xhci_op.dcbaap_lo = rp1_dma_low(dma);
+    rp1_xhci_op.dcbaap_hi = rp1_dma_high(dma);
 }
 
 fn xhci_dcbaa_store(guard: borrow BlockDeviceGuard[&block_device_lock],
-        low: {0..<130 as usize}, high: {0..<130 as usize}, address: usize) !{unsafe} {
-    guarded_ref(guard, xhci_dcbaa.words)[low] = (address & 0xFFFFFFFF) as u32;
-    guarded_ref(guard, xhci_dcbaa.words)[high] = ((address >> 32) & 0xFFFFFFFF) as u32;
+        entry: {0..<65 as usize}, address: Rp1DmaAddress) !{unsafe} {
+    let mut pointer: XhciPtr = xhci_ptr(address);
+    guarded_ref(guard, xhci_dcbaa.entries)[entry] = pointer;
     unsafe { dma_prepare_tx(&xhci_dcbaa as *u8, sizeof(XhciDcbaa)); }
 }

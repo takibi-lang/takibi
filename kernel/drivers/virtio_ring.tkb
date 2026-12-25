@@ -1,6 +1,7 @@
 // Shared nominal type for virtio's modulo-2^16 queue indices.
 
 use "kernel/arch/@/kernel/barrier.tkb";
+use "kernel/drivers/dma_address.tkb";
 
 enum VirtioRingIndex: u16 { Zero = 0; _; }
 
@@ -24,12 +25,12 @@ io struct VirtioMmioRegs {
     interrupt_status: i32 at 0x60;
     interrupt_ack: i32 at 0x64;
     status: i32 at 0x70;
-    queue_desc_low: u32 at 0x80;
-    queue_desc_high: u32 at 0x84;
-    queue_driver_low: u32 at 0x90;
-    queue_driver_high: u32 at 0x94;
-    queue_device_low: u32 at 0xa0;
-    queue_device_high: u32 at 0xa4;
+    queue_desc_low: VirtioDmaLow at 0x80;
+    queue_desc_high: VirtioDmaHigh at 0x84;
+    queue_driver_low: VirtioDmaLow at 0x90;
+    queue_driver_high: VirtioDmaHigh at 0x94;
+    queue_device_low: VirtioDmaLow at 0xa0;
+    queue_device_high: VirtioDmaHigh at 0xa4;
     config_word: [u32; 2] at 0x100;
 }
 

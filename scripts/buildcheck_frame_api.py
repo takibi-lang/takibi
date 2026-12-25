@@ -25,12 +25,7 @@ RATCHET = {
         (EXPORT, "assembly ABI and reporter export of the trap frame"),
     ("kernel/arch/arm64/kernel/frame_ref.tkb", "frame_any_address"):
         (EXPORT, "assembly ABI export: the frame sp the vector restores"),
-    # Device bus addresses: written to a descriptor, never dereferenced.
-    # One mint for every device-visible address (#1162).
-    ("kernel/drivers/dma_address.tkb", "virtio_span_address"):
-        (EXPORT, "bus-address export of a DMA span to the device"),
-    ("kernel/drivers/dma_address.tkb", "rp1_span_bus_address"):
-        (EXPORT, "bus-address export of a DMA span to the device"),
+    # A device's bus addresses have types of their own (#2494).
     ("kernel/drivers/dma_address.tkb", "dma_span_cpu_address"):
         (EXPORT, "CPU physical address of a DMA span, for a DDB cache read"),
     # Physical addresses that callers turn back into access: these move to

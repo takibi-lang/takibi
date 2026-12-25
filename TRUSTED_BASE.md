@@ -569,9 +569,21 @@ rules globally.
   (`virtio_span_address`), the boot-DTB-validated `rp1_dma_pci_offset` for
   RP1's GEM and xHCI (`rp1_span_bus_address`); the CPU-side DDB look takes
   the physical address (`dma_span_cpu_address`). Each function's callers
-  are fixed in `scripts/allowed_callers.tsv`. Trusted: that a driver names
-  its own bus's function, and that a device touches only the span's bytes;
-  on RP1 the PCIe inbound window bounds the second to one 256 KiB arena in
+  are fixed in `scripts/allowed_callers.tsv`. That a driver uses its own
+  bus's function is the compiler's since #2494 and #1171: the functions
+  answer a type of the bus, whose field is private to the file, and the
+  registers, descriptors, TRBs and pointer tables take that type, so a
+  number, another bus's address, or the low half where the high one belongs
+  does not compile (`dma-address` in `test/test_takibi.ml` holds the list of
+  fields). Trusted there: that a field that takes an address is declared with
+  one of the types, which the compiler cannot know; `virtio_table_address`
+  and `rp1_table_address`, which take a number, for the virtio descriptor
+  tables, the avail rings and the DCBAA, which the CPU writes while the
+  device reads them and which have no device span (three listed callers);
+  word 0 of a GEM descriptor, a plain `u32` because the ring's snapshot tests
+  its ownership bit, so a driver can still assign it a number; and that a
+  TRB made by `xhci_trb_plain` is of a type without an address. Also
+  trusted: that a device touches only the span's bytes; on RP1 the PCIe inbound window bounds the second to one 256 KiB arena in
   hardware (#1032, `pcie2_dma_inbound_setup`), and the board's DTB gives GEM
   and xHCI no IOMMU; within the arena, and on QEMU, it stays trusted. The
   gem-tx lane's `window-closed` mode is board evidence of it, for GEM and xHCI:
@@ -584,7 +596,9 @@ rules globally.
   `kernel/drivers/net/virtio_net.tkb` keeps one raw site (2026-10-28, #637):
   its descriptor tables and avail rings are a typed global written through
   checked indexes, and its span export is the mint's
-  `virtio_span_address`. DDB's lock-free acquire load of the RX used index
+  `virtio_span_address`. The used rings' CPU addresses for that look come
+  from `dma_span_cpu_address`, not from the address given to the device
+  (#2494). DDB's lock-free acquire load of the RX used index
   requires the same stopped-machine witness as the GEM look below (#1164).
   `kernel/drivers/block/virtio_blk.tkb` left the list (2026-10-29): its
   descriptor table and avail ring are a typed global written through

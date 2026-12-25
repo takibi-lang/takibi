@@ -35,6 +35,7 @@ ref	kernel/drivers/block/device_lock.tkb	task_mutex_acquire	fn	linux_user/spinlo
 ref	kernel/drivers/block/device_lock.tkb	task_mutex_acquire	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/drivers/dma_address.tkb	boot_once_get	fn	kernel/lib/boot_once.tkb
 ref	kernel/drivers/dma_address.tkb	rp1_dma_pci_offset	global	linux_user/virtio_net_tx/support.tkb
+ref	kernel/drivers/dma_address.tkb	rp1_dma_pci_offset	global	linux_user/xhci_regs/xhci_regs.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	counter_frequency	fn	linux_user/gem_tx_wait/gem_tx_wait.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	counter_read	fn	linux_user/gem_tx_wait/gem_tx_wait.tkb
 ref	kernel/drivers/net/gem_tx_wait.tkb	gem_tx_slot_done	fn	linux_user/gem_tx_wait/gem_tx_wait.tkb
@@ -61,6 +62,7 @@ ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/boot_once/bo
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/locked_cell/locked_cell.tkb
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/pl011_rx/platform.tkb
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/virtio_net_tx/support.tkb
+ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	linux_user/xhci_regs/xhci_regs.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/intrusive_pool/pool_lock_check.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_restore	fn	linux_user/virtio_net_tx/support.tkb
@@ -663,15 +665,4 @@ ref	linux_user/xhci_event_match/xhci_event_match.tkb	xhci_enabled_slot	fn	kernel
 ref	linux_user/xhci_event_match/xhci_event_match.tkb	xhci_event_matches	fn	kernel/drivers/usb/xhci_event_match.tkb
 ref	linux_user/xhci_event_match/xhci_event_match.tkb	xhci_event_want_command	fn	kernel/drivers/usb/xhci_event_match.tkb
 ref	linux_user/xhci_event_match/xhci_event_match.tkb	xhci_event_want_transfer	fn	kernel/drivers/usb/xhci_event_match.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	XhciBlockPlacement	type	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	XhciCapabilities	type	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	XhciCapabilityRegs	type	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	XhciDoorbellRegs	type	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	XhciOperationalRegs	type	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	XhciRuntimeRegs	type	kernel/drivers/usb/xhci_regs.tkb
 ref	linux_user/xhci_regs/xhci_regs.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	xhci_capabilities_of	fn	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	xhci_context_words	fn	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	xhci_max_ports	fn	kernel/drivers/usb/xhci_regs.tkb
-ref	linux_user/xhci_regs/xhci_regs.tkb	xhci_place_blocks	fn	kernel/drivers/usb/xhci_regs.tkb

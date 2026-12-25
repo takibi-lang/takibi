@@ -102,8 +102,9 @@ def main():
         case(label,replace_once(BASE, 'virtio_blk_regs.queue_desc_low',
                                     snippet+'\n    virtio_blk_regs.queue_desc_low'),False)
     case('wrong MMIO sink',BASE.replace('queue_driver_low','queue_device_low'),False)
-    case('wrong low/high bits',BASE.replace('((desc as u64) >> 32)','((desc as u64) >> 16)'),False)
-    case('address initializer altered',BASE.replace('offsetof(VirtioBlkQueue, avail);','offsetof(VirtioBlkQueue, desc);'),False)
+    case('wrong half',BASE.replace('virtio_dma_high(desc)','virtio_dma_high(avail)'),False)
+    case('address of another table',BASE.replace('virtio_table_address(','virtio_table_address(16 + '),False)
+    case('address initializer altered',replace_once(BASE,'offsetof(VirtioBlkQueue, avail));','offsetof(VirtioBlkQueue, desc));'),False)
     case('missing guard accessor',BASE.replace('guarded_ref(guard, virtio_blk_queue.queue)','virtio_blk_queue.queue'),False)
     case('no reviewed storage',BASE.replace(policy.DECL,''),False)
     case('no real accesses',policy.DECL+'\n'+policy.HEADER+policy.BODY,False)
@@ -153,13 +154,13 @@ def main():
         net_case(label,replace_once(NET_BASE,'virtio_net_regs.queue_desc_low',statement+' virtio_net_regs.queue_desc_low'),False)
     net_case('wrong sink',NET_BASE.replace('queue_driver_high','queue_device_high'),False)
     for label,old,new in (
-            ('plain address store', 'atomic_word_store(&virtio_net_used_addr[queue], used);',
-             'virtio_net_used_addr[queue] = used;'),
+            ('plain address store', 'atomic_word_store(&virtio_net_used_addr[queue], used.cpu);',
+             'virtio_net_used_addr[queue] = used.cpu;'),
             ('wrong address slot', '&virtio_net_used_addr[queue]', '&virtio_net_used_addr[used_queue]'),
-            ('missing address publication', 'atomic_word_store(&virtio_net_used_addr[queue], used);', ''),
+            ('missing address publication', 'atomic_word_store(&virtio_net_used_addr[queue], used.cpu);', ''),
             ('address publication reordered',
-             'virtio_net_regs.queue_ready = 1;\n    atomic_word_store(&virtio_net_used_addr[queue], used);',
-             'atomic_word_store(&virtio_net_used_addr[queue], used);\n    virtio_net_regs.queue_ready = 1;')):
+             'virtio_net_regs.queue_ready = 1;\n    atomic_word_store(&virtio_net_used_addr[queue], used.cpu);',
+             'atomic_word_store(&virtio_net_used_addr[queue], used.cpu);\n    virtio_net_regs.queue_ready = 1;')):
         net_case(label,replace_once(NET_BASE,old,new),False)
 
     net_case('clear before try',NET_BASE.replace('    let guard = match block_device_try_take()',

@@ -35,7 +35,7 @@ const VIRTIO_BLK_REQUEST_SECONDS: u64 = 20;
 const VIRTIO_BLK_COMPLETION_SECONDS: u64 = 1;
 
 struct packed VirtioBlkDesc {
-    addr: usize;
+    addr: VirtioDmaAddress;
     len: u32;
     flags: u16;
     next: u16;
@@ -254,8 +254,9 @@ private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_l
     virtio_blk_regs.queue_sel = 0;
     if (virtio_blk_regs.queue_num_max < VIRTIO_QNUM as u32) { return false; }
     virtio_blk_regs.queue_num = VIRTIO_QNUM as i32;
-    let used: usize = virtio_used_go(VIRTIO_USED_BLK);
-    if (used == 0) { return false; }
+    let VirtioUsedStart::Live(used) = virtio_used_go(VIRTIO_USED_BLK) else {
+        VirtioUsedStart::NotReady => { return false; }
+    };
     static_assert(offsetof(VirtioBlkQueueStorage, queue) == 0,
                   "queue payload must retain its device address");
     static_assert(sizeof(VirtioBlkQueueStorage) == 256,
@@ -266,14 +267,16 @@ private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_l
                   "descriptor table must start at the queue base");
     static_assert(offsetof(VirtioBlkQueue, avail) == 128,
                   "avail ring must follow eight descriptors");
-    let desc: usize = (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, desc);
-    let avail: usize = (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, avail);
-    virtio_blk_regs.queue_desc_low = (desc & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_desc_high = ((desc as u64) >> 32) as u32;
-    virtio_blk_regs.queue_driver_low = (avail & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_driver_high = ((avail as u64) >> 32) as u32;
-    virtio_blk_regs.queue_device_low = (used & 0xFFFFFFFF) as u32;
-    virtio_blk_regs.queue_device_high = ((used as u64) >> 32) as u32;
+    let mut desc: VirtioDmaAddress = virtio_table_address(
+        (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, desc));
+    let mut avail: VirtioDmaAddress = virtio_table_address(
+        (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, avail));
+    virtio_blk_regs.queue_desc_low = virtio_dma_low(desc);
+    virtio_blk_regs.queue_desc_high = virtio_dma_high(desc);
+    virtio_blk_regs.queue_driver_low = virtio_dma_low(avail);
+    virtio_blk_regs.queue_driver_high = virtio_dma_high(avail);
+    virtio_blk_regs.queue_device_low = virtio_dma_low(used.device);
+    virtio_blk_regs.queue_device_high = virtio_dma_high(used.device);
     virtio_blk_regs.queue_ready = 1;
     return true;
 }
@@ -290,7 +293,7 @@ fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
     // A previous timed-out request may have left ring indices and descriptors
     // behind. Reset returns queue ownership before the next initialization.
     for i: usize in 0..<8 {
-        guarded_ref(guard, virtio_blk_queue.queue).desc[i].addr = 0;
+        guarded_ref(guard, virtio_blk_queue.queue).desc[i].addr = virtio_dma_none();
         guarded_ref(guard, virtio_blk_queue.queue).desc[i].len = 0;
         virtio_blk_desc_link(guard, i, 0, 0);
         guarded_ref(guard, virtio_blk_queue.queue).avail.ring[i] = 0;

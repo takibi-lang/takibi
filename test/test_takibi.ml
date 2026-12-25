@@ -43661,6 +43661,241 @@ let init_link_tests = [
 
 ]
 
+(* GitHub issues #2494, #1171: an address that a device is given has a type
+   of its bus, which only kernel/drivers/dma_address.tkb makes. These cases
+   use the kernel's real maker file and its real registers and descriptors:
+   a field that goes back to u32 fails the first case. A driver's functions
+   are left out; the native test linux_user/xhci_regs runs the makers. *)
+let dma_address_files = [
+  "kernel/drivers/dma_address.tkb"; "kernel/drivers/virtio_ring.tkb";
+  "kernel/drivers/block/virtio_blk.tkb"; "kernel/drivers/net/virtio_net.tkb";
+  "kernel/drivers/net/rp1_gem_desc.tkb"; "kernel/drivers/net/rp1_gem.tkb";
+  "kernel/drivers/usb/xhci_regs.tkb"; "kernel/drivers/usb/xhci_trb.tkb";
+  "kernel/platform/rpi5/usb_xhci_rings.tkb";
+  "kernel/platform/rpi5/firmware_property_dma.tkb" ]
+
+(* Each word type and an expression that makes one. *)
+let dma_word_makers = [
+  "VirtioDmaAddress", "virtio_table_address(4096)";
+  "VirtioDmaLow", "virtio_dma_low(virtio_table_address(4096))";
+  "VirtioDmaHigh", "virtio_dma_high(virtio_table_address(4096))";
+  "Rp1DmaLow", "rp1_dma_low(rp1_table_address(4096))";
+  "Rp1DmaHigh", "rp1_dma_high(rp1_table_address(4096))";
+  "Rp1DmaAddress", "rp1_table_address(4096)";
+  "FirmwareMailboxWord", "" ]
+
+(* Every field of the kernel that has such a type; `private` ones are written
+   only by the file that declares them. *)
+let dma_address_fields = [
+  "VirtioMmioRegs", "queue_desc_low", "VirtioDmaLow";
+  "VirtioMmioRegs", "queue_desc_high", "VirtioDmaHigh";
+  "VirtioMmioRegs", "queue_driver_low", "VirtioDmaLow";
+  "VirtioMmioRegs", "queue_driver_high", "VirtioDmaHigh";
+  "VirtioMmioRegs", "queue_device_low", "VirtioDmaLow";
+  "VirtioMmioRegs", "queue_device_high", "VirtioDmaHigh";
+  "VirtioBlkDesc", "addr", "VirtioDmaAddress";
+  "VirtqDesc", "addr", "VirtioDmaAddress";
+  "Rp1GemRegs", "rbqp", "Rp1DmaLow"; "Rp1GemRegs", "tbqp", "Rp1DmaLow";
+  "Rp1GemRegs", "tbqph", "Rp1DmaHigh"; "Rp1GemRegs", "rbqph", "Rp1DmaHigh";
+  "XhciOperationalRegs", "crcr_lo", "Rp1DmaLow";
+  "XhciOperationalRegs", "crcr_hi", "Rp1DmaHigh";
+  "XhciOperationalRegs", "dcbaap_lo", "Rp1DmaLow";
+  "XhciOperationalRegs", "dcbaap_hi", "Rp1DmaHigh";
+  "XhciRuntimeRegs", "erstba_lo", "Rp1DmaLow";
+  "XhciRuntimeRegs", "erstba_hi", "Rp1DmaHigh";
+  "XhciRuntimeRegs", "erdp_lo", "Rp1DmaLow";
+  "XhciRuntimeRegs", "erdp_hi", "Rp1DmaHigh";
+  "ErstEntry", "base_lo", "Rp1DmaLow"; "ErstEntry", "base_hi", "Rp1DmaHigh";
+  "Rpi5MailboxRegs", "write", "FirmwareMailboxWord" ]
+let dma_address_private_fields = [
+  "GemDesc", "addr_hi", "Rp1DmaHigh";
+  "XhciPtr", "lo", "Rp1DmaLow"; "XhciPtr", "hi", "Rp1DmaHigh" ]
+
+(* The real declarations: the word types and their makers, the structs that
+   hold them, and the TRB's file. *)
+let parse_dma_address_files () =
+  let parse_at file source =
+    let lexbuf = Lexing.from_string source in
+    Lexing.set_filename lexbuf file;
+    Parser.program Lexer.read lexbuf in
+  let wanted = "Trb" :: List.map (fun (s, _, _) -> s)
+      (dma_address_fields @ dma_address_private_fields) in
+  let is_maker (f : Ast.func) =
+    List.exists (fun prefix -> String.starts_with ~prefix f.name)
+      ["virtio_table"; "virtio_dma_"; "rp1_table"; "rp1_dma_"; "xhci_trb_"; "xhci_ptr"] in
+  (* The firmware file declares a dma_fixed record of module `dma`, which a
+     compile set must have whole: only its register block is read. *)
+  let declaration_only file source =
+    if Filename.basename file <> "firmware_property_dma.tkb" then source
+    else
+      let start = Option.get (substring_position source "io struct ") in
+      let tail = String.sub source start (String.length source - start) in
+      String.sub tail 0 (Option.get (substring_position tail "\n}") + 2) in
+  let stubs = parse_at "dma-address-stubs.tkb"
+    "let mut rp1_dma_pci_offset: usize;
+     fn boot_once_get(cell: borrow *usize) -> usize { return *cell; }" in
+  stubs @ List.concat_map (fun file ->
+    let path = List.find Sys.file_exists ["../" ^ file; file] in
+    let words = file = "kernel/drivers/dma_address.tkb" in
+    List.filter (function
+      | Ast.StructDef (name, _, _, _, _, _) ->
+          List.mem name wanted || words && List.mem_assoc name dma_word_makers
+      | Ast.FuncDef f -> is_maker f
+      | _ -> false)
+      (parse_at file (declaration_only file
+         (In_channel.with_open_bin path In_channel.input_all))))
+    dma_address_files
+
+let infer_dma_address code =
+  Compilation_state.reset ();
+  ensure_inference_target ();
+  (* Before the files, so that a probe's own `io struct` can name a type. *)
+  let real = parse_dma_address_files () in
+  let lexbuf = Lexing.from_string code in
+  Lexing.set_filename lexbuf "dma-address-probe.tkb";
+  let probe = Parser.program Lexer.read lexbuf in
+  Ir_check.infer_program (Declared_type_resolver.run
+    (Monomorphize.run (Dma_fixed_record.run (Publish_record.run (real @ probe)))))
+
+let refuse_dma_address part code =
+  let has message = contains_substring message part in
+  match infer_dma_address code with
+  | _ -> Alcotest.failf "accepted, expected %S: %s" part code
+  | exception Types.TypeError (_, message) ->
+      if not (has message) then Alcotest.failf "%S is not in %S: %s" part message code
+  | exception Types.MultiTypeError errors ->
+      if not (List.exists (fun (_, message) -> has message) errors) then
+        Alcotest.failf "%S is not in %S: %s" part
+          (String.concat " | " (List.map snd errors)) code
+
+let production_dma_address_tests =
+  let case name run = Alcotest.test_case name `Quick run in
+  let store holder field value =
+    Printf.sprintf "fn probe(r: *%s) { r.%s = %s; }" holder field value in
+  [
+    case "the kernel's address fields are exactly these" (fun () ->
+      Compilation_state.reset ();
+      ensure_inference_target ();
+      let found = List.concat_map (function
+        | Ast.StructDef (holder, fields, _, _, _, _) ->
+            List.filter_map (function
+              | (field, Ast.TypeNamed ty) when List.mem_assoc ty dma_word_makers ->
+                  Some (holder ^ "." ^ field ^ ": " ^ ty)
+              | _ -> None) fields
+        | _ -> []) (parse_dma_address_files ()) in
+      Alcotest.(check (slist string compare)) "typed fields"
+        (List.map (fun (s, f, t) -> s ^ "." ^ f ^ ": " ^ t)
+           (dma_address_fields @ dma_address_private_fields)) found);
+    case "a field takes the word its maker gives" (fun () ->
+      List.iter (fun (holder, field, ty) ->
+        match List.assoc ty dma_word_makers with
+        | "" -> ()
+        | value -> ignore (infer_dma_address (store holder field value)))
+        dma_address_fields);
+    case "a field refuses a number" (fun () ->
+      List.iter (fun (holder, field, _) ->
+        refuse_dma_address "cannot use integer literal 4096" (store holder field "4096");
+        refuse_dma_address "cannot unify"
+          (Printf.sprintf "fn probe(r: *%s, n: u32) { r.%s = n; }" holder field))
+        dma_address_fields);
+    case "a field refuses every other bus and the other half" (fun () ->
+      List.iter (fun (holder, field, ty) ->
+        List.iter (fun (other, value) ->
+          if other <> ty && value <> "" then
+            refuse_dma_address "mismatch" (store holder field value))
+          dma_word_makers) dma_address_fields);
+    case "no other file makes an address or a word from a number" (fun () ->
+      List.iter (fun (ty, _) ->
+        refuse_dma_address "private"
+          (Printf.sprintf "fn probe() { let mut made: %s = { 4096 }; }" ty);
+        let field = if String.ends_with ~suffix:"Address" ty then "address" else "word" in
+        refuse_dma_address "private"
+          (Printf.sprintf "fn probe(made: *%s) { made.%s = 4096; }" ty field))
+        dma_word_makers);
+    case "no other file writes a private address field" (fun () ->
+      List.iter (fun (holder, field, ty) ->
+        refuse_dma_address "private"
+          (store holder field (List.assoc ty dma_word_makers)))
+        dma_address_private_fields);
+    case "a TRB takes an address or a packet, not a number for an address" (fun () ->
+      ignore (infer_dma_address
+        "fn probe() -> Trb { return xhci_trb_address(rp1_table_address(4096), 1, 8, 9); }");
+      refuse_dma_address "private" "fn probe() { let mut trb: Trb = { 1, 2, 3, 4 }; }";
+      refuse_dma_address "private" "fn probe(trb: *Trb) { trb.dw0 = 4096; }";
+      refuse_dma_address "cannot use integer literal 4096"
+        "fn probe() -> Trb { return xhci_trb_address(4096, 0, 8, 9); }";
+      refuse_dma_address "mismatch"
+        "fn probe() -> Trb { return xhci_trb_address(virtio_table_address(4096), 0, 8, 9); }");
+    case "the flags beside an address are four bits" (fun () ->
+      refuse_dma_address "16"
+        "fn probe() -> Rp1DmaLow { return rp1_dma_low_flags(rp1_table_address(4096), 16); }");
+  ]
+
+(* The rule of the language under it: what a register's type may be. *)
+let register_word_tests =
+  let case name run = Alcotest.test_case name `Quick run in
+  let refused name before ty =
+    case ("refused: " ^ name) (expect_region_error "must be a fixed-width integer"
+      (Printf.sprintf "%s io struct Regs { a: u32 at 0x0; w: %s at 0x4; }" before ty)) in
+  let word = "struct Word { private bits: u32; } " in
+  [
+    case "a struct of one private u32 is a register's type" (fun () ->
+      ignore (infer_regions (word ^
+        "fn word_of(n: u32) -> Word { let mut w: Word = { n }; return w; }
+         io struct Regs { a: u32 at 0x0; w: Word at 0x4; }
+         fn copy(h: IoHandle(Regs)) { h.w = word_of(3); let mut w: Word = h.w; h.w = w; }")));
+    refused "two fields" "struct Word { private bits: u32; private more: u32; }" "Word";
+    refused "a public field" "struct Word { bits: u32; }" "Word";
+    refused "a wider field" "struct Word { private bits: u64; }" "Word";
+    refused "a narrower field" "struct Word { private bits: u8; }" "Word";
+    refused "a signed field" "struct Word { private bits: i32; }" "Word";
+    refused "an array of one u32" "struct Word { private bits: [u32; 1]; }" "Word";
+    refused "a pointer" "struct Word { private bits: *u32; }" "Word";
+    refused "an io field" "struct Word { private bits: io u32; }" "Word";
+    refused "a refined field" "struct Word { private bits: {0..<9 as u32}; }" "Word";
+    refused "packed" "struct packed Word { private bits: u32; }" "Word";
+    refused "big-endian" "struct packed be Word { private bits: u32; }" "Word";
+    refused "an alignment" "struct Word align(8) { private bits: u32; }" "Word";
+    refused "no_copy" "struct no_copy Word { private bits: u32; }" "Word";
+    refused "linear" "linear struct Word[id: addr] { private bits: u32; }" "Word";
+    refused "a guarded field"
+      "let mut lock: i32; struct Word { private bits: u32 guarded_by(lock); }" "Word";
+    refused "a struct in a struct"
+      (word ^ "struct Outer { private inner: Word; }") "Outer";
+    refused "an array of words" word "[Word; 2]";
+    case "refused: declared after the register block"
+      (expect_region_error "declared before it"
+         ("io struct Regs { w: Word at 0x0; } " ^ word));
+    case "a register word is aligned and does not overlap" (fun () ->
+      expect_region_error "is not 4-byte aligned"
+        (word ^ "io struct Regs { w: Word at 0x2; }") ();
+      expect_region_error "overlaps the field before it"
+        (word ^ "io struct Regs { w: Word at 0x0; a: u32 at 0x0; }") ());
+    case "a register word refuses a number and another word" (fun () ->
+      let regs = word ^ "struct Other { private bits: u32; }
+          io struct Regs { w: Word at 0x0; } " in
+      expect_type_error "cannot use integer literal 5"
+        (regs ^ "fn f(r: *Regs) { r.w = 5; }") ();
+      expect_type_error "mismatch"
+        (regs ^ "fn f(r: *Regs, o: Other) { r.w = o; }") ());
+    case "a register word is volatile in LLVM: no store and no load is dropped" (fun () ->
+      List.iter (fun triple -> with_codegen_target triple (fun () ->
+        expect_codegen_ok (word ^
+          "io struct Regs { a: u32 at 0x0; w: Word at 0x4; }
+           noinline fn twice(r: *Regs, w: Word) { r.w = w; r.w = w; }
+           noinline fn drop_one(r: *Regs) -> Word {
+             let mut first: Word = r.w; let mut second: Word = r.w; return second; }") ();
+        let count name access =
+          match Llvm.lookup_function name !Llvm_gen.the_module with
+          | None -> Alcotest.failf "no function %s" name
+          | Some f ->
+              Alcotest.(check int) (triple ^ " " ^ name) 2
+                (count_substring (Llvm.string_of_llvalue f) access) in
+        count "twice" "store volatile";
+        count "drop_one" "load volatile"))
+        ["x86_64-pc-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+  ]
+
 (* #1159: compile the real UART registration boundary and its real cell API.
    Only the platform primitives are hosted stubs; these are static contracts,
    not evidence for IRQ delivery, ordering between CPUs, or resource recovery. *)
@@ -49064,6 +49299,20 @@ fn push(h: &mut H, n: usize) { h.len = n; }
                     Alcotest.failf "no %S in:\n%s" w text)
                   [ ".address : usize"; "store volatile (*%"; ").status := 1 u32";
                     "load copy volatile (*%" ]));
+    Alcotest.test_case "a register word is a volatile access in the common IR" `Quick (fun () ->
+      with_ir ~regions:true
+        "struct Word { private bits: u32; }
+         io struct Regs { w: Word at 0x0; }
+         fn f(h: IoHandle(Regs), w: Word) -> Word { h.w = w; return h.w; }"
+        (fun types prog ->
+          match List.find (fun ((f : Ast.func), _) -> f.name = "f")
+                  (Ir_lower.lower_program types prog) with
+          | _, Error _ -> Alcotest.fail "no lowering"
+          | _, Ok f ->
+              let text = Ir.func_text f in
+              List.iter (fun part -> if not (contains_substring text part) then
+                  Alcotest.failf "no %S in:\n%s" part text)
+                [ "store volatile (*%"; "load copy volatile (*%" ]));
     Alcotest.test_case "device protocol operations say what they do" `Quick (fun () ->
       Compilation_state.reset ();
       Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
@@ -50432,6 +50681,8 @@ let named_groups_unisolated = [
   "llvm-major", llvm_major_tests;
   "pointer-width-fold", pointer_width_fold_tests;
   "uart-registration", production_uart_registration_tests;
+  "dma-address", production_dma_address_tests;
+  "register-word", register_word_tests;
   "linked-init-domain", init_link_tests;
   "function-value-effects", function_value_effect_tests;
   "operator-kinds", operator_kind_tests;

@@ -147,16 +147,28 @@ fn virtio_used_claim(i: usize, memory: region(VirtqUsedRing)[b, 1]) {
     virtio_used_park(i, VirtioUsedHeld::Ready(VirtioUsed_init(memory)));
 }
 
-// The ring zeroed and handed to the device; the address to program into
-// QueueDeviceLow/High, or 0 when queue `i` holds no Ready ring.
-fn virtio_used_go(i: usize) -> usize !{unsafe} {
+// Where a ring that was handed to the device lies: for QueueDeviceLow/High,
+// and for the CPU's stopped-machine look at the ring (DDB).
+struct VirtioUsedAddress {
+    device: VirtioDmaAddress;
+    cpu: usize;
+}
+
+must_use variant VirtioUsedStart {
+    NotReady;
+    Live(VirtioUsedAddress);
+}
+
+// The ring zeroed and handed to the device; NotReady when queue `i` holds no
+// Ready ring.
+fn virtio_used_go(i: usize) -> VirtioUsedStart !{unsafe} {
     let Place::Full(held) = virtio_used_take(i) else {
-        Place::Empty => { return 0; }
+        Place::Empty => { return VirtioUsedStart::NotReady; }
     };
     let VirtioUsedHeld::Ready(ready) = held else {
         VirtioUsedHeld::Live(live) => {
             virtio_used_park(i, VirtioUsedHeld::Live(live));
-            return 0;
+            return VirtioUsedStart::NotReady;
         }
     };
     // A reclaimed ring still holds the device's last idx; the driver's
@@ -166,13 +178,14 @@ fn virtio_used_go(i: usize) -> usize !{unsafe} {
     fresh.idx = virtio_ring_index_zero();
     VirtioUsed_Ready_write(ready, 0, fresh);
     let mut span: DmaDeviceSpan = VirtioUsed_Ready_span(ready);
-    let address: usize = virtio_span_address(span);
+    let mut address: VirtioUsedAddress = {
+        virtio_span_address(span), dma_span_cpu_address(span) };
     match VirtioUsed_virtio_used_publish(ready) {
         VirtioUsed_virtio_used_publish_Result::Live(live) => {
             virtio_used_park(i, VirtioUsedHeld::Live(live));
         }
     }
-    return address;
+    return VirtioUsedStart::Live(address);
 }
 
 must_use variant VirtioUsedSeen {

@@ -18,33 +18,132 @@
 //     is refused (firmware_span_address);
 //   - a CPU-side cache or DDB read of the span: no offset
 //     (dma_span_cpu_address).
-// Trusted, not checked: that each driver names the function of its own bus,
-// and that a device given the address touches only the span's bytes. The
-// PCIe inbound window (#1032, pcie2_dma_inbound_setup) bounds that second
-// trust for RP1's devices to the one RP1 DMA arena, in hardware; within the
-// arena it stays trusted. QEMU's virtio-mmio devices are not confined yet.
+// Each bus has its own types (GitHub issues #1171, #2494): an address, and
+// the low and high register words it is written in. Their one field is
+// private, so only this file makes a value. A register or descriptor field of
+// such a type refuses a plain number, another bus's address, and a low word
+// where the high one belongs, all at compile time.
+//
+// Trusted, not checked:
+//   - that a register or descriptor field that takes an address is declared
+//     with one of these types: the compiler does not know which are addresses;
+//   - the two `_table_address` functions, which take a number. They are for
+//     the three tables that the CPU writes while the device reads them (the
+//     virtio queues and the xHCI DCBAA), which have no device span;
+//     scripts/allowed_callers.tsv fixes their callers;
+//   - that a device given an address touches only the span's bytes. The PCIe
+//     inbound window (#1032, pcie2_dma_inbound_setup) bounds this for RP1's
+//     devices to the one RP1 DMA arena, in hardware. QEMU's virtio-mmio
+//     devices are not confined yet.
 
-// A device span's address for a QEMU virt virtio-mmio queue or descriptor:
-// QEMU virt's DMA addresses are physical, with no bus offset.
-fn virtio_span_address(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
-    return unsafe { dma_span_address(span) };
+// -- QEMU virt's virtio-mmio devices: physical addresses, no bus offset. --
+
+struct VirtioDmaAddress { private address: usize; }
+struct VirtioDmaLow { private word: u32; }
+struct VirtioDmaHigh { private word: u32; }
+
+// A device span's address, for a queue register or a descriptor.
+fn virtio_span_address(span: borrow DmaDeviceSpan) -> VirtioDmaAddress !{unsafe} {
+    let mut made: VirtioDmaAddress = { unsafe { dma_span_address(span) } };
+    return made;
 }
 
-// A device span's RP1 bus address, for a GEM or xHCI descriptor or register.
-fn rp1_span_bus_address(span: borrow DmaDeviceSpan) -> usize !{unsafe} {
-    return unsafe { dma_span_address(span) } + boot_once_get(&rp1_dma_pci_offset);
+// A queue's descriptor table or avail ring, by its CPU address.
+fn virtio_table_address(table: usize) -> VirtioDmaAddress {
+    let mut made: VirtioDmaAddress = { table };
+    return made;
 }
 
-must_use variant FirmwareSpanAddress { OutOfReach; Reachable(u32); }
+// What an unused descriptor holds.
+inline fn virtio_dma_none() -> VirtioDmaAddress {
+    let mut made: VirtioDmaAddress = { 0 };
+    return made;
+}
 
-// A device span's address for the RPi5 firmware's mailbox (GitHub issue
-// #2322). The mailbox word is 32 bits, the low four of them the channel.
-fn firmware_span_address(span: borrow DmaDeviceSpan) -> FirmwareSpanAddress !{unsafe} {
+inline fn virtio_dma_low(from: VirtioDmaAddress) -> VirtioDmaLow {
+    let mut made: VirtioDmaLow = { (from.address & 0xFFFFFFFF) as u32 };
+    return made;
+}
+
+inline fn virtio_dma_high(from: VirtioDmaAddress) -> VirtioDmaHigh {
+    let mut made: VirtioDmaHigh = { ((from.address as u64) >> 32) as u32 };
+    return made;
+}
+
+// -- RP1's devices, GEM and xHCI, behind the RPi5 PCIe root complex. --
+
+struct Rp1DmaAddress { private address: usize; }
+struct Rp1DmaLow { private word: u32; }
+struct Rp1DmaHigh { private word: u32; }
+
+// A device span's RP1 bus address.
+fn rp1_span_bus_address(span: borrow DmaDeviceSpan) -> Rp1DmaAddress !{unsafe} {
+    let mut made: Rp1DmaAddress = {
+        unsafe { dma_span_address(span) } + boot_once_get(&rp1_dma_pci_offset) };
+    return made;
+}
+
+// The device context base address array, by its CPU address.
+fn rp1_table_address(table: usize) -> Rp1DmaAddress {
+    let mut made: Rp1DmaAddress = { table + boot_once_get(&rp1_dma_pci_offset) };
+    return made;
+}
+
+// What a descriptor without a buffer holds.
+inline fn rp1_dma_none() -> Rp1DmaAddress {
+    let mut made: Rp1DmaAddress = { 0 };
+    return made;
+}
+
+inline fn rp1_dma_low(from: Rp1DmaAddress) -> Rp1DmaLow {
+    let mut made: Rp1DmaLow = { (from.address & 0xFFFFFFFF) as u32 };
+    return made;
+}
+
+// The low word with the flags that a device keeps in the bits that alignment
+// leaves free (GEM's WRAP and ownership, xHCI's cycle bits and EHB). Four
+// bits, so a flag cannot name other memory.
+inline fn rp1_dma_low_flags(from: Rp1DmaAddress, flags: {0..<16 as u32}) -> Rp1DmaLow {
+    let mut made: Rp1DmaLow = { ((from.address & 0xFFFFFFFF) as u32) | flags };
+    return made;
+}
+
+inline fn rp1_dma_high(from: Rp1DmaAddress) -> Rp1DmaHigh {
+    let mut made: Rp1DmaHigh = { ((from.address as u64) >> 32) as u32 };
+    return made;
+}
+
+// The words as numbers, for a descriptor whose word also carries data that
+// the device writes (GEM's word 0, a TRB). A number does not come back.
+inline fn rp1_dma_low_bits(from: Rp1DmaLow) -> u32 { return from.word; }
+inline fn rp1_dma_high_bits(from: Rp1DmaHigh) -> u32 { return from.word; }
+
+// The address as a number, to compare with what a device reports.
+inline fn rp1_dma_number(from: Rp1DmaAddress) -> usize { return from.address; }
+
+// -- The RPi5 firmware behind the SoC mailbox. --
+
+// The word the mailbox takes: an address of 16-byte alignment below 4 GiB,
+// and the channel in the four bits that leaves.
+struct FirmwareMailboxWord { private word: u32; }
+
+must_use variant FirmwareSpanAddress { OutOfReach; Reachable(FirmwareMailboxWord); }
+
+// A device span's address and a channel, for the RPi5 firmware's mailbox
+// (GitHub issue #2322).
+fn firmware_span_address(span: borrow DmaDeviceSpan, channel: {0..<16 as u32})
+        -> FirmwareSpanAddress !{unsafe} {
     let address: u64 = unsafe { dma_span_address(span) } as u64;
     if ((address >> 32) != 0 || (address & 15) != 0) {
         return FirmwareSpanAddress::OutOfReach;
     }
-    return FirmwareSpanAddress::Reachable(address as u32);
+    let mut made: FirmwareMailboxWord = { (address as u32) | channel };
+    return FirmwareSpanAddress::Reachable(made);
+}
+
+// Whether the firmware's answer, a word read back, names the posted buffer.
+inline fn firmware_word_answers(posted: FirmwareMailboxWord, read: u32) -> bool {
+    return posted.word == read;
 }
 
 // Writes the CPU's request back to memory, for a buffer the firmware reads

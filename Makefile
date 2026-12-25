@@ -705,6 +705,7 @@ KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/drivers/usb/init_report.tkb \
 	kernel/drivers/usb/xhci_event_match.tkb \
 	kernel/drivers/usb/xhci_regs.tkb \
+	kernel/drivers/usb/xhci_trb.tkb \
 	kernel/platform/rpi5/boot.tkb \
 	kernel/platform/rpi5/gic_dtb.tkb \
 	kernel/platform/rpi5/init.tkb \
@@ -944,7 +945,8 @@ $(LINUX_USER_DIR)/xhci_event_match/xhci_event_match_exe.o: kernel/drivers/usb/xh
 $(LINUX_USER_DIR)/xhci_event_match/xhci_event_match_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/usb/xhci_event_match.tkb
 # GitHub issues #804/#806: the xHCI register blocks' placement check, run
 # natively from the file the RPi5 device map links.
-$(LINUX_USER_DIR)/xhci_regs/xhci_regs_exe.o: kernel/drivers/usb/xhci_regs.tkb
+$(LINUX_USER_DIR)/xhci_regs/xhci_regs_exe.o: kernel/drivers/usb/xhci_regs.tkb kernel/drivers/usb/xhci_trb.tkb kernel/drivers/dma_address.tkb kernel/lib/boot_once.tkb
+$(LINUX_USER_DIR)/xhci_regs/xhci_regs_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file $(LINUX_USER_DIR)/xhci_regs/xhci_regs.tkb
 $(LINUX_USER_DIR)/xhci_regs/xhci_regs_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/usb/xhci_regs.tkb
 
 # GitHub issue #543: the kernel's own UART receive ring, driven past full.

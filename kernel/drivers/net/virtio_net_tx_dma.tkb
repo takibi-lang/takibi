@@ -147,11 +147,11 @@ fn virtio_pkt_recycle(s: borrow VirtioPkt_Filled[b, o, 1]) {}
 
 // The bus address a posted buffer gives its descriptor, from the owner
 // itself (GitHub issue #1159: no global relays it).
-fn virtio_pkt_rx_address(s: borrow VirtioPkt_RxPosted[b, o, 1, r]) -> usize !{unsafe} {
+fn virtio_pkt_rx_address(s: borrow VirtioPkt_RxPosted[b, o, 1, r]) -> VirtioDmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = VirtioPkt_RxPosted_span(s);
     return virtio_span_address(span);
 }
-fn virtio_pkt_tx_address(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> usize !{unsafe} {
+fn virtio_pkt_tx_address(s: borrow VirtioPkt_TxPosted[b, o, 1, r]) -> VirtioDmaAddress !{unsafe} {
     let mut span: DmaDeviceSpan = VirtioPkt_TxPosted_span(s);
     return virtio_span_address(span);
 }
