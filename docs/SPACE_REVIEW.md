@@ -3258,3 +3258,17 @@ storage beside the slots' scratch buffers; no page pool, allocation class,
 lifetime or large stack frame is added. For it, a sequential read of BusyBox
 (1116408 bytes) copies 1102 blocks for 6268. Extents would be smaller for most
 files and have no bound for a fragmented one. Adopted.
+
+## The riscv32 line on main 5f3b35b3b (linked images)
+
+The whole line against 5f3b35b3b (arm64), and the joined line against the line
+before this join (riscv32). arm64: text grows by 4512 bytes in the QEMU kernel
+and 4792 in the RPi5 kernel, 4544 and 4808 in the production images; data by 8
+bytes. BSS grows by ext2_file_maps, 4992 bytes (#2521), no other object, and the
+allocator starts at the same address. riscv32, the images of the core lane: the
+kernel image grows by 9532 bytes of text and read-only data and the slides image
+by 12728, 4096 of them its larger embedded program; BSS keeps its size, and the
+stacks and the framebuffer their addresses, so the allocator keeps its pages.
+That is pselect6, FIONREAD, the walk of a user range and the checks by page,
+which main brought. The deepest path of the RPi5 debug kernel is 10208 bytes,
+which is all of its budget. Adopted.
