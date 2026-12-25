@@ -3397,3 +3397,10 @@ No data, bss or read-only symbol changes its size. The parts are those of the
 sections above: the two copies of `AsidState`, the setup functions of the DMA
 queues and root 0's record. The marks of #2158 add nothing. No storage, pool or
 lifetime is added. Adopted.
+
+## 2026-12-25: errors for wrong programs (#2529, #2461)
+
+The compiler refuses more programs, and holds match arms and enum values
+exactly. No kernel source changes. `main.o` and the linked development and
+production images of QEMU and RPi5 are byte for byte those of the base,
+a00ad4b11. No storage, allocation class or lifetime changes.
