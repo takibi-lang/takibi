@@ -210,7 +210,7 @@ TRAP = os.path.join(ROOT, "kernel", "arch", "riscv", "kernel", "trap.tkb")
 TRAP_USE = 'use "kernel/arch/@/kernel/trap.tkb";\n'
 TRAP_MASKED = "irq_ordinary_masked());"
 TRAP_ACK = "            riscv_ipi_acknowledge();\n"
-TRAP_SERVE = ("                if (reasons != 0) { "
+TRAP_SERVE = ("            if (reasons != 0) { "
               "riscv_trap_stop_requested(reasons); }\n")
 # GitHub issue #85: arch_event_wait and arch_event_notify
 # (kernel/arch/riscv/kernel/event_wait.tkb). QEMU runs every store in order,
