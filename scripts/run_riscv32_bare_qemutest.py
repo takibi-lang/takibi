@@ -260,7 +260,7 @@ def compile_main(takibi, platform, out, main_path=None):
         "--features", "+a" if platform == "soc" else "+m,+a",
         "--regions", "--external-entry", "main"]
         + [a for u in unused for a in ("--check-unused-file", u)]
-        + ["-o", obj])
+        + ["-o", obj, "--facts", obj + ".facts"])
     return obj
 
 

@@ -4,8 +4,9 @@
 program with the protection its declared type shows (GitHub issue #1012
 slice 1). The kernel recipes write it beside each `main.o` as
 `<object>.globals.tsv`, and `scripts/buildcheck_global_protection.py` runs
-once in `kernelbuild` on the QEMU and RPi5 tables and, since 2026-12-23
-(#2418), the riscv32 harness kernels' tables together. The
+once in `kernelbuild` on the QEMU and RPi5 tables and (#2418) the tables of
+every riscv32 root together: the harness kernels since 2026-12-23, the linked
+core and the bare programs since 2026-12-25. The
 classification is the compiler's (`lib/global_protection.ml`): it reads the
 `per_cpu`, `dma_fixed`, `guarded_by` and region registries and the
 generated protocol and region-pool names, not `.tkb` text.
@@ -26,10 +27,13 @@ One production global has no class: `address_space_backing_root0`, alone in
 `kernel/mm/boot_root_storage.tkb` with its three accessors. The compiler takes
 it because every use is inside `unsafe`, and `unsafe` is confined to the files
 of `kernel/RAW_MINT_FILES`. The build check fixes what the `unsafe` asserts, on
-both platforms: the exact text of the file, its uses, the order of
+every platform: the exact text of the file, its uses, the order of
 the writes around the step that turns the MMU on, the layout of the handoff,
-the callers, and the assembly that publishes it. This does not prove cache
-visibility or the physical order of CPU startup.
+the callers, and the assembly that publishes it. The riscv32 core runs one
+hart: there `core_start` is the one caller of the initializer, no assembly
+names it or the secondary activation, and the publication is a bare return
+(#2418); a second hart needs a new review of this rule. This does not prove
+cache visibility or the physical order of CPU startup.
 
 ## Format, version 4
 
@@ -1219,6 +1223,11 @@ by one hart: `kernel_identity_text_leaf` is a page table the hardware walks,
 `stack_slots_open` was a count, an `AtomicWord` since the process core is
 linked (#1841), so its row is gone again. The list went from 4 to 7 because
 the check saw more code, not because code lost its protection.
+
+The same check reads the linked core and the bare programs since 2026-12-25.
+It saw five more production globals, each with a class. The network stand-in's
+`net_absent`, whose address alone is used, was a word that nothing reads; it is
+a `let` now.
 
 ### Words a debugger sets (2026-12-24)
 

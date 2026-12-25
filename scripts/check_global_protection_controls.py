@@ -148,7 +148,7 @@ def main():
     riscv = row("kernel/arch/riscv/a.tkb", "other")
     expect("a riscv32 table without the run lock passes", lock_errors([riscv], []) == [])
     expect("an arm64 table without the run lock is refused",
-           lock_errors([row("kernel/a.tkb", "other")], []) != [])
+           lock_errors([row("kernel/arch/arm64/a.tkb", "other")], []) != [])
     expect("a riscv32 use without the declaration is refused",
            lock_errors([riscv], lock_rows) != [])
     expect("an unlisted riscv32 global is refused beside an arm64 table", any(

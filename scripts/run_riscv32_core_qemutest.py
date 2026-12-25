@@ -86,6 +86,7 @@ user word with one access.
 
 Every boot starts in RAM that is not 0 (harness.used_ram, #2514); --controls
 plants an entry that leaves the static stacks' preempt words as they are."""
+import concurrent.futures
 import json
 import os
 import re
@@ -673,7 +674,7 @@ def compile_core(takibi, out, main, cwd=ROOT):
         CORE + "standin.tkb", "kernel/arch/riscv/lib/int64.tkb", main,
         "--target", harness.TRIPLE, "--arch-dir", compile_check.ARCH_DIR,
         "--features", "+m,+a", "--regions", "--check-unused-file", main,
-        "-o", obj]
+        "-o", obj, "--facts", obj + ".facts"]
     for entry in ENTRIES:
         command += ["--external-entry", entry]
     harness.run(command, cwd)
@@ -731,8 +732,9 @@ def compile_only(takibi, out):
     program_build(takibi, os.path.join(out, "program"))
     roots = {"kernel": MAIN, "slides-qemu": SLIDES_QEMU_MAIN,
              "slides": SLIDES_MAIN, "soc-program": SOC_PROGRAM_MAIN}
-    for name, main in roots.items():
-        compile_core(takibi, os.path.join(out, name), main)
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        list(pool.map(lambda root: compile_core(
+            takibi, os.path.join(out, root[0]), root[1]), roots.items()))
     report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
                 "of its roots, and so do its programs", compiles=len(roots) + 6)
     return 0

@@ -2899,19 +2899,28 @@ $(SLEEP_HELD_GUARDS_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) scripts/
 	python3 scripts/buildcheck_sleep_held_guards.py $(KERNEL_QEMU_MAIN_O).facts $(KERNEL_RPI5_MAIN_O).facts
 	@touch $@
 
-## The riscv32 harness kernels' facts for the check below (GitHub issue
-## #2418): the takibi step alone, about a second each, whenever any kernel
-## source changes. The directories are this rule's own, so the riscv32 lanes
-## running beside it cannot swap a table under the check.
+## The facts of every riscv32 root for the check below (GitHub issue #2418):
+## the takibi step alone, about a second each and ten for each root of the
+## core, whenever any kernel source changes. The compiles also hold each root
+## to scripts/allowed_callers.tsv (#2489). The directories are this rule's own,
+## so the riscv32 lanes running beside it cannot swap a table under the check.
 RISCV32_FACTS_DIR       = $(KERNEL_DIR)/build/riscv32_facts
 RISCV32_FACTS_PLATFORMS = soc soc-fb soc-slides
-RISCV32_GLOBAL_TABLES   = $(patsubst %,$(RISCV32_FACTS_DIR)/%/boot.o.facts/globals.tsv,qemu $(RISCV32_FACTS_PLATFORMS))
+RISCV32_FACTS_CORE      = kernel slides-qemu slides soc-program
+RISCV32_FACTS_BARE      = qemu soc soc-fb
+RISCV32_GLOBAL_TABLES   = $(patsubst %,$(RISCV32_FACTS_DIR)/%/boot.o.facts/globals.tsv,qemu $(RISCV32_FACTS_PLATFORMS)) \
+	$(patsubst %,$(RISCV32_FACTS_DIR)/core/%/core.o.facts/globals.tsv,$(RISCV32_FACTS_CORE)) \
+	$(foreach p,$(RISCV32_FACTS_BARE),$(RISCV32_FACTS_DIR)/bare/$p/$p.o.facts/globals.tsv)
 RISCV32_FACTS_STAMP     = $(RISCV32_FACTS_DIR)/facts.ok
-$(RISCV32_FACTS_STAMP): $(TAKIBI) scripts/run_riscv32_kernel_qemutest.py $(shell find kernel -path kernel/build -prune -o -name '*.tkb' -print)
+$(RISCV32_FACTS_STAMP): $(TAKIBI) $(wildcard scripts/run_riscv32_*_qemutest.py) scripts/buildcheck_riscv32_compile.py scripts/allowed_callers.tsv $(wildcard kernel/tests/riscv32_core/program/*.S) $(shell find kernel -path kernel/build -prune -o -name '*.tkb' -print)
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only $(TAKIBI) $(RISCV32_FACTS_DIR)/qemu
 	@for p in $(RISCV32_FACTS_PLATFORMS); do \
 	  $(NICE_HEAVY) python3 scripts/run_riscv32_kernel_qemutest.py --compile-only --platform $$p $(TAKIBI) $(RISCV32_FACTS_DIR)/$$p || exit $$?; \
 	done
+	@for p in $(RISCV32_FACTS_BARE); do \
+	  $(NICE_HEAVY) python3 scripts/run_riscv32_bare_qemutest.py $$p --compile-only $(TAKIBI) $(RISCV32_FACTS_DIR)/bare/$$p || exit $$?; \
+	done
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --compile-only $(TAKIBI) $(RISCV32_FACTS_DIR)/core
 	@touch $@
 
 ## What the compiler does not judge about the kernels' globals, from their
@@ -2919,7 +2928,7 @@ $(RISCV32_FACTS_STAMP): $(TAKIBI) scripts/run_riscv32_kernel_qemutest.py $(shell
 ## which one may exist only inside `unsafe`, and that one's boundary.
 GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
 GLOBAL_PROTECTION_STAMP  = $(KERNEL_DIR)/build/global_protection.ok
-$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(RISCV32_FACTS_STAMP) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
+$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(RISCV32_FACTS_STAMP) $(wildcard kernel/arch/riscv/*/*.S kernel/tests/riscv32_core/*.S) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
 	python3 scripts/buildcheck_global_protection.py $(GLOBAL_PROTECTION_TABLES)
 	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES)
 	@touch $@

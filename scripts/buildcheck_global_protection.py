@@ -4,8 +4,8 @@
 
 The compiler itself refuses a `let mut` global whose type shows no protection,
 and a `scratch` one without `owned_by` (docs/GLOBAL_PROTECTION.md). This check reads
-the `--facts globals.tsv` tables of both arm64 kernels and the riscv32 harness
-kernels (#2418) and refuses what is left:
+the `--facts globals.tsv` tables of both arm64 kernels and every riscv32 root
+(#2418) and refuses what is left:
 
 - a production global that the compiler accepted only because every use of it
   is inside `unsafe`, and that is not in UNSAFE_FORM below. The compiler takes
@@ -108,11 +108,12 @@ def process_run_lock_errors(globals_rows, use_rows, origin):
     # process_run_lock/process_run_unlock(_observed).
     path = "kernel/kernel/process_run_guard.tkb"
     declarations = [row for row in globals_rows if row["name"] == name]
-    # GitHub issue #2418: a riscv32 harness kernel without a scheduler has no
-    # such lock. Where it is declared or used, its uses are checked.
+    # GitHub issue #2418: a riscv32 harness kernel or bare program without a
+    # scheduler has no such lock. Where it is declared or used, its uses are
+    # checked.
     if (not declarations and not any(use[2] == name for use in use_rows)
-            and any(row["file"].startswith("kernel/arch/riscv/")
-                    for row in globals_rows)):
+            and not any(row["file"].startswith("kernel/arch/arm64/")
+                        for row in globals_rows)):
         return []
     if len(declarations) != 1 or declarations[0]["file"] != path:
         return [f"{origin}: {name} must have one declaration in {path}"]
@@ -149,6 +150,10 @@ def boot_root_problems(row, origin, text):
     (scripts/allowed_callers.tsv). Here: the uses, the layout that the
     secondary and the assembly rely on, who calls the constructor and the two
     entries, and the publication's assembly.
+
+    On riscv32 (#2418) one hart runs: compiled code, not assembly, enters the
+    primary constructor, nothing enters the secondary, and publishing the
+    handoff does nothing.
     """
     import call_graph_table
     import check_asid_boot_config
@@ -183,14 +188,19 @@ def boot_root_problems(row, origin, text):
             (path, "load", secondary): 2,
         })
         facts = pathlib.Path(origin)
+        table = call_graph_table.read(facts.with_name("callgraph.tsv"))
+        riscv = any(entry["file"].startswith("kernel/arch/riscv/") for entry in table)
+        word = 4 if riscv else 8
         layouts = read_structs(facts.with_name("structs.tsv"))
         expect("the handoff must be two consecutive words",
                layouts.get("SecondaryBootstrapHandoff") == [
-                   ("l1_physical", "0"), ("asid", "8"), (".size", "16"), (".members", "2")])
+                   ("l1_physical", "0"), ("asid", str(word)), (".size", str(2 * word)),
+                   (".members", "2")])
         expect("the handoff must start the record, before the backing",
-               layouts.get("BootRootStorage", [])[:2] == [("secondary", "0"), ("backing", "16")])
-        table = call_graph_table.read(facts.with_name("callgraph.tsv"))
-        boundary = {writer: {primary}, primary: set(), secondary: set()}
+               layouts.get("BootRootStorage", [])[:2] == [
+                   ("secondary", "0"), ("backing", str(2 * word))])
+        boundary = {writer: {primary}, primary: {"core_start"} if riscv else set(),
+                    secondary: set()}
         for callee, allowed in boundary.items():
             callers = {entry["name"] for entry in table
                        if any(call_graph_table.callee_name(value) == callee
@@ -205,6 +215,18 @@ def boot_root_problems(row, origin, text):
             expect(f"{function} must be one mmu_off function",
                    len(definitions) == 1
                    and "mmu_off" in definitions[0]["declared"].split(","))
+
+        if riscv:
+            sources = sorted((ROOT / "kernel/arch/riscv").rglob("*.S")) + sorted(
+                (ROOT / "kernel/tests/riscv32_core").glob("*.S"))
+            texts = {path.name: path.read_text(encoding="ascii") for path in sources}
+            for function in (primary, secondary):
+                expect(f"riscv assembly must not name {function}",
+                       not any(re.search(rf"\b{function}\b", asm) for asm in texts.values()))
+            leaf = texts["core_probe.S"].split(publish + ":\n", 1)[1].split(".size", 1)[0]
+            expect("core_probe.S: the publication must be a bare return",
+                   leaf.split() == ["ret"])
+            return problems
 
         asm_root = ROOT / "kernel/arch/arm64/boot"
         bodies = {
