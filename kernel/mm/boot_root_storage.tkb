@@ -1,0 +1,81 @@
+// Root 0's static record: the handoff to a secondary core, and the backing of
+// the permanent boot root (GitHub issue #2138).
+//
+// No type of the language protects this record: it is written once before and
+// once after the MMU comes on, and assembly takes the address of its first
+// part. So every use of the global is inside `unsafe`, which is the one form
+// `--require-global-protection` accepts for it, and `unsafe` is allowed for it
+// in this file only (kernel/RAW_MINT_FILES). Nothing else belongs here.
+//
+// Current limitations (2026-12-25):
+// - THE UNSAFE BLOCKS ASSERT ONE WRITER. address_space_initialize_boot_root
+//   is the only caller of boot_root_activate, and it runs on the boot core
+//   before CPU_ON. After that the record is never written, so a reader needs
+//   no lock. scripts/allowed_callers.tsv holds the caller, and
+//   scripts/check_asid_boot_config.py the text of this file.
+// - A READ BEFORE THE WRITE IS NOT DETECTED and gives `live == false`.
+// - A secondary reads the handoff with its MMU off, so the publication must
+//   clean the two words from the caches on a warm boot. That is the assembly
+//   of kernel_boot_publish_secondary_root, which is trusted.
+
+use "kernel/arch/@/mm/mmu.tkb";
+
+// The secondary only needs the primary's physical L1 and reserved boot
+// ASID. Publish these two words separately from runtime backing metadata.
+struct no_copy SecondaryBootstrapHandoff {
+    private l1_physical: usize;
+    private asid: usize;
+}
+
+// Readable, because readers get a copy; the record itself is private.
+struct BootRootBacking {
+    live: bool;
+    l1_physical: usize;
+    branch_table_physical: usize;
+    asid: usize;
+    asid_generation: usize;
+}
+
+struct no_copy BootRootStorage {
+    private secondary: SecondaryBootstrapHandoff;
+    private backing: BootRootBacking;
+}
+
+private let mut address_space_backing_root0: BootRootStorage align(16);
+extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrapHandoff);
+
+// Turn the primary's MMU on with root 0, and record it. The secondary's two
+// words are stored and cleaned to memory while the MMU is still off; the
+// backing follows once it is on, `live` last. One function, so that the order
+// is in one place, in the linked image too
+// (scripts/buildcheck_asid_boot_config.py).
+fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
+                      asid: usize, asid_generation: usize) !{mmu_off, unsafe} {
+    unsafe {
+        address_space_backing_root0.secondary.l1_physical = l1_physical;
+        address_space_backing_root0.secondary.asid = asid;
+        kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
+    }
+    kernel_mmu_activate(l1_physical, asid);
+    unsafe {
+        address_space_backing_root0.backing.l1_physical = l1_physical;
+        address_space_backing_root0.backing.branch_table_physical = branch_table_physical;
+        address_space_backing_root0.backing.asid = asid;
+        address_space_backing_root0.backing.asid_generation = asid_generation;
+        address_space_backing_root0.backing.live = true;
+    }
+}
+
+// A copy. Inline, because the lookup of a root's backing is on the path of a
+// context switch.
+inline fn boot_root_backing() -> BootRootBacking !{unsafe} {
+    return unsafe { address_space_backing_root0.backing };
+}
+
+// Called from the secondary's entry assembly, with its MMU off.
+fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
+    unsafe {
+        kernel_mmu_activate(address_space_backing_root0.secondary.l1_physical,
+                            address_space_backing_root0.secondary.asid);
+    }
+}

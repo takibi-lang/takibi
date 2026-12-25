@@ -35,7 +35,7 @@ KERNEL = REPO / "kernel"
 ALLOWED = {
     # Root 0's real backing: the MMU-off path needs it before the pool, and
     # only a root naming slot 0 reaches it.
-    ("kernel/mm/address_space.tkb", "address_space_backing_root0"),
+    ("kernel/mm/boot_root_storage.tkb", "address_space_backing_root0"),
 }
 
 POOL = re.compile(r"\blet mut \w+\s*:\s*RegionPool\((\w+)\)")

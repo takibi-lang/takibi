@@ -23,7 +23,7 @@ from struct_layout_gdb import read_structs
 
 ROOT = Path(__file__).resolve().parent.parent
 BOOT_STORAGE = 'address_space_backing_root0'
-BOOT_WRITER = 'address_space_initialize_boot_root'
+BOOT_WRITER = 'boot_root_activate'
 BOOT_READER = 'kernel_mmu_init_secondary'
 BOOT_PUBLISH = 'kernel_boot_publish_secondary_root'
 MMU_ACTIVATE = 'kernel_mmu_activate'
@@ -112,7 +112,68 @@ def handoff_base(pair, storage):
     return base
 
 
-def handoff_instruction_problems(instructions, storage):
+def linked_word(data, sections, address):
+    """The file-backed eight bytes at a linked address, or None."""
+    for kind, start, offset, size in sections.values():
+        if kind == 'PROGBITS' and start and start <= address <= start + size - 8:
+            at = offset + address - start
+            return int.from_bytes(data[at:at + 8], 'little')
+    return None
+
+
+def handoff_order_holds(before, between, storage, word_at):
+    """Follow registers from the entry to the publication and to activation.
+
+    The two words must be stored at the record's address, the publication must
+    get that address, and activation the same two values, which only
+    callee-saved registers carry over the first call. An instruction other
+    than the stack saves of the prologue, ADRP, ADD of an immediate, a load of
+    the record's address from the GOT, a register move and the pair store refuses.
+    """
+    registers = {}
+    memory = {}
+
+    def value(name):
+        return registers.get(name, f'initial {name}')
+
+    def step(text):
+        if (re.fullmatch(r'st[pr] (x\d+, )+\[sp(, #-?0x[0-9a-f]+)?\]!?', text)
+                or text == 'mov x29, sp'):
+            return True
+        page = re.fullmatch(r'adrp (x\d+), (0x[0-9a-f]+)(?: <[^>]+>)?', text)
+        add = re.fullmatch(r'add (x\d+), (x\d+), #(0x[0-9a-f]+|[0-9]+)', text)
+        load = re.fullmatch(r'ldr (x\d+), \[(x\d+)(?:, #(0x[0-9a-f]+|[0-9]+))?\]', text)
+        move = re.fullmatch(r'mov (x\d+), (x\d+)', text)
+        store = re.fullmatch(r'stp (x\d+), (x\d+), \[(x\d+)\]', text)
+        if page:
+            registers[page[1]] = int(page[2], 16)
+        elif add and isinstance(value(add[2]), int):
+            registers[add[1]] = value(add[2]) + int(add[3], 0)
+        elif (load and isinstance(value(load[2]), int)
+              and word_at(value(load[2]) + int(load[3] or '0', 0)) == storage):
+            registers[load[1]] = storage
+        elif move:
+            registers[move[1]] = value(move[2])
+        elif store and isinstance(value(store[3]), int):
+            memory[value(store[3])] = (value(store[1]), value(store[2]))
+        else:
+            return False
+        return True
+
+    if not all(step(text) for text in before):
+        return False
+    words = memory.get(storage)
+    if (len(memory) != 1 or words is None or len(set(words)) != 2
+            or any(isinstance(word, int) for word in words) or value('x0') != storage):
+        return False
+    for number in range(31):
+        if not 19 <= number <= 28:
+            registers[f'x{number}'] = f'lost x{number}'
+    return (all(step(text) for text in between) and len(memory) == 1
+            and memory[storage] == words and (value('x0'), value('x1')) == words)
+
+
+def handoff_instruction_problems(instructions, storage, word_at=lambda address: None):
     """Check the current straight-line MMU-off handoff in linked instructions."""
     if storage % 16:
         return ('secondary handoff access requires a 16-byte-aligned linked base',)
@@ -137,32 +198,13 @@ def handoff_instruction_problems(instructions, storage):
     activate = calls(producer, MMU_ACTIVATE)
     producer_problem = ('primary must store both aligned 64-bit handoff words before '
                         'publishing and activating the same values')
-    if len(publish) != 1 or len(activate) != 1 or activate[0] != publish[0] + 3:
+    if len(publish) != 1 or len(activate) != 1 or activate[0] <= publish[0]:
         return (producer_problem,)
-    end = publish[0]
     body = list(producer.values())
-    start = next((i for i in range(end - 1, max(end - 6, -1), -1)
-                  if body[i].startswith('adrp ')), None)
-    if (start is None or end - start not in (4, 5)
-            or not straight_line(producer, start, activate[0])):
-        return (producer_problem,)
-    window = body[start:activate[0] + 1]
-    base = handoff_base(window[:2], storage)
-    setup = window[2:-4]
-    if len(setup) == 3:
-        # Normal builds load the already obtained L1 word from a stack
-        # slot before the pair store; debug builds keep it in a register.
-        reload = re.fullmatch(r'ldu?r (x\d+), \[(?:sp|x29), #[^\]]+\]', setup.pop(0))
-        if reload is None or reload[1] == base:
-            return (producer_problem,)
-    publish_operand = f'mov x0, {base}'
-    if base is None or publish_operand not in setup:
-        return (producer_problem,)
-    setup.remove(publish_operand)
-    store = re.fullmatch(rf'stp (x(?:19|2[0-8])), (x(?:19|2[0-8])), \[{base}\]', setup[0])
-    # The values must survive the publication call in callee-saved registers.
-    if (store is None or len({base, *store.groups()}) != 3
-            or window[-3:-1] != [f'mov x0, {store[1]}', f'mov x1, {store[2]}']):
+    if (not straight_line(producer, 0, activate[0])
+            or not handoff_order_holds(body[:publish[0]],
+                                       body[publish[0] + 1:activate[0]], storage,
+                                       word_at)):
         return (producer_problem,)
 
     reader = linked_function_body(instructions, BOOT_READER)
@@ -194,7 +236,10 @@ def image(elf, facts):
         disassembly = subprocess.check_output(
             [LLVM_OBJDUMP, '-d', f'--disassemble-symbols={BOOT_WRITER},{BOOT_READER}', str(elf)],
             text=True)
-        found = handoff_instruction_problems(parse_instructions(disassembly.splitlines()), storage)
+        data = elf.read_bytes()
+        found = handoff_instruction_problems(
+            parse_instructions(disassembly.splitlines()), storage,
+            lambda address: linked_word(data, sections, address))
     if found:
         raise ValueError('; '.join(found))
     report_pass('asid-boot-config image',

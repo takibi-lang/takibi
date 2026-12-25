@@ -23,9 +23,9 @@ the check needs no kernel build:
 - explicit `kernel_invariant_stop` call sites (#1031: containment, not trust
   removed, so a separate row);
 - the frame API ratchet (buildcheck_frame_api.py RATCHET, #1018), when present;
-- the unprotected globals (scripts/global_protection_allowlist.tsv rows,
-  which buildcheck_global_protection.py holds to the compiler's
-  --facts globals.tsv tables, #1012);
+- the production globals that no type protects and that are reached only
+  inside `unsafe` (buildcheck_global_protection.py UNSAFE_FORM, which it holds
+  to the compiler's --facts globals.tsv tables, #1012, #2138);
 - the premises no ratchet of its own counts (#1157): build checks named in
   TRUSTED_BASE.md (scripts/trust_checks.tsv, each with its successor), TLA+
   review stamps in kernel/models/README.md, production static_asserts naming
@@ -101,7 +101,7 @@ CATEGORIES = {
     "raw_cpu_id_calls": (TRUST, "raw cpu_id() calls outside the CpuHere mint (check_raw_cpu_id_sites)"),
     "invariant_stop_sites": (TRUST, "kernel_invariant_stop call sites outside kernel/tests (#1031; containment)"),
     "frame_api_ratchet": (TRUST, "buildcheck_frame_api.py RATCHET entries (#1018)"),
-    "unprotected_globals": (TRUST, "production let mut globals whose type shows no protection (scripts/global_protection_allowlist.tsv rows, #1012)"),
+    "unprotected_globals": (TRUST, "production let mut globals whose type shows no protection (buildcheck_global_protection.py UNSAFE_FORM; until 2026-12-25 the rows of an allow-list, #1012)"),
     "trust_build_checks": (TRUST, "scripts TRUSTED_BASE.md names as carrying trust (scripts/trust_checks.tsv)"),
     "tla_review_stamps": (TRUST, "review stamps in kernel/models/README.md"),
     "static_assert_premises": (TRUST, "production static_asserts naming KERNEL_PREEMPTIBLE or the core count"),
@@ -296,8 +296,8 @@ def measure_tree():
     for judge in ("range", "init", "region_overlay"):
         counts[f"judge_defects_{judge}"] = judges.count(judge)
 
-    counts["unprotected_globals"] = len(mint_list(
-        ROOT / "scripts" / "global_protection_allowlist.tsv"))
+    counts["unprotected_globals"] = len(literal_assignment(
+        ROOT / "scripts" / "buildcheck_global_protection.py", "UNSAFE_FORM").elts)
 
     frame_api = ROOT / "scripts" / "buildcheck_frame_api.py"
     if frame_api.exists():

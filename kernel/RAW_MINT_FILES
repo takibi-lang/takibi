@@ -27,6 +27,9 @@ kernel/drivers/net/virtio_net.tkb
 # virtio_net: 1 site left, DDB used-index read, #1164 (its queues are a
 # typed global written through checked indexes since 2026-10-28, #637).
 kernel/kernel/stack_poison.tkb
+# boot_root_storage: root 0's static record, which no type protects (#2138,
+# maintainer decision of 2026-12-24); it holds nothing else.
+kernel/mm/boot_root_storage.tkb
 kernel/mm/memory_map.tkb
 kernel/mm/user_memory.tkb
 kernel/platform/qemu/device_map.tkb

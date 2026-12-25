@@ -1,4 +1,4 @@
-# The global protection table and its ratchet
+# The global protection table
 
 `takibi ... --facts DIR` writes `DIR/globals.tsv`, one row per `let mut` global of the
 program with the protection its declared type shows (GitHub issue #1012
@@ -22,15 +22,14 @@ source-use facts for each target. Handwritten assembly, debugger
 observations and the behavior of the reviewed wrappers have separate
 premises.
 
-The build admits only `address_space.tkb::address_space_backing_root0`
-as `boot_root_initializer`. Both platforms must show the private MMU-off
-initializer as the sole writer and the only source of a global address.
-The check matches the two published fields to the secondary activation
-arguments, the compiled field offsets, and the platform assembly publication
-sequence. It also checks the compiled caller boundary. The two handoff
-writes precede primary MMU activation and the five backing writes follow it.
-This source and compiler-fact check does not prove cache visibility or
-physical CPU startup ordering.
+One production global has no class: `address_space_backing_root0`, alone in
+`kernel/mm/boot_root_storage.tkb` with its three accessors. The compiler takes
+it because every use is inside `unsafe`, and `unsafe` is confined to the files
+of `kernel/RAW_MINT_FILES`. The build check fixes what the `unsafe` asserts, on
+both platforms: the exact text of the file, its uses, the order of
+the writes around the step that turns the MMU on, the layout of the handoff,
+the callers, and the assembly that publishes it. This does not prove cache
+visibility or the physical order of CPU startup.
 
 ## Format, version 4
 
@@ -90,7 +89,6 @@ Tried in this order; an array `[T; N]` takes the class of `T`.
 | `boot_once` | `BootOnce(T)`: written under one `BootPhase`, read after by `boot_once_get` |
 | `publish` | a `struct publish` record, when the global is `private` and every use of it in the program is `publish_store`, `publish_load` or `cache_clean` (#2138). The class rests on the uses of one program, so one kernel that reaches the global in another way is enough to refuse it |
 | `boot_default` | `BootDefaultWord` as kernel/mm/asid_boot_config.tkb defines it (#2138): a word with an initial value, written before the MMU is on by a function that consumes a writer minted for that word, and read with a plain load. A read before the write is not detected, so the initial value must be safe for it. `BootOnce` is the normal choice |
-| `boot_root_initializer` (build admission only) | the exact root-0 storage under the compiled access, caller, layout and assembly checks above |
 | `handle` | an actual compiler-generated `IoHandle(T)` declaration from the region builtins; the maintained boot-attach policy below protects its address word, not the registers' own synchronization |
 | `set_once` | `SetOnce(T)` (kernel/lib/set_once.tkb, #1159): published once with the linear claim `set_once_claim`'s compare-exchange hands out, read after an acquire, at any time and with no lock |
 | `stop` | `StopCell(T)` (kernel/lib/occupancy.tkb, #1159): written only by `stop_cell_set`, which takes `borrow MachineStopped[&kernel_world_stop]`; read by `stop_cell_get`, a plain load, by anyone |
@@ -108,7 +106,7 @@ remain trusted. Guarded fields, including the descriptor-slot counter, carry
 a checked lock identity and reject aggregate/bulk access to protected storage.
 
 A `scratch` global is per-call storage that is still one cell shared by
-every core, so the ratchet counts it with `none`.
+every core, so it is treated like `none`.
 
 `composite` is this slice's reading of "lock-protected" for a struct that
 is not itself a lock type: it rests on the fields' types, never on a lock
@@ -142,66 +140,30 @@ refuse a read one. A `hardware` field (of an `io struct`, `io` typed, or in a pa
 reader outside the program and is skipped. A field only ever set by a struct
 literal counts no write, so it is not judged.
 
-## The ratchet
+## Who refuses what
 
-Production means compiled into either kernel image, under `kernel/` and
-outside `kernel/tests` and `kernel/models`. The check refuses a production
-global whose class is `none` (or that is `scratch`) and that is not a row of
-`scripts/global_protection_allowlist.tsv` (`file`, `name`, `reader`), and a
-row that no longer names such a global, so a migrated or deleted global
-must leave the list in the same commit (`buildcheck_global_protection.py
---drop NAME` or `--prune` on the kernelbuild tables removes such rows and
-refuses a write that loses an unprotected global's row, #1201). The row count is the trust-ledger
-category `unprotected_globals` (`scripts/check_trust_ledger.py`): a rise
-needs an accepting issue and a fall names its rule (`typed protection`,
-`BootOnce`, `per_cpu`, ...).
+The compiler refuses, with `--require-global-protection`, which every kernel
+and every `linux_user` program is compiled with, a global whose class is
+`none` and a `scratch` one without `owned_by`, unless every use of it is
+inside `unsafe`.
 
-Rows seeded on 2026-10-29 read `unreviewed`, followed by the global's
-2026-10-06 disposition (`docs/KERNEL_GLOBAL_DISPOSITIONS_2026-10-06.tsv`)
-when it had one. Slice 3 of #1012 replaces each with the reader the global
-rests on or migrates it out of the list.
+`scripts/buildcheck_global_protection.py` refuses what the compiler does not
+judge. Production means compiled into a kernel image, under `kernel/` and
+outside `kernel/tests` and `kernel/models`.
 
-## What a reviewed row says
+- A production global in the `unsafe` form that is not in the check's
+  `UNSAFE_FORM`, and a row there that names no such global. The number of rows
+  is the trust-ledger category `unprotected_globals`
+  (`scripts/check_trust_ledger.py`). A new row is a maintainer decision.
+- A changed boundary of root 0's record (above).
+- Another use of the process run lock (above).
 
-A reviewed row reads `read-by NAME[,NAME...]: why`. Each `NAME` is a function
-with a use of the global other than `write` or `atomic_store` in the uses
-table, or a path, containing a slash, to a file that names the global (a GDB
-script, a lane's checker). The check refuses any other `NAME` and any cell that
-is neither this nor `unreviewed...`, and its PASS line prints how many rows are
-still unreviewed. That count moves when a review is done; the trust-ledger
-category counts rows, so a review alone does not lower `unprotected_globals`.
+## The allow-list, until 2026-12-25
 
-What the check guarantees: on this build, each named reader exists and touches
-the global, and it fails when a rename or deletion takes a reader away. A file
-reader is only known to contain the name as a word.
-
-What it does not guarantee: that the named readers are all the readers, that
-they are the important ones, or that anything in `why` is true. The access
-premise there (core 0 at boot, under the run lock, with the world stopped) is a
-reviewer's reading of the code on the review date. Neither the compiler nor this
-check enforces it, a later change can falsify it silently, and a data race on the
-global stays possible. A reviewed row remains unprotected: it is moved into the
-trusted base with a name on it, not excluded. A read through an accessor is
-credited to the accessor. Being reached is not checked either, since the call
-graph has no entries from assembly and a test-shaped fixture is compiled into the
-same image as everything else; `retain-fixture` means the code's purpose is a
-fixture, not that an ordinary boot cannot reach it.
-
-A row whose 2026-10-06 label stopped describing the global stays `unreviewed`
-with a dated note saying so, even when it has a reader, until a review gives it
-a why that does describe the global.
-
-The diagnostic event reader is a narrower case: the Takibi entry
-`diagnostic_trace_copy_cpu` requires a borrowed complete `MachineStopped`
-for `kernel_world_stop`. A partial stop cannot read through that entry.
-Live writers still use the publication sequence protocol, and GDB reads
-the ring externally, so `diagnostic_trace_records` remains an allowance.
-
-The normal linked QEMU and RPi5 kernels add 16 and 32 bytes of text,
-respectively. Data and BSS sizes and the usable-RAM start are unchanged.
-On both targets the DDB event renderer frame increases from 576 to 608
-bytes, the copy frame stays at 112 bytes, and the stopped dispatcher frame
-stays at 320 bytes. No ring storage or allocation changed.
+Until then the compiler did not refuse, and
+`scripts/global_protection_allowlist.tsv` named each unprotected global with
+its reader. The entries below that speak of rows, `--drop`, `--prune` and
+`read-by` mean that file. It is gone.
 
 ## Classification of the remaining rows, 2026-10-31
 
@@ -1362,3 +1324,14 @@ has a form: then the rule holds in every program.
 chain is lent as `&mut` by `locked_cell_record`, which the page allocator's
 pool uses too. The probe's first phase races on purpose: it takes the guard
 that holds no lock, whose type is another one.
+
+### The kernel is compiled with the rule (2026-12-25)
+
+`address_space_backing_root0` moved to `kernel/mm/boot_root_storage.tkb`
+(#2138, maintainer decision of 2026-12-24), so every kernel is compiled with
+`--require-global-protection`: both arm64 platforms, test, debug and
+production, the overlays and fixtures, the EL0 payloads and the riscv32
+kernels. The allow-list, its `--drop` and `--prune`, the reader check and the
+build admission `boot_root_initializer` are gone. The record's symbol, layout
+and order of writes did not change. The flag stays for the compiler's own test
+programs and the small programs in scripts, which it does not cover.

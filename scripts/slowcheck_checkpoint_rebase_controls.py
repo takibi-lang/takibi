@@ -375,7 +375,7 @@ def map_scenario(tmp, kept=None):
 
 
 GP = 'docs/GLOBAL_PROTECTION.md'
-ROWS = 'scripts/global_protection_allowlist.tsv'
+ROWS = 'scripts/invariant_stop_sites.tsv'
 
 
 def union_scenario(tmp, stack=False):

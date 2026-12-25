@@ -658,6 +658,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/lib/pool_lock.tkb \
 	kernel/lib/spinlock.tkb \
 	kernel/mm/address_space.tkb \
+	kernel/mm/boot_root_storage.tkb \
 	kernel/mm/process_image.tkb \
 	kernel/mm/memory_map.tkb \
 	kernel/mm/user_access.tkb \
@@ -2005,7 +2006,7 @@ $(KERNEL_RPI5_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_BUILD_DIR
 KERNEL_RAW_DEREF_DEPS := Makefile scripts/measure_trusted_base.py scripts/raw_deref_budget.tsv
 
 define KERNEL_EL0_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections $(foreach entry,$(1),--external-entry $(entry)) --require-ir --facts $@.facts -o $@
+	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections --require-global-protection $(foreach entry,$(1),--external-entry $(entry)) --require-ir --facts $@.facts -o $@
 	$(record_inputs)
 	python3 scripts/measure_trusted_base.py --check-raw-deref el0 $@.facts/rawderef.tsv $@.facts/deps.d
 endef
@@ -2906,13 +2907,12 @@ $(RISCV32_FACTS_STAMP): $(TAKIBI) scripts/run_riscv32_kernel_qemutest.py $(shell
 	done
 	@touch $@
 
-## Every production `let mut` global's protection, from the kernels'
-## globals.tsv facts (GitHub issue #1012 slice 1, docs/GLOBAL_PROTECTION.md):
-## an unprotected global outside scripts/global_protection_allowlist.tsv, or
-## a stale row there, fails the build.
+## What the compiler does not judge about the kernels' globals, from their
+## globals.tsv facts (GitHub issues #1012, #2138, docs/GLOBAL_PROTECTION.md):
+## which one may exist only inside `unsafe`, and that one's boundary.
 GLOBAL_PROTECTION_TABLES = $(KERNEL_QEMU_MAIN_O).facts/globals.tsv $(KERNEL_RPI5_MAIN_O).facts/globals.tsv $(RISCV32_GLOBAL_TABLES)
 GLOBAL_PROTECTION_STAMP  = $(KERNEL_DIR)/build/global_protection.ok
-$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(RISCV32_FACTS_STAMP) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/global_protection_allowlist.tsv scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
+$(GLOBAL_PROTECTION_STAMP): $(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_O) $(RISCV32_FACTS_STAMP) $(KERNEL_QEMU_ELF) $(KERNEL_RPI5_ELF) scripts/check_asid_boot_config.py scripts/struct_layout_gdb.py scripts/buildcheck_global_protection.py scripts/buildcheck_unread_globals.py scripts/debugger_set_globals.tsv scripts/check_exception_cpu_snapshots.py scripts/allowed_callers.tsv scripts/kernel_caller_facts.py
 	python3 scripts/buildcheck_global_protection.py $(GLOBAL_PROTECTION_TABLES)
 	python3 scripts/buildcheck_unread_globals.py $(GLOBAL_PROTECTION_TABLES)
 	@touch $@
@@ -4184,7 +4184,7 @@ KERNEL_DEVICE_SEMANTICS := $(foreach f,$(KERNEL_DEVICE_SEMANTICS_FILES),--device
 # GitHub issue #1561: the architecture tree a `use "kernel/arch/@/...";`
 # names. Relative, so the compiles that run in a copied tree resolve it there.
 ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
-KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
+KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --require-global-protection --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
 KERNEL_QEMU_COMPILE_FLAGS := --target $(QEMU_TARGET) --cpu $(QEMU_CPU) $(KERNEL_COMPILE_FLAGS)
 KERNEL_RPI5_COMPILE_FLAGS := --target $(RPI5_TARGET) --cpu $(RPI5_CPU) $(KERNEL_COMPILE_FLAGS)
 ## rpi5-jtag-stub: the SD card's kernel_2712.img, a DTB-capturing spin stub

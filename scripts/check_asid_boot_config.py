@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Keep the two-word ASID initializer's small trusted boundary closed.
+"""Keep the trusted boundaries of the MMU-off boot closed: the two-word ASID
+initializer and root 0's record (#2138).
 
 This is an exact adapter policy using the shared source scanner, not a
 general initializer analysis. Existing private/no_copy/linear-view rules
@@ -18,6 +19,7 @@ from source_scan import code_skeleton, per_file
 PATH = 'kernel/mm/asid_boot_config.tkb'
 ASID = 'kernel/mm/asid.tkb'
 BOOT = 'kernel/mm/address_space.tkb'
+ROOT_FILE = 'kernel/mm/boot_root_storage.tkb'
 ENTRIES = ('kernel/arch/arm64/boot/entry.S',
            'kernel/arch/arm64/boot/entry_qemu.S')
 WORDS = ('asid_bits', 'asid_last')
@@ -77,25 +79,60 @@ BOOT_CONSTRUCTION = '''private fn address_space_initialize_boot_root()
             let (numeric_asid, generation) = asid_assign_boot();
             mmu_init_kernel_identity_tables();
             mmu_init_root(run);
-            address_space_backing_root0.secondary.l1_physical = l1_physical;
-            address_space_backing_root0.secondary.asid = numeric_asid;
-            kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
-            kernel_mmu_activate(l1_physical, numeric_asid);
-            address_space_backing_root0.backing.l1_physical = l1_physical;
-            address_space_backing_root0.backing.branch_table_physical = branch_table_physical;
-            address_space_backing_root0.backing.asid = numeric_asid;
-            address_space_backing_root0.backing.asid_generation = generation;
-            address_space_backing_root0.backing.live = true;
+            boot_root_activate(l1_physical, branch_table_physical, numeric_asid, generation);
             page_run_owner_transfer(run);
             return AddressSpaceAllocateResult::Ok;
         }
     }
 }'''
 
-SECONDARY_BOOT = '''fn kernel_mmu_init_secondary() !{mmu_off} {
-    kernel_mmu_activate(address_space_backing_root0.secondary.l1_physical,
-                        address_space_backing_root0.secondary.asid);
-}'''
+# Root 0's record is reached only inside `unsafe` (#2138), so its file is
+# closed: another use, writer or field cannot inherit the reason for that.
+ROOT_STORAGE = '''
+use "kernel/arch/@/mm/mmu.tkb";
+struct no_copy SecondaryBootstrapHandoff {
+    private l1_physical: usize;
+    private asid: usize;
+}
+struct BootRootBacking {
+    live: bool;
+    l1_physical: usize;
+    branch_table_physical: usize;
+    asid: usize;
+    asid_generation: usize;
+}
+struct no_copy BootRootStorage {
+    private secondary: SecondaryBootstrapHandoff;
+    private backing: BootRootBacking;
+}
+private let mut address_space_backing_root0: BootRootStorage align(16);
+extern fn kernel_boot_publish_secondary_root(handoff: borrow *SecondaryBootstrapHandoff);
+fn boot_root_activate(l1_physical: usize, branch_table_physical: usize,
+                      asid: usize, asid_generation: usize) !{mmu_off, unsafe} {
+    unsafe {
+        address_space_backing_root0.secondary.l1_physical = l1_physical;
+        address_space_backing_root0.secondary.asid = asid;
+        kernel_boot_publish_secondary_root(&address_space_backing_root0.secondary);
+    }
+    kernel_mmu_activate(l1_physical, asid);
+    unsafe {
+        address_space_backing_root0.backing.l1_physical = l1_physical;
+        address_space_backing_root0.backing.branch_table_physical = branch_table_physical;
+        address_space_backing_root0.backing.asid = asid;
+        address_space_backing_root0.backing.asid_generation = asid_generation;
+        address_space_backing_root0.backing.live = true;
+    }
+}
+inline fn boot_root_backing() -> BootRootBacking !{unsafe} {
+    return unsafe { address_space_backing_root0.backing };
+}
+fn kernel_mmu_init_secondary() !{mmu_off, unsafe} {
+    unsafe {
+        kernel_mmu_activate(address_space_backing_root0.secondary.l1_physical,
+                            address_space_backing_root0.secondary.asid);
+    }
+}
+'''
 
 
 def compact(source):
@@ -108,6 +145,10 @@ def problems(path, source):
         return (() if compact(source) == compact(API) else
                 ('ASID library must retain its exact private no_copy words, '
                  '8/255 defaults, one minted writer for each word and plain getters',))
+    if path == ROOT_FILE:
+        return (() if compact(source) == compact(ROOT_STORAGE) else
+                ('the file of root 0 must hold its one private record, its one '
+                 'writer in order, the value copy and the secondary entry, and nothing else',))
     if path in ENTRIES:
         code = code_skeleton(source)
         init = list(re.finditer(r'^\s*bl\s+kernel_mmu_init\s*$', code, re.M))
@@ -128,24 +169,18 @@ def problems(path, source):
                         if n == 'address_space_initialize_boot_root']
         if (len(constructors) != 1 or
                 compact(''.join(constructors[0])) != compact(BOOT_CONSTRUCTION)):
-            return ('root 0 must roll back partial allocation, publish the handoff before activation and keep runtime backing publication after activation',)
-        handoff_users = [(n, h, b) for n, h, b in functions(source)
-                         if 'address_space_backing_root0.secondary' in compact(b)]
-        secondary = [compact(h + b) for n, h, b in handoff_users
-                     if n == 'kernel_mmu_init_secondary']
-        if (len(handoff_users) != 2 or secondary != [compact(SECONDARY_BOOT)]):
-            return ('secondary boot must read only the dedicated L1 and ASID handoff, with one primary writer',)
+            return ('root 0 must roll back a failed allocation, build its tables and then activate and record itself once',)
     return ()
 
 
 def read_sources(root=Path('.')):
     return {path: (root / path).read_text(encoding='ascii')
-            for path in (PATH, ASID, BOOT, *ENTRIES)}
+            for path in (PATH, ASID, BOOT, ROOT_FILE, *ENTRIES)}
 
 
 def source_problems(sources):
     return tuple(f'{path}: {message}'
-                 for path in (PATH, ASID, BOOT, *ENTRIES)
+                 for path in (PATH, ASID, BOOT, ROOT_FILE, *ENTRIES)
                  for message in (problems(path, sources[path]) if path in sources
                                  else ('missing source premise',)))
 

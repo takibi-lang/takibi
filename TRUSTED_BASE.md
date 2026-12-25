@@ -726,6 +726,14 @@ rules globally.
   detected and gives the initial value. Reads remain plain loads without readiness
   checks; dynamic ASID allocation/generation/rollover retain their existing
   separate LockedCell protocol.
+- Root 0's record, `address_space_backing_root0`, is the one production global
+  that no type protects. It is alone in `kernel/mm/boot_root_storage.tkb`, and
+  each use is inside `unsafe`, which asserts one writer on the boot core before
+  CPU_ON and no write after that. `scripts/allowed_callers.tsv` confines the
+  writer to the boot-root constructor, `scripts/check_asid_boot_config.py` fixes
+  the text of the file, with the order around MMU activation, and
+  `scripts/buildcheck_global_protection.py` fixes its uses, layout, callers and
+  publication assembly. A read before the write is not detected.
 - WorldStop's private generation uses the existing AtomicWord, like its
   other fields. The recursive composite classification checks field types;
   it does not prove the stop protocol. The existing claim gate still

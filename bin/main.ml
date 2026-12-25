@@ -270,7 +270,7 @@ let () =
     flag "--require-ir" Development (on require_ir)
       "with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md)";
     flag "--require-global-protection" Development (on require_global_protection)
-      "reject a mutable global that states no protection (SPEC.md, \"Mutable Globals\"; GitHub issue #2138); it becomes the rule for every program when the kernel's last one has a form";
+      "reject a mutable global that states no protection (SPEC.md, \"Mutable Globals\"; GitHub issue #2138); every kernel and linux_user program is compiled with it";
     flag "--internal-ir-run" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> ir_run := v))
       "run this function in the reference interpreter of the common IR instead of generating code; exits with the program's status, or 124 after a violation, 125 after a trap and 126 for what it cannot run (docs/IR_INTERPRETER.md)";

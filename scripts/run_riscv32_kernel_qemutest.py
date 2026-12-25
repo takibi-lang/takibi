@@ -610,7 +610,7 @@ def compile_main(takibi, main, obj, platform):
     # GitHub issue #2133: each function must also lower to the common IR.
     run([takibi, main, "--facts", obj + ".facts", "--require-ir",
          "--target", TRIPLE, "--features", features, "--regions",
-         "--arch-dir", "kernel/arch/riscv",
+         "--require-global-protection", "--arch-dir", "kernel/arch/riscv",
          "--external-entry", "main", "--external-entry", "secondary_main",
          "--check-unused-file", main, "-o", obj])
     run([sys.executable, os.path.join(ROOT, "scripts", "buildcheck_ir_coverage.py"),

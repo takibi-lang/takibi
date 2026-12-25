@@ -220,8 +220,8 @@ per `ProcessImageSlot`); `mm/address_space.tkb`'s
 `address_space_backing_pool` (the built-in
 `RegionPool(AddressSpaceBacking)` since #672: read and written as value
 copies under a pin), its missing-backing counter
-`address_space_backing_missing_count`, the static
-`address_space_backing_root0`, and `address_space_active`;
+`address_space_backing_missing_count`, and `address_space_active`;
+`mm/boot_root_storage.tkb`'s static `address_space_backing_root0`;
 `mm/page.tkb`'s `boot_page_pool`;
 `arch/arm64/mm/asid.tkb`'s `asid_pool`.
 

@@ -3066,9 +3066,8 @@ diagnostics) is not expressible; such a diagnostic array holds atomic words.
 
 Any core and any interrupt can reach a `let mut` global, so its type or its
 declaration must state what protects it. With `--require-global-protection`,
-anything else is a compile error at the declaration. `linux_user` is compiled
-with it. The kernel is not yet: two of its globals have no agreed form, and its
-build check covers the rest (docs/GLOBAL_PROTECTION.md).
+anything else is a compile error at the declaration. Every kernel and every
+`linux_user` program is compiled with it (docs/GLOBAL_PROTECTION.md).
 
 ```takibi
 let mut ticks: usize;                         // error: nothing protects it

@@ -62,7 +62,7 @@ case "${1:-}" in
     takibi=$2
     out=$3
     mkdir -p "$out"
-    "$takibi" "$file" --target riscv32-unknown-none-elf --regions -o "$out/fb_contract.o"
+    "$takibi" "$file" --target riscv32-unknown-none-elf --regions --require-global-protection -o "$out/fb_contract.o"
     echo "PASS fb-contract-compile: $file compiles for riscv32"
     ;;
   *)

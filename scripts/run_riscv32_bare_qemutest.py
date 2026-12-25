@@ -253,7 +253,7 @@ def compile_main(takibi, platform, out, main_path=None):
          # The core is RV32IMA; the framebuffer driver and the QEMU image's
          # mul_const_test.tkb multiply
         "--features", "+a" if platform == "soc" else "+m,+a",
-        "--regions", "--external-entry", "main"]
+        "--regions", "--require-global-protection", "--external-entry", "main"]
         + [a for u in unused for a in ("--check-unused-file", u)]
         + ["-o", obj])
     return obj

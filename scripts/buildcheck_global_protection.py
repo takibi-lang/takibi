@@ -1,44 +1,30 @@
 #!/usr/bin/env python3
-"""The global protection ratchet (GitHub issue #1012 slice 1).
+"""What the compiler does not judge about the kernel's globals (GitHub issues
+#1012 and #2138).
 
-Reads the compiler's `--facts globals.tsv` tables of both arm64 kernels and
-the riscv32 harness kernels (#2418)
-(docs/GLOBAL_PROTECTION.md) and refuses:
+Every kernel is compiled with --require-global-protection, so the compiler
+itself refuses a `let mut` global whose type shows no protection, and a
+`scratch` one without `owned_by` (docs/GLOBAL_PROTECTION.md). This check reads
+the `--facts globals.tsv` tables of both arm64 kernels and the riscv32 harness
+kernels (#2418) and refuses what is left:
 
-- a production `let mut` global whose type shows no protection (protection
-  `none`, or a `scratch` global without `slot_owned` protection) and that is not listed in
-  scripts/global_protection_allowlist.tsv;
-- a listed row that no longer names such a global (it was migrated,
-  renamed or deleted): the list only shrinks, and a stale row would let
-  the next unprotected global of that name in for free;
-- a duplicate row, a row without a reader cell, an empty table;
-- a reader cell that is neither `unreviewed...` nor `read-by NAME[,NAME...]: why`,
-  or a NAME that is not a reader of that global: a function must have a use of
-  the global other than a write in the uses table, and a path with a slash must
-  be a file naming the global. This shows the reader exists, nothing about
-  whether it is correct (docs/GLOBAL_PROTECTION.md).
+- a production global that the compiler accepted only because every use of it
+  is inside `unsafe`, and that is not in UNSAFE_FORM below. The compiler takes
+  that form in every file that may hold `unsafe`; that a global needs it is a
+  reviewed decision. A row that names no such global is refused too;
+- a changed boundary of the one global that is there: root 0's record, whose
+  readers and writers, callers, layout and entry assembly are fixed;
+- a use of the process run lock outside its two raw wrappers.
+
+A kernel compiled without the flag fails here as well: an unprotected global
+has the class `none` in the table, whatever the compiler was told.
 
 Production means compiled into a kernel image under kernel/ and outside
-kernel/tests and kernel/models. The row count of the allow-list is the
-ledger category `unprotected_globals` (scripts/check_trust_ledger.py), so a
-rise needs an issue there and a fall names its rule.
+kernel/tests and kernel/models. The number of UNSAFE_FORM rows is the
+trust-ledger category `unprotected_globals` (scripts/check_trust_ledger.py).
 
   buildcheck_global_protection.py TABLE...   (GLOBAL_PROTECTION_TABLES, Makefile)
   buildcheck_global_protection.py --summary TABLE...   counts per class
-
-GitHub issue #1201: a migration deletes its rows with the script rather than
-with a hand filter (one emptied the whole list during #1012 slice 3):
-
-  buildcheck_global_protection.py --drop NAME [--drop NAME...] TABLE...
-  buildcheck_global_protection.py --prune TABLE...
-
-NAME is a global's name, or FILE:NAME when two files share it. --drop
-removes the rows it names, and refuses a name that matches no row or that
-still names an unprotected global. --prune removes every stale row. Either
-writes the list only if every still-unprotected global keeps its row and
-nothing but the removed rows changed; comments and order are kept. The
-tables are the kernelbuild's, GLOBAL_PROTECTION_TABLES in the Makefile:
-kernel/build/{qemu,rpi5}/main.o.facts/globals.tsv.
 """
 
 import collections
@@ -49,18 +35,21 @@ import sys
 from pass_line import report_pass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-ALLOWLIST = ROOT / "scripts" / "global_protection_allowlist.tsv"
+# (file, global) reached only inside `unsafe`: the ledger counts these rows.
+UNSAFE_FORM = {
+    # Root 0's record: assembly takes the address of its first part, and it is
+    # written on both sides of the step that turns the MMU on (maintainer
+    # decision, 2026-12-24). boot_root_problems holds its boundary.
+    ("kernel/mm/boot_root_storage.tkb", "address_space_backing_root0"),
+}
 FORMAT = 4
 USES_MARK = "# uses"
 USE_COLUMNS = ("file", "line", "name", "kind", "function")
-WRITE_KINDS = {"write", "atomic_store", "publish_store", "cache_clean"}
-READ_BY = re.compile(r"read-by ([^\s:,]+(?:,[^\s:,]+)*): \S")
 HEADER = "# takibi globals, format "
 COLUMNS = ("file", "line", "name", "visibility", "qualifier", "type", "protection")
 PROTECTED = {"atomic", "lock", "per_cpu", "region", "place", "dma_fixed",
              "protocol", "boot_once", "set_once", "stop", "composite", "slot_owned",
-             "handle", "publish", "boot_default", "boot_root_initializer"}
-SCOPED = {"boot_root_initializer"}
+             "handle", "publish", "boot_default"}
 UNPROTECTED = {"none"}
 
 
@@ -87,8 +76,6 @@ def parse_table(text, origin):
         if len(cells) != len(COLUMNS):
             raise TableError(f"{origin}:{number}: {len(cells)} cells, not {len(COLUMNS)}")
         row = dict(zip(COLUMNS, cells))
-        if row["protection"] in SCOPED:
-            raise TableError(f"{origin}:{number}: {row['protection']} is derived only by the scoped build admission, never accepted from a raw table")
         if row["protection"] not in PROTECTED | UNPROTECTED:
             raise TableError(f"{origin}:{number}: unknown protection {row['protection']!r}")
         rows.append(row)
@@ -111,15 +98,6 @@ def parse_use_rows(text, origin):
             raise TableError(f"{origin}:{number}: malformed global use row")
         rows.append(cells)
     return rows
-
-
-def use_readers(rows):
-    """Global name to functions with a use of it that is not a write."""
-    readers = collections.defaultdict(set)
-    for _, _, name, kind, function in rows:
-        if kind not in WRITE_KINDS:
-            readers[name].add(function)
-    return readers
 
 
 def process_run_lock_errors(globals_rows, use_rows, origin):
@@ -163,85 +141,71 @@ def unprotected(row):
         row["qualifier"] == "scratch" and row["protection"] != "slot_owned")
 
 
-def boot_root_initializer_admitted(row, origin, text):
-    """Check the closed root-0 writer and the two-word secondary handoff."""
+def boot_root_problems(row, origin, text):
+    """The boundary of root 0's record that no type states.
+
+    The exact text of its file, the order of the writes included, is
+    check_asid_boot_config.py's; the callers of the writer, of the publication
+    and of kernel_mmu_activate are the compiler's
+    (scripts/allowed_callers.tsv). Here: the uses, the layout that the
+    secondary and the assembly rely on, who calls the constructor and the two
+    entries, and the publication's assembly.
+    """
     import call_graph_table
+    import check_asid_boot_config
     from struct_layout_gdb import read_structs
 
-    path = "kernel/mm/address_space.tkb"
+    path = "kernel/mm/boot_root_storage.tkb"
     name = "address_space_backing_root0"
     writer = "address_space_initialize_boot_root"
     primary = "kernel_mmu_init"
     secondary = "kernel_mmu_init_secondary"
     publish = "kernel_boot_publish_secondary_root"
-    if (row["file"], row["name"], row["visibility"], row["qualifier"],
-            row["type"], row["protection"]) != (
-            path, name, "private", "-", "BootRootStorage", "none"):
-        return False
+    problems = []
+
+    def expect(what, ok):
+        if not ok:
+            problems.append(f"{origin}: {name}: {what}")
 
     try:
-        root_uses = [use for use in parse_use_rows(text, origin) if use[2] == name]
-        if any(file != path or kind not in {"load", "write", "address"}
-               for file, _, _, kind, _ in root_uses):
-            return False
-        source = (ROOT / path).read_text(encoding="ascii").splitlines()
-
-        def use_lines(kind, function=None):
-            return [int(line) - 1 for _, line, _, k, fn in root_uses
-                    if k == kind and (function is None or fn == function)]
-
-        writes = use_lines("write")
-        addresses = use_lines("address")
-        reads = use_lines("load", secondary)
-        if (len(writes) != 7 or writes != use_lines("write", writer)
-                or len(addresses) != 1 or addresses != use_lines("address", writer)
-                or len(reads) != 2 or reads[1] != reads[0] + 1):
-            return False
-        publication = addresses[0]
-        if writes != list(range(publication - 2, publication)) + list(range(publication + 2, publication + 7)):
-            return False
-        handoff = f"{name}.secondary"
-        backing = f"{name}.backing"
-        expected = [
-            f"{handoff}.l1_physical = l1_physical;",
-            f"{handoff}.asid = numeric_asid;",
-            f"{publish}(&{handoff});",
-            "kernel_mmu_activate(l1_physical, numeric_asid);",
-            f"{backing}.l1_physical = l1_physical;",
-            f"{backing}.branch_table_physical = branch_table_physical;",
-            f"{backing}.asid = numeric_asid;",
-            f"{backing}.asid_generation = generation;",
-            f"{backing}.live = true;",
-        ]
-        if [line.strip() for line in source[publication - 2:publication + 7]] != expected:
-            return False
-        if [source[i].strip() for i in reads] != [
-                f"kernel_mmu_activate({handoff}.l1_physical,", f"{handoff}.asid);"]:
-            return False
-
+        expect("must stay one private BootRootStorage in its file",
+               (row["file"], row["name"], row["visibility"], row["qualifier"],
+                row["type"]) == (path, name, "private", "-", "BootRootStorage"))
+        problems += [f"{name}: {message}" for message in
+                     check_asid_boot_config.source_problems(
+                         check_asid_boot_config.read_sources(ROOT))]
+        uses = collections.Counter(
+            (file, kind, function) for file, _, used, kind, function
+            in parse_use_rows(text, origin) if used == name)
+        expect("a use outside its three accessors, or one missing", uses == {
+            (path, "write", "boot_root_activate"): 7,
+            (path, "address", "boot_root_activate"): 1,
+            (path, "read", "boot_root_backing"): 1,
+            (path, "load", secondary): 2,
+        })
         facts = pathlib.Path(origin)
         layouts = read_structs(facts.with_name("structs.tsv"))
-        if layouts.get("SecondaryBootstrapHandoff") != [
-                ("l1_physical", "0"), ("asid", "8"), (".size", "16"), (".members", "2")]:
-            return False
-        if layouts.get("BootRootStorage", [])[:2] != [("secondary", "0"), ("backing", "16")]:
-            return False
+        expect("the handoff must be two consecutive words",
+               layouts.get("SecondaryBootstrapHandoff") == [
+                   ("l1_physical", "0"), ("asid", "8"), (".size", "16"), (".members", "2")])
+        expect("the handoff must start the record, before the backing",
+               layouts.get("BootRootStorage", [])[:2] == [("secondary", "0"), ("backing", "16")])
         table = call_graph_table.read(facts.with_name("callgraph.tsv"))
-        boundary = {writer: {primary}, primary: set(), secondary: set(), publish: {writer}}
+        boundary = {writer: {primary}, primary: set(), secondary: set()}
         for callee, allowed in boundary.items():
             callers = {entry["name"] for entry in table
                        if any(call_graph_table.callee_name(value) == callee
                               for value in entry["callees"])}
-            if callers != allowed:
-                return False
-        if any(call_graph_table.callee_name(value) in boundary
-               for entry in table for value in entry["values"]):
-            return False
-        for function in (writer, primary, secondary):
+            expect(f"{callee} must have the callers {sorted(allowed)}, not {sorted(callers)}",
+                   callers == allowed)
+        expect("a boot function is used as a value", not any(
+            call_graph_table.callee_name(value) in boundary
+            for entry in table for value in entry["values"]))
+        for function in boundary:
             definitions = [entry for entry in table if entry["name"] == function]
-            if (len(definitions) != 1 or definitions[0]["file"] != path
-                    or "mmu_off" not in definitions[0]["declared"].split(",")):
-                return False
+            expect(f"{function} must be one mmu_off function",
+                   len(definitions) == 1
+                   and "mmu_off" in definitions[0]["declared"].split(","))
 
         asm_root = ROOT / "kernel/arch/arm64/boot"
         bodies = {
@@ -253,14 +217,16 @@ def boot_root_initializer_admitted(row, origin, text):
         for filename, instructions in bodies.items():
             asm = (asm_root / filename).read_text(encoding="ascii")
             body = asm.split(publish + ":\n", 1)[1].split(".size", 1)[0]
-            if [" ".join(line.split()) for line in body.splitlines() if line.strip()] != instructions:
-                return False
+            expect(f"{filename}: the publication's assembly changed",
+                   [" ".join(line.split()) for line in body.splitlines()
+                    if line.strip()] == instructions)
             for function in (primary, secondary):
-                if len(re.findall(rf"(?m)^\s*bl[ \t]+{function}[ \t]*$", asm)) != 1:
-                    return False
-        return True
-    except (OSError, ValueError, IndexError, KeyError, SystemExit, call_graph_table.TableError):
-        return False
+                expect(f"{filename}: must call {function} once",
+                       len(re.findall(rf"(?m)^\s*bl[ \t]+{function}[ \t]*$", asm)) == 1)
+    except (OSError, ValueError, IndexError, KeyError, SystemExit,
+            call_graph_table.TableError) as error:
+        problems.append(f"{origin}: {name}: its boundary cannot be read: {error}")
+    return problems
 
 
 def globals_of(tables):
@@ -269,12 +235,10 @@ def globals_of(tables):
     for origin, text in tables:
         for row in parse_table(text, origin):
             if production(row["file"]):
-                if boot_root_initializer_admitted(row, origin, text):
-                    row = dict(row, protection="boot_root_initializer")
                 key = (row["file"], row["name"])
-                # A class can rest on one program's uses (`publish`) or facts
-                # (SCOPED), so one kernel may lack it: the union keeps the
-                # unprotected row, whatever the order of the tables.
+                # A class can rest on one program's uses (`publish`), so one
+                # kernel may lack it: the union keeps the unprotected row,
+                # whatever the order of the tables.
                 if key not in found or (unprotected(row) and not unprotected(found[key])):
                     found[key] = row
     if not found:
@@ -282,117 +246,20 @@ def globals_of(tables):
     return found
 
 
-def parse_allowlist(text, origin=str(ALLOWLIST)):
-    rows, errors = {}, []
-    for number, line in enumerate(text.splitlines(), start=1):
-        if not line.strip() or line.startswith("#"):
-            continue
-        cells = line.split("\t")
-        if len(cells) != 3 or not cells[2].strip():
-            errors.append(f"{origin}:{number}: want file<TAB>name<TAB>reader")
-            continue
-        key = (cells[0], cells[1])
-        if key in rows:
-            errors.append(f"{origin}:{number}: duplicate row {cells[0]} {cells[1]}")
-        rows[key] = cells[2]
-    return rows, errors
-
-
-def check(found, allowed):
+def check(found, unsafe_form=frozenset(UNSAFE_FORM)):
     errors = []
     open_rows = {k for k, r in found.items() if unprotected(r)}
-    for key in sorted(open_rows - set(allowed)):
+    for key in sorted(open_rows - unsafe_form):
         row = found[key]
         errors.append(
-            f"{row['file']}:{row['line']}: global '{row['name']}: {row['type']}' shows no "
-            "protection in its type (AtomicWord, LockedCell, RegionPool, Place, per_cpu, "
-            "region, dma_fixed, protocol, BootOnce, a struct of those, or a private struct "
-            "publish that only the publish built-ins reach); give it one, or "
-            "list it in scripts/global_protection_allowlist.tsv with its reader (#1012)")
-    for key in sorted(set(allowed) - open_rows):
-        why = "is now protected" if key in found else "is no longer a production global"
-        errors.append(f"{ALLOWLIST.name}: stale row {key[0]} {key[1]}: {why}; delete the row")
+            f"{row['file']}:{row['line']}: global '{row['name']}: {row['type']}' states no "
+            "protection, and the compiler takes it only because every use is inside "
+            "`unsafe`; give it a class (docs/GLOBAL_PROTECTION.md), or, after a "
+            "maintainer decision, a row in UNSAFE_FORM (#2138)")
+    for file, name in sorted(unsafe_form - open_rows):
+        why = "states its protection now" if (file, name) in found else "is no production global"
+        errors.append(f"UNSAFE_FORM: stale row {file} {name}: it {why}; delete the row")
     return errors
-
-
-def reader_errors(allowed, readers, root=ROOT):
-    """A reviewed row's named readers exist; `unreviewed` rows name none."""
-    errors = []
-    for (file, name), cell in sorted(allowed.items()):
-        if cell.startswith("unreviewed"):
-            continue
-        match = READ_BY.match(cell)
-        if not match:
-            errors.append(f"{ALLOWLIST.name}: {file} {name}: reader is neither unreviewed "
-                          "nor 'read-by NAME[,NAME...]: why'")
-            continue
-        for reader in match.group(1).split(","):
-            if "/" in reader:
-                path = root / reader
-                if not path.is_file() or not re.search(
-                        rf"\b{re.escape(name)}\b", path.read_text(encoding="utf-8")):
-                    errors.append(f"{ALLOWLIST.name}: {file} {name}: {reader} does not "
-                                  "exist or does not name the global")
-            elif reader not in readers.get(name, ()):
-                errors.append(f"{ALLOWLIST.name}: {file} {name}: {reader} has no use of "
-                              "the global other than a write")
-    return errors
-
-
-def unreviewed_count(allowed):
-    return sum(1 for cell in allowed.values() if cell.startswith("unreviewed"))
-
-
-def stale_keys(found, allowed):
-    open_rows = {k for k, r in found.items() if unprotected(r)}
-    return set(allowed) - open_rows
-
-
-def drop_keys(found, allowed, names):
-    """The rows NAMES select, or the errors that refuse the drop."""
-    keys, errors = set(), []
-    stale = stale_keys(found, allowed)
-    for name in names:
-        if ":" in name:
-            file, bare = name.rsplit(":", 1)
-            matches = {k for k in allowed if k == (file, bare)}
-        else:
-            matches = {k for k in allowed if k[1] == name}
-        if not matches:
-            errors.append(f"--drop {name}: no row of {ALLOWLIST.name} names it")
-        for key in sorted(matches - stale):
-            errors.append(f"--drop {name}: {key[0]} {key[1]} is still an unprotected "
-                          "global; protect it before dropping its row")
-        keys |= matches & stale
-    return keys, errors
-
-
-def rewrite_allowlist(text, found, removed):
-    """TEXT without the rows REMOVED, or TableError when the result would
-    lose a row an unprotected global still needs, or change anything else."""
-    kept_lines = []
-    for line in text.splitlines(keepends=True):
-        cells = line.rstrip("\n").split("\t")
-        if (line.strip() and not line.startswith("#") and len(cells) == 3
-                and (cells[0], cells[1]) in removed):
-            continue
-        kept_lines.append(line)
-    result = "".join(kept_lines)
-    before, before_errors = parse_allowlist(text)
-    after, after_errors = parse_allowlist(result)
-    if before_errors or after_errors:
-        raise TableError("the allow-list is malformed; fix it by hand first: "
-                         + "; ".join(before_errors + after_errors))
-    lost = {k for k, r in found.items() if unprotected(r)} - set(after)
-    if lost:
-        raise TableError("refusing to write: rows for still-unprotected globals would "
-                         "be lost: " + ", ".join(f"{f} {n}" for f, n in sorted(lost)))
-    if set(before) - set(after) != set(removed) or set(after) - set(before):
-        raise TableError("refusing to write: the rewrite changed rows other than "
-                         "the ones removed")
-    if any(after[k] != before[k] for k in after):
-        raise TableError("refusing to write: a kept row's reader changed")
-    return result
 
 
 def summary(found):
@@ -402,84 +269,35 @@ def summary(found):
     return ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))
 
 
-def edit(found, drops, prune):
-    text = ALLOWLIST.read_text(encoding="utf-8")
-    allowed, errors = parse_allowlist(text)
-    if errors:
-        for error in errors:
-            print(f"global-protection: {error}", file=sys.stderr)
-        return 1
-    removed, errors = drop_keys(found, allowed, drops)
-    if prune:
-        removed |= stale_keys(found, allowed)
-    if errors:
-        for error in errors:
-            print(f"global-protection: {error}", file=sys.stderr)
-        return 1
-    try:
-        result = rewrite_allowlist(text, found, removed)
-    except TableError as error:
-        print(f"global-protection: {error}", file=sys.stderr)
-        return 1
-    ALLOWLIST.write_text(result, encoding="utf-8")
-    for file, name in sorted(removed):
-        print(f"global-protection: dropped {file} {name}")
-    print(f"global-protection: {len(allowed)} -> {len(allowed) - len(removed)} rows")
-    return 0
-
-
 def main(argv):
     show = "--summary" in argv
-    prune = "--prune" in argv
-    drops, paths, index = [], [], 0
-    while index < len(argv):
-        arg = argv[index]
-        if arg == "--drop":
-            if index + 1 >= len(argv):
-                print("global-protection: --drop needs a NAME", file=sys.stderr)
-                return 2
-            drops.append(argv[index + 1])
-            index += 2
-            continue
-        if arg not in ("--summary", "--prune"):
-            paths.append(arg)
-        index += 1
-    if not paths:
+    paths = [arg for arg in argv if arg != "--summary"]
+    if not paths or any(path.startswith("--") for path in paths):
         print(__doc__, file=sys.stderr)
         return 2
     try:
         tables = [(p, pathlib.Path(p).read_text(encoding="utf-8")) for p in paths]
         found = globals_of(tables)
+        if show:
+            print(summary(found))
+            return 0
+        errors = check(found)
+        for origin, text in tables:
+            rows = parse_table(text, origin)
+            errors += process_run_lock_errors(rows, parse_use_rows(text, origin), origin)
+            for row in rows:
+                if (row["file"], row["name"]) in UNSAFE_FORM:
+                    errors += boot_root_problems(row, origin, text)
     except (TableError, OSError) as error:
         print(f"global-protection: {error}", file=sys.stderr)
         return 1
-    if show:
-        print(summary(found))
-        return 0
-    if drops or prune:
-        return edit(found, drops, prune)
-    allowed, errors = parse_allowlist(ALLOWLIST.read_text(encoding="utf-8"))
-    errors += check(found, allowed)
-    readers = collections.defaultdict(set)
-    try:
-        for origin, text in tables:
-            uses = parse_use_rows(text, origin)
-            errors += process_run_lock_errors(parse_table(text, origin), uses, origin)
-            for name, functions in use_readers(uses).items():
-                readers[name] |= functions
-    except TableError as error:
-        print(f"global-protection: {error}", file=sys.stderr)
-        return 1
-    errors += reader_errors(allowed, readers)
     if errors:
         for error in errors:
             print(f"global-protection: {error}", file=sys.stderr)
         return 1
-    open_count = sum(1 for r in found.values() if unprotected(r))
     report_pass("global-protection",
-                f"{len(found)} production globals; {open_count} unprotected, all "
-                f"allow-listed, {unreviewed_count(allowed)} of those rows unreviewed "
-                f"({summary(found)})",
+                f"{len(found)} production globals; {len(UNSAFE_FORM)} reached only inside "
+                f"unsafe, its boundary unchanged ({summary(found)})",
                 globals=len(found))
     return 0
 
