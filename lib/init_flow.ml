@@ -1488,7 +1488,7 @@ let check
           validate_target c.cloc head ~binders;
           (match c.body, split_target array, split_target head with
            | Init_state.CPlain _, Some (`Param (a, ap), None), Some (`Param (h, hp), None)
-             when a = h && ap <> [] && hp <> [] ->
+             when a = h && List.mem_assoc a param_ids && ap <> [] && hp <> [] ->
                let root = "L" ^ string_of_int (List.assoc a param_ids) in
                (match Option.map strip (leaf_type root ap), Option.map strip (leaf_type root hp) with
                 | Some (Ast.TypeArray (Ast.TypeUsize, _)), Some Ast.TypeUsize -> ()

@@ -5,6 +5,17 @@ open Ast
 
 exception Error of string
 
+(* Where the construct stands whose code generation raised [Error]: the
+   innermost statement or declaration. None: the message says it itself, or
+   nothing does (GitHub issue #2461). *)
+let error_loc : Lexing.position option ref = ref None
+
+let within loc f =
+  try f () with
+  | Error _ as failure ->
+      if !error_loc = None && Ast.source_file_of_loc loc <> "" then error_loc := Some loc;
+      raise failure
+
 let context = global_context ()
 (* GitHub issue #326: a ref, not a plain value, so gen_program can dispose
    and recreate it at the start of every compilation. bin/main.exe only ever
@@ -335,8 +346,11 @@ let function_sections_enabled = ref false
    global state to the same unconfigured defaults a fresh compiler process has;
    the next gen_program recreates its module and therefore also drops the old
    module's triple and data layout. *)
+let configured_cpu = ref ""
+
 let reset_target () =
   target_data := None;
+  configured_cpu := "";
   configured_target_triple := "";
   configured_datalayout_str := "";
   frame_pointers_enabled := false;
@@ -1247,6 +1261,7 @@ let apply_mmu_off_strict_align () =
 let setup_target ?(triple = "") ?(cpu = "") ?(features = "") () =
   let _ = Llvm_all_backends.initialize () in
   configured_features := features;
+  configured_cpu := cpu;
   let triple = if triple = "" then Llvm_target.Target.default_triple () else triple in
   set_target_triple triple !the_module;
   let target  = Llvm_target.Target.by_triple triple in
@@ -2390,6 +2405,21 @@ let abi_param_lltype_of_ast ty =
 
 (* An alloca at the top of the current function's entry block, so a call
    inside a loop does not grow the stack. *)
+(* The storage of a local. The frame offsets of LLVM are signed 32-bit
+   numbers: above that it aborts, or splits a value into its elements for
+   minutes. *)
+let max_local_bytes = 0x4000_0000L
+
+let local_alloca ast_ty name =
+  let llty = ltype_of_ast ast_ty in
+  Option.iter (fun dl ->
+    let size = Llvm_target.DataLayout.abi_size llty dl in
+    if Int64.unsigned_compare size max_local_bytes > 0 then
+      raise (Error (Printf.sprintf
+        "'%s' takes %Lu bytes; a local may take at most %Ld" name size
+        max_local_bytes))) !target_data;
+  build_alloca llty name builder
+
 let entry_alloca llty name =
   let f = block_parent (insertion_block builder) in
   let entry = entry_block f in
@@ -5333,6 +5363,11 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | Ok asm -> asm
         | Error message -> raise (Error message)
       in
+      (* LLVM's assembler refuses `smc` for its generic core, without a line. *)
+      if String.starts_with ~prefix:"smc " asm && List.mem !configured_cpu [""; "generic"]
+         && not (List.mem "+el3" (String.split_on_char ',' !configured_features)) then
+        raise (Error (name ^ " needs a target with EL3: name its core in --cpu, \
+                              or +el3 in --features"));
       let ity = usize_lltype () in
       let values = Array.of_list (List.map (fun arg_e ->
         gen_expr_as locals TypeUsize arg_e) args) in
@@ -7234,7 +7269,7 @@ let gen_func ?prog_types fdef =
           declare_var ~is_param:true ~argno:(i + 1) ~name ~ast_ty
             ~line:fdef.def_loc.Lexing.pos_lnum ~ptr
       | _ ->
-          let ptr = build_alloca (ltype_of_ast ast_ty) name builder in
+          let ptr = local_alloca ast_ty name in
           apply_struct_align ast_ty ptr;
           let inst = build_store
               (from_abi_slot ast_ty (param f i)) ptr builder in
@@ -7249,7 +7284,7 @@ let gen_func ?prog_types fdef =
   List.iter (fun (binding_id, (name, ty_opt, let_loc, align_opt)) ->
     let ast_ty = res_binding binding_id name ty_opt in
     if not (is_erased_view_type ast_ty) then begin
-      let ptr = build_alloca (ltype_of_ast ast_ty) name builder in
+      let ptr = local_alloca ast_ty name in
       (* An explicit `let ... align(N)` wins over the type's own struct-level
          alignment (if any) -- same precedence as the global case (see
          gen_global's eff_align). *)
@@ -7266,7 +7301,7 @@ let gen_func ?prog_types fdef =
 
   List.iter (fun (binding_id, name, ast_ty, _) ->
     if not (Hashtbl.mem mutable_pattern_allocas binding_id) then begin
-      let ptr = build_alloca (ltype_of_ast ast_ty) (name ^ ".payload") builder in
+      let ptr = local_alloca ast_ty (name ^ ".payload") in
       apply_struct_align ast_ty ptr;
       Hashtbl.add mutable_pattern_allocas binding_id (ast_ty, ptr)
     end
@@ -7281,7 +7316,7 @@ let gen_func ?prog_types fdef =
         match ast_ty with
         | TypeTuple _ | TypeView _ -> ()
         | _ ->
-            let ptr = build_alloca (ltype_of_ast ast_ty) (name ^ ".dbg") builder in
+            let ptr = local_alloca ast_ty (name ^ ".dbg") in
             apply_struct_align ast_ty ptr;
             Hashtbl.add debug_immutable_allocas binding_id (ast_ty, ptr);
             declare_var ~is_param:false ~argno:0 ~name ~ast_ty
@@ -7340,6 +7375,7 @@ let gen_func ?prog_types fdef =
     List.iter (fun (exit, entry_depth) ->
         if left entry_depth then gen_stmt exit) !region_stack
   and gen_stmt (s : Ast.stmt) =
+    within s.loc @@ fun () ->
     (* DWARF: every build_* call after set_current_debug_location auto-attaches
        this location, until the next call changes it -- so one call per statement
        here is enough to tag the whole statement, including nested If/While/For/
@@ -9558,6 +9594,8 @@ let check_parser_sizeof_folds () =
     (List.rev !Types.parser_sizeof_folds)
 
 let gen_program ?prog_types ?diagnostic_event_file prog =
+  error_loc := None;
+  let each f = List.iter (fun item -> within (Ast.toplevel_loc item) (fun () -> f item)) in
   current_runtime_bounds_key := "";
   address_taken_names := [];
   (* The declared-type phase is a required boundary: silently repairing an
@@ -9935,7 +9973,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
          | `Variant cases -> register_variant name cases);
         Hashtbl.replace layout_state name `Done
   in
-  List.iter (function
+  each (function
     | StructDef (name, _, _, _, _, _)
     | OwnedStructDef (name, _, _, _, _, _, _, _, _)
     | VariantDef (name, _, _, _, _) -> register_layout name
@@ -9944,7 +9982,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
      global may start with the address of one declared after it (#2272). *)
   let signatures, others = List.partition (function
     | FuncDef _ | ExternFuncDef _ -> true | _ -> false) prog in
-  List.iter (function
+  each (function
     | FuncDef fdef when Initializer_function.is fdef -> ()  (* no run-time code *)
     | FuncDef fdef                    -> declare_func ?prog_types fdef
     | ConstDef (name, ty, expr, loc) ->
@@ -10019,7 +10057,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
          (String.concat "\n" failures) n)));
   check_parser_sizeof_folds ();
   (* Pass 2: generate function bodies *)
-  List.iter (function
+  each (function
     | FuncDef fdef when Initializer_function.is fdef -> ()
     | FuncDef fdef    -> ignore (gen_func ?prog_types fdef)
     | ConstDef _      -> ()

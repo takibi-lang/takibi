@@ -559,6 +559,11 @@ let canon (name : string) (args : generic_arg list) : string =
    instantiation that mangled to the same name. *)
 let add_request (tbl : (string, string * generic_arg list) Hashtbl.t)
     (mangled : string) (name : string) (args : generic_arg list) : unit =
+  (* Struct B(T) with a field of type B([pointer to T]) asks for a longer one
+     each time. *)
+  if String.length mangled > 4096 then
+    raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+      "the instances of generic '%s' do not end: each one names a larger one" name));
   match Hashtbl.find_opt tbl mangled with
   | None -> Hashtbl.replace tbl mangled (name, args)
   | Some (pn, pargs) when canon pn pargs = canon name args -> ()
@@ -987,7 +992,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
   List.iter (function
     | GenericStructDef (name, tps, fields, packed, align, priv, loc) ->
         if Hashtbl.mem struct_templates name then
-          raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+          raise (Types.TypeError (loc, Printf.sprintf
             "'%s' is already defined as a generic struct" name));
         if name = "Atomic" then
           Atomic_enum_registry.file := Some (Ast.source_file_of_loc loc);
@@ -1052,8 +1057,25 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
        every distinct struct instantiation actually referenced anywhere
        (including inside a generated struct's or function's own body). *)
     let struct_requests : (string, string * generic_arg list) Hashtbl.t = Hashtbl.create 8 in
+    let check_args name tpl gargs =
+      if List.length tpl.st_params <> List.length gargs then
+        raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+          "generic struct '%s' expects %d argument(s), got %d"
+          name (List.length tpl.st_params) (List.length gargs)));
+      List.iter2 (fun (pname, kind) arg -> match kind, arg with
+        | GPType, GValue _ -> raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+            "generic struct '%s': parameter '%s' expects a type, \
+             got a value" name pname))
+        | GPValue _, GType _ -> raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+            "generic struct '%s': parameter '%s' expects a value, \
+             got a type" name pname))
+        | _ -> ()) tpl.st_params gargs
+    in
+    (* Runs under the statement or declaration that names the type. *)
     let collect_resolve name args =
       let gargs = args_to_generic struct_templates name args in
+      Option.iter (fun tpl -> check_args name tpl gargs)
+        (Hashtbl.find_opt struct_templates name);
       let mangled = mangle name gargs in
       add_request struct_requests mangled name gargs;
       TypeGenericInst (name, args)
@@ -1173,7 +1195,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       match Hashtbl.find_opt fn_templates name with
       | None -> None
       | Some tpl when List.length tpl.fn_value_params <> List.length args -> None
-      | Some tpl ->
+      | Some tpl -> Types.at call_loc @@ fun () ->
           let bindings = Hashtbl.create 4 in
           let value_bindings = Hashtbl.create 4 in
           let traces = ref [] in
@@ -1283,6 +1305,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
       { e with desc }
     in
     let rec walk_stmt_calls ~subst ~vsubst local_types (s : stmt) : stmt =
+      Types.at s.loc @@ fun () ->
       let ty t = transform ~subst ~vsubst ~resolve_inst:collect_resolve t in
       let ex e = walk_expr_calls ~subst ~vsubst local_types e in
       let st s = walk_stmt_calls ~subst ~vsubst local_types s in
@@ -1351,6 +1374,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
         body = List.map (walk_stmt_calls ~subst:no_subst ~vsubst:no_vsubst local_types) f.body }
     in
     let walk_toplevel_calls (t : toplevel) : toplevel =
+      Types.at (toplevel_loc t) @@ fun () ->
       let ty t = transform ~subst:no_subst ~vsubst:no_vsubst ~resolve_inst:collect_resolve t in
       match t with
       | FuncDef f -> FuncDef (walk_func_calls f)
@@ -1441,7 +1465,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
         List.iter (fun (mangled, (name, gargs)) ->
           match Hashtbl.find_opt fn_templates name with
           | None -> () (* not a known generic function; left for type_inf.ml *)
-          | Some tpl ->
+          | Some tpl -> Types.at tpl.fn_def_loc @@ fun () ->
               let n_type = List.length tpl.fn_type_params in
               let n_value = List.length tpl.fn_value_generic_params in
               if n_type + n_value <> List.length gargs then
@@ -1556,10 +1580,6 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
           match Hashtbl.find_opt struct_templates name with
           | None -> () (* not a known generic struct; left for type_inf.ml *)
           | Some tpl ->
-              if List.length tpl.st_params <> List.length gargs then
-                raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
-                  "generic struct '%s' expects %d argument(s), got %d"
-                  name (List.length tpl.st_params) (List.length gargs)));
               (* GitHub issue #1159 rule 2: Atomic(E) keeps E's code in
                  one AtomicWord and loads it back as E unchecked, which is
                  exact only for a u8-backed enum. *)
@@ -1571,15 +1591,6 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
                      "Atomic(T) holds a u8-backed enum: declare `enum E: u8` \
                       and use Atomic(E); for an integer use AtomicWord")));
               let mapping = List.combine tpl.st_params gargs in
-              List.iter (fun ((pname, kind), arg) -> match kind, arg with
-                | GPType, GValue _ -> raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
-                    "generic struct '%s': parameter '%s' expects a type, \
-                     got a value" name pname))
-                | GPValue _, GType _ -> raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
-                    "generic struct '%s': parameter '%s' expects a value, \
-                     got a type" name pname))
-                | _ -> ()
-              ) mapping;
               let type_mapping = List.filter_map (fun ((n, kind), arg) ->
                 match kind, arg with
                 | GPType, GType t -> Some (n, t) | _ -> None) mapping in
@@ -1588,8 +1599,8 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
                 | GPValue _, GValue v -> Some (n, v) | _ -> None) mapping in
               let subst n = List.assoc_opt n type_mapping in
               let vsubst n = List.assoc_opt n value_mapping in
-              let substituted = List.map (fun (_, fty) ->
-                transform ~subst ~vsubst ~resolve_inst:collect_resolve fty) tpl.st_fields in
+              let substituted = Types.at tpl.st_loc (fun () -> List.map (fun (_, fty) ->
+                transform ~subst ~vsubst ~resolve_inst:collect_resolve fty) tpl.st_fields) in
               Hashtbl.replace raw_fields mangled (name, tpl, substituted)
         ) pending;
         expand_pending_if should_expand

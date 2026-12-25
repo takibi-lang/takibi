@@ -603,7 +603,11 @@ let validate (d : protocol_decl) : t =
 let extract (prog : toplevel list) : toplevel list * t list =
   let protos = List.filter_map (function
     | ProtocolDef d -> Some (validate d) | _ -> None) prog in
-  check_distinct Lexing.dummy_pos "protocol" (List.map (fun p -> p.name) protos);
+  ignore (List.fold_left (fun names -> function
+    | ProtocolDef d ->
+        check_distinct d.proto_loc "protocol" (d.proto_name :: names);
+        d.proto_name :: names
+    | _ -> names) [] prog);
   (List.filter (function ProtocolDef _ -> false | _ -> true) prog, protos)
 
 (* ---- TLA+ emission ---- *)

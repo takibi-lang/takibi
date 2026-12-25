@@ -2165,8 +2165,8 @@ let parser_tests = [
       match infer "fn probe() -> usize { return alignof(NoSuchType); }" with
       | _ -> Alcotest.fail "expected an unknown type to be rejected"
       | exception Types.TypeError (_, msg) ->
-          Alcotest.(check bool) "names the type and the operator" true
-            (contains_substring msg "NoSuchType" && contains_substring msg "alignof"));
+          Alcotest.(check string) "names the type"
+            "unknown type 'NoSuchType' (GitHub issue #2461)" msg);
 
   Alcotest.test_case
     "alignof of an erased view is rejected -- a view has no layout" `Quick
@@ -8226,6 +8226,7 @@ fn probe() {
      place to derive the frame's bytes, and refused once taken out. *)
   Alcotest.test_case "place: a DMA token borrowed in place derives its bytes" `Quick
     (fun () -> ignore (infer {|
+      struct no_copy SpinLock { private word: usize; }
       struct dma_fixed GemRx { private bytes: [u8; 2048]; }
       private let mut gem_rx: GemRx align(64);
       private linear struct Frame[desc: usize] {
@@ -8238,6 +8239,7 @@ fn probe() {
       }|}));
   Alcotest.test_case "place: derived bytes die when the token is taken out" `Quick
     (expect_type_error "cannot be used after" {|
+      struct no_copy SpinLock { private word: usize; }
       struct dma_fixed GemRx { private bytes: [u8; 2048]; }
       private let mut gem_rx: GemRx align(64);
       private linear struct Frame[desc: usize] {
@@ -13248,7 +13250,7 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
                 fn offset_type() { let n: usize = offsetof(OffsetPoint, y); }");
 
   Alcotest.test_case "offsetof rejects an unknown struct" `Quick
-    (expect_type_error "unknown struct"
+    (expect_type_error "unknown type 'Bogus'"
        "fn offset_unknown_struct() { let n: usize = offsetof(Bogus, x); }");
 
   Alcotest.test_case "offsetof rejects an unknown field" `Quick
@@ -26356,7 +26358,9 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
 
   Alcotest.test_case "issue #226: smc4 takes four usize and returns usize"
     `Quick
-    (fun () ->
+    (fun () -> Fun.protect ~finally:Llvm_gen.reset_target @@ fun () ->
+       ignore (ensure_default_target ());
+       Llvm_gen.configured_cpu := "cortex-a53";
        expect_ok
          "fn issue226_smc4(a: usize, b: usize, c: usize, d: usize) -> usize {
             return smc4(a, b, c, d);
@@ -27942,7 +27946,9 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
 
   Alcotest.test_case "issue #226: smc4 pins the real SMCCC x0-x3/x0 ABI"
     `Quick
-    (fun () ->
+    (fun () -> Fun.protect ~finally:Llvm_gen.reset_target @@ fun () ->
+       ignore (ensure_default_target ());
+       Llvm_gen.configured_cpu := "cortex-a53";
        let _ = gen_codegen
          "fn codegen_issue226_smc4(a: usize, b: usize, c: usize, d: usize)
                -> usize {
@@ -44849,7 +44855,8 @@ let dma_module_check files =
   Module_scope.check_record_module ~name:"dma"
     ~record_files:(Hashtbl.fold (fun r f acc -> (r, f) :: acc)
                      Dma_fixed_registry.decl_files [])
-let dma_record = "struct dma_fixed GemRx { private bytes: [u8; 2048]; }\nprivate let mut gem_rx: GemRx align(64);"
+(* The owner slot that a dma_fixed record adds holds a SpinLock. *)
+let dma_record = "struct no_copy SpinLock { private word: usize; } struct dma_fixed GemRx { private bytes: [u8; 2048]; }\nprivate let mut gem_rx: GemRx align(64);"
 let dma_root = "drv/dma.tkb", {|module dma { "a_dma.tkb" }|}
 let dma_module_tests = [
   Alcotest.test_case "dma module: a record in a member is accepted" `Quick (fun () ->
@@ -46975,8 +46982,8 @@ let mut regs: [io u32; 4];|} [
       "a field behind *io, range", "fn f(p: *io Plain) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
       "a register array, cast", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar as []u32 }; return s.len; }", Some io;
       "a register array, range", "fn f(p: *io Rg) -> usize !{unsafe} { let s = unsafe { p.ar[0..<2] }; return s.len; }", Some io;
-      "a register array of a handle, cast", "fn f(h: &IoHandle(Rg)) -> usize { let s = h.ar as []u32; return s.len; }", Some io;
-      "a register array of a handle, range", "fn f(h: &IoHandle(Rg)) -> usize { let s = h.ar[0..<2]; return s.len; }", Some io;
+      "a register array of a handle, cast", "struct IoHandle__Rg { private address: usize; }\nfn f(h: &IoHandle(Rg)) -> usize { let s = h.ar as []u32; return s.len; }", Some io;
+      "a register array of a handle, range", "struct IoHandle__Rg { private address: usize; }\nfn f(h: &IoHandle(Rg)) -> usize { let s = h.ar[0..<2]; return s.len; }", Some io;
       "the bytes of a record", "fn f(p: &One) -> usize { let s = p as []const u8; return s.len; }", Some io;
       "control: ordinary elements", "fn f(s: []u32, p: &mut Plain) -> usize { let n = p.ar[0..<2].len; let t = p.ar as []u32; return s.len + n + t.len; }", None;
       "control: pointers to registers", "fn f(s: []*io u32) -> usize { return s.len; }", None;
@@ -47007,6 +47014,116 @@ struct H { a: u32; b: u32; }|} [
 
 (* #2525: every way by which an access to a register can lose `io`. *)
 (* GitHub issues #2438 to #2441: the compiler computes with exact integers. *)
+(* GitHub issue #2461: an error names a file and a line. [codegen]: the code
+   generator reports it, for that target. *)
+let located_error_tests =
+  let case ?codegen name line fragment source = Alcotest.test_case name `Quick (fun () ->
+    let check loc message =
+      Alcotest.(check string) ("file of: " ^ message) "e.tkb" loc.Lexing.pos_fname;
+      Alcotest.(check int) ("line of: " ^ message) line loc.Lexing.pos_lnum;
+      if not (contains_substring message fragment) then
+        Alcotest.failf "%S does not contain %S" message fragment in
+    match codegen with
+    | None -> (match infer_files ["e.tkb", source] with
+        | _ -> Alcotest.fail "the program was accepted"
+        | exception Types.TypeError (loc, message)
+        | exception Types.MultiTypeError ((loc, message) :: _) -> check loc message)
+    | Some target -> with_codegen_target target @@ fun () ->
+        Compilation_state.reset ();
+        let lexbuf = Lexing.from_string source in
+        Lexing.set_filename lexbuf "e.tkb";
+        let prog = Declared_type_resolver.run (Monomorphize.run (Dma_fixed_record.run
+            (Publish_record.run (Parser.program Lexer.read lexbuf)))) in
+        match Llvm_gen.gen_program ~prog_types:(Ir_check.infer_program prog) prog with
+        | _ -> Alcotest.fail "the program was accepted"
+        | exception Llvm_gen.Error message ->
+            (match !Llvm_gen.error_loc with
+             | Some loc -> check loc message
+             | None -> Alcotest.failf "no location: %s" message)) in
+  let accepted name source = Alcotest.test_case name `Quick (fun () ->
+    ignore (infer_files ["e.tkb", source])) in
+  let void name line source = case ("#2074: void as " ^ name) line "'void' is not a type of a value" source in
+  let unknown name line source = case ("#2461: an unknown type as " ^ name) line "unknown type 'Nope'" source in
+  [
+    case "#1756: a character that starts no token" 2 "'$'" "fn p() -> u8 {\n  return 1 $ 2;\n}";
+    case "#1756: an escape that does not exist" 2 "not a character literal"
+      "fn p() -> u8 {\n  return '\\'';\n}";
+    case "#1756: a string without an end" 2 "this string literal has no end"
+      "fn p() -> *u8 {\n  return \"abc;\n}\n";
+    case "#1756: a block comment without an end" 2 "this block comment has no end"
+      "fn p() -> u8 {\n  /* never closed\n  return 1;\n}\n";
+    case "#1756: the line after a string of two lines" 3 "Unbound variable: y"
+      "fn p() -> *u8 { return \"a\n\"; }\nfn q() -> u8 { return y; }";
+    void "a parameter" 1 "fn g(e: void) { }";
+    void "a global" 2 "\nlet mut z: void;";
+    void "a binding" 2 "fn v() -> void { return; }\nfn m() -> void { let x = v(); }";
+    void "a field" 1 "struct S { a: void; }\nfn sz() -> usize { return sizeof(S); }";
+    void "a mutable binding" 2 "fn v() {}\nfn m() { let mut x = v(); }";
+    void "a tuple component" 1 "fn m() -> (void, u8) { return m(); }";
+    accepted "#2074: void as a result and as a pointer target"
+      "fn v() -> void { return; }\nfn m() -> void { v(); }\nfn p(p: *void) {}";
+    unknown "a parameter" 2 "\nfn f(p: Nope) {}";
+    unknown "a pointer target" 2 "\nfn f(p: *Nope) {}";
+    unknown "a slice element" 1 "fn f(p: []Nope) {}";
+    unknown "a field" 2 "\nstruct S { p: []Nope; }";
+    unknown "a result" 1 "extern fn f() -> *Nope;";
+    case "#2461: a pointer to a pointer" 2 "pointer" "\nfn f(p: **u8) {}";
+    case "#1873: the second definition of a linear struct" 2 "already defined as"
+      "struct G { v: usize; }\nlinear struct G[id: addr] { private flag: usize; }";
+    case "#1873: a cpu_authority struct of another shape" 2 "cpu_authority struct 'C' must have"
+      "\nstruct cpu_authority C { private id: u32; }\nfn f() {}";
+    case "#2461: a global that names itself" 2 "'a' is not a compile-time constant"
+      "\nlet a: u32 = a;";
+    accepted "#2461: a type T beside the built-in Place(T)"
+      "must_use variant T { A; B(u8); }\nfn f() {}";
+    case "#2461: an alignment that LLVM cannot hold" 2 "at most 1073741824"
+      "fn f() {\n  let mut y: u8 align(4294967296); y = 1; }";
+    case "#2224: an enum case with two arms" 3 "duplicate match arm 'C::A'"
+      "enum C { A; B; }\nfn f(c: C) -> i32 {\n match c {\n C::A => { return 1; }\n C::A => { return 2; }\n C::B => { return 3; } } }";
+    void "the payload of a generic case" 3
+      "generic variant M(T: type) { N; J(T); }\nfn v() {}\nfn f() { match M::J(v()) { M::N => {} M::J(x) => {} } }";
+    case "#2074: return of a call without a result" 2 "in a function that returns nothing"
+      "fn v() {}\nfn f() { return v(); }";
+    void "the argument of a generic variant" 2
+      "generic variant G(T: type) { N; S(T); }\nfn f() -> usize { return sizeof(G(void)); }";
+    case "#2461: arithmetic on *void" 1 "'void' has no size"
+      "fn f(p: *void, n: isize) { let r = p + n; }";
+    case "#2461: a slice of *void" 1 "'void' has no size"
+      "fn f(p: *void) !{unsafe} { let b = unsafe { p[0..<8] }; }";
+    case "#2461: a struct that holds itself" 1 "type 'P' holds itself by value"
+      "struct P { h: P; }\nfn f(b: P) {}";
+    case "#2461: a struct that holds itself through others" 3 "holds itself by value"
+      "\n\nstruct P { h: Q; }\nstruct Q { a: [P; 2]; }\nfn f(b: Q) {}";
+    case "#2461: a struct that holds itself in a Place" 1 "type 'P' holds itself by value"
+      "struct P { h: Place(P); }\nfn f(b: P) {}";
+    case "#2461: a generic struct that holds itself" 1 "holds itself by value"
+      "generic struct B(T: type) { x: B(T); }\nfn f(b: B(u8)) {}";
+    case "#2461: a generic struct without a last instance" 2 "do not end"
+      "\ngeneric struct B(T: type) { x: B(*T); }\nfn f(b: *B(u8)) {}";
+    accepted "#2461: a struct with a reference to itself"
+      "struct P { h: []P; }\nfn f(b: P) {}";
+    case "#2461: a value parameter as a type" 1 "a number stands where a type is needed"
+      "generic struct B(T: type, N: usize) { d: [N; N..]; }\nlet mut g: [usize; 3];\nfn f() { let mut a: B(usize, 3); a.d = g as []usize; }";
+    case "#1873: a generic type argument that is not supported" 2 "a generic type argument is not supported yet"
+      "generic struct P(T: type, N: usize) { a: [T; N]; }\nfn q(T: type, x: *q(T, N), y: *P(T, N)) -> T { return y.a[0]; }\nfn u() {\n  let mut p: P(usize, 3);\n  q(&p, &p); }";
+    case "#2461: & on a number of unknown width" 1 "cannot determine a concrete type for 'x'"
+      "fn f() { let mut x = 0; x &= 1; }";
+    accepted "#2461: & on a number whose width a later use gives"
+      "fn f() -> i32 { let mut x = 0; x = x & 1; return x; }";
+    case "#2073: two enum cases of one value" 1 "'E::B' has the value 1 of 'E::A'"
+      "enum E: u8 { A = 1; B = 1; }";
+    case "#2073: a counted value that is taken" 1 "'E::C' has the value 1 of 'E::A'"
+      "enum E: u8 { A = 1; B = 0; C; }";
+    case "#2073: an enum value over the base" 1 "the value 300 of 'E::B' does not fit u8"
+      "enum E: u8 { A = 1; B = 300; }";
+    case ~codegen:"aarch64-none-elf" "#2461: a local above the limit" 1 "a local may take at most"
+      "fn f() {\n  let mut a: [u8; 1073741825]; a[0] = 1; }";
+    case ~codegen:"aarch64-none-elf" "#2461: smc4 for a core without EL3" 2 "smc4 needs a target with EL3"
+      "fn f() -> usize {\n  return smc4(1, 2, 3, 4); }";
+    case ~codegen:"riscv32-none-elf" "#2461: DMA without Zicbom" 3 "needs the Zicbom extension"
+      "let mut b: [u8; 64] align(64);\nfn f() {\n  dma_prepare_tx(&b, 64); }";
+  ]
+
 let exact_constant_tests =
   (* The value of the constant N, or what [f] returns. *)
   let value ?(decl = "") name ty expr expected = Alcotest.test_case name `Quick (fun () ->
@@ -47384,9 +47501,9 @@ struct Held { s: io Sub; k: u32; }
       "nor as an argument", "fn g(q: *u32) {}\nfn f(p: *io G) { g(p.ar); }", Some "cannot unify io u32 with u32";
       "nor in an io struct", "fn f(p: &mut Rg) { let q: *u32 = p.ar; }", Some "cannot unify io u32 with u32";
       "a slice of an io struct's array", "fn f(p: &mut Rg) { let q = p.ar as []u32; }", Some "non-volatile and would silently drop io";
-      "an array of a handle does not decay", "let mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = h.ar; }", Some handle;
-      "an array of a handle as a number", "let mut h: IoHandle(Rg);\nfn f() -> usize !{requires_devices} { return h.ar as usize; }", Some handle;
-      "the address of an element of a handle", "let mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = &h.ar[1]; }", Some handle;
+      "an array of a handle does not decay", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = h.ar; }", Some handle;
+      "an array of a handle as a number", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() -> usize !{requires_devices} { return h.ar as usize; }", Some handle;
+      "the address of an element of a handle", "struct IoHandle__Rg { private address: usize; }\nlet mut h: IoHandle(Rg);\nfn f() !{requires_devices} { let q = &h.ar[1]; }", Some handle;
       "a cast of *io Struct", "fn f(p: *io G) { let q = p as *G; }", Some cast;
       "a cast in unsafe", "fn f(p: *io u32) !{unsafe} { let q = unsafe { p as *u32 }; }", Some cast;
       "a cast to another type", "fn f(p: *io G) !{unsafe} { let q = unsafe { p as *u8 }; }", Some cast;
@@ -48331,7 +48448,8 @@ let ir_borrow_tests =
       ("struct Node { key: usize; value: usize; }
         fn f(r: borrow region(Node)[b, 4]) { " ^ text ^ " }") in
   let dma name expected text = case name expected
-      ("struct dma_fixed GemRx { private bytes: [u8; 2048]; }
+      ("struct no_copy SpinLock { private word: usize; }
+        struct dma_fixed GemRx { private bytes: [u8; 2048]; }
         private let mut gem_rx: GemRx align(64);
         fn f(t: borrow *GemRxCpu) { " ^ text ^ " }") in
   let protocol name expected text = case ~regions:true name expected
@@ -49317,6 +49435,7 @@ fn push(h: &mut H, n: usize) { h.len = n; }
       (on_arm64 (fun () ->
         with_ir "enum Color: u8 { Red = 2; Green; }
           struct Pair { a: u32; b: Color; }
+          struct no_copy SpinLock { private word: usize; }
           struct dma_fixed Rx { private bytes: [u8; 64]; }
           private let mut rx: Rx align(64);
           linear opaque struct Token;
@@ -49406,7 +49525,8 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         contains "r" src [ "borrow shared @slot"; "publish_copy %"; " := %" ] ()));
     Alcotest.test_case "DMA tokens change hands and give memory" `Quick
       (on_arm64 (fun () ->
-        let src = "struct dma_fixed Rx { private bytes: [u8; 64]; }
+        let src = "struct no_copy SpinLock { private word: usize; }
+          struct dma_fixed Rx { private bytes: [u8; 64]; }
           private let mut rx: Rx align(64);
           fn begin_(t: sink *RxCpu) -> *RxDevice !{unsafe} { return dma_begin_rx(t, Rx); }
           fn back(t: sink *RxDevice) -> *RxCpu !{unsafe} { return dma_finish_owned_rx(t, Rx); }
@@ -50802,6 +50922,7 @@ let named_groups_unisolated = [
   "lent-array", lent_array_tests;
   "protected-cast", protected_cast_tests;
   "exact-constants", exact_constant_tests;
+  "located-errors", located_error_tests;
   "private-names", private_name_tests;
   "two-bindings", two_bindings_tests;
   "ir-ownership", ir_ownership_tests;

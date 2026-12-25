@@ -144,6 +144,17 @@ turn as many potential traps as possible into compile-time errors instead:
 `Name[n]` (indexed affine/linear runtime struct or erased view), and
 `SrcLoc` (an opaque source location; see "Source Locations").
 
+A type name must be declared, also behind a pointer, reference or slice.
+`void` is the type of no value: it stands only as the result of a function or
+as the target of a raw pointer. A parameter, variable, field, element or tuple
+component of type `void`, and a binding of a call that returns nothing, are
+compile errors (GitHub issue #2074). Arithmetic, indexing and slicing on a
+`*void` are errors too, since `void` has no size.
+
+A struct or variant that holds itself by value, directly, in an array, or
+through other types, has no layout and is a compile error. So is a generic
+struct whose instances do not end, as one that names `B(*T)` in `B(T)`.
+
 `addr` is a reserved checker-only static sort, not a runtime type. It may
 appear as a static parameter sort (`lock: addr`) but not as a variable, field,
 parameter value, or top-level declaration name.
@@ -376,9 +387,10 @@ parameter value, or top-level declaration name.
   immediately discarded work.
   Reading it before it is written is a compile error; see "Definite
   Initialization" below.
+- A local variable may take at most 1 GiB (2^30 bytes).
 - `let mut x: T align(N);` -- N-byte-aligned global or (GitHub issue #27)
   **local** variable (N must be a power of two; a compile error otherwise,
-  for every `align(N)` form, GitHub issue #1581). Optional initializer
+  for every `align(N)` form, GitHub issue #1581; at most 2^30). Optional initializer
   (`let mut x: T align(N) = e;`). Local alignment requires `mut`: an
   immutable local is an SSA value with no memory location for LLVM's
   alignment attribute to attach to, unlike a global (always memory-backed
@@ -3905,8 +3917,8 @@ enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`
   Anything else, `bool` and another enum included, is a compile error
   (GitHub issue #2463).
 - A case without a value has the value of the case before it plus one, the
-  first one 0. A written or counted value that does not fit the base is a
-  compile error.
+  first one 0. A written or counted value that does not fit the base, or that
+  another case has, is a compile error (GitHub issue #2073).
 - Comparisons are the only operators on an enum. Arithmetic, `&`, `|`, `^`,
   shifts, `~` and unary minus would give a value of the enum that no check has
   seen, so they are errors on every enum, open ones included: cast to the base

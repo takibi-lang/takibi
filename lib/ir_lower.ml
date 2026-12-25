@@ -1596,9 +1596,6 @@ let program_of ctx prog functions ~entries : Ir.program * (string * unsupported)
         let global_ty = match StringMap.find_opt name types.Types.globals, ty with
           | Some t, _ | None, Some t -> t
           | None, None -> TypeI32 in
-        (match init with
-         | Some init when not writable -> Hashtbl.replace named name (global_ty, init)
-         | _ -> ());
         (try
           let initial = match init with
             | Some init -> initial_of ctx named global_ty init
@@ -1608,7 +1605,11 @@ let program_of ctx prog functions ~entries : Ir.program * (string * unsupported)
                 | None -> Zero in
           add globals { Ir.global_name = name; global_ty; writable;
                         global_align = align; initial; global_loc = loc }
-        with Unsupported u -> gaps := (name, u) :: !gaps)
+        with Unsupported u -> gaps := (name, u) :: !gaps);
+        (* Only now: a value that names its own global would not end. *)
+        (match init with
+         | Some init when not writable -> Hashtbl.replace named name (global_ty, init)
+         | _ -> ())
     | ExternFuncDef (name, params, ret, effects, _) ->
         add externals (Ir.External_function { name; params = List.map snd params; ret;
           effects = Option.value effects ~default:[] })

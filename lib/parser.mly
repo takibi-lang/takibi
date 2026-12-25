@@ -116,6 +116,9 @@ let narrow_int64 pos what (n : Int64.t) : int =
         Printf.sprintf "%s value %Ld is too large to represent" what n))
 
 let power_of_two_alignment pos n =
+  (* LLVM holds no larger one (GitHub issue #2461). *)
+  if n > 0x4000_0000 then raise (Types.TypeError (pos, Printf.sprintf
+    "align(%d): an alignment is at most 1073741824" n));
   if n > 0 && n land (n - 1) = 0 then n
   else raise (Types.TypeError (pos, Printf.sprintf
     "align(%d): an alignment must be a power of two (1, 2, 4, 8, ...)" n))

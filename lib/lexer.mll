@@ -21,6 +21,9 @@ let int64_of_digits lexbuf ~(base : int) (s : string) : Int64.t =
       Printf.sprintf "integer literal %s does not fit in 64 bits (GitHub issue #2439)"
         (Lexing.lexeme lexbuf)))
 
+(* GitHub issue #1756: a refusal names the place of the text it is about. *)
+let refuse at message = raise (Types.TypeError (at, message))
+
 (* Keep token construction local (so Language_words does not depend on the
    generated Parser module), but make the accepted key set authoritative: the
    identifier rule calls this only for Language_words.hard_keywords, and this
@@ -72,7 +75,7 @@ rule read = parse
   | [' ' '\t'] { read lexbuf }
   | '\n'       { Lexing.new_line lexbuf; read lexbuf }
   | "//" [^ '\n']* { read lexbuf }   (* Line comment: newline is processed in the next iteration *)
-  | "/*"           { read_block_comment lexbuf }
+  | "/*"           { read_block_comment (Lexing.lexeme_start_p lexbuf) lexbuf }
 
   (* GitHub issue #1669: `#[expect(...)]` and the file-level `#![...]`.
      `#` appears nowhere else in Takibi, so each opener is one token. *)
@@ -138,29 +141,37 @@ rule read = parse
   | '\'' ([^ '\'' '\\' '\n'] as c) '\'' { INT (Int64.of_int (Char.code c)) }
 
   | '_' { UNDERSCORE }  (* wildcard for match. Longest-match: _foo -> IDENT, _ alone -> UNDERSCORE *)
-  | "bs\"" { read_string (fun s -> BS_STRING s) (Buffer.create 32) lexbuf }
+  | "bs\"" { read_string (Lexing.lexeme_start_p lexbuf) (fun s -> BS_STRING s) (Buffer.create 32) lexbuf }
 
   | ['a'-'z' 'A'-'Z' '_' ] ['a'-'z' 'A'-'Z' '0'-'9' '_' ]* as id
     { if Language_words.is_hard_keyword id then hard_keyword_token id
       else IDENT id }
 
-  | '"' { read_string (fun s -> STRING s) (Buffer.create 32) lexbuf }
+  | '"' { read_string (Lexing.lexeme_start_p lexbuf) (fun s -> STRING s) (Buffer.create 32) lexbuf }
 
   | eof { EOF }
+  | _ as c
+    { refuse (Lexing.lexeme_start_p lexbuf) (match c with
+        | '\r' -> "a carriage return; a source line ends in a line feed alone"
+        | '\'' -> "not a character literal; it is one character or \\n, \\r, \\t, \\0 or \\\\ between single quotes"
+        | ' ' .. '~' -> Printf.sprintf "the character '%c' starts no token" c
+        | _ -> Printf.sprintf "the byte 0x%02X starts no token" (Char.code c)) }
 
-and read_block_comment = parse
+and read_block_comment start = parse
   | "*/"   { read lexbuf }
-  | '\n'   { Lexing.new_line lexbuf; read_block_comment lexbuf }
-  | _      { read_block_comment lexbuf }
-  | eof    { failwith "unterminated block comment" }
+  | '\n'   { Lexing.new_line lexbuf; read_block_comment start lexbuf }
+  | _      { read_block_comment start lexbuf }
+  | eof    { refuse start "this block comment has no end" }
 
-and read_string token buf = parse
+and read_string start token buf = parse
   | '"'        { token (Buffer.contents buf) }
-  | '\\' 'n'  { Buffer.add_char buf '\n'; read_string token buf lexbuf }
-  | '\\' 'r'  { Buffer.add_char buf '\r'; read_string token buf lexbuf }
-  | '\\' 't'  { Buffer.add_char buf '\t'; read_string token buf lexbuf }
-  | '\\' '0'  { Buffer.add_char buf '\000'; read_string token buf lexbuf }
-  | '\\' '\\' { Buffer.add_char buf '\\'; read_string token buf lexbuf }
-  | '\\' '"'  { Buffer.add_char buf '"';  read_string token buf lexbuf }
-  | _ as c    { Buffer.add_char buf c;    read_string token buf lexbuf }
-  | eof       { failwith "unterminated string literal" }
+  | '\\' 'n'  { Buffer.add_char buf '\n'; read_string start token buf lexbuf }
+  | '\\' 'r'  { Buffer.add_char buf '\r'; read_string start token buf lexbuf }
+  | '\\' 't'  { Buffer.add_char buf '\t'; read_string start token buf lexbuf }
+  | '\\' '0'  { Buffer.add_char buf '\000'; read_string start token buf lexbuf }
+  | '\\' '\\' { Buffer.add_char buf '\\'; read_string start token buf lexbuf }
+  | '\\' '"'  { Buffer.add_char buf '"';  read_string start token buf lexbuf }
+  | '\n'       { Lexing.new_line lexbuf; Buffer.add_char buf '\n';
+                 read_string start token buf lexbuf }
+  | _ as c    { Buffer.add_char buf c;    read_string start token buf lexbuf }
+  | eof       { refuse start "this string literal has no end" }

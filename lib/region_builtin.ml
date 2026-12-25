@@ -1665,14 +1665,20 @@ let place_array_prefixes = [ "places__"; "slots__" ]
    array of places, slots, pool or table type, or a claim -- so a build
    without --regions can say so up front instead of failing on an
    undefined name or type. *)
-let mentions_builtins (prog : Ast.toplevel list) =
-  Region_backing.any () || region_bytes_used prog || exists_string prog (fun s ->
+let mentions_in (prog : Ast.toplevel list) =
+  region_bytes_used prog || exists_string prog (fun s ->
     List.exists (contains s)
       [ "region__"; "places__"; "slots__"; "RegionOf__"; "RegionTable__";
         "RegionPool__"; "RegionTyped__" ]
     || List.exists (fun name -> quoted name s)
          [ "region_of"; "region_of_unlocked"; "region_table_of";
            "region_table_lock" ])
+
+(* Where the program first does, or None if it does not. *)
+let mentions_builtins prog =
+  match List.find_opt (fun item -> mentions_in [item]) prog with
+  | Some item -> Some (Ast.toplevel_loc item)
+  | None -> Region_backing.declared_at ()
 
 (* The io structs a program names in IoHandle(T): one io_source each. *)
 let io_types (prog : Ast.toplevel list) =

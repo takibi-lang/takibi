@@ -882,6 +882,21 @@ type toplevel =
      silent no-op) -- see that module for why. *)
 [@@deriving show]
 
+(* Where a declaration stands. A `use` has no location of its own. *)
+let toplevel_loc = function
+  | FuncDef f -> f.def_loc
+  | LetDef (_, _, _, _, _, _, loc) | ConstDef (_, _, _, loc)
+  | ExternFuncDef (_, _, _, _, loc) | ExternSymbolDef (_, loc)
+  | VectorTableDef (_, loc) | ExceptionEntryDef (_, _, loc)
+  | ExceptionRestoreDef (_, _, loc)
+  | StructDef (_, _, _, _, _, loc) | OwnedStructDef (_, _, _, _, _, _, _, _, loc)
+  | GenericStructDef (_, _, _, _, _, _, loc) | ViewDef (_, _, _, _, loc)
+  | OpaqueStructDef (_, _, _, loc) | VariantDef (_, _, _, _, loc)
+  | GenericVariantDef (_, _, _, _, _, loc) -> loc
+  | EnumDef (_, _, _, _, locs) -> locs.enum_loc
+  | ProtocolDef p -> p.proto_loc
+  | UseDef _ -> Lexing.dummy_pos
+
 let show_toplevel_list lst =
   String.concat "\n" (List.map show_toplevel lst)
 

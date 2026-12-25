@@ -512,13 +512,12 @@ let () =
        program naming IoHandle, RegionBytes or region_bytes_assume used to
        pass type checking and stop in code generation with "Unknown named
        type: IoHandle__T", which names neither the flag nor the source. *)
-    if (not !regions) && Region_builtin.mentions_builtins prog then begin
-      Printf.eprintf
-        "Error: this program uses region built-ins (region, places, slots, \
-         RegionPool, IoHandle, RegionBytes, region_of, ...); compile with \
-         --regions\n";
-      exit 1
-    end;
+    if not !regions then
+      Option.iter (fun loc ->
+        report_error loc "this program uses region built-ins (region, places, \
+          slots, RegionPool, IoHandle, RegionBytes, region_of, ...); compile \
+          with --regions";
+        exit 1) (Region_builtin.mentions_builtins prog);
     let prog =
       if not !regions then prog
       else begin
@@ -1021,7 +1020,9 @@ let () =
          instead of an uncaught OCaml exception trace. Every other
          Llvm_gen.Error is an internal-consistency failure and reads
          better this way too. *)
-      Printf.eprintf "Error: %s\n" (Binding_name.source_text msg);
+      (match !Llvm_gen.error_loc with
+       | Some loc -> report_error loc msg
+       | None -> Printf.eprintf "Error: %s\n" (Binding_name.source_text msg));
       exit 1
   | Typechecker.MultiTypeError errors ->
       (* GitHub issue #327 Stage 1: Type_inf.infer_program's Pass 3 keeps
