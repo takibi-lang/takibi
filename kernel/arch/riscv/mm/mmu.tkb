@@ -210,15 +210,17 @@ fn mmu_stack_window_link(index: usize, leaf_physical: usize) {
     }
 }
 
-// Built once, translation off, before the first root.
+// Built once, translation off, before the first root. The atomic accessors
+// need the MMU, so this and mmu_init_root_physical, which also builds root 0,
+// use the raw entry helpers.
 fn mmu_init_kernel_identity_tables() {
+    let leaves: usize = (&kernel_identity_leaves[0]) as usize;
     let text_block: usize = (kernel_text_start >> 22) << 22;
     let stack_block: usize = mmu_stack_megapage() << 22;
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
-        atomic_word_store(&kernel_identity_leaves[i],
-                          mmu_identity_page_entry(text_block + (i << 12)));
-        atomic_word_store(&kernel_identity_leaves[SV32_TABLE_ENTRY_COUNT + i],
-                          mmu_identity_page_entry(stack_block + (i << 12)));
+        sv32_entry_write(leaves, i, mmu_identity_page_entry(text_block + (i << 12)));
+        sv32_entry_write(leaves + SV32_TABLE_ENTRY_COUNT * sizeof(usize), i,
+                         mmu_identity_page_entry(stack_block + (i << 12)));
     }
 }
 
@@ -235,6 +237,7 @@ fn mmu_init_root_physical(root_physical: usize) {
                   "the kernel identity follows the user window, and the stack window it, inside the root");
     let text_index: usize = kernel_text_start >> 22;
     let text_leaf: usize = (&kernel_identity_leaves[0]) as usize;
+    let window_leaves: usize = (&stack_window_leaves[0]) as usize;
     let stack_index: usize = mmu_stack_megapage();
     let stack_leaf: usize = text_leaf + SV32_TABLE_ENTRY_COUNT * sizeof(usize);
     for i: usize in 0..<SV32_TABLE_ENTRY_COUNT {
@@ -250,7 +253,7 @@ fn mmu_init_root_physical(root_physical: usize) {
         }
     }
     for i: usize in 0..<SV32_STACK_ROOT_COUNT {
-        let window_leaf: usize = atomic_word_load(&stack_window_leaves[i]);
+        let window_leaf: usize = sv32_entry_read(window_leaves, i);
         if (window_leaf != 0) {
             sv32_entry_write(root_physical, (SV32_KERNEL_ROOT_END + i) % SV32_TABLE_ENTRY_COUNT,
                              (window_leaf >> 2) | SV32_ENTRY_VALID);
