@@ -39,6 +39,11 @@ FAMILIES = ("refined", "arithmetic", "array", "slice", "loop", "variant", "inclu
             "ownership", "borrow")
 # Families whose every program the checker rejects.
 REJECTED_FAMILIES = {"inclusive"}
+# The oracle: a C function (see driver) behind a wrapper that is safe for every
+# value, since it only compares numbers.
+OBSERVE = """extern fn fuzz_observe_c(value: i32, lo: i32, hi: i32);
+inline fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} { unsafe { fuzz_observe_c(value, lo, hi); } }
+"""
 
 
 OWNER = """linear struct Tok[n: usize] { slot: usize @ n; }
@@ -139,7 +144,7 @@ def generate(rng: random.Random, family: str) -> tuple[str, list[tuple[int, int]
     values = [bias + i * 3 for i in range(size)]
     prefix = (
         "// Generated compiler soundness probe.\n"
-        "extern fn fuzz_observe(value: i32, lo: i32, hi: i32);\n"
+        + OBSERVE +
         f"fn checked(x: {{0..<{size} as i32}}) -> i32 {{\n"
         f"    fuzz_observe(x, 0, {size});\n"
         "    return x;\n}\n"
@@ -228,7 +233,7 @@ def driver(pairs: list[tuple[int, int]]) -> str:
 #include <stdio.h>
 #include <stdlib.h>
 extern int32_t fuzz_entry(int32_t);
-void fuzz_observe(int32_t value, int32_t lo, int32_t hi) {
+void fuzz_observe_c(int32_t value, int32_t lo, int32_t hi) {
     if (value < lo || value >= hi) {
         fprintf(stderr, "refinement violated: %d outside [%d,%d)\\n", value, lo, hi);
         exit(90);
@@ -252,13 +257,13 @@ int main(void) {
 def interpreted(source: str, pairs: list[tuple[int, int]]) -> str:
     """The same program with the oracle's work written in Takibi: the
     interpreter runs no C."""
-    observe = "extern fn fuzz_observe(value: i32, lo: i32, hi: i32);\n"
     calls = "\n".join(f"    if (fuzz_entry({x}) != {y}) {{ linux_exit(91); }}"
                       for x, y in pairs)
-    return (source.replace(observe, """fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} {
+    return (source.replace(OBSERVE, """fn fuzz_observe(value: i32, lo: i32, hi: i32) !{unsafe} {
     if (value < lo || value >= hi) { linux_exit(90); }
 }
-""") + "extern fn linux_exit(code: i32) -> void;\n"
+""") + "extern fn linux_exit_asm(code: i32) -> void;\n"
+       "inline fn linux_exit(code: i32) !{unsafe} { unsafe { linux_exit_asm(code); } }\n"
         + f"fn main() !{{unsafe}} {{\n{calls}\n}}\n")
 
 

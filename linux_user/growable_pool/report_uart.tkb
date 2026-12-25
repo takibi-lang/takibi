@@ -4,7 +4,11 @@
 use "linux_user/growable_pool/fake_page_provider.tkb";
 
 extern fn linux_write(fd: i32, buf: *u8, len: usize) -> isize;
-extern fn linux_exit(code: i32) -> void;
+extern fn linux_exit_asm(code: i32) -> void;
+// Safe for every value: it ends the process.
+inline fn linux_exit(code: i32) !{unsafe} {
+    unsafe { linux_exit_asm(code); }
+}
 const REPORT_CAPACITY: usize = 2048;
 enum ReportState: u8 { Recording; Full; }
 // Plain bytes in one-CPU state, entered through the page provider's
@@ -30,7 +34,7 @@ fn uart_puts(s: *u8) {
         offset = offset + 1;
     }
 }
-fn growable_report_flush() {
+fn growable_report_flush() !{unsafe} {
     let mut bytes: [u8; REPORT_CAPACITY];
     let mut length: usize = 0;
     preempt_off (cpu) {
@@ -41,7 +45,7 @@ fn growable_report_flush() {
         length = report[cpu].length;
         for i: usize in 0..<REPORT_CAPACITY { bytes[i] = report[cpu].bytes[i]; }
     }
-    let written: isize = linux_write(1, bytes as *u8, length);
+    let written: isize = unsafe { linux_write(1, bytes as *u8, length) };
     if (written != length as isize) { linux_exit(1); }
 }
 fn platform_init() {}

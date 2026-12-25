@@ -65,8 +65,7 @@ class ExecutionControls(unittest.TestCase):
     def test_violation_fails_although_the_result_is_right(self):
         # The write ends the borrow that is used after it (B1). The compiler
         # does not refuse that for a raw pointer; the interpreter reports it.
-        source = """extern fn fuzz_observe(value: i32, lo: i32, hi: i32);
-fn fuzz_entry(x: i32) -> i32 !{unsafe} {
+        source = fuzz.OBSERVE + """fn fuzz_entry(x: i32) -> i32 !{unsafe} {
     let mut a: [i32; 2] = {1, 2};
     let p: *i32 = &a[0];
     a[0] = 5;
@@ -98,8 +97,7 @@ fn fuzz_entry(x: i32) -> i32 !{unsafe} {
         self.assertEqual(status, "interpreter-failure")
 
     def test_reduction_preserves_diagnosis(self):
-        source = '''// Reduction must not turn a range violation into a wrong result.
-extern fn fuzz_observe(value: i32, lo: i32, hi: i32);
+        source = fuzz.OBSERVE + '''// Reduction must not turn a range violation into a wrong result.
 fn fuzz_entry(x: i32) -> i32 {
     if (x >= 0 && x <= 2) { fuzz_observe(x, 0, 2); return x; }
     return -1;

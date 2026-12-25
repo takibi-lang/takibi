@@ -1,6 +1,10 @@
 // Exercise owner-derived payload framing through a subsequent insertion.
 use "linux_user/growable_pool/growable_pool_lib.tkb";
-extern fn linux_exit(code: i32);
+extern fn linux_exit_asm(code: i32);
+// Safe for every value: it ends the process.
+inline fn linux_exit(code: i32) !{unsafe} {
+    unsafe { linux_exit_asm(code); }
+}
 fn main() !{unsafe} {
  page_allocator_init();
  let mut pool: GrowablePool(usize, 2, 3, 6);

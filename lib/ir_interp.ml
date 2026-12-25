@@ -1066,7 +1066,7 @@ let extern m name arguments = match name, arguments with
        | Some (a, off) -> m.output fd (Bytes.sub_string a.content.data off n)
        | None -> ());
       Word (Int64.of_int n, None)
-  | "linux_exit", [code] ->
+  | "linux_exit_asm", [code] ->
       raise (Exit_program (Int64.to_int (fst (word "a status" code)) land 255))
   | _ -> refuse "a call of the external function '%s'" name
 

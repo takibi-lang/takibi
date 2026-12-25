@@ -1,10 +1,13 @@
 // Execute compiler-owned vector I/O on Linux/AMD64, without a C adapter.
 // Sentinel-filled destinations detect writes outside the returned prefix;
 // compile-time rejection tests separately cover uninitialized readability.
+// Not safe for every argument: an address that a call passes must name live
+// memory of the length that the system call reads or writes. Every call here
+// passes numbers or a local or global of that size.
 extern fn linux_syscall(nr: usize, a0: usize, a1: usize, a2: usize, a3: usize) -> isize;
 
-fn io_fixture_fail() !{noreturn} {
-    linux_syscall(60, 1, 0, 0, 0);
+fn io_fixture_fail() !{noreturn, unsafe} {
+    unsafe { linux_syscall(60, 1, 0, 0, 0); }
     while (true) {}
 }
 
@@ -12,7 +15,7 @@ fn io_fixture_case(count: {0..<9 as usize}) !{unsafe} {
     let mut fds: [u32; 2] = { 0, 0 };
     // pipe2 writes two descriptors synchronously; initialized test storage
     // makes this raw host ABI boundary independent of assume_init.
-    if (linux_syscall(293, (&fds[0]) as usize, 0, 0, 0) != 0) {
+    if (unsafe { linux_syscall(293, (&fds[0]) as usize, 0, 0, 0) } != 0) {
         io_fixture_fail();
     }
     let mut input: [u8; 8] = { 1, 2, 3, 4, 5, 6, 7, 8 };
@@ -23,7 +26,7 @@ fn io_fixture_case(count: {0..<9 as usize}) !{unsafe} {
     io_span_end(first);
     io_span_end(empty);
     if (written != count) { io_fixture_fail(); }
-    if (linux_syscall(3, fds[1] as usize, 0, 0, 0) != 0) { io_fixture_fail(); }
+    if (unsafe { linux_syscall(3, fds[1] as usize, 0, 0, 0) } != 0) { io_fixture_fail(); }
 
     let mut output: [u8; 8] = { 99, 99, 99, 99, 99, 99, 99, 99 };
     let a = io_read_span(output[0..<3]);
@@ -36,7 +39,7 @@ fn io_fixture_case(count: {0..<9 as usize}) !{unsafe} {
     io_span_end(b);
     io_span_end(a);
     if (length != 5 || answer != count) { io_fixture_fail(); }
-    if (linux_syscall(3, fds[0] as usize, 0, 0, 0) != 0) { io_fixture_fail(); }
+    if (unsafe { linux_syscall(3, fds[0] as usize, 0, 0, 0) } != 0) { io_fixture_fail(); }
     let mut checksum: usize = 0;
     for i: usize in 0..<8 {
         if (i < count) {
