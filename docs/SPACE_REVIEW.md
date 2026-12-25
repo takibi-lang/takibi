@@ -3593,3 +3593,12 @@ generation or of kernel source. The kernel object of each platform
 (`main.o`) and the objects of the 128 linux_user programs, compiled by the
 compiler of the base (7474ba15e) and by this one, are byte for byte the same.
 No storage, allocation class or workload changes, so no image is measured.
+
+## #2444 and #2540, the checks of region_pool_grow (linked images)
+
+Against 361cd96d8. arm64: text grows by 880 bytes in the QEMU kernel and 800 in
+the RPi5 kernel, 688 and 608 in the production images. No data or BSS symbol
+changes its size, and the allocator starts at the same address. The riscv32
+core object grows by 832 bytes. The growth is the address test, the second size
+test and the callers' new arm in the functions that grow a pool. Every chunk
+holds as many records as before, at the same addresses. Adopted.
