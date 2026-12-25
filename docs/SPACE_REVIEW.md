@@ -3473,3 +3473,11 @@ text +92 (QEMU) and +124 (RPi5) for the test images and +220 for both production
 images; data, bss and `usable_ram_start` do not change. The two rules after the
 join change no object: `main.o` and `main-production.o` of QEMU and RPi5 are byte
 for byte the same before and after them. No storage or allocation class is added.
+
+## 2026-12-25: byte views of untracked storage and align(N) in variants and tuples (#2481, #2075)
+
+Compiler changes only. The commands of the QEMU, RPi5 and linux_user builds
+gave 205 objects that are byte for byte the same with the compiler before and
+after the change, and 21 riscv32 compiles did too. The one new object is the
+program linux_user/aggregate_align. A variant or a tuple with an over-aligned
+struct is larger now; no source of the kernel or linux_user has one.
