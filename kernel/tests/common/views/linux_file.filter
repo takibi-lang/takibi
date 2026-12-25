@@ -13,6 +13,7 @@
 ^userspace getpeername:
 ^userspace getcwd:
 ^userspace mmap region: 
+^userspace file mmap: 
 ^userspace mmap region limits: 
 ^userspace clocks:
 ^userspace itimer:

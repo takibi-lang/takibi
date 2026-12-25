@@ -6,6 +6,7 @@ use "kernel/lib/checked_u64.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
 use "kernel/mm/user_memory.tkb";
+use "kernel/mm/process_image.tkb";
 use "kernel/lib/user_abi_layout.tkb";
 use "kernel/arch/@/kernel/syscall_number.tkb";
 use "kernel/arch/@/kernel/syscall_entry.tkb";
@@ -72,6 +73,7 @@ use "kernel/arch/@/kernel/debug_uart.tkb";
 const AARCH64_NR_WRITE: usize = 64;
 const AARCH64_NR_IOCTL: usize = 29;
 const AARCH64_NR_GETRANDOM: usize = 278;
+const AARCH64_NR_MMAP: usize = 222;
 const AARCH64_NR_GETSID: usize = 156;
 const AARCH64_NR_SETSID: usize = 157;
 const AARCH64_NR_READV: usize = 65;
@@ -248,6 +250,7 @@ const LINUX_WNOHANG: usize = 1;
 
 const LINUX_PROT_READ: usize = 1;
 const LINUX_PROT_WRITE: usize = 2;
+const LINUX_PROT_EXEC: usize = 4;
 
 // Issue #196: ABI-facing layout structs used only for sizeof/offsetof --
 // actual field access always goes through user_read_u32/u64/
@@ -1480,14 +1483,14 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
             if (span_ok == false) { return SyscallAction::Resume(LINUX_ENOMEM); }
             // MAP_FIXED replaces what the range held, as on Linux.
             mmap_region_unmap(root_space, first, last);
-            if (mmap_region_take_fixed(root, first, pages)) {
+            if (mmap_region_take_fixed(root, first, pages, false)) {
                 return SyscallAction::Resume(hint);
             }
             return SyscallAction::Resume(LINUX_ENOMEM);
         }
         // Without MAP_FIXED a hint is only a hint.
     }
-    match mmap_region_take(root, pages) {
+    match mmap_region_take(root, pages, false) {
         MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         MmapRegionTake::Taken(first) => {
             let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
@@ -1503,6 +1506,100 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
             return SyscallAction::Resume(address);
         }
     }
+}
+
+// GitHub issue #2371: a private mapping of `rounded` bytes of ext2 file
+// `inode` from `offset`, both page-aligned. Every page is copied from the
+// file now, as an ordinary private page, so fork, exec, exit and copy-on-write
+// treat it as they treat any other. What a fixed mapping replaces is gone
+// even when this fails, as on Linux. Linux reads the file on first touch and
+// raises SIGBUS there; here a file that cannot be read is EIO from mmap.
+private fn syscall_mmap_file(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                             hint: usize, rounded: usize, fixed: bool,
+                             protection: UserProtection, inode: usize,
+                             offset: usize) -> SyscallAction !{unsafe} {
+    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_ENODEV); }
+        SyscallFilesystemReady::Configured(found) => { found }
+    };
+    let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
+    let root: usize = root_slot_word(address_space_root_slot(root_space));
+    let pages: usize = rounded / PAGE_SIZE;
+    let mut first: usize = 0;
+    if (fixed) {
+        if (hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
+        let (span_ok, start, last) = user_range_leaf_table_span(hint, rounded);
+        if (span_ok == false) { return SyscallAction::Resume(LINUX_ENOMEM); }
+        mmap_region_unmap(root_space, start, last);
+        if (mmap_region_take_fixed(root, start, pages, true) == false) {
+            return SyscallAction::Resume(LINUX_ENOMEM);
+        }
+        first = start;
+    } else {
+        match mmap_region_take(root, pages, true) {
+            MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
+            MmapRegionTake::Taken(start) => { first = start; }
+        }
+    }
+    let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
+    for index: usize in 0..<pages {
+        let at: usize = index * PAGE_SIZE;
+        if (at > ~(0 as usize) - offset) { break; }
+        match mmap_region_file_page_in(root_space, first + index, &mount, inode,
+                                       offset + at, protection) {
+            MmapFileFill::Filled => {}
+            MmapFileFill::PastEnd => { break; }
+            MmapFileFill::NoMemory => {
+                syscall_munmap_pages(current_authority, address, rounded);
+                return SyscallAction::Resume(LINUX_ENOMEM);
+            }
+            MmapFileFill::Unreadable => {
+                syscall_munmap_pages(current_authority, address, rounded);
+                return SyscallAction::Resume(LINUX_EIO);
+            }
+        }
+    }
+    return SyscallAction::Resume(address);
+}
+
+// The descriptor and the mode of a file mapping, in Linux's order (mm/mmap.c
+// ksys_mmap_pgoff and do_mmap): a closed descriptor is EBADF, a zero length
+// EINVAL, one not open for reading EACCES, and a kind with nothing to map
+// ENODEV. A shared mapping, and one both writable and executable, are EINVAL:
+// this kernel has neither.
+private fn syscall_mmap_descriptor(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+                                   addr: usize, len: usize, prot: usize,
+                                   flags: usize, fd: usize, off: usize)
+        -> SyscallAction !{unsafe} {
+    match unified_fd_kind(kernel_syscall_process_key(), fd) {
+        UnifiedFdKind::Empty => { return SyscallAction::Resume(LINUX_EBADF); }
+        UnifiedFdKind::OpenFile => {}
+        UnifiedFdKind::Terminal => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::Directory => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::Listener => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::Connection => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::PipeRead => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::PipeWrite => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::ZeroDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
+        UnifiedFdKind::NullDevice => { return SyscallAction::Resume(LINUX_ENODEV); }
+    }
+    let write_execute: usize = LINUX_PROT_WRITE | LINUX_PROT_EXEC;
+    if (len == 0 || len > ~(0xFFF as usize) ||
+        (flags & LINUX_MAP_TYPE) != LINUX_MAP_PRIVATE ||
+        (prot & write_execute) == write_execute) {
+        return SyscallAction::Resume(LINUX_EINVAL);
+    }
+    if (kernel_syscall_file_readable(fd) == false) {
+        return SyscallAction::Resume(LINUX_EACCES);
+    }
+    let inode: usize = kernel_syscall_file_inode(fd);
+    if (procfs_inode_is_ours(inode)) { return SyscallAction::Resume(LINUX_ENODEV); }
+    let mut protection: UserProtection = UserProtection::R;
+    if ((prot & LINUX_PROT_WRITE) != 0) { protection = UserProtection::RwXn; }
+    if ((prot & LINUX_PROT_EXEC) != 0) { protection = UserProtection::Rx; }
+    return syscall_mmap_file(current_authority, addr,
+        (len + PAGE_SIZE - 1) & ~(0xFFF as usize),
+        (flags & LINUX_MAP_FIXED) != 0, protection, inode, off);
 }
 
 // GitHub issue #1151: madvise(2) advice values (include/uapi/asm-generic/
@@ -1537,7 +1634,13 @@ fn syscall_madvise_known(advice: usize) -> bool {
 // MADV_DONTNEED on them would re-read the file on Linux, which this kernel
 // cannot; it leaves them.
 fn syscall_madvise_anonymous(root: usize, index: usize) -> bool !{unsafe} {
-    if (mmap_region_contains(index)) { return true; }
+    if (mmap_region_contains(index)) {
+        match mmap_region_page_of(root, index) {
+            MmapRegionPage::Free => { return false; }
+            MmapRegionPage::Anonymous => { return true; }
+            MmapRegionPage::File => { return false; }
+        }
+    }
     let heap_start: usize = kernel_syscall_heap_start();
     let heap_limit: usize = kernel_syscall_heap_limit();
     if (heap_start >= USER_TEXT_VA && heap_limit > heap_start &&
@@ -8276,6 +8379,13 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
          kernel_syscall_file_readable(fd))) {
         return SyscallExt2ReadMode::Park;
     }
+    // GitHub issue #2371: a file mapping reads its pages in the call.
+    if (number == AARCH64_NR_MMAP) {
+        if ((flags & LINUX_MAP_ANONYMOUS) == 0 && kernel_syscall_file_readable(fd)) {
+            return SyscallExt2ReadMode::Park;
+        }
+        return SyscallExt2ReadMode::None;
+    }
     // A successful exec retains its count until image preparation ends
     // (#597). lseek's SEEK_END reads ext2's inode size.
     if (number == AARCH64_NR_OPENAT || number == AARCH64_NR_CLOSE ||
@@ -11648,7 +11758,16 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     // Count an admitted ext2 reader for the whole syscall (#559). Wait
     // before touching its buffers or position. The ordinary data reads and
     // getdents64 park on their own stack and leave caught signals pending.
-    let read_mode: SyscallExt2ReadMode = syscall_ext2_read_mode(number, x0, x2);
+    // mmap's descriptor and flags are its fifth and fourth arguments.
+    let mut reader_fd: usize = x0;
+    let mut reader_flags: usize = x2;
+    if (number == AARCH64_NR_MMAP) {
+        let flags: usize = x3;
+        let fd: usize = x4;
+        reader_fd = fd;
+        reader_flags = flags;
+    }
+    let read_mode: SyscallExt2ReadMode = syscall_ext2_read_mode(number, reader_fd, reader_flags);
     let mut reader_cancelled: bool = false;
     let mut reader_frame: MaybeFrame = frame;
     let mut reader_current: ProcessRunningHere =
@@ -11685,7 +11804,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 MaybeFrame::Frame(entry) => {
                     let mut original: ProcessWaitIdentity =
                         kernel_process_ext2_reader_wait_begin(before);
-                    let waited = syscall_ext2_wait_for_reader(entry, original, number, x0, x2);
+                    let waited = syscall_ext2_wait_for_reader(entry, original, number, reader_fd, reader_flags);
                     kernel_process_ext2_reader_wait_finish(original);
                     match waited {
                         SyscallExt2ReaderWait::Counted => { syscall_ext2_reader_mark(ext2_reader); }
@@ -13107,30 +13226,45 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         return syscall_finish_current(frame, SyscallAction::Resume(kernel_syscall_heap_break()), current_authority);
     }
-    if (number == 222) {
+    if (number == AARCH64_NR_MMAP) {
         let addr: usize = x0;
         let len: usize = x1;
         let prot: usize = x2;
         let flags: usize = x3;
         let fd: usize = x4;
-        // This kernel has no file-backed mapping and no executable
-        // anonymous memory (issue #174's W^X story): only an anonymous
-        // request with fd=-1 and no PROT_EXEC is supported, MAP_PRIVATE or
+        // GitHub issue #2371: the sixth argument is in the entry frame; an
+        // in-kernel probe has none and maps from 0.
+        let mut off: usize = 0;
+        let entered: MaybeFrame = match frame {
+            MaybeFrame::NoFrame => { MaybeFrame::NoFrame }
+            MaybeFrame::Frame(entry) => {
+                off = frame_syscall_argument_five(entry);
+                MaybeFrame::Frame(entry)
+            }
+        };
+        if ((flags & LINUX_MAP_ANONYMOUS) == 0) {
+            if (off % PAGE_SIZE != 0) {
+                return syscall_finish_ext2_reader(ext2_reader, entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            }
+            return syscall_finish_ext2_reader(ext2_reader, entered, syscall_mmap_descriptor(
+                current_authority, addr, len, prot, flags, fd, off), current_authority);
+        }
+        // There is no executable anonymous memory (issue #174's W^X story):
+        // an anonymous request has fd=-1 and no PROT_EXEC, MAP_PRIVATE or
         // (GitHub issue #1147) MAP_SHARED. mallocng's call shapes (fixed
         // MAP_FIXED guard page, PROT_NONE meta-area pool, PROT_READ|WRITE
         // growth) already satisfy this.
         let map_type: usize = flags & LINUX_MAP_TYPE;
         let shared: bool = map_type == LINUX_MAP_SHARED;
-        if ((flags & LINUX_MAP_ANONYMOUS) == 0 ||
-                (map_type != LINUX_MAP_PRIVATE && shared == false) ||
+        if ((map_type != LINUX_MAP_PRIVATE && shared == false) ||
                 fd != ~(0 as usize) || (prot & 0x4) != 0) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            return syscall_finish_current(entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         if (len == 0 || len > ~(0xFFF as usize)) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            return syscall_finish_current(entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         let rounded: usize = (len + PAGE_SIZE - 1) & ~(0xFFF as usize);
-        return syscall_finish_current(frame, syscall_mmap_anonymous(
+        return syscall_finish_current(entered, syscall_mmap_anonymous(
             current_authority, addr, rounded, shared, (flags & LINUX_MAP_FIXED) != 0), current_authority);
     }
     if (number == 215) {

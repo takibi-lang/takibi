@@ -43,9 +43,9 @@ def mmap_noslot_stop(stop, thread=None, condition=None):
     finally:
         stop.delete()
 
-# The allocator searches from the top of the 4096-page region.
+# The allocator searches from the top of the 16384-page region.
 length = 0x3d000
-first_page = 196608 + 4096 - length // 4096
+first_page = 196608 + 16384 - length // 4096
 start = 0x80000000 + first_page * 4096
 mmap_noslot_stop(
     gdb.Breakpoint("*syscall_mmap_anonymous", internal=True),

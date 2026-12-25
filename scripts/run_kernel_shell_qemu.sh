@@ -137,6 +137,11 @@ if [ "$SKIP_NETWORK" != 1 ]; then
     )
 fi
 
+# GitHub issue #2367: QEMU's own log options (-d, -dfilter, -D), for a runner
+# that reads the guest's syscalls from outside the kernel.
+read -r -a QEMU_LOG_OPTIONS <<<"${KERNEL_QEMU_SHELL_LOG_OPTIONS:-}"
+QEMU_COMMAND+=("${QEMU_LOG_OPTIONS[@]}")
+
 export KERNEL_SHELL_PLATFORM=qemu
 export KERNEL_SHELL_LAUNCH_NS="$QEMU_LAUNCH_NS"
 export KERNEL_SHELL_QMP_SOCKET="$QMP_SOCKET"

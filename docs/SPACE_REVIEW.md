@@ -2770,3 +2770,33 @@ RPi5 bss is alignment padding before a segment, not a smaller object. No page
 pool or record changes its size, and none of the new state is per process, so
 the pool measurement of the previous review is reused. The text pays for
 volumes over 8 MiB, real file times and getrandom. Adopted.
+
+## #2371, #2080 and #2367: a private copy of a file in memory (linked images)
+
+Pull requests #2532, #2533 and #2534 joined, against `808e9e595` (linked
+images, `scripts/space_delta.py`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +2320 | -824 |
+| text, production | +2192 | -1000 |
+| data | 0 | 0 |
+| bss | 0 | 0 |
+| `usable_ram_start` | 0 | 0 |
+
+On the RPi5 the USB provisioning image that the kernel carries is 3216 bytes
+smaller, because the user payload goes into it without its symbols; without
+that the text grows as on QEMU.
+
+The record of an address space's mappings changes class. It grows from 512 to
+4096 bytes, because the region has 16384 pages in place of 4096 and each page
+has two bits. The boot log shows a pool of 16 KiB chunks with three records
+each: a process that calls `mmap` costs 4096 bytes, and the first one in a
+chunk takes 16 KiB. Before, a 4 KiB chunk held several records. A process that
+never maps memory has no record, and the last use gives the chunk back except
+the one that a pool keeps. The other pools do not change.
+
+A file mapping takes one page of its own for each page of the file, touched or
+not, and two processes that map one file hold it twice. A page cache (#1406)
+removes that; records for ranges in place of bits (#2370) remove the 4 KiB.
+Adopted for CPython until then.
