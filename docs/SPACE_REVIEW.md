@@ -3362,3 +3362,21 @@ size and the same instructions, except two line-number constants in the RPi5
 user payload. The RPi5 debug object, built without optimization, loses 88 bytes
 of text where a pointer variable was folded into its one use. No data, table or
 allocation changes. Adopted.
+
+## Issue 2138: root 0's record in a file of its own (linked images)
+
+Against `4f72e6828`. Two functions are new, `boot_root_activate` (132 bytes) and
+`boot_root_backing`, which each release caller inlines;
+`address_space_initialize_boot_root` loses 56 bytes.
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +92 | +68 |
+| text, production | +100 | +124 |
+| text, debug | +208 | not measured |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+In the release objects two more functions differ, `address_space_backing_read_checked`
+and `address_space_diagnostic_snapshot`: the same instructions with other
+registers and the same size. So no path but the boot does more work. No storage,
+pool or lifetime is added. Adopted.
