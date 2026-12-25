@@ -4988,6 +4988,41 @@ let region_inspection_fixture code = {|
   fn same_controller(inspected: borrow RegionInspection(Node)[p, &controller]) {}
 |} ^ code
 
+(* GitHub issue #2229: region_unpin and region_retire change a pool slot's
+   word without the pool's lock, so the library reads and writes it only with
+   atomics. pool_word, which gives a plain pointer, takes a header index: the
+   first test shows that the type refuses a slot's index even inside the
+   library's own file. The second keeps the word's address, a usize, from
+   being cast back to a pointer. *)
+let pool_slot_word_tests =
+  let use = {|
+    struct Node { value: usize; }
+    let mut pool: RegionPool(Node);
+    fn use_pool() !{unsafe} {
+      let g = region_pool_lock(&pool);
+      region_pool_unlock(g);
+    }
+  |} in
+  let inside index = [ "", use; Region_builtin.builtin_file, Printf.sprintf
+    "fn planted(chunk: usize, i: usize) -> usize !{unsafe} { return *pool_word(chunk, %s); }"
+    index ] in
+  [
+    Alcotest.test_case "pool words: a header word has a plain pointer" `Quick
+      (fun () -> ignore (infer_region_files (inside "2")));
+    Alcotest.test_case "pool words: a slot's word has none" `Quick (fun () ->
+      match infer_region_files (inside "3 + i") with
+      | _ -> Alcotest.fail "pool_word gave a plain pointer to a slot's word"
+      | exception Types.TypeError _ -> ()
+      | exception Types.MultiTypeError _ -> ());
+    Alcotest.test_case "pool words: a slot word's address is not cast" `Quick (fun () ->
+      List.iter (fun source ->
+        String.split_on_char '\n' source |> List.iter (fun line ->
+          let names name = contains_substring line name in
+          if (names "pool_slot_word(" || names "pool_word_of(") && names "as *" then
+            Alcotest.failf "plain access to a slot word: %s" line))
+        [ Region_builtin.template; Region_builtin.common_source ]);
+  ]
+
 let region_inspection_tests =
   let wrap body = region_inspection_fixture ({|
     fn probe() {
@@ -49689,6 +49724,7 @@ let named_groups_unisolated = [
   "production-machine-boundary", production_machine_boundary_tests;
   "production-nic-rx-look", production_nic_rx_look_tests;
   "region-inspection", region_inspection_tests;
+  "pool-slot-words", pool_slot_word_tests;
   "slot-publication", slot_publication_tests;
   "projected-lock", projected_lock_tests;
   "protocol-declarations", protocol_tests;

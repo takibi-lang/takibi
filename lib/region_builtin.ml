@@ -607,9 +607,11 @@ fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n])
     *pool_word(address, 1) = count;
     *pool_word(address, 2) = bytes;
     let mut i: usize = 0;
-    while (i < count) { *pool_word(address, 3 + i) = 0; i = i + 1; }
+    while (i < count) { pool_slot_store(address, i, 0); i = i + 1; }
     *pool_word(address, 0) = *pool_word(g.pool, 1);
-    *pool_word(g.pool, 1) = address;
+    // Released: region_pool_first_unproven walks from it with no lock, and
+    // must find the three words above and the slots' (#2229).
+    unsafe { atomic_store_release(pool_word(g.pool, 1) as usize, address); }
     region_discharge(chunk);
     return @GR@::Grown;
 }
@@ -623,11 +625,11 @@ fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
         let count: usize = *pool_word(chunk, 1);
         let mut i: usize = 0;
         while (i < count) {
-            let state: *usize = pool_word(chunk, 3 + i);
-            if ((*state & 3) == @T@__REGION_FREE) {
+            if ((pool_slot_load(chunk, i) & 3) == @T@__REGION_FREE) {
                 let next: usize = generation + 1;
                 *pool_word(g.pool, 2) = next;
-                *state = (next << @T@__POOL_GEN_SHIFT) | @T@__REGION_OUT;
+                pool_slot_store(chunk, i,
+                    (next << @T@__POOL_GEN_SHIFT) | @T@__REGION_OUT);
                 return @PA@::Allocated(pool_slot(g,
                     pool_slots_base(chunk) + i * sizeof(@T@)));
             }
@@ -641,9 +643,10 @@ fn region_alloc(g: borrow @PG@[b]) -> @PA@[b] !{unsafe} {
 fn region_give(g: borrow @PG@[b], s: sink @SL@[b, k]) -> @H@ !{unsafe} {
     let chunk: usize = pool_chunk_of(g, s.address);
     let i: usize = (s.address - pool_slots_base(chunk)) / sizeof(@T@);
-    let state: *usize = pool_word(chunk, 3 + i);
-    *state = (*state & ~(3 as usize)) | @T@__REGION_LIVE;
-    let mut h: @H@ = { chunk, i, *state >> @T@__POOL_GEN_SHIFT };
+    // An Out slot has no pin, so nobody changes the word between the two.
+    let w: usize = pool_slot_load(chunk, i);
+    pool_slot_store(chunk, i, (w & ~(3 as usize)) | @T@__REGION_LIVE);
+    let mut h: @H@ = { chunk, i, w >> @T@__POOL_GEN_SHIFT };
     region_slot_discharge(s);
     return h;
 }
@@ -652,16 +655,18 @@ fn region_take(g: borrow @PG@[b], h: @H@) -> @TK@[b] !{unsafe, changes_witness_@
     let mut chunk: usize = *pool_word(g.pool, 1);
     while (chunk != 0 && chunk != h.chunk) { chunk = *pool_word(chunk, 0); }
     if (chunk == 0 || h.slot >= *pool_word(chunk, 1)) { return @TK@::Stale; }
-    let state: *usize = pool_word(chunk, 3 + h.slot);
+    // One load for the three questions: an unpinner changes the word without
+    // this lock (#2229), and three loads could answer for three words.
+    let w: usize = pool_slot_load(chunk, h.slot);
     // A pinned slot is in use by a pinner; taking it out would take it
     // from under them. Nothing pins without this lock, so no pin can
     // arrive between this check and the store.
-    if ((*state & 3) != @T@__REGION_LIVE ||
-        (*state >> @T@__POOL_GEN_SHIFT) != h.generation ||
-        (*state & @T@__POOL_PIN_MASK) != 0) {
+    if ((w & 3) != @T@__REGION_LIVE ||
+        (w >> @T@__POOL_GEN_SHIFT) != h.generation ||
+        (w & @T@__POOL_PIN_MASK) != 0) {
         return @TK@::Stale;
     }
-    *state = (*state & ~(3 as usize)) | @T@__REGION_OUT;
+    pool_slot_store(chunk, h.slot, (w & ~(3 as usize)) | @T@__REGION_OUT);
     return @TK@::Taken(pool_slot(g,
         pool_slots_base(chunk) + h.slot * sizeof(@T@)));
 }
@@ -669,7 +674,7 @@ fn region_take(g: borrow @PG@[b], h: @H@) -> @TK@[b] !{unsafe, changes_witness_@
 private fn pool_free(g: borrow @PG@[b], address: usize) !{unsafe, changes_witness_@IV@} {
     let chunk: usize = pool_chunk_of(g, address);
     let i: usize = (address - pool_slots_base(chunk)) / sizeof(@T@);
-    *pool_word(chunk, 3 + i) = 0;
+    pool_slot_store(chunk, i, 0);
 }
 
 // Free state invalidates handles; the next allocation issues a fresh stamp.
@@ -735,7 +740,7 @@ fn region_pin(g: borrow @PG@[b], h: @H@) -> @PD@[b] !{unsafe} {
     let mut chunk: usize = *pool_word(g.pool, 1);
     while (chunk != 0 && chunk != h.chunk) { chunk = *pool_word(chunk, 0); }
     if (chunk == 0 || h.slot >= *pool_word(chunk, 1)) { return @PD@::Stale; }
-    let word: usize = pool_word(chunk, 3 + h.slot) as usize;
+    let word: usize = pool_slot_word(chunk, h.slot);
     while (true) {
         let w: usize = unsafe { atomic_load_acquire(word) };
         if ((w & 3) != @T@__REGION_LIVE ||
@@ -780,7 +785,7 @@ fn region_handle_from(g: borrow @PG@[b], address: usize, generation: usize)
 fn region_handle_current(g: borrow @PG@[b], address: usize) -> @H@ !{unsafe} {
     let mut h: @H@ = region_handle_from(g, address, 0);
     if (h.chunk == 0) { return h; }
-    let w: usize = unsafe { atomic_load_acquire(pool_word(h.chunk, 3 + h.slot) as usize) };
+    let w: usize = pool_slot_load(h.chunk, h.slot);
     let mut current: @H@ = { h.chunk, h.slot, w >> @T@__POOL_GEN_SHIFT };
     return current;
 }
@@ -810,7 +815,7 @@ fn region_pool_inspect_unproven__@T@(C: type, p: *@P@ @ b,
         if (address >= base && address < base + count * sizeof(@T@)) {
             if ((address - base) % sizeof(@T@) != 0) { return @IP@::Stale; }
             let slot: usize = (address - base) / sizeof(@T@);
-            let w: usize = unsafe { atomic_load_acquire(pool_word(chunk, 3 + slot) as usize) };
+            let w: usize = pool_slot_load(chunk, slot);
             // Live, or Held for its owner's life (#745).
             if (((w & 3) != @T@__REGION_LIVE &&
                     (w & @T@__REGION_HELD_MASK) != @T@__REGION_HELD) ||
@@ -835,8 +840,7 @@ fn region_pool_generation_unproven__@T@(p: *@P@ @ b, address: usize) -> usize !{
         let count: usize = *pool_word(chunk, 1);
         if (address >= base && address < base + count * sizeof(@T@)) {
             if ((address - base) % sizeof(@T@) != 0) { return 0; }
-            let w: usize = unsafe { atomic_load_acquire(
-                pool_word(chunk, 3 + (address - base) / sizeof(@T@)) as usize) };
+            let w: usize = pool_slot_load(chunk, (address - base) / sizeof(@T@));
             if ((w & 3) != @T@__REGION_LIVE &&
                     (w & @T@__REGION_HELD_MASK) != @T@__REGION_HELD) {
                 return 0;
@@ -892,13 +896,13 @@ private fn pool_word_of(g: borrow @PG@[b], address: usize) -> usize !{unsafe} {
     if (chunk == 0) { return 0; }
     let offset: usize = address - pool_slots_base(chunk);
     if (offset % sizeof(@T@) != 0) { return 0; }
-    return pool_word(chunk, 3 + offset / sizeof(@T@)) as usize;
+    return pool_slot_word(chunk, offset / sizeof(@T@));
 }
 
 fn region_hold(g: borrow @PG@[b], s: sink @SL@[b, k]) -> @HR@ !{unsafe} {
-    let word: *usize = unsafe { pool_word_of(g, s.address) as *usize };
-    let generation: usize = *word >> @T@__POOL_GEN_SHIFT;
-    unsafe { atomic_store_release(word as usize,
+    let word: usize = pool_word_of(g, s.address);
+    let generation: usize = unsafe { atomic_load_acquire(word) } >> @T@__POOL_GEN_SHIFT;
+    unsafe { atomic_store_release(word,
         (generation << @T@__POOL_GEN_SHIFT) | @T@__REGION_HELD); }
     let mut r: @HR@ = { s.address, generation };
     region_slot_discharge(s);
@@ -982,13 +986,13 @@ fn region_held_at(g: borrow @PG@[b], address: usize) -> @HR@ !{unsafe} {
 // a pool walked this way is never shrunk (TRUSTED_BASE.md). Every slot a
 // walk yields is validated again, under the lock, by region_probe_held.
 fn region_pool_first_unproven(p: *@P@ @ b) -> usize !{unsafe} {
-    let chunk: usize = p.first;
+    let chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     if (chunk == 0) { return 0; }
     return pool_slots_base(chunk);
 }
 
 fn region_pool_next_unproven(p: *@P@ @ b, after: usize) -> usize !{unsafe} {
-    let mut chunk: usize = p.first;
+    let mut chunk: usize = unsafe { atomic_load_acquire(&p.first as usize) };
     while (chunk != 0) {
         let base: usize = pool_slots_base(chunk);
         let count: usize = *pool_word(chunk, 1);
@@ -1013,7 +1017,7 @@ fn region_pool_held_count(g: borrow @PG@[b]) -> usize !{unsafe} {
         let count: usize = *pool_word(chunk, 1);
         let mut i: usize = 0;
         while (i < count) {
-            if ((*pool_word(chunk, 3 + i) & @T@__REGION_HELD_MASK) == @T@__REGION_HELD) {
+            if ((pool_slot_load(chunk, i) & @T@__REGION_HELD_MASK) == @T@__REGION_HELD) {
                 held = held + 1;
             }
             i = i + 1;
@@ -1070,7 +1074,7 @@ fn region_pool_next(g: borrow @PG@[b], after: @H@) -> @NX@ !{unsafe} {
     while (chunk != 0) {
         let count: usize = *pool_word(chunk, 1);
         while (i < count) {
-            let w: usize = unsafe { atomic_load_acquire(pool_word(chunk, 3 + i) as usize) };
+            let w: usize = pool_slot_load(chunk, i);
             if ((w & 3) == @T@__REGION_LIVE) {
                 let mut h: @H@ = { chunk, i, w >> @T@__POOL_GEN_SHIFT };
                 return @NX@::Next(h);
@@ -1153,7 +1157,7 @@ fn region_pool_shrink(g: borrow @PG@[b]) -> @SH@ !{unsafe, changes_witness_@IV@}
         let mut all_free: bool = true;
         let mut i: usize = 0;
         while (i < count) {
-            if ((*pool_word(chunk, 3 + i) & 3) != @T@__REGION_FREE) {
+            if ((pool_slot_load(chunk, i) & 3) != @T@__REGION_FREE) {
                 all_free = false;
             }
             i = i + 1;
@@ -1188,7 +1192,7 @@ private fn pool_adoptable(g: borrow @PG@[b], address: usize) -> bool !{unsafe} {
     let base: usize = pool_slots_base(chunk);
     if ((address - base) % sizeof(@T@) != 0) { return false; }
     let i: usize = (address - base) / sizeof(@T@);
-    return (*pool_word(chunk, 3 + i) & 3) == @T@__REGION_OUT;
+    return (pool_slot_load(chunk, i) & 3) == @T@__REGION_OUT;
 }
 
 fn region_slot_adopt(g: borrow @PG@[b], s: sink @SL@[p, k]) -> @AD@[b, p, k]
@@ -1251,7 +1255,7 @@ fn region_pool_holds(g: borrow @PG@[b], address: usize) -> bool !{unsafe} {
     let base: usize = pool_slots_base(chunk);
     if ((address - base) % sizeof(@T@) != 0) { return false; }
     let i: usize = (address - base) / sizeof(@T@);
-    return (*pool_word(chunk, 3 + i) & 3) == @T@__REGION_OUT;
+    return (pool_slot_load(chunk, i) & 3) == @T@__REGION_OUT;
 }
 
 // Chunks whose slots are all Free: what region_pool_shrink could give back.
@@ -1265,7 +1269,7 @@ fn region_pool_empty_chunks(g: borrow @PG@[b]) -> usize !{unsafe} {
         let mut all_free: bool = true;
         let mut i: usize = 0;
         while (i < count) {
-            if ((*pool_word(chunk, 3 + i) & 3) != @T@__REGION_FREE) {
+            if ((pool_slot_load(chunk, i) & 3) != @T@__REGION_FREE) {
                 all_free = false;
             }
             i = i + 1;
@@ -1284,7 +1288,7 @@ fn region_pool_live_count(g: borrow @PG@[b]) -> usize !{unsafe} {
         let count: usize = *pool_word(chunk, 1);
         let mut i: usize = 0;
         while (i < count) {
-            if ((*pool_word(chunk, 3 + i) & 3) != @T@__REGION_FREE) {
+            if ((pool_slot_load(chunk, i) & 3) != @T@__REGION_FREE) {
                 live = live + 1;
             }
             i = i + 1;
@@ -1337,8 +1341,25 @@ fn region_bytes_assume(address: usize, bytes: usize) -> RegionBytes !{unsafe} {
     return RegionBytes::Assumed(region_bytes_mint(address, bytes));
 }
 
-private fn pool_word(address: usize, i: usize) -> *usize !{unsafe} {
+// A header word of a pool or a chunk: written only under the pool's lock.
+// The index type stops before word 3, the first slot's word, so a plain
+// pointer to a slot's word cannot be had here (#2229).
+private fn pool_word(address: usize, i: {0..<3 as usize}) -> *usize !{unsafe} {
     return unsafe { (address + i * 8) as *usize };
+}
+
+// Slot `i`'s word. region_unpin and region_retire change it without the
+// pool's lock, so every access is atomic, under the lock too (#2229).
+private inline fn pool_slot_word(chunk: usize, i: usize) -> usize {
+    return chunk + (3 + i) * 8;
+}
+
+private inline fn pool_slot_load(chunk: usize, i: usize) -> usize !{unsafe} {
+    return unsafe { atomic_load_acquire(pool_slot_word(chunk, i)) };
+}
+
+private inline fn pool_slot_store(chunk: usize, i: usize, value: usize) !{unsafe} {
+    unsafe { atomic_store_release(pool_slot_word(chunk, i), value); }
 }
 
 private fn pool_slots_base(chunk: usize) -> usize !{unsafe} {
