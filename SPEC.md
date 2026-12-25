@@ -2988,6 +2988,8 @@ fn handoff_take(cpu: CpuHere) -> Place(exists page: usize. PageOwner[page]) {
   `&guarded_ref(g, r.f)`, a place) may be used in place while the guard is
   held. So a large buffer goes behind a claim: `ClaimCell(T)` of
   `kernel/lib/claim_cell.tkb` in the kernel.
+- An `extern fn` cannot take or return the authority or per-CPU storage, by
+  value or behind a pointer or a reference: nobody checks its body.
 - The authority is never stored: a global, a struct field, a variant payload
   or a place cannot hold one, and neither can a local of a generic variant type
   such as `Maybe(CpuHere)`. It lives in locals, parameters and returns
@@ -5211,7 +5213,8 @@ For each record, the compiler creates linear opaque `NameCpu` and
 and a `value` field of type `Place(NameAuthority)`. The global is created
 full: its place holds `Full(Cpu(token))`, the only initial CPU token. The
 token's runtime pointer payload is zero and must never be dereferenced. No claim function can mint a
-second token. Casts to either token, extern functions carrying a token, and
+second token. Casts to either token, extern functions carrying a token (by
+value, behind a pointer or a reference, or inside another type), and
 additional zero-initialized authority globals are rejected. The declaring
 program must provide a zero-initializable `TaskMutex` type for the slot's
 lock field (GitHub issue #1096): the kernel's `TaskMutex` does not mask and
@@ -7888,8 +7891,8 @@ uart.imsc = 0;
   regs.ring_low = bus_low(span);
   regs.ring_low = 0x1000;            // refused: an integer is not a BusLow
   ```
-- An `io struct` is never a value: a global, local, parameter or return of
-  that type is refused (a pointer, a reference, `sizeof` and `offsetof`
+- An `io struct` is never a value: a global, local, parameter, return or
+  variant payload of that type is refused (a pointer, a reference, `sizeof` and `offsetof`
   are allowed). Every access to its fields is volatile.
 - `IoHandle(T)` is a copyable handle whose address is private to the
   built-in. `io_handle_attach(&h, window)` consumes a byte region and

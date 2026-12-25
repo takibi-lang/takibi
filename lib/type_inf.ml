@@ -3569,8 +3569,28 @@ let rec holds_io (senv : senv) (ty : Ast.type_expr) = match ty with
       Io_struct_registry.is_io name
       || (match StringMap.find_opt name senv with
           | Some (fields, _, _) -> List.exists (fun (_, t) -> holds_io senv t) fields
-          | None -> false)
-  | _ -> false
+          | None -> payloads_hold_io senv name)
+  | Ast.TypeVariant (name, _, targs) ->
+      payloads_hold_io senv name || List.exists (holds_io senv) targs
+  | Ast.TypeExists (_, _, t) [@catch_all "the sort is erased"] -> holds_io senv t
+  | Ast.TypeSingleton (t, _) | Ast.TypeBorrow t
+  | Ast.TypeBorrowMut t | Ast.TypeSink t -> holds_io senv t
+  | (Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _ | Ast.TypeRefMut _
+    | Ast.TypeSlice _ | Ast.TypeSliceSym _ | Ast.TypeFn _)
+      [@catch_all "a copy of an address copies no register"] -> false
+  | (Ast.TypeRefined _ | Ast.TypeMultiple _) [@catch_all "every base is an integer"]
+    -> false
+  | (Ast.TypeGenericInst _ | Ast.TypeArraySym _)
+      [@catch_all "resolved before this is asked"] -> false
+  | Ast.TypeView _ | Ast.TypeIntLit _ | Ast.TypeKind
+  | Ast.TypeBool | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
+  | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeU16Be
+  | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize | Ast.TypeUsize
+  | Ast.TypeVoid -> false
+and payloads_hold_io senv name = match Hashtbl.find_opt variant_defs name with
+  | Some cases -> List.exists (fun (_, payload) ->
+      Option.fold ~none:false ~some:(holds_io senv) payload) cases
+  | None -> false
 
 (* The storage [ty] itself may be `io`: `x = v` on an `io u32` is one
    volatile access. *)
@@ -12384,6 +12404,12 @@ let validate_per_cpu (prog : Ast.toplevel list) =
                 "variant '%s' cannot carry the CPU authority or per-CPU storage"
                 vname)
           | _ -> ()) cases
+    (* The same question for a function without a body (GitHub issue #2568). *)
+    | Ast.ExternFuncDef (name, params, ret, _, loc) ->
+        if List.exists (mentions (authority_names @ stores))
+             (List.filter_map snd params @ Option.to_list ret) then
+          fail loc (Printf.sprintf
+            "extern function '%s' cannot carry the CPU authority or per-CPU storage" name)
     | Ast.FuncDef f ->
         (* GitHub issue #638: a CpuHere is minted only at the start of a
            `preempt_off` block and lives in locals and parameters inside it.
@@ -12871,10 +12897,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     match ty with
     | Ast.TypeNamed name | Ast.TypeIndexed (name, _) ->
         matches name ty || nested name
-    | Ast.TypeVariant (name, _, arguments) ->
+    | Ast.TypeView (name, _) -> matches name ty
+    | Ast.TypeVariant (name, _, arguments) | Ast.TypeGenericInst (name, arguments) ->
         matches name ty || nested name ||
         List.exists (type_contains_authority ~fields_by_name ~matches seen) arguments
     | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t) | Ast.TypeIo t
+    | Ast.TypeRef t | Ast.TypeRefMut t
     | Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)
     | Ast.TypeBorrow t | Ast.TypeBorrowMut t | Ast.TypeSink t
     | Ast.TypeSingleton (t, _) | Ast.TypeRefined (_, _, t, _)
@@ -12886,10 +12914,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.TypeFn (args, ret, _) ->
         List.exists (type_contains_authority ~fields_by_name ~matches seen) args
         || type_contains_authority ~fields_by_name ~matches seen ret
-    | _ -> false
+    | Ast.TypeBool | Ast.TypeI8 | Ast.TypeI16 | Ast.TypeI32 | Ast.TypeI64
+    | Ast.TypeU8 | Ast.TypeU16 | Ast.TypeU32 | Ast.TypeU64 | Ast.TypeU16Be
+    | Ast.TypeU32Be | Ast.TypeSrcLoc | Ast.TypeIsize | Ast.TypeUsize
+    | Ast.TypeVoid | Ast.TypeKind | Ast.TypeIntLit _ -> false
   in
+  let all_struct_fields = lazy (List.fold_left (fun fields -> function
+    | Ast.OwnedStructDef (name, _, _, declared, _, _, _, _, _) ->
+        StringMap.add name declared fields
+    | _ -> fields) ordinary_struct_fields prog) in
   let type_contains_fixed_dma_authority ty =
-    type_contains_authority ~fields_by_name:ordinary_struct_fields
+    type_contains_authority ~fields_by_name:(Lazy.force all_struct_fields)
       ~matches:(fun _ -> Dma_fixed_registry.type_mentions_token)
       StringSet.empty ty in
   dma_prefix_owner_candidates := List.fold_left (fun names -> function
@@ -12903,11 +12938,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let has_prefix_owners = Init_state.has_owner_prefixes () ||
     not (StringSet.is_empty !dma_prefix_owner_candidates) in
   let prefix_fields_by_name =
-    if not has_prefix_owners then StringMap.empty else
-    List.fold_left (fun fields -> function
-      | Ast.OwnedStructDef (name, _, _, declared, _, _, _, _, _) ->
-          StringMap.add name declared fields
-      | _ -> fields) ordinary_struct_fields prog in
+    if not has_prefix_owners then StringMap.empty
+    else Lazy.force all_struct_fields in
   let type_contains_owner_prefix ty =
     has_prefix_owners &&
     type_contains_authority ~fields_by_name:prefix_fields_by_name
@@ -13844,7 +13876,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            IoHandle(%s), a reference or a pointer, not as a value" s s))
     | Ast.TypeArray (t, _) | Ast.TypeBorrow t | Ast.TypeBorrowMut t
     | Ast.TypeSink t -> reject_io_value loc t
-    | Ast.TypeTuple ts -> List.iter (reject_io_value loc) ts
+    | Ast.TypeExists (_, _, t) [@catch_all "the sort is erased"] -> reject_io_value loc t
+    | Ast.TypeTuple ts | Ast.TypeVariant (_, _, ts) ->
+        List.iter (reject_io_value loc) ts
     | _ -> ()
   in
   let rec validate_param_type loc ty =
@@ -14654,6 +14688,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "duplicate case '%s::%s'" vname cname));
           Hashtbl.add seen cname ();
           Option.iter (fun schema ->
+            reject_io_value vloc schema;
             if ast_contains_stable_owner_value schema then
               raise (TypeError (vloc, Printf.sprintf
                 "variant payload '%s::%s' cannot contain stable owner storage"

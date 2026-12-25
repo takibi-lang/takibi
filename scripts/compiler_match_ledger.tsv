@@ -15,7 +15,7 @@ lib/const_env.ml	8	0
 lib/control_flow.ml	1	0
 lib/declared_type_resolver.ml	4	2
 lib/dma_fixed_record.ml	1	0
-lib/dma_fixed_registry.ml	2	1
+lib/dma_fixed_registry.ml	0	1
 lib/event_call.ml	6	0
 lib/execution_model_policy.ml	3	0
 lib/expect_lint.ml	44	1
@@ -72,7 +72,7 @@ lib/region_backing.ml	3	0
 lib/region_builtin.ml	5	0
 lib/runtime_bounds.ml	6	0
 lib/test_only.ml	2	0
-lib/type_inf.ml	854	516
+lib/type_inf.ml	852	516
 lib/type_layout.ml	10	17
 lib/types.ml	30	35
 lib/unique_names.ml	4	0

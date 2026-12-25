@@ -19540,6 +19540,61 @@ linear struct Owner746b[page: usize] {
         private let mut dma_fixed596: DmaFixed596 align(64);
         extern fn forge() -> DmaFixed596Authority;");
 
+  Alcotest.test_case "fixed DMA authority reaches an extern behind no other type" `Quick
+    (fun () -> List.iter (fun (declarations, signature) ->
+      expect_type_error "extern function 'give' cannot carry fixed DMA authority"
+        ("struct dma_fixed DmaFixed596 { private bytes: [u8; 64]; }
+          private let mut dma_fixed596: DmaFixed596 align(64);
+          linear struct Owner[n: usize] { token: *DmaFixed596Cpu; }
+          variant Carrier { Empty; Full(*DmaFixed596Cpu); }
+          generic variant Box(T: type) { Empty; Full(T); }
+          " ^ declarations ^ " extern fn give" ^ signature ^ ";") ())
+      [ "", "(t: &DmaFixed596Cpu)";
+        "", "(t: &mut DmaFixed596Cpu)";
+        "", "(t: borrow &DmaFixed596Device)";
+        "", "(t: borrow &DmaFixed596Authority)";
+        "", "(t: &DmaFixed596Slot)";
+        "", "() -> &DmaFixed596Cpu";
+        "", "(t: []DmaFixed596Cpu)";
+        "", "(t: fn(*DmaFixed596Cpu) -> void)";
+        "", "(t: fn() -> *DmaFixed596Cpu)";
+        "", "(t: Owner[n])";
+        "", "(t: borrow &Carrier)";
+        "", "(t: Box(&mut DmaFixed596Cpu))";
+        "struct Hooks { take: fn(*DmaFixed596Cpu) -> void; }", "(t: &Hooks)" ]);
+
+  Alcotest.test_case "an extern beside a fixed DMA record may take other references" `Quick
+    (expect_ok
+       "struct no_copy TaskMutex { private word: usize; } struct no_copy SpinLock { private word: usize; }
+        struct dma_fixed DmaFixed596 { private bytes: [u8; 64]; }
+        private let mut dma_fixed596: DmaFixed596 align(64);
+        struct Plain { word: u32; }
+        extern fn give(t: &mut Plain, f: fn(u32) -> void) -> *Plain;");
+
+  Alcotest.test_case "an extern carries no CPU authority and no per-CPU storage" `Quick
+    (fun () -> List.iter (fun signature ->
+      expect_type_error
+        "extern function 'give' cannot carry the CPU authority or per-CPU storage"
+        ("struct cpu_authority Cpu2568 { private id: {0..<4 as usize}; }
+          struct per_cpu Store2568 { n: usize; }
+          private let mut store2568: [Store2568; 4];
+          extern fn give" ^ signature ^ ";") ())
+      [ "() -> Cpu2568"; "() -> *Cpu2568"; "(c: Cpu2568)"; "(c: &mut Cpu2568)";
+        "(s: *Store2568)" ]);
+
+  Alcotest.test_case "a register block is no variant payload" `Quick
+    (fun () -> List.iter (fun rest ->
+      expect_type_error "io struct 'Regs2568' is a register block"
+        ("io struct Regs2568 { a: u32 at 0; } " ^ rest) ())
+      [ "variant V { Empty; Full(Regs2568); }";
+        "generic variant Box(T: type) { Empty; Full(T); }
+         fn f(b: Box(Regs2568)) {}" ]);
+
+  Alcotest.test_case "a variant that holds io storage is not copied" `Quick
+    (expect_type_error "holds io storage and cannot be copied as a whole"
+       "struct Held { r: io u32; } variant V { Empty; Full(Held); }
+        fn f(p: V) -> V { return p; }");
+
   Alcotest.test_case "fixed DMA authority cannot be zero initialized in another global" `Quick
     (expect_type_error
        "global 'forged_cpu596' cannot carry fixed DMA authority"
