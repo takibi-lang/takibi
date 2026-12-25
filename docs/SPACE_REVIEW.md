@@ -3238,3 +3238,13 @@ F_DUPFD against 136 bytes less in the dispatcher; the text of the linked files
 grows by 112 bytes (QEMU) and 320 (RPi5) with its padding. riscv32: 48 bytes of
 kernel text more. The core image also grows by 4112 bytes of read-only data,
 which is its larger embedded test program. No data or BSS changes. Adopted.
+
+## The join of the riscv32 line with main (linked images)
+
+Measured against b4ae88652 (arm64) and against the line before the join
+(riscv32). arm64: 1280 bytes of text more on QEMU and 1312 on the RPi5; data
+and BSS keep their size. riscv32: the core image and the slides image each grow
+by 22548 bytes of text and read-only data and 2000 bytes of BSS. That is what
+main brought: private file mappings, getrandom, ext2 with several block groups,
+the timer wheels. No page pool, allocation class or lifetime is added by the
+join itself. Adopted.
