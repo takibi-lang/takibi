@@ -45,6 +45,16 @@ def resolve(capture, elf, instructions):
             "entry": target, "elf_sha256": digest}
 
 
+def stopped_function(entry, frames):
+    """The function that stopped: a wrapper of the entry (#2137), inlined into
+    it in a debug build, has the name of the entry without `_asm`."""
+    if frames and frames[0]["function"] == entry.removesuffix("_asm"):
+        frames = frames[1:]
+    if not frames or frames[0]["function"] is None:
+        raise ValueError("exact ELF has no caller symbol")
+    return frames[0]
+
+
 def validate_ram(capture, directory):
     """Optional ordinary-RAM evidence is copied whole; never read the guest."""
     if not isinstance(capture, dict):
@@ -85,9 +95,8 @@ def main():
         elf = args.elf.read_bytes()
         report["input_elf_sha256"] = hashlib.sha256(elf).hexdigest()
         report.update(resolve(capture, elf, parse_instructions(objdump_lines(str(args.elf)))))
-        report["symbol"] = symbolize("llvm-addr2line-20", str(args.elf), [report["call_pc"]], 30)[0]
-        if report["symbol"]["function"] is None:
-            raise ValueError("exact ELF has no caller symbol")
+        report["symbol"] = stopped_function(report["entry"], symbolize(
+            "llvm-addr2line-20", str(args.elf), [report["call_pc"]], 30, inlines=True))
         (args.out / "kernel.elf").write_bytes(elf)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         report.update(status="unresolved", reason=str(error))

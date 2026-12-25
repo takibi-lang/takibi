@@ -39,6 +39,18 @@ def main():
             pass
         else:
             raise AssertionError(name)
+    wrapper, caller, outer = ({"function": name} for name in ("kernel_invariant_stop", "real_caller", "outer"))
+    for frames in ([wrapper, caller, outer], [caller, outer]):
+        cases.note()
+        assert reader.stopped_function("kernel_invariant_stop_asm", frames) is caller
+    for frames in ([wrapper], [wrapper, {"function": None}], []):
+        cases.note()
+        try:
+            reader.stopped_function("kernel_invariant_stop_asm", frames)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a stop without a caller was accepted")
     with tempfile.TemporaryDirectory() as temporary:
         root = Path(temporary)
         ram = b"ordinary RAM"
@@ -55,7 +67,7 @@ def main():
             assert "truncated RAM" in str(error)
         else:
             raise AssertionError("truncated RAM accepted")
-    report_pass("invariant-stop controls", "exact ELF call resolved; stale ELR ignored; wrong ELF, origin, instruction and truncated RAM refused", cases=cases.ran)
+    report_pass("invariant-stop controls", "exact ELF call resolved, past the inlined wrapper; stale ELR ignored; wrong ELF, origin, instruction and truncated RAM refused", cases=cases.ran)
     return 0
 
 
