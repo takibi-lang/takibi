@@ -2,10 +2,12 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
 /* Real EL0 execve exhaustion and retry, driven by GDB on CPU 0 and CPU 1.
  * The marker arms one ExecArgs allocation refusal after this image starts.
- * Returning ENOMEM must preserve this image and its CPU placement; the
+ * Returning ENOMEM, or EIO for a refused header read, must preserve this image and its CPU placement; the
  * unforced retry must replace it. Both entry points share the same body.
  */
 const EXEC_ENOMEM_RESULT: usize = 0xFFFFFFFFFFFFFFF4;
+// GitHub issue #2263: a header read refused after execve accepted the file.
+const EXEC_EIO_RESULT: usize = 0xFFFFFFFFFFFFFFFB;
 const EXEC_ENOMEM_MARKER: usize = 0x700;
 
 private fn exec_enomem_say(line: borrow []const u8) !{unsafe} {
@@ -41,8 +43,9 @@ private fn exec_enomem_run(cpu: {0..<2 as usize}) {
     }
     args[2] = 0;
     svc5(172, EXEC_ENOMEM_MARKER, cpu, 0, 0, 0);
-    if (svc5(221, "/bin/echo" as *u8 as usize,
-             args as *usize as usize, 0, 0, 0) != EXEC_ENOMEM_RESULT) {
+    let refused: usize = svc5(221, "/bin/echo" as *u8 as usize,
+             args as *usize as usize, 0, 0, 0);
+    if (refused != EXEC_ENOMEM_RESULT && refused != EXEC_EIO_RESULT) {
         exec_enomem_fail(src_loc());
     }
     match el0_getcpu() {
@@ -51,7 +54,9 @@ private fn exec_enomem_run(cpu: {0..<2 as usize}) {
         }
         El0CpuResult::Failed(code) => { exec_enomem_fail(src_loc()); }
     }
-    if (cpu == 0) {
+    if (refused == EXEC_EIO_RESULT) {
+        exec_enomem_say(bs"exec-enomem: returned EIO and this image kept running\n");
+    } else if (cpu == 0) {
         exec_enomem_say(bs"exec-enomem: cpu 0 returned ENOMEM and this image kept running\n");
     } else {
         exec_enomem_say(bs"exec-enomem: cpu 1 returned ENOMEM and this image kept running\n");

@@ -3,7 +3,7 @@
 Whole-machine readers require `MachineStopped[&kernel_world_stop]`, not
 `WorldStopped[stop]`. The latter expresses only the requested subset and
 remains useful for stop protocol probes. DDB process copies and ordinary-RAM
-checks, ASID rollover, system shutdown, and cross-CPU profiling boundaries
+checks, system shutdown, and cross-CPU profiling boundaries
 use the machine authority. Early bootstrap can obtain it whenever every
 possible participant acknowledges; the set need not be frozen after boot.
 

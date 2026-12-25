@@ -1,0 +1,58 @@
+// The arithmetic of a one-level timer wheel (GitHub issue #2154): which of
+// 64 buckets a deadline belongs in, which buckets a tick must look at, and
+// when the next tick that finds anything can come. The lists themselves are
+// the caller's; linux_user/tick_wheel runs these functions against a plain
+// search of every deadline.
+//
+// Time is cut into periods of one tick. A deadline waits in the bucket of the
+// period it falls in, modulo 64, so a bucket can also hold deadlines of later
+// turns of the wheel. A tick looks at the periods from the last one it looked
+// at up to the present one, both included: the present period is not over, so
+// a deadline later in it is found by the next tick.
+//
+// Current limitations (verified 2026-12-24 against the callers in
+// kernel/kernel/process.tkb):
+// - The caller compares each entry's deadline with the time itself. A bucket
+//   is only the place to look.
+// - `last` must be the greatest period a tick has looked at, and must only be
+//   changed under the lock that covers the lists.
+// - An entry is looked at once in 64 ticks until it is due. If every deadline
+//   falls in one bucket, one tick in 64 looks at them all.
+
+const TICK_WHEEL_BUCKETS: usize = 64;
+
+// The period of `time`. A period of zero is refused by the caller's timer.
+fn tick_wheel_period_of(time: u64, period: u64) -> u64 {
+    if (period == 0) { return 0; }
+    return time / period;
+}
+
+// The period whose bucket a new deadline waits in. One that is already past
+// goes where the next tick looks first.
+fn tick_wheel_place(due_period: u64, last: u64) -> u64 {
+    if (due_period < last) { return last; }
+    return due_period;
+}
+
+fn tick_wheel_bucket(period_number: u64) -> {0..<TICK_WHEEL_BUCKETS as usize} {
+    return (period_number & 63) as usize;
+}
+
+// The first period a tick at period `now` must look at. More than a whole
+// turn since `last` is every bucket once.
+fn tick_wheel_first(last: u64, now: u64) -> u64 {
+    if (now <= last) { return now; }
+    if (now - last > 63) { return now - 63; }
+    return last;
+}
+
+// The next period after `now` whose bucket is in use (bit b of `used` is
+// bucket b), or 0 when only the present one or none is. Nothing outside the
+// present bucket is due before it starts.
+fn tick_wheel_next(used: u64, now: u64) -> u64 {
+    for step: usize in 1..<TICK_WHEEL_BUCKETS {
+        let ahead: u64 = now + (step as u64);
+        if ((used & ((1 as u64) << (ahead & 63))) != 0) { return ahead; }
+    }
+    return 0;
+}

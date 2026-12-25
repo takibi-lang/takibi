@@ -74,7 +74,17 @@ let scale k x =
 
 let sub x y = add x (scale (-1) y)
 
-let equal x y = x.c = y.c && SMap.equal ( = ) x.m y.m
+(* Merges of paths compare nearly every pair of facts, so this allocates
+   nothing for two terms that differ in their constant or their size
+   ([SMap.equal] enumerates both maps). *)
+let equal x y =
+  x == y
+  || x.c = y.c
+     && (x.m == y.m
+         || SMap.cardinal x.m = SMap.cardinal y.m
+            && SMap.for_all (fun a (k : int) ->
+                 match SMap.find a y.m with
+                 | other -> k = other | exception Not_found -> false) x.m)
 
 let compare_lin x y =
   match compare x.c y.c with
@@ -107,7 +117,7 @@ let to_string ?(name = fun a -> a) x =
 
 type interval = lin * lin
 
-let interval_equal (a, b) (c, d) = equal a c && equal b d
+let interval_equal i j = i == j || (equal (fst i) (fst j) && equal (snd i) (snd j))
 
 let is_empty (lo, hi) = match diff hi lo with Some d -> d <= 0 | None -> false
 

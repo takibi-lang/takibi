@@ -25,6 +25,11 @@ let establish state storage value =
 
 let forget_value state value = Values.remove value state
 
+(* A value was written: nothing certified for it or for a part of it holds. *)
+let forget_below state value =
+  let prefix = if String.ends_with ~suffix:":" value then value else value ^ "." in
+  Values.filter (fun key _ -> key <> value && not (String.starts_with ~prefix key)) state
+
 let copy state ~target ~source =
   let s = certificates state source in
   if Storages.is_empty s then forget_value state target

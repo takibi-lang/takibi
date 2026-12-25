@@ -11,6 +11,7 @@ No kernel injection switch, allocator write or MMIO read is needed.
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import sys
 import threading
@@ -177,6 +178,8 @@ def run():
                    data.count(b"\x1b[6n") > queries, f"cpu-{cpu}-preserved-and-retried")
     reserve_refused(serial)
     metadata_refused(serial)
+    header_unreadable(serial)
+    loader_unreadable(serial)
     read_error_after_commit(serial)
     serial.close()
 
@@ -317,6 +320,71 @@ def metadata_refused(serial):
                data.count(replaced) > before[1], "metadata-preserved-and-retried")
 
 
+def stop_in(symbol, stage):
+    """The next call of SYMBOL by the thread that execs."""
+    stop = gdb.Breakpoint(symbol)
+    stop.thread = gdb.selected_thread().global_num
+    reach(stop, stage)
+    stop.delete()
+
+
+def header_unreadable(serial):
+    """GitHub issue #2263: execve has read and accepted the header, the prepare
+    reads it again, and that read (or the inode's) fails. EIO to a caller that
+    keeps running; it used to stop the kernel."""
+    kept = b"exec-enomem: returned EIO and this image kept running\n"
+    replaced = b"exec-enomem: cpu 0 retry replaced the image\n"
+    for case in ("inode", "header"):
+        before = (text().count(kept), text().count(replaced))
+        exec_after_marker(serial, f"unreadable-{case}")
+        stop_in("kernel_exec_resolve_ext2_inode_at", f"{case}-prepare")
+        if case == "inode":
+            stop_in("ext2_regular_file_length", f"{case}-second-read")
+            gdb.execute("takibi-force-variant-return Ext2RegularFileLength Unreadable")
+        else:
+            stop_in("ext2_read_file_chunk", f"{case}-second-read")
+            gdb.execute("takibi-force-variant-return Ext2ReadResult Invalid")
+        print(f"exec-enomem: {case} read refused in the prepare", flush=True)
+        gdb.execute("detach")
+        await_uart(lambda data: data.count(kept) > before[0] and
+                   data.count(replaced) > before[1], f"{case}-preserved-and-retried")
+
+
+def loader_unreadable(serial):
+    """The same for the loader of a dynamic program: its name's lookup and its
+    header in the prepare, and its inode and header at syscall time (#1837).
+    ash reports a failed exec as status 126; the next exec runs."""
+    for case in ("prepare-name", "prepare-header", "execve-inode", "execve-header"):
+        refused, ran = text().count(b"eio=126\n"), len(re.findall(rb"ran=\d+\n", text()))
+        gdb.execute(f"target remote 127.0.0.1:{os.environ['AFFINITY_GDB_GDB_PORT']}")
+        prepare = case.startswith("prepare")
+        caller = gdb.Breakpoint("kernel_exec_resolve_musl_pair") if prepare \
+            else gdb.Breakpoint("syscall_exec_loader_check")
+        serial.sendall(b"/bin/httpd -m x\n")
+        reach(caller, f"loader-{case}-caller")
+        caller.delete()
+        if case == "prepare-name":
+            stop_in("ext2_lookup_path", f"loader-{case}")
+            gdb.execute("takibi-force-variant-return Ext2LookupResult Invalid")
+        elif case == "execve-inode":
+            stop_in("ext2_regular_file_length", f"loader-{case}")
+            gdb.execute("takibi-force-variant-return Ext2RegularFileLength Unreadable")
+        else:
+            stop_in("ext2_read_file_chunk", f"loader-{case}")
+            gdb.execute("takibi-force-variant-return Ext2ReadResult Invalid")
+        print(f"exec-enomem: loader {case} refused", flush=True)
+        gdb.execute("detach")
+        serial.sendall(b"echo " + typed_marker(b"eio=") + b"$?\n")
+        await_uart(lambda data: data.count(b"eio=126\n") > refused,
+                   f"loader-{case}-refused")
+        serial.sendall(b"/bin/httpd -m x\n")
+        serial.sendall(b"echo " + typed_marker(b"ran=") + b"$?\n")
+        await_uart(lambda data: len(re.findall(rb"ran=\d+\n", data)) > ran,
+                   f"loader-{case}-retry")
+        if re.findall(rb"ran=(\d+)\n", text())[-1] in (b"126", b"139"):
+            raise RuntimeError(f"loader {case}: the exec after the refused one did not run")
+
+
 def read_error_after_commit(serial):
     """GitHub issue #1079: an image read error after the point of no return
     ends the process by SIGSEGV; the kernel and the shell run on."""
@@ -345,6 +413,7 @@ try:
     run()
     message = ("both CPUs returned ENOMEM, preserved their EL0 image and placement, then completed an unforced exec; "
                "refused page and partial L3 metadata reservations were ENOMEM before the teardown, with sparse records, chunks and credits restored; "
+               "a failed second read of the program's inode or header, or a failed read of the loader in execve or its prepare, was EIO and the next exec ran; "
                "an image read error after it ended the caller by SIGSEGV (status 139) and the shell ran on")
     passed = True
 except Exception as error:

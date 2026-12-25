@@ -795,7 +795,7 @@ fn kernel_test_common_probes() !{unsafe} {
     } else {
         kernel_boot_log("user memory root isolation: failed\n");
     }
-    if (kernel_syscall_subset_probe()) {
+    if (kernel_syscall_subset_probe() && syscall_ext2_reader_gate_probe()) {
         kernel_boot_log("syscall subset: mmap prot+fd reject, clone invalid=EINVAL/exhausted=EAGAIN, sigaction signum+oldact ok\n");
         kernel_boot_log("syscall subset: execve argv page refused=ENOMEM before the exec is recorded, granted=held for the prepare\n");
         kernel_boot_log("syscall subset: overlapping CPU exec argv reservations returned their own pages and emptied every slot\n");
@@ -952,6 +952,9 @@ private noinline fn kernel_test_httpd_images_probe() {
             match kernel_exec_resolve_dynamic_ext2_images(
                     &mount, exec_windows[boot_exec_slot.index].bytes as []u8) {
                 DynamicExecResolveResult::NotRequested => {}
+                DynamicExecResolveResult::Unreadable => {
+                    kernel_boot_log("httpd images: unreadable ext2 pair\n");
+                }
                 DynamicExecResolveResult::Invalid => {
                     kernel_boot_log("httpd images: invalid ext2 pair\n");
                 }

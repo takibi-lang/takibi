@@ -467,7 +467,7 @@ let walk_toplevel ~subst ~vsubst ~resolve_inst (t : toplevel) : toplevel =
       OwnedStructDef (n, k, sps, List.map (fun (fn, ft) -> (fn, ty ft)) fields,
                        packed, align, priv, is_priv, l)
   | ViewDef _ | OpaqueStructDef _ | UseDef _ -> t
-  | EnumDef (n, base, vs, ne) -> EnumDef (n, Option.map ty base, vs, ne)
+  | EnumDef (n, base, vs, ne, locs) -> EnumDef (n, Option.map ty base, vs, ne, locs)
   | VariantDef (n, ps, cases, mu, l) ->
       VariantDef (n, ps, List.map (fun (cn, pt) -> (cn, Option.map ty pt)) cases, mu, l)
   | GenericVariantDef (n, tps, ps, cases, mu, l) ->
@@ -1369,7 +1369,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
           OwnedStructDef (n, k, sps, List.map (fun (fn, ft) -> (fn, ty ft)) fields,
                            packed, align, priv, is_priv, l)
       | ViewDef _ | OpaqueStructDef _ | UseDef _ -> t
-      | EnumDef (n, base, vs, ne) -> EnumDef (n, Option.map ty base, vs, ne)
+      | EnumDef (n, base, vs, ne, locs) -> EnumDef (n, Option.map ty base, vs, ne, locs)
       | VariantDef (n, ps, cases, mu, l) ->
           VariantDef (n, ps, List.map (fun (cn, pt) -> (cn, Option.map ty pt)) cases, mu, l)
       | GenericVariantDef (n, tps, ps, cases, mu, l) ->
@@ -1623,7 +1623,7 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
           Type_layout.finish_struct name
             (List.map (fun (field, ty) -> (field, resolve_ty ty)) fields)
             packed align
-      | EnumDef (name, base, _, _) ->
+      | EnumDef (name, base, _, _, _) ->
           Option.iter (Type_layout.register_enum name) (Option.map resolve_ty base)
       | VariantDef (name, _, cases, _, _) ->
           Type_layout.register_variant name

@@ -399,12 +399,15 @@ let under_guard place =
 
 (* A place and the places of the authorities it is reached with. *)
 let rec nested_places place =
-  place :: List.concat_map (function
+  if not (List.exists (function Under _ -> true | _ -> false) place.path) then [place]
+  else place :: List.concat_map (function
     | Under a -> List.concat_map nested_places (authority_places a)
     | Field _ | Index _ | Case _ | View_as _ -> []) place.path
 
-let place_operands place =
-  List.concat_map (fun place ->
+let place_operands place = match place with
+  | { root = Local _ | Global _; path = []; _ } -> []
+  | { root = Pointee o; path = []; _ } -> [o]
+  | _ -> List.concat_map (fun place ->
     (match place.root with Pointee o -> [o] | Local _ | Global _ -> [])
     @ List.filter_map (function
         | Index { index; _ } -> Some index
@@ -418,8 +421,7 @@ let op_places = function
   | _ -> []
 
 let op_operands op =
-  List.concat_map place_operands (op_places op) @
-  (match op with
+  let others = match op with
    | Storage_live _ | Storage_dead _ | Load _ | Borrow _ | Discriminant _
    | Cpu_begin _ | Cpu_end _ -> []
    | Mint (_, os) -> os
@@ -455,8 +457,11 @@ let op_operands op =
         | Io_read_span o | Io_write_span o | Io_span_length o | Io_span_end o -> [o]
         | Io_readv { fd; spans } | Io_writev { fd; spans } -> fd :: spans)
    | Call { callee; arguments; _ } ->
-       (match callee with Indirect o -> [o] | Direct _ | Extern _ -> [])
-       @ arguments)
+       (match callee with
+        | Indirect o -> o :: arguments | Direct _ | Extern _ -> arguments) in
+  match List.concat_map place_operands (op_places op) with
+  | [] -> others
+  | of_places -> of_places @ others
 
 let term_operands = function
   | Branch (o, _, _) | Switch { on = o; _ } | Return (Some o) -> [o]
@@ -502,6 +507,36 @@ let dominators blocks entry =
     done
   done;
   (order, idom)
+
+module Ints = Set.Make (Int)
+
+(* Whether the storage of a local is live, on every path, where a storage_dead
+   ends it (GitHub issue #2518). A `return` ends what is still live. *)
+let storage_problems blocks order bad =
+  let reached = List.filter (fun (b : block) -> Hashtbl.mem order b.label) blocks in
+  let reached = List.sort (fun (a : block) (b : block) ->
+    compare (Hashtbl.find order a.label) (Hashtbl.find order b.label)) reached in
+  let incoming = Hashtbl.create 16 in
+  let walk (b : block) wrong = List.fold_left (fun live i -> match i.op with
+    | Storage_live n -> Ints.add n live
+    | Storage_dead n -> if not (Ints.mem n live) then wrong i n; Ints.remove n live
+    | _ -> live) (Hashtbl.find incoming b.label) b.instrs in
+  let changed = ref true in
+  let reach live label = match Hashtbl.find_opt incoming label with
+    | None -> Hashtbl.replace incoming label live; changed := true
+    | Some old when Ints.subset old live -> ()
+    | Some old -> Hashtbl.replace incoming label (Ints.inter old live); changed := true in
+  Option.iter (fun (b : block) -> Hashtbl.replace incoming b.label Ints.empty)
+    (List.nth_opt reached 0);
+  while !changed do
+    changed := false;
+    List.iter (fun (b : block) ->
+      let live = walk b (fun _ _ -> ()) in
+      List.iter (reach live) (successors b.term)) reached
+  done;
+  List.iter (fun b -> ignore (walk b (fun i n ->
+    bad (Printf.sprintf "instruction %d ends local #%d, which is not live on every path"
+      i.id n)))) reached
 
 (* Each problem is a defect of the lowering, not of the program. It runs on
    every function of every build, so a sound function costs no text. *)
@@ -562,6 +597,9 @@ let problems (f : func) : string list =
     List.iter (fun n -> if not (Hashtbl.mem blocks n) then
       bad "bb%d leads to bb%d, which does not exist" b.label n)
       (successors b.term)) f.blocks;
+  (* With an edge to nowhere there are no paths to speak of. *)
+  if !out = [] && f.blocks <> [] then
+    storage_problems f.blocks order (fun s -> out := s :: !out);
   List.rev !out
 
 (* ---- Printer ------------------------------------------------------------ *)

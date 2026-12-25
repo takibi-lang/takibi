@@ -513,7 +513,7 @@ Counts are from text searches at 27230cc5 and are approximate.
 | Process, pipe, socket and descriptor records | **not legal as written**; see below |
 | Page tables, 2 raw accesses in `mmu.tkb` | legal inside `unsafe`. The entry write is a plain 8-byte store and must become an indivisible one (D6) |
 | User memory, 7 raw accesses in `user_memory.tkb` | legal inside `unsafe`. User bytes can change at any time, so they are copied once and give no facts |
-| Pools and slot reuse, about 26 allocation sites | legal. 19 `region_slot_zero` calls cover the production records; the others fill the slot or are tests. #2139 checks each |
+| Pools and slot reuse, about 26 allocation sites | legal. `region_slot_zero` covers the production records; the others fill the slot or are tests. The compiler checks each (#2139) |
 | DMA buffers and rings | legal; section 7 describes them. #2047 reports two virtio stores in the wrong order for D2 |
 | Atomics, about 1,900 calls | legal. An operation on a cell takes `&` |
 | Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
@@ -564,20 +564,20 @@ still let some programs through; they are in the issue tracker, not here.
 
 | Rule | Today | Enforced by |
 | --- | --- | --- |
-| B1, B2 exclusive and frozen borrows | not enforced: `two(&p, &p)` and a write while lent compile. Enforced only for two slices of one `guarded_by` field and two `borrow mut` of one owner in a call | #2135 |
+| B1, B2 exclusive and frozen borrows | enforced for references and slices where the two places certainly overlap: `two(&p, &p)` and a write while lent are rejected. Not where they only may overlap, and not for a raw pointer made from the place | `lib/ir_borrow.ml` ([BORROW_LIST.md](BORROW_LIST.md)); the rest #2135 |
 | B2 cells through `&T` | enforced: `&p.word` through `&P` is accepted for a cell and for a struct of cells only, and refused for any other field. A type that keeps a plain value beside its cell (`LockedCell`, `SetOnce`, `BootOnce`, `InitOnce`) still takes `&mut` where it writes the value | #2135 |
-| B3, B4 length of a borrow, reborrow | not enforced for locals. Use after the owner is consumed is rejected | #2135, #2136 |
-| B5, B6 conflicts in a call | not enforced for ordinary places | #2135 |
+| B3, B4 length of a borrow, reborrow | enforced as B1 and B2 are. A use after the owner was consumed, got another value or left its scope is rejected, on every path and in every turn of a loop. A borrow of a local that is returned, stored outside the function or used after the local's scope is rejected (F5), and so is what a `borrow` parameter lent when it is stored | `lib/ir_borrow.ml`; the rest #2135 |
+| B5, B6 conflicts in a call | enforced where the places certainly overlap. Two indices that are not constants compile | `lib/ir_borrow.ml`; the rest #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
 | B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
-| B9 `region_at`, `guarded_ref`, records | not enforced: two `&mut` to one slot or pin compile, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
+| B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected where they certainly overlap. A guard given to a call while a view is live compiles. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
-| E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected. A write or a second exclusive borrow is not: `put(&v, set(&v, 6))` compiles | #2135, #2136 |
+| E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected, and so is a write or a second exclusive borrow of a place that certainly overlaps: `put(&v, set(&v, 6))` | `lib/ir_borrow.ml`; the rest #2135, #2136 |
 | S1 no plain globals | enforced with `--require-global-protection`, which `linux_user` is compiled with: a mutable global whose class is `none`, or a `scratch` one without `owned_by`, is refused unless every use of it is inside `unsafe`. The kernel has a build check instead, which refuses the class `none` outside its allow-list and grants one class the compiler does not: `boot_root_initializer`, to one record | the one kernel global (`address_space_backing_root0`), then the compiler's own test programs, #2138 |
 | S2 permission of each authority | not enforced: all give `&mut` | #2135; notation open |
-| S3 reused slots | not enforced: reading a fresh slot compiles | #2139 |
+| S3 reused slots | enforced for the fields of a slot ([INIT_LIST.md](INIT_LIST.md)). Its padding is not followed | `lib/ir_init.ml`; Alcotest group `slot-init` |
 | S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
-| no data race, in the region library itself | `region_alloc`, `region_pool_shrink` and the pool's counts read every slot word with a plain load under the pool lock. `region_unpin` and `region_retire` change those words with a compare-exchange and do not take the lock. The words are aligned, so a load gives an old or a new value on today's targets, but the two are a data race by section 2 | no issue yet |
+| no data race, in the region library itself | enforced for the slot words of a pool, which `region_unpin` and `region_retire` change without the pool's lock: every access is an acquire load, a release store or a compare-exchange, and the accessor that gives a plain pointer takes a header index only (`{0..<3}`). The first-chunk word is published with a release store, for the walk that takes no lock. `region_pool_lock_contended_hint` still reads the lock word plainly, as a count's hint that decides nothing | trusted; #2229, #953 |
 | P1 per-CPU by value | partly: a whole element cannot be passed to a function. A borrow of a field compiles, and can outlive the block | no issue yet |
 | P4 fields shared with a handler | not enforced: compiles without masking | no issue yet; #2138 covers plain globals |
 | D1 `io` only for registers | an `io` type protects nothing, so S1 refuses the global where S1 is enforced | #2138 |

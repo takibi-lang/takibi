@@ -175,7 +175,14 @@ let collect_uses (prog : toplevel list) : use list =
   let global_root locals e = match root e with
     | Some (n, v) when S.mem n globals && not (S.mem n locals) -> Some (n, v)
     | _ -> None in
-  let rec expr fn locals kind (e : expr) =
+  let rec expr fn locals kind (e : expr) = match e.desc with
+    | FieldGet (b, _) when not (is_scalar_path e && global_root locals e <> None) ->
+        expr fn locals kind b
+    | Var n -> if S.mem n globals && not (S.mem n locals) then row fn e n kind
+    | IntLit _ | BoolLit _ | StringLit _ | EnumVariant _ | SizeOf _ -> ()
+    | _ -> compound fn locals kind e
+  (* Every other expression. *)
+  and compound fn locals kind (e : expr) =
     let sub = expr fn locals "read" in
     (* A place rooted at a global that the row itself classifies; its index
        and slice operands are ordinary reads. *)
@@ -204,8 +211,6 @@ let collect_uses (prog : toplevel list) : use list =
           | None -> sub a) args
     | Cast (TypeSlice (_, _, SliceReadonly), inner) when global_root locals inner <> None ->
         place "load" inner (Option.get (global_root locals inner))
-    | Var n ->
-        if S.mem n globals && not (S.mem n locals) then row fn e n kind
     | Call ("stopped_store", [authority; target; value]) ->
         sub authority;
         expr fn locals kind { e with desc = Assign (target, value) }
@@ -232,7 +237,6 @@ let collect_uses (prog : toplevel list) : use list =
     | SliceOf (b, lo, hi) -> expr fn locals (base_kind b) b; sub lo; sub hi
     | Cast (_, inner) ->
         (match inner.desc with Var _ -> expr fn locals "cast" inner | _ -> sub inner)
-    | FieldGet (b, _) -> expr fn locals kind b
     | VariantCtor (_, _, a) | Bnot a | Deref a -> sub a
     | Unsafe a -> marked false e.loc (fun () -> expr fn locals kind a)
     | BinOp (_, a, b) -> sub a; sub b

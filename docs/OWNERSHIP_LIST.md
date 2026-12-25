@@ -74,17 +74,15 @@ Only linear and `must_use` values can be lost. An affine value may be dropped.
 
 `check_affine_func` in `lib/type_inf.ml` runs before the IR is built and keeps:
 
-- the rules for lock order, single-instance locks, interrupt masks,
-  `preempt_off`, record mutation and changes of a witness;
-- the rules for a slice, a pointer or a guard that is derived from an owner,
-  until the borrow list has them (#2135);
-- for guards only, two older rules for loops: one from outside of the loop is
-  not consumed in it, and none is pending at a `break` or `continue`. Its walk
-  enters a loop once, so without them it would miss a guard held in a later
-  turn;
+- the rules for where a slice, a pointer or a guard that is derived from an
+  owner may go: returned, stored, kept by a callee, put into a tuple or a
+  struct, its address taken. How long it may be used is in
+  [BORROW_LIST.md](BORROW_LIST.md);
 - rules of form: a linear `let` without a value, an assignment to a `sink`
   parameter, a missing `return`, a stored field moved out of a holder of
   several by its plain name.
+
+What may run while a guard is held is in [GUARD_LIST.md](GUARD_LIST.md).
 
 ## What the move changed
 
@@ -110,9 +108,9 @@ riscv32 test of the framebuffer (`soc_i9_fb.tkb`) held the status of the device
 in an endless loop when it had no console. It attaches the device after that
 check now.
 
-One correct shape is still refused. A slice is made from an owner before a
-loop, and the loop consumes the owner and leaves. The rule for derived values
-takes the owner as gone at the start of the body, too.
+A slice that is made from an owner before a loop may be used in the loop up to
+the turn that consumes the owner and leaves. The older rule for derived values
+refused that.
 
 ## The content of a place
 

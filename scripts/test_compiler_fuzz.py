@@ -63,19 +63,33 @@ class ExecutionControls(unittest.TestCase):
         self.assertEqual(self.evaluate("invalid syntax;")[0], "generator-failure")
 
     def test_violation_fails_although_the_result_is_right(self):
-        # The write ends the borrow that is used after it (B1).
+        # The write ends the borrow that is used after it (B1). The compiler
+        # does not refuse that for a raw pointer; the interpreter reports it.
         source = """extern fn fuzz_observe(value: i32, lo: i32, hi: i32);
-fn fuzz_entry(x: i32) -> i32 {
+fn fuzz_entry(x: i32) -> i32 !{unsafe} {
+    let mut a: [i32; 2] = {1, 2};
+    let p: *i32 = &a[0];
+    a[0] = 5;
+    return unsafe { *p };
+}
+"""
+        pairs = [(0, 5), (1, 5)]
+        status, detail = fuzz.evaluate(self.compiler, source, fuzz.driver(pairs),
+                                       self.directory / "case", 5, pairs)
+        self.assertEqual(status, "model-violation", detail)
+        self.assertIn("exclusive borrow of 'a", detail)
+
+    def test_violation_through_a_slice_is_rejected(self):
+        # The same through a slice is a compile error (GitHub issue #2510).
+        source = """fn fuzz_entry(x: i32) -> i32 {
     let mut a: [i32; 2] = {1, 2};
     let s = a as []i32;
     a[0] = 5;
     return s[1];
 }
 """
-        pairs = [(0, 2), (1, 2)]
-        status, detail = fuzz.evaluate(self.compiler, source, fuzz.driver(pairs),
-                                       self.directory / "case", 5, pairs)
-        self.assertEqual(status, "model-violation", detail)
+        status, detail = self.evaluate(source, fuzz.driver([(0, 2)]))
+        self.assertEqual(status, "rejected", detail)
         self.assertIn("exclusive borrow of 'a'", detail)
 
     def test_interpreter_checks_the_result(self):

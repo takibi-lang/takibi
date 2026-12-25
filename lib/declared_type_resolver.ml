@@ -260,9 +260,9 @@ let resolve_toplevel names = function
   | ViewDef (name, kind, params, private_, loc) ->
       ViewDef
         (name, kind, resolve_static_params names params, private_, loc)
-  | EnumDef (name, base, cases, nonexhaustive) ->
+  | EnumDef (name, base, cases, nonexhaustive, locs) ->
       EnumDef
-        (name, Option.map (resolve_type names) base, cases, nonexhaustive)
+        (name, Option.map (resolve_type names) base, cases, nonexhaustive, locs)
   | VariantDef (name, params, cases, must_use, loc) ->
       VariantDef
         (name, resolve_static_params names params,
@@ -386,7 +386,7 @@ let validate prog =
           | GPType -> () | GPValue sort -> check_type sort) params;
         List.iter (fun (_, ty) -> check_type ty) fields
     | ViewDef (_, _, params, _, _) -> check_static_params params
-    | EnumDef (_, base, _, _) -> Option.iter check_type base
+    | EnumDef (_, base, _, _, _) -> Option.iter check_type base
     | VariantDef (_, params, cases, _, _)
     | GenericVariantDef (_, _, params, cases, _, _) ->
         check_static_params params;

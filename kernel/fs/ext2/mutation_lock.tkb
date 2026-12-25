@@ -67,6 +67,13 @@
 //   ext2 read added on another path -- a fault handler, a kernel thread --
 //   would not be. Today the only one is the boot fixture's, before any
 //   peer runs a process.
+// - A SYSCALL THE GATE FORGETS IS REFUSED, NOT RACY (GitHub issue #1761:
+//   statfs and fstat ran uncounted). The syscall layer gives out the mount
+//   only for a SyscallExt2Reader that is counted, or for the mutation
+//   guard. An uncounted caller is told that no root is mounted, and the
+//   console names its number. That is a run-time answer: the compiler
+//   refuses only a new caller of the raw mount (the ext2-mount-callers row
+//   of scripts/allowed_callers.tsv).
 // - A MUTATOR WAITING ON ITS OWN CPU'S READER. While KERNEL_PREEMPTIBLE is 0
 //   it cannot happen: a CPU's count is held only inside one syscall (or an
 //   execve and its prepare), which no other syscall on that CPU interleaves,

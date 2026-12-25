@@ -203,7 +203,7 @@ let mut kernel_world_stop: WorldStop;
 // but before it touches ordinary kernel state. The interrupt remains active
 // until release. The holding pen spins rather than using interrupt_wait:
 // interrupt handlers cannot carry may_block, and this is a bounded diagnostic
-// or rollover interval rather than an idle state.
+// interval rather than an idle state.
 fn world_stop_interrupt_hold() !{interrupt, unsafe} {
     world_stop_hold(&kernel_world_stop);
 }
@@ -360,6 +360,7 @@ fn world_stop_begin(stop: *WorldStop @ id, cores: usize, spins: usize)
 // begin a stop. A peer spinning masked on that lock could never acknowledge,
 // every attempt would end Partial, and a retrying caller would livelock
 // (WorldStopRetry.tla, variant holdlock).
+#[test_only]
 fn world_stop_machine_begin(spins: usize)
         -> MachineStopResult[&kernel_world_stop]
         !{unsafe, irq_masking_guard, acquires_lock_10_world_stop,
@@ -373,6 +374,7 @@ fn world_stop_machine_begin(spins: usize)
 // check_world_stop_refusals.py); such a caller never retries.
 // Capture under the claim, never from an unlocked online-count read. The
 // bootstrap CPU is present even before the first secondary reservation.
+#[test_only]
 fn world_stop_machine_begin_holding_probe(spins: usize)
         -> MachineStopResult[&kernel_world_stop]
         !{unsafe, irq_masking_guard, lock_guard_40_world_stop} {

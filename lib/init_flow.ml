@@ -599,7 +599,7 @@ let check
     && not (Hashtbl.mem addr_taken id) in
   let next_ver = ref 0 in
   let fresh_ver () = incr next_ver; !next_ver in
-  let ver_name id k = Printf.sprintf "v%d@%d" id k in
+  let ver_name id k = String.concat "" ["v"; string_of_int id; "@"; string_of_int k] in
   let ver_of vers id = match Types.IntMap.find_opt id vers with Some k -> k | None -> 0 in
   let ver_atom st id = Init_pred.atom (ver_name id (ver_of st.vers id)) in
   let rec record_fields ty = match strip ty with
@@ -1779,6 +1779,29 @@ let check
     { assign_value = link_assign; value_key = link_value_key;
       view_ready = link_view_ready; check_pred = require_link;
       apply_pred = establish_link; invalidate_aliases }) in
+  (* A written place can have another name (#2333). A write through a reference
+     reaches whatever is shared; a write to a local whose address was taken can
+     be read through a reference. For a tracked place [invalidate_aliases] has
+     dropped what another tracked parameter can share. *)
+  let forget_other_names ~tracked links (lhs : Ast.expr) =
+    let rec root (e : Ast.expr) = match e.desc with
+      | Ast.FieldGet (b, _) -> root b
+      | Ast.Var _ -> Local_bindings.id_for_expr bindings e
+      | _ -> None in
+    let taken id = Hashtbl.mem addr_taken id in
+    let root_id = root lhs in
+    let through = not tracked && match lhs.desc, Option.bind root_id id_type with
+      | Ast.Var _, _ -> false
+      | _, Some (Ast.TypeRef _ | Ast.TypeRefMut _ | Ast.TypePtr _ | Ast.TypeAlignedPtr _
+                | Ast.TypeBorrow _ | Ast.TypeBorrowMut _) | _, None -> true
+      | _, Some _ -> false in
+    if not (through || Option.fold ~none:true ~some:taken root_id) then links else
+      let shared name r = r.out_param
+        || Hashtbl.fold (fun id () found -> found || "L" ^ string_of_int id = name)
+             addr_taken false in
+      Init_link.Values.filter (fun key _ -> String.starts_with ~prefix:"$" key
+        || Hashtbl.fold (fun name r kept -> kept || String.starts_with ~prefix:(name ^ ":") key
+             && not (through && shared name r)) roots false) links in
   let unsafe_depth = ref 0 in
   let unsafe_uses = ref 0 in
   let discard_guarded_init affected =
@@ -1981,6 +2004,20 @@ let check
           | _ -> None in
         Option.bind (Option.bind (place_ty b) fields) (List.assoc_opt field)
     | _ -> None in
+  (* GitHub issue #2338: `h.reg` with [h] an IoHandle loads the address in the
+     handle, although the source shows only the register. *)
+  let is_handle (e : Ast.expr) =
+    let rec ty (e : Ast.expr) = match e.desc with
+      | Ast.Index (b, _) -> (match Option.map strip (ty b) with
+          | Some (Ast.TypeArray (t, _) | Ast.TypeSlice (t, _, _)) -> Some t | _ -> None)
+      | Ast.FieldGet (b, field) -> (match Option.map strip (ty b) with
+          | Some (Ast.TypeNamed n | Ast.TypeIndexed (n, _)) ->
+              Option.bind (struct_fields n) (List.assoc_opt field)
+          | _ -> None)
+      | _ -> place_ty e in
+    match Option.map strip (ty e) with
+    | Some (Ast.TypeNamed n) -> String.starts_with ~prefix:"IoHandle__" n
+    | _ -> false in
   let array_index st b j =
     if fdef.Ast.where_clauses <> [] && not !in_trial then begin
       let decisions = Option.get array_decisions in
@@ -2056,7 +2093,12 @@ let check
         let counters = if leaves = [] then [] else List.filter_map (fun (id, k) ->
           if not (unsigned_id id) then None else
           let bound = Init_pred.atom (ver_name id k) in
-          Some (bound, List.map (fun s -> Init_pred.normalize s.eqs bound) all))
+          (* A counter that is zero names no endpoint. *)
+          let zero (t : Init_pred.lin) = t.c = 0 && Init_pred.SMap.is_empty t.m in
+          match List.filter (fun t -> not (zero t))
+                  (List.map (fun s -> Init_pred.normalize s.eqs bound) all) with
+          | [] -> None
+          | normalized -> Some (bound, normalized))
           (Types.IntMap.bindings vers) in
         let prefixes = List.concat_map (fun leaf ->
           (* Guess aliases of observed endpoints, not arbitrary expressions
@@ -2069,9 +2111,7 @@ let check
               (ivs_of s leaf)) all in
           List.filter_map (fun (bound, normalized) ->
             let related = List.exists (fun normalized ->
-              List.exists (fun endpoint ->
-                not (Init_pred.equal normalized (Init_pred.const 0)) &&
-                Init_pred.equal normalized endpoint) endpoints) normalized in
+              List.exists (Init_pred.equal normalized) endpoints) normalized in
             if related then Some (leaf, (Init_pred.const 0, bound)) else None)
             counters) leaves in
         let cands = List.sort_uniq compare (existing @ prefixes) in
@@ -2181,10 +2221,14 @@ let check
       | Ast.AddrOf b -> if reached b then expr_ty b else None
       | _ -> reference e in
     match shown with Some ty when padded ty -> Some ty | _ -> None in
-  (* The types a callee can store through an argument of this type. *)
+  let is_raw ty = match ty with
+    | Some (Ast.TypePtr _ | Ast.TypeAlignedPtr _) -> true | _ -> false in
+  (* The types a callee can store through an argument of this type, and
+     whether a raw pointer leads there. *)
   let rec stored seen ty = match whole_param ty with
     | Ast.TypeRefMut t | Ast.TypePtr t | Ast.TypeAlignedPtr (_, t)
-    | Ast.TypeSlice (t, _, Ast.SliceWritable) -> t :: stored seen t
+    | Ast.TypeSlice (t, _, Ast.SliceWritable) as pointer ->
+        (t, is_raw (Some pointer)) :: stored seen t
     | Ast.TypeRef t | Ast.TypeSlice (t, _, _) | Ast.TypeArray (t, _) -> stored seen t
     | Ast.TypeNamed n | Ast.TypeIndexed (n, _) when not (List.mem n seen) ->
         let seen = n :: seen in
@@ -2214,7 +2258,48 @@ let check
     if List.exists (fun (path, _) -> is_pad path) r.leaves then key :: acc else acc) roots [] in
   let forget_roots st keys = List.fold_left (fun st root ->
     forget_padding st { root; path = []; inside = false }) st (List.sort compare keys) in
-  let forget_all_padding st = forget_roots st (padded_roots ()) in
+  (* GitHub issue #2442: a store of a [written] that names no tracked place. A
+     reference or a slice of that type leads only to a place that has one
+     inside, or that can itself be a part of one: a scratch element or what a
+     parameter refers to. A raw pointer may lead anywhere, because a cast that
+     changes its type needs no `unsafe`. *)
+  let rec contains seen part ty = match whole_param ty, part with
+    | Ast.TypeArray (t, _), Ast.TypeArray (part, _) -> contains seen part t
+    | t, Ast.TypeArray (part, _) -> contains seen part t
+    | Ast.TypeArray (t, _), _ -> contains seen part t
+    | (Ast.TypeNamed n | Ast.TypeIndexed (n, _) | Ast.TypeVariant (n, _, _)) as t, _ ->
+        (match part with
+         | Ast.TypeNamed p | Ast.TypeIndexed (p, _) | Ast.TypeVariant (p, _, _) -> p = n
+         | _ -> false)
+        || (match t with
+            | Ast.TypeVariant (_, _, args) -> List.exists (contains seen part) args
+            | _ -> false)
+        || not (List.mem n seen) && (let inside = contains (n :: seen) part in
+          match struct_fields n, variant_cases n with
+          | Some fields, _ -> List.exists (fun (_, t) -> inside t) fields
+          | None, Some cases -> List.exists (fun (case, _) ->
+              Option.fold ~none:false ~some:inside (variant_payload n case)) cases
+          | None, None -> false)
+    | _ -> false in
+  let root_type key =
+    let name = String.sub key 1 (String.length key - 1) in
+    if key.[0] = 'L' then Option.map (fun t -> match whole_param (through t) with
+        | Ast.TypeSlice (t, _, _) -> t | t -> t)
+      (Option.bind (int_of_string_opt name) id_type)
+    else StringMap.find_opt (List.hd (String.split_on_char '[' name)) scratch_names in
+  let forget_reached st ~raw written =
+    forget_roots st (if raw then padded_roots () else
+      let written = whole_param written in
+      List.filter (fun key -> match root_type key with
+        | None -> true
+        | Some ty -> contains [] written ty
+            || (key.[0] = 'G' || (Hashtbl.find roots key).out_param)
+               && contains [] (whole_param ty) written) (padded_roots ())) in
+  let rec through_raw (e : Ast.expr) = match e.desc with
+    | Ast.Deref b | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.SliceOf (b, _, _) ->
+        is_raw (expr_ty b) || through_raw b
+    | Ast.Unsafe b -> through_raw b
+    | _ -> false in
   (* A struct stored through [lhs], which is no place of its own. *)
   let stored_through st (lhs : Ast.expr) =
     if padded_roots () = [] || global_storage lhs then st else
@@ -2224,7 +2309,8 @@ let check
       when (match Option.map strip (leaf_type p.root p.path) with
             | Some (Ast.TypeArray _) -> true | _ -> false) ->
         forget_array_padding st { p with inside = false }
-    | _ -> forget_all_padding st in
+    | _, Some t -> forget_reached st ~raw:(through_raw lhs) t
+    | _, None -> forget_roots st (padded_roots ()) in
   let rec expr st (e : Ast.expr) : state =
     let result = expr_inner st e in
     if not linked_contract && Init_link.Values.is_empty result.extras.links then result else
@@ -2257,9 +2343,15 @@ let check
              let written = (Lazy.force link_ops).assign_value result "$link-write" rhs in
              let links = (Lazy.force link_ops).invalidate_aliases written.extras.links p.root in
              let links = Init_link.invalidate_path links (p.root, p.path) in
+             let links = forget_other_names ~tracked:true links lhs in
              let links = Init_link.copy links ~target ~source:"$link-write" in
              set_links result (Init_link.forget_value links "$link-write")
-         | None, Some target -> (Lazy.force link_ops).assign_value result target rhs
+         | None, Some target ->
+             let written = (Lazy.force link_ops).assign_value result "$link-write" rhs in
+             let links = Init_link.forget_below written.extras.links target in
+             let links = forget_other_names ~tracked:false links lhs in
+             let links = Init_link.copy links ~target ~source:"$link-write" in
+             set_links result (Init_link.forget_value links "$link-write")
          | _ -> (match pointer_store_origin e with
              | Some name ->
                  let root = "G" ^ name in
@@ -2457,6 +2549,7 @@ let check
   (* The index expressions inside a place chain are ordinary reads. They run
      from the root outwards, each after the bases before it were loaded. *)
   and place_subexprs st (e : Ast.expr) = match e.desc with
+    | Ast.FieldGet (b, register) when register <> "address" && is_handle b -> expr st b
     | Ast.FieldGet (b, _) | Ast.Deref b -> place_subexprs st b
     | Ast.Index (b, i) ->
         array_index st b i;
@@ -2750,13 +2843,14 @@ let check
                   | Some _ as t -> t | None -> expr_ty arg)
               | None -> expr_ty arg in
             let targets = Option.fold ~none:[] ~some:(stored []) ty in
-            if not (List.exists padded targets) then st else
             let direct, deeper = match Option.map whole_param ty, targets with
               | Some (Ast.TypeRefMut _ | Ast.TypePtr _ | Ast.TypeAlignedPtr _
-                     | Ast.TypeSlice (_, _, Ast.SliceWritable)), t :: rest -> padded t, rest
-              | _ -> false, targets in
-            if List.exists padded deeper then forget_all_padding st
-            else if not direct || global_storage arg then st
+                     | Ast.TypeSlice (_, _, Ast.SliceWritable)), first :: rest -> [first], rest
+              | _ -> [], targets in
+            let reached st = List.fold_left (fun st (t, raw) ->
+              if padded t then forget_reached st ~raw t else st) st in
+            let st = reached st deeper in
+            if not (List.exists (fun (t, _) -> padded t) direct) || global_storage arg then st
             else match view_of st arg, fill_target arg with
               | Some v, _ -> forget_padding st v.vp
               | None, (`Whole (p, _) | `Element (p, _) | `Short (p, _)) -> forget_padding st p
@@ -2766,8 +2860,8 @@ let check
                    | Some p when not p.inside || (match Option.map strip (leaf_type p.root p.path) with
                        | Some (Ast.TypeArray _) -> true | _ -> false) ->
                        forget_padding st { p with inside = false }
-                   | _ -> forget_all_padding st)
-              | None, `Other -> forget_all_padding st)
+                   | _ -> reached st direct)
+              | None, `Other -> reached st direct)
             st (List.mapi (fun i arg -> i, arg) args) in
         let st =
           let element name key = String.starts_with ~prefix:("G" ^ name ^ "[") key in

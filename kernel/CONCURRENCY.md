@@ -235,10 +235,11 @@ returning process's affinity excludes core 0, and only when core 0 stands
 on that process's own kernel stack -- a clone child's first return still
 stands on its parent's. The hand-off is the peers' ordering: publish no
 current process, move SP off the process stack, then make the process
-Ready with its stack unowned under the run lock. The idle loop takes a Ready
-process core 0 may run, PID 1 included -- on every core since #775, as
-skipping it left init Ready and never run whenever its child exited on a
-peer. Since #831 core 0 also reaches the loop when `main()` ends: it gives
+Ready with its stack unowned under the run lock. The idle loop takes the
+process that has been Ready longest of those the core may run
+(`kernel_process_next_ready`, the pick of every switch; GitHub issue
+#2513), PID 1 included -- on every core since #775, as skipping it left
+init Ready and never run whenever its child exited on a peer. Since #831 core 0 also reaches the loop when `main()` ends: it gives
 the boot thread back, leaves the boot stack (`kernel_idle_boot_enter`), and
 starts PID 1 from the loop like any Ready process. An exit with no
 successor idles the same way (the exited process's stack is released by
@@ -316,9 +317,12 @@ Symmetric now:
   elapsed counter time (`timeout_ms` tick periods) rather than by counting
   wakes. RISC-V harts arm their own Sstc `stimecmp` the same way.
 - Deadline and NetRx wakes (#829): a process blocked on a deadline or a
-  NetRx retry is queued on the tick-wake list of the core it blocked on,
+  NetRx retry is queued on a tick-wake queue of the core it blocked on,
   and that core's own tick wakes it (`kernel_process_tick_wake_if_due`
-  from `timer_irq_handler`). A long core-0 mask no longer delays
+  from `timer_irq_handler`). Since #2154 a core has 64 queues by the tick
+  a deadline falls in (`kernel/lib/tick_wheel.tkb`) and one for the waits
+  every tick ends, so a tick looks at a sleeper once in 64 ticks and not at
+  a wait that no tick ends at all. A long core-0 mask no longer delays
   a peer's sleeper (`/bin/peer-sleep`, the peer_sleep_mask view, which
   since #863 reads what the waking tick recorded through
   `kernel_process_tick_wake_watch` rather than sampling the sleeper;
@@ -500,7 +504,9 @@ only by forging a guard with `process_run_guard_forge_unlocked`, which is
 `unsafe` and counted in the trusted base: the two-core probes. The block
 and wake transitions (`scheduled_process_block`, `scheduled_process_wake`)
 take the guard too, because they queue and unlink the record on its core's
-tick-wake list (#829). `kernel_process_reap_zombie` takes the lock for the child-list
+tick-wake queues (#829), and every step to Ready puts it on a Ready queue
+(#2154): the step answers a linear `ProcessReadyOwed` that only
+`process_ready_enqueue` takes. `kernel_process_reap_zombie` takes the lock for the child-list
 unlink and the Exited take only; the teardown after it runs outside,
 because a world stop reached from there needs peers able to acknowledge
 it.
@@ -1489,7 +1495,8 @@ A prepared activation carries both its root-slot identity and the retaining
 process generation. Commit re-borrows the actual current authority or the
 same owner and Running state and checks the saved root's slot and backing
 address/generation against that authority's root before installation. It
-still validates backing liveness and the ASID generation. Image commit
+still validates backing liveness, and takes a new ASID if a rollover made the
+root's old one void (#1738). Image commit
 wrappers preserve the must-use Invalid/Activated result; only Activated emits
 the activation trace, and every scheduler caller matches both outcomes. The returned token
 or a returned erased view alone is not a retained borrow. Borrowed reap
@@ -1511,8 +1518,8 @@ and the common release helper still relies on its caller to exclude them.
 
 Synthetic root probes retain real owners with Running reservations while
 using their roots; they do not mint a current witness from a slot word.
-These probes allocate before ordinary dispatch opens. The image probe keeps
-the stopped-ASID retry path; the low-level root probe keeps its existing
+These probes allocate before ordinary dispatch opens. The image probe takes
+the scheduler's activation path; the low-level root probe keeps its existing
 direct early-boot path and activation/access preemption spans. Reaper and
 exec-return restoration derive current authority anew rather than turning
 a saved root snapshot into permission.

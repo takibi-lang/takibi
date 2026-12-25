@@ -101,6 +101,7 @@ let () =
   let ir_run = ref "" in
   let ir_borrows = ref "" in
   let ir_ownership = ref "" in
+  let ir_guards = ref "" in
   let ir_run_limit = ref 100_000_000 in
   let target_cpu = ref "" in
   let target_features = ref "" in
@@ -284,6 +285,9 @@ let () =
     flag "--internal-ir-ownership" Development ~arg:("<file>", "a file")
       (Arg (fun v -> ir_ownership := v))
       "write the values that are used after they are given away, or lost, as the common IR shows them; each is an error, too (docs/OWNERSHIP_LIST.md, #2136)";
+    flag "--internal-ir-guards" Development ~arg:("<file>", "a file")
+      (Arg (fun v -> ir_guards := v))
+      "write what runs while a guard is held and may not, as the common IR shows it; each is an error, too (docs/GUARD_LIST.md, #2136)";
     flag "--internal-ir-fault" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> Ir_lower.fault := v))
       "with --require-ir or --internal-ir, treat this function as one with no lowering (fault control)";
@@ -592,7 +596,6 @@ let () =
 
     (* HM type inference -- catches type errors and produces resolved types *)
     enter "type-check";
-    Type_inf.set_held_guard_audit_enabled facts_on;
     Expr_types.enabled := true;
     let prog_types = Typechecker.infer_program prog in
     if !dma_fixed_module <> "" then
@@ -755,9 +758,13 @@ let () =
         List.iter (fun (loc, message) -> report_error (Ast.source_loc loc) message) errors;
         if errors <> [] then exit 1 in
       refuse (Ir_check.missing_errors missing);
-      if !ir_borrows <> "" then Ir_borrow.write !ir_borrows program;
       if !ir_ownership <> "" then Ir_ownership.write !ir_ownership program;
-      refuse (Ir_check.errors program);
+      let guards = Ir_guards.check ~sites:facts_on program in
+      if !ir_borrows <> "" then
+        Ir_borrow.write ~changes:guards.changes !ir_borrows program;
+      if !ir_guards <> "" then Ir_guards.write !ir_guards guards;
+      refuse (Ir_check.errors ~guards program);
+      if facts_on then Ir_guards.write_sites (fact "heldguards.tsv") guards;
       if !ir_run <> "" then begin
         let entry = match List.find_opt (function
             | Ast.FuncDef f -> f.name = !ir_run && f.params = []
@@ -860,26 +867,6 @@ let () =
           site.raw_file loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1)
           site.raw_function site.raw_form site.raw_pointer
       ) sites;
-      close_out out
-    end;
-
-    if facts_on then begin
-      let out = open_out (fact "heldguards.tsv") in
-      Printf.fprintf out "file\tline\tcolumn\tcaller\tcallee\tguard\tbinding_id\tguard_type\trank\tlock\tstate\n";
-      List.iter (fun site ->
-        let loc = site.Type_inf.held_loc in
-        let prefix () = Printf.fprintf out "%s\t%d\t%d\t%s\t%s\t"
-          (Ast.source_file_of_loc loc) loc.pos_lnum (loc.pos_cnum - loc.pos_bol + 1)
-          site.held_caller site.held_callee in
-        match List.sort compare site.held_guards with
-        | [] -> prefix (); Printf.fprintf out "\t\t\t\t\tnone\n"
-        | guards -> List.iter (fun guard ->
-            prefix ();
-            Printf.fprintf out "%s\t%d\t%s\t%d\t%s\t%s\n"
-              guard.Type_inf.held_binding guard.held_binding_id guard.held_type guard.held_rank
-              guard.held_lock (if guard.held_definite then "held" else "maybe-held")
-          ) guards
-      ) (Type_inf.held_guard_sites ());
       close_out out
     end;
 

@@ -289,3 +289,58 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
         }
     }
 }
+
+// GitHub issue #1761: every syscall that reads ext2 is counted at entry, by
+// its number or by what its descriptor names. statfs and fstat were not.
+// What the count then does is one path for all of them, which the ext2
+// mutation contention probe exercises. A number missing here and in the gate
+// gets no mount (syscall_filesystem_reading), so its own test fails.
+fn syscall_ext2_reader_gate_probe() -> bool !{unsafe} {
+    let process: usize = kernel_syscall_process_key();
+    match unified_fd_context_ensure(process) {
+        ProcessFdContextReady::Missing => { return false; }
+        ProcessFdContextReady::Ready(evidence) => {}
+    }
+    let UnifiedFdAllocResult::Allocated(file) = unified_fd_alloc(process, 3) else {
+        UnifiedFdAllocResult::Full => { return false; }
+    };
+    match unified_file_open(process, file, EXT2_ROOT_INODE, true, false) {
+        UnifiedOpenResult::Invalid => { return false; }
+        UnifiedOpenResult::Full => { return false; }
+        UnifiedOpenResult::Ok => {}
+    }
+    let UnifiedFdAllocResult::Allocated(directory) = unified_fd_alloc(process, 3) else {
+        UnifiedFdAllocResult::Full => { return false; }
+    };
+    match unified_directory_open(process, directory, EXT2_ROOT_INODE) {
+        UnifiedOpenResult::Invalid => { return false; }
+        UnifiedOpenResult::Full => { return false; }
+        UnifiedOpenResult::Ok => {}
+    }
+    let mut ok: bool = true;
+    ok = syscall_ext2_reader_counted(56, 0, 0) && ok; // openat without O_CREAT or O_TRUNC
+    ok = syscall_ext2_reader_counted(57, 0, 0) && ok; // close
+    ok = syscall_ext2_reader_counted(79, 0, 0) && ok; // newfstatat
+    ok = syscall_ext2_reader_counted(43, 0, 0) && ok; // statfs
+    ok = syscall_ext2_reader_counted(48, 0, 0) && ok; // faccessat
+    ok = syscall_ext2_reader_counted(439, 0, 0) && ok; // faccessat2
+    ok = syscall_ext2_reader_counted(21, 0, 0) && ok; // access
+    ok = syscall_ext2_reader_counted(221, 0, 0) && ok; // execve
+    ok = syscall_ext2_reader_counted(281, 0, 0) && ok; // execveat
+    ok = syscall_ext2_reader_counted(71, 1, 0) && ok; // sendfile
+    ok = syscall_ext2_reader_counted(80, file, 0) && ok; // fstat
+    ok = syscall_ext2_reader_counted(80, directory, 0) && ok; // fstat of a directory
+    ok = syscall_ext2_reader_counted(61, directory, 1) && ok; // getdents64
+    ok = syscall_ext2_reader_counted(62, file, 2) && ok; // lseek SEEK_END
+    ok = syscall_ext2_reader_counted(63, file, 1) && ok; // read
+    ok = syscall_ext2_reader_counted(65, file, 1) && ok; // readv
+    match unified_fd_close(process, directory) {
+        UnifiedFdResult::Invalid => { ok = false; }
+        UnifiedFdResult::Ok => {}
+    }
+    match unified_fd_close(process, file) {
+        UnifiedFdResult::Invalid => { ok = false; }
+        UnifiedFdResult::Ok => {}
+    }
+    return ok;
+}

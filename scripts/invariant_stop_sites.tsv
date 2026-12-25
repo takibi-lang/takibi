@@ -66,7 +66,7 @@ kernel/kernel/process.tkb	scheduled_process_pin_release	ladder	1	-	#652	a pin re
 kernel/kernel/syscall.tkb	kernel_syscall_block_return	frame	1	-	#1017	the block return reached with no current process: no caller exists to take an answer, and the entry path had a process
 kernel/kernel/syscall.tkb	kernel_syscall_child_exec_return	frame	1	-	#1017	the exec return reached with no current process: no caller exists to take an answer, and the entry path had a process
 kernel/arch/riscv/kernel/user_entry.tkb	riscv_user_action	frame	1	-	#1841	an action no arm takes, or a return function that came back: the trap entry has no caller to take an answer; arm64's .Lsyscall_action stops there too
-kernel/kernel/process.tkb	scheduled_process_record_live_locked	ladder	1	-	#1289	a handle shown live under this hold has no record: removal takes the run lock, so the caller's proof is wrong; the classification of callers is on #1289
+kernel/kernel/process.tkb	scheduled_process_record_gone_stop	ladder	1	-	#1289	a handle shown live under this hold, or a queue link (#2154), has no record: removal takes the run lock and unlinks first, so the caller's proof is wrong; the classification of callers is on #1289
 kernel/kernel/process.tkb	scheduled_process_record_current	ladder	1	-	#1289	the record of the process running here left the pool: reap needs Exited, a witness cannot outlive current; the audit is on #1289
 kernel/kernel/process.tkb	scheduled_process_record_owned	ladder	1	-	#1289	an owner's record left the pool: reserved Running, exclusive Reapable and unpublished creating owners exclude any other remover; the audit is on #1289
 kernel/kernel/process.tkb	scheduled_process_exited_take	ladder	1	-	#652	a reap of a zombie whose stack a CPU still stands on (#609): StackOwnership.tla states the rule
@@ -82,7 +82,7 @@ kernel/kernel/process.tkb	kernel_process_stack_idle_yield	frame	3	-	#1017	the yi
 kernel/kernel/process.tkb	kernel_process_stack_idle_blocked	frame	2	-	#1017	the block-to-idle stack handoff called from assembly: execution state and the outgoing record disagree
 kernel/kernel/process.tkb	kernel_process_spread_timer_progress	ladder	1	-	#1050	fixture: its own process is never pinned; an affinity write without a Pinned arm for fixture-owned processes would make it static
 kernel/kernel/process.tkb	kernel_process_spread_timer_enter	ladder	1	-	#1050	fixture's own process is never pinned, as kernel_process_spread_timer_progress
-kernel/kernel/process.tkb	kernel_process_activate_stable_root	unmodelled	2	-	#1031	the address-space root fails prepare (Invalid) or commit: a page-table and ASID fact no model covers
+kernel/kernel/process.tkb	kernel_process_activate_stable_root	unmodelled	2	-	#1031	the address-space root fails prepare or commit as Invalid: a page-table fact no model covers; a rollover is never one (#1738)
 kernel/kernel/process.tkb	kernel_process_tick_leave_excluded	frame	1	-	#1017	the yield publication fails while leaving on the timer frame
 kernel/kernel/process.tkb	kernel_process_block_reserved	ladder	1	-	#652	another core stands on the stack this CPU blocked on: the scheduled_process_start rule, StackOwnership.tla
 kernel/kernel/process.tkb	kernel_process_exit_waiter_probe	ladder	1	-	#1050	fixture's own process is never pinned, as kernel_process_spread_timer_progress

@@ -1,8 +1,8 @@
 (* GitHub issue #2136: is every linear value consumed exactly once, and
    every affine one at most once, on every path? Computed on the common IR.
    Each finding is an error of the compiler (lib/ir_check.ml); the list of them
-   can be written to a file (docs/OWNERSHIP_LIST.md). The rules for guards and
-   for values derived from an owner are in check_affine_func, lib/type_inf.ml.
+   can be written to a file (docs/OWNERSHIP_LIST.md). The rules for values
+   derived from an owner are in check_affine_func, lib/type_inf.ml.
 
    What is tracked is a part of a local that holds an owner: the local itself,
    or a field of it. A part is empty, full, or either, and the state is joined
@@ -78,6 +78,78 @@ let case_names p t = match Ir_lower.shape t with
   | TypeVariant (name, _, _) ->
       List.map fst (Option.fold ~none:[] ~some:snd (Hashtbl.find_opt p.variants name))
   | _ -> []
+
+(* ---- Places and parts, for every analysis of owners ---------------------- *)
+
+(* The tracked parts that a place covers, and whether the place is a whole
+   part or something inside of one. [parts_of] gives the parts of a local. *)
+let covered parts_of (place : place) = match place.root with
+  | Global _ | Pointee _ -> []
+  | Local id ->
+      let rec fields = function
+        | Field { field; _ } :: rest ->
+            let path, exact = fields rest in (field :: path, exact)
+        | Under _ :: rest -> fields rest
+        | [] -> ([], true)
+        (* A payload is all that its variant owns. *)
+        | Case _ :: _ -> ([], true)
+        | (Index _ | View_as _) :: _ -> ([], false) in
+      let path, exact = fields place.path in
+      let rec prefix a b = match a, b with
+        | [], _ -> true | x :: a, y :: b -> x = y && prefix a b | _ -> false in
+      let all = parts_of id in
+      let found = List.filter_map (fun (part, strict) ->
+        if prefix path part then Some ((id, part), strict, exact)
+        else if prefix part path then Some ((id, part), strict, false)
+        else None) all in
+      (* An ordinary field belongs to its holder, which is not to be used
+         while one of its owners is out. *)
+      let rec holder path = match List.rev path with
+        | [] -> []
+        | _ :: rest ->
+            let path = List.rev rest in
+            match List.filter (fun (part, _) -> prefix path part) all with
+            | [] -> holder path
+            | parts -> List.map (fun (part, strict) -> ((id, part), strict, false)) parts in
+      if found = [] then holder path else found
+
+let handle_kind p t = match Ir_lower.shape t with
+  | TypeNamed kind when List.mem kind p.handles.kinds -> Some kind
+  | _ -> None
+
+(* The IR loads a must_use value, or a struct with an owner in it, as a copy.
+   For the owner that is a move. A copy of a linear pointer is only the address
+   that the next access goes through. *)
+let events p op = match op with
+  | Load (place, _, Copy) when parts p place.place_ty <> []
+        && handle_kind p place.place_ty = None
+        && not (Type_inf.is_linear_type place.place_ty
+                || Type_inf.is_affine_type place.place_ty) ->
+      List.map (function
+        | Ir_events.Reads place -> Ir_events.Moves_out place
+        | e -> e) (Ir_events.of_op op)
+  | op -> Ir_events.of_op op
+
+(* The subject of a match whose case, on the way to [target], has no owner in
+   it: nothing is left there, though what else the case holds can be read. *)
+let emptied_subject p defs (b : block) target = match b.term with
+  | Switch { on = Value id; cases; default } ->
+      (match Hashtbl.find_opt defs id with
+       | Some { op = Discriminant place; _ } ->
+           let named = List.concat_map (fun (labels, block) ->
+             List.filter_map (function
+               | Case_name (_, case) -> Some (case, block)
+               | Case_int _ -> None) labels) cases in
+           let all = case_names p place.place_ty in
+           let here = List.filter_map (fun (case, block) ->
+             if block = target then Some case else None) named
+             @ (if default = Some target then
+                  List.filter (fun c -> not (List.mem_assoc c named)) all
+                else []) in
+           if here = [] || List.exists (case_owns p place.place_ty) here then None
+           else Some place
+       | _ -> None)
+  | _ -> None
 
 (* A call through a pointer may end the object of any handle. *)
 let handles_of (program : Ir.program) =
@@ -206,9 +278,7 @@ type flow = { parts : status Parts.t; places : Ir_places.state }
 let analyse p (f : func) ~report =
   let locals = Hashtbl.create 16 and defs = Hashtbl.create 64 in
   let parts_of = Hashtbl.create 16 in
-  let handle_kind t = match Ir_lower.shape t with
-    | TypeNamed kind when List.mem kind p.handles.kinds -> Some kind
-    | _ -> None in
+  let handle_kind = handle_kind p in
   let kind_of = Hashtbl.create 16 in   (* of a handle's part *)
   List.iter (fun (l : local) ->
     Hashtbl.replace locals l.local_id l;
@@ -359,38 +429,7 @@ let analyse p (f : func) ~report =
       (if cause = Through_pointer then "may reach an unknown indirect call"
        else "reaches a function marked invalidates_" ^ kind)) in
 
-  (* The tracked parts that a place covers, and whether the place is a whole
-     part or something inside of one. *)
-  let covered (place : place) = match place.root with
-    | Global _ | Pointee _ -> []
-    | Local id ->
-        let rec fields = function
-          | Field { field; _ } :: rest ->
-              let path, exact = fields rest in (field :: path, exact)
-          | Under _ :: rest -> fields rest
-          | [] -> ([], true)
-          (* A payload is all that its variant owns. *)
-          | Case _ :: _ -> ([], true)
-          | (Index _ | View_as _) :: _ -> ([], false) in
-        let path, exact = fields place.path in
-        let rec prefix a b = match a, b with
-          | [], _ -> true | x :: a, y :: b -> x = y && prefix a b | _ -> false in
-        let all = parts_of id in
-        let found = List.filter_map (fun (part, strict) ->
-          if prefix path part then Some ((id, part), strict, exact)
-          else if prefix part path then Some ((id, part), strict, false)
-          else None) all in
-        (* An ordinary field belongs to its holder, which is not to be used
-           while one of its owners is out. *)
-        let rec holder path = match List.rev path with
-          | [] -> []
-          | _ :: rest ->
-              let path = List.rev rest in
-              match List.filter (fun (part, _) -> prefix path part) all with
-              | [] -> holder path
-              | parts -> List.map (fun (part, strict) -> ((id, part), strict, false)) parts in
-        if found = [] then holder path else found in
-
+  let covered = covered parts_of in
   let use loc state key = match Parts.find_opt key state with
     | Some ({ moved = Some at; _ } as s) ->
         let certain = not s.full in
@@ -535,44 +574,15 @@ let analyse p (f : func) ~report =
               | _ -> []) arguments }
       | _ -> filled) state in
   let step state (i : instr) =
-    (* The IR loads a must_use value, or a struct with an owner in it, as a
-       copy. For the owner that is a move. A copy of a linear pointer is only
-       the address that the next access goes through. *)
-    let events = match i.op with
-      | Load (place, _, Copy) when parts p place.place_ty <> []
-            && handle_kind place.place_ty = None
-            && not (Type_inf.is_linear_type place.place_ty
-                    || Type_inf.is_affine_type place.place_ty) ->
-          List.map (function
-            | Ir_events.Reads place -> Ir_events.Moves_out place
-            | e -> e) (Ir_events.of_op i.op)
-      | op -> Ir_events.of_op op in
-    let state = List.fold_left (event i.loc) state events in
+    let state = List.fold_left (event i.loc) state (events p i.op) in
     if p.handles.kinds = [] then state
     else name_handle (destroy i.loc state i.op) i in
 
-  (* The case that a match found says what is left in its subject. Without an
-     owner in it, nothing is; what else the case holds can still be read. *)
-  let along state (b : block) target = match b.term with
-    | Switch { on = Value id; cases; default } ->
-        (match Hashtbl.find_opt defs id with
-         | Some { op = Discriminant place; _ } ->
-             let named = List.concat_map (fun (labels, block) ->
-               List.filter_map (function
-                 | Case_name (_, case) -> Some (case, block)
-                 | Case_int _ -> None) labels) cases in
-             let all = case_names p place.place_ty in
-             let here = List.filter_map (fun (case, block) ->
-               if block = target then Some case else None) named
-               @ (if default = Some target then
-                    List.filter (fun c -> not (List.mem_assoc c named)) all
-                  else []) in
-             if here = [] || List.exists (case_owns p place.place_ty) here then state
-             else List.fold_left (fun state (key, _, exact) ->
-               if exact then Parts.add key untouched state else state)
-               state (covered place)
-         | _ -> state)
-    | _ -> state in
+  let along state b target = match emptied_subject p defs b target with
+    | None -> state
+    | Some place -> List.fold_left (fun state (key, _, exact) ->
+        if exact then Parts.add key untouched state else state)
+        state (covered place) in
 
   let places = Ir_places.context p.places f in
   let step flow (i : instr) =
@@ -652,6 +662,18 @@ let unused reached (f : func) add result_error =
 let endless_entries (f : func) reached =
   let blocks = Hashtbl.create 16 in
   List.iter (fun (b : block) -> Hashtbl.replace blocks b.label b) f.blocks;
+  (* Most functions have no such loop: every block leads to an exit. *)
+  let leaves (b : block) = match b.term with
+    | Return _ | Unreachable -> true | _ -> false in
+  let escapes = Hashtbl.create 16 and changed = ref true in
+  let backward = List.rev f.blocks in
+  while !changed do
+    changed := false;
+    List.iter (fun (b : block) ->
+      if not (Hashtbl.mem escapes b.label)
+         && (leaves b || List.exists (Hashtbl.mem escapes) (successors b.term)) then begin
+        Hashtbl.replace escapes b.label (); changed := true end) backward
+  done;
   let after label =
     let seen = Hashtbl.create 16 in
     let rec visit label = List.iter (fun next ->
@@ -660,12 +682,10 @@ let endless_entries (f : func) reached =
       (successors (Hashtbl.find blocks label).term) in
     visit label; seen in
   let endless = List.filter_map (fun (b : block) ->
-    let seen = after b.label in
-    let leaves label = match (Hashtbl.find blocks label).term with
-      | Return _ | Unreachable -> true | _ -> false in
-    if Hashtbl.mem reached b.label && Hashtbl.mem seen b.label
-       && not (Hashtbl.fold (fun label () acc -> acc || leaves label) seen false)
-    then Some (b, seen) else None) f.blocks in
+    if Hashtbl.mem escapes b.label || not (Hashtbl.mem reached b.label) then None
+    else
+      let seen = after b.label in
+      if Hashtbl.mem seen b.label then Some (b, seen) else None) f.blocks in
   List.filter_map (fun ((b : block), seen) ->
     let from_outside = List.exists (fun (a : block) ->
       Hashtbl.mem reached a.label && List.mem b.label (successors a.term)
@@ -685,7 +705,7 @@ let is_written (f : func) =
   let file = Ast.source_file_of_loc f.def_loc in
   not (Ir_lower.is_generated file)
 
-let findings (program : Ir.program) =
+let tables (program : Ir.program) =
   let p = { handles = handles_of program; places = Ir_places.program_of program; stops = Hashtbl.create 8; structs = Hashtbl.create 256; variants = Hashtbl.create 64 } in
   List.iter (function
     | Struct { name; fields; _ } -> Hashtbl.replace p.structs name fields
@@ -697,6 +717,10 @@ let findings (program : Ir.program) =
   List.iter (function
     | External_function { name; effects; _ } -> note_stop name effects
     | External_symbol _ -> ()) program.externals;
+  p
+
+let findings (program : Ir.program) =
+  let p = tables program in
   let found = Hashtbl.create 64 in
   List.iter (fun (f : func) -> if f.blocks <> [] && is_written f then begin
     let reporting = ref false in

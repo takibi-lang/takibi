@@ -18,6 +18,8 @@
 // and branches to its hand-written syscall/fault body in user_entry.S.
 use "kernel/arch/arm64/kernel/exception_evidence.tkb";
 use "kernel/arch/arm64/kernel/exception_frame.tkb";
+use "kernel/arch/@/arch.tkb";
+module arch;  // the table names the private el1_exception_evidence (#2202)
 
 vector_table {
     0 => el1_exception_evidence;

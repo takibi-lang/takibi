@@ -453,6 +453,41 @@ def double_winner_problems(text: str) -> list[str]:
     return problems
 
 
+# GitHub issue #2212: the shortest period leaves a busy program its CPU, and
+# one below it is refused; #1620: so is one past the longest. The numbers are
+# PROFILE_PERIOD_MIN and PROFILE_PERIOD_MAX of profile_session.tkb. The loop
+# runs on every core, so an accepted period that starves a core never ends.
+PERIOD_MIN, PERIOD_MAX = 34000, 67108863
+PERIOD_RE = re.compile(r"period-limit (\d+) (accepted|refused)\b")
+PERIOD_BUSY = "period-limit busy loops done"
+PERIOD_STOPPED = "period-limit stopped"
+
+
+def period_limit_command() -> str:
+    start = ("if echo start $p 1024 > /proc/takibi/profile 2>/dev/null; "
+             "then echo period-limit $p accepted; "
+             "else echo period-limit $p refused; fi")
+    refused = f"{PERIOD_MIN - 1} {PERIOD_MAX + 1} 1000"
+    return (f"for p in {refused} {PERIOD_MAX}; do {start}; "
+            "echo stop > /proc/takibi/profile 2>/dev/null; done; "
+            f"p={PERIOD_MIN}; {start}; "
+            "for c in 0 1 2 3; do taskset -c $c "
+            "sh -c 'i=0; while [ $i -lt 5000 ]; do i=$((i+1)); done' & done; "
+            "wait; echo period-limit busy loops do\"\"ne; "
+            "echo stop > /proc/takibi/profile && echo period-limit stop\"\"ped")
+
+
+def period_limit_problems(text: str) -> list[str]:
+    answers = {int(number): answer for number, answer in PERIOD_RE.findall(text)}
+    wanted = {PERIOD_MIN - 1: "refused", PERIOD_MAX + 1: "refused", 1000: "refused",
+              PERIOD_MAX: "accepted", PERIOD_MIN: "accepted"}
+    problems = [f"period {number}: expected {answer}, got {answers.get(number)}"
+                for number, answer in wanted.items() if answers.get(number) != answer]
+    problems += [f"no `{line}` at period {PERIOD_MIN}"
+                 for line in (PERIOD_BUSY, PERIOD_STOPPED) if line not in text]
+    return problems
+
+
 def two_writer_overlaps(text: str) -> int:
     """Refusals that met the winner still building its session."""
     return sum(found.group(4) == "starting"
@@ -475,6 +510,8 @@ def cmd_check(args) -> int:
                              args.expect_irqsoff)
     problems += two_writer_problems(text, args.two_writers)
     problems += two_stopper_problems(text, args.two_writers)
+    if args.period_limits:
+        problems += period_limit_problems(text)
     if problems:
         for problem in problems:
             print(f"FAIL profile-session: {problem}")
@@ -486,7 +523,9 @@ def cmd_check(args) -> int:
              if args.expect_irqsoff else "")
           + (f"; {args.two_writers} two-writer stops and starts each had one winner "
              f"({two_writer_overlaps(text)} refused while the winner built)"
-             if args.two_writers else ""))
+             if args.two_writers else "")
+          + (f"; periods outside {PERIOD_MIN} to {PERIOD_MAX} refused, and "
+             f"every core did its work at {PERIOD_MIN}" if args.period_limits else ""))
     return 0
 
 
@@ -604,6 +643,8 @@ def capture(args) -> int:
                                 timeout_postmortem=postmortem), flush=True)
         if args.races_only:
             raise StopCapture
+        if args.period_limits:
+            print(shell_command(session, period_limit_command()), flush=True)
         print(shell_command(session, f"echo {args.start} > /proc/takibi/profile; "
                     "cat /proc/takibi/profile"), flush=True)
         time.sleep(0.1)
@@ -702,6 +743,7 @@ def cmd_http_bulk(args) -> int:
     args.command = ""
     args.two_writers = 0
     args.races_only = False
+    args.period_limits = False
     status = capture(args)
     if status != 0:
         return status
@@ -745,6 +787,7 @@ def main() -> int:
     capture_arguments(cap)
     cap.add_argument("--two-writers", type=int, default=0)
     cap.add_argument("--races-only", action="store_true")
+    cap.add_argument("--period-limits", action="store_true")
     cap.add_argument("--http", type=int, default=0)
     cap.add_argument("--command", default="")
     bulk = sub.add_parser("http-bulk")
@@ -768,6 +811,7 @@ def main() -> int:
     chk.add_argument("--expect-irqsoff", action="store_true")
     chk.add_argument("--two-writers", type=int, default=0)
     chk.add_argument("--expect-double-winners", action="store_true")
+    chk.add_argument("--period-limits", action="store_true")
     args = parser.parse_args()
     if args.action == "capture":
         return capture(args)

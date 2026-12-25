@@ -4,12 +4,13 @@
    refuses that shape in lib/ and bin/. *)
 
 (* Whether [sub] occurs in [s] at [i]. *)
+let rec same_from s i sub m k =
+  k = m || (String.unsafe_get s (i + k) = String.unsafe_get sub k
+            && same_from s i sub m (k + 1))
+
 let sub_at s i sub =
   let m = String.length sub in
-  i >= 0 && i + m <= String.length s &&
-  (let rec go k = k = m || (String.unsafe_get s (i + k) = String.unsafe_get sub k
-                            && go (k + 1)) in
-   go 0)
+  i >= 0 && i + m <= String.length s && same_from s i sub m 0
 
 (* The first occurrence of [sub] in [s] at or after [i], or -1. The first
    character is found by String.index_from, which is a C loop. *)

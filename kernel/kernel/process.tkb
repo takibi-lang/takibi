@@ -16,6 +16,7 @@ use "kernel/kernel/stack_symbols.tkb";
 use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/diagnostic_ring.tkb";
+use "kernel/lib/tick_wheel.tkb";
 use "kernel/lib/slotmap.tkb";
 use "kernel/lib/freelist.tkb";
 use "kernel/lib/pool_lock.tkb";
@@ -202,11 +203,6 @@ const KERNEL_STACK_TOP_RESERVE: usize = 16;
 // not selectable, even though its logical state is already public.
 const PROCESS_STACK_UNOWNED: usize = KERNEL_MAX_CORES;
 
-// A failed stop only cancels this scheduling attempt; the next tick retries.
-// The bound is deliberately the same as the maintained stop probes, while
-// remaining owned by the scheduler rather than by profiling evidence.
-const SCHEDULER_WORLD_STOP_SPINS: usize = 10000000;
-
 // Issue #188 Stage 2: the stable store holds one generation-indexed process
 // identity. A separate linear state token carries Ready/Running/Exited, so
 // adding a later Blocked state does not require another copy of the stable
@@ -345,6 +341,18 @@ struct ProcessCredentials {
 // the linear ScheduledProcessOwner/state protocol, stable store, SlotMap,
 // and growable kernel-stack pool remain separate and unchanged in this
 // behavior-preserving consolidation stage.
+// GitHub issue #2154: one record's place on one queue. `queue` is the queue's
+// number plus one, 0 for none; next and prev are records as links (slot | 1),
+// in a ring.
+struct ProcessQueueLink {
+    queue: usize;
+    next: usize;
+    prev: usize;
+}
+const PROCESS_QUEUE_LANES: usize = 2;
+const PROCESS_LANE_STATE: usize = 0;
+const PROCESS_LANE_ITIMER: usize = 1;
+
 struct ProcessRecord {
     // GitHub issue #2135: what the creator writes once: the pid, the start
     // time, whether this is a kernel thread, and the stack's base
@@ -378,15 +386,14 @@ struct ProcessRecord {
     // Absolute generic-counter deadline for nanosleep/clock_nanosleep and
     // finite ppoll. Meaningful only while the published wait is Deadline.
     deadline_ticks: u64;
-    // GitHub issue #829: this record's place on the tick-wake list of the
-    // core it blocked on (kernel_process_tick_wake_enqueue). tick_wake_core
-    // is that core plus one while queued and 0 otherwise; tick_wake_next is
-    // the next queued slot as a link (slot | 1), 0 at the end. Both are
-    // written only under the process-run lock, and only by the block and
-    // wake transitions, so a record is queued exactly while it is Blocked
-    // on a wait a tick ends.
-    tick_wake_core: usize;
-    tick_wake_next: usize;
+    // GitHub issues #829, #2154: this record's places on the queues of
+    // process_queues below. The first is for its state: a Ready queue while
+    // it is Ready, a queue of the core it blocked on while it is Blocked on a
+    // wait a tick ends, else none. The second is for its armed ITIMER_REAL.
+    // ready_stamp orders the Ready ones by age. Written only under the
+    // process-run lock.
+    queue_links: [ProcessQueueLink; PROCESS_QUEUE_LANES];
+    ready_stamp: u64;
     // GitHub issue #2135: the signal state that the run lock protects, and
     // the action table that only the process itself uses. Neither is reached
     // from a record view alone: scheduled_process_run_live_locked takes the
@@ -561,7 +568,7 @@ private let mut scheduled_process_pool: RegionPool(ProcessRecord);
 // GitHub issue #745: the record pool is the built-in RegionPool. A record's
 // permission is Held for the process's life (region_hold at allocation,
 // region_take_held at reap), so the slot's own state word is its place and
-// holding costs nothing per record. Eight 1840-byte slots to a 16 KiB
+// holding costs nothing per record. Five 2824-byte slots to a 16 KiB
 // chunk. The pool is never shrunk: the scheduler and the stopped-machine
 // reporters walk it with no lock (region_pool_first_unproven), which
 // TRUSTED_BASE.md records.
@@ -730,25 +737,13 @@ private let mut scheduled_process_reaped_current_count: AtomicWord;
 // scheduled_process_record_of.
 private let mut scheduled_process_stale_handle_reads: AtomicWord;
 // How often a CPU took a Ready process to start it and gave it back
-// unstarted, by reason: its root's activation was refused, or the ASID
-// rollover it needed could not stop the world (Busy, Partial). Each gives
-// the process back silently and the next tick takes it again, so a process
-// that is refused every time is Ready forever on an idle machine. Read by
-// DDB's sched view, which prints them only when one is nonzero.
+// unstarted, because its root's activation was refused. The next tick takes
+// it again, so a process that is refused every time is Ready forever on an
+// idle machine. Read by DDB's sched view, which prints it when nonzero.
 private let mut kernel_process_start_refused_invalid: AtomicWord;
-private let mut kernel_process_start_refused_busy: AtomicWord;
-private let mut kernel_process_start_refused_partial: AtomicWord;
-// The same two rollover refusals where the activating CPU waits and retries
-// in place instead (kernel_process_activate_stable_root).
-private let mut kernel_process_stable_retry_busy: AtomicWord;
-private let mut kernel_process_stable_retry_partial: AtomicWord;
 
-fn kernel_process_start_refusals() -> (usize, usize, usize, usize, usize) {
-    return (atomic_word_load(&kernel_process_start_refused_invalid),
-            atomic_word_load(&kernel_process_start_refused_busy),
-            atomic_word_load(&kernel_process_start_refused_partial),
-            atomic_word_load(&kernel_process_stable_retry_busy),
-            atomic_word_load(&kernel_process_stable_retry_partial));
+fn kernel_process_start_refusals() -> usize {
+    return atomic_word_load(&kernel_process_start_refused_invalid);
 }
 private let mut scheduled_process_stale_first_slot: AtomicWord;
 private let mut scheduled_process_stale_first_generation: AtomicWord;
@@ -1173,6 +1168,12 @@ fn scheduled_process_record_of_locked(
     return scheduled_process_record_locked(guard, process_slot_of(handle.pool_index));
 }
 
+// A record that this hold of the run lock proves live is gone (#1289).
+private fn scheduled_process_record_gone_stop() !{noreturn} {
+    kernel_activity_set(KernelActivity::WitnessRecordStale);
+    kernel_invariant_stop();
+}
+
 // For a handle the caller has shown live under this same hold: it matched
 // here, or the record is this CPU's current or stack process, or an owner of
 // it is held. Removal takes the run lock, so it cannot have gone since, and
@@ -1182,8 +1183,7 @@ fn scheduled_process_record_live_locked(
         handle: ProcessHandle) -> &mut ProcessRecord @ lock !{unsafe} {
     match scheduled_process_record_of_locked(guard, handle) {
         ProcessRecordLookup::Absent => {
-            kernel_activity_set(KernelActivity::WitnessRecordStale);
-            kernel_invariant_stop();
+            scheduled_process_record_gone_stop();
         }
         ProcessRecordLookup::Found(found) => {
             return scheduled_process_record_found(found, guard);
@@ -1810,9 +1810,10 @@ private fn scheduled_process_ddb_record(
     result.pending_signals = signals.pending;
     result.signal_mask = signals.masked;
     result.affinity_mask = record.affinity_mask;
-    result.tick_wake_core = record.tick_wake_core;
+    let queued_core: usize = process_queue_core_plus_one(
+        record.queue_links[PROCESS_LANE_STATE].queue);
+    result.tick_wake_core = queued_core;
     result.tick_wake_due = 0;
-    let queued_core: usize = record.tick_wake_core;
     if (queued_core >= 1 && queued_core <= KERNEL_MAX_CORES) {
         let core: {0..<KERNEL_MAX_CORES as usize} = queued_core - 1;
         result.tick_wake_due =
@@ -2413,6 +2414,11 @@ fn scheduled_process_set_affinity_mask(
         return ProcessAffinityWrite::Pinned;
     }
     record.affinity_mask = mask;
+    // GitHub issue #2154: a Ready process keeps its age on the new queue
+    // only through its stamp; it goes to the back of that queue.
+    if (process_state_kind(&record.state) == ProcessSlotState::Ready) {
+        process_ready_place(guard, slot, mask);
+    }
     return ProcessAffinityWrite::Written;
 }
 
@@ -2658,6 +2664,20 @@ private fn scheduled_process_scalar_snapshot(slot: ProcessSlot)
     }
 }
 
+// The same with a record that is gone as a free one of pid 0. A trace takes
+// all its values from one of these: every switch is traced, and a lookup
+// costs a search of the pool (GitHub issue #2154).
+private fn scheduled_process_scalars(slot: ProcessSlot) -> ProcessRecordScalarSnapshot !{unsafe} {
+    match scheduled_process_scalar_snapshot(slot) {
+        ProcessScalarSnapshot::Absent => {
+            let mut gone: ProcessRecordScalarSnapshot = {
+                0, ProcessSlotState::Free, ProcessWaitReason::None, 0, 0 };
+            return gone;
+        }
+        ProcessScalarSnapshot::Present(snapshot) => { return snapshot; }
+    }
+}
+
 fn scheduled_process_pid_of_slot(slot: ProcessSlot) -> usize !{unsafe} {
     match scheduled_process_scalar_snapshot(slot) {
         ProcessScalarSnapshot::Absent => { return 0; }
@@ -2682,13 +2702,6 @@ fn scheduled_process_peek_wait_reason(slot: ProcessSlot) -> ProcessWaitReason
     match scheduled_process_scalar_snapshot(slot) {
         ProcessScalarSnapshot::Absent => { return ProcessWaitReason::None; }
         ProcessScalarSnapshot::Present(snapshot) => { return snapshot.wait_reason; }
-    }
-}
-
-fn scheduled_process_peek_saved_sp(slot: ProcessSlot) -> usize !{unsafe} {
-    match scheduled_process_scalar_snapshot(slot) {
-        ProcessScalarSnapshot::Absent => { return 0; }
-        ProcessScalarSnapshot::Present(snapshot) => { return snapshot.saved_sp; }
     }
 }
 
@@ -3554,11 +3567,12 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     record.saved_sp = 0;
     record.ordinary_saved_sp = 0;
     record.stack_owner_cpu = PROCESS_STACK_UNOWNED;
+    process_queue_remove(guard, PROCESS_LANE_STATE, slot);
+    process_queue_remove(guard, PROCESS_LANE_ITIMER, slot);
     process_state_free(&record.state);
     record.pending_block_reason = ProcessWaitReason::None;
     record.deadline_ticks = 0;
-    record.tick_wake_core = 0;
-    record.tick_wake_next = 0;
+    record.ready_stamp = 0;
     record.sigwait_set = 0;
     record.itimer_real_due = 0;
     record.itimer_real_interval_ticks = 0;
@@ -3644,7 +3658,7 @@ private fn scheduled_process_release_slot_resources_unowned(slot: ProcessSlot) !
 // The destructive annotation also excludes this lock holder's live record
 // loans, including loans through another authority. It adds no pin or lock.
 private fn scheduled_process_slot_remove(
-        guard: borrow ProcessRunGuard[process_run],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         slot: ProcessSlot) !{unsafe, record_mutates_ProcessRunGuard,
                       changes_witness_RegionInspection__ProcessRecord} {
     let mut held: RegionHeld(ProcessRecord) = process_pool_held_at(slot.word);
@@ -3655,6 +3669,8 @@ private fn scheduled_process_slot_remove(
         ProcessRecordLookup::Absent => { return; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    process_queue_remove(guard, PROCESS_LANE_STATE, slot);
+    process_queue_remove(guard, PROCESS_LANE_ITIMER, slot);
     let run_guard = process_pool_lock();
     let run: Place(exists run: usize. StackBacking[run]) = place_take(
         run_guard, record.stack);
@@ -3933,7 +3949,7 @@ private fn scheduled_process_publish(
     scheduled_process_run_live_locked(guard, handle).unkillable = pid == 1;
     process_fixed_set_pid(guard, creating, pid);
     let record: &mut ProcessRecord = scheduled_process_record_owned(creating);
-    process_state_new(&record.state, false);
+    process_state_new(&record.state);
 }
 
 // Gives back a process that was never published, with everything
@@ -4001,8 +4017,10 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
             scheduled_process_record_reset_syscall_state(
                 scheduled_process_record_owned(creating));
             scheduled_process_record_owned(creating).affinity_mask = 1 << bit;
-            process_state_new(&scheduled_process_record_owned(creating).state,
-                              true);
+            let ready_guard = process_run_lock();
+            process_ready_enqueue(ready_guard, slot, process_state_new_ready(
+                &scheduled_process_record_owned(creating).state));
+            process_run_unlock(ready_guard);
             let mut handle: ProcessHandle = { address, generation };
             scheduled_process_owner_drop(creating);
             let mut pooled: PooledProcessHandle = { handle };
@@ -4213,39 +4231,40 @@ fn process_run_unlock(guard: sink ProcessRunGuard[&scheduled_process_run_lock]) 
 fn scheduled_process_ready_take(guard: borrow ProcessRunGuard[lock],
                                 handle: ProcessHandle)
         -> ScheduledProcessReadyTakeResult {
-    if (scheduled_process_state_of_locked(guard, handle) !=
-            ProcessSlotState::Ready) {
+    if (scheduled_process_ready_takeable(guard, handle) == false) {
         return ScheduledProcessReadyTakeResult::Missing;
-    }
-    if (scheduled_process_handle_matches(handle) == false) {
-        return ScheduledProcessReadyTakeResult::Missing;
-    }
-    if (scheduled_process_record_live_locked(guard, handle).stack_owner_cpu !=
-            PROCESS_STACK_UNOWNED) {
-        return ScheduledProcessReadyTakeResult::Missing;
-    }
-    // A Ready parent may still carry a blocked wait4 continuation when a
-    // child exits on a CPU that cannot admit that parent. Do not let another
-    // CPU resume and reap it until the exiting CPU has physically left the
-    // child's kernel stack.
-    if (scheduled_process_wait_reason_of_locked(guard, handle) ==
-            ProcessWaitReason::ChildExit) {
-        match kernel_process_pending_wait4_child(guard, handle) {
-            ProcessNextReadyResult::Missing => {
-                return ScheduledProcessReadyTakeResult::Missing;
-            }
-            ProcessNextReadyResult::Next(child) => {
-                if (scheduled_process_record_live_locked(guard, child).stack_owner_cpu !=
-                        PROCESS_STACK_UNOWNED) {
-                    return ScheduledProcessReadyTakeResult::Missing;
-                }
-            }
-        }
     }
     let owner = scheduled_process_owner_new(handle.pool_index,
                                             handle.generation);
     let state = scheduled_process_startable_state(owner);
     return ScheduledProcessReadyTakeResult::Ready((owner, state));
+}
+
+// Whether a CPU may take this process now: Ready, and on no CPU's stack.
+private fn scheduled_process_ready_takeable(guard: borrow ProcessRunGuard[lock],
+                                            handle: ProcessHandle) -> bool {
+    let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, handle) else {
+        ProcessRecordLookup::Absent => { return false; }
+    };
+    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    if (process_state_kind(&record.state) != ProcessSlotState::Ready ||
+        record.stack_owner_cpu != PROCESS_STACK_UNOWNED) {
+        return false;
+    }
+    // A Ready parent may still carry a blocked wait4 continuation when a
+    // child exits on a CPU that cannot admit that parent. Do not let another
+    // CPU resume and reap it until the exiting CPU has physically left the
+    // child's kernel stack.
+    if (process_wait_reason(&record.state) == ProcessWaitReason::ChildExit) {
+        match kernel_process_pending_wait4_child(guard, handle) {
+            ProcessNextReadyResult::Missing => { return false; }
+            ProcessNextReadyResult::Next(child) => {
+                return scheduled_process_record_live_locked(guard, child).stack_owner_cpu ==
+                    PROCESS_STACK_UNOWNED;
+            }
+        }
+    }
+    return true;
 }
 
 private fn scheduled_process_constructing_take(
@@ -4347,7 +4366,8 @@ fn kernel_process_init_publish(handle: ProcessHandle, entry: usize,
             // Its image is an installed exec image, as a child's is after
             // its first exec, so its own exec tears that image down.
             scheduled_process_exec_live_locked(guard, handle).exec_image_live = true;
-            process_state_publish(&scheduled_process_record_owned(owner).state);
+            process_ready_enqueue(guard, slot, process_state_publish(
+                &scheduled_process_record_owned(owner).state));
             scheduled_process_owner_drop(owner);
         }
     }
@@ -4521,6 +4541,7 @@ private inline fn scheduled_process_start_observed(
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Startable],
         cpu: CpuHere) -> ScheduledProcessState[process, ProcessState::Running] borrows(cpu) {
+    process_queue_remove(guard, PROCESS_LANE_STATE, process_slot_of(owner.pool_index));
     let (running, pid) = scheduled_process_start_on(owner, state, cpu);
     workload_settings_wake_note_running(guard, pid);
     return running;
@@ -4530,17 +4551,40 @@ private inline fn scheduled_process_start_observed(
 // ordinary starts while exercising the fixture's state transitions.
 #[test_only]
 fn scheduled_process_probe_start(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Startable])
         -> ScheduledProcessState[process, ProcessState::Running] {
+    process_queue_remove(guard, PROCESS_LANE_STATE, process_slot_of(owner.pool_index));
     preempt_off (cpu) {
         let (running, ignored_pid) = scheduled_process_start_on(owner, state, cpu);
         return running;
     }
 }
 
+// The schedule contention probe's start and yield in one, under whatever
+// guard it has: its first phase races with no lock at all, so it must not
+// touch the Ready queues. Its record's mask names no CPU, so the record is on
+// none.
+#[test_only]
+fn scheduled_process_probe_start_and_yield(
+        guard: borrow ProcessRunGuard[lock],
+        owner: borrow ScheduledProcessOwner[process],
+        state: sink ScheduledProcessState[process, ProcessState::Startable])
+        -> ScheduledProcessState[process, ProcessState::Ready] {
+    preempt_off (cpu) {
+        let (running, ignored_pid) = scheduled_process_start_on(owner, state, cpu);
+        scheduled_process_state_drop(running);
+        process_ready_owed_settle(
+            process_state_yield(&scheduled_process_record_owned(owner).state));
+        let mut ready: ScheduledProcessState[process, ProcessState::Ready] =
+            { owner.pool_index };
+        return ready;
+    }
+}
+
 fn scheduled_process_yield(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
         state: sink ScheduledProcessState[process, ProcessState::Running])
         -> ScheduledProcessState[process, ProcessState::Ready] !{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {
@@ -4549,10 +4593,201 @@ fn scheduled_process_yield(
         stall_probe_event(scheduled_process_pid_of_slot(
             process_slot_of(owner.pool_index)), STALL_PROBE_YIELD);
     }
-    process_state_yield(&scheduled_process_record_owned(owner).state);
+    process_ready_enqueue(guard, process_slot_of(owner.pool_index),
+        process_state_yield(&scheduled_process_record_owned(owner).state));
     let mut ready: ScheduledProcessState[process, ProcessState::Ready] =
         { owner.pool_index };
     return ready;
+}
+
+// -- The process queues (GitHub issue #2154) ----------------------------
+//
+// Every walk a tick or an idle pass makes is over a queue that holds only the
+// processes it can act on, never over all live ones. A walk of the live ones
+// costs their number squared, because each handle check searches the pool's
+// chunks: 600 sleepers stopped an EL0 loop for good.
+//
+// One array of ring heads, all under the process-run lock:
+// - 16 Ready queues, one for each value of the affinity mask, the oldest
+//   Ready process first. Mask 0 is every online CPU. A process whose mask
+//   names no CPU that exists (a boot probe's) is on none.
+// - Four timer wheels, one per core, for the waits that core's tick ends by
+//   a deadline, and a fifth for every armed ITIMER_REAL
+//   (kernel/lib/tick_wheel.tkb).
+// - One queue per core for the waits every tick of that core ends.
+//
+// A record is on a state queue (lane 0) exactly while it is Ready, or Blocked
+// on a wait a tick ends. Becoming Ready hands out a linear token that only
+// process_ready_enqueue takes (process_wait.tkb), so no transition can leave
+// a Ready process on no queue.
+//
+// Append and removal touch at most four records. A lookup of a record is
+// still linear in the pool's chunks, five processes to a chunk (#680).
+const PROCESS_READY_QUEUES: usize = 16;
+const PROCESS_WHEELS: usize = 5;
+const PROCESS_WHEEL_ITIMER: usize = 4;
+const PROCESS_WHEEL_BASE: usize = 16;
+const PROCESS_EVERY_TICK_BASE: usize = 336;
+const PROCESS_QUEUES: usize = 340;
+
+struct ProcessQueues {
+    private heads: [usize; PROCESS_QUEUES] guarded_by(scheduled_process_run_lock);
+    private wheel_used: [u64; PROCESS_WHEELS] guarded_by(scheduled_process_run_lock);
+    private wheel_last: [u64; PROCESS_WHEELS] guarded_by(scheduled_process_run_lock);
+    private ready_stamp: u64 guarded_by(scheduled_process_run_lock);
+}
+private let mut process_queues: ProcessQueues;
+
+private fn process_queue_layout_check() {
+    static_assert(1 << KERNEL_MAX_CORES == PROCESS_READY_QUEUES,
+                  "one Ready queue for each affinity mask");
+    static_assert(KERNEL_MAX_CORES + 1 == PROCESS_WHEELS,
+                  "one wheel per core and one for the interval timers");
+    static_assert(PROCESS_WHEEL_BASE + PROCESS_WHEELS * TICK_WHEEL_BUCKETS == PROCESS_EVERY_TICK_BASE,
+                  "the every-tick queues follow the wheels");
+    static_assert(PROCESS_EVERY_TICK_BASE + KERNEL_MAX_CORES == PROCESS_QUEUES,
+                  "one every-tick queue per core");
+}
+
+// The core whose tick a queue belongs to, plus one; 0 for a Ready queue or
+// none. Takes a link's queue word, which is the number plus one.
+private fn process_queue_core_plus_one(word: usize) -> usize {
+    if (word > PROCESS_EVERY_TICK_BASE) { return word - PROCESS_EVERY_TICK_BASE; }
+    if (word <= PROCESS_WHEEL_BASE) { return 0; }
+    return (word - 1 - PROCESS_WHEEL_BASE) / TICK_WHEEL_BUCKETS + 1;
+}
+
+private fn process_wheel_queue(wheel: {0..<PROCESS_WHEELS as usize},
+                               bucket: {0..<TICK_WHEEL_BUCKETS as usize})
+        -> {0..<PROCESS_QUEUES as usize} {
+    return PROCESS_WHEEL_BASE + wheel * TICK_WHEEL_BUCKETS + bucket;
+}
+
+// The record a link names. A record leaves its queues before it leaves the
+// pool, under the same lock, so a link always names a live one; anything else
+// stops, as a stale witness does (#1289).
+private fn process_queue_record(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                link: usize)
+        -> &mut ProcessRecord @ &scheduled_process_run_lock !{unsafe} {
+    match scheduled_process_record_locked(guard, process_slot_from_pool(link ^ 1)) {
+        ProcessRecordLookup::Absent => {
+            scheduled_process_record_gone_stop();
+        }
+        ProcessRecordLookup::Found(found) => {
+            return scheduled_process_record_found(found, guard);
+        }
+    }
+}
+
+// Off whatever queue this lane holds the record on; nothing when on none.
+private fn process_queue_remove(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                lane: {0..<PROCESS_QUEUE_LANES as usize},
+                                slot: ProcessSlot) !{unsafe} {
+    let target: usize = slot.word | 1;
+    let record = process_queue_record(guard, target);
+    let word: usize = record.queue_links[lane].queue;
+    if (word == 0) { return; }
+    let raw: usize = word - 1;
+    if (raw >= PROCESS_QUEUES) { return; }
+    let queue: {0..<PROCESS_QUEUES as usize} = raw;
+    let next: usize = record.queue_links[lane].next;
+    let prev: usize = record.queue_links[lane].prev;
+    record.queue_links[lane].queue = 0;
+    record.queue_links[lane].next = 0;
+    record.queue_links[lane].prev = 0;
+    if (next == target) {
+        guarded_ref(guard, process_queues.heads)[queue] = 0;
+        if (queue >= PROCESS_WHEEL_BASE && queue < PROCESS_EVERY_TICK_BASE) {
+            let place: usize = queue - PROCESS_WHEEL_BASE;
+            let wheel: usize = place / TICK_WHEEL_BUCKETS;
+            if (wheel < PROCESS_WHEELS) {
+                let bit: u64 = (1 as u64) << ((place & 63) as u64);
+                guarded_ref(guard, process_queues.wheel_used)[wheel] =
+                    guarded_ref(guard, process_queues.wheel_used)[wheel] & ~bit;
+            }
+        }
+        return;
+    }
+    process_queue_record(guard, prev).queue_links[lane].next = next;
+    process_queue_record(guard, next).queue_links[lane].prev = prev;
+    if (guarded_ref(guard, process_queues.heads)[queue] == target) {
+        guarded_ref(guard, process_queues.heads)[queue] = next;
+    }
+}
+
+// To the back of one queue, off the lane's present one first.
+private fn process_queue_append(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                queue: {0..<PROCESS_QUEUES as usize},
+                                lane: {0..<PROCESS_QUEUE_LANES as usize},
+                                slot: ProcessSlot) !{unsafe} {
+    process_queue_remove(guard, lane, slot);
+    let target: usize = slot.word | 1;
+    let head: usize = guarded_ref(guard, process_queues.heads)[queue];
+    let mut next: usize = target;
+    let mut prev: usize = target;
+    if (head == 0) {
+        guarded_ref(guard, process_queues.heads)[queue] = target;
+    } else {
+        next = head;
+        prev = process_queue_record(guard, head).queue_links[lane].prev;
+        process_queue_record(guard, head).queue_links[lane].prev = target;
+        process_queue_record(guard, prev).queue_links[lane].next = target;
+    }
+    let record = process_queue_record(guard, target);
+    record.queue_links[lane].queue = queue + 1;
+    record.queue_links[lane].next = next;
+    record.queue_links[lane].prev = prev;
+}
+
+// A record waits on a wheel for the tick at or after `due`.
+private fn process_wheel_insert(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                wheel: {0..<PROCESS_WHEELS as usize},
+                                lane: {0..<PROCESS_QUEUE_LANES as usize},
+                                slot: ProcessSlot, due: u64) !{unsafe} {
+    let bucket = tick_wheel_bucket(tick_wheel_place(
+        tick_wheel_period_of(due, timer_tick_period()),
+        guarded_ref(guard, process_queues.wheel_last)[wheel]));
+    process_queue_append(guard, process_wheel_queue(wheel, bucket), lane, slot);
+    guarded_ref(guard, process_queues.wheel_used)[wheel] =
+        guarded_ref(guard, process_queues.wheel_used)[wheel] | ((1 as u64) << (bucket as u64));
+}
+
+// The time before which no tick has to look at this wheel again, once a tick
+// at `now` has looked: `left` is the earliest deadline still in the present
+// bucket, 0 for none. 0 when the wheel is empty.
+private fn process_wheel_next_due(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                  wheel: {0..<PROCESS_WHEELS as usize},
+                                  present: u64, left: u64) -> u64 {
+    let ahead: u64 = tick_wheel_next(
+        guarded_ref(guard, process_queues.wheel_used)[wheel], present) * timer_tick_period();
+    if (left != 0 && (ahead == 0 || left < ahead)) { return left; }
+    return ahead;
+}
+
+// A process that has become Ready goes to the back of its mask's queue. Its
+// stamp is its age among all of them.
+private fn process_ready_enqueue(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                 slot: ProcessSlot,
+                                 owed: sink ProcessReadyOwed[0]) !{unsafe} {
+    process_ready_owed_settle(owed);
+    let record = process_queue_record(guard, slot.word | 1);
+    let stamp: u64 = guarded_ref(guard, process_queues.ready_stamp) + 1;
+    guarded_ref(guard, process_queues.ready_stamp) = stamp;
+    record.ready_stamp = stamp;
+    process_ready_place(guard, slot, record.affinity_mask);
+}
+
+// On the queue of `mask`, or on none when it names no CPU that exists.
+private fn process_ready_place(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                               slot: ProcessSlot, mask: usize) !{unsafe} {
+    let queue: usize = mask & (PROCESS_READY_QUEUES - 1);
+    if (mask != 0 && queue == 0) {
+        process_queue_remove(guard, PROCESS_LANE_STATE, slot);
+        return;
+    }
+    if (queue < PROCESS_READY_QUEUES) {
+        process_queue_append(guard, queue, PROCESS_LANE_STATE, slot);
+    }
 }
 
 // The one place a process becomes Blocked, and so the one place a wait is
@@ -4601,8 +4836,8 @@ fn scheduled_process_wake(
         state: sink ScheduledProcessState[process, ProcessState::Blocked])
         -> ScheduledProcessState[process, ProcessState::Ready] {
     scheduled_process_record_owned(owner).pending_block_reason = ProcessWaitReason::None;
-    process_state_wake(&scheduled_process_record_owned(owner).state);
-    return scheduled_process_wake_ready(guard, owner, state);
+    let owed = process_state_wake(&scheduled_process_record_owned(owner).state);
+    return scheduled_process_wake_ready(guard, owner, state, owed);
 }
 
 // A ChildExit waiter woken by `child`'s exit on a CPU that cannot run it. It
@@ -4615,20 +4850,22 @@ fn scheduled_process_wake_keeping_wait4(
         state: sink ScheduledProcessState[process, ProcessState::Blocked],
         child_pid: usize)
         -> ScheduledProcessState[process, ProcessState::Ready] {
-    process_state_wake_keeping_wait4(
+    let owed = process_state_wake_keeping_wait4(
         &scheduled_process_record_owned(owner).state, child_pid);
-    return scheduled_process_wake_ready(guard, owner, state);
+    return scheduled_process_wake_ready(guard, owner, state, owed);
 }
 
 // Every wake passes here, so this is where a record leaves its core's
-// tick-wake list (GitHub issue #829), whichever waker ended the wait.
+// tick-wake queue for a Ready queue (GitHub issues #829, #2154), whichever
+// waker ended the wait.
 private fn scheduled_process_wake_ready(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         owner: borrow ScheduledProcessOwner[process],
-        state: sink ScheduledProcessState[process, ProcessState::Blocked])
+        state: sink ScheduledProcessState[process, ProcessState::Blocked],
+        owed: sink ProcessReadyOwed[0])
         -> ScheduledProcessState[process, ProcessState::Ready] {
     scheduled_process_state_drop(state);
-    kernel_process_tick_wake_unlink(guard, process_slot_of(owner.pool_index));
+    process_ready_enqueue(guard, process_slot_of(owner.pool_index), owed);
     if (KERNEL_STALL_PROBES != 0 && stall_probe_watching()) {
         stall_probe_event(scheduled_process_pid_of_slot(
             process_slot_of(owner.pool_index)), STALL_PROBE_WAKE);
@@ -4807,6 +5044,7 @@ private fn scheduled_process_probe_publish_ready(handle: ProcessHandle)
     process_state_probe_set(
         &scheduled_process_record_live_locked(guard, handle).state,
         ProcessSlotState::Ready);
+    // Its mask names no CPU, so it belongs on no Ready queue (#2154).
     process_run_unlock(guard);
 }
 
@@ -4986,14 +5224,14 @@ private fn scheduled_process_probe_second_reaper(handle: ProcessHandle)
 
 #[test_only]
 private fn scheduled_process_probe_cycle_locked(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle) -> bool {
     match scheduled_process_ready_take(guard, handle) {
         ScheduledProcessReadyTakeResult::Missing => { return false; }
         ScheduledProcessReadyTakeResult::Ready(resources) => {
             let (owner, ready) = resources;
             let running = scheduled_process_probe_start(guard, owner, ready);
-            let ready_again = scheduled_process_yield(owner, running);
+            let ready_again = scheduled_process_yield(guard, owner, running);
             scheduled_process_release(owner, ready_again);
         }
     }
@@ -6273,28 +6511,6 @@ private let mut kernel_process_trace_boot_enabled: AtomicWord;
 // stop immediately after a real child exec commit, proving one lifecycle tail
 // contains fork, exec prepare, and exec commit. Normal boot leaves it false.
 private let mut kernel_process_trace_fail_after_exec: AtomicWord;
-// Debugger-owned test configuration only (GitHub issue #632). Nonzero makes
-// the next stable activation find the ASID counter exhausted and treat that
-// many world-stop attempts as Busy before stopping the world for real, which
-// is the answer another core's rollover gives. Normal boot leaves it zero.
-private let mut kernel_process_rollover_busy_injections: AtomicWord;
-// The same for kernel_process_activate_current_root, the activation a fork
-// child makes before its first return to EL0 (GitHub issue #632).
-private let mut kernel_process_clone_rollover_busy_injections: AtomicWord;
-
-// One injected busy stop, taken by compare-and-swap so two cores retrying a
-// rollover cannot spend one injection twice. The debugger writes the count
-// while the machine is stopped (scripts/kernel_rollover_gdb_check.py).
-private fn kernel_process_rollover_injection_take(cell: *AtomicWord) -> bool !{unsafe} {
-    let mut seen: usize = atomic_word_load(cell);
-    while (seen != 0) {
-        match atomic_word_compare_swap(cell, seen, seen - 1) {
-            CasResult::Swapped => { return true; }
-            CasResult::Observed(current) => { seen = current; }
-        }
-    }
-    return false;
-}
 // The syscall path records its named committed-exec failure before it enters
 // the common fail-stop entry. The exhaustive enum makes adding a reason
 // without teaching the exception renderer about it a compile error.
@@ -6336,6 +6552,9 @@ must_use variant KernelChildExecPrepareResult {
     // GitHub issue #1079: the new image's pages could not be reserved. The
     // old image is still intact, so execve answers ENOMEM.
     ReserveOutOfMemory;
+    // GitHub issue #2263: a read of the program's or the loader's header
+    // failed, also before the teardown, so execve answers EIO.
+    ImageUnreadable;
 }
 private let mut kernel_process_trace_enabled: AtomicWord;
 // GitHub issue #652: debugger-owned filters, set from DDB (`trace omit N`,
@@ -6585,6 +6804,7 @@ fn kernel_process_exec_failure_set(result: KernelChildExecPrepareResult) {
         KernelChildExecPrepareResult::StaticMapOutOfMemory => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::StaticMapOutOfMemory); }
         KernelChildExecPrepareResult::ImageRecordOutOfMemory => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::ImageRecordOutOfMemory); }
         KernelChildExecPrepareResult::ReserveOutOfMemory => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::None); }
+        KernelChildExecPrepareResult::ImageUnreadable => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::None); }
     }
 }
 
@@ -6613,18 +6833,18 @@ fn kernel_process_exec_failure_render() {
 }
 
 fn kernel_process_trace_address_space_activate(root: usize) !{unsafe} {
+    if (kernel_process_trace_is_enabled() == false) { return; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return;
         }
     };
-    let mut current: ProcessHandle = current_task;
+    let mut seen: ProcessRecordScalarSnapshot =
+        scheduled_process_scalars(process_slot_of(current_task.pool_index));
     kernel_process_trace_record(
-        ProcessTraceAddressSpaceActivate,
-        scheduled_process_pid_of_handle(current),
-        current.generation, 0, 0, kernel_process_crash_state(),
-        kernel_process_crash_wait_reason(), root,
-        scheduled_process_peek_saved_sp(process_slot_of(current.pool_index)), 0);
+        ProcessTraceAddressSpaceActivate, seen.pid, current_task.generation, 0, 0,
+        (seen.state as u8) as usize, (seen.wait_reason as u8) as usize, root,
+        seen.saved_sp, 0);
 }
 
 fn kernel_process_trace_exec_prepare() !{unsafe} {
@@ -6633,31 +6853,14 @@ fn kernel_process_trace_exec_prepare() !{unsafe} {
             return;
         }
     };
-    let mut current: ProcessHandle = current_task;
-    kernel_process_trace_record(
-        ProcessTraceExecPrepare, scheduled_process_pid_of_handle(current),
-        current.generation, 0, 0, kernel_process_crash_state(),
-        kernel_process_crash_wait_reason(),
-        region_held_address(current.pool_index), scheduled_process_peek_saved_sp(process_slot_of(current.pool_index)),
-        0);
+    kernel_process_trace_handle_words(ProcessTraceExecPrepare, current_task, 0, 0, 0);
 }
 
 fn kernel_process_trace_handle(event: usize, subject: ProcessHandle,
                                peer: ProcessHandle, aux: usize) !{unsafe} {
-    let state: ProcessSlotState = scheduled_process_peek_state(
-        process_slot_of(subject.pool_index));
-    let reason: ProcessWaitReason = scheduled_process_peek_wait_reason(
-        process_slot_of(subject.pool_index));
-    let state_u8: u8 = state as u8;
-    let reason_u8: u8 = reason as u8;
-    let state_code: usize = state_u8 as usize;
-    let reason_code: usize = reason_u8 as usize;
-    kernel_process_trace_record(
-        event, scheduled_process_pid_of_handle(subject), subject.generation,
-        scheduled_process_pid_of_handle(peer), peer.generation, state_code,
-        reason_code, region_held_address(subject.pool_index),
-        scheduled_process_peek_saved_sp(process_slot_of(subject.pool_index)),
-        aux);
+    if (kernel_process_trace_is_enabled() == false) { return; }
+    kernel_process_trace_handle_words(
+        event, subject, scheduled_process_pid_of_handle(peer), peer.generation, aux);
 }
 
 // kernel_process_trace_handle with a peer that is a pid (or a returned
@@ -6665,20 +6868,20 @@ fn kernel_process_trace_handle(event: usize, subject: ProcessHandle,
 // SIGCHLD is for, wait4's result. Its peer generation word is 0.
 fn kernel_process_trace_handle_peer_pid(event: usize, subject: ProcessHandle,
                                         peer: usize, aux: usize) !{unsafe} {
-    // Before the peeks: a disabled trace costs the signal path one load.
+    kernel_process_trace_handle_words(event, subject, peer, 0, aux);
+}
+
+private fn kernel_process_trace_handle_words(
+        event: usize, subject: ProcessHandle, peer: usize, peer_generation: usize,
+        aux: usize) !{unsafe} {
+    // Before the lookup: a disabled trace costs the signal path one load.
     if (kernel_process_trace_is_enabled() == false) { return; }
-    let state: ProcessSlotState = scheduled_process_peek_state(
-        process_slot_of(subject.pool_index));
-    let reason: ProcessWaitReason = scheduled_process_peek_wait_reason(
-        process_slot_of(subject.pool_index));
-    let state_u8: u8 = state as u8;
-    let reason_u8: u8 = reason as u8;
+    let mut seen: ProcessRecordScalarSnapshot =
+        scheduled_process_scalars(process_slot_of(subject.pool_index));
     kernel_process_trace_record(
-        event, scheduled_process_pid_of_handle(subject), subject.generation,
-        peer, 0, state_u8 as usize, reason_u8 as usize,
-        region_held_address(subject.pool_index),
-        scheduled_process_peek_saved_sp(process_slot_of(subject.pool_index)),
-        aux);
+        event, seen.pid, subject.generation, peer, peer_generation,
+        (seen.state as u8) as usize, (seen.wait_reason as u8) as usize,
+        region_held_address(subject.pool_index), seen.saved_sp, aux);
 }
 
 // Copies oldest-to-newest into the caller-owned fixed array. This gives the
@@ -6857,13 +7060,13 @@ fn kernel_process_start_handle(guard: borrow ProcessRunGuard[&scheduled_process_
     }
 }
 
-fn kernel_process_yield_handle(guard: borrow ProcessRunGuard[lock],
+fn kernel_process_yield_handle(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                handle: ProcessHandle) -> bool {
     match scheduled_process_running_take(guard, handle) {
         ScheduledProcessRunningTakeResult::Missing => { return false; }
         ScheduledProcessRunningTakeResult::Running(resources) => {
             let (owner, running) = resources;
-            let ready = scheduled_process_yield(owner, running);
+            let ready = scheduled_process_yield(guard, owner, running);
             scheduled_process_release(owner, ready);
             return true;
         }
@@ -7055,14 +7258,10 @@ fn scheduled_process_pool_live_count() -> usize !{unsafe} {
     return held;
 }
 
-// Walking up parent links from anywhere reaches the root, which is what
-// makes the rotation below definable without a run queue.
-//
-// This used to say the live tree is a CHAIN, because a ProcessRecord held
-// one child. It holds a first child and a sibling list now (issue #437),
-// so the tree branches and the rotation is a pre-order walk of it -- see
-// kernel_process_next_successor. The root is still the root; only the
-// shape below it changed.
+// The root of the live process tree, by parent links. With
+// kernel_process_next_successor it lets the UART receive wake look at every
+// process once, when no waiter is related to the running one. The scheduler
+// does not use either (GitHub issue #2154).
 private fn kernel_process_chain_root(guard: borrow ProcessRunGuard[lock], from: ProcessHandle) -> ProcessHandle {
     let mut root: ProcessHandle = from;
     let mut remaining: usize = scheduled_process_pool_live_count() + 1;
@@ -7089,40 +7288,10 @@ private fn kernel_process_chain_root(guard: borrow ProcessRunGuard[lock], from: 
 
 must_use variant ProcessNextReadyResult { Missing; Next(ProcessHandle); }
 
-// The next runnable process, in one fixed cyclic order over that chain: a
-// process's successor is its child, or the root again when it has none.
-//
-// The policy this replaces was "switch to my child if I have one, otherwise
-// to my parent", and its failure was that it could not step OVER a process
-// that was not itself runnable. An interactive shell whose child is a script
-// shell parked in wait4 for a daemon two levels further down was never
-// selected again: the bottom two processes handed the CPU back and forth,
-// which is a valid answer to "who is my relative" and a wrong answer to
-// "who should run next". The prompt went silent while the daemon kept
-// serving. Rotating instead makes every runnable process reachable from
-// every other, at the cost of visiting processes the old policy skipped --
-// including a busy-looping PID 1, which was genuinely runnable all along.
-// GitHub issue #437: a depth-first walk of the process TREE, where this
-// used to be a walk of a process CHAIN.
-//
-// The old rotation was "successor is your child, or the chain root when
-// you have none". That enumerates every live process exactly once only
-// because the live tree IS a chain -- give any process two children and
-// the walk stops covering the second one and everything under it, so
-// lifting the fan-out limit without replacing this would produce a kernel
-// that forks and then starves.
-//
-// The successor here is the ordinary pre-order one: first child, else next
-// sibling, else the nearest ancestor's next sibling, else back to the
-// root. With no siblings anywhere that reduces to "child, else root" --
-// the old walk exactly, which is why this change moves no behaviour and
-// the existing views are its oracle.
-//
-// A pool walk was the alternative and would have dropped the tree
-// dependency entirely. It also reorders scheduling by slot address rather
-// than by descent, which every view that pins a switch sequence would
-// have noticed. Keeping parent/child locality is worth more than dropping
-// a dependency the tree walk handles correctly anyway.
+// The next process in a pre-order walk of the process tree (GitHub issue
+// #437): first child, else next sibling, else the nearest ancestor's next
+// sibling, else back to the root. Each step costs handle checks, so a whole
+// walk costs the square of the live count; no tick may make one (#2154).
 private fn kernel_process_next_successor(guard: borrow ProcessRunGuard[lock], from: ProcessHandle,
                                          root: ProcessHandle)
         -> ProcessHandle {
@@ -7177,12 +7346,15 @@ fn kernel_process_online_mask() -> usize {
 // One affinity placement answer for a real process.
 fn kernel_process_cpu_allows_slot(guard: borrow ProcessRunGuard[lock], cpu: usize, slot: ProcessSlot)
         -> bool {
-    if (cpu >= KERNEL_MAX_CORES) { return false; }
-    let bit: {0..<KERNEL_MAX_CORES as usize} = cpu;
     // GitHub issue #831: no slot is special. The boot thread is kept on the
     // CPU that runs boot by its own mask, and PID 1 is placed like every
     // other process.
-    let mask: usize = scheduled_process_affinity_mask(guard, slot);
+    return kernel_process_mask_allows(scheduled_process_affinity_mask(guard, slot), cpu);
+}
+
+private fn kernel_process_mask_allows(mask: usize, cpu: usize) -> bool {
+    if (cpu >= KERNEL_MAX_CORES) { return false; }
+    let bit: {0..<KERNEL_MAX_CORES as usize} = cpu;
     if (mask == 0) {
         return (kernel_process_online_mask() & (1 << bit)) != 0;
     }
@@ -7376,6 +7548,7 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
 }
 
 must_use variant ProcessAffinityResult { Missing; Invalid; Mask(usize); }
+must_use variant ProcessAffinitySet { Missing; NotPermitted; Invalid; Set; }
 
 // Test-only spread rendezvous. Every access holds the process-run guard.
 // The handles retain generations: neither a recycled child nor another
@@ -7679,31 +7852,35 @@ fn kernel_process_affinity_get(pid: usize) -> ProcessAffinityResult
 // permits; here the permitted set is the CPUs the scheduler runs processes
 // on. The process moves at the next scheduling decision on the CPU it is
 // on -- a syscall return, or a tick taken from EL0 -- not at once.
-fn kernel_process_affinity_set(pid: usize, requested: usize)
-        -> ProcessAffinityResult !{unsafe} {
+// GitHub issue #2151: in Linux's order, the process is looked up, then the
+// caller's right to place it, then the mask.
+fn kernel_process_affinity_set(caller: borrow &ProcessCredentials,
+                               pid: usize, requested: usize)
+        -> ProcessAffinitySet !{unsafe} {
     let mask: usize = requested & kernel_process_online_mask();
-    if (mask == 0) { return ProcessAffinityResult::Invalid; }
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match kernel_process_affinity_slot(guard, pid) {
         ProcessSlotForPidResult::Missing => {
             process_run_unlock(guard);
-            return ProcessAffinityResult::Missing;
+            return ProcessAffinitySet::Missing;
         }
         ProcessSlotForPidResult::Found(found) => { found }
     };
-    // `mask` is already the requested set intersected with the online one,
-    // and a request naming no online CPU was refused above, so this can only
-    // fail if the two sets ever stop agreeing again.
-    if ((mask & kernel_process_online_mask()) == 0) {
+    if (process_may_place(caller, &scheduled_process_exec_of_slot(guard, slot).credentials)
+            == false) {
         process_run_unlock(guard);
-        return ProcessAffinityResult::Invalid;
+        return ProcessAffinitySet::NotPermitted;
+    }
+    if (mask == 0) {
+        process_run_unlock(guard);
+        return ProcessAffinitySet::Invalid;
     }
     // GitHub issue #686: a process pinned until its reap keeps its CPU.
     match scheduled_process_set_affinity_mask(guard, slot, mask) {
         ProcessAffinityWrite::Written => {}
         ProcessAffinityWrite::Pinned => {
             process_run_unlock(guard);
-            return ProcessAffinityResult::Invalid;
+            return ProcessAffinitySet::Invalid;
         }
     }
     let mut leave_this_cpu: bool = false;
@@ -7718,26 +7895,82 @@ fn kernel_process_affinity_set(pid: usize, requested: usize)
     }
     process_run_unlock(guard);
     if (leave_this_cpu) { kernel_process_request_reschedule(); }
-    return ProcessAffinityResult::Mask(mask);
+    return ProcessAffinitySet::Set;
 }
 
-private fn kernel_process_next_ready(guard: borrow ProcessRunGuard[lock], from: ProcessHandle, cpu: usize)
-        -> ProcessNextReadyResult {
+// The next process this CPU should run: of the Ready ones its mask queues
+// hold, the one that has been Ready longest and can be taken now. `from`, the
+// process being left, is never its own successor.
+//
+// GitHub issue #2513: a process that becomes Ready goes behind every process
+// that already is, so a waiting one only moves forward and no pattern of
+// wakes can pass it for ever. The idle loop asks here too. It used to take
+// the first Ready slot of the pool, so a sleeper that every tick woke in an
+// early slot was always preferred to one in a later slot.
+//
+// GitHub issue #2154: at most nine queues name this CPU, and only their
+// Ready processes are looked at. One that cannot be taken yet stands on a
+// stack a CPU has still to leave, or waits for a child's; there are never
+// more of either than CPUs are switching.
+private fn kernel_process_next_ready(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        from: ProcessSlot, cpu: usize) -> ProcessNextReadyResult {
+    if (cpu >= KERNEL_MAX_CORES) { return ProcessNextReadyResult::Missing; }
+    let bit: {0..<KERNEL_MAX_CORES as usize} = cpu;
     let activity_before: KernelActivity =
         kernel_activity_enter(KernelActivity::NextReady);
-    let mut root: ProcessHandle = kernel_process_chain_root(guard, from);
-    let mut cursor: ProcessHandle = from;
-    let mut remaining: usize = scheduled_process_pool_live_count() + 1;
-    while (remaining != 0) {
-        remaining = remaining - 1;
-        cursor = kernel_process_next_successor(guard, cursor, root);
-        if (scheduled_process_same_slot(cursor, from) == false &&
-            scheduled_process_state_of_locked(guard, cursor) == ProcessSlotState::Ready &&
-            kernel_process_cpu_allows_slot(guard, cpu, process_slot_of(cursor.pool_index)) &&
-            workload_busy_starve_skips(
-                scheduled_process_pid_of_handle(cursor)) == false) {
-            kernel_activity_leave(activity_before);
-            return ProcessNextReadyResult::Next(cursor);
+    let mut cursors: [usize; PROCESS_READY_QUEUES];
+    let mut stamps: [u64; PROCESS_READY_QUEUES];
+    for queue: usize in 0..<PROCESS_READY_QUEUES {
+        cursors[queue] = 0;
+        stamps[queue] = 0;
+        if (queue == 0 || (queue & (1 << bit)) != 0) {
+            let head: usize = guarded_ref(guard, process_queues.heads)[queue];
+            cursors[queue] = head;
+            if (head != 0) { stamps[queue] = process_queue_record(guard, head).ready_stamp; }
+        }
+    }
+    // Each turn passes one queued record, so it ends after the last one.
+    let mut looking: bool = true;
+    while (looking) {
+        let mut oldest: usize = PROCESS_READY_QUEUES;
+        let mut oldest_stamp: u64 = 0;
+        for queue: usize in 0..<PROCESS_READY_QUEUES {
+            if (cursors[queue] != 0 &&
+                (oldest == PROCESS_READY_QUEUES || stamps[queue] < oldest_stamp)) {
+                oldest = queue;
+                oldest_stamp = stamps[queue];
+            }
+        }
+        let chosen: usize = oldest;
+        if (chosen < PROCESS_READY_QUEUES) {
+            let link: usize = cursors[chosen];
+            let mut slot: ProcessSlot = process_slot_from_pool(link ^ 1);
+            let record = process_queue_record(guard, link);
+            let pid: usize = process_fixed_pid(&record.fixed);
+            let next: usize = record.queue_links[PROCESS_LANE_STATE].next;
+            if (process_slot_same(slot, from) == false &&
+                kernel_process_mask_allows(record.affinity_mask, cpu) &&
+                workload_busy_starve_skips(pid) == false) {
+                match scheduled_process_handle_of_slot(guard, slot) {
+                    ProcessHandleOfSlot::Absent => {}
+                    ProcessHandleOfSlot::Live(handle) => {
+                        if (scheduled_process_ready_takeable(guard, handle)) {
+                            kernel_activity_leave(activity_before);
+                            return ProcessNextReadyResult::Next(handle);
+                        }
+                        if (KERNEL_STALL_PROBES != 0) { stall_probe_refused(pid); }
+                    }
+                }
+            }
+            if (next == guarded_ref(guard, process_queues.heads)[chosen]) {
+                cursors[chosen] = 0;
+            } else {
+                cursors[chosen] = next;
+                stamps[chosen] = process_queue_record(guard, next).ready_stamp;
+            }
+        } else {
+            looking = false;
         }
     }
     kernel_activity_leave(activity_before);
@@ -7746,14 +7979,12 @@ private fn kernel_process_next_ready(guard: borrow ProcessRunGuard[lock], from: 
 
 // GitHub issue #245 generalized this from a fixed two-process Parent/Child
 // toggle to "whichever slot has a live child is playing the parent role".
-// That still only ever looked at ONE relative; the rotation above looks at
-// every live process, which is what a chain deeper than that one relative
-// requires.
+// That still only ever looked at ONE relative; the pick above takes any
+// Ready process this CPU may run, the one that waited longest first.
 // GitHub issue #479 Group B: ONE critical section, covering the walk and
 // the transition together. Two sections would not be a smaller version of
 // this -- selecting a successor under one lock and then finding it
-// claimed under another is a livelock, not a fix -- and the walk itself
-// reads the parent/sibling links that clone and child_exit splice.
+// claimed under another is a livelock, not a fix.
 //
 // The lock is released before this returns, and that is safe because the
 // switch is not performed here: this returns the incoming process's saved
@@ -7783,7 +8014,7 @@ fn kernel_process_schedule(current: borrow FrameRef[process, level],
     let span = preempt_span_begin();
     let mut from: ProcessHandle = current_task;
     let guard = process_run_lock();
-    match kernel_process_next_ready(guard, from, cpu_id()) {
+    match kernel_process_next_ready(guard, process_slot_of(from.pool_index), cpu_id()) {
         ProcessNextReadyResult::Missing => {
             process_run_unlock(guard);
             preempt_span_end(span);
@@ -7833,39 +8064,11 @@ private fn kernel_process_secondary_start_reserved(
             AddressSpaceActivationPrepareResult::Invalid => {
                 atomic_word_fetch_add(&kernel_process_start_refused_invalid, 1);
                 let guard = process_run_lock();
-                let ready = scheduled_process_yield(owner, running);
+                let ready = scheduled_process_yield(guard, owner, running);
                 scheduled_process_release(owner, ready);
                 process_run_unlock(guard);
                 preempt_span_end(span);
                 return ProcessSecondaryStart::Idle;
-            }
-            AddressSpaceActivationPrepareResult::RolloverNeeded => {
-                match world_stop_machine_begin(SCHEDULER_WORLD_STOP_SPINS) {
-                    MachineStopResult::Busy => {
-                        atomic_word_fetch_add(&kernel_process_start_refused_busy, 1);
-                        let guard = process_run_lock();
-                        let ready = scheduled_process_yield(owner, running);
-                        scheduled_process_release(owner, ready);
-                        process_run_unlock(guard);
-                        preempt_span_end(span);
-                        return ProcessSecondaryStart::Idle;
-                    }
-                    MachineStopResult::Partial(partial) => {
-                        machine_stop_partial_release(partial, &kernel_world_stop);
-                        atomic_word_fetch_add(&kernel_process_start_refused_partial, 1);
-                        let guard = process_run_lock();
-                        let ready = scheduled_process_yield(owner, running);
-                        scheduled_process_release(owner, ready);
-                        process_run_unlock(guard);
-                        preempt_span_end(span);
-                        return ProcessSecondaryStart::Idle;
-                    }
-                    MachineStopResult::Complete(stopped) => {
-                        if (asid_rollover_stopped(stopped)) {}
-                        machine_stop_release(stopped, &kernel_world_stop);
-                        return kernel_process_secondary_start_reserved(owner, running, span);
-                    }
-                }
             }
             AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                 let guard = process_run_lock();
@@ -7876,7 +8079,7 @@ private fn kernel_process_secondary_start_reserved(
                     scheduled_process_handle_matches(to) == false ||
                     scheduled_process_state_of_locked(guard, to) != ProcessSlotState::Running) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(owner, running);
+                    let ready = scheduled_process_yield(guard, owner, running);
                     scheduled_process_release(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
@@ -7886,7 +8089,7 @@ private fn kernel_process_secondary_start_reserved(
                         match process_resume_admit(guard, owner, running) {
                     ProcessResumeAdmission::Refused => {
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(owner, running);
+                        let ready = scheduled_process_yield(guard, owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -7900,7 +8103,7 @@ private fn kernel_process_secondary_start_reserved(
                 match process_image_commit_activation(owner, running, prepared) {
                     AddressSpaceActivationCommitResult::Invalid => {
                         process_resume_discard(admitted);
-                        let ready = scheduled_process_yield(owner, running);
+                        let ready = scheduled_process_yield(guard, owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -7942,57 +8145,74 @@ private fn kernel_process_secondary_start_reserved(
 }
 
 // An idle CPU that goes on idling beside a Ready process it may run and
-// could take. The walk above decides what to take; this asks the same
-// question independently -- every record, PID 1's included, by state, mask
-// and stack owner alone -- so a filter the walk should not have had shows
-// up by name. It found nothing to watch for until b1447bfb, where the walk
-// skipped PID 1 and init was left Ready on every four-core RPi5 run; the
-// evidence then took five instrumented board runs to collect.
+// could take. The Ready queues decide what to take; this asks the same
+// question independently -- the records of the pool, PID 1's included, by
+// state, mask and stack owner alone -- so a filter the choice should not have
+// had, or a Ready process on no queue, shows up by name. It found nothing to
+// watch for until b1447bfb, where the walk skipped PID 1 and init was left
+// Ready on every four-core RPi5 run; the evidence then took five instrumented
+// board runs to collect.
+//
+// A pass looks at KERNEL_IDLE_STARVATION_SLOTS slots and goes on from there
+// at the next one (GitHub issue #2154: every pass used to look at every
+// record, under the run lock). Once it has found a process it looks at that
+// one alone.
 //
 // A take can be refused for a moment (a reap waiting for a stack to be
 // released), so only the same pid left for KERNEL_IDLE_STARVATION_PASSES
 // consecutive empty passes on this CPU is reported, once per boot.
 const KERNEL_IDLE_STARVATION_PASSES: usize = 256;
+const KERNEL_IDLE_STARVATION_SLOTS: usize = 4;
 // Per CPU (#704): reached only with the CpuHere a preempt_off block mints.
 struct per_cpu IdleStarvation {
     private pid: usize;
     private passes: usize;
+    private slot: usize;
 }
 private let mut kernel_idle_starvation: [IdleStarvation; KERNEL_MAX_CORES];
 private let mut kernel_idle_starvation_reported: AtomicWord;
+
+// The pid in this slot when it is Ready, may run here and is on no stack;
+// else 0.
+private fn kernel_process_idle_left_at(guard: borrow ProcessRunGuard[process_run],
+                                       cpu: usize, slot: ProcessSlot) -> usize !{unsafe} {
+    match scheduled_process_record_locked(guard, slot) {
+        ProcessRecordLookup::Absent => { return 0; }
+        ProcessRecordLookup::Found(found) => {
+            let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+            if (process_state_kind(&record.state) != ProcessSlotState::Ready ||
+                record.stack_owner_cpu != PROCESS_STACK_UNOWNED) { return 0; }
+            let pid: usize = process_fixed_pid(&record.fixed);
+            if (kernel_process_cpu_allows_slot(guard, cpu, slot) == false) { return 0; }
+            return pid;
+        }
+    }
+}
 
 private fn kernel_process_idle_starvation_note(
         guard: borrow ProcessRunGuard[process_run]) !{unsafe} {
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
+    if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return; }
+    let mut passes: usize = 0;
     let mut left: usize = 0;
-    let mut cursor = scheduled_process_first_slot();
-    let mut walking: bool = true;
-    while (walking) {
-        match cursor {
-            ProcessSlotCursor::Done => { walking = false; }
-            ProcessSlotCursor::At(slot) => {
-                if (left == 0 &&
-                    scheduled_process_record_state_locked(guard, slot) ==
-                        ProcessSlotState::Ready &&
-                    kernel_process_cpu_allows_slot(guard, raw_cpu, slot)) {
-                    match scheduled_process_record_locked(guard, slot) {
-                        ProcessRecordLookup::Absent => {}
-                        ProcessRecordLookup::Found(found) => {
-                            let record: &mut ProcessRecord =
-                                scheduled_process_record_found(found, guard);
-                            if (record.stack_owner_cpu == PROCESS_STACK_UNOWNED) {
-                                left = process_fixed_pid(&record.fixed);
-                            }
-                        }
+    preempt_off (here) {
+        let mut slot: usize = kernel_idle_starvation[here].slot;
+        if (kernel_idle_starvation[here].pid != 0) {
+            left = kernel_process_idle_left_at(guard, raw_cpu, process_slot_from_pool(slot));
+        } else {
+            for look: usize in 0..<KERNEL_IDLE_STARVATION_SLOTS {
+                if (left == 0) {
+                    if (slot == 0) { slot = process_pool_first_slot(); }
+                    else { slot = process_pool_next_slot(slot); }
+                    if (slot != 0) {
+                        left = kernel_process_idle_left_at(
+                            guard, raw_cpu, process_slot_from_pool(slot));
                     }
                 }
-                cursor = scheduled_process_next_slot(slot);
             }
+            kernel_idle_starvation[here].slot = slot;
         }
-    }
-    let mut passes: usize = 0;
-    preempt_off (here) {
         if (left == 0 || left != kernel_idle_starvation[here].pid) {
             kernel_idle_starvation[here].pid = left;
             kernel_idle_starvation[here].passes = 0;
@@ -8070,59 +8290,39 @@ fn kernel_process_secondary_start() -> ProcessSecondaryStart {
     }
     let activity_before: KernelActivity =
         kernel_activity_enter(KernelActivity::SecondaryStart);
-    let mut cursor = scheduled_process_first_slot();
-    let mut walking: bool = true;
-    while (walking) {
-        match cursor {
-            ProcessSlotCursor::Done => { walking = false; }
-            ProcessSlotCursor::At(slot) => {
-                // PID 1 is a pooled process since #831, and every idle loop
-                // takes it like any other process its mask allows (#775).
-                // It used to be
-                // skipped here, which left PID 1 Ready and never run once
-                // #611 put init's children on peers: a child that exits on a
-                // peer leaves its parent Ready rather than starting it, and
-                // an idle core 0 then never took it, so init stopped
-                // reaping and respawning (four-core RPi5, every run).
-                // The last test is #572's starvation control, false on
-                // every boot a debugger did not arm.
-                if (scheduled_process_record_state_locked(guard, slot) ==
-                        ProcessSlotState::Ready &&
-                    kernel_process_cpu_allows_slot(guard, cpu_id(), slot) &&
-                    workload_busy_starve_skips(
-                        scheduled_process_record_pid_locked(guard, slot)) == false) {
-                    match scheduled_process_ready_take_slot(guard, slot) {
-                        ScheduledProcessReadyTakeResult::Missing => {
-                            if (KERNEL_STALL_PROBES != 0) { stall_probe_refused(scheduled_process_record_pid_locked(guard, slot)); }
+    // The same choice as an ordinary switch makes (GitHub issue #2513), PID 1
+    // included (#775, #831): an idle core 0 has to take init when a child's
+    // exit on a peer left it Ready.
+    match kernel_process_next_ready(guard, process_slot_none(), cpu_id()) {
+        ProcessNextReadyResult::Missing => {}
+        ProcessNextReadyResult::Next(to) => {
+            match scheduled_process_ready_take(guard, to) {
+                ScheduledProcessReadyTakeResult::Missing => {}
+                ScheduledProcessReadyTakeResult::Ready(resources) => {
+                    let (owner, ready) = resources;
+                    // GitHub issue #874: name the claim before the
+                    // unlock, for a world stop in the window. One
+                    // region, so the clear names the CPU the set did
+                    // (#981).
+                    // The successor's span outlives the region: it
+                    // ends at the resume (#1323).
+                    let span = preempt_span_begin();
+                    preempt_off (cpu) {
+                        let running = scheduled_process_start_observed(guard, owner, ready, cpu);
+                        if (first_start) {
+                            atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
                         }
-                        ScheduledProcessReadyTakeResult::Ready(resources) => {
-                            let (owner, ready) = resources;
-                            // GitHub issue #874: name the claim before the
-                            // unlock, for a world stop in the window. One
-                            // region, so the clear names the CPU the set did
-                            // (#981).
-                            // The successor's span outlives the region: it
-                            // ends at the resume (#1323).
-                            let span = preempt_span_begin();
-                            preempt_off (cpu) {
-                                let running = scheduled_process_start_observed(guard, owner, ready, cpu);
-                                if (first_start) {
-                                    atomic_word_store(&scheduled_process_peer_dispatch_enabled, 1);
-                                }
-                                let claim = kernel_process_claim_begin(
-                                    cpu, process_fixed_pid(&scheduled_process_record_owned(owner).fixed));
-                                kernel_activity_leave(activity_before);
-                                process_run_unlock(guard);
-                                let started: ProcessSecondaryStart =
-                                    kernel_process_secondary_start_reserved(
-                                        owner, running, span);
-                                kernel_process_claim_end(cpu, claim);
-                                return started;
-                            }
-                        }
+                        let claim = kernel_process_claim_begin(
+                            cpu, process_fixed_pid(&scheduled_process_record_owned(owner).fixed));
+                        kernel_activity_leave(activity_before);
+                        process_run_unlock(guard);
+                        let started: ProcessSecondaryStart =
+                            kernel_process_secondary_start_reserved(
+                                owner, running, span);
+                        kernel_process_claim_end(cpu, claim);
+                        return started;
                     }
                 }
-                cursor = scheduled_process_next_slot(slot);
             }
         }
     }
@@ -8136,7 +8336,7 @@ private fn kernel_process_schedule_cancel_reserved(
         owner: sink ScheduledProcessOwner[process],
         running: sink ScheduledProcessState[process, ProcessState::Running]) {
     let guard = process_run_lock();
-    let ready = scheduled_process_yield(owner, running);
+    let ready = scheduled_process_yield(guard, owner, running);
     scheduled_process_release(owner, ready);
     process_run_unlock(guard);
 }
@@ -8155,27 +8355,6 @@ private fn kernel_process_schedule_reserved(
                 preempt_span_end(span);
                 return FrameSwitch::Stay;
             }
-            AddressSpaceActivationPrepareResult::RolloverNeeded => {
-                match world_stop_machine_begin(SCHEDULER_WORLD_STOP_SPINS) {
-                    MachineStopResult::Busy => {
-                        kernel_process_schedule_cancel_reserved(owner, running);
-                        preempt_span_end(span);
-                        return FrameSwitch::Stay;
-                    }
-                    MachineStopResult::Partial(partial) => {
-                        machine_stop_partial_release(partial, &kernel_world_stop);
-                        kernel_process_schedule_cancel_reserved(owner, running);
-                        preempt_span_end(span);
-                        return FrameSwitch::Stay;
-                    }
-                    MachineStopResult::Complete(stopped) => {
-                        if (asid_rollover_stopped(stopped)) {}
-                        machine_stop_release(stopped, &kernel_world_stop);
-                        return kernel_process_schedule_reserved(
-                            from, owner, running, current, span, admission);
-                    }
-                }
-            }
             AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                 let guard = process_run_lock();
                 let mut to: ProcessHandle = {
@@ -8192,7 +8371,7 @@ private fn kernel_process_schedule_reserved(
                     scheduled_process_handle_matches(to) == false ||
                     scheduled_process_state_of_locked(guard, to) != ProcessSlotState::Running) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(owner, running);
+                    let ready = scheduled_process_yield(guard, owner, running);
                     scheduled_process_release(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
@@ -8202,7 +8381,7 @@ private fn kernel_process_schedule_reserved(
                         match process_resume_admit_scheduled(guard, owner, running, admission) {
                     ProcessResumeAdmission::Refused => {
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(owner, running);
+                        let ready = scheduled_process_yield(guard, owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -8214,26 +8393,38 @@ private fn kernel_process_schedule_reserved(
                     }
                 };
                 scheduled_process_record_live_locked(guard, from).saved_sp = frame_ref_address(current);
-                if (kernel_process_yield_handle(guard, from) == false) {
-                    process_resume_discard(admitted);
-                    process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(owner, running);
-                    scheduled_process_release(owner, ready);
-                    process_run_unlock(guard);
-                    preempt_span_end(span);
-                    return FrameSwitch::Stay;
-                }
-                match process_image_commit_activation(owner, running, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
+                match scheduled_process_running_take(guard, from) {
+                    ScheduledProcessRunningTakeResult::Missing => {
                         process_resume_discard(admitted);
-                        if (kernel_process_start_handle(guard, from, execution_cpu)) {}
-                        let ready = scheduled_process_yield(owner, running);
+                        process_image_cancel_activation(prepared);
+                        let ready = scheduled_process_yield(guard, owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
                         return FrameSwitch::Stay;
                     }
-                    AddressSpaceActivationCommitResult::Activated(_) => {}
+                    ScheduledProcessRunningTakeResult::Running(from_resources) => {
+                        let (from_owner, from_running) = from_resources;
+                        // GitHub issue #2026: the outgoing process stops being
+                        // Running only once the incoming root is installed. A
+                        // refused commit then has nothing to undo: this CPU
+                        // stands on the outgoing process's stack, where
+                        // scheduled_process_ready_take refuses to restart it.
+                        match process_image_commit_activation(owner, running, prepared) {
+                            AddressSpaceActivationCommitResult::Invalid => {
+                                scheduled_process_release(from_owner, from_running);
+                                process_resume_discard(admitted);
+                                let ready = scheduled_process_yield(guard, owner, running);
+                                scheduled_process_release(owner, ready);
+                                process_run_unlock(guard);
+                                preempt_span_end(span);
+                                return FrameSwitch::Stay;
+                            }
+                            AddressSpaceActivationCommitResult::Activated(_) => {}
+                        }
+                        let from_ready = scheduled_process_yield(guard, from_owner, from_running);
+                        scheduled_process_release(from_owner, from_ready);
+                    }
                 }
                 execution_current_set_handle(guard, execution_cpu, to);
                 profile_timeline_schedule(
@@ -8274,8 +8465,8 @@ private fn kernel_process_schedule_reserved(
 // Activate the process that is already logically current. Clone installs its
 // child state before returning through the copied frame, and clone rollback
 // restores the parent before discarding the unfinished child; neither path
-// needs a target reservation, but both still need rollover outside the run
-// lock and a revalidation immediately before TTBR0 changes.
+// needs a target reservation, but both revalidate the process immediately
+// before TTBR0 changes.
 must_use variant CurrentRootActivationResult { Invalid; Activated; }
 
 fn kernel_process_activate_current_root(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running]) -> CurrentRootActivationResult {
@@ -8285,39 +8476,9 @@ fn kernel_process_activate_current_root(current_authority: borrow ProcessCurrent
         }
     };
     let mut current: ProcessHandle = current_task;
-    // GitHub issue #632: as in kernel_process_activate_stable_root, a
-    // rollover that cannot stop the world at once is waited out and retried.
-    // A fork child makes this activation before its first return to EL0.
-    // #584's long churn run fail-stopped here on a Partial stop at the first
-    // ASID wrap after a DDB reading, on QEMU and RPi5, once exec no longer did.
-    if (atomic_word_load(&kernel_process_clone_rollover_busy_injections) != 0) {
-        asid_force_rollover_needed();
-    }
-    let mut injected_busy: usize = 0;
-    while (true) {
     match process_image_prepare_current_activation(current_authority) {
         AddressSpaceActivationPrepareResult::Invalid => {
             return CurrentRootActivationResult::Invalid;
-        }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => {
-            if (kernel_process_rollover_injection_take(&kernel_process_clone_rollover_busy_injections)) {
-                injected_busy = injected_busy + 1;
-                kernel_process_rollover_backoff();
-                continue;
-            }
-            match world_stop_machine_begin(SCHEDULER_WORLD_STOP_SPINS) {
-                MachineStopResult::Busy => {
-                    kernel_process_rollover_backoff();
-                }
-                MachineStopResult::Partial(partial) => {
-                    machine_stop_partial_release(partial, &kernel_world_stop);
-                    kernel_process_rollover_backoff();
-                }
-                MachineStopResult::Complete(stopped) => {
-                    if (asid_rollover_stopped(stopped)) {}
-                    machine_stop_release(stopped, &kernel_world_stop);
-                }
-            }
         }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             let guard = process_run_lock();
@@ -8338,46 +8499,22 @@ fn kernel_process_activate_current_root(current_authority: borrow ProcessCurrent
             }
             let committed: AddressSpaceActivationCommitResult = process_image_commit_current_activation(current_authority, prepared);
             process_run_unlock(guard);
-            if (injected_busy != 0) {
-                kernel_boot_log("asid rollover: clone activation retried ");
-                uart_put_udec(injected_busy);
-                kernel_boot_log(" busy world stops, then rolled over\n");
-            }
             match committed {
-                AddressSpaceActivationCommitResult::Activated(_) => { return CurrentRootActivationResult::Activated; }
+                AddressSpaceActivationCommitResult::Activated(_) => {}
                 AddressSpaceActivationCommitResult::Invalid => { return CurrentRootActivationResult::Invalid; }
             }
+            return CurrentRootActivationResult::Activated;
         }
     }
-    }
-    return CurrentRootActivationResult::Invalid;
 }
 
 // Activate a root while the current process remains fixed in non-preemptible
 // EL1. Unlike a scheduler handoff, no Ready target exists to reserve: callers
 // use this before tearing down a different root or to restore the already-
-// current Running process around kernel-only work. Rollover still requires a
-// complete world stop. Once teardown depends on this switch there is no safe
-// userspace return on failure, so the existing syscall fail-stop is explicit.
-// GitHub issue #632: a rollover this core cannot stop the world for is
-// retried, not fatal. Busy means another core holds the world stop -- very
-// likely rolling the same counter over, after which the retried preparation
-// simply finds a current generation. Partial means a core did not
-// acknowledge in time; it has been released and asked again. Either used to
-// fail-stop the whole kernel, which #584's long churn run hit on RPi5 at the
-// ASID counter's first wrap during a real workload: exec is the one caller
-// with no scheduler to hand the work back to, and it has already committed
-// the new image, so it cannot fail either.
-//
-// The wait between attempts leaves this core's interrupt mask as it is, so
-// it must be entered with interrupts open, as the syscall paths are (user_entry.S
-// unmasks IRQs before dispatch):
-// then it answers the other core's stop request while it waits. Two cores
-// retrying with interrupts masked would time each other out forever
-// (GitHub issue #641, WorldStopRetry.tla variant maskedbackoff); nothing
-// rejects that shape statically yet. A caller holding a ranked lock cannot
-// begin the stop at all (world_stop_machine_begin's rank). The wait differs
-// per core so two cores that both retry do not keep meeting.
+// current Running process around kernel-only work. Once teardown depends on
+// this switch there is no safe userspace return on failure, so the existing
+// syscall fail-stop is explicit. Only a root that is not live fails: an ASID
+// rollover waits for no other core (GitHub issues #632, #1738).
 fn kernel_process_activate_root_here() {
     match process_running_here() {
         ProcessRunningHere::Idle => { process_image_activate_boot_root(); }
@@ -8390,124 +8527,36 @@ fn kernel_process_activate_root_here() {
 
 fn kernel_process_activate_stable_root(
         current_authority: borrow ProcessCurrent[source, ProcessState::Running]) {
-    let mut activating: bool = true;
-    let mut injected_busy: usize = 0;
-    if (atomic_word_load(&kernel_process_rollover_busy_injections) != 0) {
-        asid_force_rollover_needed();
-    }
-    while (activating) {
-        match process_image_prepare_current_activation(current_authority) {
-            AddressSpaceActivationPrepareResult::Invalid => {
-                kernel_invariant_stop();
-            }
-            AddressSpaceActivationPrepareResult::RolloverNeeded => {
-                if (kernel_process_rollover_injection_take(&kernel_process_rollover_busy_injections)) {
-                    injected_busy = injected_busy + 1;
-                    kernel_process_rollover_backoff();
-                    continue;
-                }
-                match world_stop_machine_begin(SCHEDULER_WORLD_STOP_SPINS) {
-                    MachineStopResult::Busy => {
-                        atomic_word_fetch_add(&kernel_process_stable_retry_busy, 1);
-                        kernel_process_rollover_backoff();
-                    }
-                    MachineStopResult::Partial(partial) => {
-                        machine_stop_partial_release(partial, &kernel_world_stop);
-                        atomic_word_fetch_add(&kernel_process_stable_retry_partial, 1);
-                        kernel_process_rollover_backoff();
-                    }
-                    MachineStopResult::Complete(stopped) => {
-                        if (asid_rollover_stopped(stopped)) {}
-                        machine_stop_release(stopped, &kernel_world_stop);
-                    }
-                }
-            }
-            AddressSpaceActivationPrepareResult::Prepared(prepared) => {
-                match process_image_commit_current_activation(current_authority, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
-                        kernel_invariant_stop();
-                    }
-                    AddressSpaceActivationCommitResult::Activated(_) => {}
-                }
-                activating = false;
-                if (injected_busy != 0) {
-                    kernel_boot_log("asid rollover: activation retried ");
-                    uart_put_udec(injected_busy);
-                    kernel_boot_log(" busy world stops, then rolled over\n");
-                }
+    match process_image_prepare_current_activation(current_authority) {
+        AddressSpaceActivationPrepareResult::Invalid => {
+            kernel_invariant_stop();
+        }
+        AddressSpaceActivationPrepareResult::Prepared(prepared) => {
+            match process_image_commit_current_activation(current_authority, prepared) {
+                AddressSpaceActivationCommitResult::Invalid => { kernel_invariant_stop(); }
+                AddressSpaceActivationCommitResult::Activated(_) => {}
             }
         }
     }
 }
 
 // The synthetic-image consumer has a real reserved owner, not a current
-// witness. Keep the same stopped-ASID retry protocol and IRQ-open back-off.
+// witness.
 #[test_only]
 fn kernel_process_activate_stable_owned_root(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running]) {
-    let mut activating: bool = true;
-    let mut injected_busy: usize = 0;
-    if (atomic_word_load(&kernel_process_rollover_busy_injections) != 0) {
-        asid_force_rollover_needed();
-    }
-    while (activating) {
-        match process_image_prepare_activation(owner, running) {
-            AddressSpaceActivationPrepareResult::Invalid => {
-                kernel_invariant_stop();
-            }
-            AddressSpaceActivationPrepareResult::RolloverNeeded => {
-                if (kernel_process_rollover_injection_take(&kernel_process_rollover_busy_injections)) {
-                    injected_busy = injected_busy + 1;
-                    kernel_process_rollover_backoff();
-                    continue;
-                }
-                match world_stop_machine_begin(SCHEDULER_WORLD_STOP_SPINS) {
-                    MachineStopResult::Busy => {
-                        atomic_word_fetch_add(&kernel_process_stable_retry_busy, 1);
-                        kernel_process_rollover_backoff();
-                    }
-                    MachineStopResult::Partial(partial) => {
-                        machine_stop_partial_release(partial, &kernel_world_stop);
-                        atomic_word_fetch_add(&kernel_process_stable_retry_partial, 1);
-                        kernel_process_rollover_backoff();
-                    }
-                    MachineStopResult::Complete(stopped) => {
-                        if (asid_rollover_stopped(stopped)) {}
-                        machine_stop_release(stopped, &kernel_world_stop);
-                    }
-                }
-            }
-            AddressSpaceActivationPrepareResult::Prepared(prepared) => {
-                match process_image_commit_activation(owner, running, prepared) {
-                    AddressSpaceActivationCommitResult::Invalid => {
-                        kernel_invariant_stop();
-                    }
-                    AddressSpaceActivationCommitResult::Activated(_) => {}
-                }
-                activating = false;
-                if (injected_busy != 0) {
-                    kernel_boot_log("asid rollover: activation retried ");
-                    uart_put_udec(injected_busy);
-                    kernel_boot_log(" busy world stops, then rolled over\n");
-                }
+    match process_image_prepare_activation(owner, running) {
+        AddressSpaceActivationPrepareResult::Invalid => {
+            kernel_invariant_stop();
+        }
+        AddressSpaceActivationPrepareResult::Prepared(prepared) => {
+            match process_image_commit_activation(owner, running, prepared) {
+                AddressSpaceActivationCommitResult::Invalid => { kernel_invariant_stop(); }
+                AddressSpaceActivationCommitResult::Activated(_) => {}
             }
         }
     }
-}
-
-// About (cpu + 1) x 100 microseconds of the generic counter.
-// GitHub issue #809: the back-off waits for the other cores to take the
-// stop's interrupt and leave; with IRQs masked here as well, two cores
-// retrying time each other out forever (WorldStopRetry.tla, variant
-// maskedbackoff). requires_irq_unmasked makes reaching it from an interrupt
-// or exception root, under an IRQ-masking guard, or after a bare
-// disable_irq a compile error.
-fn kernel_process_rollover_backoff() !{requires_irq_unmasked} {
-    let ticks: u64 = (counter_frequency() / 10000) * ((cpu_id() + 1) as u64);
-    let start: u64 = counter_read();
-    #[expect(wall_clock_hold, reason = "a deliberate per-core backoff measured in wall time, not a rendezvous")]
-    while (counter_read() - start < ticks) {}
 }
 
 // GitHub issue #244: distinguishes "no child at all" (wait4 should fail
@@ -9553,10 +9602,12 @@ fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
         return 3;
     }
 
-    match kernel_process_affinity_set(pid, 1 << target) {
-        ProcessAffinityResult::Mask(mask) => {}
-        ProcessAffinityResult::Invalid => { return 4; }
-        ProcessAffinityResult::Missing => { return 4; }
+    let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
+    match kernel_process_affinity_set(&kernel_ids, pid, 1 << target) {
+        ProcessAffinitySet::Set => {}
+        ProcessAffinitySet::NotPermitted => { return 4; }
+        ProcessAffinitySet::Invalid => { return 4; }
+        ProcessAffinitySet::Missing => { return 4; }
     }
     let switches_taken: usize = el1_preempt_switches_read();
     el1_preempt_window_open(pid);
@@ -9606,7 +9657,7 @@ private fn kernel_process_syscall_return_schedule(current: borrow FrameRef[proce
 // Publishing Blocked before returning the next runnable frame closes the
 // otherwise-lost wakeup window between checking the ring and sleeping.
 //
-// The successor is chosen BEFORE the block, because the rotation only
+// The successor is chosen BEFORE the block, because the pick only
 // returns Ready processes and the caller is about to stop being one.
 //
 // Both blockers used to name their successor structurally -- UART blocking
@@ -9902,7 +9953,7 @@ private fn kernel_process_block_current(current: borrow FrameRef[process, level]
     let span = preempt_span_begin();
     let mut from: ProcessHandle = current_task;
     let guard = process_run_lock();
-    match kernel_process_next_ready(guard, from, cpu_id()) {
+    match kernel_process_next_ready(guard, process_slot_of(from.pool_index), cpu_id()) {
         ProcessNextReadyResult::Missing => {
             let idle: bool = kernel_process_block_to_idle(
                 guard, from, current, reason, trace_aux);
@@ -9949,27 +10000,6 @@ private fn kernel_process_block_reserved(
                 preempt_span_end(span);
                 return BlockSwitch::Retry;
             }
-            AddressSpaceActivationPrepareResult::RolloverNeeded => {
-                match world_stop_machine_begin(SCHEDULER_WORLD_STOP_SPINS) {
-                    MachineStopResult::Busy => {
-                        kernel_process_schedule_cancel_reserved(owner, running);
-                        preempt_span_end(span);
-                        return BlockSwitch::Retry;
-                    }
-                    MachineStopResult::Partial(partial) => {
-                        machine_stop_partial_release(partial, &kernel_world_stop);
-                        kernel_process_schedule_cancel_reserved(owner, running);
-                        preempt_span_end(span);
-                        return BlockSwitch::Retry;
-                    }
-                    MachineStopResult::Complete(stopped) => {
-                        if (asid_rollover_stopped(stopped)) {}
-                        machine_stop_release(stopped, &kernel_world_stop);
-                        return kernel_process_block_reserved(
-                            from, owner, running, current, reason, trace_aux, span);
-                    }
-                }
-            }
             AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                 let guard = process_run_lock();
                 let mut to: ProcessHandle = {
@@ -9986,7 +10016,7 @@ private fn kernel_process_block_reserved(
                     scheduled_process_handle_matches(to) == false ||
                     scheduled_process_state_of_locked(guard, to) != ProcessSlotState::Running) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(owner, running);
+                    let ready = scheduled_process_yield(guard, owner, running);
                     scheduled_process_release(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
@@ -10001,7 +10031,7 @@ private fn kernel_process_block_reserved(
                 // which a local interrupt mask cannot promise.
                 if (kernel_process_block_would_miss(guard, from, reason)) {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(owner, running);
+                    let ready = scheduled_process_yield(guard, owner, running);
                     scheduled_process_release(owner, ready);
                     process_run_unlock(guard);
                     preempt_span_end(span);
@@ -10011,7 +10041,7 @@ private fn kernel_process_block_reserved(
                         match process_resume_admit(guard, owner, running) {
                     ProcessResumeAdmission::Refused => {
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(owner, running);
+                        let ready = scheduled_process_yield(guard, owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -10027,7 +10057,7 @@ private fn kernel_process_block_reserved(
                     ScheduledProcessRunningTakeResult::Missing => {
                         process_resume_discard(admitted);
                         process_image_cancel_activation(prepared);
-                        let ready = scheduled_process_yield(owner, running);
+                        let ready = scheduled_process_yield(guard, owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -10070,7 +10100,7 @@ private fn kernel_process_block_reserved(
                                 }
                             }
                         }
-                        let ready = scheduled_process_yield(owner, running);
+                        let ready = scheduled_process_yield(guard, owner, running);
                         scheduled_process_release(owner, ready);
                         process_run_unlock(guard);
                         preempt_span_end(span);
@@ -10676,27 +10706,50 @@ fn kernel_process_current_set_umask(
 
 // GitHub issue #1176: the current process's ids; root when no process
 // is current (the kernel's own boot-time calls).
-fn kernel_process_current_credentials(
-        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running])
-        -> ProcessCredentials {
+fn kernel_process_current_credentials() -> ProcessCredentials {
+    let mut ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
-        ProcessCurrentRead::Running(_) => {
-            return scheduled_process_identity_current(current_authority).credentials;
+        ProcessCurrentRead::Running(current_task) => {
+            let guard = process_run_lock();
+            ids = scheduled_process_exec_live_locked(guard, current_task).credentials;
+            process_run_unlock(guard);
         }
     }
-    let mut root: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
-    return root;
+    return ids;
 }
 
-fn kernel_process_current_set_credentials(
-        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        credentials: ProcessCredentials) {
+// GitHub issue #2151: may the caller act on the whole machine? There are no
+// capability sets: an effective uid of 0 stands for every one of them, which
+// is what Linux's root-compatible rules give (CAP_SYS_BOOT, CAP_SYS_NICE,
+// CAP_SYS_RESOURCE, CAP_KILL here).
+fn kernel_process_current_privileged() -> bool {
+    return kernel_process_current_credentials().euid == 0;
+}
+
+// Linux's kill_ok_by_cred (kernel/signal.c).
+private fn process_may_signal(sender: borrow &ProcessCredentials,
+                              target: borrow &ProcessCredentials) -> bool {
+    return sender.euid == 0 ||
+        sender.euid == target.suid || sender.euid == target.ruid ||
+        sender.ruid == target.suid || sender.ruid == target.ruid;
+}
+
+// Linux's check_same_owner, or CAP_SYS_NICE (kernel/sched/syscalls.c).
+private fn process_may_place(caller: borrow &ProcessCredentials,
+                             target: borrow &ProcessCredentials) -> bool {
+    return caller.euid == 0 ||
+        caller.euid == target.euid || caller.euid == target.ruid;
+}
+
+fn kernel_process_current_set_credentials(credentials: ProcessCredentials) {
     match kernel_process_current_read() {
         ProcessCurrentRead::Idle => {}
-        ProcessCurrentRead::Running(_) => {
-            scheduled_process_identity_current(current_authority).credentials =
+        ProcessCurrentRead::Running(current_task) => {
+            let guard = process_run_lock();
+            scheduled_process_exec_live_locked(guard, current_task).credentials =
                 credentials;
+            process_run_unlock(guard);
         }
     }
 }
@@ -10717,13 +10770,15 @@ fn kernel_process_current_set_signal_altstack(
 //
 // Each record's own timer (itimer_real_* above), fired by the tick:
 // kernel_process_itimer_due is the earliest armed due time of any record,
-// 0 when none is armed. It is lowered under the run lock by every arm and
-// recomputed by the walk that fires; a disarm leaves it as it was, which
-// costs one walk that finds nothing due, never a missed expiry.
+// or a time before it, 0 when none is armed. It is lowered under the run lock
+// by every arm and computed again by the tick that fires; a disarm leaves it
+// as it was, which costs one look that finds nothing due, never a missed
+// expiry.
 //
 // Current limitations (2026-10-29):
-// - THE WALK IS OVER EVERY RECORD, as the pipe and UART TX wakes are, and
-//   runs only when something is due. Resolution is the tick (1/64 s).
+// - The armed timers wait on their own wheel (process_queues, GitHub issue
+//   #2154), so a tick looks at those of the present period and not at every
+//   process. Resolution is the tick (1/64 s).
 // - ITIMER_VIRTUAL and ITIMER_PROF do not exist (setitimer answers EINVAL).
 private let mut kernel_process_itimer_due: AtomicU64Cell;
 
@@ -10754,7 +10809,10 @@ fn kernel_process_current_itimer_real_swap(
         record.itimer_real_due = timer.due;
         record.itimer_real_interval_ticks = timer.interval_ticks;
         record.itimer_real_interval_us = timer.interval_us;
+        process_queue_remove(guard, PROCESS_LANE_ITIMER, process_slot_of(current_task.pool_index));
         if (timer.due != 0) {
+            process_wheel_insert(guard, PROCESS_WHEEL_ITIMER, PROCESS_LANE_ITIMER,
+                                 process_slot_of(current_task.pool_index), timer.due);
             let earliest: u64 = atomic_u64_cell_load(&kernel_process_itimer_due);
             if (earliest == 0 || timer.due < earliest) {
                 atomic_u64_cell_store(&kernel_process_itimer_due, timer.due);
@@ -10775,69 +10833,101 @@ fn kernel_process_itimer_fire_if_due() !{interrupt, unsafe} {
     if (counter_read() < due) { return; }
     let guard = process_run_lock();
     let now: u64 = counter_read();
-    let mut next_due: u64 = 0;
-    let mut cursor = scheduled_process_first_slot();
-    let mut walking: bool = true;
-    while (walking) {
-        match cursor {
-            ProcessSlotCursor::Done => { walking = false; }
-            ProcessSlotCursor::At(slot) => {
-                let next = scheduled_process_next_slot(slot);
-                let state: ProcessSlotState =
-                    scheduled_process_record_state_locked(guard, slot);
-                match scheduled_process_record_locked(guard, slot) {
-                    ProcessRecordLookup::Absent => {}
-                    ProcessRecordLookup::Found(found) => {
-                        let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-                        let armed: u64 = record.itimer_real_due;
-                        if (state != ProcessSlotState::Free &&
-                            state != ProcessSlotState::Constructing &&
-                            state != ProcessSlotState::Exited &&
-                            state != ProcessSlotState::Reaping && armed != 0) {
-                            let mut rearmed: u64 = armed;
-                            if (now >= armed) {
-                                let interval: u64 = record.itimer_real_interval_ticks;
-                                rearmed = 0;
-                                if (interval != 0) {
-                                    // Missed periods are not queued: a standard
-                                    // signal does not queue either.
-                                    match u64_checked_add(armed, interval) {
-                                        CheckedU64::Overflow => {}
-                                        CheckedU64::Value(value) => { rearmed = value; }
-                                    }
-                                    if (rearmed != 0 && rearmed <= now) {
-                                        rearmed = 0;
-                                        match u64_checked_add(now, interval) {
-                                            CheckedU64::Overflow => {}
-                                            CheckedU64::Value(value) => { rearmed = value; }
-                                        }
-                                    }
-                                }
-                                record.itimer_real_due = rearmed;
-                                // The record is not used below: delivery makes its own view.
-                                match scheduled_process_handle_of_slot(guard, slot) {
-                                    ProcessHandleOfSlot::Absent => {}
-                                    ProcessHandleOfSlot::Live(handle) => {
-                                        match kernel_process_signal_deliver_to(
-                                                guard, handle, PROCESS_SIGALRM, 0) {
-                                            ProcessSignalSendResult::Missing => {}
-                                            ProcessSignalSendResult::Delivered => {}
-                                        }
-                                    }
-                                }
-                            }
-                            if (rearmed != 0 && (next_due == 0 || rearmed < next_due)) {
-                                next_due = rearmed;
-                            }
-                        }
-                    }
-                }
-                cursor = next;
-            }
+    let present: u64 = tick_wheel_period_of(now, timer_tick_period());
+    let first: u64 = tick_wheel_first(
+        guarded_ref(guard, process_queues.wheel_last)[PROCESS_WHEEL_ITIMER], present);
+    // Before any rearm: a timer due again in this period waits in its bucket.
+    if (present > guarded_ref(guard, process_queues.wheel_last)[PROCESS_WHEEL_ITIMER]) {
+        guarded_ref(guard, process_queues.wheel_last)[PROCESS_WHEEL_ITIMER] = present;
+    }
+    for step: usize in 0..<TICK_WHEEL_BUCKETS {
+        let at: u64 = first + (step as u64);
+        if (at <= present) {
+            kernel_process_itimer_fire_bucket(guard, tick_wheel_bucket(at), now);
         }
     }
-    atomic_u64_cell_store(&kernel_process_itimer_due, next_due);
+    let left: u64 = kernel_process_itimer_earliest(guard, tick_wheel_bucket(present));
+    atomic_u64_cell_store(&kernel_process_itimer_due,
+        process_wheel_next_due(guard, PROCESS_WHEEL_ITIMER, present, left));
     process_run_unlock(guard);
+}
+
+// The earliest timer in one bucket, 0 for none.
+private fn kernel_process_itimer_earliest(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        bucket: {0..<TICK_WHEEL_BUCKETS as usize}) -> u64 !{unsafe} {
+    let head: usize = guarded_ref(guard, process_queues.heads)[
+        process_wheel_queue(PROCESS_WHEEL_ITIMER, bucket)];
+    let mut earliest: u64 = 0;
+    let mut link: usize = head;
+    while (link != 0) {
+        let record = process_queue_record(guard, link);
+        if (earliest == 0 || record.itimer_real_due < earliest) {
+            earliest = record.itimer_real_due;
+        }
+        link = record.queue_links[PROCESS_LANE_ITIMER].next;
+        if (link == head) { link = 0; }
+    }
+    return earliest;
+}
+
+// Fire what is due in one bucket. A rearmed timer goes to the back of its new
+// bucket, so the walk ends at the entry that was last when it began.
+private fn kernel_process_itimer_fire_bucket(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        bucket: {0..<TICK_WHEEL_BUCKETS as usize}, now: u64) !{interrupt, unsafe} {
+    let mut link: usize = guarded_ref(guard, process_queues.heads)[
+        process_wheel_queue(PROCESS_WHEEL_ITIMER, bucket)];
+    if (link == 0) { return; }
+    let end: usize = process_queue_record(guard, link).queue_links[PROCESS_LANE_ITIMER].prev;
+    while (link != 0) {
+        let mut slot: ProcessSlot = process_slot_from_pool(link ^ 1);
+        let record = process_queue_record(guard, link);
+        let mut next: usize = 0;
+        if (link != end) { next = record.queue_links[PROCESS_LANE_ITIMER].next; }
+        let armed: u64 = record.itimer_real_due;
+        let state: ProcessSlotState = process_state_kind(&record.state);
+        if (state != ProcessSlotState::Ready && state != ProcessSlotState::Running &&
+            state != ProcessSlotState::Blocked) {
+            // A process that has ended takes no signal, so its timer is over.
+            process_queue_remove(guard, PROCESS_LANE_ITIMER, slot);
+        } else if (now >= armed) {
+            let interval: u64 = record.itimer_real_interval_ticks;
+            let mut rearmed: u64 = 0;
+            if (interval != 0) {
+                // Missed periods are not queued: a standard
+                // signal does not queue either.
+                match u64_checked_add(armed, interval) {
+                    CheckedU64::Overflow => {}
+                    CheckedU64::Value(value) => { rearmed = value; }
+                }
+                if (rearmed != 0 && rearmed <= now) {
+                    rearmed = 0;
+                    match u64_checked_add(now, interval) {
+                        CheckedU64::Overflow => {}
+                        CheckedU64::Value(value) => { rearmed = value; }
+                    }
+                }
+            }
+            record.itimer_real_due = rearmed;
+            process_queue_remove(guard, PROCESS_LANE_ITIMER, slot);
+            if (rearmed != 0) {
+                process_wheel_insert(guard, PROCESS_WHEEL_ITIMER, PROCESS_LANE_ITIMER,
+                                     slot, rearmed);
+            }
+            match scheduled_process_handle_of_slot(guard, slot) {
+                ProcessHandleOfSlot::Absent => {}
+                ProcessHandleOfSlot::Live(handle) => {
+                    match kernel_process_signal_deliver_to(
+                            guard, handle, PROCESS_SIGALRM, 0) {
+                        ProcessSignalSendResult::Missing => {}
+                        ProcessSignalSendResult::Delivered => {}
+                    }
+                }
+            }
+        }
+        link = next;
+    }
 }
 
 fn kernel_process_current_set_signal_action(
@@ -11524,28 +11614,57 @@ fn kernel_process_terminal_signal(
 // reports as si_pid (GitHub issue #894).
 fn kernel_process_signal_send(pid: usize, signum: usize, sender_pid: usize)
         -> ProcessSignalSendResult !{unsafe} {
+    let mut kernel_ids: ProcessCredentials = { 0, 0, 0, 0, 0, 0 };
+    match kernel_process_kill(&kernel_ids, pid, signum, sender_pid) {
+        ProcessKillResult::Missing => { return ProcessSignalSendResult::Missing; }
+        // Not an answer to uid 0.
+        ProcessKillResult::NotPermitted => { return ProcessSignalSendResult::Missing; }
+        ProcessKillResult::Delivered => { return ProcessSignalSendResult::Delivered; }
+    }
+}
+
+must_use variant ProcessKillResult {
+    Missing;
+    NotPermitted;
+    Delivered;
+}
+
+// kill(2) by a process with the ids `sender`. GitHub issue #2151: a target
+// that does not exist is Missing before the sender's right is asked, and
+// signal 0 asks for the right too, as Linux's check_kill_permission does.
+fn kernel_process_kill(sender: borrow &ProcessCredentials, pid: usize,
+                       signum: usize, sender_pid: usize)
+        -> ProcessKillResult !{unsafe} {
     // From the lookup to the delivery under one hold: see
     // scheduled_process_slot_for_pid_locked.
     let guard = process_run_lock();
     let mut slot: ProcessSlot = match scheduled_process_slot_for_pid_locked(guard, pid) {
         ProcessSlotForPidResult::Missing => {
             process_run_unlock(guard);
-            return ProcessSignalSendResult::Missing;
+            return ProcessKillResult::Missing;
         }
         ProcessSlotForPidResult::Found(found) => { found }
     };
+    if (process_may_signal(sender, &scheduled_process_exec_of_slot(guard, slot).credentials)
+            == false) {
+        process_run_unlock(guard);
+        return ProcessKillResult::NotPermitted;
+    }
     if (signum == 0) {
         process_run_unlock(guard);
-        return ProcessSignalSendResult::Delivered;
+        return ProcessKillResult::Delivered;
     }
-    let result = match scheduled_process_handle_of_slot(guard, slot) {
+    let sent = match scheduled_process_handle_of_slot(guard, slot) {
         ProcessHandleOfSlot::Absent => { ProcessSignalSendResult::Missing }
         ProcessHandleOfSlot::Live(handle) => {
             kernel_process_signal_deliver_to(guard, handle, signum, sender_pid)
         }
     };
     process_run_unlock(guard);
-    return result;
+    match sent {
+        ProcessSignalSendResult::Missing => { return ProcessKillResult::Missing; }
+        ProcessSignalSendResult::Delivered => { return ProcessKillResult::Delivered; }
+    }
 }
 
 fn kernel_process_block_deadline(current: borrow FrameRef[process, level])
@@ -11554,24 +11673,20 @@ fn kernel_process_block_deadline(current: borrow FrameRef[process, level])
         current, ProcessWaitReason::Deadline, 4);
 }
 
-// -- Per-CPU tick-wake lists (GitHub issue #829) ------------------------
+// -- Per-CPU tick-wake queues (GitHub issues #829, #2154) ----------------
 //
 // A process blocked on a wait that a tick ends -- a deadline (nanosleep,
 // clock_nanosleep, finite ppoll, rt_sigtimedwait) or a NetRx retry -- is
-// queued on the list of the core it blocked on, and THAT core's tick wakes
-// it. This is Linux's per-CPU timer base and FreeBSD's per-CPU callout
-// wheel in their simplest form: an intrusive singly linked list per core,
-// threaded through the two tick_wake fields of ProcessRecord, so the storage
-// is bounded by the records that exist and nothing is allocated to queue.
-//
-// It replaced one walk of every slot from core 0's tick alone: a long
-// core-0 mask (DDB, a masked probe) delayed every sleeper on every core,
-// and core 0 paid for all of them.
+// queued for the core it blocked on, and THAT core's tick wakes it. This is
+// Linux's per-CPU timer base and FreeBSD's per-CPU callout wheel in a simple
+// form: a deadline waits on the core's timer wheel, a retry on the core's
+// every-tick queue (process_queues). The storage is bounded by the records
+// that exist and nothing is allocated to queue.
 //
 // The discipline:
 // - Membership changes only under the process-run lock, and only in
-//   scheduled_process_block (queue) and scheduled_process_wake_ready
-//   (unlink), which both take the run guard as a parameter. A record is
+//   scheduled_process_block (queue) and process_ready_enqueue, which every
+//   wake passes; both take the run guard as a parameter. A record is
 //   therefore queued exactly while it is Blocked on such a wait, whichever
 //   waker ends it -- the tick, a signal, a fatal signal.
 // - A record is queued on the core that ran its block, which is always an
@@ -11581,21 +11696,23 @@ fn kernel_process_block_deadline(current: borrow FrameRef[process, level])
 //   Ready and nothing more, so the core that queued it wakes it on time and
 //   any core its mask allows then runs it -- Linux leaves an armed hrtimer
 //   on the base it was armed on for the same reason.
-// - kernel_process_tick_wake_due[core] is the earliest moment anything on
-//   that core's list is due: 0 for an empty list, 1 while a NetRx waiter is
-//   queued (every tick retries it), else the earliest deadline. Written
-//   only under the lock; the owning core's tick reads it without the lock
-//   to skip the lock when nothing is due. A value left low by a wake that
-//   was not the tick costs one extra walk, never a missed wake: every
-//   insert lowers it under the lock, and the walk recomputes it.
+// - A tick wakes an entry only when its deadline has passed, so no wait ends
+//   early, and it looks at every bucket whose period has begun since the last
+//   look, so the first tick after a deadline ends it.
+// - kernel_process_tick_wake_due[core] is a time before which nothing the
+//   core has queued is due: 0 for nothing queued, 1 while a retry is queued,
+//   else at most the earliest deadline. Written only under the lock; the
+//   owning core's tick reads it without the lock to skip the lock when
+//   nothing is due. A value that is too low costs one extra look, never a
+//   missed wake: every insert lowers it under the lock, and each look
+//   computes it again.
 //
-// Current limitations (2026-10-19):
+// Current limitations (2026-12-24):
 // - THE WAKE SOURCE FOR NETRX IS THE TICK. A frame arriving does not wake
-//   its waiter early; the next tick of the waiter's core retries it, as the
-//   single walk did. A device interrupt that wants to wake early walks the
-//   lists under the same lock -- membership is not tied to the waker's core.
-// - Unlink walks its core's list from the head, so it is linear in the
-//   sleepers queued on one core, which is a handful.
+//   its waiter early; the next tick of the waiter's core retries it. All the
+//   retries of a core are woken at every tick (#1957 removes them).
+// - A deadline more than 64 ticks away is looked at once per 64 ticks. If
+//   every sleeper of a core shares one bucket, one tick in 64 looks at all.
 
 private let mut kernel_process_tick_wake_due: [AtomicU64Cell; KERNEL_MAX_CORES];
 
@@ -11612,11 +11729,9 @@ private let mut kernel_process_tick_wake_due: [AtomicU64Cell; KERNEL_MAX_CORES];
 private let mut kernel_process_tick_wake_tick_now: [AtomicU64Cell; KERNEL_MAX_CORES];
 private let mut kernel_process_tick_wake_tick_before: [AtomicU64Cell; KERNEL_MAX_CORES];
 
-// The list heads and the watch, reached only under the run lock that already
-// orders the lists' links in the process records. Empty, until the first write,
-// reads as every list empty and no pid watched.
+// The watch, reached only under the run lock. Empty, until the first write,
+// reads as no pid watched.
 linear struct TickWakeLists[unit: usize] {
-    heads: [usize; KERNEL_MAX_CORES];
     watched_pid: usize;
     watched_core: usize;
     watched_first: bool;
@@ -11628,39 +11743,13 @@ private let mut tick_wake_store: TickWakeStore;
 
 private fn tick_wake_lists_retire(lists: sink TickWakeLists[0]) {}
 
+#[test_only]
 private fn tick_wake_lists_install(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) {
     if (place_is_full(guard, tick_wake_store.lists)) { return; }
-    let mut empty: TickWakeLists[0] = { { 0, 0, 0, 0 }, 0, 0, false };
+    let mut empty: TickWakeLists[0] = { 0, 0, false };
     match place_put(guard, tick_wake_store.lists, empty) {
         Place::Empty => {}
         Place::Full(previous) => { tick_wake_lists_retire(previous); }
-    }
-}
-
-private fn tick_wake_head_of(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                             core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    let mut head: usize = 0;
-    match place_take(guard, tick_wake_store.lists) {
-        Place::Empty => {}
-        Place::Full(taken) => {
-            let mut lists: TickWakeLists[0] = taken;
-            head = lists.heads[core];
-            let Place::Empty = place_put(guard, tick_wake_store.lists, lists);
-        }
-    }
-    return head;
-}
-
-private fn tick_wake_head_set(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                              core: {0..<KERNEL_MAX_CORES as usize}, head: usize) {
-    tick_wake_lists_install(guard);
-    match place_take(guard, tick_wake_store.lists) {
-        Place::Empty => {}
-        Place::Full(taken) => {
-            let mut lists: TickWakeLists[0] = taken;
-            lists.heads[core] = head;
-            let Place::Empty = place_put(guard, tick_wake_store.lists, lists);
-        }
     }
 }
 
@@ -11712,18 +11801,17 @@ private fn kernel_process_tick_wake_note(core: {0..<KERNEL_MAX_CORES as usize}, 
 // every tick (ppoll's socket wait, #1951) -- else its absolute deadline.
 private fn kernel_process_tick_wake_due_of(
         guard: borrow ProcessRunGuard[lock], slot: ProcessSlot) -> u64 !{unsafe} {
-    let reason: ProcessWaitReason =
-        scheduled_process_record_wait_reason_locked(guard, slot);
+    let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
+        ProcessRecordLookup::Absent => { return 0; }
+    };
+    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
+    let reason: ProcessWaitReason = process_wait_reason(&record.state);
     // GitHub issue #1957 slice 2b: ppoll's in-place sleep wakes on every
     // tick (#1970's floor, and its own deadline, which it checks itself).
     if (reason == ProcessWaitReason::NetRx ||
         reason == ProcessWaitReason::PollTable) { return 1; }
     if (reason == ProcessWaitReason::Deadline ||
         reason == ProcessWaitReason::Signal) {
-        let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
-            ProcessRecordLookup::Absent => { return 0; }
-        };
-        let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
         if (reason == ProcessWaitReason::Deadline &&
             record.deadline_result == PROCESS_DEADLINE_RERUN_EACH_TICK) {
             return 1;
@@ -11733,7 +11821,7 @@ private fn kernel_process_tick_wake_due_of(
     return 0;
 }
 
-// Queue a record that has just been published Blocked on this core's list,
+// Queue a record that has just been published Blocked for this core's tick,
 // when its wait is one a tick ends. Called from scheduled_process_block only.
 private fn kernel_process_tick_wake_enqueue(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) !{unsafe} {
@@ -11742,56 +11830,14 @@ private fn kernel_process_tick_wake_enqueue(
     let raw_core: usize = cpu_id();
     if (raw_core >= KERNEL_MAX_CORES) { return; }
     let core: {0..<KERNEL_MAX_CORES as usize} = raw_core;
-    let head: usize = tick_wake_head_of(guard, core);
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
-        ProcessRecordLookup::Absent => { return; }
-    };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    record.tick_wake_core = core + 1;
-    record.tick_wake_next = head;
-    tick_wake_head_set(guard, core, slot.word | 1);
+    if (due == 1) {
+        process_queue_append(guard, PROCESS_EVERY_TICK_BASE + core, PROCESS_LANE_STATE, slot);
+    } else {
+        process_wheel_insert(guard, core, PROCESS_LANE_STATE, slot, due);
+    }
     let earliest: u64 = atomic_u64_cell_load(&kernel_process_tick_wake_due[core]);
     if (earliest == 0 || due < earliest) {
         atomic_u64_cell_store(&kernel_process_tick_wake_due[core], due);
-    }
-}
-
-// Take a record off whichever core's list holds it; nothing for a record
-// that is on none. Called from scheduled_process_wake_ready only.
-private fn kernel_process_tick_wake_unlink(
-        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], slot: ProcessSlot) !{unsafe} {
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
-        ProcessRecordLookup::Absent => { return; }
-    };
-    let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    let marker: usize = record.tick_wake_core;
-    if (marker == 0) { return; }
-    let raw_core: usize = marker - 1;
-    if (raw_core >= KERNEL_MAX_CORES) { return; }
-    let core: {0..<KERNEL_MAX_CORES as usize} = raw_core;
-    let target: usize = slot.word | 1;
-    let after: usize = record.tick_wake_next;
-    record.tick_wake_core = 0;
-    record.tick_wake_next = 0;
-    let head: usize = tick_wake_head_of(guard, core);
-    if (head == target) {
-        tick_wake_head_set(guard, core, after);
-    } else {
-        let mut link: usize = head;
-        while (link != 0) {
-            let mut at: ProcessSlot = process_slot_from_pool(link ^ 1);
-            let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, at) else {
-                ProcessRecordLookup::Absent => { link = 0; continue; }
-            };
-            let linked: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-            let next: usize = linked.tick_wake_next;
-            if (next == target) {
-                linked.tick_wake_next = after;
-                link = 0;
-            } else {
-                link = next;
-            }
-        }
     }
 }
 
@@ -11862,35 +11908,63 @@ private fn kernel_process_tick_wake_one(
     }
 }
 
-// One core's tick: wake what is due on its own list, and recompute when the
-// list is next due. The scan reads the next link before a wake unlinks the
-// record it stands on.
-fn kernel_process_tick_wake_scan(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                                 core: {0..<KERNEL_MAX_CORES as usize},
-                                 now: u64) !{interrupt, unsafe} {
-    let mut next_due: u64 = 0;
-    let mut link: usize = tick_wake_head_of(guard, core);
+// One queue of a core at its tick: end every wait that is due, and answer the
+// earliest deadline of those left, 0 for none. The next link is read before a
+// wake takes the record off the queue; a wake takes off no other record.
+private fn kernel_process_tick_wake_queue(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        queue: {0..<PROCESS_QUEUES as usize}, now: u64) -> u64 !{interrupt, unsafe} {
+    let mut left: u64 = 0;
+    let mut link: usize = guarded_ref(guard, process_queues.heads)[queue];
+    if (link == 0) { return 0; }
+    let end: usize = process_queue_record(guard, link).queue_links[PROCESS_LANE_STATE].prev;
     while (link != 0) {
         let mut slot: ProcessSlot = process_slot_from_pool(link ^ 1);
-        let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
-            ProcessRecordLookup::Absent => { link = 0; continue; }
-        };
-        let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-        let next: usize = record.tick_wake_next;
+        let mut next: usize = 0;
+        if (link != end) {
+            next = process_queue_record(guard, link).queue_links[PROCESS_LANE_STATE].next;
+        }
         let due: u64 = kernel_process_tick_wake_due_of(guard, slot);
-        if (scheduled_process_record_state_locked(guard, slot) ==
-                ProcessSlotState::Blocked && due != 0 && now >= due) {
+        if (due != 0 && now >= due) {
             kernel_process_tick_wake_one(guard, slot);
-        } else if (due != 0 && (next_due == 0 || due < next_due)) {
-            next_due = due;
+        } else if (due != 0 && (left == 0 || due < left)) {
+            left = due;
         }
         link = next;
     }
+    return left;
+}
+
+// One core's tick: wake what is due, and compute when to look again.
+fn kernel_process_tick_wake_scan(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                 core: {0..<KERNEL_MAX_CORES as usize},
+                                 now: u64) !{interrupt, unsafe} {
+    let mut next_due: u64 = kernel_process_tick_wake_queue(
+        guard, PROCESS_EVERY_TICK_BASE + core, now);
+    let present: u64 = tick_wheel_period_of(now, timer_tick_period());
+    let first: u64 = tick_wheel_first(
+        guarded_ref(guard, process_queues.wheel_last)[core], present);
+    let mut left: u64 = 0;
+    if (guarded_ref(guard, process_queues.wheel_used)[core] != 0) {
+        for step: usize in 0..<TICK_WHEEL_BUCKETS {
+            let at: u64 = first + (step as u64);
+            if (at <= present) {
+                // Of an earlier bucket only later turns are left.
+                left = kernel_process_tick_wake_queue(
+                    guard, process_wheel_queue(core, tick_wheel_bucket(at)), now);
+            }
+        }
+    }
+    if (present > guarded_ref(guard, process_queues.wheel_last)[core]) {
+        guarded_ref(guard, process_queues.wheel_last)[core] = present;
+    }
+    let wheel_due: u64 = process_wheel_next_due(guard, core, present, left);
+    if (wheel_due != 0 && (next_due == 0 || wheel_due < next_due)) { next_due = wheel_due; }
     atomic_u64_cell_store(&kernel_process_tick_wake_due[core], next_due);
 }
 
 // Every core's tick (GitHub issue #932), which holds no lock: it takes the
-// run lock only when its own list has something due, so an idle core's tick
+// run lock only when its own queues may have something due, so an idle core's tick
 // costs one load.
 fn kernel_process_tick_wake_if_due() !{interrupt, unsafe} {
     let raw_core: usize = cpu_id();
@@ -11905,7 +11979,7 @@ fn kernel_process_tick_wake_if_due() !{interrupt, unsafe} {
     process_run_unlock(guard);
 }
 
-// Boot probes clear the whole table; no record survives to be on a list.
+// Boot probes clear the whole table; no record survives to be on a queue.
 private fn kernel_process_tick_wake_clear() !{unsafe} {
     let guard = process_run_lock();
     match place_take(guard, tick_wake_store.lists) {
@@ -12852,10 +12926,21 @@ private fn kernel_process_probe_run_to_exit(handle: ProcessHandle) -> bool {
 
 #[test_only]
 private fn kernel_process_probe_run_to_exit_locked(
-        guard: borrow ProcessRunGuard[lock],
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         handle: ProcessHandle) -> bool {
     match scheduled_process_constructing_take(guard, handle) {
-        ScheduledProcessConstructingTakeResult::Missing => { return false; }
+        // The Ready order probe left it Ready.
+        ScheduledProcessConstructingTakeResult::Missing => {
+            match scheduled_process_ready_take(guard, handle) {
+                ScheduledProcessReadyTakeResult::Missing => { return false; }
+                ScheduledProcessReadyTakeResult::Ready(resources) => {
+                    let (owner, ready) = resources;
+                    let running = scheduled_process_probe_start(guard, owner, ready);
+                    let exited = scheduled_process_exit(owner, running);
+                    scheduled_process_release(owner, exited);
+                }
+            }
+        }
         ScheduledProcessConstructingTakeResult::Constructing(resources) => {
             let (owner, constructing) = resources;
             // The fan-out fixture exercises exited-child collection without
@@ -12866,6 +12951,89 @@ private fn kernel_process_probe_run_to_exit_locked(
         }
     }
     return true;
+}
+
+// GitHub issue #2513: whether CPU 0's next pick, after `from`, is `pid`; 0 is
+// none at all.
+#[test_only]
+private fn kernel_process_ready_order_is(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        from: ProcessSlot, cpu: usize, pid: usize) -> bool {
+    match kernel_process_next_ready(guard, from, cpu) {
+        ProcessNextReadyResult::Missing => { return pid == 0; }
+        ProcessNextReadyResult::Next(to) => {
+            return scheduled_process_record_pid_locked(guard, process_slot_of(to.pool_index)) == pid;
+        }
+    }
+}
+
+// GitHub issue #2513: the process that has been Ready longest runs next,
+// whatever its slot, and one that ran goes behind every waiting one. A pick
+// that starts at the first slot, or walks the process tree, answers another
+// pid. The children are Constructing on entry and Ready on return.
+#[test_only]
+private fn kernel_process_ready_order_probe(oldest: usize, middle: usize, newest: usize)
+        -> bool !{unsafe} {
+    let mut pids: [usize; 3] = { oldest, middle, newest };
+    let boot_core_only: usize = 1;
+    let guard = process_run_lock();
+    let mut ok: bool = kernel_process_ready_order_is(guard, process_slot_none(), 0, 0);
+    let mut first: ProcessSlot = process_slot_none();
+    for i: usize in 0..<3 {
+        let mut slot: ProcessSlot = process_slot_none();
+        match scheduled_process_slot_for_pid_locked(guard, pids[i]) {
+            ProcessSlotForPidResult::Missing => { process_run_unlock(guard); return false; }
+            ProcessSlotForPidResult::Found(found) => { slot = found; }
+        }
+        let mut child: ProcessHandle = match scheduled_process_handle_of_slot(guard, slot) {
+            ProcessHandleOfSlot::Absent => { process_run_unlock(guard); return false; }
+            ProcessHandleOfSlot::Live(live) => { live }
+        };
+        if (i == 0) { first = slot; }
+        match scheduled_process_set_affinity_mask(guard, slot, boot_core_only) {
+            ProcessAffinityWrite::Written => {}
+            ProcessAffinityWrite::Pinned => { ok = false; }
+        }
+        match scheduled_process_constructing_take(guard, child) {
+            ScheduledProcessConstructingTakeResult::Missing => { ok = false; }
+            ScheduledProcessConstructingTakeResult::Constructing(resources) => {
+                let (owner, constructing) = resources;
+                scheduled_process_state_drop(constructing);
+                scheduled_process_record_owned(owner).stack_owner_cpu = PROCESS_STACK_UNOWNED;
+                process_ready_enqueue(guard, slot, process_state_publish(
+                    &scheduled_process_record_owned(owner).state));
+                scheduled_process_owner_drop(owner);
+            }
+        }
+    }
+    if (kernel_process_ready_order_is(guard, process_slot_none(), 0, oldest) == false ||
+        kernel_process_ready_order_is(guard, first, 0, middle) == false ||
+        kernel_process_ready_order_is(guard, process_slot_none(), 1, 0) == false) {
+        ok = false;
+    }
+    // Each in turn runs and yields: a round, and then the first again.
+    for turn: usize in 0..<4 {
+        let expected: usize = pids[turn % 3];
+        if (kernel_process_ready_order_is(guard, process_slot_none(), 0, expected) == false) {
+            ok = false;
+        }
+        match kernel_process_next_ready(guard, process_slot_none(), 0) {
+            ProcessNextReadyResult::Missing => { ok = false; }
+            ProcessNextReadyResult::Next(to) => {
+                match scheduled_process_ready_take(guard, to) {
+                    ScheduledProcessReadyTakeResult::Missing => { ok = false; }
+                    ScheduledProcessReadyTakeResult::Ready(resources) => {
+                        let (owner, ready) = resources;
+                        let running = scheduled_process_probe_start(guard, owner, ready);
+                        let again = scheduled_process_yield(guard, owner, running);
+                        scheduled_process_release(owner, again);
+                    }
+                }
+            }
+        }
+    }
+    process_run_unlock(guard);
+    return ok;
 }
 
 // GitHub issue #2401: fork and a signal that its parent already has. The
@@ -13051,6 +13219,10 @@ fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent, unsaf
         if (kernel_process_current_has_child_pid(pids[i]) == false) {
             return false;
         }
+    }
+    if (kernel_process_ready_order_probe(pids[1], pids[2], pids[0]) == false) {
+        kernel_boot_log("ready order: failed\n");
+        return false;
     }
     // Complete all three synthetic clones and drive them to Exited without
     // restoring their frames. Give each its own status for collection below.
@@ -13602,7 +13774,7 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
         }
         ScheduledProcessRunningTakeResult::Running(resources) => {
             let (owner, running) = resources;
-            let ready = scheduled_process_yield(owner, running);
+            let ready = scheduled_process_yield(guard, owner, running);
             // A Ready parent that a child's exit woke on a CPU that could not
             // run it: the continuation the probe wants to observe.
             match process_state_probe_ready_wait4(
@@ -13656,7 +13828,7 @@ private fn kernel_process_exit_continuation_probe(parent: ProcessHandle) -> bool
         ScheduledProcessRunningTakeResult::Missing => {}
         ScheduledProcessRunningTakeResult::Running(resources) => {
             let (owner, running) = resources;
-            let ready = scheduled_process_yield(owner, running);
+            let ready = scheduled_process_yield(select_guard, owner, running);
             scheduled_process_release(owner, ready);
             match scheduled_process_ready_take(select_guard, resumed_parent) {
                 ScheduledProcessReadyTakeResult::Missing => {}
@@ -13695,8 +13867,11 @@ private fn kernel_process_clone_unselectable_probe(
     process_state_probe_set(
         &scheduled_process_record_live_locked(guard, kernel_process_current_required()).state,
         ProcessSlotState::Ready);
+    let mut early: ProcessSlot = process_slot_of(kernel_process_current_required().pool_index);
+    process_ready_place(guard, early, scheduled_process_affinity_mask(guard, early));
     let detected: bool =
         kernel_process_clone_unselectable_locked(guard, parent) == false;
+    process_queue_remove(guard, PROCESS_LANE_STATE, early);
     process_state_probe_set(
         &scheduled_process_record_live_locked(guard, kernel_process_current_required()).state,
         ProcessSlotState::Constructing);
@@ -13708,7 +13883,7 @@ private fn kernel_process_clone_unselectable_probe(
 
 #[test_only]
 private fn kernel_process_clone_unselectable_locked(
-        guard: borrow ProcessRunGuard[lock], parent: ProcessHandle) -> bool {
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], parent: ProcessHandle) -> bool {
     let mut excluded: bool = true;
     match scheduled_process_ready_take(guard, kernel_process_current_required()) {
         ScheduledProcessReadyTakeResult::Missing => {}
@@ -13718,7 +13893,7 @@ private fn kernel_process_clone_unselectable_locked(
             excluded = false;
         }
     }
-    match kernel_process_next_ready(guard, parent, cpu_id()) {
+    match kernel_process_next_ready(guard, process_slot_of(parent.pool_index), cpu_id()) {
         ProcessNextReadyResult::Missing => {}
         ProcessNextReadyResult::Next(next) => { excluded = false; }
     }
@@ -13762,6 +13937,23 @@ fn kernel_process_crash_trace_ring_probe() -> bool {
                 ok = false;
             }
         }
+        // GitHub issue #1426: a reader on another core has no stop to stand
+        // on, only these two words. A record being rewritten (commit 0) is
+        // left out, and nothing is read across a reset (odd generation).
+        let newest: usize = kernel_crash_trace_slot(kernel_crash_trace_cpu(), 18);
+        let commit: *AtomicWord = &kernel_crash_trace[
+            newest * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+            KERNEL_PROCESS_TRACE_SEQUENCE_WORD];
+        let committed: usize = atomic_word_load(commit);
+        atomic_word_store(commit, 0);
+        if (kernel_process_crash_trace_copy(copied) !=
+                KERNEL_CRASH_TRACE_EVENTS - 1) { ok = false; }
+        atomic_word_store(commit, committed);
+        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+        if (kernel_process_crash_trace_copy(copied) != 0) { ok = false; }
+        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+        if (kernel_process_crash_trace_copy(copied) !=
+                KERNEL_CRASH_TRACE_EVENTS) { ok = false; }
     }
     kernel_process_execution_reset();
     kernel_process_trace_disable();
@@ -14485,9 +14677,11 @@ fn kernel_process_current_root(current_authority: borrow ProcessCurrent[current_
 
 // Finish an exit handoff after the successor has been reserved as Running.
 // The reservation keeps another CPU from selecting the same process while
-// ASID preparation runs without ProcessRunGuard. An exit cannot retry on a
-// later tick, so every preparation failure cancels the reservation and
-// returns 0 to the existing syscall fail-stop path.
+// the root's preparation runs without ProcessRunGuard. An exit cannot retry on
+// a later tick, and nothing here asks it to: an ASID rollover is finished
+// inside the commit (GitHub issue #1737). The remaining refusals are a
+// successor or a root that is not what the reservation says; they return Idle
+// with the exiting process still current, which the idle entry stops on.
 // Keep ChildExit on the Ready parent as its pending wait4 continuation.
 // Rewind the saved frame so a CPU that admits the parent runs ordinary
 // synchronous wait4 after activating the parent's root; that path can
@@ -14557,26 +14751,6 @@ private fn kernel_process_exit_reserved(
             kernel_process_schedule_cancel_reserved(owner, running);
             return ExitSwitch::Idle(span);
         }
-        AddressSpaceActivationPrepareResult::RolloverNeeded => {
-            match world_stop_machine_begin(SCHEDULER_WORLD_STOP_SPINS) {
-                MachineStopResult::Busy => {
-                    kernel_process_schedule_cancel_reserved(owner, running);
-                    return ExitSwitch::Idle(span);
-                }
-                MachineStopResult::Partial(partial) => {
-                    machine_stop_partial_release(partial, &kernel_world_stop);
-                    kernel_process_schedule_cancel_reserved(owner, running);
-                    return ExitSwitch::Idle(span);
-                }
-                MachineStopResult::Complete(stopped) => {
-                    if (asid_rollover_stopped(stopped)) {}
-                    machine_stop_release(stopped, &kernel_world_stop);
-                    return kernel_process_exit_reserved(
-                        child, parent, owner, running, deliver_wait4,
-                        auto_reap, span);
-                }
-            }
-        }
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             let guard = process_run_lock();
             let mut successor: ProcessHandle = {
@@ -14596,7 +14770,7 @@ private fn kernel_process_exit_reserved(
                 scheduled_process_state_of_locked(guard, successor) !=
                     ProcessSlotState::Running) {
                 process_image_cancel_activation(prepared);
-                let ready = scheduled_process_yield(owner, running);
+                let ready = scheduled_process_yield(guard, owner, running);
                 scheduled_process_release(owner, ready);
                 process_run_unlock(guard);
                 return ExitSwitch::Idle(span);
@@ -14604,7 +14778,7 @@ private fn kernel_process_exit_reserved(
             match process_resume_admit(guard, owner, running) {
                 ProcessResumeAdmission::Refused => {
                     process_image_cancel_activation(prepared);
-                    let ready = scheduled_process_yield(owner, running);
+                    let ready = scheduled_process_yield(guard, owner, running);
                     scheduled_process_release(owner, ready);
                     process_run_unlock(guard);
                     return ExitSwitch::Idle(span);
@@ -14624,7 +14798,7 @@ private fn kernel_process_exit_reserved(
             }
             match process_image_commit_activation(owner, running, prepared) {
                 AddressSpaceActivationCommitResult::Invalid => {
-                    let ready = scheduled_process_yield(owner, running);
+                    let ready = scheduled_process_yield(guard, owner, running);
                     scheduled_process_release(owner, ready);
                     process_run_unlock(guard);
                     return ExitSwitch::Idle(span);
@@ -14925,7 +15099,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
             // any deferred reap on its idle stack, and the idle loop's first
             // pass selects it.
             if (idle_before_drain == false) {
-                match kernel_process_next_ready(exit_guard, child, cpu_here_index(preempt_span_start_cpu(span))) {
+                match kernel_process_next_ready(exit_guard, process_slot_of(child.pool_index), cpu_here_index(preempt_span_start_cpu(span))) {
                     ProcessNextReadyResult::Missing => {}
                     ProcessNextReadyResult::Next(successor) => {
                         match scheduled_process_ready_take(exit_guard, successor) {
@@ -15920,21 +16094,8 @@ private fn scheduled_process_handle_of_slot(guard: borrow ProcessRunGuard[lock],
     return ProcessHandleOfSlot::Live(live);
 }
 
-// The takes a slot walk asks for: a slot that holds no process is Missing,
+// The take a slot walk asks for: a slot that holds no process is Missing,
 // as a process in another state is.
-private fn scheduled_process_ready_take_slot(guard: borrow ProcessRunGuard[lock],
-                                             slot: ProcessSlot)
-        -> ScheduledProcessReadyTakeResult {
-    match scheduled_process_handle_of_slot(guard, slot) {
-        ProcessHandleOfSlot::Absent => {
-            return ScheduledProcessReadyTakeResult::Missing;
-        }
-        ProcessHandleOfSlot::Live(handle) => {
-            return scheduled_process_ready_take(guard, handle);
-        }
-    }
-}
-
 private fn scheduled_process_blocked_take_slot(guard: borrow ProcessRunGuard[lock],
                                                slot: ProcessSlot)
         -> ScheduledProcessBlockedTakeResult {

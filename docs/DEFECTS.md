@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2690 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2778 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,8 +69,8 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 309 |
-| class `not-a-defect` (the row records no defect) | 81 |
+| class `worker-slip` (a slip in a worker's own procedure) | 332 |
+| class `not-a-defect` (the row records no defect) | 82 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
 ## Totals
@@ -79,12 +79,12 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 524 |
-| kernel | 700 |
+| compiler | 564 |
+| kernel | 718 |
 | linux_user | 25 |
 | model | 53 |
-| test | 534 |
-| tooling | 622 |
+| test | 539 |
+| tooling | 623 |
 | docs | 103 |
 | hardware | 13 |
 | other | 34 |
@@ -96,24 +96,24 @@ every total and trend below leaves them out.
 | found_by | counted rows |
 | --- | --- |
 | type-error | 73 |
-| compiler-lint | 26 |
+| compiler-lint | 27 |
 | runtime-check | 11 |
-| test | 798 |
+| test | 806 |
 | qemu | 55 |
 | hardware | 60 |
-| review | 1574 |
+| review | 1629 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 470 |
-| compiler lint | 21 |
+| type system | 496 |
+| compiler lint | 30 |
 | model check | 69 |
-| build check | 805 |
-| test | 611 |
-| none | 632 |
+| build check | 806 |
+| test | 637 |
+| none | 634 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 271 | 151 | 7 | 10 | 133 | 248 | 27 | 5 | 9 | 0 | 0 | 861 |
+| 2026-12 | 311 | 169 | 7 | 10 | 138 | 249 | 27 | 5 | 9 | 0 | 0 | 925 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 10 | 2 | 185 | 10 | 24 | 619 | 1 | 861 |
+| 2026-12 | 10 | 11 | 2 | 193 | 10 | 24 | 674 | 1 | 925 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 204 | 10 | 12 | 255 | 232 | 148 | 861 |
+| 2026-12 | 230 | 19 | 12 | 256 | 258 | 150 | 925 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -443,7 +443,7 @@ every total and trend below leaves them out.
 | D2964 | 2026-12-22 | compiler | on RISC-V a function that unmasks through csrw_sstatus may be called while an IRQ-masking guard is live; the same program with msr_daifclr_irq is refused on AArch64 | none | #2228 |
 | D2965 | 2026-12-22 | kernel | an exiting process read has_parent and then orphaned of its own record without the run lock, while the reap of its parent on another core clears the first and then sets the second under that lock; a read between the two stores saw neither, and the child took PID 1's exit, which logs the line and spins on its CPU for good, so the child's record, root and pages are never given back | test | #2181,#1345,#2132 |
 | D2966 | 2026-12-22 | worker-slip | the first form of the #2181 fix asked a bool helper and then read the parent handle with no visible has_parent test, and langcheck was not run before the kernel build | build check | #2181 |
-| D2990 | 2026-12-22 | compiler | the region library reads pool slot words with plain loads under the pool lock (region_alloc, region_pool_shrink and the pool's counts) while region_unpin and region_retire change the same words by compare-exchange without the lock, which docs/MEMORY_MODEL.md calls a data race | none | #2133 |
+| D2990 | 2026-12-22 | compiler | the region library reads pool slot words with plain loads under the pool lock (region_alloc, region_pool_shrink and the pool's counts) while region_unpin and region_retire change the same words by compare-exchange without the lock, which docs/MEMORY_MODEL.md calls a data race | type system | #2133,#2229 |
 | D3000 | 2026-12-22 | compiler | code generation loaded the slice or pointer base of an indexed place after its index and, for a store, after the assigned value, so an index or value that replaced its own base moved the access to the new storage; where the slice's minimum length had been proved and its address taken before the condition, the accepted access was out of bounds | test | #2208,#2134 |
 | D3001 | 2026-12-22 | docs | a new linux_user test failed the use-closure check at the end of make linuxbuild, because the skill that lists the edits a new test needs did not name its use lines and its app_main inventory row | build check | #2208,#1860 |
 | D3002 | 2026-12-22 | kernel | core 0's three one-second waits for a secondary (started, first tick, tick while core 0 is masked) read the awaited word, then the clock, and reported failure on the clock alone, so a core 0 that itself lost a second between the two reads reported a core that had started and ticked as failed or as idle but no ticks | test | #1946,#851 |
@@ -738,3 +738,91 @@ every total and trend below leaves them out.
 | D3772 | 2026-12-24 | kernel | stat of an ext2 inode whose block could not be read succeeded with size 0 | type system | #2165 |
 | D4180 | 2026-12-25 | tooling | the known-intermittent check asked gh for issues without naming the repository, so in CI on a fork it asked the fork, which has none, and the lang part failed for every push | test | #2535 |
 | D4200 | 2026-12-25 | kernel | exec of a program with an interpreter mapped eight stack pages and recorded the top one as the lowest mapped, so the first fault below them met a mapped page and the program got SIGSEGV | test | #2080,#2370 |
+| D4201 | 2026-12-25 | compiler | an exclusive reference was used after a second exclusive borrow of the same place had ended it, and the program compiled: the borrow list had the conflict, but only two other forms were errors | type system | #2510,#2135 |
+| D4202 | 2026-12-25 | compiler | the borrow list took over the places of a callee's callees with the index "parameter n" as it was, so the caller read it as its own parameter n and got a certain conflict that does not exist | test | #2510 |
+| D4203 | 2026-12-25 | compiler | a variable that was given one of two borrows, s = bytes in a loop, conflicted with itself: an access through one borrow counted as a certain conflict with the other | test | #2510 |
+| D4204 | 2026-12-25 | worker-slip | the first form of the refusal treated a call result that holds only raw pointers as a reference, and refused a correct program | test | #2510 |
+| D4205 | 2026-12-25 | test | six accepted programs in the unit tests used a place while an exclusive slice or reference to it was in use: three slices of one buffer, a store under a slice, two ranges of a frame, a callee that names its argument's place | type system | #2510 |
+| D4206 | 2026-12-25 | worker-slip | a control of the compiler fuzzer plants a program that only the interpreter refuses, a store under a slice that is used later; the program became a compile error and the control failed | test | #2510 |
+| D4207 | 2026-12-25 | compiler | the rules for lock order, single-instance locks and interrupt masks walked a loop body once, so a guard that one turn takes was not held in the next; two extra rules for loops hid most such programs | type system | #2136 |
+| D4208 | 2026-12-25 | compiler | the two rules that stood in for the second turn of a loop refused correct programs: a guard given back before a break, and one held at a break and given back after the loop | type system | #2136 |
+| D4209 | 2026-12-25 | compiler | held guards were read before the arguments of a call were evaluated, so mutex_irq_restore(unlock(guard)) counted as a call under that guard and low(put(g)) was refused | type system | #2136 |
+| D4210 | 2026-12-25 | worker-slip | the first form of the guard analysis skipped a function in which no local and no result holds a guard, so f(take(), low()) had no row | test | #2136 |
+| D4211 | 2026-12-25 | worker-slip | the search for a guard in a type stopped at the name of a generic variant that it had seen, so a guard in Maybe(Maybe(G)) was not found | test | #2136 |
+| D4212 | 2026-12-25 | worker-slip | a field of a guard that is passed on, release(guard.held, lock), did not stand for the guard at that call, so a callee that takes a lower lock was not refused | test | #2136 |
+| D4213 | 2026-12-25 | worker-slip | a guard moved out of its case of a variant was only maybe held after a join, so it was no proof that interrupts are masked and a correct program would have been refused | test | #2136 |
+| D4214 | 2026-12-25 | worker-slip | the analysis ran twice in a compile that writes tables, once for the verdict and once for heldguards.tsv: 45 M words on the QEMU kernel | build check | #2136 |
+| D4215 | 2026-12-25 | kernel | reboot(2) acted for a caller of any uid: the ids came with #1176, and the older calls were not read again for a privilege they now need | test | #2151 |
+| D4216 | 2026-12-25 | kernel | sched_setaffinity moved any process for any caller, and refused an empty mask before it looked the process up | test | #2151 |
+| D4217 | 2026-12-25 | kernel | prlimit64 raised the hard RLIMIT_NOFILE for a caller without uid 0, and answered EINVAL above the system maximum where Linux answers EPERM | test | #2151 |
+| D4218 | 2026-12-25 | kernel | kill(2) delivered to any process for any caller; the ids lay in a part of the record that only their own process may read, so no check could be written | test | #1185,#2151 |
+| D4219 | 2026-12-25 | kernel | openat opened the writable /proc/takibi nodes for writing without asking for uid 0 | test | #2214 |
+| D4220 | 2026-12-25 | kernel | the profile period had a guessed lower bound of 1000 cycles, less than one sample costs, so the overflow interrupt was pending at every return and the cores ran nothing else | test | #2212 |
+| D4221 | 2026-12-25 | kernel | the ASID commit answered a rollover finished by another core as Invalid, the same as for a dead root, and execve, the wait4 return and a fork child's first activation stopped the kernel | test | #2026 |
+| D4222 | 2026-12-25 | kernel | the ASID commit compared the generation and installed the root with nothing held in between, and execve does so with interrupts open, so a rollover could finish between them | type system | #2026 |
+| D4223 | 2026-12-25 | kernel | the switch at a syscall return made the outgoing process Ready before the commit and restarted it after a refusal, which the check for a stack still in use refuses, so the running process stayed Ready | test | #2026 |
+| D4224 | 2026-12-25 | compiler | at the end of a loop the older walk dropped the mark that an owner of the body was consumed, so a slice made from it could be used after the loop or in the next turn | type system | #1748 |
+| D4225 | 2026-12-25 | compiler | at the end of a match arm the older walk cleared the consumed mark of the payload, so a pointer made from it stayed usable after the arm that released it | type system | #2323 |
+| D4226 | 2026-12-25 | compiler | the end of the scope of an affine owner did not end what was made from it, because only a move marked an owner as gone | type system | #2487 |
+| D4227 | 2026-12-25 | compiler | the address of an element or a field, &s[0] or &r.key, was kept as a dormant origin that the checks of a use did not read, so it stayed usable after its owner was released | type system | #2143 |
+| D4228 | 2026-12-25 | compiler | the older rules for a new value of an owner, a shadow of its name and a witness change lasted to the end of the scope of the derived value, so correct programs were refused; a borrow lasts to its last use | type system | #2136 |
+| D4229 | 2026-12-25 | test | five negative tests had a second error in their program, such as a leaked owner on another path, and passed for as long as the wanted error came first | none | #1748 |
+| D4230 | 2026-12-25 | worker-slip | a copy of the new compiler over a read-only older copy failed, and the comparison of objects then ran with the older compiler | none | #1748 |
+| D4231 | 2026-12-25 | compiler | a result without a pointer that its signature ties to an argument, `-> CpuHere borrows(span -> span)`, could be used after the span ended: the borrow analysis followed only values that can hold an address (never on main) | type system | #1748 |
+| D4232 | 2026-12-25 | worker-slip | two unit tests got new names and the pinned riscv32 list kept the old one | build check | #1748 |
+| D4233 | 2026-12-25 | compiler | a derived value that is read after its owner was consumed and given to a later call was reported as an operand of the consuming call; the program was refused, with a wrong reason | test | #1748 |
+| D4234 | 2026-12-25 | worker-slip | after the join of two lines the test of the snapshot read orders called the borrow list without the argument that the other line had added | build check | - |
+| D4235 | 2026-12-25 | compiler | the borrow list found a borrow of a local that is returned, stored outside or used on one path, and only listed it; the older rules did not follow it through an indexed struct, a variant, a tuple or a join | compiler lint | #2085,#2245,#2277 |
+| D4236 | 2026-12-25 | compiler | the end of a block ended no borrow of its locals, because only the end of the function did | compiler lint | #2413 |
+| D4237 | 2026-12-25 | compiler | an address inside an owner's record given to a callee that keeps it was accepted, and a unit test asked for that | compiler lint | #2143 |
+| D4238 | 2026-12-25 | compiler | the check of a loan_transfer body joined the origins of two paths, and a pointer without an authority added nothing | compiler lint | #2245 |
+| D4239 | 2026-12-25 | compiler | a lock identity was the text of a place; neither the back edge of a loop nor a write to the pointer on its path ended it | type system | #2284,#2291 |
+| D4240 | 2026-12-25 | compiler | the ban on storing the CPU authority looked at declared types and not at a generic variant local or a writable pointer parameter | type system | #2040,#2188 |
+| D4241 | 2026-12-25 | compiler | a per-CPU store named without an index was refused only because it had no lowering, with a text that named no rule | compiler lint | #2187 |
+| D4242 | 2026-12-25 | compiler | the slot of a temporary of the second operand of && or || was ended on the path that skipped the operand | test | #2273 |
+| D4243 | 2026-12-25 | compiler | a summary left out uses through a slice that the caller stored in a struct, and the merge of many parts of a global made a place that overlapped nothing behind its pointers | test | #2296,#2297 |
+| D4244 | 2026-12-25 | kernel | bind(2) to a port below 1024 asks for no privilege | none | #2515 |
+| D4245 | 2026-12-25 | not-a-defect | the upper bound of the profile period had no test at the limit and one past it | none | #1620 |
+| D4246 | 2026-12-25 | worker-slip | the credentials probe got three new raw casts for buffer addresses | build check | #2151 |
+| D4247 | 2026-12-25 | worker-slip | the new gdb stage read guest memory without a stated reason, and the control that runs the script with a stand-in for gdb did not know the stage | build check | #2026 |
+| D4248 | 2026-12-25 | worker-slip | two test-only kernel functions grew by 36 bytes, over the ceiling of test-only text | build check | #2026,#2151 |
+| D4249 | 2026-12-25 | kernel | every tick and every idle pass walked all live processes, each step at a cost linear in their number, so 600 sleeping children stopped a computing process for good | test | #2154 |
+| D4250 | 2026-12-25 | kernel | an idle CPU took the first Ready slot, so sleepers in earlier slots that every tick wakes were preferred over a process in a later one | test | #2513 |
+| D4251 | 2026-12-25 | kernel | the pick walked the process tree of the running process, and a process whose parent has ended is a tree of its own, so a computing orphan kept its CPU for good | test | #1767 |
+| D4252 | 2026-12-25 | worker-slip | a new boot probe repeated the source line that race window 705-missed-arrival edits, so the overlay found two places | build check | #2513 |
+| D4253 | 2026-12-25 | worker-slip | the first version lacked rows that belong to the change: a use-closure row, a stop site, a per-CPU field, a lane script, the test-only ceiling and the place of the stack-owner read | build check | #2154 |
+| D4254 | 2026-12-25 | compiler | an assignment to a place outside the tracked storage ended only the certificate of that very place, not those of its fields or of its other names | compiler lint | #2333 |
+| D4255 | 2026-12-25 | compiler | a guarded array became a slice by [lo..<hi] at every position, although the rule was checked for the cast to a slice | type system | #2313 |
+| D4256 | 2026-12-25 | worker-slip | the unit-test fixture that extracts the real signature of scheduled_process_slot_remove did not declare the run lock that the signature now names, so its cases failed | build check | #2154 |
+| D4257 | 2026-12-25 | worker-slip | the new timer-wheel host test ran more instructions than linuxcheck lets the interpreter run for one program | build check | #2154 |
+| D4258 | 2026-12-25 | kernel | an ASID rollover flushed the TLBs and gave every number out again while the other cores went on running under theirs, and a core fills its TLB again right after the flush | test | #1738 |
+| D4259 | 2026-12-25 | kernel | an exit whose successor needed an ASID rollover went idle with its process still current when the world stop was busy or partial, and the idle entry stopped the kernel | test | #1737 |
+| D4260 | 2026-12-25 | worker-slip | the first version of the AsidRollover model had too few address spaces to run out of numbers, so its faulty variants passed | model check | #2458 |
+| D4261 | 2026-12-25 | worker-slip | four functions lost their last caller in the production kernel and were not marked test-only | build check | #1738 |
+| D4262 | 2026-12-25 | compiler | three walks looked for a readonly root of a written place and each knew only immutable arrays, readonly slices and &T, so a field of an immutable struct or of a shared-borrowed owner could be written; field_put into one stopped with an internal error | type system | #2235,#2327,#2403 |
+| D4263 | 2026-12-25 | compiler | an element loop bound its element without the rule for copies, and stopped_read judged the type of an array field after it had become a pointer | type system | #2241,#2339 |
+| D4264 | 2026-12-25 | compiler | a register access through an IoHandle loads the address in the handle, and the initialization check did not count that load because the source does not show it | compiler lint | #2338 |
+| D4265 | 2026-12-25 | compiler | operators and the base of an enum were checked by the width of the value, so an enum took integer operators and any type as its base, and a struct or a function could be cast to an integer up to an internal error | type system | #2210,#2463,#2392 |
+| D4266 | 2026-12-25 | compiler | the rule on a cast beside a shift is looked up by position, and the position of a generic instance has the instance in its file name | compiler lint | #2396 |
+| D4267 | 2026-12-25 | compiler | the syntax tree of an enum kept no position for its cases, so a duplicate was reported at line 0 | test | #2437 |
+| D4268 | 2026-12-25 | tooling | the IR interpreter threw away the result of the entry function and ended with status 0 | test | #2275 |
+| D4269 | 2026-12-25 | test | a control of ir-places expected no lost pin and read the number as the status of the interpreter, which was always 0; the program lost one | test | #2275 |
+| D4270 | 2026-12-25 | compiler | the tables of private functions and of grants had one entry for each name, so overloads shared a grant and a refusal | type system | #2162 |
+| D4271 | 2026-12-25 | compiler | privacy was asked where an expression names a thing, not where a declaration does: vector_table, exception_entry, exception_restore, guarded_by, owned_by, generic arguments and an initializer that is one name | type system | #2202,#2302 |
+| D4272 | 2026-12-25 | compiler | the message about two bindings of one name turned both internal names back into the same text | test | #2443 |
+| D4273 | 2026-12-25 | compiler | a store whose target has no name was taken to reach the padding state of every tracked place | test | #2442 |
+| D4274 | 2026-12-25 | compiler | the IR validator followed values and places, not whether a local has storage where it ends | compiler lint | #2518 |
+| D4275 | 2026-12-25 | compiler | initialization was a rule for named locals of one function, so a slot that a pool hands out counted as initialized | type system | #2139,#2243 |
+| D4276 | 2026-12-25 | kernel | two evidence functions gave a slot to its pool without writing it | type system | #2139 |
+| D4277 | 2026-12-25 | compiler | local arrays were left out of the first initialization tracking; repaired by 7a3c452ce, tests added here | type system | #945 |
+| D4278 | 2026-12-25 | kernel | a failed read and a bad file had one answer when execve's prepare reads the headers again, and that answer stops the kernel | type system | #2263,#1837 |
+| D4279 | 2026-12-25 | kernel | statfs and fstat read ext2 without a reader count, because the list of counted syscalls is apart from the code that reads | build check | #1761 |
+| D4280 | 2026-12-25 | compiler | region_pool_grow published a chunk with a plain store to the walk that takes no lock | none | #2229 |
+| D4281 | 2026-12-25 | test | no test held that the crash trace copy leaves out a record in rewrite and drops a batch that a reset overlaps | test | #1426 |
+| D4282 | 2026-12-25 | worker-slip | a control script built kernels while the land lease was held, and its runs reached their own time limit in the lease wait | none | - |
+| D4283 | 2026-12-25 | worker-slip | two new boot lines pushed the first marker out of the 256-record log ring | test | - |
+| D4284 | 2026-12-25 | compiler | one of the ways to make a slice asked whether its elements are io, the type, the cast and the range of an array or of a register block did not, so accesses to registers could be merged | type system | #2522 |
+| D4285 | 2026-12-25 | compiler | two lists of pointer types left out *align(N) T and @ place, so publish_begin and a byte view refused correct programs | test | #2499 |
+| D4286 | 2026-12-25 | worker-slip | three new tests of generated code looked for AArch64 text without naming the target, so they failed with riscv32 as the default | build check | #2499 |
+| D4287 | 2026-12-25 | worker-slip | a planted fault of check_stack_proof_states_controls.py was made with str.replace on two source lines, so it planted nothing once the source was laid out differently | build check | #2154 |
+| D4288 | 2026-12-25 | test | the affinity-reap gdb stage waited for kernel_process_signal_send, which kill(2) no longer calls since the permission check moved it to kernel_process_kill, so its breakpoint was never hit | test | #2151 |

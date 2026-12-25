@@ -15,6 +15,8 @@ Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/region_spec.ml` (what each region and pool operation does),
 `lib/ir_events.ml` (what each instruction does to places and values),
 `lib/ir_places.ml` (which places are known to be empty),
+`lib/ir_guards.ml` (what runs while a guard is held, [GUARD_LIST.md](GUARD_LIST.md)),
+`lib/ir_init.ml` (which pool slots are initialized, [INIT_LIST.md](INIT_LIST.md)),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape
@@ -153,8 +155,10 @@ All unsupported constructs of a function are reported, at most one for each
 statement. There is no partial function to use by mistake.
 
 **Checked after lowering.** `Ir.problems` looks for an id used twice, a jump
-to a missing block, a local without a declaration, and a value that is used
-where some path has not computed it. A problem makes the function an error.
+to a missing block, a local without a declaration, a value that is used where
+some path has not computed it, and a `storage_dead` that some path reaches
+without the storage of its local live: before a `storage_live`, or a second
+time. A problem makes the function an error.
 
 **Running it.** `--internal-ir DIR` lowers the program and writes `DIR/ir.txt`
 (section 8, then the functions that lower) and `DIR/ir-coverage.tsv`.

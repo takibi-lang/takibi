@@ -1,0 +1,126 @@
+use "linux_user/common_linux/uart.tkb";
+use "kernel/lib/tick_wheel.tkb";
+
+// The kernel's timer-wheel arithmetic against a plain search (GitHub issue
+// #2154). 16 deadlines, some past and some many turns ahead, are replaced as
+// they end. The ticks come at uneven times and sometimes stop for more than a
+// turn. Each tick is skipped when the wheel says that nothing is due, as the
+// kernel's is. At every tick exactly the deadlines that have passed must have
+// been found: none early, none left.
+
+const ENTRIES: usize = 16;
+const PERIOD: u64 = 1000;
+
+// due is 0 for an entry that has ended; earliest is the kernel's hint, the
+// first time at which a tick has to look: 0 for never.
+struct Wheel {
+    due: [u64; ENTRIES];
+    placed: [u64; ENTRIES];
+    last: u64;
+    earliest: u64;
+    seed: u64;
+}
+
+private fn draw(wheel: &mut Wheel, bound: u64) -> u64 {
+    wheel.seed = wheel.seed * 25214903917 + 11;
+    if (bound == 0) { return 0; }
+    return ((wheel.seed >> 17) & 0x7fffffff) % bound;
+}
+
+private fn used_buckets(wheel: &mut Wheel) -> u64 {
+    let mut used: u64 = 0;
+    for i: usize in 0..<ENTRIES {
+        if (wheel.due[i] != 0) {
+            used = used | ((1 as u64) << (tick_wheel_bucket(wheel.placed[i]) as u64));
+        }
+    }
+    return used;
+}
+
+private fn insert(wheel: &mut Wheel, i: {0..<ENTRIES as usize}, now: u64) {
+    let kind: u64 = draw(wheel, 8);
+    let mut at: u64 = now + 1 + draw(wheel, PERIOD * 3);
+    if (kind == 0) { at = now + draw(wheel, PERIOD * 400); }
+    if (kind == 1) { at = now + PERIOD * 64 + draw(wheel, PERIOD * 2); }
+    if (kind == 2 && now > PERIOD * 6) { at = now - draw(wheel, PERIOD * 5); }
+    if (at == 0) { at = 1; }
+    put(wheel, i, at);
+}
+
+private fn put(wheel: &mut Wheel, i: {0..<ENTRIES as usize}, at: u64) {
+    wheel.due[i] = at;
+    wheel.placed[i] = tick_wheel_place(tick_wheel_period_of(at, PERIOD), wheel.last);
+    if (wheel.earliest == 0 || at < wheel.earliest) { wheel.earliest = at; }
+}
+
+private fn fail(what: *u8) {
+    uart_puts(what);
+    linux_exit(1);
+}
+
+fn app_main() {
+    let mut wheel: Wheel;
+    wheel.seed = 20154;
+    wheel.last = 0;
+    wheel.earliest = 0;
+    for i: usize in 0..<ENTRIES { wheel.due[i] = 0; wheel.placed[i] = 0; }
+    let mut now: u64 = 0;
+    let mut found: usize = 0;
+    let mut skipped: usize = 0;
+    let mut looked: usize = 0;
+    for i: usize in 0..<ENTRIES { insert(&wheel, i, now); }
+    for tick: usize in 0..<500 {
+        now = now + PERIOD - 20 + draw(&wheel, 40);
+        // A long gap, and a deadline soon after its end.
+        if (draw(&wheel, 30) == 0) {
+            let gap: u64 = draw(&wheel, PERIOD * 200);
+            let after: u64 = 1 + draw(&wheel, PERIOD);
+            put(&wheel, 0, now + gap + after);
+            now = now + gap;
+        }
+        if (wheel.earliest == 0 || now < wheel.earliest) {
+            skipped = skipped + 1;
+        } else {
+            let present: u64 = tick_wheel_period_of(now, PERIOD);
+            let first: u64 = tick_wheel_first(wheel.last, present);
+            let mut left: u64 = 0;
+            // The kernel looks at 64 periods from first on, up to the present
+            // one, and learns what is left in this period from the last.
+            let first_bucket: u64 = tick_wheel_bucket(first) as u64;
+            let span: u64 = present - first;
+            let present_bucket: usize = tick_wheel_bucket(present);
+            for i: usize in 0..<ENTRIES {
+                let bucket: usize = tick_wheel_bucket(wheel.placed[i]);
+                if (wheel.due[i] != 0 && (((bucket as u64) - first_bucket) & 63) <= span) {
+                    looked = looked + 1;
+                    if (wheel.due[i] <= now) {
+                        found = found + 1;
+                        wheel.due[i] = 0;
+                    } else if (bucket == present_bucket && span <= 63 &&
+                               (left == 0 || wheel.due[i] < left)) {
+                        left = wheel.due[i];
+                    }
+                }
+            }
+            wheel.last = present;
+            wheel.earliest = tick_wheel_next(used_buckets(&wheel), present) * PERIOD;
+            if (left != 0 && (wheel.earliest == 0 || left < wheel.earliest)) {
+                wheel.earliest = left;
+            }
+        }
+        for i: usize in 0..<ENTRIES {
+            if (wheel.due[i] != 0 && wheel.due[i] <= now) {
+                fail("FAIL: a deadline that has passed was not found\n");
+            }
+        }
+        // A few waiters come back at a time, so ticks with nothing due exist.
+        for i: usize in 0..<ENTRIES {
+            if (wheel.due[i] == 0 && draw(&wheel, 12) == 0) { insert(&wheel, i, now); }
+        }
+    }
+    if (found < 300 || skipped < 20) { fail("FAIL: the run did not cover the cases\n"); }
+    // The wheel looks at 1.6 waiters for each deadline that it finds. A look at
+    // every bucket at every tick makes that 4.9.
+    if (looked > found * 3) { fail("FAIL: the ticks look at too many waiters\n"); }
+    uart_puts("tick wheel: every deadline found by the first tick after it, none early\n");
+}

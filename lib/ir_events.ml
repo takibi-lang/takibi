@@ -22,8 +22,9 @@ let of_op op =
   let takes = List.map (fun o -> Takes o) in
   (* An index is an operand. An access under a guard or a token also needs its
      holder to be there. *)
-  let through p =
-    takes (place_operands p) @ List.map (fun h -> Reads h) (List.tl (nested_places p)) in
+  let through p = if p.path = [] && (match p.root with Pointee _ -> false | _ -> true) then []
+    else takes (place_operands p)
+         @ List.map (fun h -> Reads h) (List.tl (nested_places p)) in
   match op with
   | Storage_live id -> [Starts id]
   | Storage_dead id -> [Stops id]
