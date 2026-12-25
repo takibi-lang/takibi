@@ -2056,11 +2056,24 @@ fn mmap_region_probe() !{unsafe} {
     let larger: usize = shared_probe_mmap(REGION_PRIVATE_LENGTH + REGION_SHARED_LENGTH,
                                           PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS);
     fail_if(src_loc(), larger >= 0xFFFFFFFFFFFFF000);
-    fail_if(src_loc(), payload_read_u64(unsafe { larger as *u8 }, 0) != 0);
+    let larger_base: *u8 = unsafe { larger as *u8 };
+    fail_if(src_loc(), payload_read_u64(larger_base, 0) != 0);
+    // A path is read up to its NUL and no page past it: "/" ends on the last
+    // byte of page 0 with page 1 unmapped, and without its NUL is EFAULT;
+    // from page 2 into page 3 it is one string.
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, larger + 4096, 4096, 0, 0, 0) != 0);
+    payload_write_u64(larger_base, 4088, 0x002F000000000000);
+    let root: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, larger + 4094, 0, 0, 0);
+    fail_if(src_loc(), root >= 0xFFFFFFFFFFFFF000 || svc5(57, root, 0, 0, 0, 0) != 0);
+    payload_write_u64(larger_base, 4088, 0x2F2F000000000000);
+    fail_if(src_loc(), svc5(56, 0xFFFFFFFFFFFFFF9C, larger + 4094, 0, 0, 0) != 0xFFFFFFFFFFFFFFF2);
+    payload_write_u64(larger_base, 12280, 0x2F00000000000000);
+    let crossing: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, larger + 12287, 0, 0, 0);
+    fail_if(src_loc(), crossing >= 0xFFFFFFFFFFFFF000 || svc5(57, crossing, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(MUNMAP_SYSCALL, larger, REGION_PRIVATE_LENGTH + REGION_SHARED_LENGTH,
                             0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace mmap region: 2 MiB MAP_SHARED shared across fork, 8 MiB MAP_PRIVATE zero on first touch and by syscall, madvise EINVAL, hints, DONTNEED zeroes private and keeps shared, munmap reuse ok\n";
+        bs"userspace mmap region: 2 MiB MAP_SHARED shared across fork, 8 MiB MAP_PRIVATE zero on first touch and by syscall, madvise EINVAL, hints, DONTNEED zeroes private and keeps shared, munmap reuse, paths to a page's end and past it ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

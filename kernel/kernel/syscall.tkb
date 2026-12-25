@@ -3139,25 +3139,35 @@ must_use variant SyscallUserStringResult {
 
 // Copy through the first NUL without interpreting any string byte.
 // The caller initializes the scratch and chooses whether zero is valid.
+//
+// One range check covers what the string can still take of its page: a page
+// is readable as a whole, so the bytes past the NUL cannot make it a fault.
+// The check costs several lock acquires, and one for each byte was most of
+// the kernel's locking in a start of CPython.
 private fn syscall_copy_user_string(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         address: usize, buffer: borrow [u8; 256..]) -> SyscallUserStringResult {
-    for offset: usize in 0..<255 {
-        let current: usize = match checked_add_usize(address, offset) {
+    let mut copied: usize = 0;
+    while (copied < 255) {
+        let current: usize = match checked_add_usize(address, copied) {
             CheckedUsize::Overflow => { return SyscallUserStringResult::Fault; }
             CheckedUsize::Value(v) => { v }
         };
-        match user_range_check_read(current_authority, current, 1) {
+        let length: usize = min(PAGE_SIZE - current % PAGE_SIZE, 255 - copied);
+        match user_range_check_read(current_authority, current, length) {
             UserReadRangeResult::Fault => { return SyscallUserStringResult::Fault; }
             UserReadRangeResult::Ok(range) => {
-                if (copy_from_user(range, buffer[offset..<offset + 1]) == false) {
-                    return SyscallUserStringResult::Fault;
+                for offset: usize in 0..<255 {
+                    let index: usize = copied + offset;
+                    if (offset < length && index < 255) {
+                        let value: u8 = user_read_byte(range, offset);
+                        buffer[index] = value;
+                        if (value == 0) { return SyscallUserStringResult::Terminated(index); }
+                    }
                 }
             }
         }
-        if (buffer[offset] == 0) {
-            return SyscallUserStringResult::Terminated(offset);
-        }
+        copied = copied + length;
     }
     return SyscallUserStringResult::Unterminated;
 }
