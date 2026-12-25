@@ -1,0 +1,99 @@
+// The kernel's store of whole disk blocks (GitHub issue #2369's stopgap), as
+// the kernel compiles it: what it must never do is answer with bytes a write
+// has replaced, and it must keep the blocks used last.
+//
+// The numbers are the requirement written out, not the file's constants:
+// blocks 2048 apart share the eight entries of one set. linux_user/uart_rx_ring
+// is where a test phrased in terms of the constant agreed with any value.
+use "kernel/drivers/block/block_store.tkb";
+use "linux_user/common_linux/uart.tkb";
+
+// The kernel parks and wakes in kernel/kernel/task_mutex_wait.tkb; one thread
+// never waits.
+fn task_mutex_wake(address: usize) {}
+// #1586: the kernel's sleeping acquire (device_lock.tkb's take); this
+// single-threaded harness has no task to sleep, so it is the spin.
+fn task_mutex_acquire(m: *TaskMutex @ id)
+        !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
+    task_mutex_spin(m, 0);
+}
+
+fn check(label: *u8, ok: bool) {
+    if (ok) { uart_puts("ok     "); } else { uart_puts("FAILED "); }
+    uart_puts(label);
+    uart_puts("\r\n");
+}
+
+struct Bytes { given: [u8; 1024]; got: [u8; 1024]; }
+
+fn fill(guard: borrow BlockDeviceGuard[&block_device_lock], bytes: borrow &mut Bytes,
+        backend: u8, block: usize, value: u8) {
+    for index: usize in 0..<1024 { bytes.given[index] = value; }
+    block_store_fill(guard, backend, block, bytes.given as [u8; 1024..]);
+}
+
+fn read_is(guard: borrow BlockDeviceGuard[&block_device_lock], bytes: borrow &mut Bytes,
+           backend: u8, block: usize, value: u8) -> bool {
+    for index: usize in 0..<1024 { bytes.got[index] = 0; }
+    if (block_store_read(guard, backend, block, bytes.got as [u8; 1024..]) == false) { return false; }
+    for index: usize in 0..<1024 {
+        if (bytes.got[index] != value) { return false; }
+    }
+    return true;
+}
+
+fn missing(guard: borrow BlockDeviceGuard[&block_device_lock], bytes: borrow &mut Bytes,
+           backend: u8, block: usize) -> bool {
+    return block_store_read(guard, backend, block, bytes.got as [u8; 1024..]) == false;
+}
+
+fn app_main() {
+    let mut bytes: Bytes;
+    zero_fill(&bytes);
+    let guard = block_device_take_unaccounted();
+    store_checks(guard, &bytes);
+    block_device_give(guard);
+}
+
+fn store_checks(guard: borrow BlockDeviceGuard[&block_device_lock], bytes: borrow &mut Bytes) {
+    check("an empty store holds nothing, block 0 included",
+          missing(guard, bytes, 1, 0) && missing(guard, bytes, 2, 0));
+    fill(guard, bytes, 2, 7, 0x11);
+    check("a kept block reads back its bytes", read_is(guard, bytes, 2, 7, 0x11));
+    check("the backend is part of the name", missing(guard, bytes, 1, 7));
+
+    // Seven more blocks of block 7's set: all eight stay.
+    for index: usize in 1..<8 { fill(guard, bytes, 2, 7 + index * 2048, (0x11 + index) as u8); }
+    let mut held: bool = true;
+    for index: usize in 0..<8 {
+        if (read_is(guard, bytes, 2, 7 + index * 2048, (0x11 + index) as u8) == false) { held = false; }
+    }
+    check("eight blocks of one set are held at once", held);
+    // Block 7 is read again, so the ninth takes the place of the second.
+    held = read_is(guard, bytes, 2, 7, 0x11);
+    fill(guard, bytes, 2, 7 + 8 * 2048, 0x19);
+    check("a ninth takes the place of the one used longest ago",
+          held && missing(guard, bytes, 2, 7 + 2048) && read_is(guard, bytes, 2, 7, 0x11) &&
+          read_is(guard, bytes, 2, 7 + 2 * 2048, 0x13) &&
+          read_is(guard, bytes, 2, 7 + 8 * 2048, 0x19));
+    check("a block of another set took nobody's place", missing(guard, bytes, 2, 8));
+
+    block_store_drop(guard, 2, 7);
+    check("a dropped block is gone", missing(guard, bytes, 2, 7));
+    fill(guard, bytes, 2, 7, 0x21);
+    check("and comes back with the bytes that were written", read_is(guard, bytes, 2, 7, 0x21));
+    // A run read brings blocks in that are held already. A second entry for
+    // one would answer with the old bytes after the next write.
+    fill(guard, bytes, 2, 9, 0x31);
+    fill(guard, bytes, 2, 9, 0x32);
+    held = read_is(guard, bytes, 2, 9, 0x32);
+    block_store_drop(guard, 2, 9);
+    check("a block kept twice has one entry", held && missing(guard, bytes, 2, 9));
+
+    block_store_drop_all(guard);
+    held = false;
+    for index: usize in 0..<9 {
+        if (missing(guard, bytes, 2, 7 + index * 2048) == false) { held = true; }
+    }
+    check("dropping all leaves nothing", held == false);
+}

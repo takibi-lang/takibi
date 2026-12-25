@@ -1,0 +1,135 @@
+// A cache of whole disk blocks behind the block layer, shared by every CPU.
+//
+// The set of 16 blocks each BlockSlot keeps (block_cache.tkb) holds a file's
+// metadata while the file is streamed, and gives up its data blocks. Every
+// exec and every mmap of a file therefore read the whole file again: a start
+// of CPython's REPL made 19820 device reads of 1 KiB, each a request with a
+// wait of its own, and the next start made them again. This store keeps the
+// blocks themselves. How many, BLOCK_STORE_BLOCKS, is each architecture's
+// block_store_size.tkb.
+//
+// It is a stopgap until the page cache of GitHub issue #2369, which keeps a
+// file's pages once for all their readers and maps them. A block is copied
+// here once more than there.
+//
+// Every access takes the block device's guard, and every device access is
+// made under it, so what the store holds is what the device holds: a read
+// that reached the device puts its block here before the guard is given up,
+// and a write takes the old bytes out before it starts and puts the new ones
+// in only when it succeeded. It holds no block the device does not have.
+//
+// A block may stand in any of the BLOCK_STORE_WAYS entries of one set, and
+// the least recently used of them gives way. With one entry for a block the
+// REPL's second start still made 7869 reads: its 13336 blocks nearly fill
+// the store, and most of them shared an entry with another.
+//
+// Current limitations (2026-12-25):
+// - The memory is static and never given back.
+// - A hit waits for the device's guard, also behind another CPU's device
+//   access.
+use "kernel/drivers/block/device_lock.tkb";
+use "kernel/arch/@/kernel/block_store_size.tkb";
+
+const BLOCK_STORE_BYTES: usize = 1024;
+const BLOCK_STORE_WAYS: usize = 8;
+const BLOCK_STORE_BLOCKS: usize = BLOCK_STORE_SETS * BLOCK_STORE_WAYS;
+
+struct BlockStoreBytes { bytes: [u8; BLOCK_STORE_BYTES]; }
+struct BlockStoreState {
+    private data: [BlockStoreBytes; BLOCK_STORE_BLOCKS] guarded_by(block_device_lock);
+    // block * 4 + backend for a block held, 0 for none: a backend is 1 or 2.
+    private held: [usize; BLOCK_STORE_BLOCKS] guarded_by(block_device_lock);
+    // The value of `clock` when the entry was last read or filled.
+    private used: [u64; BLOCK_STORE_BLOCKS] guarded_by(block_device_lock);
+    private clock: u64 guarded_by(block_device_lock);
+}
+private let mut block_store: BlockStoreState;
+
+must_use variant BlockStoreEntry { Missing; Found({0..<BLOCK_STORE_BLOCKS as usize}); }
+
+private fn block_store_name(backend: u8, block: usize) -> usize {
+    return block * 4 + (backend as usize);
+}
+
+private fn block_store_touch(guard: borrow BlockDeviceGuard[&block_device_lock],
+                             entry: {0..<BLOCK_STORE_BLOCKS as usize}) {
+    let now: u64 = guarded_ref(guard, block_store.clock) + 1;
+    guarded_ref(guard, block_store.clock) = now;
+    guarded_ref(guard, block_store.used)[entry] = now;
+}
+
+private fn block_store_find(guard: borrow BlockDeviceGuard[&block_device_lock],
+                            backend: u8, block: usize) -> BlockStoreEntry {
+    let name: usize = block_store_name(backend, block);
+    let set: {0..<BLOCK_STORE_SETS as usize} = block % BLOCK_STORE_SETS;
+    for way: usize in 0..<BLOCK_STORE_WAYS {
+        if (guarded_ref(guard, block_store.held)[set * BLOCK_STORE_WAYS + way] == name) {
+            return BlockStoreEntry::Found(set * BLOCK_STORE_WAYS + way);
+        }
+    }
+    return BlockStoreEntry::Missing;
+}
+
+// Copies a held block to `destination`; false when it is not held.
+fn block_store_read(guard: borrow BlockDeviceGuard[&block_device_lock], backend: u8,
+                    block: usize, destination: borrow [u8; BLOCK_STORE_BYTES..]) -> bool {
+    if (BLOCK_STORE_SETS == 1) { return false; }
+    let BlockStoreEntry::Found(entry) = block_store_find(guard, backend, block) else {
+        BlockStoreEntry::Missing => { return false; }
+    };
+    slice_copy(destination[0..<BLOCK_STORE_BYTES],
+               guarded_ref(guard, block_store.data)[entry].bytes as []u8);
+    block_store_touch(guard, entry);
+    return true;
+}
+
+// The entry that gives way for a block that is not held: an empty one, or the
+// one whose last use is the oldest.
+private fn block_store_victim(guard: borrow BlockDeviceGuard[&block_device_lock],
+                              set: {0..<BLOCK_STORE_SETS as usize})
+        -> {0..<BLOCK_STORE_BLOCKS as usize} {
+    let mut victim: {0..<BLOCK_STORE_WAYS as usize} = 0;
+    let mut oldest: u64 = ~(0 as u64);
+    for way: usize in 0..<BLOCK_STORE_WAYS {
+        let at: {0..<BLOCK_STORE_BLOCKS as usize} = set * BLOCK_STORE_WAYS + way;
+        if (guarded_ref(guard, block_store.held)[at] == 0) { return at; }
+        if (guarded_ref(guard, block_store.used)[at] < oldest) {
+            oldest = guarded_ref(guard, block_store.used)[at];
+            victim = way;
+        }
+    }
+    return set * BLOCK_STORE_WAYS + victim;
+}
+
+// Keeps the bytes that a device access has just moved. The block can be held
+// already: one READ(10) brings a whole run in when one of its blocks was
+// missing. It must not get a second entry, which a write would leave behind.
+fn block_store_fill(guard: borrow BlockDeviceGuard[&block_device_lock], backend: u8,
+                    block: usize, source: borrow [u8; BLOCK_STORE_BYTES..]) {
+    if (BLOCK_STORE_SETS == 1) { return; }
+    let entry: {0..<BLOCK_STORE_BLOCKS as usize} =
+        match block_store_find(guard, backend, block) {
+            BlockStoreEntry::Found(held) => { held }
+            BlockStoreEntry::Missing => { block_store_victim(guard, block % BLOCK_STORE_SETS) }
+        };
+    slice_copy(guarded_ref(guard, block_store.data)[entry].bytes as []u8,
+               source[0..<BLOCK_STORE_BYTES]);
+    guarded_ref(guard, block_store.held)[entry] = block_store_name(backend, block);
+    block_store_touch(guard, entry);
+}
+
+// Before a write: from here on the old bytes are not the device's.
+fn block_store_drop(guard: borrow BlockDeviceGuard[&block_device_lock], backend: u8,
+                    block: usize) {
+    match block_store_find(guard, backend, block) {
+        BlockStoreEntry::Missing => {}
+        BlockStoreEntry::Found(entry) => { guarded_ref(guard, block_store.held)[entry] = 0; }
+    }
+}
+
+// After writes that name no block here (usb_provision.tkb's batches).
+fn block_store_drop_all(guard: borrow BlockDeviceGuard[&block_device_lock]) {
+    for entry: usize in 0..<BLOCK_STORE_BLOCKS {
+        guarded_ref(guard, block_store.held)[entry] = 0;
+    }
+}

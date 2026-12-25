@@ -1,6 +1,7 @@
 use "kernel/drivers/block/block_slot.tkb";
 use "kernel/drivers/block/block_cache.tkb";
 use "kernel/drivers/block/device_lock.tkb";
+use "kernel/drivers/block/block_store.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/slot_pool_wait.tkb";
 use "kernel/kernel/cpu_authority.tkb";
@@ -569,12 +570,6 @@ private fn block_run_read_driver(slot: borrow BlockSlot[0],
 private fn block_run_publish(slot: borrow BlockSlot[0], device: KernelBlockDevice,
                              first: usize, count: usize, epoch: usize) {
     let here: {0..<KERNEL_MAX_CORES as usize} = block_slot_number(slot);
-    for offset: usize in 0..<BLOCK_RUN_BLOCKS {
-        if (offset < count) {
-            block_note_call(slot, block_read_calls as []AtomicWord);
-        }
-    }
-    workload_profile_note_block_read(count * KERNEL_BLOCK_SIZE);
     block_run_backend[slot.index] = device.backend;
     block_run_first[slot.index] = first;
     block_run_epoch[slot.index] = epoch;
@@ -591,29 +586,70 @@ private fn block_run_transfer_locked(
     if (block_fault_hits(guard, false)) { return false; }
     if (device.backend == 1) {
         if (count > BLOCK_RUN_BLOCKS) { return false; }
+        // One READ(10) moves the whole run, so a run with one block missing
+        // from the store costs the same as a run with all of them missing.
+        if (block_run_from_store(guard, slot, device, first, count)) { return true; }
         // A checked slice of this slot's run: the count check above bounds
         // it inside the slot's buffer (#637 stage 3).
         let length: usize = count * KERNEL_BLOCK_SIZE;
         match disk_read_sectors(guard, (first * 2) as u32,
                                 block_run_data[slot.index].bytes[0..<length]) {
             DiskIoResult::Err(error) => { return false; }
-            DiskIoResult::Ok => { return true; }
+            DiskIoResult::Ok => { }
         }
+        for offset: usize in 0..<BLOCK_RUN_BLOCKS {
+            if (offset < count) { block_run_note_device_read(guard, slot, device, first, offset); }
+        }
+        return true;
     } else {
         for offset: usize in 0..<BLOCK_RUN_BLOCKS {
             if (offset < count) {
                 // One request per block, its index one the compiler can bound.
                 let base: usize = offset * KERNEL_BLOCK_SIZE;
+                if (block_store_read(guard, device.backend, first + offset,
+                        block_run_data[slot.index].bytes[base..<base + KERNEL_BLOCK_SIZE])) {
+                    continue;
+                }
                 let sector: u32 = ((first + offset) * 2) as u32;
                 if (virtio_blk_read_block(
                         guard, sector,
                         block_run_data[slot.index].bytes[base..<base + KERNEL_BLOCK_SIZE]) == false) {
                     return false;
                 }
+                block_run_note_device_read(guard, slot, device, first, offset);
             }
         }
         return true;
     }
+}
+
+// The whole run out of the store, or false.
+private fn block_run_from_store(
+        guard: borrow BlockDeviceGuard[&block_device_lock],
+        slot: borrow BlockSlot[0], device: KernelBlockDevice,
+        first: usize, count: usize) -> bool !{unsafe} {
+    for offset: usize in 0..<BLOCK_RUN_BLOCKS {
+        if (offset < count) {
+            let base: usize = offset * KERNEL_BLOCK_SIZE;
+            if (block_store_read(guard, device.backend, first + offset,
+                    block_run_data[slot.index].bytes[base..<base + KERNEL_BLOCK_SIZE]) == false) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+// A block of the run that came from the device: kept in the store, counted.
+private fn block_run_note_device_read(
+        guard: borrow BlockDeviceGuard[&block_device_lock],
+        slot: borrow BlockSlot[0], device: KernelBlockDevice,
+        first: usize, offset: {0..<BLOCK_RUN_BLOCKS as usize}) !{unsafe} {
+    let base: usize = offset * KERNEL_BLOCK_SIZE;
+    block_store_fill(guard, device.backend, first + offset,
+                     block_run_data[slot.index].bytes[base..<base + KERNEL_BLOCK_SIZE]);
+    block_note_call(slot, block_read_calls as []AtomicWord);
+    workload_profile_note_block_read(KERNEL_BLOCK_SIZE);
 }
 
 fn block_single_read_total() -> usize {
@@ -652,6 +688,9 @@ fn block_write(device: KernelBlockDevice, block: usize,
 // USB path -- retires every cached copy, counted as this slot's writes.
 fn block_forget_all() !{unsafe} {
     let slot: BlockSlot[0] = block_slot_acquire();
+    let guard = block_device_take(slot);
+    block_store_drop_all(guard);
+    block_device_give(guard);
     block_cache_forget_all(slot);
     block_slot_release(slot);
 }
@@ -706,6 +745,7 @@ private fn block_read_device_locked(
         return BlockIoResult::Invalid;
     }
     if (block_fault_hits(guard, false)) { return BlockIoResult::Invalid; }
+    if (block_store_read(guard, device.backend, block, destination)) { return BlockIoResult::Ok; }
     block_note_call(slot, block_read_calls as []AtomicWord);
     block_note_call(slot, block_single_reads as []AtomicWord);
     workload_profile_note_block_read(KERNEL_BLOCK_SIZE);
@@ -715,7 +755,7 @@ private fn block_read_device_locked(
         match disk_read_sectors(guard, (block * 2) as u32,
                                 destination[0..<KERNEL_BLOCK_SIZE]) {
             DiskIoResult::Err(error) => { return BlockIoResult::Invalid; }
-            DiskIoResult::Ok => { return BlockIoResult::Ok; }
+            DiskIoResult::Ok => { }
         }
     } else {
         // One virtio request per block, as the USB backend's one command.
@@ -723,8 +763,9 @@ private fn block_read_device_locked(
                                   destination[0..<KERNEL_BLOCK_SIZE]) == false) {
             return BlockIoResult::Invalid;
         }
-        return BlockIoResult::Ok;
     }
+    block_store_fill(guard, device.backend, block, destination);
+    return BlockIoResult::Ok;
 }
 
 private fn block_write_device_locked(
@@ -736,6 +777,7 @@ private fn block_write_device_locked(
         return BlockIoResult::Invalid;
     }
     if (block_fault_hits(guard, true)) { return BlockIoResult::Invalid; }
+    block_store_drop(guard, device.backend, block);
     block_note_call(slot, block_write_calls as []AtomicWord);
     workload_profile_note_block_write(KERNEL_BLOCK_SIZE);
     if (device.backend == 1) {
@@ -747,15 +789,16 @@ private fn block_write_device_locked(
         match disk_write_sectors(guard, (block * 2) as u32,
                                  source[0..<KERNEL_BLOCK_SIZE]) {
             DiskIoResult::Err(error) => { return BlockIoResult::Invalid; }
-            DiskIoResult::Ok => { return BlockIoResult::Ok; }
+            DiskIoResult::Ok => { }
         }
     } else {
         if (virtio_blk_write_block(guard, (block * 2) as u32,
                                    source[0..<KERNEL_BLOCK_SIZE]) == false) {
             return BlockIoResult::Invalid;
         }
-        return BlockIoResult::Ok;
     }
+    block_store_fill(guard, device.backend, block, source);
+    return BlockIoResult::Ok;
 }
 
 // Exact identity comparison for the mount fixture's repeated observation.

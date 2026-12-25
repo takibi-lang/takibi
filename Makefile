@@ -492,6 +492,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/arch/arm64/kernel/block_store_size.tkb \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
 	kernel/kernel/stack_symbols.tkb \
@@ -683,6 +684,7 @@ KERNEL_UNUSED_CHECKED_QEMU := \
 KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/drivers/net/gem_tx_wait.tkb \
 	kernel/drivers/block/block_cache.tkb \
+	kernel/drivers/block/block_store.tkb \
 	kernel/drivers/net/rp1_gem.tkb \
 	kernel/drivers/net/rp1_gem_desc.tkb \
 	kernel/drivers/usb/config_descriptor.tkb \
@@ -755,7 +757,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -947,6 +949,11 @@ $(LINUX_USER_DIR)/pl011_rx/pl011_rx_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drive
 $(LINUX_USER_DIR)/block_cache/block_cache_exe.o: kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_slot.tkb kernel/lib/slot_pool_wait.tkb kernel/lib/execution_model.tkb
 $(LINUX_USER_DIR)/block_cache/block_cache_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/execution_model.tkb kernel/drivers/block/block_cache.tkb
 
+# GitHub issue #2369: the store of whole disk blocks, with arm64's size.
+$(LINUX_USER_DIR)/block_store/block_store_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
+$(LINUX_USER_DIR)/block_store/block_store_exe.o: kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/drivers/block/device_lock.tkb kernel/lib/task_mutex.tkb
+$(LINUX_USER_DIR)/block_store/block_store_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/block/block_store.tkb
+
 # GitHub issue #1035: the kernel's ext2 driver, block layer and the
 # syscalls' ext2 halves, compiled as the kernel compiles them, over a RAM
 # disk. host_support.tkb stands in for the platform (cpu_id, the absent
@@ -956,7 +963,7 @@ EXT2_HOST_DIR := $(LINUX_USER_DIR)/ext2_host
 EXT2_HOST_OBJECT := $(EXT2_HOST_DIR)/ext2_host_exe.o
 EXT2_HOST_CALLGRAPH := _build/ext2-host.facts/callgraph.tsv
 EXT2_HOST_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
-EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
+EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
 # The host object and its signature evidence are one build. Its depfile is
 # kept as the source-coverage record of an up-to-date build (#1976). A missing
 # callgraph rebuilds just this host object, including during an upgrade

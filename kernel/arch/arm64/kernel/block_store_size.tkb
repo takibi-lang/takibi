@@ -1,0 +1,4 @@
+// The sets of kernel/drivers/block/block_store.tkb, eight blocks of 1 KiB
+// each: 16 MiB, which holds what a start of CPython's REPL reads, 1/64 of the
+// memory QEMU gives the kernel.
+const BLOCK_STORE_SETS: usize = 2048;

@@ -1,0 +1,10 @@
+ok     an empty store holds nothing, block 0 included
+ok     a kept block reads back its bytes
+ok     the backend is part of the name
+ok     eight blocks of one set are held at once
+ok     a ninth takes the place of the one used longest ago
+ok     a block of another set took nobody's place
+ok     a dropped block is gone
+ok     and comes back with the bytes that were written
+ok     a block kept twice has one entry
+ok     dropping all leaves nothing

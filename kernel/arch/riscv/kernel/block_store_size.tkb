@@ -1,0 +1,4 @@
+// The sets of kernel/drivers/block/block_store.tkb. 1 is no store: the disk
+// of the riscv32 machines is their own memory, and a second copy of it would
+// cost twice.
+const BLOCK_STORE_SETS: usize = 1;
