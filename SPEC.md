@@ -5850,7 +5850,7 @@ continue to return `RegionAlloc(T)`. Callers must handle every outcome; growing
 a chunk cannot remedy `Exhausted`.
 
 A chunk holds the pool's own words and then the records, so it has a least
-size and an alignment (GitHub issue #2444):
+size and an alignment (GitHub issues #2444, #2540):
 
 - The chunk must start at a multiple of `alignof(usize)`. A chunk cut out of
   a declared array is checked at compile time: the array needs `align(8)`
@@ -5860,8 +5860,16 @@ size and an alignment (GitHub issue #2444):
 - The records start at a multiple of `alignof(T)`, whatever the chunk's own
   address is, so a `struct T align(64)` keeps its alignment in a pool. The
   bytes that this skips are lost to the chunk.
-- The smallest chunk is `56 + max(alignof(T), 16) + sizeof(T)` bytes; a
-  smaller one is `TooSmall`.
+- The smallest chunk is `56 + max(alignof(T), 16) + sizeof(T)` bytes. A
+  smaller one is a compile error where the size is a constant, and
+  `TooSmall` at run time otherwise. The error names the record, its size and
+  the chunk's size.
+- The type of a region from the page allocator does not say its size. Such a
+  call gives the size as a third argument,
+  `region_pool_grow(pool, chunk, CHUNK_PAGES * PAGE_SIZE)`, and leaving it out
+  is a compile error. A constant is checked as above; a value known only at
+  run time is allowed. A chunk shorter than the third argument is `TooSmall`,
+  so a wrong constant is not trusted.
 
 A pool is `no_copy`: copying or replacing its whole value is a compile error,
 so its lock, membership and generation counter cannot be duplicated or rewound

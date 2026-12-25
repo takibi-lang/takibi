@@ -609,12 +609,24 @@ private fn pool_slot(g: borrow @PG@[b], address: usize @ k) -> @SL@[b, k] {
     return s;
 }
 
+// The compiler checks both calls below for a chunk whose size it knows
+// (Type_inf.check_pool_grow, #2540); Region_spec.pool_chunk_least is the
+// refusal `TooSmall` as it computes it.
 fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n])
+        -> @GR@[c, o, n] !{unsafe} {
+    return region_pool_grow(g, chunk, 0);
+}
+
+// The same for a chunk whose size its type does not say. `least` is what the
+// caller knows of it: a shorter chunk is TooSmall.
+fn region_pool_grow(g: borrow @PG@[b], chunk: sink region__u8[c, o, n], least: usize)
         -> @GR@[c, o, n] !{unsafe} {
     let bytes: usize = region_count(chunk);
     // One record's place, the words, and what its alignment may skip.
     let spare: usize = 32 + max(alignof(@T@), 16);
-    if (bytes < spare + 16 + sizeof(@T@) + 8) { return @GR@::TooSmall(chunk); }
+    if (bytes < spare + 16 + sizeof(@T@) + 8 || bytes < least) {
+        return @GR@::TooSmall(chunk);
+    }
     let address: usize = chunk.address;
     // The words are reached by atomics, which fault off their alignment
     // (#2444). The records need no check: pool_records aligns them.

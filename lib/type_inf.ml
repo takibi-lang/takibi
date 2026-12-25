@@ -4793,21 +4793,48 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
           (Byte_claim.zero_store (claim_of elem))) elem
   | None, _ -> ()
 
-(* GitHub issue #2444: the address of a chunk that region_pool_grow takes is
-   known where the chunk is cut out of a declared array: the array's
+(* GitHub issues #2444 and #2540: what a call of region_pool_grow shows of
+   its chunk. The size is the chunk's own count or the size the caller gives
+   beside it; one of the two must be there, so that a program whose record
+   never fits is refused here and not by every allocation at run time. The
+   address is known for a chunk cut out of a declared array: the array's
    alignment and the offset must give what the pool's words need. A chunk
-   from anywhere else is answered `Misaligned` at run time. *)
+   from anywhere else is answered `Misaligned` at run time. The built-in's
+   own call of the longer form passes its caller's chunk on. *)
 let declared_byte_arrays : (string, int) Hashtbl.t = Hashtbl.create 8
 
-let check_pool_grow loc (params : ty list) =
+let check_pool_grow loc (params : ty list) (args : Ast.expr list) =
   let constant term =
     match static_poly term with
     | [], _ -> Some 0
     | [ ([], n) ], _ -> Some n
     | _ | exception Unify_error _ -> None in
-  match List.map strip_singleton params with
-  | TIndexedStruct (guard, _) :: TIndexedStruct ("region__u8", [ id; offset; _ ]) :: _
-    when String.starts_with ~prefix:"RegionPoolGuard__" guard ->
+  let guard_prefix = "RegionPoolGuard__" in
+  match List.map strip_singleton params, args with
+  | TIndexedStruct (guard, _) :: TIndexedStruct ("region__u8", [ id; offset; count ]) :: _,
+    _ :: _ :: given
+    when String.starts_with ~prefix:guard_prefix guard
+         && Ast.source_file_of_loc loc <> Ast.builtin_region_file ->
+      let skip = String.length guard_prefix in
+      let elem = String.sub guard skip (String.length guard - skip) in
+      let elem_ty = region_element_type elem in
+      let known = Option.to_list (constant count)
+                  @ List.filter_map (fold_at_base TUsize) given in
+      if known = [] && given = [] then
+        raise (TypeError (loc, Printf.sprintf
+          "the size of this chunk is not known here, so nothing shows that a \
+           record of '%s' fits it; give the size as a third argument, as in \
+           region_pool_grow(pool, chunk, PAGES * PAGE_SIZE) (GitHub issue #2540)"
+          elem));
+      (match !Init_flow.layout_size elem_ty, !Init_flow.layout_align elem_ty with
+       | Some size, Some align ->
+           let least = Region_spec.pool_chunk_least ~size ~align in
+           List.iter (fun bytes -> if bytes < least then
+             raise (TypeError (loc, Printf.sprintf
+               "a chunk of %d bytes holds no record of '%s' (%d bytes, aligned \
+                to %d): with the pool's own words the smallest chunk is %d \
+                bytes (GitHub issue #2540)" bytes elem size align least))) known
+       | _ -> ());
       let word = Target_info.pointer_bit_width () / 8 in
       (match static_repr id, constant offset with
        | SGlobal array, Some offset ->
@@ -8928,7 +8955,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | _ -> check_expr senv eenv tyenv fenv arg pt
            ) args param_tys in
            if fname = "region_pool_grow" then
-             check_pool_grow e.loc param_tys;
+             check_pool_grow e.loc param_tys args;
            (match Hashtbl.find_opt function_where target with
             | None -> ()
             | Some (cmps, template) ->

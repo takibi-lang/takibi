@@ -44,7 +44,7 @@ private fn replay_region_allocate(T: type,
             let index: usize = page_run_owner_transfer_index(owner);
             let RegionBytes::Assumed(chunk) =
                 region_bytes_assume(address, pages * PAGE_SIZE) else {};
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, pages * PAGE_SIZE) {
                 RegionGrow(T)::TooSmall(back) => {
                     region_release(back);
                     page_run_transferred_release_physical(address, pages);

@@ -3912,10 +3912,10 @@ let expect_backing_error fragment files () =
       then Alcotest.failf "TypeError %S does not contain %S" msg fragment
 
 (* GitHub issue #2444: a chunk from byte [at] of a declared array. *)
-let pool_chunk_2444 ~align ~at grow = Printf.sprintf {|
+let pool_chunk_2444 ?(length = 1024) ~align ~at grow = Printf.sprintf {|
 struct Node { key: usize; value: usize; }
 private let mut pool: RegionPool(Node);
-private region let mut pages: [u8; 1024] %s;
+private region let mut pages: [u8; %d] %s;
 fn f() {
     let RegionOf(u8)::Taken(whole) = region_of(pages) else {
         RegionOf(u8)::Gone => { return; }
@@ -3930,7 +3930,25 @@ fn f() {
     }
     region_pool_unlock(g);
 }
-|} align at grow
+|} length align at grow
+
+(* GitHub issue #2540: a record of a page, and a chunk of one page whose
+   type does not say its size, as the kernel's page allocator gives it. *)
+let pool_page_2540 grow = Printf.sprintf {|
+struct Page { words: [u64; 512]; }
+const CHUNK_PAGES: usize = 1;
+private let mut pool: RegionPool(Page);
+fn f(address: usize, bytes: usize) {
+    let RegionBytes::Assumed(chunk) = region_bytes_assume(address, bytes) else {};
+    let g = region_pool_lock(&pool);
+    match %s {
+        RegionGrow(Page)::Grown => {}
+        RegionGrow(Page)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Page)::Misaligned(back) => { region_release(back); }
+    }
+    region_pool_unlock(g);
+}
+|} grow
 
 let claim_2419 effects claim = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
@@ -7879,7 +7897,7 @@ fn probe() {
          let stats = region_pool_space_stats(g);
        }");
 
-  (* #2444: what a chunk's type shows, a call of region_pool_grow is
+  (* #2444, #2540: what a chunk's type shows, a call of region_pool_grow is
      refused for. *)
   Alcotest.test_case "region pool: a chunk off its words' alignment" `Quick
     (expect_region_error "starts at byte 9 of 'pages'"
@@ -7890,6 +7908,24 @@ fn probe() {
   Alcotest.test_case "region pool: a chunk on its words' alignment" `Quick
     (fun () -> ignore (infer_regions
       (pool_chunk_2444 ~align:"align(8)" ~at:8 "region_pool_grow(g, chunk)")));
+  Alcotest.test_case "region pool: the smallest chunk that holds a record" `Quick
+    (fun () -> ignore (infer_regions
+      (pool_chunk_2444 ~length:88 ~align:"align(8)" ~at:0 "region_pool_grow(g, chunk)")));
+  Alcotest.test_case "region pool: a chunk one byte too small" `Quick
+    (expect_region_error
+      "a chunk of 87 bytes holds no record of 'Node' (16 bytes, aligned to 8)"
+      (pool_chunk_2444 ~length:87 ~align:"align(8)" ~at:0 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a page holds no record of a page" `Quick
+    (expect_region_error
+      "a chunk of 4096 bytes holds no record of 'Page' (4096 bytes, aligned to 8)"
+      (pool_page_2540 "region_pool_grow(g, chunk, CHUNK_PAGES * 4096)"));
+  Alcotest.test_case "region pool: a chunk of a size nobody states" `Quick
+    (expect_region_error "the size of this chunk is not known here"
+      (pool_page_2540 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a size known at run time only" `Quick
+    (fun () -> ignore (infer_regions
+      (pool_page_2540 "region_pool_grow(g, chunk, bytes)")));
+
   Alcotest.test_case "region pool: a chunk given and still used" `Quick
     (expect_region_error "already consumed"
       "struct Node { key: usize; value: usize; }
@@ -8526,7 +8562,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
        fn f(address: usize) {
          let RegionBytes::Assumed(chunk) = region_bytes_assume(address, 4096) else {};
          let g = region_pool_lock(&pool);
-         match region_pool_grow(g, chunk) {
+         match region_pool_grow(g, chunk, 4096) {
            RegionGrow(Node)::Grown => {}
            RegionGrow(Node)::TooSmall(back) => { region_release(back); }
            RegionGrow(Node)::Misaligned(back) => { region_release(back); }

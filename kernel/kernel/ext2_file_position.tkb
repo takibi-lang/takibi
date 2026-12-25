@@ -46,7 +46,7 @@ private fn ext2_position_pool_grow(guard: borrow RegionPoolGuard(Ext2FilePositio
         PageRunAllocResult::OutOfMemory => { return false; }
         PageRunAllocResult::Allocated(owner) => {
             let RegionBytes::Assumed(chunk) = page_run_into_region(owner) else {};
-            match region_pool_grow(guard, chunk) {
+            match region_pool_grow(guard, chunk, PAGE_SIZE) {
                 RegionGrow(Ext2FilePosition)::Grown => { return true; }
                 RegionGrow(Ext2FilePosition)::TooSmall(back) => {
                     let address: usize = region_bytes_address(back);

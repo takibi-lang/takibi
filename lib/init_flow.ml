@@ -98,8 +98,9 @@ let path_to_string display path =
 
 (* Struct layout lives in Type_layout, which depends on LLVM generation and
    so cannot be called from here (Type_inf calls this module). Type_layout
-   installs its size function at load time. *)
+   installs its two functions at load time. *)
 let layout_size : (Ast.type_expr -> int option) ref = ref (fun _ -> None)
+let layout_align : (Ast.type_expr -> int option) ref = ref (fun _ -> None)
 
 (* GitHub issue #954: the flow state. [u] is the set of leaves that may be
    uninitialized (as before); [iv] holds, for a leaf in [u] that is an array

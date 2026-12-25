@@ -27,4 +27,5 @@ space: chunks=0 capacity=0 nonfree=0 bytes=0
 regrow: four incarnations reject old take and pin
 exhaustion: final stamp retires safely and regrow stays exhausted
 chunks: wrong answers or places 0
+chunks: a short one is refused
 retained: prefix=7 tail=9 count=8

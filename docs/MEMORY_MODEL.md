@@ -517,7 +517,7 @@ and "goal" is the rule.
 | `region_bytes_assume`, `*_unproven` | the caller shows what the name claims | nothing | now no, goal yes |
 | `io_handle_attach` | consumes the byte region of the registers | nothing | no |
 | `region_table_lock`, `region_pool_lock`, `region_pool_unlock` | as any lock | F3 at the release | no |
-| `region_pool_grow`, `region_pool_shrink`, the pool's counts | the pool guard; growing consumes a region | the chunk that leaves the pool | no |
+| `region_pool_grow`, `region_pool_shrink`, the pool's counts | the pool guard; growing consumes a region, whose size and address are checked (SPEC.md) | the chunk that leaves the pool | no |
 | `region_handle_*`, `region_held_*` words | none; a handle is a number and gives no access | nothing | no |
 | `region_alloc` | the pool guard | the slot is uninitialized (S3) | no |
 | `region_give`, `region_hold` | the slot, initialized | borrows from the slot | no |

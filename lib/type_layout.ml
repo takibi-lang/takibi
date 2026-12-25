@@ -383,7 +383,10 @@ let fold_instantiated_sizeof ty = fold_parser_sizeof Lexing.dummy_pos ty
    have padding, and cannot call this module itself. *)
 let () =
   Init_flow.layout_size := (fun ty ->
-    try Some (sizeof_type Lexing.dummy_pos ty) with _ -> None)
+    try Some (sizeof_type Lexing.dummy_pos ty) with _ -> None);
+  (* A chunk of a pool must be aligned for its records (#2444). *)
+  Init_flow.layout_align := (fun ty ->
+    try Some (snd (size_align_of_type Lexing.dummy_pos [] ty)) with _ -> None)
 
 (* The LLVM member list is part of the by-value ABI even when every declared
    field offset and sizeof stay unchanged. Compute the member count implied by
