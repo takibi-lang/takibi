@@ -150,8 +150,14 @@ def functions(text):
 
 
 @per_file
+def skeleton(text):
+    """code_skeleton, once per file: two passes of this check read it."""
+    return code_skeleton(text)
+
+
+@per_file
 def function_rows(text):
-    code = code_skeleton(text)
+    code = skeleton(text)
     starts = [(m.start(), m.group(1)) for m in FUNCTION.finditer(code)]
     out = []
     for index, (start, name) in enumerate(starts):
@@ -213,7 +219,7 @@ def problems_in(text, acquire, token, rule="leaf", sleepers=frozenset()):
             for name, (signature, body) in fns.items():
                 if name == entry:
                     continue
-                if re.search(r"\b" + entry + r"\b", signature + body):
+                if entry in references(signature) | references(body):
                     problems.append(
                         f"{name} calls {entry}, an entry point that acquires "
                         "its own slot; pass the caller's slot to the "
@@ -481,7 +487,11 @@ def function_value_problems(files):
                 todo.append(caller)
     problems = []
     for path, text in sorted(files.items()):
-        code = code_skeleton(text)
+        code = skeleton(text)
+        # A file that names no protected function has nothing to look at.
+        if not any(name in boundaries or SLEEP.match(name)
+                   for name in references(code)):
+            continue
         selected = declared.get(path)
         for match in IDENTIFIER.finditer(code):
             if selected and match.start() in (
