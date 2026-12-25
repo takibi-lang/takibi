@@ -41,6 +41,9 @@ mv /lib/ld-musl-aarch64.so.1 /lib/ld-saved && echo x > /lib/ld-musl-aarch64.so.1
 # dynamic one (taskset) its own child. A command's variables are its own.
 E1=1 E2='a b' /bin/sh -c 'echo "env: [$E1] [$E2]"'; echo "env: [$E1]"
 E1=2 /bin/taskset -c 0 /bin/sh -c 'echo "env: [$E1] [$E2]"'
+# GitHub issue #2258: awk's system and its pipes go through posix_spawn,
+# whose clone gives the child a stack.
+/bin/busybox awk 'BEGIN{r=system("exit 3");print "spawn: " r;"echo piped"|getline l;print "spawn: " l;print "spawn: written"|"/bin/cat"}'
 # GitHub issues #538 and #541: mkdir, rmdir and rm through mkdirat and
 # unlinkat, one exec each. mkdir and rmdir carry on past a failing argument,
 # so one call covers every outcome in order, and each target is named twice:

@@ -7462,6 +7462,13 @@ fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: usize)
     let child_frame = frame_ref_fresh(inputs.child_top - EXC_CONTEXT_SIZE, child_generation);
     kernel_syscall_copy_clone_frames(span, parent_generation, child_generation,
                                     parent_frame, child_frame);
+    // GitHub issue #2258: clone's second argument, not 0, is the child's
+    // stack pointer. musl's posix_spawn, and so system and popen, gives one.
+    // The child has its own copy of the memory it points into.
+    let child_stack: usize = frame_syscall_argument(parent_frame, 1);
+    if (frame_syscall_number(parent_frame) == AARCH64_NR_CLONE && child_stack != 0) {
+        el0_context_set_user_stack(child_frame, child_stack);
+    }
     let ProcessConstructingHere::Constructing(child_authority) = process_constructing_here() else {};
     match kernel_process_clone_context_install(child_authority, parent_frame, child_frame) {
         CloneInstall::Failed(retained) => { process_current_end(retained); kernel_invariant_stop_with_frame(parent_frame); }
@@ -13090,8 +13097,9 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // reaching the parent, and every one of them execs or _exits
         // immediately -- but a program that reads a value the child wrote
         // would see the pre-fork value here and the child's value on Linux.
-        if (number == AARCH64_NR_CLONE &&
-            ((x0 != 0x11 && x0 != 0x4111) || x1 != 0)) {
+        // musl's posix_spawn makes the same call with a stack (#2258), which
+        // kernel_syscall_clone_child_return gives the child.
+        if (number == AARCH64_NR_CLONE && x0 != 0x11 && x0 != 0x4111) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         return syscall_clone_current(current_authority, frame);
