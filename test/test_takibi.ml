@@ -15772,6 +15772,124 @@ fn use745(held: RegionHeld(Rec745)) -> usize !{unsafe} {
     return v;
 }|}));
 
+  (* What a probe answers holds for that hold of the lock only (F3, #2140). *)
+] @ (let program ?(release = "region_pool_unlock(g); g = region_pool_lock(&pool2140);") body =
+  {|struct Rec2140 { value: usize; count: usize; }
+private let mut pool2140: RegionPool(Rec2140);
+linear struct Counted2140[b: addr, k: usize] {
+    private seen: RegionHeldView(Rec2140)[b, k];
+}
+fn count2140(v: sink RegionHeldView(Rec2140)[b, k]) -> Counted2140[b, k] {
+    region_held_record(v).count = 1;
+    let mut c: Counted2140[b, k] = { v };
+    return c;
+}
+fn uncount2140(c: sink Counted2140[b, k]) {
+    let v = field_take(c.seen);
+    region_held_view_drop(v);
+}
+fn use2140(held: RegionHeld(Rec2140), handle: RegionHandle(Rec2140), flag: bool)
+        -> usize !{unsafe} {
+    let mut g = region_pool_lock(&pool2140);
+    let mut v: usize = 0;
+|} ^ Printf.sprintf (Scanf.format_from_string body "%s") release ^ {|
+    match region_take_held(g, held) {
+        RegionTake(Rec2140)::Stale => {}
+        RegionTake(Rec2140)::Taken(back) => { region_free(g, back); }
+    }
+    region_pool_unlock(g);
+    return v;
+}
+fn keep2140(v: sink RegionHeldView(Rec2140)[b, k]) { uncount2140(count2140(v)); }
+fn enter2140(r: RegionHeld(Rec2140), h: RegionHandle(Rec2140)) -> usize !{unsafe} {
+    let g = region_pool_lock(&pool2140);
+    match region_probe_held(g, r) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => { keep2140(found); }
+    }
+    region_pool_unlock(g);
+    return use2140(r, h, true);
+}|} in
+  let accepted name ?release body =
+    Alcotest.test_case ("(#2140) accepted: " ^ name) `Quick
+      (fun () -> ignore (infer_regions (program ?release body)))
+  and refused name ?release body =
+    Alcotest.test_case ("(#2140) refused: " ^ name) `Quick
+      (expect_region_error "cannot be used after 'g' is consumed" (program ?release body)) in
+  let view = {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            %s
+            v = region_held_record(found).value;
+            region_held_view_drop(found);
+        }
+    }|}
+  and record = {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            let record = region_held_record(found);
+            %s
+            v = record.value;
+            region_held_view_drop(found);
+        }
+    }|}
+  and one_path = "if (flag) { region_pool_unlock(g); g = region_pool_lock(&pool2140); }" in
+  [ accepted "a probed record under the same hold" ~release:"" view;
+    refused "a probed record after the lock was given up and taken again" view;
+    refused "a probed record after one path gave the lock up" ~release:one_path view;
+    refused "a reference to a probed record after the lock was given up" record;
+    refused "the end of a view after its lock was given up" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => { %s region_held_view_drop(found); }
+    }|};
+    accepted "a new probe after the lock is taken again" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => { region_held_view_drop(found); }
+    }
+    %s
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(again) => {
+            v = region_held_record(again).value;
+            region_held_view_drop(again);
+        }
+    }|};
+    accepted "a value copied from the record outlives the lock" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            v = region_held_record(found).value;
+            region_held_view_drop(found);
+        }
+    }
+    %s
+    v = v + 1;|};
+    accepted "a pin outlives the lock" {|
+    match region_pin(g, handle) {
+        RegionPinned(Rec2140)::Stale => {}
+        RegionPinned(Rec2140)::Pinned(pin) => {
+            %s
+            v = region_pin_record(pin).value;
+            match region_unpin(pin) {
+                RegionUnpin(Rec2140)::Last(slot) => { region_free(g, slot); }
+                RegionUnpin(Rec2140)::Unpinned => {}
+            }
+        }
+    }|};
+    accepted "a function that counts the holder makes an authority that outlives the lock" {|
+    match region_probe_held(g, held) {
+        RegionHeldProbe(Rec2140)::Stale => {}
+        RegionHeldProbe(Rec2140)::Held(found) => {
+            let c = count2140(found);
+            %s
+            uncount2140(c);
+        }
+    }|} ]) @ [
+
   (* Checked owner-relative initialization at publication. *)
   Alcotest.test_case "owner publication: inferred success follows the moved owner" `Quick
     (fun () -> ignore (infer_regions (owner_publication_1513 {|

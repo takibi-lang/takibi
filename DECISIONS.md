@@ -1137,6 +1137,22 @@ condition below applies, and reports the land afterwards.
   no operation moves it before its entries. The notify register's write stays
   in the driver, owed by a linear value that only the submission returns.
   [active] #2550 #2494
+- 2026-12-25 #2140 what a lock proves ends with that hold of it. A survey showed
+  that ranges, variant cases, references, slices and `Place::Empty` already
+  end so; `region_probe_held` does since this entry, as a property of its row
+  in Region_spec that the borrow analysis reads. Still open, because it needs a
+  word in the language: a witness that a program's own function makes under a
+  lent guard, and a function that gives up a lock it was only lent. Both
+  kernels make 49 kinds of owner or witness under a lent guard, and 11 of them
+  must outlive it (pins, slots, process states, device capabilities), so the
+  type cannot tell the two apart. Of the 13 P11 cases of #1712, judged by
+  their descriptions and not by ports: this rule refuses 2026-31589 and
+  2026-64109, whose stale value is a reference; it would refuse 2025-38234
+  with the open part; the guarded-field rule and not this one covers
+  2026-72493, 2026-139121, 2026-139120, 2023-53824 and 2026-68374; nothing
+  here covers 2026-74591 (a copied index), 2025-39964 (a state left half
+  written over a wait), 2026-98981, 2026-63952 and 2025-39977 (an order of
+  steps). [active] #2140 #1712
 - 2026-12-24 #2481 byte views of padded structs (maintainer): refused through a
   raw pointer, of a slice element and of a global, as through a reference
   (#2416). `unsafe` does not lift it; views that are only written stay

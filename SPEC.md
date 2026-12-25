@@ -5950,7 +5950,12 @@ so holding costs no storage. A Held slot is not Live: `region_take` and
 `region_pin` refuse it. `region_probe_held(guard, held)` answers
 `RegionHeldProbe(T)::Held(view)` while the slot is Held under that
 generation, else `Stale`; `region_held_record(view)` reads the record for
-the view's life and `region_held_view_drop` ends it.
+the view's life and `region_held_view_drop` ends it. The answer is a fact of
+that hold of the lock (GitHub issue #2140): neither the view nor a reference
+from it can be used after the guard is released, also when the lock is taken
+again; the caller probes again. An owner that keeps the slot Held by other
+means, such as a count that every `region_take_held` checks, is made by a
+function that takes the view by `sink` and returns a type of its own.
 `region_take_held(guard, held)` gives the permission back out as an Out
 slot (`RegionTake(T)::Taken`), once: a second take is `Stale`.
 `region_held_none__T()` is a reference no slot answers to;

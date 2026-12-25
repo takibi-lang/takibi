@@ -217,7 +217,8 @@ is touched only inside `unsafe`.
 | --- | --- |
 | owner of a value, `region(T)[b, n]`, `RegionSlot` | exclusive, on all of it |
 | guard of lock L | exclusive, on the places guarded by L only |
-| `RegionPin`, `RegionHeldView` | the element is live; shared permission only |
+| `RegionPin` | the element is live; shared permission only |
+| `RegionHeldView` | the element is live while the pool guard that it was probed under is held (F3); shared permission only |
 | `RegionInspection` | the element is live; shared, read only |
 | `CpuHere` (from `preempt_off` or a masked handler) | this core's per-CPU element, as in section 6 |
 | `MachineStopped` | read any core's data by value; write through `stopped_store` |
@@ -520,7 +521,8 @@ and "goal" is the rule.
 | `region_handle_*`, `region_held_*` words | none; a handle is a number and gives no access | nothing | no |
 | `region_alloc` | the pool guard | the slot is uninitialized (S3) | no |
 | `region_give`, `region_hold` | the slot, initialized | borrows from the slot | no |
-| `region_take`, `region_take_held`, `region_probe_held`, `region_pin` | the pool guard, or the pool's own check | nothing | no |
+| `region_take`, `region_take_held`, `region_pin` | the pool guard, or the pool's own check | nothing | no |
+| `region_probe_held` | the pool guard | nothing; its answer ends at the release of that guard (F3) | no |
 | `region_unpin`, `region_retire`, `region_free` | the authority it consumes; no live borrow | facts and borrows from it; the place ends | no |
 | `region_slot_record` | the slot; exclusive | F1 | no |
 | `region_pin_record`, `region_held_record`, `region_inspection_record` | a pin, a held view, an inspection; shared (S2) | nothing | no |
@@ -660,7 +662,7 @@ still let some programs through; they are in the issue tracker, not here.
 | D2 to D5 and D7 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Writes: a table or ring in a `device access write` state has no plain write, and the compiler emits the order; that the element is not in use by the device is trusted. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted |
 | D6 page-table entries | trusted code | trusted |
 | F1, F2 facts and writes | enforced for ranges, nonzero divisors, slice minimum lengths, `i < s.len` facts, lock identities of an indexed place and scratch selectors: a name whose address the function takes, or a mutable global, keeps none of them. The rule is per function and by name, not by the borrow | #2136 |
-| F3 facts under a guard | range facts about a guarded field are not kept at all today. Other facts are not tied to the acquisition | #2140 |
+| F3 facts under a guard | a range, nonzero or variant fact about a guarded place is not kept at all; one about a copy is about the copy. References, slices and what was proved about their bounds, `Place::Empty`, a result tied to the guard by its signature (`-> V[l] @ l`), scratch data of an ended slot and the answer of `region_probe_held` end with the guard. Open: a witness that the program's own function makes under a lent guard says nothing about the guard and stays usable, and a function that is lent a guard may give the lock up inside without the caller knowing | #2140 |
 | F4 globals and cells | enforced: neither gives a fact | - |
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for a reference or a slice made through a raw pointer | enforced | - |

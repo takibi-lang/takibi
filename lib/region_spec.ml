@@ -46,11 +46,15 @@ type t = {
   action : action;
   per_type : bool;    (* the name ends in `__` and a type or an array *)
   unproven : bool;    (* the caller must show what the compiler cannot *)
+  while_locked : bool;  (* the result is a fact of the acquisition whose guard
+                           is argument 0, and ends with it (F3, #2140) *)
 }
 
-let row action name = { name; action; per_type = false; unproven = false }
+let row action name = { name; action; per_type = false; unproven = false;
+  while_locked = false }
 let per_type row = { row with per_type = true }
 let unproven row = { row with unproven = true }
+let while_locked row = { row with while_locked = true }
 
 let all =
   [ per_type (row Claim "__region_claim");
@@ -71,7 +75,8 @@ let all =
     per_type (unproven (row Query "region_pool_generation_unproven"));
     unproven (row Query "region_pool_first_unproven");
     unproven (row Query "region_pool_next_unproven");
-    per_type (row Query "region_held_none") ]
+    per_type (row Query "region_held_none");
+    while_locked (row (Share Shared) "region_probe_held") ]
   @ List.concat_map (fun (action, names) -> List.map (row action) names)
     [ Reshape, [ "region_split"; "region_split_static"; "region_merge";
                  "region_into_bytes"; "places_from"; "places_from_bytes" ];
@@ -89,7 +94,7 @@ let all =
       Store, [ "region_give"; "region_hold" ];
       Take_out, [ "region_take"; "region_take_held" ];
       Adopt, [ "region_slot_adopt" ];
-      Share Shared, [ "region_pin"; "region_probe_held" ];
+      Share Shared, [ "region_pin" ];
       Drop_share, [ "region_unpin"; "region_held_view_drop";
                     "region_inspection_drop" ];
       Query, [ "region_count"; "region_bytes_address"; "places_count";
