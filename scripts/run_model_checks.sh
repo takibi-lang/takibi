@@ -167,6 +167,19 @@ check_model AtomicU64Cell Safety 7 \
     nocas:CInitNoCas:ViewOk:violated \
     norecheck:CInitNoRecheck:ViewOk:violated:6
 
+# GitHub issue #2421: a RegionPool slot whose generation has a word of its own
+# (32-bit words), on weak memory. anyorder passes with no order between the two
+# words but the lock's. The pinunlocked and wrap violations are 11 steps deep
+# and nozero's 6, TLC's to find; Apalache's short run of those shows only that
+# they run (nozero at 6 took 63 s).
+check_model PoolGeneration Safety 4 \
+    fixed:CInitFixed:pass:ok \
+    anyorder:CInitAnyOrder:pass:ok \
+    pinunlocked:CInitPinUnlocked:NoStalePin:ok \
+    noorder:CInitNoOrder:NoStalePin:violated \
+    nozero:CInitNoZero:RightAllocation:ok \
+    wrap:CInitWrap:RightAllocation:ok
+
 # GitHub issue #1841 slice 21: why a riscv32 hart is sent an SSWI, and the
 # quiescent stop its handler defers to the unmask. Each control breaks one
 # of the three orders and leaves a reason nobody looks at again.

@@ -1,0 +1,12 @@
+RISCV PoolGeneration+unfixed-lock
+"region pool (#2421): the pool's lock is taken after its release, but the generation read is the old one"
+{
+gen=1; lock=1;
+0:x5=gen; 0:x7=lock; 0:x6=2;
+1:x5=gen; 1:x7=lock; 1:x8=1;
+}
+ P0            | P1                  ;
+ sw x6,0(x5)   | lr.w x6,0(x7)       ;
+ fence rw,w    | sc.w x9,x8,0(x7)    ;
+ sw x0,0(x7)   | lw x10,0(x5)        ;
+exists (1:x6=0 /\ 1:x9=0 /\ 1:x10=1)

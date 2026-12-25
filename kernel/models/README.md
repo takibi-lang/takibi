@@ -1761,6 +1761,72 @@ buffers, 1 descriptor, RESERVE 1, for a short trace): `skipempty`, a scan
 that does not count empty slots (claimed packets), undercounts
 (`ScanNeverLow`) and keeps past the reserve.
 
+## PoolGeneration.tla -- a pool slot's generation in a word of its own (#2421)
+
+With 32-bit words a `RegionPool` slot has two words: its state with its pins,
+and its generation. `region_pin` loads both and swaps the first, so the swap
+no longer covers the generation. The model asks what keeps the two together.
+
+Memory is weak: a load may answer with an old value of a word unless an
+acquire has taken over what a release left. The generation word has plain
+accesses only. A handle is a number that anybody keeps and uses at any time,
+and each allocation has an identity that never repeats. `RightAllocation`
+says that a handle takes or pins only the allocation that it was made for,
+and that `region_give` and `region_pin_generation` answer with the right
+generation. `StoppedReadOk` says the same for a reader that has stopped every
+CPU between any two steps.
+
+`fixed` holds. `anyorder` holds too: there the state word orders nothing and
+`region_alloc` writes the two words the other way round. So the pool's lock
+alone keeps the words together, and `region_pin` needs no stronger operation
+than it has. The controls:
+
+- `pinunlocked`: `region_pin` without the lock. The slot is freed and
+  allocated again between the loads and the swap, and the old handle pins the
+  new record. A lock-free pin would need another protocol on such a target.
+- `noorder`: the lock excludes but orders nothing, and neither does the state
+  word. A stale generation is read beside a new state.
+- `nozero`: `region_pool_grow` leaves what the chunk held in the generation
+  word. `region_handle_current` makes a handle of it, which a later allocation
+  answers to.
+- `wrap`: the pool's counter starts again.
+
+Bounds: two CPUs with one permission or pin each, two generations (three
+allocations in `wrap`), nine writes of the state word. New values go to the
+end of a word's history, so two unordered stores in either order are not
+modelled; every store of the generation is under the lock. The riscv32 lock
+itself is `litmus/PoolGeneration.litmus`.
+
+The same functions serve both word sizes, and on arm64 one word holds
+everything, which is a special case: each step then reads and writes both
+halves at once.
+
+The code is the compiler's built-in text (`lib/region_builtin.ml`). The call
+graph has no body digest for it, so no stamped table can follow a change there.
+The compiler test "pool words: the generation's readers and writers" fails when
+a function that is not listed here reads or writes a generation. What each
+action stands for:
+
+- `AllocFirst`, `AllocSecond`: `region_alloc`. The search finds a Free slot,
+  the counter goes up, and the generation and the state are two stores with a
+  window between them, all under the lock.
+- `Give`: `region_give`, `region_hold`, under the lock. Held is not a state of
+  its own: a Held slot is a Live one that takes no pin.
+- `Take`: `region_take`, `region_take_held`, `region_probe_held`,
+  `region_held_at`, under the lock.
+- `Free`: `region_free`. The state word becomes Free; the generation stays.
+- `PinState`, `PinGeneration`, `PinSwap`: `region_pin`, three steps under the
+  lock. A swap that fails goes back to `PinState`.
+- `PinnedGeneration`: `region_pin_generation`, by a pin's holder, no lock.
+- `Unpin`, `Retire`: `region_unpin`, `region_retire`, the swap that succeeds,
+  no lock. They touch the state word only.
+- `HandleCurrent`: `region_handle_current`, `region_pool_next`: a handle of
+  whatever the slot holds, in any state.
+- `Regrow`: `region_pool_shrink`, then `region_pool_grow` at the same address,
+  after somebody else wrote the chunk.
+- `StoppedReadOk`: `region_pool_inspect_unproven`,
+  `region_pool_generation_unproven`, whose callers hold `MachineStopped`.
+
 ## CrashTraceSnapshot.tla -- bounded crash trace copying
 
 One reader and one slot have distinct old and new records. The writer can

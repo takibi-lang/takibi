@@ -104,3 +104,13 @@ writes the first field last is the device's rule (xHCI 1.2, 4.9.4, for the
 event ring); the model assumes it. The pair has no cache: it does not show
 why the barrier alone is not enough where DMA is not coherent, which is the
 stale line of `kernel/models/DmaCacheVisibility.tla`.
+
+## The generation word of a riscv32 region pool (GitHub issue #2421)
+
+PoolGeneration is a RISC-V test, the only one here. P0 stores a generation,
+executes `fence rw, w` and stores 0 to the pool's lock. P1 takes the lock with
+`lr.w.aq` and `sc.w` and reads the generation with a plain load. The forbidden
+outcome is the lock taken after P0 gave it back, with the old generation.
+`+unfixed-unlock` has no fence and `+unfixed-lock` no acquire; both are
+allowed. This is the one order that kernel/models/PoolGeneration.tla needs.
+The compiler test "pool words: riscv32 lock order" ties it to the emitted code.

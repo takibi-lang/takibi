@@ -80,6 +80,10 @@ callorder LogRingClaim P1 kernel_log_retain_line kernel_log_reserve kernel_log_w
 # user_access_open, whose exact words the check pins in every linked kernel.
 elsewhere UserWindow scripts/buildcheck_kernel_asm_invariants.py:PAN_LEAF_WORDS an assembly leaf, not a compiled access
 
+# PoolGeneration (#2421): riscv32 only, and the RPi5 object is AArch64. The
+# test compiles a pool for riscv32 and reads the lock and the unlock.
+elsewhere PoolGeneration test/test_takibi.ml:pool_slot_word_tests riscv32 code, which the RPi5 object does not hold
+
 # VirtioAvail (#2047) stands for every generated write into memory that the
 # device reads meanwhile (#2550): the virtqueues' avail rings and descriptor
 # tables, and the xHCI device context base address array.
