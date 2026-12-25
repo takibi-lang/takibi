@@ -469,6 +469,7 @@ entries below that date are history, left as written.
   row check for a refined `k`. `ext2_undo_rows`, `ext2_fence_pending` and
   `ext2_fence_pending_count` stay listed: one mutation at a time holds them
   under `ext2_mutation_lock`, not a slot, so owned_by does not apply.
+  Since 2026-12-25 `ext2_file_maps` (#2521) is `owned_by(Ext2Slot.index, 1)` too.
 - 2026-11-07 (#1159): the contention and drain probes' gates and counters to
   `AtomicWord`: `pool_contention_evidence.tkb`'s `contention_pool_ready` and
   `contention_pool_grown`, `freelist_contention_evidence.tkb`'s

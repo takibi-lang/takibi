@@ -45,6 +45,9 @@
 //                           goes back), the time the next operations write
 //   walk                    read every directory and file reachable from
 //                           the root, and print what was read
+//   readcost P              read P from its start a block at a time, and
+//                           print its size, what walk's sum of it is, and
+//                           how many blocks the block layer copied for it
 //   sync                    write the image back to fd 3
 //
 // Every operation takes the mutation guard as the syscall does, so the
@@ -376,6 +379,33 @@ fn walk_read_file(mount: borrow &Ext2Mount, inode: usize) !{unsafe} {
     }
 }
 
+// Every block that a block_read has copied out: from the cache, from the
+// read-ahead run, or from the disk alone.
+fn host_block_reads() -> usize {
+    return block_cache_hit_total() + block_run_hit_total() + block_single_read_total();
+}
+
+// GitHub issue #2521: what one sequential read of a file costs the block layer.
+fn host_read_cost(mount: borrow &Ext2Mount, path: borrow []const u8) !{unsafe} {
+    atomic_word_store(&walk_errors, 0); atomic_word_store(&walk_bytes, 0); atomic_word_store(&walk_sum, 0);
+    uart_puts("readcost ");
+    put_slice(path);
+    match ext2_lookup_path(mount, path) {
+        Ext2LookupResult::Found(inode) => {
+            let before: usize = host_block_reads();
+            walk_read_file(mount, inode);
+            let copied: usize = host_block_reads() - before;
+            uart_puts(" bytes="); uart_print(atomic_word_load(&walk_bytes));
+            uart_puts(" sum="); uart_print(atomic_word_load(&walk_sum));
+            uart_puts(" reads="); uart_print(copied);
+            uart_puts(" errors="); uart_print(atomic_word_load(&walk_errors));
+            uart_puts("\n");
+        }
+        Ext2LookupResult::NotFound => { uart_puts(" absent\n"); }
+        Ext2LookupResult::Invalid => { uart_puts(" invalid\n"); }
+    }
+}
+
 fn walk_le16(bytes: borrow []const u8, at: usize) -> usize {
     if (at >= bytes.len || bytes.len - at < 2) { return 0; }
     return (bytes[at] as usize) | ((bytes[at + 1] as usize) << 8);
@@ -521,6 +551,10 @@ fn run_line(mount: borrow &Ext2Mount, number: usize, line: []const u8) !{unsafe}
             uart_puts(" bytes="); uart_print(atomic_word_load(&walk_bytes));
             uart_puts(" sum="); uart_print(atomic_word_load(&walk_sum));
             uart_puts("\n");
+            return;
+        }
+        bs"readcost" => {
+            host_read_cost(mount, a);
             return;
         }
         bs"sync" => {

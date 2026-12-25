@@ -331,7 +331,11 @@ than ported, along with `TcpConnectionValue`, `TcpConnectionGuard` and
 buffers and a write's staged block numbers, a pool of `KERNEL_MAX_CORES`
 slots since GitHub issue #638: an operation acquires a slot at entry as a
 linear `Ext2Slot` and releases it at exit, so two operations never share one
-even when one blocks on the device); `elf64.tkb`'s
+even when one blocks on the device); `ext2_file_maps` (GitHub issue #2521),
+one `Ext2FileMap` per slot: the inode, its block pointers and one 1 KiB block of
+pointers of the file the slot last read, each held to the write epoch of the
+block it came from (`ext2/file_map.tkb`), so that it outlives the operation but
+no write; `elf64.tkb`'s
 `ELF_IDENT_MAGIC` and `elf32.tkb`'s `ELF32_IDENT_MAGIC` (constant tables, not mutable
 runtime state in practice).
 
