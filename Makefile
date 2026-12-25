@@ -761,7 +761,6 @@ COMMON_LINUX_SYSCALL_S   := $(COMMON_LINUX_DIR)/syscall.S
 COMMON_LINUX_SYSCALL_O   := $(LINUX_USER_BUILD_DIR)/syscall.o
 COMMON_LINUX_UART        := $(COMMON_LINUX_DIR)/uart.tkb
 COMMON_LINUX_PRINT       := $(COMMON_LINUX_DIR)/print.tkb
-COMMON_LINUX_PRINT_BASE  := $(LINUX_USER_DIR)/common/print.tkb $(LINUX_USER_DIR)/common/runtime.tkb kernel/printk/number.tkb
 # One test per directory, name == directory name. Each is pure logic (type
 # system, algorithms, checked arithmetic, ELF parsing, single-core allocator
 # bookkeeping) with no MMIO/interrupt/concurrency dependency; a test that
@@ -798,49 +797,35 @@ LINUX_USER_OBJS          := $(foreach e,$(LINUX_USER_EXAMPLES) $(LINUX_USER_DRIV
 # nothing else needs to change to actually remove these when wanted.
 .SECONDARY: $(LINUX_USER_OBJS)
 
-# Extra prerequisites (staleness tracking only -- `use` already resolves
-# these transitively at compile time) for the tests above that `use` a shared file
-# outside their own directory.
-$(LINUX_USER_DIR)/checked_usize/checked_usize_exe.o: $(LINUX_USER_DIR)/common/checked_usize.tkb
-# GitHub issue #1563: the kernel's ELF rules, tested once in each class.
-ELF_PLAN_TKB := kernel/fs/elf_plan.tkb kernel/fs/elf64.tkb kernel/fs/elf32.tkb kernel/lib/user_abi.tkb
-$(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: $(LINUX_USER_DIR)/common/elf64_validate.tkb $(LINUX_USER_DIR)/common/checked_usize.tkb $(ELF_PLAN_TKB)
+# The .tkb files that a program uses are not listed here: they come from the
+# compiler's deps.d (LINUX_USER_DEPFILES below, #2508). By hand stands only
+# what must be made before the first compile: a generated .tkb file, or a
+# fixture that the program embeds.
+# GitHub issue #1563: elf64_validate and elf32_validate test the kernel's ELF
+# rules, once in each class.
 $(LINUX_USER_DIR)/elf64_validate/elf64_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
-$(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: $(ELF_PLAN_TKB) kernel/arch/riscv/kernel/user_abi_current.tkb kernel/platform/soc_i9/mmu_layout.tkb
 $(LINUX_USER_DIR)/elf32_validate/elf32_validate_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
-$(LINUX_USER_DIR)/user_abi/user_abi_exe.o: kernel/lib/user_abi.tkb kernel/lib/user_abi_layout.tkb kernel/lib/user_abi_words.tkb
-$(LINUX_USER_DIR)/syscall_rv32/syscall_rv32_exe.o: kernel/lib/syscall_number_rv32.tkb
-$(LINUX_USER_DIR)/page_pool/page_pool_exe.o: $(LINUX_USER_DIR)/page_pool/page_pool_core.tkb
-$(LINUX_USER_DIR)/inet_checksum/inet_checksum_exe.o: $(LINUX_USER_DIR)/common/inet_checksum.tkb
-$(LINUX_USER_DIR)/gem_tx_wait/gem_tx_wait_exe.o: kernel/drivers/net/gem_tx_wait.tkb
 $(LINUX_USER_DIR)/gem_tx_wait/gem_tx_wait_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/net/gem_tx_wait.tkb
-$(LINUX_USER_DIR)/cache_geometry/cache_geometry_exe.o: kernel/arch/arm64/kernel/cache_geometry.tkb
 $(LINUX_USER_DIR)/cache_geometry/cache_geometry_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
 _build/virtio-net-native/driver.tkb: kernel/drivers/net/virtio_net.tkb scripts/build_virtio_net_native_fixture.py
 	python3 scripts/build_virtio_net_native_fixture.py $< $@
-$(LINUX_USER_DIR)/virtio_net_tx/virtio_net_tx_exe.o $(LINUX_USER_DIR)/virtio_net_reply/virtio_net_reply_exe.o: _build/virtio-net-native/driver.tkb kernel/drivers/block/device_lock.tkb kernel/lib/task_mutex.tkb kernel/drivers/net/virtio_net.tkb kernel/drivers/net/virtio_net_tx_wait.tkb kernel/drivers/net/virtio_net_tx_dma.tkb kernel/drivers/virtio_ring.tkb kernel/drivers/virtio_used.tkb kernel/drivers/virtio_queue.tkb kernel/drivers/dma_address.tkb kernel/lib/init_once.tkb kernel/lib/mutex.tkb kernel/lib/spinlock.tkb kernel/kernel/spin_lock_class.tkb $(LINUX_USER_DIR)/virtio_net_tx/support.tkb $(LINUX_USER_DIR)/virtio_net_tx/rx_allowed_callers.tsv
+$(LINUX_USER_DIR)/virtio_net_tx/virtio_net_tx_exe.o $(LINUX_USER_DIR)/virtio_net_reply/virtio_net_reply_exe.o: _build/virtio-net-native/driver.tkb
 $(LINUX_USER_DIR)/virtio_net_tx/virtio_net_tx_exe.o $(LINUX_USER_DIR)/virtio_net_reply/virtio_net_reply_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
 $(LINUX_USER_DIR)/virtio_net_tx/virtio_net_tx_exe.o $(LINUX_USER_DIR)/virtio_net_reply/virtio_net_reply_exe.o: LINUX_USER_EXTRA_SRCS := _build/virtio-net-native/driver.tkb $(LINUX_USER_DIR)/virtio_net_tx/support.tkb
 $(LINUX_USER_DIR)/virtio_net_tx/virtio_net_tx_exe.o $(LINUX_USER_DIR)/virtio_net_reply/virtio_net_reply_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file kernel/drivers/net/virtio_net_tx_dma.tkb --device-semantics-file kernel/drivers/virtio_used.tkb --device-semantics-file kernel/drivers/virtio_queue.tkb --dma-rx-allowed-callers $(LINUX_USER_DIR)/virtio_net_tx/rx_allowed_callers.tsv
-$(LINUX_USER_DIR)/tcp_parse/tcp_parse_exe.o: $(LINUX_USER_DIR)/common/inet_checksum.tkb $(LINUX_USER_DIR)/common/netutil.tkb
-$(LINUX_USER_DIR)/byte_slice/byte_slice_exe.o: kernel/lib/byte_slice.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
 # GitHub issue #1218: the kernel's LZ4 codec against the host encoder's bytes.
 LINUX_USER_LZ4_FIXTURE := $(LINUX_USER_BUILD_DIR)/lz4/image.tkz
 $(LINUX_USER_LZ4_FIXTURE): scripts/lz4_image.py
 	python3 scripts/lz4_image.py fixture $(LINUX_USER_BUILD_DIR)/lz4
-$(LINUX_USER_DIR)/lz4/lz4_exe.o: kernel/lib/lz4.tkb kernel/lib/lz4_image.tkb $(LINUX_USER_LZ4_FIXTURE)
+$(LINUX_USER_DIR)/lz4/lz4_exe.o: $(LINUX_USER_LZ4_FIXTURE)
 # GitHub issue #1628: the slide-file reader against the converter's own file.
 LINUX_USER_SLIDES_FIXTURE := $(LINUX_USER_BUILD_DIR)/slides/deck.tks
 $(LINUX_USER_SLIDES_FIXTURE): scripts/slides.py
 	python3 scripts/slides.py test-deck $@
-$(LINUX_USER_DIR)/slide_deck/slide_deck_exe.o: kernel/lib/slide_deck.tkb kernel/tests/riscv32_core/program/fb_line.tkb $(LINUX_USER_SLIDES_FIXTURE)
-$(LINUX_USER_DIR)/wait_status/wait_status_exe.o: kernel/kernel/wait_status.tkb
+$(LINUX_USER_DIR)/slide_deck/slide_deck_exe.o: $(LINUX_USER_SLIDES_FIXTURE)
 $(LINUX_USER_DIR)/wait_status/wait_status_exe.o: LINUX_USER_EXTRA_SRCS := kernel/kernel/wait_status.tkb
-$(LINUX_USER_DIR)/signal_probe_gate/signal_probe_gate_exe.o: kernel/lib/signal_probe_gate.tkb
 $(LINUX_USER_DIR)/signal_probe_gate/signal_probe_gate_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/signal_probe_gate.tkb
-$(LINUX_USER_DIR)/tick_wheel/tick_wheel_exe.o: kernel/lib/tick_wheel.tkb
 $(LINUX_USER_DIR)/tick_wheel/tick_wheel_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/tick_wheel.tkb
-$(LINUX_USER_DIR)/wait_queue/wait_queue_exe.o: kernel/lib/wait_queue.tkb
 $(LINUX_USER_DIR)/wait_queue/wait_queue_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/wait_queue.tkb
 # GitHub issue #470: the kernel's device-tree reader, run against a blob
 # shaped like the board's own. The blob is generated because it stands in
@@ -906,61 +891,49 @@ $(LINUX_USER_BUILD_DIR)/fdt_psci_smc_fixture.dtb: scripts/make_fdt_fixture.py | 
 # delegates its unsigned decimals to it, so EVERY test here links the
 # kernel's formatter and this one just points at it deliberately.
 
-$(LINUX_USER_DIR)/fdt/fdt_exe.o: kernel/boot/fdt.tkb $(LINUX_USER_BUILD_DIR)/fdt_seed_rng_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_kaslr_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_zero_rng_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_short_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_nested_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_memory_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_reservation_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_tree_reservation_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_device_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_interrupt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_missing_interrupt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_gic_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_pcie_ranges_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_pcie_dma_ranges_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_virtio_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_psci_smc_fixture.dtb
+$(LINUX_USER_DIR)/fdt/fdt_exe.o: $(LINUX_USER_BUILD_DIR)/fdt_seed_rng_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_kaslr_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_zero_rng_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_short_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_seed_nested_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_memory_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_reservation_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_tree_reservation_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_device_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_interrupt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_missing_interrupt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_gic_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_pcie_ranges_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_pcie_dma_ranges_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_virtio_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_psci_smc_fixture.dtb
 $(LINUX_USER_DIR)/fdt/fdt_exe.o: LINUX_USER_EXTRA_SRCS := kernel/boot/fdt.tkb
 
 # GitHub issues #1671, #1959: the riscv DTB readers (timebase, harts, PLIC S
 # context). A host test of an arch file builds with that arch dir and `use`s
 # the file through kernel/arch/@ (#1971, check_arch_neutral_uses.py).
-$(LINUX_USER_DIR)/riscv_fdt/riscv_fdt_exe.o: kernel/boot/fdt.tkb kernel/arch/riscv/boot/fdt_module.tkb kernel/arch/riscv/boot/fdt_timebase.tkb $(LINUX_USER_BUILD_DIR)/fdt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_device_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_missing_interrupt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_riscv_plic_fixture.dtb
+$(LINUX_USER_DIR)/riscv_fdt/riscv_fdt_exe.o: $(LINUX_USER_BUILD_DIR)/fdt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_invalid_device_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_missing_interrupt_fixture.dtb $(LINUX_USER_BUILD_DIR)/fdt_riscv_plic_fixture.dtb
 $(LINUX_USER_DIR)/riscv_fdt/riscv_fdt_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 
 # GitHub issue #1560: the checked u64 arithmetic of tick deadlines.
-$(LINUX_USER_DIR)/checked_u64/checked_u64_exe.o: kernel/lib/checked_u64.tkb
 $(LINUX_USER_DIR)/checked_u64/checked_u64_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/checked_u64.tkb
 
 # GitHub issue #1841 slice 3: the riscv32 Sv32 user PTE encodings and fault
 # decoding (no riscv instruction in either file), with the riscv arch dir;
 # the test `use`s both through kernel/arch/@ (#1971).
-$(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: kernel/arch/riscv/arch.tkb kernel/arch/riscv/mm/user_pte.tkb kernel/arch/riscv/mm/user_fault.tkb kernel/mm/user_protection.tkb kernel/mm/user_fault_kind.tkb
 $(LINUX_USER_DIR)/riscv_user_pte/riscv_user_pte_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/riscv
 
-# GitHub issue #2517: the ranges check that riscv32-bare-qemu also runs.
-$(LINUX_USER_DIR)/range_words/range_words_exe.o: kernel/tests/riscv32_bare/range_words_test.tkb
-
 # GitHub issue #1227: SipHash-2-4 against the reference vector.
-$(LINUX_USER_DIR)/chacha20/chacha20_exe.o: kernel/lib/chacha20.tkb
-$(LINUX_USER_DIR)/siphash/siphash_exe.o: kernel/lib/siphash.tkb
 $(LINUX_USER_DIR)/siphash/siphash_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/siphash.tkb
 
 # GitHub issue #338: the kernel's own USB configuration-descriptor parser,
 # compiled and run natively. The same source kernel/platform/rpi5/usb_xhci.tkb
 # links, not a copy -- a second parser here would agree with this test while
 # drifting from what the board runs.
-$(LINUX_USER_DIR)/usb_config/usb_config_exe.o: kernel/drivers/usb/config_descriptor.tkb
 $(LINUX_USER_DIR)/usb_config/usb_config_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/usb/config_descriptor.tkb
 
 # GitHub issue #339: the kernel's own USB bring-up stage report and its retry
 # rule, compiled and run natively. Same source usb_xhci.tkb links -- the
 # stage names and "keep the first failing status" are byte work, and the
 # board is the wrong place to find out that one of them is wrong.
-$(LINUX_USER_DIR)/usb_init_report/usb_init_report_exe.o: kernel/drivers/usb/init_report.tkb
 $(LINUX_USER_DIR)/usb_init_report/usb_init_report_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/usb/init_report.tkb
 
 # GitHub issue #720: the kernel's xHCI event correlation (TRB Pointer, slot
 # and endpoint), compiled and run natively from the file usb_xhci.tkb links.
-$(LINUX_USER_DIR)/xhci_event_match/xhci_event_match_exe.o: kernel/drivers/usb/xhci_event_match.tkb
 $(LINUX_USER_DIR)/xhci_event_match/xhci_event_match_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/usb/xhci_event_match.tkb
 # GitHub issues #804/#806: the xHCI register blocks' placement check, run
 # natively from the file the RPi5 device map links.
-$(LINUX_USER_DIR)/xhci_regs/xhci_regs_exe.o: kernel/drivers/usb/xhci_regs.tkb kernel/drivers/usb/xhci_trb.tkb kernel/drivers/dma_address.tkb kernel/lib/boot_once.tkb
 $(LINUX_USER_DIR)/xhci_regs/xhci_regs_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --device-semantics-file $(LINUX_USER_DIR)/xhci_regs/xhci_regs.tkb
 $(LINUX_USER_DIR)/xhci_regs/xhci_regs_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/usb/xhci_regs.tkb
 
 # GitHub issue #543: the kernel's own UART receive ring, driven past full.
 # Filling a 4096-byte ring over a real UART on every boot would cost the
 # boot what this costs nothing, and the capacity and drop rule are byte work.
-$(LINUX_USER_DIR)/uart_rx_ring/uart_rx_ring_exe.o: kernel/drivers/serial/uart_rx_ring.tkb kernel/drivers/serial/terminal.tkb kernel/drivers/serial/terminal_echo_ring.tkb kernel/lib/execution_model.tkb $(LINUX_USER_DIR)/uart_rx_ring/terminal_policy.tkb
 $(LINUX_USER_DIR)/uart_rx_ring/uart_rx_ring_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/serial/uart_rx_ring.tkb $(LINUX_USER_DIR)/uart_rx_ring/terminal_policy.tkb
 
 # GitHub issue #868: the PL011 RX drain against a scripted FIFO. QEMU's
@@ -970,19 +943,16 @@ $(LINUX_USER_DIR)/uart_rx_ring/uart_rx_ring_exe.o: LINUX_USER_EXTRA_SRCS := kern
 # It enters its hosted interrupt root directly, rather than through the
 # ordinary runtime.main -> app_main call; the startup still calls main.
 $(LINUX_USER_DIR)/pl011_rx/pl011_rx_exe.o: COMMON_LINUX_PRINT := $(LINUX_USER_DIR)/common/print.tkb
-$(LINUX_USER_DIR)/pl011_rx/pl011_rx_exe.o: $(LINUX_USER_DIR)/pl011_rx/platform.tkb kernel/drivers/serial/pl011_rx.tkb kernel/drivers/serial/platform_uart_common.tkb kernel/lib/locked_cell.tkb kernel/lib/mutex.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/boot_once.tkb kernel/lib/execution_model.tkb
 $(LINUX_USER_DIR)/pl011_rx/pl011_rx_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/serial/pl011_rx.tkb
 
 # GitHub issue #208: the kernel's own block read cache, with two simulated
 # cores. Whether a write on one core retires the other's copies is exactly
 # what a single-core boot cannot show. execution_model.tkb comes along
 # because the cache's per-core slots are sized by its KERNEL_MAX_CORES.
-$(LINUX_USER_DIR)/block_cache/block_cache_exe.o: kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_slot.tkb kernel/lib/slot_pool_wait.tkb kernel/lib/execution_model.tkb
 $(LINUX_USER_DIR)/block_cache/block_cache_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/execution_model.tkb kernel/drivers/block/block_cache.tkb
 
 # GitHub issue #2369: the store of whole disk blocks, with arm64's size.
 $(LINUX_USER_DIR)/block_store/block_store_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
-$(LINUX_USER_DIR)/block_store/block_store_exe.o: kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/drivers/block/device_lock.tkb kernel/lib/task_mutex.tkb
 $(LINUX_USER_DIR)/block_store/block_store_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/block/block_store.tkb
 
 # GitHub issue #1035: the kernel's ext2 driver, block layer and the
@@ -994,12 +964,11 @@ EXT2_HOST_DIR := $(LINUX_USER_DIR)/ext2_host
 EXT2_HOST_OBJECT := $(EXT2_HOST_DIR)/ext2_host_exe.o
 EXT2_HOST_CALLGRAPH := _build/ext2-host.facts/callgraph.tsv
 EXT2_HOST_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
-EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/file_map.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
 # The host object and its signature evidence are one build. Its depfile is
 # kept as the source-coverage record of an up-to-date build (#1976). A missing
 # callgraph rebuilds just this host object, including during an upgrade
 # from a checkout that built it before signature evidence was enabled.
-$(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI) $(EXT2_HOST_EXTRA_SRCS) $(EXT2_HOST_PREREQS) | $(LINUX_USER_BUILD_DIR)
+$(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(TAKIBI) | $(LINUX_USER_BUILD_DIR)
 	@set -eu; tmp=$$(mktemp -d "_build/ext2-host.XXXXXX"); \
 		trap 'rm -rf -- "$$tmp"' EXIT; \
 		$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(EXT2_HOST_EXTRA_SRCS) $< \
@@ -1009,7 +978,7 @@ $(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(C
 		mv "$$tmp/facts/callgraph.tsv" "$(EXT2_HOST_CALLGRAPH)"; \
 		mkdir -p "$(EXT2_HOST_OBJECT).facts"; \
 		mv "$$tmp/facts/ir-coverage.tsv" "$(EXT2_HOST_OBJECT).facts/ir-coverage.tsv"; \
-		mv "$$tmp/facts/deps.d" "$(EXT2_HOST_OBJECT).facts/deps.d"
+		sed "s|^$$tmp/ext2_host.o:|$(EXT2_HOST_OBJECT):|" "$$tmp/facts/deps.d" > "$(EXT2_HOST_OBJECT).facts/deps.d"
 $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o: $(EXT2_HOST_DIR)/host_stubs.S | $(LINUX_USER_BUILD_DIR)
 	$(LLVM_MC) --triple=$(LINUX_AMD64_TARGET) --filetype=obj $< -o $@
 	$(record_inputs)
@@ -1018,23 +987,17 @@ $(EXT2_HOST_DIR)/ext2_host.exe: $(LINUX_USER_BUILD_DIR)/ext2_host_stubs.o | $(EX
 # GitHub issue #445: the kernel's own spinlock, compiled and run natively.
 # The same source the kernel links, not a copy -- see the freelist/slotmap
 # note below for why that distinction is the point.
-$(LINUX_USER_DIR)/spinlock/spinlock_exe.o: kernel/lib/spinlock.tkb kernel/lib/task_mutex.tkb kernel/drivers/block/device_lock.tkb
 $(LINUX_USER_DIR)/spinlock/spinlock_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/spinlock.tkb kernel/lib/task_mutex.tkb kernel/drivers/block/device_lock.tkb
 
 # GitHub issue #452: kernel/lib/locked_cell.tkb, the container whose value
 # cannot be named without its guard. It needs the same stand-ins the pool
 # prototypes take -- spinlock for the exchange, pool_lock_check for the
 # mutex_irq_save/_restore pair a hosted build has no interrupts to mask.
-# GitHub issue #1013: kernel/lib/boot_once.tkb, run natively.
-$(LINUX_USER_DIR)/boot_once/boot_once_exe.o: kernel/lib/boot_mark.tkb kernel/lib/boot_once.tkb kernel/lib/atomic_word.tkb kernel/lib/execution_model.tkb
 # GitHub issue #2182: kernel/lib/claim_cell.tkb, run natively.
-$(LINUX_USER_DIR)/claim_cell/claim_cell_exe.o: kernel/lib/claim_cell.tkb kernel/lib/atomic_word.tkb
 $(LINUX_USER_DIR)/claim_cell/claim_cell_exe.o: LINUX_USER_EXTRA_FLAGS := --regions
 # GitHub issue #1159 rule 3: kernel/lib/set_once.tkb, run natively.
-$(LINUX_USER_DIR)/set_once/set_once_exe.o: kernel/lib/set_once.tkb kernel/lib/atomic_word.tkb
 $(LINUX_USER_DIR)/set_once/set_once_exe.o: LINUX_USER_EXTRA_FLAGS := --regions
 
-$(LINUX_USER_DIR)/locked_cell/locked_cell_exe.o: kernel/lib/boot_once.tkb kernel/lib/execution_model.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb kernel/lib/task_mutex.tkb kernel/lib/locked_cell.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
 $(LINUX_USER_DIR)/locked_cell/locked_cell_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/spinlock.tkb kernel/lib/mutex.tkb kernel/lib/task_mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
 
 # GitHub issue #217 (2026-08-15) closed the array-field-decay gap this
@@ -1062,16 +1025,7 @@ $(LINUX_USER_DIR)/locked_cell/locked_cell_exe.o: LINUX_USER_EXTRA_SRCS := kernel
 # what kernel/ actually ships. See HISTORY.md's 2026-08-07 issue #207/
 # #242 entry for why that copy-vs-use distinction mattered here (two real
 # double frees were only found via a multi-hour real-hardware boot-log
-# bisection with no fast test catching them first). No override of the
-# default %_exe.o pattern rule needed (trap sites rejected by default) -- only an
-# extra prerequisite on the kernel/lib/ files each one `use`s, since the
-# default pattern rule doesn't know about a `use` outside a test's own
-# directory.
-$(LINUX_USER_DIR)/freelist_pool/freelist_pool_exe.o: kernel/lib/freelist.tkb
-$(LINUX_USER_DIR)/freelist_generic/freelist_generic_exe.o: kernel/lib/freelist.tkb
-$(LINUX_USER_DIR)/slotmap/slotmap_exe.o: kernel/lib/slotmap.tkb kernel/lib/freelist.tkb
-$(LINUX_USER_DIR)/refcount_slotmap/refcount_slotmap_exe.o: kernel/lib/refcount_slotmap.tkb kernel/lib/freelist.tkb
-$(LINUX_USER_DIR)/growable_pool/growable_pool_exe.o: kernel/lib/freelist.tkb kernel/lib/slotmap.tkb $(LINUX_USER_DIR)/growable_pool/growable_pool_lib.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb
+# bisection with no fast test catching them first).
 # GitHub issue #344's prototype reuses growable_pool's own fake page
 # provider rather than copying it, so that both pools draw from the same
 # 9-page supply -- which is what makes intrusive_pool.tkb's side-by-side
@@ -1082,30 +1036,11 @@ $(LINUX_USER_DIR)/growable_pool/growable_pool_exe.o: kernel/lib/freelist.tkb ker
 # is supplied here and must precede it.
 $(LINUX_USER_DIR)/growable_pool/growable_pool_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb
 $(LINUX_USER_DIR)/growable_pool/growable_pool_exe.o: COMMON_LINUX_UART := $(LINUX_USER_DIR)/growable_pool/report_uart.tkb
-$(LINUX_USER_DIR)/growable_pool/growable_pool_exe.o: $(LINUX_USER_DIR)/growable_pool/report_uart.tkb
-$(LINUX_USER_DIR)/growable_pool/growable_pool_exe.o: $(LINUX_USER_DIR)/growable_pool/growable_pool_lib.tkb kernel/lib/freelist.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb
 $(LINUX_USER_DIR)/intrusive_pool/intrusive_pool_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
-# Every program of intrusive_pool_lib.tkb compiles the cell of its tag counter,
-# and with it the files that the cell's file uses.
-$(foreach t,intrusive_pool intrusive_pool_portable pool_container branded_cell tcp_pool_shape pool_space_replay,$(LINUX_USER_DIR)/$(t)/$(t)_exe.o): kernel/lib/locked_cell.tkb kernel/lib/task_mutex.tkb kernel/lib/atomic_word.tkb kernel/lib/boot_once.tkb kernel/lib/execution_model.tkb
 $(LINUX_USER_DIR)/pool_container/pool_container_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
-$(LINUX_USER_DIR)/pool_container/pool_container_exe.o: linux_user/intrusive_pool/intrusive_pool_lib.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
 $(LINUX_USER_DIR)/branded_cell/branded_cell_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
-$(LINUX_USER_DIR)/branded_cell/branded_cell_exe.o: linux_user/intrusive_pool/intrusive_pool_lib.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
 $(LINUX_USER_DIR)/tcp_pool_shape/tcp_pool_shape_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
-$(LINUX_USER_DIR)/tcp_pool_shape/tcp_pool_shape_exe.o: linux_user/intrusive_pool/intrusive_pool_lib.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
 $(LINUX_USER_DIR)/intrusive_pool_portable/intrusive_pool_portable_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
-$(LINUX_USER_DIR)/intrusive_pool_portable/intrusive_pool_portable_exe.o: kernel/lib/freelist.tkb kernel/lib/slotmap.tkb linux_user/intrusive_pool/intrusive_pool_lib.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb
-$(LINUX_USER_DIR)/intrusive_pool/intrusive_pool_exe.o: $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb linux_user/intrusive_pool/intrusive_pool_lib.tkb $(LINUX_USER_DIR)/growable_pool/growable_pool_lib.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb
-# GitHub issue #363: the contiguous-run allocator lives in the same fake
-# provider both pool prototypes draw from, so this exerciser shares it
-# rather than copying -- and a change there is meant to be seen by all
-# three.
-$(LINUX_USER_DIR)/page_run/page_run_exe.o: kernel/lib/freelist.tkb kernel/lib/slotmap.tkb $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb
-
-$(LINUX_USER_DIR)/ip_parse/ip_parse_exe.o: $(LINUX_USER_DIR)/common/inet_checksum.tkb $(LINUX_USER_DIR)/common/netutil.tkb
-$(LINUX_USER_DIR)/tcp_parse/tcp_parse_exe.o: $(LINUX_USER_DIR)/common/inet_checksum.tkb $(LINUX_USER_DIR)/common/netutil.tkb
-
 $(LINUX_USER_BUILD_DIR):
 	mkdir -p $@
 
@@ -1132,14 +1067,12 @@ $(COMMON_LINUX_SYSCALL_O): $(COMMON_LINUX_SYSCALL_S) | $(LINUX_USER_BUILD_DIR)
 # parser walks the list left to right -- so these go ahead of `$<`.
 LINUX_USER_EXTRA_SRCS :=
 $(LINUX_USER_DIR)/record_loans/record_loans_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/record_loans/authority.tkb $(LINUX_USER_DIR)/record_loans/current_phase.tkb
-$(LINUX_USER_DIR)/record_loans/record_loans_exe.o: $(LINUX_USER_DIR)/record_loans/authority.tkb $(LINUX_USER_DIR)/record_loans/current_phase.tkb
 # A per-test compiler flag, such as the built-in region's --regions (#672).
 LINUX_USER_EXTRA_FLAGS :=
 # Their static bytes are region backing (#2138).
 LINUX_USER_REGION_BACKED := freelist_generic record_loans struct_align elf64_validate
 $(foreach p,$(LINUX_USER_REGION_BACKED),$(LINUX_USER_DIR)/$(p)/$(p)_exe.o): LINUX_USER_EXTRA_FLAGS := --regions
 $(LINUX_USER_DIR)/runtime_bounds/runtime_bounds_exe.o: LINUX_USER_EXTRA_FLAGS := --regions --check-unused-file $(LINUX_USER_DIR)/runtime_bounds/contracts.tkb
-$(LINUX_USER_DIR)/runtime_bounds/runtime_bounds_exe.o: $(LINUX_USER_DIR)/runtime_bounds/contracts.tkb
 $(LINUX_USER_DIR)/runtime_bounds/runtime_bounds_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/runtime_bounds/contracts.tkb
 # Slices in global storage have no minimum length, so their places are checked at run time (#1719).
 $(LINUX_USER_DIR)/index_base_order/index_base_order_exe.o: LINUX_USER_EXTRA_FLAGS := --allow-trap --regions
@@ -1163,11 +1096,20 @@ _build/pool_space_replay_regions.tkb: scripts/generate_pool_space_replay.py kern
 $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: _build/pool_space_replay_regions.tkb
 $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: LINUX_USER_EXTRA_FLAGS := --regions
 $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: LINUX_USER_EXTRA_SRCS := $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb
-$(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb linux_user/intrusive_pool/intrusive_pool_lib.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb
 
-$(LINUX_USER_DIR)/%_exe.o: $(LINUX_USER_DIR)/%.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI)
+$(LINUX_USER_DIR)/%_exe.o: $(LINUX_USER_DIR)/%.tkb $(TAKIBI)
 	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(ARCH_DIR_FLAGS) $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) --check-unused-file $< --facts $@.facts --require-ir
 	$(record_inputs)
+
+# GitHub issue #2508: the other prerequisites of these objects are what the
+# compiler read, as for the kernel objects. An object without its deps.d has
+# no known prerequisites and is compiled again.
+LINUX_USER_DEPFILES := $(addsuffix .facts/deps.d,$(LINUX_USER_OBJS))
+LINUX_USER_UNRECORDED := $(foreach o,$(wildcard $(LINUX_USER_OBJS)),$(if $(wildcard $(o).facts/deps.d),,$(o)))
+ifneq ($(strip $(LINUX_USER_UNRECORDED)),)
+$(LINUX_USER_UNRECORDED): FORCE
+endif
+-include $(LINUX_USER_DEPFILES)
 
 $(LINUX_USER_DIR)/%.exe: $(LINUX_USER_DIR)/%_exe.o $(COMMON_LINUX_STARTUP_O) $(COMMON_LINUX_SYSCALL_O)
 	$(LLD) -static -nostdlib -e _start $^ -o $@
@@ -1187,6 +1129,8 @@ _linuxbuild: $(LINUX_USER_BINS)
 	@# closure, against its own shrink-only inventory. ext2_host has its own
 	@# rule (it writes the host call graph); it is not covered yet.
 	python3 scripts/buildcheck_use_closure.py --inventory scripts/use_closure_inventory_linux_user.tsv $(addsuffix .facts/useclosure.tsv,$(filter-out $(LINUX_USER_DIR)/ext2_host/ext2_host_exe.o,$(LINUX_USER_BINS:.exe=_exe.o)))
+	@# GitHub issue #2508: a change of a used file compiles its programs again.
+	@python3 scripts/buildcheck_linux_user_deps.py $(LINUX_USER_OBJS)
 	@# GitHub issue #2133: every function of each program lowers to the common IR.
 	python3 scripts/buildcheck_ir_coverage.py $(EXT2_HOST_OBJECT).facts:$(EXT2_HOST_CALLGRAPH) $(addsuffix .facts,$(filter-out $(EXT2_HOST_OBJECT),$(LINUX_USER_BINS:.exe=_exe.o)))
 linuxbuild: build
@@ -4136,7 +4080,6 @@ RISCV32_FIXTURES_CHECK = python3 scripts/buildcheck_riscv32_fixtures.py --contro
 .PHONY: riscv32-fixtures-check
 riscv32-fixtures-check: build
 	@$(NICE_HEAVY) bash -c '$(RISCV32_FIXTURES_CHECK)'
-
 
 # GitHub issue #1552: z3 replays the range obligations of the ptr32 compile,
 # so a bound the checker accepted at 32 bits is proved at 32 bits; the
