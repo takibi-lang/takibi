@@ -3295,3 +3295,12 @@ of both kernels, and every object of linux_user, are byte-identical with the
 compiler before and after it, so the review above is reused; the RPi5 debug
 object differs in the path of the worktree only. The compiler allocates
 909.5 M words for the QEMU kernel, 903.6 M before. Adopted.
+
+## Issue 2104: owners in memory, lent arrays, protected casts (object comparison)
+
+The change is in the compiler, SPEC.md and tests, and one parameter of
+`ext2_lookup_root` is a `borrow` now. Every object of both kernels, main.o
+among them, and all 128 objects of linux_user are byte-identical with the
+compiler and the sources before it, so the review above is reused. The compiler
+allocates 910.7 M words for the QEMU kernel, 909.4 M before, and 1007.4 M for
+the RPi5, 1006.0 M before. Adopted.
