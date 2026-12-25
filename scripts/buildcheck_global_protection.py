@@ -32,6 +32,7 @@ import re
 import sys
 
 from pass_line import report_pass
+from source_scan import kernel_tree
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # (file, global) reached only inside `unsafe`: the ledger counts these rows.
@@ -217,8 +218,9 @@ def boot_root_problems(row, origin, text):
                    and "mmu_off" in definitions[0]["declared"].split(","))
 
         if riscv:
-            sources = sorted((ROOT / "kernel/arch/riscv").rglob("*.S")) + sorted(
-                (ROOT / "kernel/tests/riscv32_core").glob("*.S"))
+            sources = [path for path in kernel_tree(ROOT, "*.S")
+                       if path.relative_to(ROOT).as_posix().startswith(
+                           ("kernel/arch/riscv/", "kernel/tests/riscv32_core/"))]
             texts = {path.name: path.read_text(encoding="ascii") for path in sources}
             for function in (primary, secondary):
                 expect(f"riscv assembly must not name {function}",

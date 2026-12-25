@@ -51,6 +51,8 @@ ROOT_CALLERS = {'address_space_activate_held': frozenset({'kernel/mm/address_spa
                                           'kernel/mm/address_space.tkb:address_space_prepare_boot_activation',
                                           'kernel/mm/address_space.tkb:address_space_prepare_current_activation'}),
  'mmu_activate_root': frozenset({'kernel/arch/arm64/mm/mmu.tkb:kernel_mmu_activate',
+                                 'kernel/arch/riscv/mm/mmu.tkb:kernel_mmu_activate',
+                                 'kernel/tests/riscv32_kernel/boot.tkb:mmu_asid0_flushes',
                                  'kernel/mm/address_space.tkb:address_space_install_here'}),
  'root_held_boot': frozenset({'kernel/mm/address_space.tkb:address_space_activate_boot_root',
                               'kernel/mm/address_space.tkb:address_space_commit_boot_activation',
