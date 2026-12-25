@@ -234,6 +234,7 @@ let returns_of (tokens : token list) =
   | _ -> "-"
 
 let relative file =
+  if Filename.is_relative file then file else
   let cwd = Sys.getcwd () ^ Filename.dir_sep in
   if String.starts_with ~prefix:cwd file then
     String.sub file (String.length cwd) (String.length file - String.length cwd)

@@ -46052,6 +46052,18 @@ let dma_module_check files =
 let dma_record = "struct no_copy SpinLock { private word: usize; } struct dma_fixed GemRx { private bytes: [u8; 2048]; }\nprivate let mut gem_rx: GemRx align(64);"
 let dma_root = "drv/dma.tkb", {|module dma { "a_dma.tkb" }|}
 let dma_module_tests = [
+  (* #923: a compile asks at every use of a name, so an answer that is computed
+     again makes the allocation count follow the checkout's path. *)
+  Alcotest.test_case "module scope: a repeated canonical path allocates no path" `Quick (fun () ->
+    Module_scope.reset ();
+    let path = "kernel/./mm/../mm/page.tkb" in
+    let first = Module_scope.canonical path in
+    Alcotest.(check string) "absolute, without . and .."
+      (Filename.concat (Sys.getcwd ()) "kernel/mm/page.tkb") first;
+    let before = Gc.minor_words () in
+    for _ = 1 to 1000 do ignore (Module_scope.canonical path) done;
+    Alcotest.(check bool) "under 10 words a call" true
+      (Gc.minor_words () -. before < 10_000.));
   Alcotest.test_case "dma module: a record in a member is accepted" `Quick (fun () ->
     dma_module_check [dma_root; "drv/a_dma.tkb", "module dma;\n" ^ dma_record]);
   Alcotest.test_case "dma module: a record outside the module is refused" `Quick (fun () ->
