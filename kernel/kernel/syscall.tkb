@@ -1564,11 +1564,12 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
 // treat it as they treat any other. What a fixed mapping replaces is gone
 // even when this fails, as on Linux. Linux reads the file on first touch and
 // raises SIGBUS there; here a file that cannot be read is EIO from mmap.
-private fn syscall_mmap_file(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+private fn syscall_mmap_file(reader: borrow &SyscallExt2Reader,
+                             current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                              hint: usize, rounded: usize, fixed: bool,
                              protection: UserProtection, inode: usize,
                              offset: usize) -> SyscallAction !{unsafe} {
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_ENODEV); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -1617,7 +1618,8 @@ private fn syscall_mmap_file(current_authority: borrow ProcessCurrent[current_pr
 // EINVAL, one not open for reading EACCES, and a kind with nothing to map
 // ENODEV. A shared mapping, and one both writable and executable, are EINVAL:
 // this kernel has neither.
-private fn syscall_mmap_descriptor(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+private fn syscall_mmap_descriptor(reader: borrow &SyscallExt2Reader,
+                                   current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                                    addr: usize, len: usize, prot: usize,
                                    flags: usize, fd: usize, off: usize)
         -> SyscallAction !{unsafe} {
@@ -1647,7 +1649,7 @@ private fn syscall_mmap_descriptor(current_authority: borrow ProcessCurrent[curr
     let mut protection: UserProtection = UserProtection::R;
     if ((prot & LINUX_PROT_WRITE) != 0) { protection = UserProtection::RwXn; }
     if ((prot & LINUX_PROT_EXEC) != 0) { protection = UserProtection::Rx; }
-    return syscall_mmap_file(current_authority, addr,
+    return syscall_mmap_file(reader, current_authority, addr,
         (len + PAGE_SIZE - 1) & ~(0xFFF as usize),
         (flags & LINUX_MAP_FIXED) != 0, protection, inode, off);
 }
@@ -13331,7 +13333,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 return syscall_finish_ext2_reader(ext2_reader, entered, SyscallAction::Resume(LINUX_EINVAL), current_authority);
             }
             return syscall_finish_ext2_reader(ext2_reader, entered, syscall_mmap_descriptor(
-                current_authority, addr, len, prot, flags, fd, off), current_authority);
+                ext2_reader, current_authority, addr, len, prot, flags, fd, off), current_authority);
         }
         // There is no executable anonymous memory (issue #174's W^X story):
         // an anonymous request has fd=-1 and no PROT_EXEC, MAP_PRIVATE or
