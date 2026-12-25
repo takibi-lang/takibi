@@ -255,7 +255,7 @@ let check (program : program) =
       let others = List.filter (fun other ->
         (here.writes || other.writes) && overlap here.fields other.fields)
         (Hashtbl.find_all interrupts here.store) in
-      let rank a = (not a.writes, a.func = here.func, a.at.Lexing.pos_fname, a.at.pos_cnum) in
+      let rank a = (not a.writes, a.func = here.func, Ast.source_file_of_loc a.at, a.at.Lexing.pos_cnum) in
       match List.sort (fun a b -> compare (rank a) (rank b)) others with
       | other :: _ -> Some { here; other }
       | [] -> None) accesses in

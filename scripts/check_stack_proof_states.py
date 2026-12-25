@@ -96,6 +96,9 @@ FRAME_USIZE_SEAMS = {
     # kernel_process_stack_switch_complete (GitHub issue #846).
     "kernel_irq_return_complete",
     "kernel_irq_el1_return_complete",
+    # The half of the hook above that takes the proof (#2182): it hands
+    # frame_sp straight on and never reads it.
+    "kernel_irq_el1_switched_complete",
     # Its address compared, never dereferenced: which return owes the hook.
     "el1_preempt_switch_note", "el1_preempt_switch_take",
     # The IRQ-return consult reads the count word of the frame's stack run
