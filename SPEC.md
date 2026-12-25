@@ -4132,17 +4132,21 @@ arm, not once per literal.
 - **A literal is checked against the discriminant's own base type's
   width** (its full `i8`/.../`usize` range, both ends included:
   `2147483647` is a valid `i32` arm; `isize` and `usize` take their
-  narrowest supported width, 32 bits), not
-  against a `{lo..<hi as base}` discriminant's narrower proven range --
-  `200 => { ... }` type-checks against a `{0..<4 as u8}` discriminant
-  (200 fits `u8`) even though 200 is outside `{0..<4}`; the mandatory `_`
-  arm is what covers values outside the proven range, not a per-arm
-  literal-range restriction. A negative literal against an unsigned base
+  narrowest supported width, 32 bits). A negative literal against an unsigned base
   type is out of range and rejected (no wraparound-bit-pattern
   reinterpretation). A literal names its exact value, up to 2^64 - 1 for
   `u64` (GitHub issue #2529). Only at `i64` is a number above the range a
   bit pattern, as in every other literal: `0xFFFFFFFFFFFFFFFF` is -1 there,
   and a second arm of `-1` is a duplicate.
+- **A literal outside the declared range of the discriminant is a compile
+  error** (GitHub issue #2452): `9 => { ... }` for a value of type
+  `{0..<4 as u8}` can never run. The declared range is the one that the
+  program writes: in the type of the parameter, the annotated `let`, the
+  global or the variant payload that the discriminant names, or in the type
+  of the field, element, pointee, function result or cast that it is. A range
+  that only a condition, an operator or an initializer gives refuses nothing:
+  after `if (c < 4)`, an arm `9` on a `c: u8` compiles, and so does an arm on
+  a `let` without a written range.
 - Mixing a literal arm and an `enum`/`variant` case arm in the same
   `match` is a compile error: the discriminant's type picks one arm
   grammar, not both.

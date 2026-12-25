@@ -183,7 +183,7 @@ Every declaration form answers the same six questions. The table is `lib/declara
 ## arms on an integer
 
 - Twice, rule: each pattern once, and `_` or `miss` once.
-- Fits, rule: a literal fits the base type of the value. Not decided: a literal outside the refinement of the value, as `9` for `{0..<4 as u8}`, is accepted.
+- Fits, rule: a literal fits the base type of the value, and the range of the type that the program writes for it.
 - Order, free: the arms, and `_` or `miss` among them, stand in any order.
 - Not asked: Each word (an arm has one pattern, or literals that all count); Request (only a protocol state ends on a witness); Inside (it holds no type of a value).
 

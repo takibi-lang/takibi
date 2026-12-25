@@ -803,7 +803,41 @@ fn f(c: u8) -> i32 { match c { _ => { return 1; } 7 => { return 2; } } }
 === arms on an integer | Fits | ok |  |
 fn f(c: u8) -> i32 { match c { 255 => { return 1; } _ => { return 2; } } }
 === arms on an integer | Fits | ok |  |
+fn f(c: {2..<4 as u8}) -> i32 { match c { 2 | 3 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | ok |  |
+fn f(c: u8) -> i32 { if (c < 4) { match c { 9 => { return 1; } _ => { return 2; } } } return 0; }
+=== arms on an integer | Fits | ok |  |
+fn f(c: {0..<8 as u8}) -> i32 { if (c < 4) { match c { 7 => { return 1; } _ => { return 2; } } } return 0; }
+=== arms on an integer | Fits | ok |  |
+fn f(c: u8) -> i32 { let d: u8 = c & 3; match d { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | ok |  |
+fn f(c: u8) -> i32 { match min(c, 3) { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | ok |  |
+fn f() -> i32 { for i: usize in 0..<4 { match i { 9 => { return 1; } _ => { } } } return 0; }
+=== arms on an integer | Fits | 1 | literal 9 is outside the declared type '{0..<4 as u8}' |
 fn f(c: {0..<4 as u8}) -> i32 { match c { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 1 | literal 4 is outside the declared type |
+fn f(c: {0..<4 as u8}) -> i32 { match c { 3 | 4 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 1 | literal 1 is outside the declared type |
+fn f(c: {2..<4 as u8}) -> i32 { match c { 1 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 1 | literal 9 is outside the declared type |
+fn f(c: u8) -> i32 { let d: {0..<4 as u8} = c & 3; match d { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 1 | literal 9 is outside the declared type |
+fn f(c: {0..<4 as u8}) -> i32 { let x: i32 = match c { 9 => { 1 } _ => { 2 } }; return x; }
+=== arms on an integer | Fits | 1 | literal 9 is outside the declared type |
+fn f(c: u8) -> i32 { if (c < 4) { match c as {0..<4 as u8} { 9 => { return 1; } _ => { return 2; } } } return 0; }
+=== arms on an integer | Fits | 2 | literal 9 is outside the declared type |
+struct S { k: {0..<4 as u8}; }
+fn f(s: &S) -> i32 { match s.k { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 2 | literal 9 is outside the declared type |
+fn g() -> {0..<4 as u8} { return 1; }
+fn f() -> i32 { match g() { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 2 | literal 9 is outside the declared type |
+private let mut g: {0..<4 as u8} = 0;
+fn f() -> i32 { match g { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 2 | literal 9 is outside the declared type |
+variant V { A({0..<4 as u8}); B; }
+fn f(v: V) -> i32 { match v { V::A(k) => { match k { 9 => { return 1; } _ => { return 2; } } } V::B => { return 0; } } }
 === arms on an integer | Fits | 1 | match arm literal 300 does not fit |
 fn f(c: u8) -> i32 { match c { 300 => { return 1; } _ => { return 2; } } }
 === arms on an integer | Fits | 1 | match arm literal -1 does not fit |

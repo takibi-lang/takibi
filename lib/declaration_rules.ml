@@ -39,8 +39,6 @@ type answer =
   | Rule of string       (* what is refused otherwise *)
   | Free of string       (* the answer is yes, and nothing is refused *)
   | Not_asked of string  (* why the question does not apply *)
-  | Open of { rule : string; undecided : string }
-      (* a rule that holds, and a part that the language has not decided *)
 
 type row = {
   name : string;
@@ -211,9 +209,8 @@ let row = function
         inside = Rule "`_` cannot hide a linear payload"; order = arms_order }
   | Integer_arms ->
       { name = "arms on an integer"; twice = arms_once;
-        fits = Open { rule = "a literal fits the base type of the value";
-                      undecided = "a literal outside the refinement of the value, as `9` for \
-                                   `{0..<4 as u8}`, is accepted" };
+        fits = Rule "a literal fits the base type of the value, and the range of the type \
+                     that the program writes for it";
         each = one_pattern; request = no_witness; inside = no_type; order = arms_order }
   | Bytes_arms ->
       { name = "arms on a byte slice"; twice = arms_once;
@@ -497,8 +494,6 @@ let markdown () =
     let not_asked = List.filter_map (fun (short, _, answer) -> match answer r with
       | Rule text -> p "- %s, rule: %s.\n" short text; None
       | Free text -> p "- %s, free: %s.\n" short text; None
-      | Open { rule; undecided } ->
-          p "- %s, rule: %s. Not decided: %s.\n" short rule undecided; None
       | Not_asked why -> Some (Printf.sprintf "%s (%s)" short why)) questions in
     if not_asked <> [] then p "- Not asked: %s.\n" (String.concat "; " not_asked)) forms;
   Buffer.contents b

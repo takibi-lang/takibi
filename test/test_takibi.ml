@@ -13164,12 +13164,9 @@ fn f() -> *usize { return &temp_address_outer().r.a; }");
     (expect_type_error "match arm literal 300 does not fit type 'u8'"
       "fn f(v: u8) { match v { 300 => { let x = 0; } _ => { let y = 1; } } }");
 
-  Alcotest.test_case "int match literal within refined base but outside proven range type-checks" `Quick
-    (expect_ok
-      (* {0..<4 as u8}'s base is u8 (0..255): a literal outside the proven
-         {0..<4} range but inside u8's own width is accepted -- the
-         mandatory `_` arm is exactly what covers it, not a narrower
-         per-refinement literal-range check. *)
+  Alcotest.test_case "int match literal within refined base but outside declared range is a type error" `Quick
+    (expect_type_error
+      "match arm literal 200 is outside the declared type '{0..<4 as u8}'"
       "fn f(v: {0..<4 as u8}) { match v {
          0 => { let x: i32 = 0; }
          200 => { let y: i32 = 1; }
@@ -34337,7 +34334,7 @@ let declaration_rule_tests =
       let need what present =
         if not present then Alcotest.failf "%s: no program that is %s" question what in
       match answer (Rules.row_of form) with
-      | Rules.Rule _ | Rules.Open _ -> need "accepted" (has true); need "refused" (has false)
+      | Rules.Rule _ -> need "accepted" (has true); need "refused" (has false)
       | Rules.Free _ -> need "accepted" (has true)
       | Rules.Not_asked _ ->
           if has true || has false then Alcotest.failf "%s is not asked" question)

@@ -238,6 +238,11 @@ let binding_fact_sources : (Local_bindings.id, Ast.expr * ty) Hashtbl.t =
    without a written type, when the initializer is made of numbers, constants
    and such names only. *)
 let number_bindings : (Local_bindings.id, Ast.expr * ty) Hashtbl.t = Hashtbl.create 64
+(* GitHub issue #2452: the type of a binding as the program writes it: a
+   parameter's, an annotated `let`'s, a variant payload's. The type in the
+   environment may hold a range that only flow gives. *)
+let written_binding_types : (Local_bindings.id, ty) Hashtbl.t = Hashtbl.create 64
+let global_types : (ty * bool) StringMap.t ref = ref StringMap.empty
 
 (* [e] with the name of such a binding replaced by its initializer, when
    [only] accepts the binding's type. None when there is none, or for more than 64 nodes: `b = a + a; c = b + b; ...`
@@ -282,6 +287,12 @@ let intrinsic_nonzero : unit Local_bindings.Expr_table.t =
 
 let void_value = "'void' is not a type of a value: it is only the result of a \
   function or the target of a raw pointer (GitHub issue #2074)"
+
+let record_written_type (stmt : Ast.stmt) written ty =
+  if written <> None then
+    Option.iter (fun resolution ->
+      List.iter (fun id -> Hashtbl.replace written_binding_types id ty)
+        (Local_bindings.ids_for_stmt resolution stmt)) !active_local_bindings
 
 let record_stmt_binding_type (stmt : Ast.stmt) slot ty =
   if repr ty = TVoid then raise (TypeError (stmt.loc, void_value));
@@ -2234,6 +2245,40 @@ let match_int_literal loc written base =
     raise (TypeError (loc, Printf.sprintf
       "match arm literal %s does not fit type '%s'"
       (Exact_int.to_string written) (to_string base)));
+  value
+
+(* The range that the program states for a matched value (GitHub issue #2452):
+   the type written at its binding, field, element, function or cast. A range
+   that a condition, an operator or an initializer gives is not one: an arm
+   outside it is dead code of one path, not a mistake about the type. [ty] is
+   the type of the whole expression. *)
+let rec stated_range ~declared_function (disc : Ast.expr) ty =
+  let range = function
+    | TRefinedInt (lo, hi, base) -> Some (lo, hi, base)
+    | _ [@catch_all "only a range is asked about"] -> None in
+  match disc.desc with
+  | Var name ->
+      let local = Option.bind !active_local_bindings (fun bindings ->
+        Local_bindings.id_for_expr bindings disc) in
+      let written = match local with
+        | Some id -> Hashtbl.find_opt written_binding_types id
+        | None -> Option.map fst (StringMap.find_opt name !global_types) in
+      Option.bind written (fun ty -> range (repr ty))
+  | FieldGet _ | Index _ | Deref _ | Cast _ -> range (repr ty)
+  | Call (name, _) when declared_function name -> range (repr ty)
+  | Unsafe inner -> stated_range ~declared_function inner ty
+  | Call _ | BinOp _ | Bnot _ | Assign _ | IntLit _ | BoolLit _ | StringLit _
+  | ByteSliceLit _ | EnumVariant _ | VariantCtor _ | ViewLit _ | AddrOf _
+  | SliceOf _ | StructLit _ | TupleLit _ | SizeOf _ | ContainsStableOwner _
+  | AlignOf _ | OffsetOf _ | EmbedFile _ -> None
+
+let match_arm_value loc written base stated =
+  let value = match_int_literal loc written base in
+  Option.iter (fun (lo, hi, base) ->
+    if not (Exact_int.within Exact_int.(of_int lo, of_int (hi - 1)) value) then
+      raise (TypeError (loc, Printf.sprintf
+        "match arm literal %s is outside the declared type '{%d..<%d as %s}' of the matched value"
+        (Exact_int.to_string written) lo hi (to_string base)))) stated;
   value
 
 (* The compile-time value of [e] as an operand of type [t]: literals,
@@ -10816,6 +10861,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
        | None -> ());
       locally_bound_names := StringSet.add name !locally_bound_names;  (* issue #214 *)
       record_stmt_binding_type s 0 bind_ty;
+      record_written_type s ty_opt ty;
       (match is_mut, expr_opt, !active_local_bindings with
        | false, Some init, Some bindings ->
            (match Local_bindings.ids_for_stmt bindings s with
@@ -11576,10 +11622,13 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                             (match struct_instance (repr payload_ty) with
                              | Some _ -> TRef payload_ty
                              | None -> payload_ty) in
+                      let payload_id = Option.bind !active_local_bindings (fun bindings ->
+                        Local_bindings.id_for_arm bindings s.loc arm_index) in
                       let note_payload_type payload_ty =
-                        let id = Option.bind !active_local_bindings (fun bindings ->
-                          Local_bindings.id_for_arm bindings s.loc arm_index) in
-                        Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty) id in
+                        Option.iter (fun id -> Hashtbl.replace active_binding_types id payload_ty)
+                          payload_id in
+                      Option.iter (fun id -> Hashtbl.replace written_binding_types id payload_ty)
+                        payload_id;
                       (* Init_flow asks for the type of a payload that it
                          tracks, or that is a reference. *)
                       (match struct_instance (repr payload_ty), repr payload_ty with
@@ -11634,8 +11683,10 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | TRefinedInt (_, _, b) -> b
              | b -> b
            in
+           let stated = stated_range disc int_ty
+             ~declared_function:(fun name -> StringMap.mem name fenv) in
            Declaration_rules.(refuse_repeated_arms Integer_arms s.loc arms
-             ~literal:(fun written -> match_int_literal s.loc written base_ty));
+             ~literal:(fun written -> match_arm_value s.loc written base_ty stated));
            let has_wild = ref false in
            let raw_locals' = List.fold_left (fun rl arm ->
              match arm with
@@ -11744,6 +11795,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
         raise (TypeError (s.loc,
           "stable owner container storage must be a private mutable global, not a local value"));
       record_stmt_binding_type s 0 ty;
+      record_written_type s ty_opt ty;
       let tyenv''' =
         if is_mut then tyenv''
         else begin
@@ -12027,13 +12079,17 @@ let infer_func ~key senv eenv fenv genv (fdef : Ast.func) : func_info =
     Hashtbl.reset active_binding_types;
     Hashtbl.reset binding_fact_sources;
     Hashtbl.reset number_bindings;
+    Hashtbl.reset written_binding_types;
+    global_types := genv;
     Local_bindings.Expr_table.reset intrinsic_nonzero;
     active_overflow_audit_sites := [];
     pending_value_proofs := [];
     owned_pending := [];
     statement_abandoned := false;
     active_audit_function := fdef.name;
-    List.iter2 (fun id ty -> Hashtbl.replace active_binding_types id ty)
+    List.iter2 (fun id ty ->
+        Hashtbl.replace active_binding_types id ty;
+        Hashtbl.replace written_binding_types id ty)
       bindings.param_ids param_tys;
     (* Start with globals visible, then shadow them with params (params are mutable) *)
     let init_env  = List.fold_left2
@@ -12509,6 +12565,8 @@ let reset_compilation_state () =
   Local_bindings.Expr_table.reset refined_cast_proven;
   Hashtbl.reset binding_fact_sources;
   Hashtbl.reset number_bindings;
+  Hashtbl.reset written_binding_types;
+  global_types := StringMap.empty;
   Local_bindings.Expr_table.reset intrinsic_nonzero;
   active_binding_exclusions := IntMap.empty;
   active_parameter_bindings := IntSet.empty;
