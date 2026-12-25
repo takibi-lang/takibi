@@ -67,7 +67,7 @@ may print the line it breaks. The same for the unplanted kernel with a DTB
 that names source 10, and with none; with three faults in the kernel's own
 sources (FB_PLANTS): a wrong line length reported, no bound on a mapping, and a
 mapping whose every page is the buffer's last one, which only the comparison of
-the pixels can see; with the faults in fork, waitid, signals
+the pixels can see; with the faults in fork, waitid, signals, the tick and pselect6
 (FAMILY_PLANTS), each of which must stop program/family.tkb at the step that
 looks for it; with a root that files open for writing on and a disk that is a
 block off (FILES_PLANTS); with three faults in execve (EXEC_PLANTS); with a slide file in the viewer that has one pixel changed
@@ -200,7 +200,7 @@ FAMILY_LINES = [b"family: %s\n" % part for part in (
     b"default actions kill", b"a wait is interrupted",
     b"a child's end is a signal", b"a reservation ends at a trap",
     b"a call without a stack", b"a timer of a day",
-    b"records at any address")]
+    b"records at any address", b"the tick switches", b"pselect6 sleeps")]
 # Faults in the kernel's sources: name, what, {file: (text, replacement)}, and
 # what the transcript must hold.
 USER_ACCESS = "kernel/arch/riscv/kernel/user_access.S"
@@ -269,6 +269,32 @@ FAMILY_PLANTS = [
          "                value_us = value;",
          "                value_us = min(value, 0xFFFFFFFF);")},
      b"family: a timer of a day failed at 4\n"),
+    ("no-switch", "a tick in U that keeps the process",
+     {"kernel/kernel/tick.tkb": (
+         "            return kernel_process_timer_schedule(user_frame);",
+         "            return TimerSwitch::Resume(user_frame);")},
+     b"family: the tick switches failed at "),
+    ("no-timer", "a tick that ends no interval timer",
+     {"kernel/kernel/tick.tkb": (
+         "    kernel_process_itimer_fire_if_due();",
+         "    if (KERNEL_MAX_CORES == 0) { kernel_process_itimer_fire_if_due(); }")},
+     b"family: the tick switches failed at 7\n"),
+    ("own-mask", "a pselect6 that does not take its own mask",
+     {"kernel/kernel/syscall.tkb": (
+         "        kernel_process_current_suspend_mask_install(mask);\n"
+         "        masked = true;", "")},
+     b"family: pselect6 sleeps failed at 15\n"),
+    ("kept-mask", "a pselect6 that keeps its own mask after a wake",
+     {"kernel/kernel/syscall.tkb": (
+         "        if (count != 0) {\n"
+         "            if (masked) { kernel_process_current_suspend_mask_restore(); }",
+         "        if (count != 0) {")},
+     b"family: pselect6 sleeps failed at 7\n"),
+    ("late-timeout", "a pselect6 whose timeout does not end its sleep",
+     {"kernel/kernel/syscall.tkb": (
+         "if (timeout_address != 0 && counter_read() >= deadline) {",
+         "if (timeout_address != 0 && counter_read() >= deadline + counter_frequency() / 5) {")},
+     b"family: pselect6 sleeps failed at 11\n"),
     # QEMU itself refuses these two (#2531).
     ("whole-read", "a user word read whole at any address",
      {USER_ACCESS: ("    or      t0, a0, a1\n", "    mv      t0, a0\n")},
