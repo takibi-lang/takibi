@@ -55,6 +55,10 @@ let lock_guard_annotation =
 (* Stands for every acquires_lock_<rank>_<name> word in a rule. *)
 let any_lock_class = "acquires_lock_<rank>_<name>"
 
+(* Stands for a call that may unmask interrupts (GitHub issue #2560). Named by
+   the instruction; a declared `restores_saved_irq` states it too. *)
+let may_unmask = Instr_spec.irq_unmask
+
 (* GitHub issue #528: the two checker-only words of the IRQ-restoration rule.
    `irq_masking_guard` marks a function returning a linear guard whose
    acquire saved and masked the interrupt state; `restores_saved_irq` marks
@@ -216,6 +220,7 @@ let checker_words = [
 (* Whether a declared word states [fact], a name in [excludes_reachable]. *)
 let states fact word =
   word = fact || (fact = any_lock_class && lock_acquire_annotation word <> None)
+  || (fact = may_unmask && word = restores_saved_irq_annotation)
 
 let dynamic_rule name =
   let checker_only = List.exists (fun w -> w.matches name) checker_words in
@@ -272,13 +277,15 @@ let rules = [
      besides what an `interrupt` root may not reach, an `nmi` root may not
      reach `locks`. Nor may it reach a ranked lock class, whose word does not
      imply `locks`, or anything that may mask interrupts: the save of every
-     masking lock, and the RV32 writer of a 64-bit cell (GitHub issue #1937). *)
+     masking lock, and the RV32 writer of a 64-bit cell (GitHub issue #1937).
+     Nor anything that may unmask them: an ordinary interrupt would then run on
+     top of the section that this handler interrupted (GitHub issue #2560). *)
   { name = "nmi"; declaration = Required; declaration_role = true;
     as_value = Body_only "restricts what the handler reaches"; propagates = false; effect_free_forbidden = false;
     excludes_declared = ["may_block"; "no_handler_lock"; "allocates"; "logs"; "locks"; "interrupt";
                          "exception"; "mmu_off"];
     excludes_reachable = ["locks"; "may_block"; "no_handler_lock"; "allocates"; "logs";
-                          "requires_irq_unmasked"; any_lock_class; masks_irq_annotation];
+                          "requires_irq_unmasked"; any_lock_class; masks_irq_annotation; may_unmask];
     rejects_unknown_indirect = true; forbids_reentry = false };
   (* GitHub issue #920 (maintainer decision 3): a function that begins the
      debug/crash stop. Once the machine is stopped that way a held core may

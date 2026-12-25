@@ -18536,8 +18536,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     let indirect_effects = ref StringSet.empty in
     let contains_unsafe = ref false in
     let has_unknown_indirect_call = ref false in
-    let may_mask_through origin =
-      let word = Effect_rules.masks_irq_annotation in
+    let changes_mask word origin =
       direct_effects := StringSet.add word !direct_effects;
       direct_effect_origins := StringMap.add word origin !direct_effect_origins in
     let rec visit_expr (e : Ast.expr) =
@@ -18564,7 +18563,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               StringSet.add "requires_mmu" !direct_effects;
             direct_effect_origins :=
               StringMap.add "requires_mmu" name !direct_effect_origins
-          end else if Instr_spec.may_mask_irq name then may_mask_through name
+          end else if Instr_spec.may_mask_irq name then 
+            changes_mask Effect_rules.masks_irq_annotation name
+          else if name = Instr_spec.irq_unmask then
+            changes_mask Effect_rules.may_unmask name
           else
             let target = Option.value
               (StringMap.find_opt (loc_key e.loc) !resolved_call_targets)
@@ -18587,7 +18589,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                function masks interrupts, so a call through a value may. *)
             (match StringMap.find_opt (loc_key e.loc)
                      !resolved_indirect_call_effects with
-             | Some (Some _) -> may_mask_through "<indirect call>"
+             | Some (Some _) -> changes_mask Effect_rules.masks_irq_annotation "<indirect call>"
              | Some None | None -> ())
       | Ast.VariantCtor (_, _, payload) -> visit_expr payload
       | Ast.BinOp (_, left, right) -> visit_expr left; visit_expr right
@@ -18682,7 +18684,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
       (fun direct indirect _ _ ->
         StringSet.mem eff direct || StringSet.mem eff indirect))
   ) (compositional_effects
-     @ [Effect_rules.any_lock_class; Effect_rules.masks_irq_annotation]) in
+     @ [Effect_rules.any_lock_class; Effect_rules.masks_irq_annotation;
+        Effect_rules.may_unmask]) in
   let closed_effect eff = List.assoc eff closed_effects in
   let may_unsafe = close_property explicit_unsafe
     (fun _ indirect direct_unsafe _ ->
@@ -19350,6 +19353,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               "reaches a back-off that needs IRQs unmasked (#809), but \
                this root runs with IRQs masked,"
           | "masks_irq" -> "may mask interrupts"
+          | fact when fact = Effect_rules.may_unmask -> "may unmask interrupts"
           | fact when fact = Effect_rules.any_lock_class ->
               "takes a ranked lock class"
           | other -> "has effect " ^ other

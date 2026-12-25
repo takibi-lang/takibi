@@ -25614,6 +25614,23 @@ fn hidden_witnessed() -> usize {
            fn stop1937() !{nmi} { hart1937(0); }") ())
          ["csrw_sstatus"; "csrw_sie"]);
 
+  Alcotest.test_case "issue #2560: an nmi root does not unmask interrupts" `Quick
+    (fun () -> with_codegen_target "aarch64-none-elf" (fun () ->
+       let program role body =
+         "fn open2560() { msr_daifclr_irq(); }
+          extern fn back2560(flags: usize) !{restores_saved_irq};
+          fn helper2560() { " ^ body ^ " }
+          fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
+       List.iter (fun (body, path) ->
+         expect_type_error ("nmi function 'stop2560' may unmask interrupts via \
+                             stop2560 -> helper2560 -> " ^ path) (program "nmi" body) ();
+         List.iter (fun role -> expect_ok (program role body) ())
+           ["interrupt"; "exception"; "debug_stopped"])
+         ["msr_daifclr_irq();", "msr_daifclr_irq";
+          "open2560();", "open2560 -> msr_daifclr_irq";
+          "back2560(1);", "back2560"];
+       expect_ok (program "nmi" "") ()));
+
   (* GitHub issue #920 (decisions 2 and 3): the debug/crash stop escalates
      to the pseudo-NMI, so a held core may own any lock. Its caller is a
      `debug_stopped` root: it reaches no lock and spends the token inside. *)

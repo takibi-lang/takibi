@@ -3308,6 +3308,13 @@ whatever its effect row says. So does a call of an `extern fn` without an
 effect row; a row, `!{}` included, is trusted. A function value that the
 handler only stores or passes on is not a call.
 
+Nor may the graph contain a call that may unmask interrupts (GitHub issue
+#2560): `msr_daifclr_irq`, or a function that declares `restores_saved_irq`. An
+ordinary interrupt would run on top of the section that the handler
+interrupted. No function type says `nmi`, so the compiler does not know which
+function a non-maskable interrupt enters; in the kernel
+`scripts/buildcheck_nmi_entry.py` holds that place to `nmi` functions.
+
 `debug_stopped` is the same rule for the side that STOPS the machine for a
 debugger or a crash report (GitHub issue #920). That stop escalates to the
 pseudo-NMI, so a core it holds may own any lock, and the stopping side must

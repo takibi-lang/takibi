@@ -96,6 +96,8 @@ the table change in the same commit.
   `values`.
 - `scripts/buildcheck_world_stop_rank.py`: `name`, `file`, `line`,
   `declared` (the `acquires_lock_<rank>_<class>` ranks) and `callers`.
+- `scripts/buildcheck_nmi_entry.py`: `name`, `file`, `line`, `declared`
+  (whether it says `nmi`), `effects`, `callees` and `values`.
 - `scripts/buildcheck_model_function_map.py`: `name`, `body_hash` (the
   review stamps), `callees`, and `file`/`line`/`end_line` to read one
   guard function's own lines for its `KernelActivity` argument. It reads
