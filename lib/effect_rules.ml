@@ -55,9 +55,10 @@ let lock_guard_annotation =
 (* Stands for every acquires_lock_<rank>_<name> word in a rule. *)
 let any_lock_class = "acquires_lock_<rank>_<name>"
 
-(* Stands for a call that may unmask interrupts (GitHub issue #2560). Named by
-   the instruction; a declared `restores_saved_irq` states it too. *)
-let may_unmask = Instr_spec.irq_unmask
+(* Stands for a call that may unmask interrupts (GitHub issue #2560): an
+   instruction of Instr_spec.may_unmask. A declared `restores_saved_irq` states
+   it too. *)
+let may_unmask = "<unmasks interrupts>"
 
 (* GitHub issue #528: the two checker-only words of the IRQ-restoration rule.
    `irq_masking_guard` marks a function returning a linear guard whose

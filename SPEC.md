@@ -3307,8 +3307,8 @@ contain `locks`, `may_block`, `allocates`, `logs` or
 Two more things are refused in that graph (GitHub issue #1937). One is a
 function that declares `acquires_lock_<rank>_<name>`, whether or not it also
 says `locks`. The other is a call that may mask interrupts: `msr_daifset_irq`,
-a write of the RISC-V `sstatus` or `sie` register, or a function that declares
-`masks_irq`. The save under a masking lock is such a call, so a lock that
+`csrci_sstatus_sie`, a write of the RISC-V `sstatus` or `sie` register, or a
+function that declares `masks_irq`. The save under a masking lock is such a call, so a lock that
 only tries and never waits is refused too. No function type says whether a
 function masks, so every call through a function value counts as one that may,
 whatever its effect row says. So does a call of an `extern fn` without an
@@ -3316,7 +3316,8 @@ effect row; a row, `!{}` included, is trusted. A function value that the
 handler only stores or passes on is not a call.
 
 Nor may the graph contain a call that may unmask interrupts (GitHub issue
-#2560): `msr_daifclr_irq`, or a function that declares `restores_saved_irq`. An
+#2560): `msr_daifclr_irq`, `csrsi_sstatus_sie`, a whole write of the RISC-V
+`sstatus` or `sie`, or a function that declares `restores_saved_irq`. An
 ordinary interrupt would run on top of the section that the handler
 interrupted. No function type says `nmi`, so the compiler does not know which
 function a non-maskable interrupt enters; in the kernel

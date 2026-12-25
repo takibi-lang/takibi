@@ -12,7 +12,7 @@
 | `requires_mmu` | inferred | no | yes | yes | - | - | allowed | allowed |
 | `unsafe` | local explicit + inferred | no | yes | yes | - | - | allowed | allowed |
 | `interrupt` | explicit | yes | no | no | may_block, no_handler_lock, allocates, logs, exception, mmu_off | may_block, no_handler_lock, allocates, logs, requires_irq_unmasked | rejected | allowed |
-| `nmi` | explicit | yes | no | no | may_block, no_handler_lock, allocates, logs, locks, interrupt, exception, mmu_off | locks, may_block, no_handler_lock, allocates, logs, requires_irq_unmasked, acquires_lock_<rank>_<name>, masks_irq, msr_daifclr_irq | rejected | allowed |
+| `nmi` | explicit | yes | no | no | may_block, no_handler_lock, allocates, logs, locks, interrupt, exception, mmu_off | locks, may_block, no_handler_lock, allocates, logs, requires_irq_unmasked, acquires_lock_<rank>_<name>, masks_irq, <unmasks interrupts> | rejected | allowed |
 | `debug_stopped` | explicit | yes | no | no | may_block, no_handler_lock, allocates, locks, mmu_off | locks, may_block, no_handler_lock, allocates, requires_irq_unmasked | rejected | allowed |
 | `exception` | explicit | yes | no | no | may_block, no_handler_lock, allocates, logs, interrupt, mmu_off | may_block, no_handler_lock, allocates, logs, requires_irq_unmasked | rejected | forbidden |
 | `mmu_off` | explicit | yes | no | no | interrupt, exception, requires_mmu | requires_mmu, requires_devices | rejected | allowed |

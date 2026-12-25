@@ -18651,11 +18651,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               StringSet.add "requires_mmu" !direct_effects;
             direct_effect_origins :=
               StringMap.add "requires_mmu" name !direct_effect_origins
-          end else if Instr_spec.may_mask_irq name then 
-            changes_mask Effect_rules.masks_irq_annotation name
-          else if name = Instr_spec.irq_unmask then
-            changes_mask Effect_rules.may_unmask name
-          else
+          end else if Instr_spec.may_mask name || Instr_spec.may_unmask name then begin
+            (* A whole write of a RISC-V mask register may do either (#2228). *)
+            if Instr_spec.may_mask name then
+              changes_mask Effect_rules.masks_irq_annotation name;
+            if Instr_spec.may_unmask name then
+              changes_mask Effect_rules.may_unmask name
+          end else
             let target = Option.value
               (StringMap.find_opt (loc_key e.loc) !resolved_call_targets)
               ~default:name in

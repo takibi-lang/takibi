@@ -252,4 +252,4 @@ let is_irq_save name = List.mem name (names_with_role Irq_save)
 let is_irq_write name = List.mem name (names_with_role Irq_write)
 let unmasking = names_with_role Irq_unmask @ names_with_role Irq_write
 let may_unmask name = List.mem name unmasking
-let may_mask_irq name = name = irq_mask || is_irq_write name
+let may_mask name = is_irq_mask name || is_irq_write name

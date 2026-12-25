@@ -26048,6 +26048,19 @@ fn hidden_witnessed() -> usize {
           "unsafe { back2560(1); }", "back2560"];
        expect_ok (program "nmi" "") ()));
 
+  (* A whole write may do either; the mask is named first. *)
+  Alcotest.test_case "issues #2228, #2560: the RISC-V mask instructions in an nmi root" `Quick
+    (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+       List.iter (fun (body, what) ->
+         let source role = "fn helper2560() { " ^ body ^ "; }
+           fn stop2560() !{" ^ role ^ "} { helper2560(); }" in
+         expect_type_error ("nmi function 'stop2560' may " ^ what) (source "nmi") ();
+         List.iter (fun role -> expect_ok (source role) ())
+           ["interrupt"; "exception"; "debug_stopped"])
+         ["csrsi_sstatus_sie()", "unmask interrupts via stop2560 -> helper2560 -> csrsi_sstatus_sie";
+          "csrci_sstatus_sie()", "mask interrupts via stop2560 -> helper2560 -> csrci_sstatus_sie";
+          "csrw_sstatus(0)", "mask interrupts via stop2560 -> helper2560 -> csrw_sstatus"]));
+
   (* GitHub issue #920 (decisions 2 and 3): the debug/crash stop escalates
      to the pseudo-NMI, so a held core may own any lock. Its caller is a
      `debug_stopped` root: it reaches no lock and spends the token inside. *)
@@ -46472,6 +46485,15 @@ let per_cpu_interrupt_tests =
     accepted "an nmi function reads a cell"
       (stop "let v = atomic_word_load_relaxed(&slots[c].note);"
        ^ "fn g() { preempt_off (c) { atomic_word_store_relaxed(&slots[c].note, 1); } }");
+    (* #2228: csrci_sstatus_sie masks for this rule too, csrsi_sstatus_sie
+       ends it, and a whole write shows nothing. *)
+    Alcotest.test_case "RISC-V: SIE cleared, set and written" `Quick (fun () ->
+      with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+        let program body = prelude ^ bump ^ tick "bump();" ^ "fn g() { " ^ body ^ " }" in
+        ignore (held_guard_sites
+          [("p.tkb", program "csrci_sstatus_sie(); bump(); csrsi_sstatus_sie();")]);
+        List.iter (fun body -> expect_type_error written (program body) ())
+          ["csrci_sstatus_sie(); csrsi_sstatus_sie(); bump();"; "csrw_sstatus(0); bump();"]));
     Alcotest.test_case "a forged proof" `Quick (fun () ->
       (* The view is made in its own file only. *)
       let judge use = ignore (held_guard_sites [("cpu.tkb", prelude ^ switch); ("driver.tkb", use)]) in
@@ -50637,7 +50659,9 @@ fn push(h: &mut H, n: usize) { h.len = n; }
         fn enable() { csrw_sstatus(csrr_sstatus() | 2); }
         fn f() { enable(); let a = take(); give(a); csrw_sstatus(csrr_sstatus()); }"
         [ "[interrupts not known, may unmask]";
-          "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ());
+          "[interrupts not known, saves]"; "[interrupts not known, writes]" ] ();
+      contains "f" "fn f() { csrci_sstatus_sie(); csrsi_sstatus_sie(); }"
+        [ "[interrupts not known, masks]"; "[interrupts masked by instruction, unmasks]" ] ());
     Alcotest.test_case "every public region operation has a row, and no other" `Quick (fun () ->
       let public = Hashtbl.create 64 in
       List.iter (function
