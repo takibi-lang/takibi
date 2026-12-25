@@ -185,7 +185,7 @@ TRAP_SAVED_STATE_FAIL = BOOT + (b"FAIL riscv32 frames: frame_saved_state"
                                 b" is not the trapped sstatus\n")
 # GitHub issue #2065: the breakpoint hook planted to open the user-access
 # window, as a trap entry that leaves SUM alone would hand it over.
-WINDOW_READ = "    breakpoint_live_state = csrr_sstatus();\n"
+WINDOW_READ = "    atomic_word_store(&breakpoint_live_state, csrr_sstatus());\n"
 WINDOW_OPEN = "    csrw_sstatus(csrr_sstatus() | PROBE_WINDOW_OPEN);\n" + WINDOW_READ
 TRAP_WINDOW_FAIL = BOOT + (b"FAIL riscv32 frames: a trap left the user-access"
                            b" window open\n")
