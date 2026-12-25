@@ -333,6 +333,7 @@ signal_interrupt_svc:
     mov x2, x3
     mov x3, x4
     mov x4, #8
+.Linterrupt_call:
     svc #0
     ldp x5, x9, [sp], #16
     str x21, [x5]
@@ -340,6 +341,36 @@ signal_interrupt_svc:
     ldp x21, x30, [sp], #16
     ret
 .size signal_interrupt_svc, .-signal_interrupt_svc
+
+/* signal_interrupt_select(read_set, timeout, sigmask_pair, ran): the same
+ * for pselect6(64, read_set, 0, 0, timeout, sigmask_pair), which needs all
+ * six argument registers. Its call is signal_interrupt_svc's, so the handler
+ * counts it there; a handler before that branch is a stray one. */
+.global signal_interrupt_select
+.type signal_interrupt_select, %function
+signal_interrupt_select:
+    stp x21, x30, [sp, #-16]!
+    stp x3, xzr, [sp, #-16]!
+    mov x21, #0
+    mov x8, #72
+    mov x5, x2
+    mov x4, x1
+    mov x1, x0
+    mov x0, #64
+    mov x2, xzr
+    mov x3, xzr
+    b .Linterrupt_call
+.size signal_interrupt_select, .-signal_interrupt_select
+
+/* signal_select(nfds, read, write, except, timeout, sigmask_pair): pselect6
+ * with nothing counted. All six arguments are where the call wants them. */
+.global signal_select
+.type signal_select, %function
+signal_select:
+    mov x8, #72
+    svc #0
+    ret
+.size signal_select, .-signal_select
 
 .global signal_interrupt_handler
 .type signal_interrupt_handler, %function

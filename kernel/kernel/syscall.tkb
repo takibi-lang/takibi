@@ -78,6 +78,7 @@ const AARCH64_NR_GETSID: usize = 156;
 const AARCH64_NR_SETSID: usize = 157;
 const AARCH64_NR_READV: usize = 65;
 const AARCH64_NR_WRITEV: usize = 66;
+const AARCH64_NR_PSELECT6: usize = 72;
 const AARCH64_NR_PPOLL: usize = 73;
 const AARCH64_NR_NANOSLEEP: usize = 101;
 const AARCH64_NR_CLOCK_NANOSLEEP: usize = 115;
@@ -6000,6 +6001,203 @@ private fn syscall_ppoll_pipe_register(table: sink PollTable[waiter],
     return (after, (mask & (events | POLLERR | POLLHUP)) != 0);
 }
 
+// GitHub issue #1979: how a poll call names its descriptors: ppoll's pollfd
+// array, or pselect6's three sets (read, write, except), each 0 when absent.
+variant SyscallPollSource { Array(usize); Sets((usize, usize, usize)); }
+
+// One descriptor set of a pselect6: the words the caller gave and the words
+// the call answers. A set is at most POLL_MAX bits.
+const SELECT_SET_WORDS: usize = POLL_MAX / 64;
+
+private fn syscall_select_set_read(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, words: usize, given: borrow [u64; SELECT_SET_WORDS..])
+        -> bool !{unsafe} {
+    if (address == 0) { return true; }
+    match user_range_check_read(current_authority, address, words * 8) {
+        UserReadRangeResult::Fault => { return false; }
+        UserReadRangeResult::Ok(range) => {
+            for index: usize in 0..<SELECT_SET_WORDS {
+                if (index >= words) { break; }
+                let (read_ok, value) = user_read_u64(range, index * 8);
+                if (read_ok == false) { return false; }
+                given[index] = value;
+            }
+        }
+    }
+    return true;
+}
+
+private fn syscall_select_set_write(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        address: usize, words: usize, answer: borrow [u64; SELECT_SET_WORDS..])
+        -> bool !{unsafe} {
+    if (address == 0) { return true; }
+    match user_range_check_write(current_authority, address, words * 8) {
+        UserWriteRangeResult::Fault => { return false; }
+        UserWriteRangeResult::Ok(range) => {
+            for index: usize in 0..<SELECT_SET_WORDS {
+                if (index >= words) { break; }
+                match user_write_u64(current_authority, range, index * 8, answer[index]) {
+                    UserWriteResult::Fault => { return false; }
+                    UserWriteResult::Written => {}
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// One scan pass of a pselect6 (fs/select.c do_select and core_sys_select):
+// answers Resume with the number of bits set over the three sets, or an
+// errno. The sets are written only when something is ready; the caller clears
+// them at expiry (syscall_poll_expired). A set naming a closed descriptor
+// answers EBADF, and every errno and EINTR leave the sets as they were given.
+private fn syscall_select_scan(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        nfds: usize, read_address: usize, write_address: usize, except_address: usize,
+        out: &mut SyscallPpollPipeWait,
+        polled: borrow [usize; POLL_TABLE_WORDS..])
+        -> SyscallAction !{unsafe} {
+    // The conditions each set reports: POLLIN_SET, POLLOUT_SET (fs/select.c).
+    // POLLEX_SET is POLLPRI, which no descriptor here ever has.
+    let read_ready: usize = POLLIN | POLLHUP | POLLERR;
+    let write_ready: usize = POLLOUT | POLLERR;
+    // SELECT_SET_WORDS (16) zeros each.
+    let mut read: [u64; SELECT_SET_WORDS] =
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut write: [u64; SELECT_SET_WORDS] =
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let mut except: [u64; SELECT_SET_WORDS] =
+        { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    let words: usize = (nfds + 63) / 64;
+    if (syscall_select_set_read(current_authority, read_address, words,
+                                read as [u64; SELECT_SET_WORDS..]) == false ||
+        syscall_select_set_read(current_authority, write_address, words,
+                                write as [u64; SELECT_SET_WORDS..]) == false ||
+        syscall_select_set_read(current_authority, except_address, words,
+                                except as [u64; SELECT_SET_WORDS..]) == false) {
+        return SyscallAction::Resume(LINUX_EFAULT);
+    }
+    let mut ready_count: usize = 0;
+    for index: usize in 0..<SELECT_SET_WORDS {
+        if (index >= words) { break; }
+        let mut named: u64 = read[index] | write[index] | except[index];
+        // Bits at and past nfds are not looked at and answer 0.
+        if (nfds - index * 64 < 64) {
+            named = named & (((1 as u64) << (((nfds - index * 64) & 63) as u64)) - 1);
+        }
+        let mut read_answer: u64 = 0;
+        let mut write_answer: u64 = 0;
+        if (named != 0) {
+            for bit: usize in 0..<64 {
+                let mask: u64 = (1 as u64) << (bit as u64);
+                if ((named & mask) == 0) { continue; }
+                let fd: usize = index * 64 + bit;
+                let mut events: usize = 0;
+                if ((read[index] & mask) != 0) { events = events | read_ready; }
+                if ((write[index] & mask) != 0) { events = events | write_ready; }
+                let (valid_first, revents_first) = syscall_poll_fd_ready(fd);
+                if (valid_first == false) { return SyscallAction::Resume(LINUX_EBADF); }
+                let mut revents: usize = revents_first;
+                // As ppoll: a socket that is not readable is driven once.
+                if ((events & POLLIN) != 0 && (revents & read_ready) == 0 &&
+                    syscall_ppoll_socket_service(fd)) {
+                    let (valid_again, revents_again) = syscall_poll_fd_ready(fd);
+                    if (valid_again) { revents = revents_again; }
+                }
+                if ((read[index] & mask) != 0 && (revents & read_ready) != 0) {
+                    read_answer = read_answer | mask;
+                    ready_count = ready_count + 1;
+                }
+                if ((write[index] & mask) != 0 && (revents & write_ready) != 0) {
+                    write_answer = write_answer | mask;
+                    ready_count = ready_count + 1;
+                }
+                if ((revents & events) == 0) {
+                    syscall_ppoll_note_pipe(out, polled, fd, events & (POLLIN | POLLOUT));
+                }
+            }
+        }
+        read[index] = read_answer;
+        write[index] = write_answer;
+        except[index] = 0;
+    }
+    if (ready_count == 0) { return SyscallAction::Resume(0); }
+    if (syscall_select_set_write(current_authority, read_address, words,
+                                 read as [u64; SELECT_SET_WORDS..]) == false ||
+        syscall_select_set_write(current_authority, write_address, words,
+                                 write as [u64; SELECT_SET_WORDS..]) == false ||
+        syscall_select_set_write(current_authority, except_address, words,
+                                 except as [u64; SELECT_SET_WORDS..]) == false) {
+        return SyscallAction::Resume(LINUX_EFAULT);
+    }
+    return SyscallAction::Resume(ready_count);
+}
+
+// The answer of a pselect6 whose timeout expired: 0, with every set cleared.
+// A pollfd array was written by its scan and has nothing left to do.
+private fn syscall_poll_expired(
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        source: SyscallPollSource, nfds: usize) -> usize !{unsafe} {
+    match source {
+        SyscallPollSource::Array(_) => { return 0; }
+        SyscallPollSource::Sets(sets) => {
+            let (read_address, write_address, except_address) = sets;
+            let words: usize = (nfds + 63) / 64;
+            let mut none: [u64; SELECT_SET_WORDS] =
+                { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+            if (syscall_select_set_write(current_authority, read_address, words,
+                                         none as [u64; SELECT_SET_WORDS..]) &&
+                syscall_select_set_write(current_authority, write_address, words,
+                                         none as [u64; SELECT_SET_WORDS..]) &&
+                syscall_select_set_write(current_authority, except_address, words,
+                                         none as [u64; SELECT_SET_WORDS..])) {
+                return 0;
+            }
+            return LINUX_EFAULT;
+        }
+    }
+}
+
+// pselect6(nfds, read, write, except, timeout, {sigmask, sigsetsize}), on
+// ppoll's in-place sleep. An nfds past POLL_MAX is looked at up to POLL_MAX,
+// as Linux clips it to the size of the caller's descriptor table.
+private fn syscall_pselect(frame: MaybeFrame,
+        current_authority: sink ProcessCurrent[process, ProcessState::Running],
+        n: usize, inp: usize, outp: usize, exp: usize, tsp: usize, sig: usize)
+        -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    let mut nfds: usize = n & 0xFFFFFFFF;
+    if (nfds >= 0x80000000) {
+        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+    }
+    if (nfds > POLL_MAX) { nfds = POLL_MAX; }
+    let mut sigmask_address: usize = 0;
+    if (sig != 0) {
+        match user_range_check_read(current_authority, sig, 16) {
+            UserReadRangeResult::Fault => {
+                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT),
+                                              current_authority);
+            }
+            UserReadRangeResult::Ok(range) => {
+                let (address_ok, address) = user_read_u64(range, 0);
+                let (size_ok, size) = user_read_u64(range, 8);
+                if (address_ok == false || size_ok == false) {
+                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT),
+                                                  current_authority);
+                }
+                if (address != 0 && size != 8) {
+                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL),
+                                                  current_authority);
+                }
+                sigmask_address = address as usize;
+            }
+        }
+    }
+    return syscall_ppoll_in_place(frame, current_authority,
+        SyscallPollSource::Sets((inp, outp, exp)), nfds, tsp, sigmask_address);
+}
+
 // GitHub issue #1957 slice 2b (maintainer decision 2026-12-21, option 1;
 // D40 extended): ppoll with descriptors on a frame, as Linux's do_sys_poll
 // runs it (fs/select.c): one scan pass; a ready count returns; otherwise a
@@ -6021,9 +6219,12 @@ private fn syscall_ppoll_pipe_register(table: sink PollTable[waiter],
 // A set of one descriptor that is not a pipe, with no sigmask, keeps the
 // rewinding waits it had (the terminal's UartRx, a socket's NetRx), whose
 // sources have no wait queue yet.
-private fn syscall_ppoll_in_place(reader: &mut SyscallExt2Reader, frame: MaybeFrame,
+//
+// GitHub issue #1979: pselect6 is the same call with another way to name the
+// descriptors and to answer: `source` says which scan a pass runs.
+private fn syscall_ppoll_in_place(frame: MaybeFrame,
         current: sink ProcessCurrent[process, ProcessState::Running],
-        fds_address: usize, nfds: usize, timeout_address: usize, sigmask_address: usize)
+        source: SyscallPollSource, nfds: usize, timeout_address: usize, sigmask_address: usize)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
     let MaybeFrame::Frame(entry) = frame else {
         MaybeFrame::NoFrame => {
@@ -6088,9 +6289,18 @@ private fn syscall_ppoll_in_place(reader: &mut SyscallExt2Reader, frame: MaybeFr
         };
         kernel_process_current_poll_begin();
         let mut out: SyscallPpollPipeWait = { false, 0, 0, true, 0 };
-        let scanned = syscall_ppoll_dispatch(owner, fds_address, nfds, timeout_address,
-                                             sigmask_address, &out,
-                                             polled as [usize; POLL_TABLE_WORDS..]);
+        let scanned = match source {
+            SyscallPollSource::Array(fds_address) => {
+                syscall_ppoll_dispatch(owner, fds_address, nfds, timeout_address,
+                                       sigmask_address, &out,
+                                       polled as [usize; POLL_TABLE_WORDS..])
+            }
+            SyscallPollSource::Sets(sets) => {
+                let (read, write, except) = sets;
+                syscall_select_scan(owner, nfds, read, write, except, &out,
+                                    polled as [usize; POLL_TABLE_WORDS..])
+            }
+        };
         // In place, the scan answers Resume only; anything else is passed on.
         let SyscallAction::Resume(count) = scanned else {
             SyscallAction::Block => {
@@ -6134,7 +6344,9 @@ private fn syscall_ppoll_in_place(reader: &mut SyscallExt2Reader, frame: MaybeFr
         if (timeout_address != 0 && counter_read() >= deadline) {
             if (masked) { kernel_process_current_suspend_mask_restore(); }
             if (write_left) { syscall_sleep_remaining_write(owner, timeout_address, deadline); }
-            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(0), owner);
+            let answer: usize = syscall_poll_expired(owner, source, nfds);
+            return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer),
+                                          owner);
         }
         process_current_end(owner);
         let mut table = poll_table_begin(entries as [usize; POLL_TABLE_WORDS..], tag);
@@ -8861,7 +9073,8 @@ const LINUX_SA_RESTART: usize = 0x10000000;
 // -- restarts under SA_RESTART. rt_sigsuspend never reaches this question
 // (process_signal_interrupt_of).
 fn syscall_never_restarts(number: usize) -> bool {
-    return number == AARCH64_NR_PPOLL || number == AARCH64_NR_NANOSLEEP ||
+    return number == AARCH64_NR_PPOLL || number == AARCH64_NR_PSELECT6 ||
+           number == AARCH64_NR_NANOSLEEP ||
            number == AARCH64_NR_CLOCK_NANOSLEEP ||
            number == AARCH64_NR_RT_SIGTIMEDWAIT ||
            number == AARCH64_NR_RT_SIGSUSPEND;
@@ -13311,6 +13524,23 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         return syscall_finish_write(frame, syscall_writev_current(current_authority, x0, x1, x2), current_authority);
     }
+    if (number == AARCH64_NR_PSELECT6) {
+        let n: usize = x0;
+        let inp: usize = x1;
+        let outp: usize = x2;
+        let exp: usize = x3;
+        let tsp: usize = x4;
+        // The sixth argument is read from the frame, which every EL0 call has.
+        let MaybeFrame::Frame(entry) = frame else {
+            MaybeFrame::NoFrame => {
+                return syscall_finish_current(MaybeFrame::NoFrame,
+                    SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            }
+        };
+        let sig: usize = frame_syscall_argument(entry, 5);
+        return syscall_pselect(MaybeFrame::Frame(entry), current_authority, n, inp, outp, exp,
+                               tsp, sig);
+    }
     if (number == AARCH64_NR_PPOLL) {
         // Linux's set_user_sigmask (kernel/signal.c): a given mask must be
         // sizeof(sigset_t) bytes, and with none the size is not looked at.
@@ -13329,8 +13559,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         };
         if (syscall_ppoll_in_place_wanted(current_authority, x0, x1, x3)) {
-            return syscall_ppoll_in_place(ext2_reader, MaybeFrame::Frame(entry), current_authority,
-                                          x0, x1, x2, x3);
+            return syscall_ppoll_in_place(MaybeFrame::Frame(entry), current_authority,
+                                          SyscallPollSource::Array(x0), x1, x2, x3);
         }
         return syscall_ppoll_rewound(ext2_reader, MaybeFrame::Frame(entry), current_authority,
                                      x0, x1, x2, x3);

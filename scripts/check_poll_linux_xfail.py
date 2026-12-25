@@ -19,10 +19,7 @@ MARK = ": differs from Linux (xfail #1957)"
 PREFIX = "boundary: poll-linux "
 
 # Each entry names the slice that removes it.
-XFAIL = (
-    # pselect6 is not implemented; the row is not issued (#1979).
-    "pselect6: EBADF leaves the sets, 0 clears them",
-)
+XFAIL = ()
 
 
 def main() -> int:
