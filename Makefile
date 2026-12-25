@@ -1178,20 +1178,21 @@ _linuxbuild: $(LINUX_USER_BINS)
 linuxbuild: build
 	@$(LINUX_BUILD_LOCK_RUN) $(MAKE) _linuxbuild
 
-## compiler-fuzz: bounded generated native programs plus a seeded interval defect.
+## compiler-fuzz: bounded generated native programs, mutated programs of the test suite, and seeded defects.
 ## Each run keeps its sources, rejection diagnostics and minimized failures.
 .PHONY: compiler-fuzz compiler-fuzz-long
 compiler-fuzz: $(TAKIBI)
 	@$(NICE_HEAVY) python3 scripts/test_compiler_fuzz.py
 	@$(NICE_HEAVY) python3 scripts/fuzz_compiler.py --build-mutant
-	@$(NICE_HEAVY) timeout 180s python3 scripts/fuzz_compiler.py --cases 54 --seconds 60 --control
+	@$(NICE_HEAVY) timeout 300s python3 scripts/fuzz_compiler.py --cases 54 --seconds 60 --control
 
 ## compiler-fuzz-long: more generated programs, without rebuilding the control.
 FUZZ_CASES ?= 4000
 FUZZ_SECONDS ?= 600
+FUZZ_MUTATED ?= 10000
 FUZZ_SEED ?= 646
 compiler-fuzz-long: $(TAKIBI)
-	@$(NICE_HEAVY) python3 scripts/fuzz_compiler.py --cases $(FUZZ_CASES) --seconds $(FUZZ_SECONDS) --seed $(FUZZ_SEED)
+	@$(NICE_HEAVY) python3 scripts/fuzz_compiler.py --cases $(FUZZ_CASES) --seconds $(FUZZ_SECONDS) --mutated $(FUZZ_MUTATED) --mutated-seconds $(FUZZ_SECONDS) --seed $(FUZZ_SEED)
 
 ## linuxcheck: run linux_user/'s tests natively and diff stdout against each .expected
 linuxcheck: linuxbuild compiler-fuzz

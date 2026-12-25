@@ -131,6 +131,78 @@ fn fuzz_entry(x: i32) -> i32 {
             summary = fuzz.campaign(self.compiler, 646, 1, self.directory / "hang", 60, 5)
         self.assertEqual(summary["failure"]["status"], "timeout")
 
+    def test_corpus_reads_the_ocaml_strings(self):
+        text = r'''
+          (* "fn comment() {}" and an apostrophe's text *)
+          let a = "fn a() { let c = '\\n'; \
+                   return; }" and q = '"' in
+          let b = {|fn b() { print("x"); }|} in
+          fail "fn is not { a program"; Printf.sprintf "fn %s() {}";
+          ("use \"m\"; fn d() {}")'''
+        self.assertEqual(fuzz.corpus(text), ["fn a() { let c = '\\n'; return; }",
+                                             'fn b() { print("x"); }'])
+
+    def test_mutation_changes_one_place(self):
+        import random
+        source = "fn f(x: i32) -> i32 { return x + 1; } // x"
+        made = {fuzz.mutate(random.Random(n), source) for n in range(1000)}
+        self.assertNotIn(source, made)
+        self.assertIn("fn f(x: u8) -> i32 { return x + 1; } // x", made)
+        self.assertIn("fn f(x: i32) -> i32 { return x - 1; } // x", made)
+        self.assertIn("fn f(x: i32) -> i32 { return f + 1; } // x", made)
+        self.assertIsNone(fuzz.mutate(random.Random(1), "// x"))
+
+    def test_another_program_does_not_change_the_choice(self):
+        # One turn takes each program once, so a new one adds one case.
+        programs = [f"fn f{n}() -> i32 {{ return {n}; }}" for n in range(50)]
+        before = list(fuzz.mutations(programs, 646, 50))
+        after = list(fuzz.mutations(programs + ["fn g(x: u8) {}"], 646, 51))
+        self.assertEqual(len([case for case in after if case not in before]), 1)
+
+    def test_judge(self):
+        located = 'File "a.tkb", line 3, character 1: wrong\n'
+        self.assertEqual(fuzz.judge(1, located), "refused")
+        self.assertEqual(fuzz.judge(1, "Error: a.tkb:3: static assertion failed\n"), "refused")
+        self.assertEqual(fuzz.judge(0, ""), "accepted")
+        for code, output in ((2, located), (-11, ""), (1, "Error: no line\n"),
+                             (1, 'File "", line 0, character 1: x\n'),
+                             (1, 'File "<compiler: x>", line 1, character 1: x\n'),
+                             (1, located + "BUG: x\n"), (0, "LLVM ERROR: x\n"),
+                             (2, 'Fatal error: exception Failure("x")\n')):
+            self.assertNotIn(fuzz.judge(code, output), ("accepted", "refused"), output)
+
+    def mutated(self, body, **more):
+        compiler = self.directory / "fake"
+        compiler.write_text("#!/bin/sh\n" + body + "\n")
+        compiler.chmod(0o755)
+        return fuzz.mutated_campaign(compiler, 646, 3, self.directory / "mutated", 60, 5, **more)
+
+    def test_mutated_campaign_needs_code_generation(self):
+        refuse = "echo 'File \"a.tkb\", line 1, character 1: no' >&2; exit 1"
+        with self.assertRaisesRegex(RuntimeError, "no mutated program reached code generation"):
+            self.mutated(refuse)
+
+    def test_mutated_campaign_reports_and_reduces(self):
+        crash = "echo 'Fatal error: exception Not_found' >&2; exit 2"
+        with self.assertRaisesRegex(RuntimeError, "Fatal error: exception Not_found"):
+            self.mutated(crash)
+        case = self.directory / "mutated/00000"
+        self.assertLess(len((case / "minimized.tkb").read_text()),
+                        len((case / "case.tkb").read_text()))
+
+    def test_known_failure(self):
+        # The fake compiler accepts a program with `fine` in it.
+        crash = ("grep -q fine \"$1\" && { while [ $# -gt 1 ]; do shift; done; : > \"$1\"; exit 0; }\n"
+                 "echo 'Fatal error: exception Not_found' >&2; exit 2")
+        entry = (1, "exception Not_found", (), "fn f() {}")
+        with self.assertRaisesRegex(RuntimeError, "no mutated program reached"):
+            self.mutated(crash, known=(entry,))
+        slow = fuzz.KNOWN_FAILURES[0]
+        self.assertRegex("timeout\nfn f() { let a: [u8; 65536]; }", slow[1])
+        self.assertNotRegex("timeout\nfn f() { let a: [u8; 8]; }", slow[1])
+        with self.assertRaisesRegex(RuntimeError, "known failure #1 is stale"):
+            self.mutated(crash, known=(entry[:3] + ("fn fine() {}",),))
+
     def test_zero_execution_cannot_pass(self):
         compiler = self.directory / "reject-all"
         compiler.write_text("#!/bin/sh\necho 'Error: rejects every input' >&2\nexit 1\n")
