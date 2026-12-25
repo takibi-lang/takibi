@@ -382,6 +382,34 @@ private inline fn virtio_blk_submit_notify(guard: borrow BlockDeviceGuard[&block
         virtio_queue_submit(guard, virtio_queue_offer(queue, ready.head)));
 }
 
+// What a timed-out request left. Not inlined: every read of the root file
+// system would have its words on the stack of a kernel that is near its bound.
+private noinline fn virtio_blk_timeout_record(guard: borrow BlockDeviceGuard[&block_device_lock]) !{unsafe} {
+    let mut snapshot: VirtioBlkTimeoutSnapshot = {
+        virtio_queue_offered(guard, VIRTIO_USED_BLK),
+        virtio_blk_used_index(),
+        (virtio_blk_status(guard).used_seen as u16) as usize,
+        virtio_blk_regs.status as usize,
+        virtio_blk_regs.interrupt_status as usize,
+        0 };
+    snapshot.used_at_reset = virtio_blk_used_index();
+    if (atomic_word_load(&virtio_blk_timeouts) == 0) {
+        atomic_word_store(&virtio_blk_timeout_first.avail, snapshot.avail);
+        atomic_word_store(&virtio_blk_timeout_first.used, snapshot.used);
+        atomic_word_store(&virtio_blk_timeout_first.seen, snapshot.seen);
+        atomic_word_store(&virtio_blk_timeout_first.status, snapshot.status);
+        atomic_word_store(&virtio_blk_timeout_first.interrupt, snapshot.interrupt);
+        atomic_word_store(&virtio_blk_timeout_first.used_at_reset, snapshot.used_at_reset);
+    }
+    atomic_word_store(&virtio_blk_timeout_last.avail, snapshot.avail);
+    atomic_word_store(&virtio_blk_timeout_last.used, snapshot.used);
+    atomic_word_store(&virtio_blk_timeout_last.seen, snapshot.seen);
+    atomic_word_store(&virtio_blk_timeout_last.status, snapshot.status);
+    atomic_word_store(&virtio_blk_timeout_last.interrupt, snapshot.interrupt);
+    atomic_word_store(&virtio_blk_timeout_last.used_at_reset, snapshot.used_at_reset);
+    atomic_word_fetch_add(&virtio_blk_timeouts, 1);
+}
+
 private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_lock],
                                   request_type: u32, sector: u32,
                                   buffer: borrow [u8; 1024..],
@@ -427,29 +455,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
         VirtioBlkReceiveUsed::Pending(pending_device) => {
             // No used entry was observed. Only a completed reset, not the
             // timeout, returns the receive range to the CPU.
-            let mut snapshot: VirtioBlkTimeoutSnapshot = {
-                virtio_queue_offered(guard, VIRTIO_USED_BLK),
-                virtio_blk_used_index(),
-                (virtio_blk_status(guard).used_seen as u16) as usize,
-                virtio_blk_regs.status as usize,
-                virtio_blk_regs.interrupt_status as usize,
-                0 };
-            snapshot.used_at_reset = virtio_blk_used_index();
-            if (atomic_word_load(&virtio_blk_timeouts) == 0) {
-                atomic_word_store(&virtio_blk_timeout_first.avail, snapshot.avail);
-                atomic_word_store(&virtio_blk_timeout_first.used, snapshot.used);
-                atomic_word_store(&virtio_blk_timeout_first.seen, snapshot.seen);
-                atomic_word_store(&virtio_blk_timeout_first.status, snapshot.status);
-                atomic_word_store(&virtio_blk_timeout_first.interrupt, snapshot.interrupt);
-                atomic_word_store(&virtio_blk_timeout_first.used_at_reset, snapshot.used_at_reset);
-            }
-            atomic_word_store(&virtio_blk_timeout_last.avail, snapshot.avail);
-            atomic_word_store(&virtio_blk_timeout_last.used, snapshot.used);
-            atomic_word_store(&virtio_blk_timeout_last.seen, snapshot.seen);
-            atomic_word_store(&virtio_blk_timeout_last.status, snapshot.status);
-            atomic_word_store(&virtio_blk_timeout_last.interrupt, snapshot.interrupt);
-            atomic_word_store(&virtio_blk_timeout_last.used_at_reset, snapshot.used_at_reset);
-            atomic_word_fetch_add(&virtio_blk_timeouts, 1);
+            virtio_blk_timeout_record(guard);
             let reset_confirmed: bool =
                 virtio_blk_receive_settle_reset(guard, pending_device);
             return false;
