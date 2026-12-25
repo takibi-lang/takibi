@@ -53,7 +53,23 @@ let written_sources : (string, sources) Hashtbl.t = Hashtbl.create 16
 (* The guard types whose acquire masked interrupts (irq_masking_guard). *)
 let irq_guards : (string, unit) Hashtbl.t = Hashtbl.create 16
 
+(* The rest is for the rules about guards (lib/ir_guards.ml). The lock class
+   of each guard type; the structs that are in one of the two tables only
+   because they store a guard; and the functions that a scoped callback
+   parameter can stand for, by "FUNCTION#scoped:PARAMETER". *)
+let lock_guards : (string, Effect_rules.lock_annotation) Hashtbl.t = Hashtbl.create 16
+let guard_holders : (string, unit) Hashtbl.t = Hashtbl.create 16
+let scoped_targets : (string, string list) Hashtbl.t = Hashtbl.create 4
+
+(* How the call at a place may block, as the effect closure of the checker
+   answers it, or None. The name is the callee's as the source has it. *)
+let blocking_path : (Ast.loc -> string -> string option) ref = ref (fun _ _ -> None)
+
 let reset () =
+  Hashtbl.reset lock_guards;
+  Hashtbl.reset guard_holders;
+  Hashtbl.reset scoped_targets;
+  blocking_path := (fun _ _ -> None);
   Table.reset actual;
   Table.reset expected;
   Table.reset place;

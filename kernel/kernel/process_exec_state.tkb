@@ -36,6 +36,10 @@ struct ProcessExecPart {
     // 32-bit); zero means none was resolved. Its own field since #1559 (D13).
     exec_inode: u32;
     exec_image_live: bool;
+    // GitHub issues #1176, #2151: the process's ids. Only the process
+    // itself changes them; kill and sched_setaffinity read them from another
+    // CPU. execve keeps them (there are no set-user-ID images here).
+    credentials: ProcessCredentials;
 }
 
 struct ProcessExecCell {
@@ -53,9 +57,6 @@ struct ProcessIdentityPart {
     // initial 0022 so a zeroed record (process_pool_alloc_held) reads as
     // that. execve keeps it.
     umask_from_default: usize;
-    // GitHub issue #1176: the process's ids. execve keeps them (there are
-    // no set-user-ID images here).
-    credentials: ProcessCredentials;
 }
 
 struct ProcessIdentityCell {
@@ -207,7 +208,7 @@ fn process_exec_staging_reset(
     exec.exec_inode = 0;
 }
 
-// Fork, in the hold that publishes the child: the session, and the used bytes
+// Fork, in the hold that publishes the child: the session, the ids, and the used bytes
 // of the command line. Its other bytes are zero, as its record was allocated.
 // The exec staging bits beside the length and the exec inode are not
 // inherited: they belong to an execve in flight.
@@ -224,10 +225,12 @@ fn process_exec_state_inherit(
         child.command_line_length = length;
     }
     child.session_id = source.session_id;
+    let mut credentials: ProcessCredentials = source.credentials;
+    child.credentials = credentials;
 }
 
 // What only the parent uses, copied before the child is published. Linux:
-// fork keeps the umask and the credentials, and fork and vfork keep the
+// fork keeps the umask, and fork and vfork keep the
 // alternate signal stack (only a CLONE_VM thread drops it, and there are none
 // here).
 fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
@@ -241,8 +244,6 @@ fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
     let mut altstack: SignalAltStack = source.signal_altstack;
     child.signal_altstack = altstack;
     child.umask_from_default = source.umask_from_default;
-    let mut credentials: ProcessCredentials = source.credentials;
-    child.credentials = credentials;
 }
 
 // The exec prepare path installs the name only after the replacement image

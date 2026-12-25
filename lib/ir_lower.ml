@@ -289,6 +289,9 @@ let evidence st proven =
   else if st.scope <> None && not st.checked then Ir.Trusted
   else Ir.Checked
 
+(* A control only: the lowering of `&&` and `||` before #2273. *)
+let fault_operand_scope = ref false
+
 let unit_value = Ir.Const (Ir.Unit, TypeVoid)
 
 let extend place projection place_ty =
@@ -426,7 +429,11 @@ let rec place_of st (e : expr) : Ir.place * Ir.access =
              unsupported e.loc "owned_by global '%s' as a whole" name;
            (match shape ty with
             | TypeArray (t, _) when is_per_cpu_store t ->
-                unsupported e.loc "per-CPU storage '%s' as a whole" name
+                (* Every element but the current CPU's is reached that way (#2187). *)
+                raise (Types.TypeError (e.loc, Printf.sprintf
+                  "per-CPU store '%s' is reached only as `%s[cpu]`, with the current CPU's \
+                   authority; its name alone, its address and a slice of it reach every CPU's \
+                   element" name name))
             | _ -> ());
            let ty = clean st ty in
            ({ root = Global name; path = []; place_ty = ty }, access false ty)
@@ -1112,8 +1119,12 @@ and condition st (e : expr) yes no = match e.desc with
       condition st a yes next; start st next; condition st b yes no
   | BoolLit b -> finish st e.loc (Goto (if b then yes else no))
   | _ ->
-      let v = value st plain e in
-      finish st e.loc (Branch (v, yes, no))
+      (* What this operand needed ends before the branch. The block that skips
+         the operand never had it (#2273). *)
+      let result = ref None in
+      let operand () = result := Some (value st plain e) in
+      if !fault_operand_scope then operand () else scoped st e.loc operand;
+      finish st e.loc (Branch (Option.get !result, yes, no))
 
 (* ---- Statements ----------------------------------------------------------- *)
 
@@ -1227,20 +1238,9 @@ and lower_stmt st (s : stmt) =
       start st join
   | While (cond, body) ->
       let head = new_block st and body_b = new_block st and after = new_block st in
-      let enter = new_block st and leave = new_block st in
       goto_and_start st s.loc head;
-      (* What the condition needed ends on both ways out of it, so a turn of
-         the loop leaves nothing behind. *)
-      st.frames <- no_frame :: st.frames;
-      condition st cond enter leave;
-      let frame = List.hd st.frames in
-      st.frames <- List.tl st.frames;
-      start st leave;
-      end_frame st s.loc frame;
-      finish st s.loc (Goto after);
-      start st enter;
-      end_frame st s.loc frame;
-      goto_and_start st s.loc body_b;
+      condition st cond body_b after;
+      start st body_b;
       in_loop st s.loc ~break_to:after ~continue_to:head body;
       finish st s.loc (Goto head);
       start st after
@@ -1617,7 +1617,7 @@ let program_of ctx prog functions ~entries : Ir.program * (string * unsupported)
         struct_ name None [] fields packed align
     | OwnedStructDef (name, kind, statics, fields, packed, align, _, _, _) ->
         struct_ name (Some kind) statics fields packed align
-    | EnumDef (name, _, _, open_) ->
+    | EnumDef (name, _, _, open_, _) ->
         let info = StringMap.find name types.Types.enums in
         add declarations (Ir.Enum { name; underlying = info.underlying;
                                     cases = info.variants; open_ })

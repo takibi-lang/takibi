@@ -689,6 +689,9 @@ type protocol_decl = {
 }
 [@@deriving show]
 
+(* Where an enum is declared, and each of its cases, in order. *)
+type enum_locs = { enum_loc : loc; case_locs : loc list } [@@deriving show]
+
 type toplevel =
   | FuncDef of func
   | ConstDef of ident * type_expr * expr * loc
@@ -840,8 +843,8 @@ type toplevel =
      is_private (Stage 2, issue #108): value CONSTRUCTION -- any cast whose
      target type mentions this type -- is legal only in loc's file; naming
      the type stays legal everywhere. *)
-  | EnumDef of string * type_expr option * (string * int option) list * bool
-  (* enum Name: u16 { Variant = val; _; } -- last bool = is_nonexhaustive *)
+  | EnumDef of string * type_expr option * (string * int option) list * bool * enum_locs
+  (* enum Name: u16 { Variant = val; _; } -- bool = is_nonexhaustive *)
   | VariantDef of string * static_param list
       * (string * type_expr option) list * bool * loc
   (* [must_use] variant Name[p: sort, ...] { None; Some(T); } -- closed

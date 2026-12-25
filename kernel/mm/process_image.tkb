@@ -1414,7 +1414,9 @@ fn process_image_prepare_current_activation(
 private fn process_image_activation_committed(result: AddressSpaceActivationCommitResult)
         -> AddressSpaceActivationCommitResult {
     match result {
-        AddressSpaceActivationCommitResult::Invalid => { return AddressSpaceActivationCommitResult::Invalid; }
+        AddressSpaceActivationCommitResult::Invalid => {
+            return AddressSpaceActivationCommitResult::Invalid;
+        }
         AddressSpaceActivationCommitResult::Activated(target) => {
             kernel_process_trace_address_space_activate(
                 root_slot_word(address_space_root_slot(target)));

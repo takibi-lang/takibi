@@ -56,6 +56,9 @@ from pass_line import report_pass
 # callee in the reachability loops (Set.inter and Set.disjoint both split the
 # larger set), no environment copy after an if, no Printf in loc_key. The
 # budget is lowered to that plus about 25%.
+# 878,078,130 with #2510, from 1,006,550,258 before: fewer copies and strings
+# in the front end, and the full borrow analysis in every compile (141 M). The
+# budget is unchanged.
 BUDGET_WORDS = {
     "qemu": 1_035_000_000,
 }

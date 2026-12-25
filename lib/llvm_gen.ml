@@ -3351,11 +3351,16 @@ let function_key (pt : Types.program_types option) (fdef : Ast.func) =
       let prefix = "_TK_" ^ fdef.name ^ "__" in
       let exact = match Types.StringMap.find_opt fdef.name pt.Types.functions with
         | Some fi -> [ (fdef.name, fi) ] | None -> [] in
-      let instances = Types.StringMap.to_seq_from prefix pt.Types.functions
-        |> Seq.take_while (fun (key, _) -> String.starts_with ~prefix key)
-        |> List.of_seq in
+      let instances = match Types.StringMap.find_first_opt
+          (fun key -> String.compare key prefix >= 0) pt.Types.functions with
+        | Some (key, _) when String.starts_with ~prefix key ->
+            Types.StringMap.to_seq_from prefix pt.Types.functions
+            |> Seq.take_while (fun (key, _) -> String.starts_with ~prefix key)
+            |> List.of_seq
+        | _ -> [] in
       let candidates = List.filter (fun (key, fi) -> matches key fi)
-          (List.sort (fun (a, _) (b, _) -> String.compare a b) (exact @ instances))
+          (if instances = [] then exact
+           else List.sort (fun (a, _) (b, _) -> String.compare a b) (exact @ instances))
       in
       match candidates with
       | [(key, _)] -> key
@@ -4606,7 +4611,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                 (* GitHub issue #794: a pointer's pointee viewed as bytes;
                    v is the pointer, the length is sizeof(pointee). *)
                 let min_n = Hashtbl.find Type_inf.byte_view_len src_e.loc in
-                let pointee = match src_ty with
+                let pointee = match Ast.strip_singleton src_ty with
                   | TypeRef p | TypeRefMut p | TypePtr p | TypeAlignedPtr (_, p) -> p
                   | _ -> raise (Error "BUG: byte view of a non-pointer source") in
                 let dl = match !target_data with
@@ -9470,7 +9475,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   List.iter (function
     | OpaqueStructDef (name, _, _, _) ->
         Hashtbl.add struct_lltypes name (named_struct_type context name)
-    | EnumDef (name, ty_opt, variants, is_ne) ->
+    | EnumDef (name, ty_opt, variants, is_ne, _) ->
         let underlying = match ty_opt with Some t -> t | None -> TypeU32 in
         (* Fault control only (GitHub issue #1574): a u16 enum lowered as
            u32, mirrored in type_layout. *)

@@ -48,12 +48,14 @@ fn app_main() !{unsafe} {
         RegionPoolAlloc(Rec)::Full => { region_pool_unlock(guard); uart_puts("FAIL full\n"); return; }
         RegionPoolAlloc(Rec)::Exhausted => { region_pool_unlock(guard); uart_puts("FAIL stamps\n"); return; }
     };
+    region_slot_zero(slot);
     region_slot_record(slot).value = 41;
     let mut held: RegionHeld(Rec) = region_hold(guard, slot);
     let RegionPoolAlloc(Rec)::Allocated(second) = region_alloc(guard) else {
         RegionPoolAlloc(Rec)::Full => { region_pool_unlock(guard); uart_puts("FAIL full\n"); return; }
         RegionPoolAlloc(Rec)::Exhausted => { region_pool_unlock(guard); uart_puts("FAIL stamps\n"); return; }
     };
+    region_slot_zero(second);
     region_slot_record(second).value = 42;
     let mut other: RegionHeld(Rec) = region_hold(guard, second);
     uart_puts("held slots: ");
@@ -94,6 +96,7 @@ fn app_main() !{unsafe} {
         RegionPoolAlloc(Rec)::Full => { region_pool_unlock(g2); uart_puts("FAIL full\n"); return; }
         RegionPoolAlloc(Rec)::Exhausted => { region_pool_unlock(g2); uart_puts("FAIL stamps\n"); return; }
     };
+    region_slot_zero(third);
     let mut h: RegionHandle(Rec) = region_give(g2, third);
     let mut stale: RegionHandle(Rec) = region_handle_from(g2, region_held_address(other),
                                                       region_held_generation(other));

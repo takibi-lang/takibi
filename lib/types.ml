@@ -1154,22 +1154,25 @@ let free_static_params ty =
     | SAdd (a, b) | SSub (a, b) | SMul (a, b) ->
         statics hidden (statics hidden acc a) b
     | SVar _ | SConst _ | SEnum _ | SGlobal _ -> acc in
+  (* Asked for every binding in scope at every loop: no closure per list. *)
+  let rec all_statics hidden acc = function
+    | [] -> acc | t :: rest -> all_statics hidden (statics hidden acc t) rest in
   let rec go hidden acc t = match repr t with
-    | TFun (ps, r, _, _) -> go hidden (List.fold_left (go hidden) acc ps) r
+    | TFun (ps, r, _, _) -> go hidden (go_all hidden acc ps) r
     | TPtr t | TIo t | TArray (t, _) | TRefinedInt (_, _, t) | TMultiple (_, t)
     | TSlice (t, _, _) | TAlignedPtr (_, t) | TRef t | TRefMut t ->
         go hidden acc t
-    | TTuple ts -> List.fold_left (go hidden) acc ts
-    | TIndexedStruct (_, args) | TView (_, args) ->
-        List.fold_left (statics hidden) acc args
-    | TVariant (_, args, targs) ->
-        List.fold_left (go hidden) (List.fold_left (statics hidden) acc args) targs
+    | TTuple ts -> go_all hidden acc ts
+    | TIndexedStruct (_, args) | TView (_, args) -> all_statics hidden acc args
+    | TVariant (_, args, targs) -> go_all hidden (all_statics hidden acc args) targs
     | TSingleton (base, n) -> statics hidden (go hidden acc base) n
     | TExists (_, _, binder, body) ->
         let hidden = match static_repr binder with
           | SParam (id, _) -> id :: hidden | _ -> hidden in
         go hidden acc body
-    | _ -> acc in
+    | _ -> acc
+  and go_all hidden acc = function
+    | [] -> acc | t :: rest -> go_all hidden (go hidden acc t) rest in
   go [] [] ty
 
 let instantiate_static_params ty =

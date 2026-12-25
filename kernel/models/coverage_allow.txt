@@ -92,3 +92,12 @@ SswiReason fixed HandlerLateClear: only variant lateclear clears SSIP after the 
 
 # The branch on an event read before the mask exists only in the control.
 EventWait fixed Branch: only variant latemask reads event before it masks
+
+# A number taken at the prepare, or in a hold of its own, is only the faulty
+# designs of variants atprepare and twoholds.
+AsidRollover fixed CommitChecked: only variant atprepare takes the number at the prepare
+AsidRollover fixed Choose: only variant twoholds takes the number in a hold of its own
+AsidRollover fixed InstallChosen: only variant twoholds installs a number that an earlier hold took
+AsidRollover ends CommitChecked: only variant atprepare takes the number at the prepare
+AsidRollover ends Choose: only variant twoholds takes the number in a hold of its own
+AsidRollover ends InstallChosen: only variant twoholds installs a number that an earlier hold took

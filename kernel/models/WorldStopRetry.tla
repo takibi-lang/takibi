@@ -4,13 +4,14 @@
 
    WorldStop.tla checks the safety of a Complete token against CPU startup
    and partial membership. This model is the retry slice of the same
-   protocol: any CPU may need a Complete stop (an ASID rollover) and retries
+   protocol: any CPU may need a Complete stop (until #1738 an ASID rollover;
+   now the workload profile) and retries
    on Busy and Partial, any other CPU may be interrupted into the hold pen,
    or be inside an IRQ-masked section -- a finite one, a spin on the one
    modelled IRQ-masking lock, or (variant stuck) one that never ends.
 
    The bounded spin budget is modelled by when Timeout may fire. The kernel
-   spins SCHEDULER_WORLD_STOP_SPINS rounds; the timing assumption this model
+   spins a fixed number of rounds; the timing assumption this model
    states, and does not prove, is that every acknowledgement that CAN arrive
    arrives within that budget: Timeout (Partial) fires only while some
    target cannot acknowledge in time (LongMasked below). Variant shortbudget

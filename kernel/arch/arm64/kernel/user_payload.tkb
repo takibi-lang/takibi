@@ -155,8 +155,7 @@ fn initial_user_payload() !{unsafe} {
     let mut core0_only: [u8; 8];
     for byte_index: usize in 0..<8 { core0_only[byte_index] = 0; }
     core0_only[0] = 1;
-    fail_if(src_loc(), svc5(SETAFFINITY_SYSCALL, 0, 8,
-                            core0_only as *u8 as usize, 0, 0) != 0);
+    fail_if(src_loc(), svc5_buffer_third(SETAFFINITY_SYSCALL, 0, 8, core0_only[0..<8]) != 0);
     fail_if(src_loc(), svc5(168, 1, 0, 0, 0, 0) != EFAULT_RC);
 
     /* write(9, ..., 1) must return -EBADF. The length `1` is deliberately
@@ -341,7 +340,7 @@ fn initial_user_payload() !{unsafe} {
      * unchanged afterwards. */
     payload_put_u64(rlimit_buf[8..<16], 4294967296);
     payload_put_u64(rlimit_buf[16..<24], 4294967296);
-    fail_if(src_loc(), svc5(261, 0, 7, rlimit_addr, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(261, 0, 7, rlimit_addr, 0, 0) != EPERM_RC);
     payload_put_u64(rlimit_buf[8..<16], 0);
     payload_put_u64(rlimit_buf[16..<24], 0);
     fail_if(src_loc(), svc5(261, 0, 7, 0, rlimit_addr, 0) != 0);
@@ -1349,6 +1348,7 @@ fn initial_user_payload() !{unsafe} {
         realtime_clock_probe();
         itimer_probe();
         credentials_probe();
+        credentials_root_kernel_probe();
         getrandom_probe(true);
         signal_conformance_probe();
         // GitHub issue #1373: an EL0 fault the kernel does not resolve ends
@@ -2848,7 +2848,8 @@ fn fail_halt_at(loc: SrcLoc) !{unsafe, noreturn} {
  * with getuid/geteuid/getgid/getegid, -1 keeps an id, its own ids are
  * allowed and others EPERM, setuid(-1) EINVAL, setgroups EPERM, a bad
  * pointer EFAULT, a fork grandchild inherits the ids, and an unknown
- * socket family is EAFNOSUPPORT (what su's /etc lookups need). Root may change
+ * socket family is EAFNOSUPPORT (what su's /etc lookups need); then the
+ * privileged calls of credentials_probe_privileged. Root may change
  * freely: the drop itself is that case. The child exits with the number of
  * the first check that fails. `credentials_probe_alone` runs under
  * qemu-aarch64 in `make linuxcheck` against this line of the linux_file
@@ -2940,7 +2941,89 @@ fn credentials_probe_child() -> usize !{unsafe} {
     // initgroups read /etc only after that answer from their nscd socket,
     // and BusyBox su failed on EINVAL. (AF_UNIX itself exists on Linux.)
     if (svc5(198, 255, 1, 0, 0, 0) != EAFNOSUPPORT_RC) { return 25; }
+    return credentials_probe_privileged(uid);
+}
+
+/* GitHub issue #2151: the calls that act on the machine or on another
+ * process ask who calls. `uid` is the caller's, not 0. PID 1 is the other
+ * process. Its owner is read, not assumed: PID 1 of a container can have
+ * the caller's own uid, and then Linux allows the calls. Nothing changes
+ * where an answer is wrong: CAD_ON, an empty mask, signal 0. */
+const KILL_SYSCALL: usize = 129;
+const REBOOT_SYSCALL: usize = 142;
+const PRLIMIT64_SYSCALL: usize = 261;
+const REBOOT_MAGIC1: usize = 0xFEE1DEAD;
+const REBOOT_MAGIC2: usize = 672274793;
+const REBOOT_CAD_ON: usize = 0x89ABCDEF;
+const NO_SUCH_PID: usize = 0x3FFFFFFF;
+
+fn credentials_probe_privileged(uid: usize) -> usize !{unsafe} {
+    // Linux asks for CAP_SYS_BOOT before it looks at the magic numbers.
+    if (svc5(REBOOT_SYSCALL, REBOOT_MAGIC1, REBOOT_MAGIC2, REBOOT_CAD_ON, 0, 0)
+            != EPERM_RC) { return 26; }
+    if (svc5(REBOOT_SYSCALL, 0, 0, REBOOT_CAD_ON, 0, 0) != EPERM_RC) { return 27; }
+    let init_path: *u8 = "/proc/1";
+    let mut status: [u8; 128];
+    payload_stat(src_loc(), 0xFFFFFFFFFFFFFF9C, init_path as usize, status as []u8);
+    let init_is_mine: bool =
+        (payload_get_u64(status[24..<32]) & 0xFFFFFFFF) == uid;
+    // The process is looked up first, then its owner, and the mask last.
+    let mut mask: [u8; 8];
+    payload_put_u64(mask[0..<8], 0);
+    let mut foreign_mask: usize = EPERM_RC;
+    let mut foreign_kill: usize = EPERM_RC;
+    if (init_is_mine) { foreign_mask = EINVAL_RC; foreign_kill = 0; }
+    if (svc5_buffer_third(SETAFFINITY_SYSCALL, NO_SUCH_PID, 8, mask[0..<8]) != ESRCH_RC) { return 28; }
+    if (svc5_buffer_third(SETAFFINITY_SYSCALL, 1, 8, mask[0..<8]) != foreign_mask) { return 29; }
+    if (svc5_buffer_third(SETAFFINITY_SYSCALL, 0, 8, mask[0..<8]) != EINVAL_RC) { return 30; }
+    if (svc5(KILL_SYSCALL, NO_SUCH_PID, 0, 0, 0, 0) != ESRCH_RC) { return 31; }
+    if (svc5(KILL_SYSCALL, 1, 0, 0, 0, 0) != foreign_kill) { return 32; }
+    // One's own processes: a child that sleeps until the kill ends it.
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        while (true) { svc5(73, 0, 0, 0, 0, 0); }
+    }
+    if (child >= 0x8000000000000000) { return 33; }
+    payload_getaffinity(src_loc(), mask[0..<8]);
+    if (svc5_buffer_third(SETAFFINITY_SYSCALL, child, 8, mask[0..<8]) != 0) { return 34; }
+    if (svc5(KILL_SYSCALL, child, 9, 0, 0, 0) != 0) { return 35; }
+    if (svc5(260, child, 0, 0, 0, 0) != child) { return 36; }
+    // The hard limit: kept and lowered by anyone, raised by root only.
+    let mut pair: [u8; 16];
+    payload_getrlimit(src_loc(), 7, pair[0..<16]);
+    let hard: usize = payload_get_u64(pair[8..<16]);
+    if (svc5_buffer_third(PRLIMIT64_SYSCALL, 0, 7, pair[0..<16]) != 0) { return 37; }
+    payload_put_u64(pair[8..<16], hard + 1);
+    if (svc5_buffer_third(PRLIMIT64_SYSCALL, 0, 7, pair[0..<16]) != EPERM_RC) { return 38; }
+    payload_getrlimit(src_loc(), 7, pair[0..<16]);
+    if (payload_get_u64(pair[8..<16]) != hard) { return 39; }
+    // GitHub issue #2214: a /proc node that acts on the machine. Linux has
+    // no such file, and says EACCES of the ones it has.
+    let control_path: *u8 = "/proc/takibi/profile";
+    let opened: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, control_path as usize, 1, 0, 0);
+    if (opened != EACCES_RC && opened != ENOENT_RC) { return 40; }
     return 0;
+}
+
+// The same calls by root, with the kernel's own answers: only a run on
+// Takibi, because a root in a container has fewer rights than uid 0 here.
+fn credentials_root_kernel_probe() !{unsafe} {
+    fail_if(src_loc(), svc5(175, 0, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(REBOOT_SYSCALL, REBOOT_MAGIC1, REBOOT_MAGIC2,
+                            REBOOT_CAD_ON, 0, 0) != 0);
+    fail_if(src_loc(), svc5(REBOOT_SYSCALL, 0, 0, REBOOT_CAD_ON, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(KILL_SYSCALL, 1, 0, 0, 0, 0) != 0);
+    let mut pair: [u8; 16];
+    payload_getrlimit(src_loc(), 7, pair[0..<16]);
+    let hard: usize = payload_get_u64(pair[8..<16]);
+    payload_put_u64(pair[8..<16], hard + 1);
+    fail_if(src_loc(), svc5_buffer_third(PRLIMIT64_SYSCALL, 0, 7, pair[0..<16]) != 0);
+    payload_put_u64(pair[8..<16], hard);
+    fail_if(src_loc(), svc5_buffer_third(PRLIMIT64_SYSCALL, 0, 7, pair[0..<16]) != 0);
+    let control_path: *u8 = "/proc/takibi/profile";
+    let opened: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, control_path as usize, 1, 0, 0);
+    fail_if(src_loc(), opened >= 0x8000000000000000);
+    fail_if(src_loc(), svc5(57, opened, 0, 0, 0, 0) != 0);
 }
 
 fn credentials_probe() !{unsafe} {
@@ -2958,7 +3041,7 @@ fn credentials_probe() !{unsafe} {
     fail_if(src_loc(), credentials_probe_res(false, ids as []u8,
                                              svc5(174, 0, 0, 0, 0, 0)) == false);
     let mut message: []const u8 =
-        bs"userspace credentials: a non-root child gets EPERM for other ids, EINVAL for setuid(-1), EFAULT, and its ids across fork, unknown socket family EAFNOSUPPORT ok\n";
+        bs"userspace credentials: a non-root child gets EPERM for other ids, EINVAL for setuid(-1), EFAULT, and its ids across fork, EAFNOSUPPORT for an unknown socket family, and no reboot, higher hard limit, or kill and affinity of others' processes ok\n";
     if ((payload_read_u64(status_base, 0) & 0xFFFF) != 0) {
         message = bs"userspace credentials: FAILED, the child's exit status names the check\n";
     }
@@ -3339,6 +3422,12 @@ fn fail_if(loc: SrcLoc, bad: bool) {
 fn svc5_buffer(number: usize, first: usize, buffer: borrow [u8; 1..],
                third: usize, fourth: usize, fifth: usize) -> usize !{unsafe} {
     return svc5(number, first, (buffer as *u8) as usize, third, fourth, fifth);
+}
+
+// The same with the buffer as the third and last argument.
+fn svc5_buffer_third(number: usize, first: usize, second: usize,
+                     buffer: borrow [u8; 1..]) -> usize !{unsafe} {
+    return svc5(number, first, second, (buffer as *u8) as usize, 0, 0);
 }
 
 // accept4 or getpeername with one area: the sockaddr at 0, its length at 32.

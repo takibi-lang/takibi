@@ -38,7 +38,7 @@ and the development container verifies the response with real `curl`.
   32 KiB-aligned page run whose lower half contains an overflow instead of
   letting it reach a neighbour; page-table pages are directly owned by each
   address space. The generic timer preempts EL0
-  round-robin once more than one slot is runnable; a UART RX wait demonstrates
+  processes in turn once more than one is runnable; a UART RX wait demonstrates
   a typed Blocked-to-Ready transition.
 - Kernel Takibi sources build with trap sites rejected (the default); fallible internal
   operations return variants and convert to Linux `-errno` only at the syscall
@@ -289,10 +289,15 @@ by a Takibi name, and a Takibi interface is never mistaken for a Linux one.
 - `/proc/takibi/profile`: the sampling profiler's control file
   (`kernel/kernel/profile_session.tkb`). Write `start [PERIOD] [SAMPLES]
   [DEPTH]` (decimal; defaults 240000 cycles, 2048 samples per core, 16
-  frames; PERIOD 1000 to 67108863 cycles, so it packs into a 32-bit word) to start a session on every core, `stop` to stop it (`ESRCH` if none samples); read it for
+  frames; PERIOD 34000 to 67108863 cycles, anything else is `EINVAL`) to start a session on every core, `stop` to stop it (`ESRCH` if none samples); read it for
   the session's mode and each core's stored and lost counts. The samples are
   printed by DDB `profile dump`, which also frees the buffers;
-  `scripts/profile_kernel_session.py` captures and folds them.
+  `scripts/profile_kernel_session.py` captures and folds them. Opening it for
+  writing takes an effective uid of 0 (`EACCES`). The lower end of PERIOD is
+  four times what a sample costs (about 8500 cycles), and the upper end
+  packs into a 32-bit word. A core on which a sample costs more than a
+  quarter of the period puts the next one off, so that the interrupted code
+  always gets on, and the dump counts it as `throttled`.
   Each core's line also carries the irqsoff tracer (#811):
   `irqsoff_ticks T from A B C to D E F` is the longest span, in
   generic-counter ticks, that the core spent with IRQs masked by an
@@ -343,8 +348,9 @@ make kernelcheck-affinity-gdb-qemu  # force exec argv ENOMEM on both CPUs and ve
                                    # see a syscall dispatch and its handler stay on CPU 1,
                                    # hold core 0 between wait4's two child-list walks
                                    # while a peer child exits in between
-                                   # and make an exec's ASID rollover meet Busy
-                                   # world stops, which it must retry
+                                   # and roll the ASIDs over in every kind of switch
+                                   # while other cores run, and in exits while the
+                                   # world stop is held (#1738, #1737)
 make kernelbuild       # build every maintained kernel target
 make kernelcheck       # build and test every maintained kernel target
 make kernelsh-qemu     # boot QEMU and use the current terminal as the ash UART console
@@ -935,9 +941,10 @@ not run adds nothing. The verdict requires that no other process is picked
 more than 4 times within one wait, and that no wait takes more than 4 timer
 ticks beyond one tick per distinct process picked.
 
-The rotating next-ready walk picks each competitor once. An idle CPU's take
-walks from the first slot, so an earlier-slot competitor can be picked a
-second time. A wait may also take one extra tick while a competitor finishes
+Every pick, an idle CPU's too, takes the process that has been Ready longest
+(#2513), so each competitor is picked once. Until 2026-12-24 an idle CPU
+walked from the first slot and could pick an earlier-slot competitor a second
+time; the bounds below were measured then. A wait may also take one extra tick while a competitor finishes
 a syscall. Measured on 2026-09-29: 35 QEMU boots with six running at a time
 peaked at 1 pick and 0 excess ticks. Three RPi5 runs showed 2 picks and 0
 excess ticks every time. The QEMU starvation control's unstarved worker
@@ -1519,8 +1526,7 @@ none on CPU 0. `sched` reports the frozen
 scheduler enable/pending bits and process-state counts from the same bounded
 snapshot as `ps`, including its truncation flag. It adds three lines only
 when they are nonzero: `start-refused` (Ready processes a CPU took and gave
-back unstarted -- activation refused, or an ASID rollover's world stop Busy or
-Partial -- and the in-place retries of a stable activation), `virtio-blk
+back unstarted because its address space was refused), `virtio-blk
 completions` (the boot's completion count, slowest and total wait in ticks),
 and `virtio-blk timeouts` (the queue indices, STATUS and INTERRUPT_STATUS at
 the first and latest 20 s request timeout). `current`, `vm`, and `fds`
@@ -1739,8 +1745,7 @@ takes 120 ticks, and requires core 1 to be reported started and ticking.
 Dispatch and reap record
 shell readiness against the remaining batch time; dispatch records its final
 answer against the separate fixed response budget. Rollover and STARVED
-record their required reports against the shared batch ceiling, preserving
-retry ordering and the injected failure verdicts.
+record their required reports against the shared batch ceiling.
 The churn finder records each finite readiness, prompt, DDB and
 heartbeat/verdict wait in `churn-transcript.log.await-<sequence>.jsonl`.
 Each observation uses that wait's existing deadline; deliberate settling
@@ -2068,18 +2073,17 @@ run, not a specification.
   `pid == 0` and `pid < -1`, are `EINVAL` rather than wrong answers,
   because process-group wait selection is not implemented. A parent that never waits keeps its zombies until its own exit
   drains them, which is also Linux's behaviour.
-  Scheduling is a round-robin over the process TREE: a process's successor
-  is its first child, else its next sibling, else the nearest ancestor's
-  next sibling, else the root, and the rotation skips whoever is not
-  runnable. A process therefore
-  keeps its turn even when the process next to it is blocked -- which is what
-  a shell script that starts a background daemon needs, since it parks a
-  `wait4` between the interactive shell and the daemon. Each switch re-arms
+  Scheduling is first come, first served: a CPU that switches or idles takes
+  the process that has been Ready longest of those whose affinity mask names
+  it, and a process that used up its quantum goes behind every waiting one.
+  Relatives do not matter, so a process whose parent has ended takes its turn
+  like any other. A tick does no work for a process that waits, apart from a
+  look at each deadline once in 64 ticks and at every tick for a wait that
+  each tick ends (`ppoll`, a socket's retry). Each switch re-arms
   the scheduler tick, so the incoming process starts a whole quantum rather
   than inheriting the remainder of the outgoing one's -- without that, a
   switch taken at syscall return (because the tick landed inside a syscall)
-  systematically shortchanged whichever process follows a syscall-heavy one
-  in the rotation, measured at 2.3x between two identical CPU-bound
+  systematically shortchanged whichever process follows a syscall-heavy one, measured at 2.3x between two identical CPU-bound
   processes. UART `read(2)`
   blocks and wakes on received input, sufficient for the foreground
   interactive BusyBox ash REPL; there is no controlling-TTY job control. A

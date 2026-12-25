@@ -11,10 +11,9 @@
 #                   wait4's two walks of its child list and lets only CPU1
 #                   run, which is the interleaving that used to answer ECHILD
 #                   for a collectable child.
-#   rollover        GitHub issue #632. gdb makes the next exec activation
-#                   meet an exhausted ASID counter and Busy world stops; the
-#                   kernel must retry rather than fail-stop. No command is
-#                   typed: the boot's own execs are the subject.
+#   rollover        GitHub issues #1738, #1737. gdb rolls the ASIDs over in
+#                   the switches of a boot: no installed number may be in use
+#                   on another core, and no switch may stop the kernel.
 #   exec-enomem     Force one real exec argv allocation to fail on each of
 #                   CPU 0 and CPU 1; EL0 must observe ENOMEM and retry.
 #   starve          GitHub issue #572's negative control. gdb makes the

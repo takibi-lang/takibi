@@ -710,7 +710,7 @@ rules globally.
   stopped debugger stores remain trusted. A read before the write is not
   detected and gives the initial value. Reads remain plain loads without readiness
   checks; dynamic ASID allocation/generation/rollover retain their existing
-  separate LockedCell and stopped-machine protocol.
+  separate LockedCell protocol.
 - WorldStop's private generation uses the existing AtomicWord, like its
   other fields. The recursive composite classification checks field types;
   it does not prove the stop protocol. The existing claim gate still
@@ -1336,8 +1336,8 @@ Activation borrows a Running current witness or a retained owner and its
 same-generation Running reservation; the permanent boot entry selects only
 root zero. The private erased RootHeld view stays inside the entry module.
 A prepared token alone does not retain a borrow: commit requires the actual
-current or retained-owner authority again and checks the saved backing identity
-and ASID generation. Image mapping retains its explicit target independently.
+current or retained-owner authority again and checks the saved backing identity.
+The install takes the ASID (#1738). Image mapping retains its explicit target independently.
 
 `scripts/check_root_held_entries.py` closes the three constructor and eight
 small adapter source shapes, explicit image-target propagation and private

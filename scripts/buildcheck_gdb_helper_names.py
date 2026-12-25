@@ -977,6 +977,7 @@ WRAPPERS = {
                          "_tk_constant": "takibi-constant-exact",
                          "_tk_named_constant": "takibi-constant"},
     "kernel_debug_metadata.gdb": {"_takibi_value": "expression"},
+    "kernel_exec_enomem_check.py": {"stop_in": "location"},
     "kernel_churn.gdb": {"address": "symbol", "offset": "layout"},
     "kernel_console.gdb": {"address": "symbol", "word": "symbol",
                            "atomic": "symbol", "layout": "layout",

@@ -1652,7 +1652,16 @@ let create ?(output = fun _ _ -> ()) ?(limit = max_int) (program : Ir.program) =
 (* Runs [entry], a definition key, without arguments. *)
 let run ?output ?limit program ~entry =
   let m = create ?output ?limit program in
-  try ignore (call m entry Lexing.dummy_pos []); Finished 0 with
+  try
+    let result = call m entry Lexing.dummy_pos [] in
+    (* A process keeps the low 8 bits of what `main` returns. *)
+    let status = match (Hashtbl.find m.functions entry).ret, result with
+      | (TypeVoid | TypeTuple []), _ -> 0
+      | (TypeI8 | TypeI16 | TypeI32 | TypeI64 | TypeU8 | TypeU16 | TypeU32 | TypeU64
+        | TypeIsize | TypeUsize | TypeRefined _), Word (n, _) -> Int64.to_int n land 0xff
+      | ty, _ -> refuse "'%s' returns '%s', which gives no exit status" entry (text ty) in
+    Finished status
+  with
   | Exit_program status -> Finished status
   | Stop (kind, reason) ->
       let func, at, instruction = m.current in

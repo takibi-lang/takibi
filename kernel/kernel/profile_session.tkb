@@ -50,6 +50,8 @@
 //   other core stopped. The control file only starts, stops and reports.
 // - ARMING LAGS: a core arms on its next timer tick, so the first 16 ms
 //   of a session may be unsampled on some cores.
+// - A THROTTLED CORE SAMPLES LESS OFTEN than the period says, and the weight
+//   of its samples does not know it: read the dump's throttled= first.
 // - EL0 SAMPLES HAVE NO STACK. Only the PC; user stacks are not walked.
 // - A LATE SAMPLE'S LEAF IS THE UNMASK POINT. See the skid paragraph.
 // - QEMU IS NOT PERFORMANCE EVIDENCE: its cycle counter follows virtual
@@ -115,6 +117,8 @@ struct ProfileCoreState {
     interrupts: AtomicWord;
     unbuffered: AtomicWord;
     arms: AtomicWord;
+    // Samples after which the next one was put off (GitHub issue #2212).
+    throttled: AtomicWord;
 }
 
 private let mut profile_core_state: [ProfileCoreState; KERNEL_MAX_CORES];
@@ -233,6 +237,7 @@ private fn profile_core_release(cpu: {0..<KERNEL_MAX_CORES as usize}) !{unsafe} 
     atomic_word_store(&profile_core_state[cpu].interrupts, 0);
     atomic_word_store(&profile_core_state[cpu].unbuffered, 0);
     atomic_word_store(&profile_core_state[cpu].arms, 0);
+    atomic_word_store(&profile_core_state[cpu].throttled, 0);
 }
 
 // The smallest power-of-two page count holding `samples` records:
@@ -398,7 +403,43 @@ fn profile_session_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsa
     // Read before the rearm resets it: how far past the overflow the
     // counter already is.
     let skid: usize = pmu_sample_counter();
-    pmu_sample_rearm(profile_session_period());
+    let period: usize = profile_session_period();
+    pmu_sample_rearm(period);
+    profile_session_record(cpu, frame, skid);
+    profile_session_throttle(cpu, period, skid);
+}
+
+// GitHub issue #2212: sampling takes at most one part in PROFILE_SAMPLE_SHARE
+// of a core, Linux's default (perf_cpu_time_max_percent is 25).
+const PROFILE_SAMPLE_SHARE: usize = 4;
+
+// The interrupted code always gets on, whatever a sample costs on this
+// machine. A sample used the skid, from the overflow to the handler's read,
+// and what the counter has moved since the rearm started it at -period. If
+// the rest of the period is less than the other parts of the share, the next
+// overflow is put off until they have run. Without this a period shorter
+// than a sample leaves the next overflow pending at every return, and the
+// core runs nothing else.
+//
+// The skid is most of the cost in QEMU (53,000 of 85,000 counter cycles in
+// real time, where the handler itself takes 5,400). It also holds the time an
+// overflow waited for a masked section to end, so a section longer than a
+// share of the period puts the next sample off too. The way out of the
+// interrupt is not seen; the parts it leaves cover it.
+private fn profile_session_throttle(cpu: {0..<KERNEL_MAX_CORES as usize},
+                                    period: usize, skid: usize) !{interrupt, unsafe} {
+    let handled: usize = pmu_sample_counter() - (0 - period);
+    let mut owed: usize = (skid + handled) * (PROFILE_SAMPLE_SHARE - 1);
+    // A machine that a debugger held samples again soon.
+    if (owed > PROFILE_PERIOD_MAX) { owed = PROFILE_PERIOD_MAX; }
+    if (handled + owed > period) {
+        pmu_sample_rearm(owed);
+        atomic_word_fetch_add(&profile_core_state[cpu].throttled, 1);
+    }
+}
+
+private fn profile_session_record(cpu: {0..<KERNEL_MAX_CORES as usize},
+        frame: borrow FrameRef[process, level], skid: usize) !{interrupt, unsafe} {
     // Read the pid before the buffer lock: it takes the process pool lock
     // (rank 40), which must not nest inside profile_buffer (rank 90) (#789).
     let pid: usize = kernel_process_current_pid();
@@ -440,6 +481,14 @@ fn profile_session_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsa
 // starts a session, `stop` stops it. Reading it reports the session.
 // `profile dump` in DDB prints the samples and frees the buffers.
 const PROFILE_PERIOD_DEFAULT: usize = 240000;
+// GitHub issue #2212: what one sample costs, from the overflow to the
+// return. Measured 2026-12-24 in QEMU with -icount shift=0, where a cycle is
+// an instruction: 7850 to 8490 for an interrupted EL0 loop. An A76 was not
+// measured; profile_session_throttle covers a machine that needs more.
+const PROFILE_SAMPLE_CYCLES: usize = 8500;
+// The shortest period accepted, at which a sample of that cost still
+// leaves the share.
+const PROFILE_PERIOD_MIN: usize = 34000;
 // The longest period accepted: the settings word packs period << 5 | depth,
 // and a 32-bit usize (RV32) leaves the period 27 bits. 2^26 - 1 cycles is
 // about 28 ms at 2.4 GHz, far above any useful sampling period.
@@ -519,7 +568,11 @@ fn profile_session_control(text: []const u8)
     if (count >= 2) { period = numbers[0]; }
     if (count >= 3) { samples = numbers[1]; }
     if (count >= 4) { depth = numbers[2]; }
-    if (period < 1000 || period > PROFILE_PERIOD_MAX || samples < 1 ||
+    static_assert(PROFILE_PERIOD_MIN == PROFILE_SAMPLE_CYCLES * PROFILE_SAMPLE_SHARE,
+                  "the shortest period leaves the interrupted code its share");
+    // EINVAL, as Linux's perf_event_open for a sampling rate above
+    // perf_event_max_sample_rate.
+    if (period < PROFILE_PERIOD_MIN || period > PROFILE_PERIOD_MAX || samples < 1 ||
             samples > 1000000 || depth < 1) {
         return ProfileControlResult::Invalid;
     }
@@ -1116,6 +1169,8 @@ fn profile_session_dump() !{unsafe} {
                 profile_put_udec(atomic_word_load(&profile_core_state[cpu].unbuffered));
                 profile_puts(bs" arms=");
                 profile_put_udec(atomic_word_load(&profile_core_state[cpu].arms));
+                profile_puts(bs" throttled=");
+                profile_put_udec(atomic_word_load(&profile_core_state[cpu].throttled));
                 profile_puts(bs"\n");
                 let back = place_put(guard, &profile_core_store[cpu].mutex,
                                      profile_core_store[cpu].buffer, records);

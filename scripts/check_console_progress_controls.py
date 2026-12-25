@@ -233,6 +233,63 @@ def ticking_cases(pty_case, ready):
             '    "$ARTIFACT_DIR/vcpu-schedstat.log"') in runner
 
 
+def rollover_case(events, diagnostic):
+    """The rollover driver's own footer and boot wait, with the guest's ticks,
+    memory and staged bring-up holds replaced."""
+    CASES.note()
+    path = ROOT / "scripts/kernel_rollover_gdb_check.py"
+    source = path.read_text()
+    clock = Clock([])
+
+    class Breakpoint:
+        def __init__(self, *_, **__):
+            pass
+
+        def delete(self):
+            pass
+
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        env = {
+            "AFFINITY_GDB_SERIAL_PORT": "1", "AFFINITY_GDB_GDB_PORT": "2",
+            "AFFINITY_GDB_UART_LOG": str(root / "uart"),
+            "AFFINITY_GDB_VERDICT": str(root / "verdict"),
+            "AFFINITY_GDB_INIT_LISTENER": str(root / "init"),
+            "AFFINITY_GDB_NETWORK_READY": str(root / "net"),
+        }
+        namespace = {"__file__": str(path), "__name__": "rollover_control"}
+        footer = source.rindex("\ntry:\n    main()")
+
+        def ticks(reached, *_):
+            # One call covers 7 s of guest time, so a silent one is a stall.
+            for _ in range(7):
+                clock.sleep(1.0)
+                if reached():
+                    return "done", 0
+            return "quiet", 0
+
+        with patch.dict(os.environ, env, clear=True), patch.dict(
+                sys.modules, {"gdb": SimpleNamespace(execute=lambda *_, **__: "",
+                                                    Breakpoint=Breakpoint)}):
+            exec(compile(source[:footer], str(path), "exec"), namespace)
+            namespace.update(
+                time=clock, BOOT_TIMEOUT=8.0, BATCH_CEILING=28.0,
+                hold_core0_in_waits=lambda: None, continue_by_ticks=ticks,
+                kernel_word=lambda *_: 0, read_word=lambda *_: 0,
+                connect=lambda *_: None,
+                threading=SimpleNamespace(
+                    Thread=lambda **_: SimpleNamespace(start=lambda: None)))
+            namespace["RollingCommit"].rolls = {"every caller": 1}
+            clock.events = sorted(
+                ((at, lambda data=data: namespace["observe_chunk"](data))
+                 for at, data in events), key=lambda event: event[0])
+            with contextlib.redirect_stdout(io.StringIO()):
+                exec(compile(source[footer:], str(path), "exec"), namespace)
+        text = (root / "verdict").read_text()
+        assert diagnostic in text, text
+        return clock.now
+
+
 def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
     CASES.note()
     path = ROOT / f"scripts/{driver}.py"
@@ -259,7 +316,6 @@ def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
         namespace["BOOT_TIMEOUT"] = 8.0
         namespace["BATCH_CEILING"] = 28.0
         # The staged holds need a guest; the boot wait after them is what runs here.
-        namespace["hold_core0_in_waits"] = lambda: None
         sent = []
         namespace["connect"] = lambda *_: SimpleNamespace(sendall=sent.append)
         namespace["threading"] = SimpleNamespace(
@@ -273,14 +329,13 @@ def starve_case(events, diagnostic, *, driver="kernel_starve_gdb_check"):
             namespace["main"]()
         text = (root / "verdict").read_text()
         assert diagnostic in text and diagnostic in output.getvalue(), text
-        phase = "starve" if driver == "kernel_starve_gdb_check" else "rollover"
         rows = [json.loads(line) for line in
-                (root / f"uart.await-{phase}.jsonl").read_text().splitlines()]
+                (root / "uart.await-starve.jsonl").read_text().splitlines()]
         assert all(row["timeout_seconds"] == 28.0 for row in rows), rows
         assert len(rows) == 4, rows
         if text.startswith("PASS "):
             assert clock.now > 8.0, clock.now
-            assert sent == ([b"exit\n", b"irqtest\n"] if phase == "starve" else []), sent
+            assert sent == [b"exit\n", b"irqtest\n"], sent
             assert all(row["status"] == "arrived" for row in rows), rows
         return clock.now
 
@@ -478,33 +533,22 @@ def main():
                               False, started=20.0, driver=driver) == 28.0
     assert uart_wake_case(advancing, False, boot=False,
                           driver="kernel_affinity_gdb_check") == 8.0
-    retried = b"asid rollover: activation retried 2 busy world stops, then rolled over\n"
-    cloned = b"asid rollover: clone activation retried 2 busy world stops, then rolled over\n"
     shell = b"interactive shell: uart blocked\n"
-    driver = "kernel_rollover_gdb_check"
     core1 = b"smp bringup: core1 psci+el1+takibi+own-timer ok\n"
-    assert starve_case([(4.0, core1), (10.0, retried), (16.0, cloned),
-                        (20.0, shell)], "PASS ", driver=driver) == 20.0
+    # The rollover lane waits as long as the boot writes, up to its ceiling.
+    assert rollover_case([(4.0, core1), (10.0, b"boot\n"), (16.0, b"boot\n"),
+                          (20.0, shell)], "PASS ") == 20.0
+    assert rollover_case([(4.0, core1)], "the boot stalled") == 14.0
+    assert rollover_case([(at, core1) for at in range(4, 40, 4)],
+                         "the boot stalled") == 28.0
     # GitHub issue #1946: a boot that never reports core 1 started does not pass.
-    assert starve_case([(4.0, b"boot\n"), (10.0, retried), (16.0, cloned),
-                        (20.0, shell)], "FAIL ", driver=driver) == 28.0
-    # And one that reports it failed ends at once.
-    try:
-        starve_case([(4.0, b"smp bringup: core1 failed\n")], "FAIL ", driver=driver)
-        raise AssertionError("a core 1 reported as failed was accepted")
-    except Exception as error:  # pylint: disable=broad-except
-        assert type(error).__name__ == "FalseReport", error
-        assert str(error) == "smp bringup: core1 failed", error
-    assert starve_case([], "no exec activation", driver=driver) == 8.0
-    assert starve_case([(4.0, b"boot\n")], "no exec activation", driver=driver) == 12.0
-    assert starve_case([(at, b"boot\n") for at in range(4, 40, 4)],
-                       "no exec activation", driver=driver) == 28.0
-    assert starve_case([(4.0, b"boot\n"), (10.0, retried), (16.0, shell)],
-                       "no fork child activation", driver=driver) == 24.0
-    assert starve_case([(4.0, b"boot\n"), (10.0, shell), (16.0, retried + cloned)],
-                       "the boot did not reach", driver=driver) == 24.0
-    assert starve_case([(4.0, b"oops: activity=start-on-owned-stack\n")],
-                       "fail-stopped", driver=driver) == 4.0
+    assert rollover_case([(4.0, b"boot\n"), (10.0, shell)],
+                         "core 0 did not report core 1") == 10.0
+    # And one that reports it failed is refused by name.
+    assert rollover_case([(4.0, b"smp bringup: core1 failed\n"), (10.0, shell)],
+                         "`smp bringup: core1 failed`") == 10.0
+    assert rollover_case([(4.0, b"oops: activity=start-on-owned-stack\n")],
+                         "stopped the kernel") == 7.0
     ready = (b"open in a host browser" + bytes((58, 32))
              + b"http://127.0.0.1:1/\n"
              + b"persistent server: listener ready port=8080\n"

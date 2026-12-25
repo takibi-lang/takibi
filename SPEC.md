@@ -303,8 +303,8 @@ parameter value, or top-level declaration name.
   the other. Until the new binding has its value the name means the outer
   one: in the initializer, and in the head and the arms of a `match` that
   gives the value (GitHub issue #2082). Some shadows are refused: of a
-  constant, of a region backing global, by a match payload, and of a
-  binding with a live loan, guard or authority.
+  constant, of a region backing global, by a match payload, and of a scoped
+  callback parameter.
 - At **global** scope: `const NAME: IntType = INTEGER_LITERAL;` declares
   a named compile-time integer constant, where `IntType` must be one of
   the primitive integer types (`i8`/`u8`/.../`isize`/`usize`). It is the
@@ -336,6 +336,16 @@ parameter value, or top-level declaration name.
   and does not make a pointer stored in an element's value deeply readonly.
   The same rule applies when the array type is inferred from `embed_file`
   or an array value copy, including uses in later global initializers.
+- **Who may write a place.** A binding without `mut` owns no writable storage,
+  at any depth: not an immutable global of struct type (`let a: S = {...};`,
+  GitHub issue #2235), not a `let`, pattern or `for x in s` binding, and not
+  the by-value copy that a shared `borrow` parameter is (GitHub issue #2327).
+  `a.x = v`, `a.x += v`, `a.y[i] = v`, `&a.x` as a `*T` or `&mut T`,
+  `field_put(a.f, v)` and an array field as a pointer are errors, and a slice
+  of a part of it is readonly. Reading a part, `&a.x` as a `&T` and
+  `a.y as []const T` are allowed. A pointer, a `&mut T` or a writable slice on
+  the way ends the question: what it refers to is not the binding's storage.
+  A by-value parameter is a mutable copy.
 - `let mut x: T;` (no initializer) is *also* allowed at **local** scope,
   for any `T` including scalars, arrays, and structs -- unlike the global
   case, the initial content is undefined (whatever was already on the
@@ -577,9 +587,10 @@ parameter value, or top-level declaration name.
   is wanted there.
   Pointer-to-fixed-width-integer casts (`*T as i32`) are a compile error;
   only `*T as usize` and `*T as *U` are allowed (`(ptr as usize) as i32`
-  makes the truncation explicit). An ordinary struct value, including an
-  `AtomicWord` cell value, cannot be cast to a raw or aligned raw pointer,
-  even inside `unsafe`. Take the storage address when that is intended, or
+  makes the truncation explicit). The same holds for a function, whose
+  address is a `usize` (`(f as usize) as u16`). An ordinary struct value,
+  including an `AtomicWord` cell value, cannot be cast to an integer (GitHub
+  issue #2392) or to a raw or aligned raw pointer, even inside `unsafe`. Take the storage address when that is intended, or
   explicitly load an integer value and use the existing integer-address
   conversion rules. Pointer/reference-to-struct and array/slice conversions
   remain separate operations; a cast does not implicitly unwrap a cell.
@@ -783,9 +794,9 @@ linear struct Name[n: usize] { field: T; }   // indexed runtime obligation
   reached through a guard-derived accessor can still have a byte view, subject
   to its own representation rules and the guard's lifetime. Ordinary structs,
   including private-field value handles, remain copyable.
-- `let mut s: Name;` -- struct variable (local or global; a struct
-  variable is always mutable storage regardless of the `let`/`let mut`
-  keyword used to declare it, matching how array variables work).
+- `let mut s: Name;` -- struct variable (local or global). A global struct
+  may also be immutable, `let s: Name = {...};`: its fields can then only be
+  read (see "Who may write a place"). A local struct needs `let mut`.
 - `s.field` -- field read (works uniformly whether `s: Name` or `s:
   *Name`, Zig-style).
 - `s.field = v` -- field write to struct storage. A struct-valued call
@@ -1139,7 +1150,8 @@ recoverable addresses; pointer arithmetic, mutable aliases, unknown calls and
 recursive edges remain unproved. Array element writes conservatively affect
 the whole array. Local scalar assignments have an empty external footprint.
 Writes invalidate both overlapping link storage and overwritten scalar
-certificate values. Calls use resolved targets, including overloads, and
+certificate values, with every field below a value that is replaced. A write
+through a reference also ends the certificates of what it may name. Calls use resolved targets, including overloads, and
 argument evaluation is checked before any certificate is preserved.
 Distinct reference parameters are not assumed disjoint: a write may invalidate
 certificates rooted in other reference parameters or scratch globals. A
@@ -1283,8 +1295,13 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
 - A struct with padding that is stored where the text names no tracked place
   may land in any of them (GitHub issue #2287). A store through a reference,
   a pointer or a mutable slice, and a call that can store such a struct
-  through an argument of that kind, make the padding of every tracked place
-  `uninit`. An argument that names a tracked place or a part of it (`&v`,
+  through an argument of that kind, make the padding of every place that it
+  may reach `uninit`. A reference or a slice reaches a local whose type has
+  the stored struct inside, and a scratch element or what a `borrow uninit`
+  parameter refers to also when the stored struct has that type inside
+  (GitHub issue #2442). A raw pointer reaches every tracked place, because a
+  cast can change its type. A branch that may have made the store counts, as
+  in every merge. An argument that names a tracked place or a part of it (`&v`,
   `&v[i]`, `&v.f`) affects that place only, and one that names a global
   affects none. A type without padding never does. A call also makes the
   padding of the `scratch` globals its body may write `uninit`; when its
@@ -1460,6 +1477,13 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
   element with a plain `i: usize`. A mutable local, and a parameter the body
   writes, get a fresh static at each use, because the value may change
   between them.
+- The address of a place, `&s[i].m`, is one identity only while the path keeps
+  naming the same storage. A pointer, reference or slice on the way counts like
+  an index: when it is a mutable global, a field loaded from memory, or a local
+  whose address was taken, each mention is a fresh identity. Bind the pointer to
+  an immutable local first. An assignment to a name ends the identities below
+  it, and one inside a loop ends them before the loop's condition and body
+  (GitHub issues #2284 and #2291).
 - Field projection substitutes actual static arguments for the declaration's
   formals. Thus `lease.idx` above retains both `{0..<4 as usize}` and the same
   `n`, so indexing emits no bounds trap under the trap-site rejection.
@@ -1664,8 +1688,7 @@ parameter modes work identically. Everything else is stricter:
 - **Early exits**: a linear value that goes out of scope at a `return`,
   `break`, or `continue` must be consumed before it. A `break` may be taken
   while a value from outside of the loop is held, if it is consumed after the
-  loop. For a guard the stricter rule stays: none may be pending at a `break`
-  or `continue`.
+  loop.
 - **Calls that do not return**: a linear value may be held only at a call of a
   declared stop of the kernel (`!{noreturn, kernel_stop}`). At any other
   `noreturn` call, and at a loop that no path leaves, it must be consumed
@@ -2452,8 +2475,8 @@ fn swap_cpu(frame: sink Frame[desc], next: sink *GemRxCpu) -> *GemRxCpu {
   discharged.
 - A value derived from a field borrowed in place (`dma_cpu_slice(h.f, ...)`,
   or a call of an accessor `-> &mut T @ n` with `h.f`) is tied to `h` and to
-  that field: it cannot be used after either is taken or consumed, and the
-  field cannot be refilled while such a value is in scope. Through a
+  that field: it cannot be used after either is taken or consumed, also not when the
+  field was filled again. Through a
   `borrow` holder it may be returned with the holder's `@` index.
 - A borrowed holder's fields can only be borrowed. With one stored field,
   moving it out with a plain read (`return o.pin;`) still consumes the
@@ -2823,9 +2846,13 @@ fn handoff_take(cpu: CpuHere) -> Place(exists page: usize. PageOwner[page]) {
   the authority. A constant, an integer of the right range, or any other
   expression is rejected. `g[a]` reads the authority's private index; the
   place rules then apply to `g[a].field` as to any container.
+  The name `g` alone, `&g` and a slice of `g` reach every CPU's element, so
+  they are rejected too.
 - The authority is never stored: a global, a struct field, a variant payload
-  or a place cannot hold one. It lives in locals, parameters and returns
-  only, so it ends with the kernel action that minted it.
+  or a place cannot hold one, and neither can a local of a generic variant type
+  such as `Maybe(CpuHere)`. It lives in locals, parameters and returns
+  only, so it ends with the kernel action that minted it. A pointer to it cannot
+  be used after its block, and a parameter cannot be a writable pointer to it.
 
 #### Stopped-world reads (GitHub issue #1159)
 
@@ -3214,8 +3241,9 @@ for a held lock also declares `lock_guard_<rank>_<name>`. While such a token is
 live, calling a function whose minimum acquisition rank is less than the held
 rank is a compile error naming both lock classes. Consuming the linear token
 ends the held-lock fact. Shadowing its source name does not end that fact:
-the checker follows the original binding until it is consumed or its scope
-ends. Ranks therefore increase with nesting;
+the checker follows the guard until it is given away. It does so on every
+path and in every turn of a loop, also while the guard is a value between two
+operands of one call. Ranks therefore increase with nesting;
 for example, a connection guard at rank 30 may nest a pool guard at rank 40,
 while the reverse order is rejected. Rank 40 is the IRQ level (#966): kernel
 locks that leave interrupts unmasked rank below it and masking locks at or
@@ -3242,21 +3270,21 @@ without changing program acceptance. The columns are `file`, `line`, `column`,
 `state`. Locations are one-based; caller and callee use the checked function
 names (including lowered generic names); an unresolved indirect callee keeps
 its source binding name. Sites and guards have deterministic
-ordering. Each ordinary named-call expression in a checked function body gets
-one row per live annotated
-guard binding, or a row with empty guard columns and state `none`. Compiler
-intrinsics handled separately by the ownership checker are not included.
+ordering. Each call that some path reaches gets one row for each lock guard
+that is held there, or a row with empty guard columns and state `none`.
+Operations that are not calls (an atomic access, `guarded_ref`) are not
+included.
 
 The snapshot precedes argument ownership transfer: a guard passed to a release
 function is still listed at that call, and disappears at subsequent calls.
 Borrowed guard parameters and shadowed outer owners are included; `binding_id`
 distinguishes same-named bindings within the caller and is compilation-local.
-The report lists annotated bindings, with a guard that a variant may hold as
-`maybe-held`, but not guards stored in other aggregates or
-locks acquired without an annotated token. It does not propagate a caller's
+A guard that a variant may hold is `maybe-held`. A guard inside of a struct is
+listed under its own type and the name of the local that holds the struct; one
+that has no name yet is `result of 'f'`. Locks acquired without an annotated
+token are not listed. The report does not propagate a caller's
 held guard into an unannotated callee's body. `held` means live on every incoming
-ownership path; `maybe-held` means some incoming path or repeated analysis
-lacks that live binding. A build assertion requiring a guard must check `held`,
+path; `maybe-held` means that some incoming path lacks it. A build assertion requiring a guard must check `held`,
 not just a matching guard name. This is a static ownership report, not evidence
 of physical lock state or arbitrary control-flow reachability.
 
@@ -3319,8 +3347,8 @@ it, handing the mask from `DAIF.I` to the priority mask, is not a restore.
 The word is checker-only.
 
 A function that must run with IRQs unmasked declares
-`requires_irq_unmasked` (GitHub issue #809). The kernel's world-stop
-back-off does: it waits for the other cores to take the stop's interrupt,
+`requires_irq_unmasked` (GitHub issue #809). A world-stop
+back-off needs it: it waits for the other cores to take the stop's interrupt,
 and two cores retrying with IRQs masked time each other out forever
 (`kernel/models/WorldStopRetry.tla`, variant `maskedbackoff`). The effect
 propagates to every caller, like `requires_devices`, and a function-pointer
@@ -3620,7 +3648,8 @@ private(net) fn shared_helper() -> u64 { ... }
 - `private(M, ...)` on a `fn`, `let` or `const` also opens it to the
   named modules. It is allowed in a file with no module. A named module
   whose root is not in the compile set opens nothing there (the grant
-  fails safe). A declaration may not grant to its own module or name a
+  fails safe). A grant opens the declaration that it is written on: another
+  overload of the name keeps its own privacy. A declaration may not grant to its own module or name a
   module twice.
 - `private const` hides a compile-time constant from every other file or
   module. This covers expressions, array sizes, refined bounds and
@@ -3642,7 +3671,10 @@ OWNERSHIP_KERNEL.md Stage 2): a narrow, human-reviewed file can force
 everything outside it to go through its functions. `private` appears in
 six places, all checked at compile time against the referencing
 expression's own source file (or module, above), with zero runtime/layout
-footprint:
+footprint. A name in a declaration is a reference as one in an expression is:
+a target of `vector_table`, `exception_entry` or `exception_restore`, the lock
+of `guarded_by`, the stride of `owned_by`, a generic argument, and the global
+that an initializer copies:
 
 ```
 private let mut conn_state: ConnState = ConnState::Listen;   // global
@@ -3661,7 +3693,8 @@ private const USER_COW_BIT: usize = 0x0080000000000000;      // constant (#1649)
   a `private let` global must come from its declaring file.
 - **Function** (GitHub issue #269): every direct call and every use of the
   function's bare name as a value (function pointer) must come from its
-  declaring file. The function's own body, and any file that already holds
+  declaring file. Of several overloads, the one that the argument types
+  choose is judged. The function's own body, and any file that already holds
   a value the function returned, are unaffected -- privacy gates the
   reference to the function itself, the same "construction-only" shape the
   opaque-type and struct-field rules below already have. Pairs naturally
@@ -3768,6 +3801,15 @@ enum Name: u16 { V1 = n1; V2 = n2; ... }        // exhaustive
 enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`)
 ```
 
+- The base of an enum is a primitive integer type: `i8` to `i64`, `u8` to
+  `u64`, `isize`, `usize`, `u16be` or `u32be`; without one it is `u32`.
+  Anything else, `bool` and another enum included, is a compile error
+  (GitHub issue #2463).
+- Comparisons are the only operators on an enum. Arithmetic, `&`, `|`, `^`,
+  shifts, `~` and unary minus would give a value of the enum that no check has
+  seen, so they are errors on every enum, open ones included: cast to the base
+  type, compute, and cast back (GitHub issue #2210). On `bool`, `&`, `|` and
+  `^` are allowed as well; the others are errors.
 - **Exhaustive** (no trailing `_;`): the type guarantees the value is one
   of the named variants. `int as Enum` inserts a runtime switch + trap on
   an unrecognized value (unless the source's static range is already
@@ -3943,7 +3985,8 @@ length rule applies unchanged. A slice made from an array place reached
 through a shared `&T`, or rooted in an immutable global array, is readonly
 whatever slice type the cast spells.
 
-A pointer to a struct or array (`&T`, `&mut T`, `*T`, `*align(N) T`) can be
+A pointer to a struct or array (`&T`, `&mut T`, `*T`, `*align(N) T`, and each
+of them with `@ place`) can be
 viewed as its bytes with `p as []const u8` (GitHub issue #794): the length
 is `sizeof(T)` on the target, and the static minimum is what `sizeof` can
 prove without the target layout (0 otherwise). Both access modes reject
@@ -3953,6 +3996,15 @@ checks still apply. `p as []u8` needs a mutable source, and `unsafe` when `T`
 holds a field whose type claims more than its bytes (Unsafe Operations).
 When the pointer is a raw one, either view needs `unsafe`, unless it is the
 address of a place written there (`&x as []u8`) that no raw pointer reaches.
+
+**No slice covers `io` storage** (GitHub issue #2522): the accesses through a
+slice are not volatile, so one over registers would silently drop `io`. The
+type `[]io T` is a compile error wherever it is written, as are the slice,
+cast or range of an array of `io` elements, of a field reached through
+`*io Struct` or an `IoHandle`, and the bytes of a value that holds an `io`
+field. `unsafe` does not change that. A slice of structs that have an `io`
+field, and a slice of pointers `*io T`, are accepted: their registers are
+still read and written as `io`.
 
 **Creation**:
 - `bs"literal"` -- a readonly bounded byte-slice literal with compile-time minimum
@@ -3978,7 +4030,7 @@ address of a place written there (`&x as []u8`) that no raw pointer reaches.
   is mandatory. This is the standard way a driver turns a raw MMIO/DMA
   buffer pointer into a slice at a driver boundary, after which every
   further access through the slice is bounds-governed normally. Rejected
-  on `*io T` (slice access is non-volatile).
+  on `*io T`, as every slice of `io` storage is (next paragraph).
 - `"literal" as []u8` -- the older explicit conversion remains valid;
   compile-time byte length (NUL excluded) becomes the minimum. It produces
   a readonly slice even when the cast spells `[]u8` or `[u8; N..]`.
@@ -4018,8 +4070,11 @@ slice parameter, but cannot be returned, stored in a global or aggregate,
 written through a pointer, or
 passed to a potentially retaining plain slice parameter. Subslice, alias, and
 slice-to-pointer cast preserve this tie. Global-array and string-literal
-storage are not stack-tied. General stack-derived raw-pointer lifetime
-tracking is not yet part of this rule.
+storage are not stack-tied. The same holds for every reference, slice and raw
+pointer that is made from a local, also inside a struct, tuple or variant, and
+on one of several paths: it cannot be returned or stored outside the function,
+and it cannot be used after the scope of the local ends (GitHub issues #2085,
+#2277 and #2413). An address that became a number is not followed.
 
 **Indexing**: `s[i]` needs no runtime check when `i`'s proven range
 satisfies `lo >= 0 && hi <= minimum`, or when one of two checkers proves
@@ -4077,7 +4132,9 @@ every runtime length of the slice.
 iteration: the compiler generates the counter, length compare, and
 bounds-safe load itself, so there is no index expression to prove safe
 in the first place. The slice expression is evaluated once, at loop
-entry.
+entry. `x` is an immutable copy of the element, so a slice whose elements may
+not be copied (`struct no_copy`, or a struct with a `guarded_by` field, at any
+depth) is an error here (GitHub issue #2241).
 
 **Builtins**: `slice_copy(dst, src) -> usize` copies
 `min(dst.len, src.len)` elements forward and returns the count (a
@@ -4226,8 +4283,11 @@ ordinary copied data. Branches join by union, excluding paths that terminate.
 An independent variant case has no provenance; a join with a dependent case
 still has the union, even when later code reads only a tag.
 
-Using a derived binding after any owner is consumed is rejected. Rebinding
-an owner while dependent locals remain in scope is rejected. A reborrow of
+Using a derived binding after any of its owners ended is rejected: the owner
+was consumed or got another value, or its scope ended. A loan lasts until its
+last use, not until the end of its scope, and the rule holds on every path,
+also from one turn of a loop to the next. So an owner's name may be used again
+when nothing uses the old derived values any more. A reborrow of
 a referent (`&p.field`, `&p.array[i]`, or `&*p`) keeps the original provenance.
 `&*p` returns the existing address without a load. It cannot turn a raw
 pointer into a safe reference or a shared reference into a mutable one.
@@ -4236,9 +4296,9 @@ writes through that alias would bypass local provenance tracking.
 
 Durable stores, unknown external or indirect transfers, tuple/array loan
 storage and foreach traversal of alias-bearing elements remain unsupported
-and are errors. Owned/contract-input foreach loans and loop-carried loan
-assignment remain unsupported; ordinary local-slice scalar iteration and
-standalone local assignments retain their existing behavior. Compiler builtins are
+and are errors. Owned/contract-input foreach loans remain unsupported; ordinary local-slice
+scalar iteration and standalone local assignments, also in a loop, are
+accepted. Compiler builtins are
 synchronous boundaries only where their checked operation cannot retain an
 alias; `slice_copy` requires alias-free source elements. AtomicWord cell
 operations synchronously borrow their cell address, but scalar operands of
@@ -4284,21 +4344,17 @@ back to DMA.
 - **Taint propagation** (function-local): binding the call result
   (`let f = net_rx_frame(o);`), an immutable alias (`let g = f;`), and a
   subslice (`let s = f[a..<b];`, including under `unsafe`) all carry the
-  tie. Reassigning a `mut` binding to an unrelated value clears it. The
-  check itself is lazy: a tied name is rejected at USE time once the
-  owner is possibly consumed (branch merges are conservative unions,
-  like affine double-use).
+  tie. Reassigning a `mut` binding to an unrelated value clears it. A use is rejected
+  when the owner may have ended before it on some path, also in an earlier turn
+  of a loop (GitHub issue #1748).
 - **Escapes rejected**: returning a tied slice from the enclosing
   function, or storing one into a global, struct field, array element,
   or through a pointer, is a compile error -- the tie is function-local
   and those would outlive it.
-- **Authority rebinding rejected**: while an in-scope local still carries a
-  tie, the owner/guard binding named by that tie cannot be assigned a fresh
-  value or reused by a `let`, tuple destructure, loop binder, `for in`
-  binder, or variant payload binder. Otherwise the name-keyed tracker could
-  mistake the fresh authority for the consumed authority and revive the old
-  derived value. Reassigning a mutable derived binding to an unrelated value
-  clears the tie; leaving its scope also ends the restriction.
+- **A new owner does not revive an old tie**: when the owner's binding gets
+  another value, or an inner binding has its name, a value from the first owner
+  stays tied to that first owner. It can be used until the first owner ends and
+  not after. Reassigning a mutable derived binding clears its tie.
 - **Aggregate storage rejected outside checked provenance**: a region source
   outside the checked argument/slot-owner domain above cannot be placed in a
   tuple, variant payload, or struct literal, including
@@ -4412,9 +4468,8 @@ borrowed pointer declarations; an annotated guard constructor itself must
 have a Takibi body.
 
 A call cannot take both a tied guard and its consumed authority as sibling
-arguments, including a temporary guard. Rebinding or shadowing an authority
-or derived guard is rejected while the tracked loan remains in lexical scope;
-use a nested scope to end that binding before reuse. Aggregate/global/return
+arguments, including a temporary guard. An authority cannot get another value while a guard from it is not
+consumed. A new binding with the name of either one hides it and ends nothing. Aggregate/global/return
 escape and function-value erasure remain rejected. The existing pointer and
 slice lifetime rules are unchanged.
 
@@ -4466,8 +4521,7 @@ protected by that lock. The return relation establishes that callers obtained
 the pointer through the annotated accessor and cannot use it after consuming
 the particular guard. Marked destructive calls additionally undergo the loan
 check below, even when the guard stays live. Representation changes preserve
-this lifetime tie, and
-the authority-rebinding and aggregate-storage barriers apply identically to
+this lifetime tie, and the aggregate-storage barrier applies identically to
 guard-derived pointers. Passing one across a direct named call is governed by
 the same verified `borrow` callee boundary as an owner-derived slice.
 
@@ -4495,7 +4549,7 @@ index present in both authorities. `sink`, `borrow mut`, plain values, extra
 parameters, public definitions, externs, and slice returns are rejected.
 The body must return a pointer derived only from the original first parameter;
 raw global/stack pointers, pointers derived from the destination, and loans
-of a shadowing binding do not satisfy this obligation. Ordinary retention and
+of a shadowing binding do not satisfy this obligation, on any path. Ordinary retention and
 aggregate barriers still apply. The annotation cannot be carried through a
 runtime function pointer; taking the annotated function as a value is rejected.
 
@@ -4548,10 +4602,11 @@ fn release_record(owner: sink RecordOwner[record])
 ```
 
 A local pointer obtained through `record_at(owner) -> *Record @ record` cannot
-remain in scope across `release_record(owner)`. The destructive call is rejected
+be used after `release_record(owner)`. The destructive call is rejected
 even when it merely borrows the authority, or destruction occurs through an
-aliasing owner minted separately. End the pointer's lexical scope before
-releasing the record; copying a scalar out of the record does not retain a loan.
+aliasing owner minted separately. Use the pointer for the last time
+before releasing the record; copying a scalar out of the record does not retain
+a loan.
 Pointer/slice aliases and address-preserving casts retain the source authority.
 
 The check includes borrowed pointer/slice parameters, unnamed arguments of the
@@ -4808,12 +4863,24 @@ fn f() {
   Returning a local address or its aliases, or relabelling an unindexed
   reference parameter with an unrelated authority, is rejected. Raw-pointer
   to reference conversion remains an explicit unsafe mint assertion.
-- **Exclusivity is a rule that is not checked yet.** While a place is lent
-  as `&mut T`, nothing else may access it; while it is lent as `&T`, nobody
-  may write it, except cells through atomic operations.
-  [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 3 states the rules.
-  The compiler does not enforce them in general: `two(&p, &p)` compiles.
-  Code must follow them, and #2135 makes a violation a compile error.
+- **Exclusivity.** While a place is lent as `&mut T`, nothing else may access
+  it; while it is lent as `&T`, nobody may write it, except cells through
+  atomic operations. A borrow lasts until its last use, not to the end of its
+  scope. [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 3 states the
+  rules, also for slices. A conflict between places that certainly overlap is a
+  compile error that names both places (#2510):
+
+  ```text
+  let a: &mut Rec = &x;
+  let b: &mut Rec = &x;  // error: the borrow in a is still in use
+  b.v = 2;
+  a.v = 3;
+  ```
+
+  With `a.v = 3;` before `b` is made the program is accepted. `two(&p, &p)` is
+  an error too. Not checked yet: places that only may overlap, as
+  `two(&rows[i], &rows[j])`, and raw pointers made from a place. Code must
+  follow the rules there as well; #2135 has the rest.
 - **Codegen: identical to `*T`.** Same bare pointer representation, same
   calling convention, zero runtime cost -- the distinction is entirely in
   the OCaml-side type checker.
@@ -4859,6 +4926,7 @@ project's usual practice.
   the interrupt. An `io` type protects nothing, so a mutable `io` global is
   refused as any unprotected global is ("Mutable Globals").
 - `p.field` where `p: *io Struct` is a volatile field load.
+- No slice covers `io` storage; see "Slices".
 - An integer literal can be assigned directly to an MMIO pointer type
   (`let dr: *io u8 = unsafe { 0x09000000 };`) -- coerces via `inttoptr`.
   As of GitHub issue #316, this requires `unsafe` like any other `*io`
@@ -5332,11 +5400,30 @@ the list is under "Unsafe Operations", with the cast rule of #772).
 `region_slot_zero` is refused for a slot whose type does not admit zero,
 by the rule of `zero_fill`.
 
-The bytes of a fresh pool slot are not covered yet. `region_alloc` hands
-out a slot with the bytes that its chunk, or its last occupant, left in it,
-and no rule asks the program to zero or fill it before it reads a field.
-Until #2139 adds that rule, a program must do so itself when `T` claims
-more than its bytes.
+A slot that `region_alloc` hands out is uninitialized (GitHub issue #2139):
+it holds what its chunk, or its last occupant, left in it. This is so for a
+pool and for a table, and whatever `T` claims. A field may be read once it is
+written on every path to the read. The whole slot has to be written before it
+is given back to the pool as a stored record (`region_give`, `region_hold`),
+stored in memory, copied, or passed by pointer to a function. `region_free`
+and `region_slot_abandon` take it as it is. What counts as written:
+
+- `region_slot_zero(slot)`, or `zero_fill` of the record;
+- an assignment to the field, to all fields of a nested struct, or to every
+  element of an array by constant index;
+- a loop that fills an array: `for i: usize in 0..<N { r.a[i] = e; }`, or the
+  same loop as a `while` that starts at 0 and steps by one. Leaving it early,
+  skipping an element or changing the counter elsewhere takes this away;
+- a function that is given the slot and writes it on every return, and an
+  argument for a `borrow uninit` parameter without an `ensures init` contract;
+- `unsafe { assume_init(record) }`.
+
+A function that takes the slot itself needs no annotation: the compiler works
+out what it reads before it writes, and refuses a call that has not written
+that. What the compiler cannot follow counts as not written: an element at any
+other index, a write through a byte pointer, and a write to one of several
+slots that share a name. Such a program calls `region_slot_zero` first. The
+compiler never adds the zeroing itself. Padding is not followed here.
 
 **Arrays of places** (GitHub issue #749, first phase) make every element
 of a region a place of its own. `places_from(r, tags)` turns
@@ -5424,6 +5511,7 @@ let RegionTableOf(Node)::Taken(pool) = region_table_of(pool_arena) else { ... };
 match region_alloc(pool) {                          // a Free slot, handed out
     RegionAlloc(Node)::Full => { ... }
     RegionAlloc(Node)::Allocated(slot) => {         // RegionSlot(Node)[b, k]
+        region_slot_zero(slot);                     // it holds old bytes
         region_slot_at(slot).key = 42;
         let mut handle: RegionHandle(Node) = region_give(pool, slot);  // storable
         match region_take(pool, handle) {           // generation-checked
@@ -5461,6 +5549,7 @@ match region_alloc(pool) {
     RegionAlloc(Node)::Full => { region_table_unlock(pool); }
     RegionAlloc(Node)::Allocated(slot) => {
         region_table_unlock(pool);             // the slot outlives the lock
+        region_slot_zero(slot);
         region_slot_at(slot).key = 5;
         let again = region_table_lock(shared_arena);
         let mut handle: RegionHandle(Node) = region_give(again, slot);
@@ -5655,7 +5744,7 @@ not establish this. It is not a concurrent substitute for `region_pin`.
 `region_inspection_at(inspection)` borrows that permission and returns a
 payload pointer tied to its `scope`; `region_inspection_drop` consumes it.
 The pointer cannot be used after consumption. Region take, retire, free,
-and chunk shrink invalidate live inspections and their lexical pointer loans.
+and chunk shrink invalidate live inspections and the pointers made from them.
 An external quiescence controller must additionally declare its own context
 change boundaries for each inspection type it permits. The maintained
 kernel has five private mints borrowing the production full-machine stop;
@@ -5828,7 +5917,7 @@ publish_commit(w, sequence);             // consumes w, release-stores it
   place) returns a `&mut` token, and the payload stores through it are not
   raw access; `publish_copy(&src, &dst)` takes its source as `&T` and its
   destination as `&mut T` the same way. A record reached through a raw
-  `*T` value keeps a raw token: the raw origin is the trust, and it is
+  `*T` or `*align(N) T` value keeps a raw token: the raw origin is the trust, and it is
   counted where the token is used.
   `&p.record` through a raw `p` is such a reference, so it needs `unsafe`,
   around the argument or around the call (GitHub issue #2137).
@@ -7337,12 +7426,11 @@ A caller may pass its sole `Current` to `handoff`. It cannot keep another
 while the second is evaluated. Existing erased-view aggregate rules also
 prevent hiding witnesses in runtime fields or tuples.
 
-Authority-derived pointer and slice loans must also leave lexical scope before
-a changing call. Consuming the authority at that call does not end the loan's
-scope, even when the pointer is not read afterwards. This includes aliases,
+An authority-derived pointer or slice cannot be used after a changing call,
+even when the authority itself is still there. This includes aliases,
 address-preserving casts and arguments to a changing helper. For example, a
-loan derived from a borrowed `WorldStopped[stop]` cannot overlap a release
-marked `changes_witness_WorldStopped`. A scalar copied out before release can
+loan derived from a borrowed `WorldStopped[stop]` cannot be used
+after a release marked `changes_witness_WorldStopped`. A scalar copied out before release can
 survive it. Unlike `record_mutates_<Authority>`, this does not claim that
 other authority kinds protect possibly reclaimed allocations: an independent
 page-owner loan can survive resuming the world. Reclamation still requires
@@ -7417,7 +7505,9 @@ uart.imsc = 0;
 - Using a register through a handle infers the effect `requires_devices`.
   A function declared `!{devices_unmapped}` (boot code that runs before the
   device map is built) cannot reach one, and neither can `!{mmu_off}` code.
-  A handle that is still zero faults at address 0 at run time.
+  A handle that is still zero faults at address 0 at run time. `h.reg` reads
+  the address in the handle, so a local handle must be initialized first, for
+  a register store too (GitHub issue #2338).
 - Trusted: the code that turns an external description into a window
   (`region_bytes_assume`) and the description itself.
 

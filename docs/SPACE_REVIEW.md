@@ -2800,3 +2800,174 @@ A file mapping takes one page of its own for each page of the file, touched or
 not, and two processes that map one file hold it twice. A page cache (#1406)
 removes that; records for ranges in place of bits (#2370) remove the 4 KiB.
 Adopted for CPython until then.
+
+## #2510 cheaper passes and a new error of the compiler (object comparison)
+
+Passes of the compiler that allocate less, and one new error. No kernel source
+changes. The kernel objects of QEMU and of the RPi5 are byte-identical to those
+of the tree before the change, so no image, storage class, pool or lifetime
+changes, and the pool measurement of the previous review is reused. The
+compiler allocates 878.1 M words for the QEMU kernel, 1006.55 M before, and
+968.3 M for the RPi5, 1106.9 M before. The full borrow analysis, which every
+compile runs now, is 141 M of the QEMU number.
+
+## #2136 the rules for guards on the common IR (object comparison)
+
+Only verdicts of the compiler change, and no kernel source. The compiler before
+(edf3bd0ef) and after the change gives the same object for every one of 164
+compile commands: both arm64 kernels with their production, debug and fixture
+images, the native programs and three riscv32 kernels. No image, storage class,
+pool or lifetime changes, so the pool measurement of the previous review is
+reused. The compiler allocates 896.1 M words for the QEMU kernel, 878.4 M
+before, and 991.7 M for the RPi5, 968.7 M before. Of the QEMU difference 5 M is
+the verdict and the rest the table of held guards that the kernel build asks
+for. Adopted.
+
+## #1748 the rules for values derived from an owner on the common IR (object comparison)
+
+Only verdicts of the compiler change, and no kernel source. The compiler before
+(bf430f39b) and after the change gives the same object for every one of 160
+objects of 164 compile commands: both arm64 kernels with their production,
+debug and fixture images, the native programs and three riscv32 kernels. No
+image, storage class, pool or lifetime changes, so the pool measurement of the
+previous review is reused. The compiler allocates 888.5 M words for the QEMU
+kernel, 895.8 M before, and 984.0 M for the RPi5, 991.3 M before: the longer
+list costs 9 M and the older walk that went cost 16 M. Adopted.
+
+## stack-kernel-5: borrows that outlive their place (object comparison)
+
+Only verdicts of the compiler change, and no kernel source. The compiler before
+(60745aba9) and after the change gives the same object for every one of 167
+compile commands: both arm64 kernels with their production, debug and fixture
+images, the native programs and the riscv32 kernels. No image, storage class,
+pool or lifetime changes, so the pool measurement of the previous review is
+reused. The compiler allocates 885.0 M words for the QEMU kernel, 888.5 M
+before, and 979.7 M for the RPi5. Adopted.
+
+## Issue 2235 group: written places, copies, enums and private names (object comparison)
+
+Verdicts of the compiler, and one kernel source change: the vector table joins
+module arch, because it names a private handler of that module. main.o of the
+QEMU kernel and of the RPi5 is byte-identical to that of 6f35eae76, so no image,
+storage class, pool or lifetime changes, and the pool measurement of the
+previous review is reused. The compiler allocates 888.2 M words for the QEMU
+kernel, 885.1 M before, and 983.3 M for the RPi5, 979.8 M before. Adopted.
+
+## Issue 945 group: fresh pool slots, padding and the end of storage (object comparison)
+
+Verdicts of the compiler, and two kernel sites that now zero a slot before it
+goes to its pool: contention_hold and pin_sharing_setup, both evidence code. No
+storage class, pool or lifetime changes, so the pool measurement of the previous
+review is reused. Text of main.o grows by 168 bytes on QEMU and 192 on the RPi5;
+the linked production images hold neither function and keep every function's
+size (.eh_frame differs by 4 bytes). The native programs are byte-identical but the three that got the same line. The
+compiler allocates 898.5 M words for the QEMU kernel, 888.2 M before, and
+994.2 M for the RPi5, 983.2 M before. Adopted.
+
+## #2151, #2212 and #2026 (linked images)
+
+The privilege checks, the profiler's throttle and the ASID commit in one hold,
+against `d86c91575`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | +1760 | +2992 |
+| text, production | +1728 | +2992 |
+| data and `usable_ram_start` | 0 | 0 |
+| bss | 0 | -8192, -4096 in production: alignment |
+
+Of the RPi5's text 1326 bytes are the larger EL0 probe in the provisioning
+container. One symbol grows: `profile_core_state`, 256 to 288 bytes, by a
+counter for each core. The six ids of a process moved from one part of its
+record to another; no record, pool or lifetime was added, so the pool
+measurement of an earlier review is reused. Adopted.
+
+## #2154 and #2513: queues for the scheduler and the tick (linked images)
+
+Ring queues for the Ready processes, timer wheels for the waits a deadline
+ends and for ITIMER_REAL, against `3017e8cce`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | +3380 | +3556 |
+| text, production | +2084 | +2212 |
+| data | +8 | +8 |
+| bss, `kernel.elf` | +4096 | +4096 |
+| `usable_ram_start` | 0 | 0 |
+
+One store is new, `process_queues`, 2808 bytes: 340 queue heads, a mask and a
+position for each of five wheels, and the count that orders the Ready ones.
+`tick_wake_store` shrinks by 32 bytes and `kernel_idle_starvation` grows by 32.
+A `ProcessRecord` grows by 40 bytes to 2824: two pairs of links with the queue
+they are in, and its place in the Ready order. A 16 KiB chunk holds five
+records as before, so no process costs a page more. No pool, no lifetime and
+no allocation is added: a queue is made of links in records that exist, and a
+record leaves its queues before it leaves the pool. Adopted.
+
+## stack-kernel-6: the kernel line on the compiler line, and slices of io storage (object comparison)
+
+The join has the kernel sources of #2151, #2212, #2026, #2154 and #2513 and
+the compiler and the two zeroed evidence slots of the Issue 945 group. Their
+reviews above were measured on either line and are reused: the changes touch
+different functions, and the test-only text on the joined tree is the sum of
+both (955 symbols and 172316 bytes on QEMU, 953 and 171816 on the RPi5). The
+repairs of #2522 and #2499 are verdicts of the compiler: main.o of the QEMU
+kernel and of the RPi5 is byte-identical with the compiler before and after
+them. The compiler allocates 903.5 M words for the QEMU kernel, 903.4 M before
+the repairs, and 999.3 M for the RPi5, 999.2 M before. Adopted.
+
+## #1738 and #1737: an ASID rollover without a world stop (linked images)
+
+Each core's running number and the numbers kept back, against `b6f4e48af`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | -3408 | -3376 |
+| text, production | -2972 | -3012 |
+| data | -48 | -48 |
+| bss, `kernel.elf` | 0 | 0 |
+| bss, production | 0 | +4096: alignment |
+| `usable_ram_start`, `kernel.elf` | 0 | 0 |
+| `usable_ram_start`, production | -32768 | 0 |
+
+`asid_cell` grows by 64 bytes, to 96: two words for each of four cores. An
+install copies the 88-byte state on the kernel stack in place of 24. The retry
+loops, the back-off, five counters and two injection words are gone. No pool, no
+lifetime and no allocation is added. A rollover keeps at most four of 65,534
+numbers from use for a generation. Adopted.
+
+## #2263, #1761, #2229 and #1426: counted readers and atomic pool words (linked images)
+
+Against `8cacb03ed`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | +956 | +1100 |
+| text, production | -4 | +244 |
+| data | 0 | 0 |
+| bss | 0 | 0 |
+
+No storage, pool or lifetime is added. The test kernels grow by two boot checks
+(`scripts/test_production_delta.tsv`). A pool operation has an acquire load for
+each slot word it looks at, where it had a plain one. Adopted.
+
+## stack-kernel-7: the compiler and kernel lines on main with block groups and getrandom (linked images)
+
+The whole join against `a713598cf` (linked images, `scripts/space_delta.py`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +2856 | +5720 |
+| text, production | +840 | +3632 |
+| data | -40 | -40 |
+| bss, `kernel.elf` | +4096 | -4096 |
+| bss, production | +4096 | 0 |
+| `usable_ram_start`, `kernel.elf` | +32768 | 0 |
+
+The storage is that of the reviews above: `process_queues` with 2808 bytes,
+`asid_cell` larger by 64, the retry counters of the rollover gone. No symbol is
+new to the join itself. A `ProcessRecord` is 40 bytes larger, and a chunk still
+holds five. On the RPi5, 2581 bytes of the text are the USB provisioning image.
+The bss moves by whole pages of alignment, and the end of the QEMU test image
+crosses one 32 KiB step. The fixture disk keeps its 8 MiB: `/pad` gives 8 blocks
+to the test programs. Adopted.

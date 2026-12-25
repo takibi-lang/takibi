@@ -506,7 +506,11 @@ entries below that date are history, left as written.
   each accepted record's commit and rejects a batch that crosses a reset.
   `kernel_process_crash_trace_reset` clears slots on all CPUs. Its boot and
   probe callers rely on boot ordering to exclude ordinary writers during
-  reset. The reset API carries no `MachineStopped` witness.
+  reset. The reset API carries no `MachineStopped` witness; since #1513 the
+  compiler refuses a caller outside the boot (the process-execution-reset-callers
+  row of `scripts/allowed_callers.tsv`), and the ring's boot probe checks that a
+  record being rewritten is left out and that nothing is read across a reset
+  (#1426).
   `execution_state` also has readers outside a stop: the protocol
   observation under the run lock and the logger's stack owner.
 - 2026-11-07: enum-valued atomics (GitHub issue #1159, rule 2 of the

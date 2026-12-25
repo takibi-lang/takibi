@@ -271,6 +271,7 @@
    "scripts/run_kernel_shell_qemu.sh",
    "scripts/run_kernel_shell_qemu_smoketest.py",
    "scripts/run_kernel_shell_rpi5.sh",
+   "scripts/run_kernel_sleepers_qemutest.py",
    "scripts/run_kernel_stack_overflow_qemutest.sh",
    "scripts/run_kernel_uart_driver.py",
    "scripts/run_kernel_uart_wake_qemutest.sh",

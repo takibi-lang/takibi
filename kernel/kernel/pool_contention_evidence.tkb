@@ -148,6 +148,7 @@ private fn contention_hold() -> RegionHeld(ContentionItem) !{unsafe} {
         RegionPoolAlloc(ContentionItem)::Full => {}
         RegionPoolAlloc(ContentionItem)::Exhausted => {}
         RegionPoolAlloc(ContentionItem)::Allocated(slot) => {
+            region_slot_zero(slot);
             held = region_hold(guard, slot);
         }
     }

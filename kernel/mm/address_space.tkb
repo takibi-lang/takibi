@@ -148,11 +148,34 @@ private fn address_space_active_slot_here() -> usize {
 }
 
 // Installs a root's tables on this CPU and records which root it is.
-private fn address_space_install_here(l1_physical: usize, asid: usize,
-                                      slot: usize) {
+//
+// GitHub issue #402: this is the one moment a process's root may take an ASID,
+// the moment it is about to run. GitHub issue #1738: the number is chosen,
+// noted as the one this core runs under and written to TTBR0_EL1 in one hold,
+// so every rollover sees either the core's old number or its new one. Root 0's
+// number is never handed out, so no rollover has to know who runs under it.
+//
+// The backing takes the number after the hold, whose lock nests no other. A
+// rollover in between only makes the stamp old, which the next activation
+// sees. No other core activates this root meanwhile: it is one process's, and
+// the caller holds that process as Running.
+private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists[slot]) {
+    let mut backing: AddressSpaceBacking = evidence.value;
     preempt_off (cpu) {
-        mmu_activate_root(l1_physical, asid);
-        address_space_active[cpu].slot = slot;
+        let mut fresh: bool = false;
+        if (evidence.slot == 0) {
+            mmu_activate_root(backing.l1_physical, backing.asid);
+        } else {
+            let (hold, number, generation) = asid_install_begin(
+                cpu, backing.asid, backing.asid_generation);
+            mmu_activate_root(backing.l1_physical, number);
+            asid_install_end(hold);
+            fresh = generation != backing.asid_generation;
+            backing.asid = number;
+            backing.asid_generation = generation;
+        }
+        address_space_active[cpu].slot = evidence.slot;
+        if (fresh) { address_space_backing_write(evidence, backing); }
     }
 }
 
@@ -745,8 +768,7 @@ fn address_space_stopped_pool_busy_probe() -> bool !{unsafe} {
 // and is given one at its first activation, which is the lifetime Linux
 // gives an mm -- and, more to the point, the only moment at which handing
 // out a number is safe once numbers are recycled by rollover. See
-// asid_assign's own comment for what assigning at creation time would
-// alias.
+// asid_install_begin for the hold that makes it safe.
 private fn address_space_record_backing(
         evidence: borrow AddressSpaceBackingExists[slot],
         run: sink PageRunOwner[root_run]) {
@@ -911,31 +933,10 @@ private fn address_space_ensure_tables(evidence: sink AddressSpaceBackingExists[
     }
 }
 
-// GitHub issue #402: the one moment a non-bootstrap root may take an ASID.
-// It is the moment it is about to run, and the moment the root that was running
-// stops -- which is what makes handing out a recycled number safe. A root
-// whose stamp is still the current generation keeps the number it has;
-// one that never had a number, or whose generation was left behind by a
-// rollover, is given a fresh one here.
-// GitHub issue #479: root 0 keeps the ASID it took before the MMU came on.
-// ASID 1 is permanently reserved by asid.tkb, so rollover never makes that
-// number available to another root and these shared fields never need a
-// cross-core write. Every other backing remains protected by its pool guard.
-private fn address_space_refresh_asid(
-        evidence: borrow AddressSpaceBackingExists[slot], backing: &mut AddressSpaceBacking) {
-    let slot: usize = evidence.slot;
-    if (slot == 0) { return; }
-    if (asid_generation_is_current(backing.asid_generation)) { return; }
-    let (value, generation) = asid_assign();
-    backing.asid = value;
-    backing.asid_generation = generation;
-    address_space_backing_write(evidence, *backing);
-}
-
-// The half of activation that may discover global ASID work. A scheduler can
-// reserve a Ready target under its run lock, release that lock, and call this
-// without having changed TTBR0 or the recorded current process. Prepared is
-// linear so every successful preparation must end in the matching commit.
+// The half of activation that can be refused: the root has to be live. A
+// scheduler reserves a Ready target under its run lock and calls this without
+// having changed TTBR0 or the recorded current process. Prepared is linear, so
+// every successful preparation must end in the matching commit or a cancel.
 // Entry-only root permission. The index is the retaining process allocation
 // generation (0 is the permanent boot root), not a reusable root-slot word.
 // Private entry adapters derive the root from that same authority; callers
@@ -967,7 +968,6 @@ linear struct AddressSpaceActivationPrepared[root: usize, source: usize] {
 
 must_use variant AddressSpaceActivationPrepareResult[source: usize] {
     Invalid;
-    RolloverNeeded;
     Prepared(exists root: usize. AddressSpaceActivationPrepared[root, source]);
 }
 
@@ -986,35 +986,16 @@ private fn address_space_prepare_held(held: borrow RootHeld[source], root: Addre
         return AddressSpaceActivationPrepareResult::Invalid;
     }
     let checked: usize = slot;
-    let evidence = match address_space_backing_read_checked(root) {
-        AddressSpaceBackingReady::Missing => {
-            address_space_backing_missing_note();
-            return AddressSpaceActivationPrepareResult::Invalid;
-        }
-        AddressSpaceBackingReady::Ready(value) => { value }
-    };
-    let mut backing: AddressSpaceBacking = evidence.value;
-    if (backing.live == false) {
+    if (address_space_backing_read_existing(root).live == false) {
         return AddressSpaceActivationPrepareResult::Invalid;
-    }
-    if (checked != 0 &&
-            asid_generation_is_current(backing.asid_generation) == false) {
-        match asid_assign_attempt() {
-            AsidAssignAttempt::RolloverNeeded => {
-                return AddressSpaceActivationPrepareResult::RolloverNeeded;
-            }
-            AsidAssignAttempt::Assigned(assignment) => {
-                let (value, generation) = assignment;
-                backing.asid = value;
-                backing.asid_generation = generation;
-                address_space_backing_write(evidence, backing);
-            }
-        }
     }
     return AddressSpaceActivationPrepareResult::Prepared(
         address_space_activation_prepared_new(held, checked, root));
 }
 
+// Invalid is a root that is not live. A number that a rollover made void is no
+// refusal (GitHub issues #2026, #1737): the install takes a new one, whatever
+// the other cores do.
 must_use variant AddressSpaceActivationCommitResult {
     Invalid;
     Activated(AddressSpaceRoot);
@@ -1033,16 +1014,18 @@ private fn address_space_commit_held(held: borrow RootHeld[source],
     if (address_space_root_key_valid(slot) == false) {
         return AddressSpaceActivationCommitResult::Invalid;
     }
-    let checked: usize = slot;
-    let mut backing: AddressSpaceBacking = address_space_backing_read_existing(root);
-    if (backing.live == false) {
-        return AddressSpaceActivationCommitResult::Invalid;
+    match address_space_backing_read_checked(root) {
+        AddressSpaceBackingReady::Missing => {
+            address_space_backing_missing_note();
+            return AddressSpaceActivationCommitResult::Invalid;
+        }
+        AddressSpaceBackingReady::Ready(evidence) => {
+            if (evidence.value.live == false) {
+                return AddressSpaceActivationCommitResult::Invalid;
+            }
+            address_space_install_here(evidence);
+        }
     }
-    if (checked != 0 &&
-            asid_generation_is_current(backing.asid_generation) == false) {
-        return AddressSpaceActivationCommitResult::Invalid;
-    }
-    address_space_install_here(backing.l1_physical, backing.asid, checked);
     return AddressSpaceActivationCommitResult::Activated(root);
 }
 
@@ -1050,17 +1033,12 @@ fn address_space_cancel_activation(
         prepared: sink AddressSpaceActivationPrepared[root, source]) {}
 
 private fn address_space_activate_held(held: borrow RootHeld[source], root: AddressSpaceRoot) {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot)) {
-        let checked: usize = slot;
+    if (address_space_root_key_valid(root.slot)) {
         match address_space_backing_read_checked(root) {
             AddressSpaceBackingReady::Missing => { address_space_backing_missing_note(); }
             AddressSpaceBackingReady::Ready(evidence) => {
-                let mut backing: AddressSpaceBacking = evidence.value;
-                if (backing.live) {
-                    address_space_refresh_asid(evidence, &backing);
-                    address_space_install_here(backing.l1_physical,
-                                               backing.asid, checked);
+                if (evidence.value.live) {
+                    address_space_install_here(evidence);
                     return;
                 }
             }
@@ -1068,10 +1046,10 @@ private fn address_space_activate_held(held: borrow RootHeld[source], root: Addr
     }
     // Root 0 is permanently retained as the bootstrap/fallback root, so an
     // invalid or already-released slot never reaches TTBR0_EL1.
-    let fallback: usize = 0;
-    let mut fallback_backing: AddressSpaceBacking = address_space_backing_read_existing(address_space_boot_root());
-    address_space_install_here(fallback_backing.l1_physical,
-                               fallback_backing.asid, 0);
+    match address_space_backing_read_checked(address_space_boot_root()) {
+        AddressSpaceBackingReady::Missing => { address_space_backing_missing_note(); }
+        AddressSpaceBackingReady::Ready(evidence) => { address_space_install_here(evidence); }
+    }
 }
 
 // Public entries never accept a root reconstructed from a stored word.
@@ -2591,15 +2569,9 @@ fn process_address_space_probe() -> bool !{unsafe} {
 // every stamp from before the rollover goes stale, and no assignment ever
 // fails.
 //
-// It lives here rather than in kernel/mm/asid.tkb because of
-// its last step, which is not tidiness: if a non-bootstrap root is running,
-// rollover leaves its stamp behind and makes its number assignable. Every
-// production rollover happens inside a switch and therefore ends with the
-// incoming root taking a current number by construction; a probe that rolls
-// over from outside a switch has to put the running root back on the CPU
-// itself. Root 0 instead keeps reserved ASID 1. Activation is this file's to do.
-const ASID_ROLLOVER_STOP_SPINS: usize = 10000000;
-
+// It lives here rather than in kernel/mm/asid.tkb because its last step puts
+// the running root back on the CPU under a number of the new generation, as
+// the next activation of any running process does.
 #[test_only]
 fn address_space_asid_rollover_probe() -> bool {
     let bits: usize = asid_width_bits();
@@ -2610,10 +2582,9 @@ fn address_space_asid_rollover_probe() -> bool {
     let mut expected_last: usize = 0xFF;
     if (bits == 16) { expected_last = 0xFFFF; }
     if (last != expected_last) { return false; }
-    let generation_before: usize = asid_current_generation();
-    let rollovers_before: usize = asid_rollover_count_value();
-    if (asid_generation_is_current(generation_before) == false) { return false; }
-    if (asid_generation_is_current(0)) { return false; }
+    let (generation_before, next_before, rollovers_before) = asid_counters();
+    // A stamp of 0 is "never assigned", so no generation is 0.
+    if (generation_before == 0) { return false; }
 
     let mut previous: usize = 0;
     let mut ok: bool = true;
@@ -2622,53 +2593,31 @@ fn address_space_asid_rollover_probe() -> bool {
     // One full generation of assignments is enough to cross the edge from
     // wherever boot left the counter, whatever that was.
     while (steps <= last + 1 && rolled == false) {
-        match asid_assign_attempt() {
-            AsidAssignAttempt::Assigned(assignment) => {
-                let (value, generation) = assignment;
-                if (value == 0 || value > last) { ok = false; }
-                if (generation == generation_before) {
-                    if (value <= previous) { ok = false; }
-                } else {
-                    if (generation != generation_before + 1) { ok = false; }
-                    if (value != 2) { ok = false; }
-                    rolled = true;
-                }
-                previous = value;
-            }
-            AsidAssignAttempt::RolloverNeeded => {
-                // Core 1 is already online here. Use the production stop
-                // controller with its full participant set so this exercises real
-                // SGIs and acknowledgements on both QEMU and RPi5.
-                match world_stop_machine_begin(ASID_ROLLOVER_STOP_SPINS) {
-                    MachineStopResult::Busy => { ok = false; }
-                    MachineStopResult::Partial(partial) => {
-                        machine_stop_partial_release(
-                            partial, &kernel_world_stop);
-                        ok = false;
-                    }
-                    MachineStopResult::Complete(stopped) => {
-                        if (asid_rollover_stopped(stopped) == false) {
-                            ok = false;
-                        }
-                        machine_stop_release(stopped, &kernel_world_stop);
-                    }
-                }
-            }
+        let (value, generation) = asid_assign();
+        if (value == 0 || value > last) { ok = false; }
+        if (generation == generation_before) {
+            if (value <= previous) { ok = false; }
+        } else {
+            if (generation != generation_before + 1) { ok = false; }
+            // 2 is the first; a running number is passed over.
+            if (value < 2 || value > 2 + KERNEL_MAX_CORES) { ok = false; }
+            rolled = true;
         }
+        previous = value;
         steps = steps + 1;
     }
     if (rolled == false) { ok = false; }
-    if (asid_rollover_count_value() != rollovers_before + 1) { ok = false; }
     // A stamp from before is exactly what makes a live address space ask
     // for a new number instead of trusting the one it holds.
-    if (asid_generation_is_current(generation_before)) { ok = false; }
+    let (generation_after, next_after, rollovers_after) = asid_counters();
+    if (rollovers_after != rollovers_before + 1) { ok = false; }
+    if (generation_after == generation_before) { ok = false; }
 
     let active_before: usize = address_space_active_slot_here();
     match process_running_here() {
         ProcessRunningHere::Idle => {
             match address_space_prepare_boot_activation() {
                 AddressSpaceActivationPrepareResult::Invalid => { ok = false; }
-                AddressSpaceActivationPrepareResult::RolloverNeeded => { ok = false; }
                 AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                     match address_space_commit_boot_activation(prepared) {
                         AddressSpaceActivationCommitResult::Invalid => { ok = false; }
@@ -2682,7 +2631,6 @@ fn address_space_asid_rollover_probe() -> bool {
         ProcessRunningHere::Running(current) => {
             match address_space_prepare_current_activation(current) {
                 AddressSpaceActivationPrepareResult::Invalid => { ok = false; }
-                AddressSpaceActivationPrepareResult::RolloverNeeded => { ok = false; }
                 AddressSpaceActivationPrepareResult::Prepared(prepared) => {
                     match address_space_commit_current_activation(current, prepared) {
                         AddressSpaceActivationCommitResult::Invalid => { ok = false; }
@@ -2697,8 +2645,7 @@ fn address_space_asid_rollover_probe() -> bool {
     }
     let active: usize = address_space_active_slot_here();
     let mut running: AddressSpaceBacking = address_space_backing_read_existing(scheduled_process_address_space_root_of(root_slot_of_key(active)));
-    if (active != 0 &&
-        asid_generation_is_current(running.asid_generation) == false) {
+    if (active != 0 && running.asid_generation != generation_after) {
         ok = false;
     }
     if (running.asid == 0 || running.asid > last) { ok = false; }
