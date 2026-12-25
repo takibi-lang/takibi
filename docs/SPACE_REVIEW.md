@@ -2935,3 +2935,18 @@ install copies the 88-byte state on the kernel stack in place of 24. The retry
 loops, the back-off, five counters and two injection words are gone. No pool, no
 lifetime and no allocation is added. A rollover keeps at most four of 65,534
 numbers from use for a generation. Adopted.
+
+## #2263, #1761, #2229 and #1426: counted readers and atomic pool words (linked images)
+
+Against `8cacb03ed`.
+
+| | QEMU | RPi5 |
+| --- | --- | --- |
+| text, `kernel.elf` | +956 | +1100 |
+| text, production | -4 | +244 |
+| data | 0 | 0 |
+| bss | 0 | 0 |
+
+No storage, pool or lifetime is added. The test kernels grow by two boot checks
+(`scripts/test_production_delta.tsv`). A pool operation has an acquire load for
+each slot word it looks at, where it had a plain one. Adopted.
