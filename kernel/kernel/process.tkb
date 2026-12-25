@@ -13937,6 +13937,23 @@ fn kernel_process_crash_trace_ring_probe() -> bool {
                 ok = false;
             }
         }
+        // GitHub issue #1426: a reader on another core has no stop to stand
+        // on, only these two words. A record being rewritten (commit 0) is
+        // left out, and nothing is read across a reset (odd generation).
+        let newest: usize = kernel_crash_trace_slot(kernel_crash_trace_cpu(), 18);
+        let commit: *AtomicWord = &kernel_crash_trace[
+            newest * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+            KERNEL_PROCESS_TRACE_SEQUENCE_WORD];
+        let committed: usize = atomic_word_load(commit);
+        atomic_word_store(commit, 0);
+        if (kernel_process_crash_trace_copy(copied) !=
+                KERNEL_CRASH_TRACE_EVENTS - 1) { ok = false; }
+        atomic_word_store(commit, committed);
+        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+        if (kernel_process_crash_trace_copy(copied) != 0) { ok = false; }
+        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+        if (kernel_process_crash_trace_copy(copied) !=
+                KERNEL_CRASH_TRACE_EVENTS) { ok = false; }
     }
     kernel_process_execution_reset();
     kernel_process_trace_disable();
