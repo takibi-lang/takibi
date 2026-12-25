@@ -2,11 +2,11 @@
   "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "ddebb4acfe3b26a5b5c49cf0a005220e979fc7b3ab545f010a8f15a41513efad",
-  "workload": "Pull requests #2532, #2533 and #2534 joined: private file mappings in a 64 MiB region, the stack of a dynamic program and the CPython canary. The linked QEMU and RPi5 kernels against those of 808e9e595, and the pool line of the QEMU boot log.",
+  "source_sha256": "2a538faff4b16af983bbbe91eca47c7a9be9abbf5fbb47d3aeead7fe39fc8942",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 04e73802: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). stack-kernel-7, the join of stack-kernel-6 and issue-1761 with main: the linked QEMU and RPi5 kernels against those of a713598cf.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. Text grows by 2.3 KiB on QEMU; data, BSS and usable_ram_start do not change. The mmap record of a process grows from 512 to 4096 bytes, three to a 16 KiB chunk, and a file mapping copies each page; #2370 and #1406 replace both.",
+  "assessment": "Accepted. Production text grows by 840 bytes on QEMU and 3632 on the RPi5, of which 2581 are the USB provisioning image. The one new store is process_queues, 2808 bytes; asid_cell grows by 64 and data falls by 40. No page pool, allocation class or lifetime is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
