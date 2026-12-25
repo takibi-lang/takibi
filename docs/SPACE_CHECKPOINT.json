@@ -2,11 +2,11 @@
   "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "96d0137ce65ee92028715b65187f61110d381e6b28a869067f7653863a04fe1c",
-  "workload": "Pull requests #2543 to #2547 merged on 87c8df5ed: the linked QEMU and RPi5 kernels against those of 87c8df5ed.",
+  "source_sha256": "6a40d8732db41a8dda106fab398512165b8921958adeb57b0e17dca016e0357a",
+  "workload": "Pull requests #2548 and #2552 to #2558 merged on 5f3b35b3b: the linked QEMU and RPi5 kernels against those of 5f3b35b3b.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. Production text grows by 4188 bytes on QEMU and 1508 on the RPi5, where the USB provisioning image shrinks by 2713. Data, bss and usable_ram_start do not move. No page pool, allocation class or lifetime is added.",
-  "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted as a stopgap until the page cache of #2369. A static store of disk blocks takes 16.25 MiB of bss on both arm64 kernels, and usable_ram_start moves up by 0x1040000 on QEMU and 0x1080000 on the RPi5. Production text grows by 11444 bytes on QEMU and 21900 on the RPi5, 10198 of these the USB provisioning image. The record lock table adds 3088 bytes.",
+  "next_trigger": "The page cache of #2369, or the next kernel change that adds storage, an allocation class or a feature."
 }

@@ -2987,3 +2987,30 @@ by about as much as QEMU's. No data symbol, pool or lifetime is new. A user
 write range holds one more word, the branch table that its check looked up. A
 pselect6 has three sets of 128 bytes on the stack of its scan, and a fourth
 when its timeout expires. Adopted.
+
+## Pull requests #2548 and #2552 to #2558: the block store, exec's environment and file calls (linked images)
+
+Against `5f3b35b3b` (`scripts/space_delta.py`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +11888 | +21948 |
+| text, production | +11444 | +21900 |
+| data | +16 | +16 |
+| bss, `kernel.elf` | +17039360 | +17285120 |
+| `usable_ram_start` | +0x1040000 | +0x1080000 |
+
+Nearly all of it is `block_store`, 17039368 bytes: 16 MiB of whole disk blocks
+and 256 KiB of names and use times. It is static, so the page allocator has
+16.25 MiB less on QEMU and 16.5 MiB less on the RPi5 from boot on, whether a
+program reads files or not. That is 1/64 of the memory QEMU gives the kernel.
+For it the second start of CPython's REPL makes 2740 device reads and not 19820
+(the pull request's numbers, not measured again here). The page cache of #2369
+takes its place. riscv32 keeps nothing in it, but its one set of eight blocks
+is still linked there.
+
+`file_lock_cell` is 3088 bytes, 64 record locks for the whole system. On the
+RPi5, 10198 bytes of the text are the USB provisioning image. An exec's
+environment uses the page that the exec already owns; the new image's first
+stack page has room for 3456 bytes of strings and vectors, and what a program
+does not use goes back to its stack. Adopted, as a stopgap.
