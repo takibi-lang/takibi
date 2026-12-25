@@ -34433,8 +34433,9 @@ fn f() !{unsafe} {
     RegionTyped(W)::Typed(r) => { region_release(r); }
   }
 }|} call in
-  [ each "bytes cast to a pointer" (fun row w ~bytes ~zero:_ ~publish:_ ->
-      cell "cast" bytes "#772" row (w ^ "fn f(p: *u8) { let q = p as *W; }"));
+  [ each "bytes cast to a pointer" (fun row w ~bytes ~zero:_ ~publish ->
+      cell "cast" (bytes && not publish) (if publish then "#2391" else "#772") row
+        (w ^ "fn f(p: *u8) { let q = p as *W; }"));
     each "writable byte view" (fun row w ~bytes ~zero:_ ~publish ->
       cell "view" (bytes && not publish) (if publish then "#2237" else "#794") row
         (w ^ "fn f(p: &mut W) { let b = p as []u8; }"));
@@ -46204,7 +46205,10 @@ fn main() -> i32 {
   let v = guarded_ref(k, rec.arr)[1];
   give(k);
   return v as i32;
-}|}, Some "'rec.arr[1]' is written here while the exclusive borrow of 'rec.arr[0.";
+}|}, Some "a guarded_ref array becomes a slice only as";
+      "a plain slice parameter", {|fn look(s: []const u8) -> usize { return s.len; }
+fn f() { let g = take(); let n = look(guarded_ref(g, rec.arr)[0..<4]); give(g); }|},
+        Some "a guarded_ref array becomes a slice only as";
       "bound, used only under guard", {|fn f() { let g = take(); let s = guarded_ref(g, rec.arr)[0..<4]; s[1] = 9; give(g); }|}, Some "a guarded_ref array becomes a slice only as";
       "borrowed", {|fn put(s: borrow [u8; 4..]) { s[0] = 1; }
 fn f() { let g = take(); put(guarded_ref(g, rec.arr)[0..<4]); give(g); }|}, None;
@@ -46652,6 +46656,196 @@ let exact_constant_tests =
       "the size of a generic instance in a const", "const N: usize = sizeof(Maybe(u8));",
         Some "write `sizeof` in a function (GitHub issue #2438)";
       "control: in a function", "fn f() -> usize { return sizeof(Maybe(u8)); }", None ];
+  ]
+
+(* GitHub issue #2519: a constant's name is no static name. *)
+let constant_index_tests =
+  issue 2519 ~before:{|const SIZE: usize = 8;
+linear struct T[n: usize] { private id: usize @ n; }
+affine struct U[n: usize] { private id: usize @ n; }|} ~after:"" [
+    "a parameter", "fn f(t: sink T[SIZE]) { let c = t.id; }", Some "'SIZE' is a constant";
+    "a borrowed parameter", "fn f(t: borrow U[SIZE]) {}", Some "'SIZE' is a constant";
+    "a singleton", "fn f(i: usize @ SIZE) {}", Some "'SIZE' is a constant";
+    "in arithmetic", "fn f(t: sink U[k + SIZE]) {}", Some "'SIZE' is a constant";
+    "an extern fn", "extern fn f(t: borrow U[SIZE]);", Some "'SIZE' is a constant";
+    "a result", "extern fn f(i: usize @ k) -> U[SIZE];", Some "'SIZE' is a constant";
+    "a constant above 2^62", "const BIG: u64 = 0xFFFFFFFFFFFFFFFF;\nfn f(i: u64 @ BIG) {}",
+      Some "'BIG' is a constant";
+    "a constant declared later", "fn f(i: usize @ LATE) {}\nconst LATE: usize = 1;",
+      Some "'LATE' is a constant";
+    "a struct's own parameter", "affine struct V[SIZE: usize] { private id: usize @ SIZE; }",
+      Some "'SIZE' is a constant";
+    "a view's own parameter", "affine view V[SIZE: usize];", Some "'SIZE' is a constant";
+    "a variant's own parameter", "variant V[SIZE: usize] { A(U[SIZE]); B; }",
+      Some "'SIZE' is a constant";
+    "exists in a payload", "variant V { A(exists SIZE: usize. U[SIZE]); B; }",
+      Some "'SIZE' is a constant";
+    "control: the number", "fn f(t: sink T[8]) { let c = t.id; }", None;
+    "control: a new name", "fn f(t: sink T[size]) { let c = t.id; }", None;
+    "control: the constant in an array and a bound",
+      "fn f(t: borrow U[n], i: {0..<SIZE as usize}) -> u8 { let mut a: [u8; SIZE]; \
+       for k in 0..<SIZE { a[k] = 0; } return a[i]; }", None;
+  ]
+  @ [ Alcotest.test_case "#2519 control: a protocol whose count is a constant" `Quick (fun () ->
+        let source = "const RING_BYTES: usize = 64;
+          protocol Ring[inst: usize] retains region(u8)[b, RING_BYTES] {
+            state Ready access write; init Ready; property disjoint; model cells 2; }" in
+        let program, generated = Protocol_decl.extract (parse source) in
+        ignore program;
+        if generated = [] then Alcotest.fail "nothing generated") ]
+
+(* GitHub issue #2104: an affine value is read once, or not at all. *)
+let owner_memory_tests =
+  issue 2104 ~before:{|affine opaque struct Tok;
+struct Holder { t: *Tok; n: usize; }
+struct Outer { h: Holder; n: usize; }
+let mut byte: u8;
+let mut g: *Tok;
+let mut gh: Holder;
+let mut cells: [*Tok; 2];
+extern fn release(t: sink *Tok);
+extern fn look(t: borrow *Tok);
+fn make() -> *Tok { return &byte as *Tok; }|} ~after:"" [
+    "a global", "fn f() { g = make(); release(g); release(g); }",
+      Some "'g' cannot be moved out of a global";
+    "a global once", "fn f() { release(g); }", Some "'g' cannot be moved out of a global";
+    "a field of a global", "fn f() { release(gh.t); }",
+      Some "'gh.t' cannot be moved out of a global";
+    "an element of a global", "fn f() { release(cells[0]); }",
+      Some "'cells[0]' cannot be moved out of an array or slice element";
+    "a copy of a global struct", "fn f() { let mut h: Holder = gh; release(h.t); }",
+      Some "'gh' cannot be moved out of a global";
+    "from global to global", "fn f() { g = gh.t; }", Some "'gh.t' cannot be moved out";
+    "returned from a global", "fn f() -> *Tok { return g; }", Some "'g' cannot be moved out";
+    "an element of a slice",
+      "fn f(s: []*Tok) { if (s.len > 0) { release(s[0]); release(s[0]); } }",
+      Some "'s[0]' cannot be moved out of an array or slice element";
+    "through a reference", "fn f(h: &Holder) { release(h.t); release(h.t); }",
+      Some "'h.t' cannot be moved out of what a pointer or reference leads to";
+    "through a mutable reference", "fn f(h: &mut Holder) { release(h.t); }",
+      Some "'h.t' cannot be moved out of what a pointer or reference leads to";
+    "through a raw pointer", "fn f(h: *Holder) { release(h.t); }",
+      Some "'h.t' cannot be moved out of what a pointer or reference leads to";
+    "a copy of a referenced struct",
+      "fn f(h: &Holder) { let mut x: Holder = *h; release(x.t); }",
+      Some "cannot be moved out of what a pointer or reference leads to";
+    "a literal", "fn f() { let t = make(); let mut h: Holder = { t, 1 }; release(t); release(h.t); }",
+      Some "'t' was already consumed";
+    "a struct copy", "fn f() { let mut a: Holder = { make(), 1 }; let mut b: Holder = a; \
+       release(a.t); release(b.t); }", Some "'a.t' was already taken out";
+    "a struct by value", "fn use_(h: Holder) { release(h.t); }\n\
+       fn f() { let mut a: Holder = { make(), 1 }; use_(a); use_(a); }",
+      Some "'a.t' was already taken out";
+    "a field of a field twice",
+      "fn f() { let mut o: Outer = { { make(), 1 }, 2 }; release(o.h.t); release(o.h.t); }",
+      Some "'o.h.t' was already taken out";
+    "control: a field of a field",
+      "fn f() { let mut o: Outer = { { make(), 1 }, 2 }; release(o.h.t); }", None;
+    "control: stored and dropped", "fn f() { g = make(); g = make(); gh.t = make(); }", None;
+    "control: lent from memory",
+      "fn f(h: &Holder, s: []*Tok) { look(g); look(g); look(gh.t); look(cells[0]); look(h.t); \
+       if (s.len > 0) { look(s[0]); } }", None;
+    "control: a plain field beside it",
+      "fn f(h: &Holder) -> usize { return gh.n + h.n; }", None;
+    "control: a parameter and a local",
+      "fn f(t: *Tok) { let mut h: Holder = { t, 1 }; release(h.t); }", None;
+  ]
+
+(* GitHub issue #2251: the array of a lent element has one name. *)
+let lent_array_tests =
+  let source text = {|
+linear struct Tok[k: usize] { private id: usize; }
+private region let mut cells: [u8; 512] align(16);
+private let mut live: usize = 0;
+fn mk(x: usize @ g) -> Tok[g] { live = live + 1; let mut t: Tok[g] = { x }; return t; }
+fn end_(t: sink Tok[g]) { live = live - 1; }
+fn store(a: borrow slots(Tok)[b, n], i: usize @ k, t: sink Tok[g]) !{unsafe} {
+    if (i < places_count(a)) {
+        match place_put(a[i], t) { Place::Empty => {} Place::Full(o) => { end_(o); } }
+    } else { end_(t); }
+}
+fn lend(a: borrow slots(Tok)[b, n], i: usize @ k) !{unsafe} {
+    if (i < places_count(a)) { match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => {} } }
+}
+fn in_arm(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m], i: usize @ k) !{unsafe} {
+    if (i < places_count(a)) {
+        match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(z, 0, mk(2)); } }
+    }
+}
+fn forward(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(a, z, 0); }
+fn one_by_one(z: borrow slots(Tok)[c, m], a: borrow slots(Tok)[b, n]) !{unsafe} {
+    lend(a, 0); store(z, 0, mk(1)); lend(z, 0);
+}
+linear struct Holder[c: addr, c__off: usize, n: usize] { private s: slots(Tok)[c, n]; }
+fn held(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m], i: usize @ k) !{unsafe} {
+    if (i < places_count(a)) {
+        match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(h.s, 0, mk(2)); } }
+    }
+}
+extern fn outside(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m]);
+fn made() !{unsafe} {
+    let RegionOf(u8)::Taken(c) = region_of(cells) else { RegionOf(u8)::Gone => { return; } };
+    let SlotsFrom(Tok)::Made(a) = slots_from_bytes__Tok(c) else {
+        SlotsFrom(Tok)::Misaligned(k) => { region_release(k); return; } };
+    places_keep(a);
+}
+|} ^ text in
+  let lent = "are given one array of places ('" in
+  let refused name part text =
+    Alcotest.test_case ("#2251: " ^ name) `Quick (expect_region_error part (source text)) in
+  let accepted name text =
+    Alcotest.test_case ("#2251 control: " ^ name) `Quick (fun () ->
+      ignore (infer_regions (source text))) in
+  [ refused "both parameters" (lent ^ "a')")
+      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(a, a, 0); }";
+    refused "forwarded" "parameters 1 and 2 of 'forward' are given one array"
+      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { forward(a, a); }";
+    refused "forwarded by one parameter" "parameters 1 and 2 of 'in_arm' are given one array"
+      "fn f(z: borrow slots(Tok)[b, n]) !{unsafe} { in_arm(z, z, 0); }
+       fn g(z: borrow slots(Tok)[b, n]) !{unsafe} { f(z); }";
+    refused "an owner's array" (lent ^ "a')")
+      "fn f(a: sink slots(Tok)[b, n]) !{unsafe} { in_arm(a, a, 0); places_keep(a); }";
+    refused "a struct and the array in it" (lent ^ "h')")
+      "fn f(h: borrow Holder[c, c__off, n]) !{unsafe} { held(h, h.s, 0); }";
+    refused "the array in a struct twice" (lent ^ "h.s')")
+      "fn f(h: borrow Holder[c, c__off, n]) !{unsafe} { in_arm(h.s, h.s, 0); }";
+    refused "an extern function" "the callee may lend an element"
+      "fn f(a: borrow slots(Tok)[b, n]) { outside(a, a); }";
+    refused "control: the array's own name in the arm" "the arm cannot use 'a'"
+      "fn f(a: borrow slots(Tok)[b, n], i: usize @ k) !{unsafe} { if (i < places_count(a)) {
+         match place_borrow(a[i]) { Place::Empty => {} Place::Full(x) => { store(a, 0, mk(2)); } } } }";
+    accepted "two arrays" "fn f(a: borrow slots(Tok)[b, n], z: borrow slots(Tok)[c, m]) !{unsafe} {
+         in_arm(a, z, 0); forward(a, z); outside(a, z); }";
+    accepted "a callee that lends each alone"
+      "fn f(a: borrow slots(Tok)[b, n]) !{unsafe} { one_by_one(a, a); }";
+    accepted "one array and another struct"
+      "fn f(h: borrow Holder[c, c__off, n], a: borrow slots(Tok)[b, m]) !{unsafe} { held(h, a, 0); }";
+  ]
+
+(* GitHub issue #2391: protected storage out of plain bytes. *)
+let protected_cast_tests =
+  let mark = Some "makes protected storage out of other storage" in
+  issue 2391 ~before:{|struct no_copy Rec { a: usize; }
+struct publish Ev { seq: usize; a: usize; }
+private let mut lk: usize;
+struct Gr { private v: usize guarded_by(lk); w: usize; }
+struct Wrap { r: Rec; }
+struct Rows { r: [Rec; 2]; }
+struct Plain { a: usize; }
+let mut bytes: [u8; 64] align(8);|} ~after:"" [
+    "no_copy", "fn f(p: *u8) -> *Rec { return p as *Rec; }", mark;
+    "publish", "fn f(p: *u8) -> *Ev { return p as *Ev; }", mark;
+    "guarded_by", "fn f(p: *u8) -> *Gr { return p as *Gr; }", mark;
+    "in a field", "fn f(p: *u8) -> *Wrap { return p as *Wrap; }", mark;
+    "in an array", "fn f(p: *u8) -> *Rows { return p as *Rows; }", mark;
+    "an aligned pointer", "fn f(p: *align(8) u8) -> *align(8) Rec { return p as *align(8) Rec; }", mark;
+    "from another record", "fn f(p: *Plain) -> *Rec { return p as *Rec; }", mark;
+    "from the address of a variable", "fn f() -> *Rec { return &bytes as *Rec; }", mark;
+    "from one protected record to another", "fn f(p: *Rec) -> *Ev { return p as *Ev; }", mark;
+    "control: marked", "fn f(p: *u8) -> *Rec !{unsafe} { return unsafe { p as *Rec }; }", None;
+    "control: the same record", "fn f(p: *Rec, q: &Rec) -> *Rec { let r = q as *Rec; return p as *Rec; }", None;
+    "control: a plain record", "fn f(p: *u8) -> *Plain { return p as *Plain; }", None;
+    "control: a literal address", "fn f() -> *Rec { return 0x9000 as *Rec; }", None;
   ]
 
 let io_place_tests =
@@ -50098,6 +50292,10 @@ let named_groups_unisolated = [
   "value-rules", value_rule_tests;
   "pointer-forms", pointer_form_tests;
   "io-places", io_place_tests;
+  "constant-index", constant_index_tests;
+  "owner-memory", owner_memory_tests;
+  "lent-array", lent_array_tests;
+  "protected-cast", protected_cast_tests;
   "exact-constants", exact_constant_tests;
   "private-names", private_name_tests;
   "two-bindings", two_bindings_tests;

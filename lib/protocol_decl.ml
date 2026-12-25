@@ -1106,13 +1106,16 @@ let source_of ?bytes_field (d : protocol_decl) (p : t) : string =
       (pn, operation) in
   let fixed = Option.map string_of_int (Const_env.find n) in
   let count = Option.value fixed ~default:n in
-  let field_region = Printf.sprintf "region(%s)[%s, %s]" elem b n in
+  (* The owners' own index. The constant's name would read as its value,
+     which a static parameter does not have (GitHub issue #2519). *)
+  let own_count = if fixed = None then n else b ^ "__count" in
+  let field_region = Printf.sprintf "region(%s)[%s, %s]" elem b own_count in
   let region = Printf.sprintf "region(%s)[%s, %s]" elem b count in
   let base = [ b; b ^ "__off"; count ] in
   let base_params = [ b ^ ": addr"; b ^ "__off: usize" ]
                     @ (if fixed = None then [ n ^ ": usize" ] else []) in
   let base_args = [ b; b ^ "__off" ] @ (if fixed = None then [ n ] else []) in
-  let struct_params = [ b ^ ": addr"; b ^ "__off: usize"; n ^ ": usize" ] in
+  let struct_params = [ b ^ ": addr"; b ^ "__off: usize"; own_count ^ ": usize" ] in
   let state s = List.find (fun st -> st.s_name = s) p.states in
   let ty s args = Printf.sprintf "%s_%s[%s]" pn s (String.concat ", " (base @ args)) in
   let view w args = Printf.sprintf "%s_%s[%s]" pn w (String.concat ", " args) in

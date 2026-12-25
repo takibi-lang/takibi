@@ -1093,7 +1093,7 @@ private inline fn ext2_directory_path_with(slot: borrow Ext2Slot[0],
 }
 
 #[test_only]
-fn ext2_lookup_root(mount: borrow &Ext2Mount, name: []const u8)
+fn ext2_lookup_root(mount: borrow &Ext2Mount, name: borrow []const u8)
         -> Ext2LookupResult !{unsafe} {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
     let result: Ext2LookupResult = ext2_lookup_root_with(slot, mount, name);

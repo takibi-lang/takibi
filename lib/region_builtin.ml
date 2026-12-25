@@ -1658,6 +1658,9 @@ let region_bytes_used (prog : Ast.toplevel list) =
     contains "region_bytes_assume" || contains "RegionBytes"
     || contains "IoHandle__")
 
+(* The struct names of an array of places, in both of its forms. *)
+let place_array_prefixes = [ "places__"; "slots__" ]
+
 (* Whether a program names any region built-in at all -- a region,
    array of places, slots, pool or table type, or a claim -- so a build
    without --regions can say so up front instead of failing on an

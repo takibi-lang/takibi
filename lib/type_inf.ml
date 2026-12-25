@@ -4664,11 +4664,23 @@ let check_raw_claim_needs_unsafe senv eenv loc (src_ty : ty) (tgt : ty) =
       (match src_pointee with
        | None -> ()
        | Some sp ->
+           let protected_ t = no_copy_in_value_ty senv t <> None
+             || guarded_storage_in_ast senv [] (to_ast t) <> None
+             || contains_publish_value_ty senv t in
+           (* The other way needs the mark too (GitHub issue #2391): the record
+              would be used by its rules, and the owner of the bytes knows
+              none of them. *)
+           if protected_ p then
+             if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+             else raise (TypeError (loc, Printf.sprintf
+               "casting %s to %s makes protected storage out of other storage; \
+                its no_copy, guarded_by or publish rules do not bind who else \
+                uses these bytes; write `unsafe { ... as %s }` to mark it \
+                (GitHub issue #2391)"
+               (to_string src_ty) (to_string tgt) (to_string tgt)));
            (* A reinterpretation must not silently erase the protection that
               the bulk-access gate reads from the pointee's type. *)
-           if no_copy_in_value_ty senv sp <> None
-              || guarded_storage_in_ast senv [] (to_ast sp) <> None
-              || contains_publish_value_ty senv sp then
+           if protected_ sp then
              if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
              else raise (TypeError (loc,
                "erasing protected storage through a raw-pointer cast requires unsafe; its no_copy, guarded_by or publish boundary would be lost"));
@@ -8723,12 +8735,7 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                    | Ast.TypeSlice (_, _, Ast.SliceReadonly) -> false
                    | _ -> true))
              | Some (Ast.TypeBorrowMut _) -> mark_guarded_slice_arg arg; Some (arg, true)
-             | _ ->
-                 (* A subslice may also go to a plain slice parameter; what
-                    the callee keeps of it is a row of the borrow list. *)
-                 (match arg.desc with
-                  | Ast.SliceOf _ -> mark_guarded_slice_arg arg | _ -> ());
-                 None) (List.combine args modes) in
+             | _ -> None) (List.combine args modes) in
            check_guarded_slice_alias e.loc borrowed;
            let mutable_places = List.filter_map (fun ((arg : Ast.expr), mode) ->
              match mode, arg.desc with
@@ -12884,6 +12891,17 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     if not fits then raise (TypeError (loc, Printf.sprintf
       "static integer %d does not fit its declared sort" n))
   in
+  (* GitHub issue #2519: a new static name has no value, so `T[SIZE]` would
+     accept every index and not only the constant's. *)
+  let refuse_constant_as_static loc name =
+    if Const_env.mem name then raise (TypeError (loc, Printf.sprintf
+      "'%s' is a constant, and a static argument does not read it: here the \
+       name would bind a new static parameter, which any index matches; \
+       write the number, or use another name (GitHub issue #2519)" name)) in
+  (* A static parameter that a declaration names with its sort. *)
+  let bind_static loc name sort =
+    refuse_constant_as_static loc name;
+    validate_static_sort loc sort in
   let rec check_static_arg loc sort = function
     | Ast.StaticGlobal (name, use_loc) ->
         if sort <> Ast.TypeNamed "addr" then
@@ -12949,7 +12967,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   raise (TypeError (loc, Printf.sprintf
                     "static name '%s' would bind a new addr parameter that shadows the global '%s'; write '&%s' for the global, or rename the parameter"
                     name name name))
-              | None when !allow_implicit_static -> Hashtbl.add scope name sort
+              | None when !allow_implicit_static ->
+                  refuse_constant_as_static loc name; Hashtbl.add scope name sort
               | None -> raise (TypeError (loc, Printf.sprintf
                   "static name '%s' is not bound by this function signature or struct"
                   name))))
@@ -13086,7 +13105,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      it. Its binder is known in its body only. *)
   and validate_type_argument loc = function
     | Ast.TypeExists (name, sort, body) ->
-        validate_static_sort loc sort;
+        bind_static loc name sort;
         let saved = !validation_static_scope in
         let scope = match saved with
           | Some scope -> scope | None -> Hashtbl.create 4 in
@@ -13626,7 +13645,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let scope = Hashtbl.create 8 in
         let rec bind_all = function
           | Ast.TypeExists (name, sort, body) ->
-              validate_static_sort loc sort;
+              bind_static loc name sort;
               if Hashtbl.mem scope name then
                 raise (TypeError (loc, Printf.sprintf
                   "duplicate existential '%s' in let binding" name));
@@ -14101,7 +14120,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let owned = okind <> Ast.KindPlain in
         let scope = Hashtbl.create 8 in
         List.iter (fun (name, sort) ->
-          validate_static_sort sloc sort;
+          bind_static sloc name sort;
           if Hashtbl.mem scope name then
             raise (TypeError (sloc, Printf.sprintf
               "duplicate static parameter '%s' on struct '%s'" name sname));
@@ -14162,7 +14181,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 let inner = Hashtbl.copy scope in
                 let rec bind = function
                   | Ast.TypeExists (n, sort, body) ->
-                      validate_static_sort sloc sort;
+                      bind_static sloc n sort;
                       Hashtbl.replace inner n sort; bind body
                   | body -> body in
                 let body = bind ty in
@@ -14223,7 +14242,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            validation -- which is the entire point of declaring them. *)
         let param_seen = Hashtbl.create 8 in
         List.iter (fun (name, sort) ->
-          validate_static_sort vloc sort;
+          bind_static vloc name sort;
           if Hashtbl.mem param_seen name then
             raise (TypeError (vloc, Printf.sprintf
               "duplicate static parameter '%s' on variant '%s'" name vname));
@@ -14286,7 +14305,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                  seed_params scope;
                  let rec bind_all = function
                    | Ast.TypeExists (name, sort, body) ->
-                       validate_static_sort vloc sort;
+                       bind_static vloc name sort;
                        if Hashtbl.mem scope name then
                          raise (TypeError (vloc, Printf.sprintf
                            "duplicate existential '%s' in payload '%s::%s'"
@@ -14318,7 +14337,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.ViewDef (vname, _, params, _, vloc) ->
         let seen = Hashtbl.create 8 in
         List.iter (fun (name, sort) ->
-          validate_static_sort vloc sort;
+          bind_static vloc name sort;
           if Hashtbl.mem seen name then
             raise (TypeError (vloc, Printf.sprintf
               "duplicate static parameter '%s' on view '%s'" name vname));

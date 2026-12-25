@@ -1502,6 +1502,10 @@ fn slot_unlease(lease: sink SlotLease[n]) {}
 - `Name[n]` has the declared struct fields at runtime. Its static arguments
   do not add fields or ABI words. Unbound static names in function signatures
   are implicitly universally quantified and instantiated freshly per call.
+- The name of a constant is refused as a static name (GitHub issue #2519), in
+  a signature, in `exists` and as a declared static parameter. `T[SIZE]` would
+  bind a new name and accept every index, not only the constant's value. Write
+  the number.
 - Integer literals have their literal static identity. Reusing one immutable
   runtime variable preserves one hidden rigid identity; two independent
   unknown runtime expressions receive distinct identities. Slice 1 does not
@@ -1692,9 +1696,15 @@ allowing deliberate abandonment.
   be, when `h`'s field `t` has an affine pointer type. This closes a real
   hole: before Stage 3a, storing an affine handle in a struct field was
   legal but completely untracked (double-consuming the same field
-  compiled with no error). Any deeper or less direct access
-  (`f().t`, `arr[i].t`, `h.a.b`) still falls outside tracking -- these
-  have no stable syntactic identity in the current place analysis.
+  compiled with no error). A field of a field (`h.a.b`) is tracked the same
+  way.
+- **An owner is not moved out of other memory** (GitHub issue #2104). Reading
+  an affine value out of a global, an array or slice element, or a place
+  behind a reference or a pointer is an error, and so is a copy of a whole
+  struct that holds one: nothing would remember that the value is gone, and a
+  second read would give the same owner again. Such a value can be stored
+  there, lent to a `borrow` parameter, and dropped by a later store. To take it
+  out again, keep it in a local or in a field of a local.
   Two different local variables of the same struct type are always
   distinct paths (keyed by name, not a resolved address). LINEAR fields
   stay banned outright (see "Linear Opaque Structs" below) -- extending
@@ -2612,9 +2622,11 @@ to another call, no variable that names the place was written, and no put
 filled a place that may be the same one. The place is named by a global,
 fields, constants, variables, and calls of an accessor, a function whose result
 type names an index of a parameter (`record_of(owner).pin`). A place that is
-reached through a mutable global, or through a function without such a result
-type, has no name that can be proved. The
-exact rules are in [docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md), "The
+reached through a mutable global pointer (`rp.pin` with `let mut rp: *Rec;`),
+or through a function without such a result type, has no name that can be
+proved, also when nothing writes the pointer in between: a callee or another
+CPU could, and the name would then mean another record. Match both cases
+there. The exact rules are in [docs/OWNERSHIP_LIST.md](docs/OWNERSHIP_LIST.md), "The
 content of a place". Otherwise it is a type error,
 and the result has to be bound and matched as above. A `let` with a
 variant pattern and no `else` is accepted in no other form. The proof
@@ -5530,7 +5542,11 @@ fn touch(arr: borrow places(Node)[b, n], i: usize @ k) {
   a stable static (`i: usize @ k`) for a take and a put to name the same
   element.
 - In a place_borrow arm the array cannot be used; the element is restored
-  when the arm ends.
+  when the arm ends. The arm could still reach the array by another parameter,
+  so a call may not give one array, or a struct and an array in it, to two
+  parameters when the callee lends an element of one of them with place_borrow,
+  itself or in a function that it gives both to (GitHub issue #2251). A call
+  through a function pointer or of an `extern fn` is judged as if it did.
 - `places_keep(arr)` keeps an array for the rest of the program.
 - `slots(P)[b, n]` (second phase) is an array whose elements are places
   holding a stored value of a named linear indexed struct `P`: element
@@ -7156,6 +7172,10 @@ Currently gates these categories:
   source contains no_copy or guarded_by storage, or a publish record. This erases the type-level
   protection used by the bulk-access gate and requires an explicit trust
   boundary, even when the source's value bits have no restricted pattern.
+- The same cast in the other direction (GitHub issue #2391): a pointer,
+  reference or slice cast to a raw pointer to a different type that contains
+  such storage. Whoever else uses the bytes does not follow the record's
+  rules. A literal address keeps the rule for literal addresses.
 
 An integer, a `bool` or a pointer cannot be cast to a function pointer, a
 variant, an array or a struct at all, inside `unsafe` either (GitHub issue
