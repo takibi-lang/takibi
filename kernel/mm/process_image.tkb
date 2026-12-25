@@ -2852,11 +2852,29 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
             heap_start, heap_limit
         };
         process_image_set_active_page_count(root, evidence, mapped);
+        // GitHub issue #2080: growth starts below the pages mapped here.
+        process_image_set_stack_lowest_leaf_table(root, evidence,
+            process_stack_top_page() - (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1));
         process_image_set_stack_growth_active(root, evidence, true);
         return ProcessImagePairProbeResult::Ready(pages);
     }
     process_image_cleanup_root(target, reservation);
     return ProcessImagePairProbeResult::Invalid;
+}
+
+// GitHub issue #2080: a fault three pages below the stack that exec mapped
+// maps all three.
+#[test_only]
+inline fn process_image_pair_stack_grows(pages: borrow ProcessImagePages[image]) -> bool {
+    let mut target: AddressSpaceRoot = pages.root;
+    let lowest: usize = process_stack_top_page() -
+        (PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1);
+    return process_image_pte_read(target, lowest) != 0 &&
+           process_image_pte_read(target, lowest - 1) == 0 &&
+           process_image_handle_translation_abort(target, UserFaultKind::MissingLeaf,
+               USER_TEXT_VA + (lowest - 3) * PAGE_SIZE) &&
+           process_image_pte_read(target, lowest - 3) != 0 &&
+           process_image_pte_read(target, lowest - 1) != 0;
 }
 
 // Map a dynamic application/interpreter pair whose two backing files both
