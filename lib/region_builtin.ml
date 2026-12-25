@@ -1425,7 +1425,7 @@ private inline fn pool_generation_word(word: usize) -> *usize !{unsafe} {
 }
 
 private inline fn pool_generation_store(word: usize, generation: usize) !{unsafe} {
-    if (sizeof(usize) == 4) { *pool_generation_word(word) = generation; }
+    if (sizeof(usize) == 4) { unsafe { *pool_generation_word(word) = generation; } }
 }
 
 private inline fn pool_slot_load(chunk: usize, i: usize) -> usize !{unsafe} {

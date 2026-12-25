@@ -198,7 +198,7 @@ fn region_pool_line() -> []const u8 !{unsafe} {
     // exists yet, so nothing issued before is contradicted.
     static_assert(sizeof(RegionPool(PoolNode)) == sizeof(PoolCounterPlant), "the counter is the third word");
     let plant: *PoolCounterPlant = unsafe { (&pool_last) as *PoolCounterPlant };
-    plant.words[2] = POOL_LAST_GENERATION - 1;
+    unsafe { plant.words[2] = POOL_LAST_GENERATION - 1; }
     if (pool_test_grow(last, last_bytes) == false) { pool_test_unlock(last); return bs"FAIL region_pool grow\n"; }
     let ended: bool = pool_test_end(last);
     pool_test_unlock(last);
