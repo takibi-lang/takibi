@@ -98,6 +98,7 @@ affine struct UserReadRange[process: usize] {
 
 affine struct UserWriteRange[process: usize] {
     private root: AddressSpaceRoot;
+    private walk: AddressSpaceWalk;
     private address: {USER_TEXT_VA..<USER_RANGE_END as usize};
     private length: usize;
 }
@@ -212,14 +213,14 @@ private fn user_range_base(address: usize, length: usize) -> UserRangeBase {
 // itself part of the public API -- neither UserReadRange nor
 // UserWriteRange can be constructed from this, only from the two typed
 // constructors below.
-private fn user_range_span_ok(root: AddressSpaceRoot, address: usize, length: usize,
+private fn user_range_span_ok(walk: AddressSpaceWalk, address: usize, length: usize,
                       mode: UserAccessMode) -> bool {
     if (length == 0) { return true; }
     let (span_ok, first, last) = user_range_leaf_table_span(address, length);
     if (span_ok == false) { return false; }
     let mut index: usize = first;
     while (index <= last) {
-        let pte: usize = address_space_pte_read(root, index);
+        let pte: usize = address_space_walk_pte(walk, index);
         if (index >= USER_SPACE_PAGE_COUNT ||
             (user_page_allows(pte, mode) == false &&
              (mode != UserAccessMode::Write ||
@@ -244,8 +245,7 @@ fn user_range_check_read(
     // fails the span check below.
     let mut population: MmapRegionPopulation =
         mmap_region_populate_current(current, address, length);
-    let mut root: AddressSpaceRoot = population.root;
-    if (user_range_span_ok(root, address, length, UserAccessMode::Read) == false) {
+    if (user_range_span_ok(population.walk, address, length, UserAccessMode::Read) == false) {
         return UserReadRangeResult::Fault;
     }
     match user_range_base(address, length) {
@@ -263,14 +263,14 @@ fn user_range_check_write(
         -> UserWriteRangeResult[process] !{unsafe} {
     let mut population: MmapRegionPopulation =
         mmap_region_populate_current(current, address, length);
-    let mut root: AddressSpaceRoot = population.root;
-    if (user_range_span_ok(root, address, length, UserAccessMode::Write) == false) {
+    if (user_range_span_ok(population.walk, address, length, UserAccessMode::Write) == false) {
         return UserWriteRangeResult::Fault;
     }
     match user_range_base(address, length) {
         UserRangeBase::Refused => { return UserWriteRangeResult::Fault; }
         UserRangeBase::Base(base) => {
-            let mut range: UserWriteRange[process] = { root, base, length };
+            let mut range: UserWriteRange[process] =
+                { population.root, population.walk, base, length };
             return UserWriteRangeResult::Ok(range);
         }
     }
@@ -283,13 +283,13 @@ fn user_range_check_write(
 #[test_only]
 private fn user_range_probe_read(root: AddressSpaceRoot, address: usize, length: usize)
         -> bool {
-    return user_range_span_ok(root, address, length, UserAccessMode::Read);
+    return user_range_span_ok(address_space_walk_of(root), address, length, UserAccessMode::Read);
 }
 
 #[test_only]
 private fn user_range_probe_write(root: AddressSpaceRoot, address: usize, length: usize)
         -> bool {
-    return user_range_span_ok(root, address, length, UserAccessMode::Write);
+    return user_range_span_ok(address_space_walk_of(root), address, length, UserAccessMode::Write);
 }
 
 // The boot root's bytes at `address`, compared with `expected`. Boot probes
@@ -298,7 +298,7 @@ private fn user_range_probe_write(root: AddressSpaceRoot, address: usize, length
 fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..])
         -> bool !{unsafe} {
     let mut root: AddressSpaceRoot = address_space_boot_root();
-    if (user_range_span_ok(root, address, 8, UserAccessMode::Read) == false) {
+    if (user_range_span_ok(address_space_walk_of(root), address, 8, UserAccessMode::Read) == false) {
         return false;
     }
     match user_range_base(address, 8) {
@@ -328,7 +328,7 @@ fn user_probe_root_write_byte(
         address: usize, value: u8)
         -> UserWriteResult !{unsafe} {
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
-    if (user_range_span_ok(root, address, 1, UserAccessMode::Write) == false) {
+    if (user_range_span_ok(address_space_walk_of(root), address, 1, UserAccessMode::Write) == false) {
         return UserWriteResult::Fault;
     }
     // GitHub issue #638 stage 9 (#1331 root review): the boot thread's record
@@ -342,7 +342,8 @@ fn user_probe_root_write_byte(
             return UserWriteResult::Fault;
         }
         UserRangeBase::Base(base) => {
-            let mut range: UserWriteRange[0] = { root, base, 1 };
+            let mut range: UserWriteRange[0] =
+                { root, address_space_walk_of(root), base, 1 };
             let index: usize = (base - USER_TEXT_VA) / PAGE_SIZE;
             if (address_space_pte_is_cow(address_space_pte_read(root, index)) &&
                 address_space_resolve_owned_cow(owner, running, index) == false) {
@@ -363,7 +364,7 @@ fn user_probe_root_read_byte(
         address: usize)
         -> (bool, u8) !{unsafe} {
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
-    if (user_range_span_ok(root, address, 1, UserAccessMode::Read) == false) {
+    if (user_range_span_ok(address_space_walk_of(root), address, 1, UserAccessMode::Read) == false) {
         return (false, 0);
     }
     // The same span as user_probe_root_write_byte's (#638 stage 9).
@@ -404,8 +405,7 @@ private fn user_range_resolve_cow(
     if (span_ok == false) { return false; }
     let mut index: usize = first;
     while (index <= last) {
-        let pte: usize = address_space_pte_read(
-            range.root, index);
+        let pte: usize = address_space_walk_pte(range.walk, index);
         if (address_space_pte_is_cow(pte) &&
             address_space_resolve_current_cow(current, range.root, index) == false) {
             return false;
