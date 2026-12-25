@@ -2971,3 +2971,19 @@ holds five. On the RPi5, 2581 bytes of the text are the USB provisioning image.
 The bss moves by whole pages of alignment, and the end of the QEMU test image
 crosses one 32 KiB step. The fixture disk keeps its 8 MiB: `/pad` gives 8 blocks
 to the test programs. Adopted.
+
+## Pull requests #2543 to #2547: user range checks, clear loops, FIONREAD and pselect6 (linked images)
+
+Against `87c8df5ed` (`scripts/space_delta.py`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +4356 | +1716 |
+| text, production | +4188 | +1508 |
+| data, bss, `usable_ram_start` | 0 | 0 |
+
+On the RPi5 the USB provisioning image is 2713 bytes smaller, so its code grows
+by about as much as QEMU's. No data symbol, pool or lifetime is new. A user
+write range holds one more word, the branch table that its check looked up. A
+pselect6 has three sets of 128 bytes on the stack of its scan, and a fourth
+when its timeout expires. Adopted.

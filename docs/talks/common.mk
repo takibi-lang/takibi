@@ -48,7 +48,7 @@ bundle: $(SRC) $(THEME) $(IMAGES) $(ASSETS)
 	mkdir -p $(DIST_ASSETS)
 	$(MARP) -o $(DIST)/index.html
 	$(MARP) --pdf -o $(DIST)/slides.pdf
-	cp $(IMAGES) $(DIST_ASSETS)/
+	cp $(IMAGES) $(ASSETS) $(DIST_ASSETS)/
 	sed -i \
 		-e 's#../../../img/takibi-icon-v3.png#assets/takibi-icon-v3.png#g' \
 		-e 's#../../../img/takibi-icon-back-v3.png#assets/takibi-icon-back-v3.png#g' \
