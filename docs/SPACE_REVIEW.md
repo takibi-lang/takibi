@@ -3774,3 +3774,15 @@ The Makefile changes: the CPython image is built for `kernelcheck-dma-qemu`,
 which runs three commands from it, and its packages come from a release of this
 repository. No kernel or compiler source changes, nor a rule or flag of a kernel
 image, so the figures of the section above stand. Adopted.
+
+## #2495 and #2536, arm64 programs at fixed addresses and rt_sigreturn (linked images)
+
+Against 8bf337484. llvm-size text: QEMU +736 bytes in the test image and +560 in
+production; .text of RPi5 production +512. The compressed USB disk image that the
+RPi5 kernels carry grows by 3121 bytes, since /nested has three more test
+programs. Data and .stack keep their sizes; .bss of RPi5 production is 4096 bytes
+smaller because the data before it now ends in the next page, and every image
+starts its usable RAM where it did. riscv32: the core objects lose 728 bytes of
+text, with the same data and BSS. The load plan is no larger, and the debug
+kernels stay in their stack budgets. The user address layout, the pools and the
+lifetimes are the same. Adopted.
