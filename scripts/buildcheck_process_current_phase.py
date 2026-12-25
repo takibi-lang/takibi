@@ -397,8 +397,8 @@ private fn selected_close_storage_control(
     for level in ('El0', 'El1'):
         cases.append((f'selected restore refuses bare {level} frame', f"""
 private fn selected_restore_context_control(
-        frame: sink FrameRef[process, ExceptionLevel::{level}]) {{
-    el0_selected_context_resume(frame);
+        frame: sink FrameRef[process, ExceptionLevel::{level}]) !{{unsafe}} {{
+    unsafe {{ el0_selected_context_resume(frame); }}
 }}
 """, False, 'SelectedEl0Restore'))
 
