@@ -243,13 +243,17 @@ let raw_site_names =
   List.filter_map (fun spec ->
     if spec.raw_site then Some spec.name else None) all
 
-(* The IRQ flow rules' names (#351, #809), read by role. *)
-let is_irq_unmask name = List.mem name (names_with_role Irq_unmask)
-let is_irq_mask name = List.mem name (names_with_role Irq_mask)
-let is_irq_save name = List.mem name (names_with_role Irq_save)
+(* The IRQ flow rules' names (#351, #809), read by role. The rules ask at
+   every call of a program, so each list is made once. *)
+let has_role role =
+  let names = names_with_role role in
+  fun name -> List.mem name names
+let is_irq_unmask = has_role Irq_unmask
+let is_irq_mask = has_role Irq_mask
+let is_irq_save = has_role Irq_save
 
 (* GitHub issue #2228: the instructions after which IRQs may be open. *)
-let is_irq_write name = List.mem name (names_with_role Irq_write)
+let is_irq_write = has_role Irq_write
 let unmasking = names_with_role Irq_unmask @ names_with_role Irq_write
 let may_unmask name = List.mem name unmasking
 let may_mask name = is_irq_mask name || is_irq_write name
