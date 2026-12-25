@@ -3621,3 +3621,11 @@ because one csrsi or csrci replaces a read, an operation and a write of sstatus.
 A harness image loses 40 bytes for that and gains 212 or 228, its trap path
 being two functions and the assembly that parts them. The bare images are the
 same. Data and BSS keep their sizes. Adopted.
+
+## #2450, #2409, #2508: compiler source check and build rules (reuse)
+
+lib/byte_claim.ml and lib/function_value.ml gain attributes only, and
+lib/generic_scope.ml names the types that its last arm took. The Makefile
+changes are a check target and the prerequisites of the linux_user objects.
+`main.o` and `main-production.o` of both arm64 kernels are byte for byte those
+of 95ec0f594, so the measurement of stack-kernel-10 above stands.
