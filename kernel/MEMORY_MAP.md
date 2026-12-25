@@ -184,7 +184,7 @@ the one row `--update` refuses to move for you.
 
 | Span | Ceiling | State |
 |---|---|---|
-| `usable_ram_start` - `_start` | `0x00880000` | CHECKED (ELF ceiling) |
+| `usable_ram_start` - `_start` | `0x018C0000` | CHECKED (ELF ceiling) |
 
 Raised from `0x400000` on 2026-09-12, when reserving boot and per-core
 stacks for cores 2 and 3 took RPi5 to `0x408000` (4.03 MiB). QEMU was
@@ -223,6 +223,11 @@ existing fixtures, with about 517 blocks free. The image is embedded in
 `.data`, so this growth is 3.25 MiB of file bytes: roughly 18 s more SWD
 transfer on each RPi5 lane run. The ceiling leaves 160 KiB above the
 0x858000 the build reached.
+
+Raised from `0x880000` to `0x18c0000` on 2026-12-25 for the 16 MiB block
+store (`kernel/drivers/block/block_store.tkb`) and its 256 KiB of names and
+use times. All of it is `.bss`, so it costs no SWD time, and the page cache of
+GitHub issue #2369 takes its place.
 
 What the span costs is not one number. The RPi5 lane loads the ELF with
 OpenOCD's `load_image ... elf`, which writes each LOAD segment's file

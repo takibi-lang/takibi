@@ -19,5 +19,9 @@
 ^userspace itimer:
 ^userspace credentials:
 ^userspace getrandom:
+^userspace path slashes:
+^userspace positioned I/O:
+^userspace record locks:
+^userspace file attributes:
 ^userspace signal conformance:
 ^userspace signal xfail #

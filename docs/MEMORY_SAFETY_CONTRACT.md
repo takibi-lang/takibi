@@ -242,7 +242,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 46 direct edges into
+The normal QEMU and RPi5 call graphs agree on 52 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -252,9 +252,10 @@ boot-only writes from `kernel_syscall_subset_probe`,
 fixture described below. The graph deduplicates calls from the same
 function to the same writer. The kernel build compares this edge count,
 the target agreement and the absence of value references with both
-graphs; it does not check the dispatcher arm tally below. The ordinary dispatcher has 13 direct
-write calls across eight syscall arms: one each to the two bulk copy-out
-entries, four 32-bit stores, five 64-bit stores and two zero-fills.
+graphs; it does not check the dispatcher arm tally below. The ordinary dispatcher has seven direct
+write calls across five syscall arms: one to `copy_to_user`, three 32-bit
+stores, two 64-bit stores and one zero-fill. clock_gettime and sysinfo
+store from functions of their own (#2091).
 GitHub issue #1563: rt_sigaction's old-action copy-out moved into
 `syscall_sigaction_write`, which stores through the user-ABI word writer
 `user_write_word` (itself a `user_write_u32`/`user_write_u64` caller);

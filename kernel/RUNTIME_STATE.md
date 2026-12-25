@@ -350,4 +350,8 @@ per-core for the same reason and for a smaller stake: they are the boot totals
 issues #281 and #208 are ordered against, and a lost increment would
 understate the number a change is judged by.
 
+`drivers/block/block_store.tkb`'s `block_store` is the 16 MiB store of whole
+blocks behind that cache. Its fields are `guarded_by(block_device_lock)`, the
+lock every device access holds, so it changes with the device.
+
 `drivers/block/block_cache.tkb` is the block layer's read cache (GitHub issue

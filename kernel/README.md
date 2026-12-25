@@ -583,6 +583,10 @@ at its limit of 1800 s). The files are in `_build/cpython-canary-qemu/`;
   command instead; `scripts/run_cpython_canary.py --help` lists the limits.
 - `CPYTHON_CANARY_KERNEL=ELF` boots a kernel built elsewhere.
 
+`make cpythonsh-qemu` boots the same kernel and image with your terminal as the
+console, as `make kernelsh-qemu` does for BusyBox. Type `python3` at the prompt;
+Ctrl-] ends the session. It has no network device.
+
 The downloaded packages are kept outside the tree
 (`~/.takibi-sessions/cache/cpython-canary`, or `~/.cache/takibi/cpython-canary`;
 `TAKIBI_CPYTHON_CANARY_CACHE` overrides both), so neither `make clean` nor a
@@ -2041,7 +2045,11 @@ run, not a specification.
   Block reads go through a write-through, least-recently-used cache of
   sixteen 1 KiB blocks per core (`kernel/drivers/block/block_cache.tkb`),
   which is what keeps ext2's per-chunk metadata re-reads from reaching the
-  device. A write on either core retires the other's copies.
+  device. A write on either core retires the other's copies. Behind it, one
+  16 MiB store of whole blocks for all cores (`kernel/drivers/block/block_store.tkb`,
+  8-way, least recently used, on arm64 only) keeps what a device access moved,
+  so a second exec of a program reads it from memory. It is a stopgap until the
+  page cache (#2369).
 - **Sessions.** `setsid` creates a session whose ID is the caller's PID;
   `getsid` reads the caller's or another existing process's session. Fork
   inherits it and exec preserves it. A session has one process group with

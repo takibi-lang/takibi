@@ -492,6 +492,7 @@ KERNEL_UNUSED_EXEMPT := \
 	kernel/lib/task_mutex.tkb \
 	kernel/platform/rpi5/usb_xhci.tkb
 KERNEL_UNUSED_NO_FUNCTIONS := \
+	kernel/arch/arm64/kernel/block_store_size.tkb \
 	kernel/drivers/dma_fixed.tkb \
 	kernel/kernel/profile.tkb \
 	kernel/kernel/stack_symbols.tkb \
@@ -563,6 +564,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/cpu_authority.tkb \
 	kernel/kernel/spin_lock_class.tkb \
 	kernel/kernel/ext2_file_position.tkb \
+	kernel/kernel/file_lock.tkb \
 	kernel/kernel/ext2_inode_cache.tkb \
 	kernel/kernel/fd_table.tkb \
 	kernel/kernel/fd_refcount_contention_evidence.tkb \
@@ -683,6 +685,7 @@ KERNEL_UNUSED_CHECKED_QEMU := \
 KERNEL_UNUSED_CHECKED_RPI5 := \
 	kernel/drivers/net/gem_tx_wait.tkb \
 	kernel/drivers/block/block_cache.tkb \
+	kernel/drivers/block/block_store.tkb \
 	kernel/drivers/net/rp1_gem.tkb \
 	kernel/drivers/net/rp1_gem_desc.tkb \
 	kernel/drivers/usb/config_descriptor.tkb \
@@ -755,7 +758,7 @@ LINUX_USER_EXAMPLES      := linux_hello start checked_usize elf64_validate elf32
                              affine_escape_via_index align_ptr_proof linear_obligation tuple_pair region_proto region_inspection pool_space_replay \
                              field_lease match_int_lit record_loans io_span \
                              callstack ringbuf crc8 djb2 siphash chacha20 checked_u64 riscv_user_pte riscv_fdt slice slice_from_field index_base_order logical_eval foreach for for_max loop fizzbuzz fibonacci \
-                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck
+                             bubblesort lz4 inet_checksum ip_parse tcp_parse wire_endian ref_type byte_slice atomic spinlock locked_cell diagnostic_ring boot_once set_once guarded_ref publish fdt number usb_config usb_init_report xhci_event_match xhci_regs uart_rx_ring pl011_rx block_cache block_store gem_tx_wait virtio_net_tx virtio_net_reply generic_variant runtime_bounds pin_placement place_array protocol_ring protocol_tx protocol_txrx protocol_snapshot region_held region_table_retire header_overlay cache_geometry wait_status signal_probe_gate plain_variant variant_abi struct_array_arg struct_array_result preempt_region src_loc borrow_match_ref wait_queue tick_wheel slide_deck
 # GitHub issue #1035: linux_user/ext2_host is a driver program, not a
 # stdout-against-.expected test: scripts/ext2_host.py runs it (image on fd 3,
 # operations on stdin). It is built with the others, outside the loop below.
@@ -947,6 +950,11 @@ $(LINUX_USER_DIR)/pl011_rx/pl011_rx_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drive
 $(LINUX_USER_DIR)/block_cache/block_cache_exe.o: kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_slot.tkb kernel/lib/slot_pool_wait.tkb kernel/lib/execution_model.tkb
 $(LINUX_USER_DIR)/block_cache/block_cache_exe.o: LINUX_USER_EXTRA_SRCS := kernel/lib/execution_model.tkb kernel/drivers/block/block_cache.tkb
 
+# GitHub issue #2369: the store of whole disk blocks, with arm64's size.
+$(LINUX_USER_DIR)/block_store/block_store_exe.o: ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
+$(LINUX_USER_DIR)/block_store/block_store_exe.o: kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/drivers/block/device_lock.tkb kernel/lib/task_mutex.tkb
+$(LINUX_USER_DIR)/block_store/block_store_exe.o: LINUX_USER_EXTRA_SRCS := kernel/drivers/block/block_store.tkb
+
 # GitHub issue #1035: the kernel's ext2 driver, block layer and the
 # syscalls' ext2 halves, compiled as the kernel compiles them, over a RAM
 # disk. host_support.tkb stands in for the platform (cpu_id, the absent
@@ -956,7 +964,7 @@ EXT2_HOST_DIR := $(LINUX_USER_DIR)/ext2_host
 EXT2_HOST_OBJECT := $(EXT2_HOST_DIR)/ext2_host_exe.o
 EXT2_HOST_CALLGRAPH := _build/ext2-host.facts/callgraph.tsv
 EXT2_HOST_EXTRA_SRCS := kernel/lib/execution_model.tkb $(EXT2_HOST_DIR)/host_support.tkb $(EXT2_HOST_DIR)/ram_disk.tkb
-EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
+EXT2_HOST_PREREQS := kernel/lib/wall_clock.tkb kernel/drivers/block/device_lock.tkb kernel/fs/ext2/ext2.tkb kernel/fs/ext2/ext2_syscall.tkb kernel/fs/ext2/mutation_lock.tkb kernel/drivers/block/memory.tkb kernel/drivers/block/block_slot.tkb kernel/drivers/block/block_cache.tkb kernel/drivers/block/block_store.tkb kernel/arch/arm64/kernel/block_store_size.tkb kernel/lib/task_mutex.tkb kernel/lib/spinlock.tkb kernel/lib/atomic_word.tkb kernel/lib/byte_slice.tkb kernel/kernel/cpu_authority.tkb kernel/kernel/test_driver_phase.tkb kernel/arch/arm64/kernel/cpu_stop_extern.tkb $(LINUX_USER_DIR)/common/byte_slice_split.tkb
 # The host object and its signature evidence are one build. Its depfile is
 # kept as the source-coverage record of an up-to-date build (#1976). A missing
 # callgraph rebuilds just this host object, including during an upgrade
@@ -1279,6 +1287,30 @@ linuxcheck: linuxbuild compiler-fuzz
 	 exp=$$(grep '^userspace getrandom: ' kernel/tests/common/views/linux_file.expected); \
 	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  getrandom probe (host Linux)"; \
 	 else echo "FAIL  getrandom probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2094: the path slash probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_PATH_SLASH_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_PATH_SLASH_LINUX_ELF)); \
+	 exp=$$(grep '^userspace path slashes: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  path slash probe (host Linux)"; \
+	 else echo "FAIL  path slash probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2376: the positioned I/O probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_POSITIONED_IO_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_POSITIONED_IO_LINUX_ELF)); \
+	 exp=$$(grep '^userspace positioned I/O: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  positioned I/O probe (host Linux)"; \
+	 else echo "FAIL  positioned I/O probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2377: the record lock probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_FILE_LOCK_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_FILE_LOCK_LINUX_ELF)); \
+	 exp=$$(grep '^userspace record locks: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  record lock probe (host Linux)"; \
+	 else echo "FAIL  record lock probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2433: the file attribute probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_FILE_ATTRIBUTE_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_FILE_ATTRIBUTE_LINUX_ELF)); \
+	 exp=$$(grep '^userspace file attributes: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  file attribute probe (host Linux)"; \
+	 else echo "FAIL  file attribute probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
 	@# GitHub issue #999: the signal conformance rows, the same way.
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)
 	@got=$$(bash scripts/qemu_user.sh $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)); \
@@ -1452,6 +1484,14 @@ KERNEL_ITIMER_LINUX_ELF := $(KERNEL_BUILD_DIR)/itimer_probe.elf
 KERNEL_CREDENTIALS_LINUX_ELF := $(KERNEL_BUILD_DIR)/credentials_probe.elf
 # GitHub issue #2368: its getrandom probe alone, for host Linux.
 KERNEL_GETRANDOM_LINUX_ELF := $(KERNEL_BUILD_DIR)/getrandom_probe.elf
+# GitHub issue #2094: its path slash probe alone, for host Linux.
+KERNEL_PATH_SLASH_LINUX_ELF := $(KERNEL_BUILD_DIR)/path_slash_probe.elf
+# GitHub issue #2376: its positioned I/O probe alone, for host Linux.
+KERNEL_POSITIONED_IO_LINUX_ELF := $(KERNEL_BUILD_DIR)/positioned_io_probe.elf
+# GitHub issue #2377: its record lock probe alone, for host Linux.
+KERNEL_FILE_LOCK_LINUX_ELF := $(KERNEL_BUILD_DIR)/file_lock_probe.elf
+# GitHub issue #2433: its file attribute probe alone, for host Linux.
+KERNEL_FILE_ATTRIBUTE_LINUX_ELF := $(KERNEL_BUILD_DIR)/file_attribute_probe.elf
 # GitHub issue #999: its signal conformance probe alone, for host Linux.
 KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF := $(KERNEL_BUILD_DIR)/signal_conformance_probe.elf
 # GitHub issue #999: its SIGCHLD siginfo probe and expected-fail rows alone.
@@ -1770,9 +1810,9 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	# The 8 MiB extent is one full block group (#1998). /pad holds what the content does not need, because the boot
 	# fixture fills every free block before its ENOSPC checks: it refuses more
 	# than 540, and each one costs boot time. /pad is the room for new
-	# programs: shrink it by the blocks that one takes. Its 2163 data blocks
+	# programs: shrink it by the blocks that one takes. Its 2155 data blocks
 	# need 10 pointer blocks.
-	head -c 2214912 /dev/zero >$@.$(MAKE_PID).pad.tmp
+	head -c 2206720 /dev/zero >$@.$(MAKE_PID).pad.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).pad.tmp $@.$(MAKE_PID).tmp:/pad
 	rm -f $@.$(MAKE_PID).pad.tmp
 	# Execute-only file for the maintained access/faccessat R_OK and W_OK checks.
@@ -1957,7 +1997,7 @@ endef
 # so the resulting ET_DYN ELF has zero dynamic relocations -- verified
 # empirically before this rule existed (see HISTORY.md's #241 entry).
 $(KERNEL_RPI5_USER_PAYLOAD_TKB_O): $(KERNEL_RPI5_USER_PAYLOAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
+	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone file_attribute_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
 
 $(KERNEL_RPI5_USER_PAYLOAD_ASM_O): $(KERNEL_RPI5_USER_PAYLOAD_ASM_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
@@ -2014,6 +2054,22 @@ $(KERNEL_CREDENTIALS_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_GETRANDOM_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e getrandom_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+$(KERNEL_PATH_SLASH_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e path_slash_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+$(KERNEL_POSITIONED_IO_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e positioned_io_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+$(KERNEL_FILE_LOCK_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e file_lock_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+$(KERNEL_FILE_ATTRIBUTE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e file_attribute_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
@@ -3534,6 +3590,15 @@ cpython-canary-host: cpython-canary-image
 cpython-canary-qemu: build cpython-canary-image
 	@$(if $(CPYTHON_CANARY_KERNEL),:,$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_QEMU_PRODUCTION_ELF))
 	@python3 scripts/run_cpython_canary.py --kernel $(or $(CPYTHON_CANARY_KERNEL),$(KERNEL_QEMU_PRODUCTION_ELF)) --image $(CPYTHON_CANARY_IMAGE) --stage $(CPYTHON_CANARY_DIR)/stage $(CPYTHON_CANARY_FLAGS)
+
+## cpythonsh-qemu: kernelsh-qemu's terminal session with the canary's image and
+## kernel: type python3 at the prompt. Exit miniterm with Ctrl-].
+.PHONY: cpythonsh-qemu
+cpythonsh-qemu: build cpython-canary-image
+	@$(if $(CPYTHON_CANARY_KERNEL),:,$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_QEMU_PRODUCTION_ELF))
+	@TAKIBI_EXT2_POSTCHECK=report-only KERNEL_QEMU_SHELL_SKIP_NETWORK=1 \
+		KERNEL_QEMU_SHELL_ELF=$(or $(CPYTHON_CANARY_KERNEL),$(KERNEL_QEMU_PRODUCTION_ELF)) \
+		KERNEL_SHELL_EXT2_IMAGE=$(CPYTHON_CANARY_IMAGE) bash scripts/run_kernel_shell_qemu.sh
 
 ## linux-reference-qemu / linux-reference-rpi5 / rpi5-sdcard: the Linux
 ## reference environment, reproducible from make (#1158, maintainer decision

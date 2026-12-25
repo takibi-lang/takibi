@@ -24,6 +24,7 @@ ref	_build/virtio-net-native/driver.tkb	virtio_fixture_notify	fn	linux_user/virt
 ref	_build/virtio-net-native/driver.tkb	workload_profile_interrupt_wait	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	workload_profile_note_network_rx	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	workload_profile_note_network_tx	fn	linux_user/virtio_net_tx/support.tkb
+ref	kernel/drivers/block/device_lock.tkb	task_mutex_acquire	fn	linux_user/block_store/block_store.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_isr_getc	fn	linux_user/pl011_rx/platform.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_discard	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/drivers/serial/platform_uart_common.tkb	uart_rx_ready	fn	linux_user/pl011_rx/pl011_rx.tkb
@@ -67,6 +68,7 @@ ref	kernel/lib/mutex.tkb	mutex_irq_save	fn	linux_user/intrusive_pool/pool_lock_c
 ref	kernel/lib/mutex.tkb	mutex_irq_save	fn	linux_user/pl011_rx/pl011_rx.tkb
 ref	kernel/lib/mutex.tkb	mutex_irq_save	fn	linux_user/virtio_net_tx/support.tkb
 ref	kernel/lib/set_once.tkb	set_once_unset_stop	fn	linux_user/set_once/set_once.tkb
+ref	kernel/lib/task_mutex.tkb	task_mutex_wake	fn	linux_user/block_store/block_store.tkb
 ref	kernel/lib/task_mutex.tkb	task_mutex_wake	fn	linux_user/intrusive_pool/pool_lock_check.tkb
 ref	kernel/lib/task_mutex.tkb	task_mutex_wake	fn	linux_user/pl011_rx/platform.tkb
 ref	kernel/lib/task_mutex.tkb	task_mutex_wake	fn	linux_user/spinlock/spinlock.tkb
@@ -136,6 +138,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/array/array.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/atomic/atomic.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/bitops/bitops.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/block_cache/block_cache.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/block_store/block_store.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/boot_once/boot_once.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/borrow_match_ref/borrow_match_ref.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/branded_cell/branded_cell.tkb

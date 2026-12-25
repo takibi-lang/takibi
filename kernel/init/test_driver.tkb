@@ -637,7 +637,7 @@ fn httpd_image_mapping_check(mount: borrow &Ext2Mount, httpd: Ext2ExecImage,
         -> HttpdImageMapCheckResult borrows(httpd,musl) {
     match process_image_map_ext2(
             httpd.plan, mount, httpd.inode, httpd.file_length,
-            bs"check\0", 1) {
+            bs"check\0", process_exec_counts(1, 0)) {
         ProcessImageMapResult::InvalidImage => {
             return HttpdImageMapCheckResult::Invalid;
         }
@@ -664,7 +664,7 @@ fn httpd_image_mapping_check(mount: borrow &Ext2Mount, httpd: Ext2ExecImage,
     }
     match process_image_map_ext2(
             musl.plan, mount, musl.inode, musl.file_length,
-            bs"check\0", 1) {
+            bs"check\0", process_exec_counts(1, 0)) {
         ProcessImageMapResult::InvalidImage => {
             return HttpdImageMapCheckResult::Invalid;
         }
@@ -1005,7 +1005,7 @@ private noinline fn kernel_test_httpd_images_probe() {
                                 images.interpreter.inode,
                                 images.interpreter.file_length,
                                 kernel_exec_interpreter_bias(&images.primary.plan),
-                                bs"check\0", 1, address_space_boot_root(), ordinary_reservation, leaf_table_slots);
+                                bs"check\0", process_exec_counts(1, 0), address_space_boot_root(), ordinary_reservation, leaf_table_slots);
                         address_space_leaf_table_slots_ordinary_end(leaf_table_slots);
                         page_allocation_ordinary_end(ordinary_reservation);
                         match mapped {

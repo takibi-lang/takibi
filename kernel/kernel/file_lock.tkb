@@ -1,0 +1,184 @@
+// POSIX record locks on ext2 files: fcntl's F_SETLK and F_GETLK (GitHub
+// issue #2377), as Linux's fs/locks.c.
+//
+// A lock belongs to a process and an inode, not to a descriptor. It covers
+// the bytes first..last, last included. One process's locks of one inode
+// never overlap, and two of one kind that touch are one lock.
+//
+// Current limitations:
+// - The table holds FILE_LOCK_SLOTS locks for all processes; past them the
+//   call is ENOLCK. Linux allocates one record for each lock.
+// - Nothing waits here: syscall.tkb says what F_SETLKW answers.
+// - The owner is the process record's address. A close of any descriptor of
+//   the file and an exit drop the locks (fd_table.tkb), so a record is never
+//   given to a new process with locks left on it.
+use "kernel/lib/locked_cell.tkb";
+
+const FILE_LOCK_SLOTS: usize = 64;
+// The last byte a lock can name: Linux's OFFSET_MAX.
+inline fn file_lock_end() -> usize { return (~(0 as usize)) >> 1; }
+
+enum FileLockKind { Read; Write; Unlock; }
+
+struct FileLock {
+    // 0 when the slot is free.
+    owner: usize;
+    inode: usize;
+    pid: usize;
+    first: usize;
+    last: usize;
+    write: bool;
+}
+
+struct FileLockTable {
+    private live: usize;
+    private slot: [FileLock; FILE_LOCK_SLOTS];
+}
+
+private let mut file_lock_cell: LockedCell(FileLockTable);
+
+must_use variant FileLockSet { Done; Conflict; Full; }
+must_use variant FileLockTest { Free; Held(FileLock); }
+
+private fn file_lock_blocks(lock: borrow &FileLock, owner: usize, inode: usize,
+                            first: usize, last: usize, write: bool) -> bool {
+    return lock.owner != 0 && lock.owner != owner && lock.inode == inode &&
+        lock.first <= last && first <= lock.last && (write || lock.write);
+}
+
+// A slot for the new record. The caller has counted the free ones.
+private fn file_lock_insert(table: &mut FileLockTable, lock: FileLock) {
+    for index: usize in 0..<FILE_LOCK_SLOTS {
+        if (table.slot[index].owner == 0) {
+            table.slot[index] = lock;
+            table.live = table.live + 1;
+            return;
+        }
+    }
+}
+
+private fn file_lock_free(table: &mut FileLockTable, index: {0..<FILE_LOCK_SLOTS as usize}) {
+    table.slot[index].owner = 0;
+    table.live = table.live - 1;
+}
+
+// How many slots an update needs beyond those it gives back: one for the new
+// lock, and one when it cuts an old lock in two.
+private fn file_lock_room(table: &mut FileLockTable, owner: usize, inode: usize,
+                          first: usize, last: usize, kind: FileLockKind) -> bool {
+    let mut free: usize = FILE_LOCK_SLOTS - table.live;
+    let mut needed: usize = (kind != FileLockKind::Unlock) as usize;
+    for index: usize in 0..<FILE_LOCK_SLOTS {
+        let lock: &FileLock = &table.slot[index];
+        if (lock.owner == owner && lock.inode == inode &&
+            lock.first <= last && first <= lock.last) {
+            let same: bool = kind != FileLockKind::Unlock &&
+                lock.write == (kind == FileLockKind::Write);
+            if (same || (lock.first >= first && lock.last <= last)) {
+                free = free + 1;
+            } else if (lock.first < first && lock.last > last) {
+                needed = needed + 1;
+            }
+        }
+    }
+    return needed <= free;
+}
+
+private fn file_lock_update(table: &mut FileLockTable, owner: usize, pid: usize,
+                            inode: usize, first: usize, last: usize,
+                            kind: FileLockKind) {
+    let write: bool = kind == FileLockKind::Write;
+    let mut low: usize = first;
+    let mut high: usize = last;
+    for index: usize in 0..<FILE_LOCK_SLOTS {
+        let mut old: FileLock = table.slot[index];
+        if (old.owner != owner || old.inode != inode) { continue; }
+        if (kind != FileLockKind::Unlock && old.write == write) {
+            // Overlapping or touching: the new lock takes it in.
+            if (old.first <= last + 1 && first <= old.last + 1) {
+                if (old.first < low) { low = old.first; }
+                if (old.last > high) { high = old.last; }
+                file_lock_free(table, index);
+            }
+            continue;
+        }
+        if (old.first > last || first > old.last) { continue; }
+        // What is left of the old lock on each side of the new range.
+        file_lock_free(table, index);
+        if (old.first < first) {
+            let mut before: FileLock = old;
+            before.last = first - 1;
+            file_lock_insert(table, before);
+        }
+        if (old.last > last) {
+            let mut after: FileLock = old;
+            after.first = last + 1;
+            file_lock_insert(table, after);
+        }
+    }
+    if (kind != FileLockKind::Unlock) {
+        let mut added: FileLock = { owner, inode, pid, low, high, write };
+        file_lock_insert(table, added);
+    }
+}
+
+fn file_lock_set(owner: usize, pid: usize, inode: usize, first: usize, last: usize,
+                 kind: FileLockKind) -> FileLockSet !{unsafe} {
+    let guard = locked_cell_take(&file_lock_cell);
+    let table: &mut FileLockTable = locked_cell_record(guard, &file_lock_cell);
+    let mut conflict: bool = false;
+    if (kind != FileLockKind::Unlock) {
+        for index: usize in 0..<FILE_LOCK_SLOTS {
+            if (file_lock_blocks(&table.slot[index], owner, inode, first, last,
+                                 kind == FileLockKind::Write)) {
+                conflict = true;
+            }
+        }
+    }
+    let room: bool = conflict || file_lock_room(table, owner, inode, first, last, kind);
+    if (conflict == false && room) {
+        file_lock_update(table, owner, pid, inode, first, last, kind);
+    }
+    locked_cell_give(&file_lock_cell, guard);
+    if (conflict) { return FileLockSet::Conflict; }
+    if (room == false) { return FileLockSet::Full; }
+    return FileLockSet::Done;
+}
+
+// The first lock in the file that stops this one, or Free.
+fn file_lock_test(owner: usize, inode: usize, first: usize, last: usize,
+                  write: bool) -> FileLockTest !{unsafe} {
+    let guard = locked_cell_take(&file_lock_cell);
+    let table: &mut FileLockTable = locked_cell_record(guard, &file_lock_cell);
+    let mut at: usize = FILE_LOCK_SLOTS;
+    let mut lowest: usize = 0;
+    for index: usize in 0..<FILE_LOCK_SLOTS {
+        if (file_lock_blocks(&table.slot[index], owner, inode, first, last, write) &&
+            (at == FILE_LOCK_SLOTS || table.slot[index].first < lowest)) {
+            at = index;
+            lowest = table.slot[index].first;
+        }
+    }
+    let held: usize = at;
+    if (held < FILE_LOCK_SLOTS) {
+        let mut found: FileLock = table.slot[held];
+        locked_cell_give(&file_lock_cell, guard);
+        return FileLockTest::Held(found);
+    }
+    locked_cell_give(&file_lock_cell, guard);
+    return FileLockTest::Free;
+}
+
+// A close of one of the process's descriptors of the file.
+fn file_lock_drop(owner: usize, inode: usize) !{unsafe} {
+    let guard = locked_cell_take(&file_lock_cell);
+    let table: &mut FileLockTable = locked_cell_record(guard, &file_lock_cell);
+    if (table.live != 0) {
+        for index: usize in 0..<FILE_LOCK_SLOTS {
+            if (table.slot[index].owner == owner && table.slot[index].inode == inode) {
+                file_lock_free(table, index);
+            }
+        }
+    }
+    locked_cell_give(&file_lock_cell, guard);
+}

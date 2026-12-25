@@ -1350,6 +1350,10 @@ fn initial_user_payload() !{unsafe} {
         credentials_probe();
         credentials_root_kernel_probe();
         getrandom_probe(true);
+        path_slash_probe();
+        positioned_io_probe();
+        file_lock_probe();
+        file_attribute_probe();
         signal_conformance_probe();
         // GitHub issue #1373: an EL0 fault the kernel does not resolve ends
         // only the faulting child, so the #946 row runs its fault here.
@@ -3138,6 +3142,363 @@ fn getrandom_probe(partial: bool) !{unsafe} {
     fail_if(src_loc(), svc5(29, fd, FIOCLEX, 0, 0, 0) != EBADF_RC);
     let message: []const u8 =
         bs"userspace getrandom: 2496 bytes, flags 0 to 5, EINVAL for 6 to 8, EFAULT, streams differ across calls and fork; FIOCLEX and FIONCLEX move close-on-exec ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issue #2094: repeated slashes, and one at the end of a directory's
+ * name, as Python's glob writes them. `path_slash_probe_alone` runs under
+ * qemu-aarch64 in `make linuxcheck` against this line of the linux_file
+ * view. */
+fn path_slash_probe_alone() !{unsafe} {
+    path_slash_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+private fn path_slash_open(path: *u8, flags: usize) -> bool {
+    let fd: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, path as usize, flags, 0x180, 0);
+    return fd < 0x8000000000000000 && svc5(57, fd, 0, 0, 0, 0) == 0;
+}
+
+// Whether PATH's file type, by newfstatat, is TYPE; 0 for a path refused.
+private fn path_slash_is(path: *u8, file_type: usize) -> bool !{unsafe} {
+    let mut stat: [u8; 128];
+    zero_fill(stat as []u8);
+    let bytes: *u8 = stat as *u8;
+    let answer: usize = svc5(79, 0xFFFFFFFFFFFFFF9C, path as usize, ptr_of(bytes, 0), 0, 0);
+    if (file_type == 0) { return answer >= 0x8000000000000000; }
+    return answer == 0 && (payload_read_u64(bytes, 16) & 0xF000) == file_type;
+}
+
+fn path_slash_probe() !{unsafe} {
+    let directory: *u8 = "slash-probe";
+    fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C, directory as usize, 0x1ED, 0, 0) != 0);
+    fail_if(src_loc(), path_slash_open("slash-probe//f", 0x42) == false);
+    fail_if(src_loc(), path_slash_open("slash-probe//f", 0) == false);
+    fail_if(src_loc(), path_slash_open("slash-probe///f", 0x201) == false);
+    fail_if(src_loc(), path_slash_open("slash-probe/", 0x4000) == false);
+    fail_if(src_loc(), path_slash_is("slash-probe//f", 0x8000) == false);
+    fail_if(src_loc(), path_slash_is("slash-probe/", 0x4000) == false);
+    fail_if(src_loc(), path_slash_is("slash-probe//", 0x4000) == false);
+    fail_if(src_loc(), path_slash_is(".//slash-probe", 0x4000) == false);
+    fail_if(src_loc(), path_slash_is("//", 0x4000) == false);
+    fail_if(src_loc(), path_slash_is("//proc/", 0x4000) == false);
+    fail_if(src_loc(), path_slash_is("slash-probe/f/", 0) == false);
+    fail_if(src_loc(), path_slash_is("slash-probe/none/", 0) == false);
+    let file: *u8 = "slash-probe//f";
+    fail_if(src_loc(), svc5(48, 0xFFFFFFFFFFFFFF9C, file as usize, 4, 0, 0) != 0);
+    fail_if(src_loc(), svc5(45, file as usize, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, file as usize, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, directory as usize, 0x200, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace path slashes: runs of slashes and one after a directory open, stat, access and truncate as one slash; one after a file fails ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issue #2376: pread64, pwrite64, fsync and fdatasync. sqlite3 reads
+ * and writes its pages with them. The file position stays where write left it;
+ * a write past the end leaves zeros; what has no position is ESPIPE, and what
+ * has no fsync EINVAL. `positioned_io_probe_alone` runs under qemu-aarch64 in
+ * `make linuxcheck` against this line of the linux_file view. */
+const PREAD64_SYSCALL: usize = 67;
+const PWRITE64_SYSCALL: usize = 68;
+const FSYNC_SYSCALL: usize = 82;
+const FDATASYNC_SYSCALL: usize = 83;
+const ESPIPE_RC: usize = 0xFFFFFFFFFFFFFFE3;
+const POSITIONED_FAR: usize = 5000;
+
+fn positioned_io_probe_alone() !{unsafe} {
+    positioned_io_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+private fn positioned_probe_open(path: *u8, flags: usize) -> usize {
+    let fd: usize = svc5(56, 0xFFFFFFFFFFFFFF9C, path as usize, flags, 0x180, 0);
+    fail_if(src_loc(), fd >= 0x8000000000000000);
+    return fd;
+}
+
+// What pread64, pwrite64 and fsync say of a descriptor with none of them.
+private fn positioned_probe_refusal(fd: usize, buffer: usize, read: usize, write: usize,
+                                    sync: usize) {
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, fd, buffer, 8, 0, 0) != read);
+    fail_if(src_loc(), svc5(PWRITE64_SYSCALL, fd, buffer, 8, 0, 0) != write);
+    fail_if(src_loc(), svc5(FSYNC_SYSCALL, fd, 0, 0, 0, 0) != sync);
+    fail_if(src_loc(), svc5(FDATASYNC_SYSCALL, fd, 0, 0, 0, 0) != sync);
+}
+
+fn positioned_io_probe() !{unsafe} {
+    let area: usize = shared_probe_mmap(12288, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
+    fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
+    let bytes: *u8 = unsafe { area as *u8 };
+    let out: usize = area + 8192;
+    let path: *u8 = "positioned-probe";
+    let fd: usize = positioned_probe_open(path, 0xC2);
+    let write_only: usize = positioned_probe_open(path, 1);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, path as usize, 0, 0, 0) != 0);
+
+    payload_write_u64(bytes, 8192, 0x6867666564636261);
+    fail_if(src_loc(), svc5(64, fd, out, 8, 0, 0) != 8);
+    payload_write_u64(bytes, 8192, 0x5A5A5A5A5A5A5958);
+    fail_if(src_loc(), svc5(PWRITE64_SYSCALL, fd, out, 2, 2, 0) != 2);
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, fd, area, 4096, 0, 0) != 8);
+    fail_if(src_loc(), payload_read_u64(bytes, 0) != 0x6867666559586261);
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, fd, area, 8, 8, 0) != 0);
+    fail_if(src_loc(), svc5(62, fd, 0, 1, 0, 0) != 8);
+
+    fail_if(src_loc(), svc5(PWRITE64_SYSCALL, fd, out, 8, POSITIONED_FAR, 0) != 8);
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, fd, area, 8192, 0, 0) != POSITIONED_FAR + 8);
+    fail_if(src_loc(), payload_read_u64(bytes, 0) != 0x6867666559586261 ||
+                       payload_read_u64(bytes, 8) != 0 || payload_read_u64(bytes, 4096) != 0 ||
+                       payload_read_u64(bytes, POSITIONED_FAR) != 0x5A5A5A5A5A5A5958);
+    fail_if(src_loc(), svc5(62, fd, 0, 1, 0, 0) != 8);
+    fail_if(src_loc(), svc5(63, fd, area, 8, 0, 0) != 8 || payload_read_u64(bytes, 0) != 0);
+    fail_if(src_loc(), svc5(FSYNC_SYSCALL, fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(FDATASYNC_SYSCALL, fd, 0, 0, 0, 0) != 0);
+
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, fd, area, 8, ~(0 as usize), 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(PWRITE64_SYSCALL, fd, area, 8, ~(0 as usize), 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, fd, 8, 8, 0, 0) != EFAULT_RC);
+    fail_if(src_loc(), svc5(PWRITE64_SYSCALL, fd, 8, 8, 0, 0) != EFAULT_RC);
+    fail_if(src_loc(), svc5(62, fd, 0, 1, 0, 0) != 16);
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, write_only, area, 8, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(PWRITE64_SYSCALL, write_only, out, 8, 0, 0) != 8);
+    fail_if(src_loc(), svc5(57, write_only, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, fd, 0, 0, 0, 0) != 0);
+    positioned_probe_refusal(fd, area, EBADF_RC, EBADF_RC, EBADF_RC);
+    fail_if(src_loc(), svc5(PREAD64_SYSCALL, fd, area, 8, ~(0 as usize), 0) != EINVAL_RC);
+
+    let directory: usize = positioned_probe_open("/", 0);
+    positioned_probe_refusal(directory, area, EISDIR_RC, EBADF_RC, 0);
+    fail_if(src_loc(), svc5(57, directory, 0, 0, 0, 0) != 0);
+    let null_device: usize = positioned_probe_open("/dev/null", 2);
+    positioned_probe_refusal(null_device, area, 0, 8, EINVAL_RC);
+    fail_if(src_loc(), svc5(57, null_device, 0, 0, 0, 0) != 0);
+    let mut ends: [u8; 8];
+    payload_put_u64(ends[0..<8], 0);
+    fail_if(src_loc(), svc5(59, ends as *u8 as usize, 0, 0, 0, 0) != 0);
+    let reader: usize = payload_get_u64(ends[0..<8]) & 0xFFFFFFFF;
+    let writer: usize = payload_get_u64(ends[0..<8]) >> 32;
+    positioned_probe_refusal(reader, area, ESPIPE_RC, ESPIPE_RC, EINVAL_RC);
+    positioned_probe_refusal(writer, area, ESPIPE_RC, ESPIPE_RC, EINVAL_RC);
+    fail_if(src_loc(), svc5(57, reader, 0, 0, 0, 0) != 0 || svc5(57, writer, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(215, area, 12288, 0, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace positioned I/O: pread64 and pwrite64 keep the position, zeros past the old end, EINVAL, EFAULT, EBADF, EISDIR, ESPIPE; fsync and fdatasync ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issue #2377: fcntl's record locks, F_SETLK and F_GETLK, which
+ * sqlite3 takes around each transaction. A lock is a process's, so each row
+ * about another process runs in a fork child, whose exit status counts the
+ * wrong answers. `file_lock_probe_alone` runs under qemu-aarch64 in
+ * `make linuxcheck` against this line of the linux_file view. */
+const F_GETLK: usize = 5;
+const F_SETLK: usize = 6;
+const F_SETLKW: usize = 7;
+const F_RDLCK: usize = 0;
+const F_WRLCK: usize = 1;
+const F_UNLCK: usize = 2;
+const EOVERFLOW_RC: usize = 0xFFFFFFFFFFFFFFB5;
+
+fn file_lock_probe_alone() !{unsafe} {
+    file_lock_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+// One call with struct flock at the start of AREA; TYPE carries l_whence in
+// its second half-word.
+private fn lock_probe_call(area: usize, fd: usize, cmd: usize, type_word: usize,
+                           start: usize, length: usize) -> usize !{unsafe} {
+    let bytes: *u8 = unsafe { area as *u8 };
+    payload_write_u64(bytes, 0, type_word);
+    payload_write_u64(bytes, 8, start);
+    payload_write_u64(bytes, 16, length);
+    payload_write_u64(bytes, 24, 0);
+    return svc5(25, fd, cmd, area, 0, 0);
+}
+
+private fn lock_probe_end(child: usize) !{unsafe} {
+    let mut status: [u8; 8];
+    payload_put_u64(status[0..<8], 0xFF);
+    fail_if(src_loc(), svc5_buffer(260, child, status[0..<8], 0, 0, 0) != child);
+    fail_if(src_loc(), (payload_get_u64(status[0..<8]) & 0xFFFFFFFF) != 0);
+}
+
+// While the parent holds write locks on 0..9 and 20..29 and a read lock on
+// 10..19.
+private fn lock_probe_first_child(area: usize, fd: usize, parent: usize) -> usize !{unsafe} {
+    let bytes: *u8 = unsafe { area as *u8 };
+    let mut wrong: usize = 0;
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 5, 1) != EAGAIN_RC) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_WRLCK, 15, 1) != EAGAIN_RC) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 12, 2) != 0) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLKW, F_WRLCK, 30, 0) != 0) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_GETLK, F_WRLCK, 0, 0) != 0) as usize);
+    wrong = wrong + ((payload_read_u64(bytes, 0) != F_WRLCK || payload_read_u64(bytes, 8) != 0 ||
+                     payload_read_u64(bytes, 16) != 10 ||
+                     payload_read_u64(bytes, 24) != parent) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_GETLK, F_RDLCK, 10, 10) != 0) as usize);
+    wrong = wrong + ((payload_read_u64(bytes, 0) != F_UNLCK || payload_read_u64(bytes, 8) != 10 ||
+                     payload_read_u64(bytes, 16) != 10) as usize);
+    return wrong;
+}
+
+// After the parent unlocked 3..6: the two ends of its first lock stand.
+private fn lock_probe_split_child(area: usize, fd: usize) -> usize !{unsafe} {
+    let mut wrong: usize = 0;
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_WRLCK, 3, 4) != 0) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 2, 1) != EAGAIN_RC) as usize);
+    wrong = wrong + ((lock_probe_call(area, fd, F_SETLK, F_RDLCK, 7, 1) != EAGAIN_RC) as usize);
+    return wrong;
+}
+
+fn file_lock_probe() !{unsafe} {
+    let area: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
+    fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
+    let path: *u8 = "lock-probe";
+    let fd: usize = positioned_probe_open(path, 0xC2);
+    let read_only: usize = positioned_probe_open(path, 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, path as usize, 0, 0, 0) != 0);
+    let pid: usize = svc5(172, 0, 0, 0, 0, 0);
+
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 10) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 10, 20) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 10, 10) != 0);
+    let first: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (first == 0) { svc5(93, lock_probe_first_child(area, fd, pid), 0, 0, 0, 0); }
+    lock_probe_end(first);
+    // The child's exit dropped its locks.
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 30, 0) != 0);
+
+    // From the position, 10, back to 3: whence 1.
+    fail_if(src_loc(), svc5(62, fd, 10, 0, 0, 0) != 10);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_UNLCK | 0x10000, 0 - 7, 4) != 0);
+    let split: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (split == 0) { svc5(93, lock_probe_split_child(area, fd), 0, 0, 0, 0); }
+    lock_probe_end(split);
+
+    // Closing any descriptor of the file drops them all.
+    let copy: usize = svc5(25, fd, 0, 0, 0, 0);
+    fail_if(src_loc(), copy >= 0x8000000000000000 || svc5(57, copy, 0, 0, 0, 0) != 0);
+    let last: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (last == 0) {
+        svc5(93, (lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 0) != 0) as usize, 0, 0, 0, 0);
+    }
+    lock_probe_end(last);
+
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, 3, 0, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_GETLK, F_UNLCK, 0, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, 0x50000, 0, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 0 - 1, 1) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 4, 0 - 5) != EINVAL_RC);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, (~(0 as usize)) >> 1, 2) != EOVERFLOW_RC);
+    fail_if(src_loc(), lock_probe_call(area, read_only, F_SETLK, F_WRLCK, 0, 1) != EBADF_RC);
+    fail_if(src_loc(), svc5(25, fd, F_SETLK, 8, 0, 0) != EFAULT_RC);
+    fail_if(src_loc(), svc5(57, read_only, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(57, fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_RDLCK, 0, 1) != EBADF_RC);
+    fail_if(src_loc(), svc5(215, area, 4096, 0, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace record locks: another process gets EAGAIN and F_GETLK's answer, locks join and split, a close and an exit drop them, EINVAL, EOVERFLOW, EBADF, EFAULT ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issue #2433: fchmod, fchmodat, utimensat and listxattr, which
+ * Python's shutil.copytree calls for each file. `file_attribute_probe_alone`
+ * runs under qemu-aarch64 in `make linuxcheck` against this line of the
+ * linux_file view, as root or not. */
+const FCHMOD_SYSCALL: usize = 52;
+const FCHMODAT_SYSCALL: usize = 53;
+const UTIMENSAT_SYSCALL: usize = 88;
+const PROBE_UTIME_NOW: usize = 0x3FFFFFFF;
+const PROBE_UTIME_OMIT: usize = 0x3FFFFFFE;
+const AT_FDCWD_WORD: usize = 0xFFFFFFFFFFFFFF9C;
+
+fn file_attribute_probe_alone() !{unsafe} {
+    file_attribute_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+// The mode, the access and the content time of FD, by fstat into AREA.
+private fn attribute_probe_is(area: usize, fd: usize, mode: usize, access: usize,
+                              content: usize) -> bool !{unsafe} {
+    let bytes: *u8 = unsafe { area as *u8 };
+    if (svc5(80, fd, area, 0, 0, 0) != 0) { return false; }
+    return (payload_read_u64(bytes, 16) & 0xFFFFFFFF) == mode &&
+        payload_read_u64(bytes, 72) == access && payload_read_u64(bytes, 88) == content;
+}
+
+// utimensat with the two timespecs at AREA + 256.
+private fn attribute_probe_times(area: usize, dirfd: usize, path: usize, access: usize,
+                                 access_nanos: usize, content: usize, content_nanos: usize)
+        -> usize !{unsafe} {
+    let bytes: *u8 = unsafe { area as *u8 };
+    payload_write_u64(bytes, 256, access);
+    payload_write_u64(bytes, 264, access_nanos);
+    payload_write_u64(bytes, 272, content);
+    payload_write_u64(bytes, 280, content_nanos);
+    return svc5(UTIMENSAT_SYSCALL, dirfd, path, area + 256, 0, 0);
+}
+
+fn file_attribute_probe() !{unsafe} {
+    let area: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
+    fail_if(src_loc(), area >= 0xFFFFFFFFFFFFF000);
+    let bytes: *u8 = unsafe { area as *u8 };
+    let name: *u8 = "attribute-probe";
+    let path: usize = name as usize;
+    let fd: usize = positioned_probe_open(name, 0xC2);
+
+    fail_if(src_loc(), attribute_probe_times(area, AT_FDCWD_WORD, path, 1000000000, 0,
+                                             1100000000, 999999999) != 0);
+    fail_if(src_loc(), svc5(FCHMODAT_SYSCALL, AT_FDCWD_WORD, path, 0x9C9, 0, 0) != 0);
+    fail_if(src_loc(), attribute_probe_is(area, fd, 0x89C9, 1000000000, 1100000000) == false);
+    fail_if(src_loc(), svc5(FCHMOD_SYSCALL, fd, 0xF00001A4, 0, 0, 0) != 0);
+    fail_if(src_loc(), attribute_probe_times(area, fd, 0, 1200000000, 0, 7, PROBE_UTIME_OMIT) != 0);
+    fail_if(src_loc(), attribute_probe_is(area, fd, 0x81A4, 1200000000, 1100000000) == false);
+    fail_if(src_loc(), attribute_probe_times(area, fd, 0, 7, PROBE_UTIME_OMIT, 7, PROBE_UTIME_NOW) != 0);
+    fail_if(src_loc(), svc5(80, fd, area, 0, 0, 0) != 0);
+    fail_if(src_loc(), payload_read_u64(bytes, 72) != 1200000000 ||
+                       payload_read_u64(bytes, 88) < 1600000000 ||
+                       payload_read_u64(bytes, 88) != payload_read_u64(bytes, 104));
+    fail_if(src_loc(), svc5(UTIMENSAT_SYSCALL, AT_FDCWD_WORD, path, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(80, fd, area, 0, 0, 0) != 0);
+    fail_if(src_loc(), payload_read_u64(bytes, 72) != payload_read_u64(bytes, 88) ||
+                       payload_read_u64(bytes, 72) < 1600000000);
+    fail_if(src_loc(), svc5(11, path, 0, 0, 0, 0) != 0 || svc5(12, path, 0, 0, 0, 0) != 0 ||
+                       svc5(13, fd, 0, 0, 0, 0) != 0);
+
+    fail_if(src_loc(), attribute_probe_times(area, fd, 0, 0, 1000000000, 0, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(UTIMENSAT_SYSCALL, AT_FDCWD_WORD, path, 0, 1, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(UTIMENSAT_SYSCALL, AT_FDCWD_WORD, path, 8, 0, 0) != EFAULT_RC);
+    fail_if(src_loc(), svc5(FCHMODAT_SYSCALL, AT_FDCWD_WORD, 8, 0x1A4, 0, 0) != EFAULT_RC);
+    // "/" is root's, so a child that is not root may not change it.
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        svc5(147, 65534, 65534, 65534, 0, 0);
+        let root: *u8 = "/";
+        let refused: bool =
+            svc5(FCHMODAT_SYSCALL, AT_FDCWD_WORD, root as usize, 0x1ED, 0, 0) == EPERM_RC &&
+            attribute_probe_times(area, AT_FDCWD_WORD, root as usize, 1, 0, 1, 0) == EPERM_RC;
+        svc5(93, (refused == false) as usize, 0, 0, 0, 0);
+    }
+    lock_probe_end(child);
+    fail_if(src_loc(), svc5(35, AT_FDCWD_WORD, path, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(FCHMODAT_SYSCALL, AT_FDCWD_WORD, path, 0x1A4, 0, 0) != ENOENT_RC);
+    fail_if(src_loc(), svc5(11, path, 0, 0, 0, 0) != ENOENT_RC);
+    fail_if(src_loc(), attribute_probe_times(area, AT_FDCWD_WORD, path, 0, 0, 0, 0) != ENOENT_RC);
+    fail_if(src_loc(), attribute_probe_times(area, AT_FDCWD_WORD, path, 0, PROBE_UTIME_OMIT, 0,
+                                             PROBE_UTIME_OMIT) != 0);
+    fail_if(src_loc(), svc5(57, fd, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(FCHMOD_SYSCALL, fd, 0x1A4, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), attribute_probe_times(area, fd, 0, 0, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(13, fd, 0, 0, 0, 0) != EBADF_RC);
+    fail_if(src_loc(), svc5(215, area, 4096, 0, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace file attributes: fchmodat and fchmod set the mode, utimensat the times, now, one alone or neither; no extended attributes; EPERM, EBADF, EFAULT, EINVAL, ENOENT ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

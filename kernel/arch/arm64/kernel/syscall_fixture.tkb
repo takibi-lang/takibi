@@ -12,7 +12,7 @@
  *   2 efault: write(2) from a null buffer and openat(2) of an unmapped
  *     path are EFAULT;
  *   4 einval: anonymous PROT_EXEC mmap, an anonymous mmap naming a file
- *     descriptor, and clone(2) with a child stack are EINVAL;
+ *     descriptor, and clone(2) with CLONE_VM alone are EINVAL;
  *   8 enomem: sigaltstack(2) with a stack below MINSIGSTKSZ is ENOMEM;
  *   16 fanout: three forked children exit 11, 12 and 13; wait4(2) on the
  *     middle pid first, then the other two by pid, returns each named pid
@@ -57,6 +57,7 @@ const PROT_READ_WRITE: usize = 0x3;
 const PROT_EXEC: usize = 0x4;
 const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
+const CLONE_VM: usize = 0x100;
 const WAIT4_SYSCALL: usize = 260;
 const NANOSLEEP_SYSCALL: usize = 101;
 const PIPE2_SYSCALL: usize = 59;
@@ -208,13 +209,13 @@ private fn syscall_fixture_einval() -> bool !{unsafe} {
         syscall_fixture_say(bs"syscall-fixture: mmap naming a descriptor was not EINVAL\n");
         ok = false;
     }
-    let cloned: usize = svc5(CLONE_SYSCALL, CLONE_FORK_SIGCHLD, 0x1000, 0, 0, 0);
+    let cloned: usize = svc5(CLONE_SYSCALL, CLONE_VM | CLONE_FORK_SIGCHLD, 0, 0, 0, 0);
     if (cloned == 0) {
         // A wrongly accepted clone: the child leaves at once.
         svc5(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (cloned != LINUX_EINVAL) {
-        syscall_fixture_say(bs"syscall-fixture: clone with a child stack was not EINVAL\n");
+        syscall_fixture_say(bs"syscall-fixture: clone with CLONE_VM alone was not EINVAL\n");
         ok = false;
     }
     return ok;

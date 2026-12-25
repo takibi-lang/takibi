@@ -87,6 +87,33 @@ fn nested_exec_probe() !{unsafe} {
     for index: usize in 3..<10 { args[index] = 0; }
     if (svc5(NESTED_EXEC, "/nested/4.sh" as *u8 as usize,
              vector, 0, 0, 0) != 0xFFFFFFFFFFFFFFF9) { nested_fail(src_loc()); }
+    // GitHub issue #2091: envp is checked as argv is. An unreadable vector
+    // and an unreadable string are EFAULT; one string past the 2048 bytes
+    // kept, and one variable past the 64, are E2BIG. args[1] is the script's
+    // argument above; from here args[4] on is the environment.
+    args[1] = 0;
+    args[2] = 0;
+    args[4] = 0x7FFFFFFFF000;
+    let environment: usize = vector + 32;
+    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
+             vector, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
+        svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
+             vector, environment, 0, 0) != 0xFFFFFFFFFFFFFFF2) { nested_fail(src_loc()); }
+    let mut variables: [usize; 66];
+    for index: usize in 0..<65 { variables[index] = "" as *u8 as usize; }
+    variables[65] = 0;
+    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
+             vector, variables as *usize as usize, 0, 0) != 0xFFFFFFFFFFFFFFF9) {
+        nested_fail(src_loc());
+    }
+    // Nine strings of 241 bytes are 2169.
+    for index: usize in 0..<9 { variables[index] = large as *u8 as usize; }
+    variables[9] = 0;
+    if (svc5(NESTED_EXEC, "/bin/nested-exec" as *u8 as usize,
+             vector, variables as *usize as usize, 0, 0) != 0xFFFFFFFFFFFFFFF9) {
+        nested_fail(src_loc());
+    }
+    args[4] = 0;
     if (nested_check_executable_link(32) == false ||
         nested_check_executable_link(4) == false) { nested_fail(src_loc()); }
     let zero: usize = svc5(56, 0, "/dev/zero" as *u8 as usize, 0, 0, 0);
