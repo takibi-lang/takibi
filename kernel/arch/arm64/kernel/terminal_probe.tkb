@@ -97,6 +97,19 @@ private fn terminal_probe_expect(bytes: borrow []const u8, cpu: usize) {
     }
 }
 
+// Waits for a committed line without taking it, then asks FIONREAD for its
+// length. The word starts as all ones so that a short store shows.
+private fn terminal_probe_readable(expected: usize) {
+    // struct pollfd: fd 0, events POLLIN, revents.
+    let mut poll: [u8; 8] = { 0, 0, 0, 0, 1, 0, 0, 0 };
+    let mut count: [u8; 4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+    if (svc5(73, poll as *u8 as usize, 1, 0, 0, 0) != 1 || poll[6] != 1 ||
+        svc5(29, 0, 0x541B, count as *u8 as usize, 0, 0) != 0 ||
+        count[0] as usize != expected || count[1] != 0 || count[2] != 0 || count[3] != 0) {
+        terminal_probe_fail(src_loc());
+    }
+}
+
 fn terminal_probe() {
     // Input-generated signals address the foreground group. Keep this probe
     // out of the launching shell's session before exercising those signals.
@@ -112,6 +125,7 @@ fn terminal_probe() {
         svc5(29, 0, 0xFFFF, 0, 0, 0) != 0xFFFFFFFFFFFFFFE7 ||
         svc5(29, 0, 0x5401, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
         svc5(29, 0, 0x5402, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
+        svc5(29, 0, 0x541B, 0x7FFFFFFFF000, 0, 0) != 0xFFFFFFFFFFFFFFF2 ||
         svc5(29, 0, 0x5414, 0, 0, 0) != 0xFFFFFFFFFFFFFFE7) { terminal_probe_fail(src_loc()); }
     let file: usize = svc5(56, 0xFFFFFFFFFFFFFF9C,
                            "/hello.txt" as *u8 as usize, 0, 0, 0);
@@ -147,7 +161,8 @@ fn terminal_probe() {
         }
         settings[22] = 0;
         settings[23] = 1;
-        terminal_probe_word(settings as [u8; 40..], 0, 0x1500);
+        // BRKINT (2) is accepted and read back, and changes nothing.
+        terminal_probe_word(settings as [u8; 40..], 0, 0x1502);
         terminal_probe_word(settings as [u8; 40..], 1, 5);
         terminal_probe_word(settings as [u8; 40..], 3, 0x8A3B);
         terminal_probe_set(settings as [u8; 40..], 0x5404);
@@ -170,6 +185,7 @@ fn terminal_probe() {
         }
         terminal_probe_write(bs"termios: canonical input\n");
         terminal_probe_pin(cpu);
+        terminal_probe_readable(4);
         terminal_probe_expect(bs"abx\n", cpu);
         terminal_probe_write(bs"termios: canonical PASS\n");
 
@@ -182,6 +198,7 @@ fn terminal_probe() {
         let mut eof: [u8; 64];
         if (terminal_probe_read(eof as [u8; 64..], cpu) != 0) { terminal_probe_fail(src_loc()); }
         terminal_probe_write(bs"termios: tail EOF input\n");
+        terminal_probe_readable(8);
         terminal_probe_expect(bs"eof-tail", cpu);
         terminal_probe_write(bs"termios: EOF PASS\n");
 

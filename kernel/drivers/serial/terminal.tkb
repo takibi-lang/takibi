@@ -7,7 +7,9 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 
 const TERMINAL_TERMIOS_BYTES: usize = 36;
-const TERMINAL_IFLAG_MASK: usize = 0x1500;
+// ICRNL, IXON, IXOFF, and BRKINT, which is accepted and has no effect: a
+// BREAK on this UART enters the kernel debugger and never reaches a reader.
+const TERMINAL_IFLAG_MASK: usize = 0x1502;
 const TERMINAL_OFLAG_MASK: usize = 5;
 const TERMINAL_LFLAG_MASK: usize = 0x8A7B;
 const TERMINAL_CFLAG_BASE: usize = 0x18B2;

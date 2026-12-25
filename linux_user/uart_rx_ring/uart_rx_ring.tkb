@@ -10,6 +10,8 @@
 // for the reason linux_user/usb_init_report does: a second implementation
 // here would agree with this test while drifting from what the kernel runs.
 
+use "kernel/drivers/serial/uart_rx_ring.tkb";
+
 struct Ring {
     state: UartRxState;
     buf: [u8; 4096];
@@ -101,6 +103,29 @@ fn app_main() {
     check_terminal_policy();
 }
 
+// FIONREAD's count, at each step of a line: "A" unfinished, "A\n" committed,
+// then "B" ended by an EOF, then "C" unfinished, then the raw view of it all.
+private fn check_terminal_readable(ring: borrow &mut Ring) {
+    kernel_uart_rx_ring_reset(&ring.state);
+    let mut value: [u8; 5] = { 65, 10, 66, 0, 67 };
+    let mut mark: [{0..<3 as u8}; 5] = { 0, 1, 0, 2, 0 };
+    let mut expected: [usize; 5] = { 0, 2, 2, 3, 3 };
+    let mut counted: bool = kernel_uart_rx_readable(&ring.state, ring.marks as [u8; 4096..]) == 0;
+    for index: usize in 0..<5 {
+        match kernel_uart_rx_terminal_push(&ring.state, ring.buf as [u8; 4096..], ring.marks as [u8; 4096..], ring.columns as [u8; 4096..], value[index], mark[index], 0) {
+            UartRxPushResult::Stored => { }
+            UartRxPushResult::Dropped => { counted = false; }
+        }
+        if (kernel_uart_rx_readable(&ring.state, ring.marks as [u8; 4096..]) != expected[index]) { counted = false; }
+    }
+    if (rx_getc(ring) != 65 ||
+        kernel_uart_rx_readable(&ring.state, ring.marks as [u8; 4096..]) != 2) { counted = false; }
+    kernel_uart_rx_canonical_set(&ring.state, ring.buf as [u8; 4096..], ring.marks as [u8; 4096..], ring.columns as [u8; 4096..], false);
+    if (kernel_uart_rx_readable(&ring.state, ring.marks as [u8; 4096..]) != 3) { counted = false; }
+    kernel_uart_rx_canonical_set(&ring.state, ring.buf as [u8; 4096..], ring.marks as [u8; 4096..], ring.columns as [u8; 4096..], true);
+    check("FIONREAD counts committed lines, not an EOF or an unfinished line", counted);
+}
+
 // Canonical framing is byte policy, so exercise its capacity and editing
 // natively instead of spending a board lease to reach every ring boundary.
 private fn check_terminal_ring(ring: borrow &mut Ring) {
@@ -141,6 +166,7 @@ private fn check_terminal_ring(ring: borrow &mut Ring) {
         UartRxReadResult::EndFile => { }
     }
     check("quoted newline stays uncommitted and EOF copies no NUL", framing);
+    check_terminal_readable(ring);
     kernel_uart_rx_ring_reset(&ring.state);
     let mut capacity: usize = 0;
     for index: usize in 0..<4095 {

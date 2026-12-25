@@ -25,6 +25,7 @@ WERASE and LNEXT values; VMIN is one and VTIME is zero.
 | Flags | Supported behavior |
 |---|---|
 | ICRNL | Convert received CR to LF, except literal-next input |
+| BRKINT | Accepted without effect: a BREAK enters the kernel debugger and never reaches a reader |
 | IXON | STOP pauses terminal writes and echo; START resumes them |
 | IXOFF | Send STOP at 3072 buffered input bytes, START at 1024 or fewer |
 | OPOST, ONLCR | Convert written LF to CR/LF when both are set; count whole input bytes in a short write |
@@ -48,8 +49,11 @@ VTIME, VSWTC, VDISCARD and reserved control bytes, VMIN other than one, and
 other flag bits are rejected. These settings include every attribute that
 BusyBox init's `set_sane_term` requests. Unsupported ioctl requests return
 `ENOTTY`, valid nonterminal fds return `ENOTTY`, and missing fds return `EBADF`.
-`TIOCGWINSZ` returns a fixed 24 rows and 80 columns with zero pixel sizes;
-setting a window size and controlling-terminal/job-control ioctls are rejected.
+`TIOCGWINSZ` returns a fixed 24 rows and 80 columns with zero pixel sizes.
+`FIONREAD` stores the number of bytes a read can take: every queued byte of a
+noncanonical terminal, and only the bytes of committed lines of a canonical
+one, where the EOF that ended a line is not counted. Setting a window size and
+controlling-terminal/job-control ioctls are rejected.
 
 ## Reads and signals
 

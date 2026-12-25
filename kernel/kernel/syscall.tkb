@@ -6310,6 +6310,25 @@ fn syscall_terminal_ioctl(current_authority: borrow ProcessCurrent[current_proce
             }
         }
     }
+    // FIONREAD: an int, whose upper half the zero fill writes, since the
+    // ring holds fewer than 4096 bytes.
+    if (command == 0x541B) {
+        match user_range_check_write(current_authority, address, 4) {
+            UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+            UserWriteRangeResult::Ok(range) => {
+                let guard = process_run_lock();
+                let readable: {0..<KERNEL_UART_RX_CAPACITY as usize} = terminal_rx_readable(guard);
+                process_run_unlock(guard);
+                let mut written = user_zero_fill(current_authority, range);
+                written = user_write_join(written,
+                    user_write_u16(current_authority, range, 0, readable as u16));
+                match written {
+                    UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+                    UserWriteResult::Written => { return SyscallAction::Resume(0); }
+                }
+            }
+        }
+    }
     if (command == 0x5401) {
         match user_range_check_write(current_authority, address,
                                     TERMINAL_TERMIOS_BYTES) {
