@@ -5811,6 +5811,33 @@ let infer_tests = [
       Alcotest.(check bool) "different RegionPool lock rows" true
         (check_lock "take_a" <> check_lock "take_b"));
 
+  (* GitHub issue #2446: the stack depth check adds the frames of the object
+     along these edges, so each instance needs its own symbol and calls. *)
+  Alcotest.test_case "symbol table has a line for each generic instance" `Quick
+    (fun () ->
+      let prog = Monomorphize.run (parse {|
+        extern fn outside();
+        fn small(x: u8) {}
+        fn large(x: usize) !{unsafe} { unsafe { outside(); } }
+        fn call(T: type, x: T, narrow: bool) { if (narrow) { small(1); } else { large(2); } }
+        fn root(a: u8, b: usize) { call(a, true); call(b, false); }
+      |}) in
+      let types = Ir_check.infer_program prog in
+      let table = Filename.temp_file "symbols" ".tsv" in
+      Out_channel.with_open_bin table (fun oc ->
+        Call_graph.write_symbols oc (Call_graph.collect prog types) types);
+      let lines = In_channel.with_open_bin table In_channel.input_lines in
+      Sys.remove table;
+      let cells = List.map (String.split_on_char '\t') (List.tl lines) in
+      Alcotest.(check (list (pair string string))) "symbols and callees"
+        ["call$u8", "large,small"; "call$usize", "large,small"; "large", "outside";
+         "root", "call$u8,call$usize"; "small", "-"]
+        (List.sort compare (List.map (fun row -> List.nth row 0, List.nth row 2) cells));
+      List.iter (fun row ->
+        let name = List.hd (String.split_on_char '$' (List.hd row)) in
+        Alcotest.(check bool) "names the row of the call graph" true
+          (String.starts_with ~prefix:(name ^ "@") (List.nth row 1))) cells);
+
   (* GitHub issue #1012: --facts globals.tsv classifies each `let mut` global by
      the protection its type shows; the ratchet reads this column. *)
   Alcotest.test_case "global protection table classes" `Quick

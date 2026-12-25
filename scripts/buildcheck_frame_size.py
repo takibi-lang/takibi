@@ -103,6 +103,20 @@ def stack_records(data, relocations, symbols):
         raise ValueError("unrelocated bytes in .stack_sizes")
 
 
+def undefined_symbols(data):
+    """Names that the object refers to and does not define."""
+    shoff = ELF_HEADER.unpack_from(data)[6]
+    count = ELF_HEADER.unpack_from(data)[12]
+    sections = [Section(*SECTION_HEADER.unpack_from(data, shoff + i * SECTION_HEADER.size))
+                for i in range(count)]
+    table = next(section for section in sections if section.kind == SHT_SYMTAB)
+    strings = sections[table.link]
+    names = data[strings.offset:strings.offset + strings.size]
+    entries = SYMBOL.iter_unpack(data[table.offset:table.offset + table.size])
+    return {string_at(names, name) for name, _, _, section, _, _ in entries
+            if name and section == 0}
+
+
 def frames(data):
     """Map defined function names to LLVM's static frame sizes."""
     ident, kind, machine, version, _, _, shoff, _, _, _, _, shsize, count, names = (
