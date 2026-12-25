@@ -32,6 +32,14 @@ fn check_terminal_policy() {
     check("BusyBox init sane settings are all accepted", accepted);
     check("an apply publishes STOP and START for the transmit path",
           terminal_flow_control_byte(true) == 19 && terminal_flow_control_byte(false) == 17);
+    // CPython's line editor sets BRKINT; the setting is kept and does nothing.
+    policy_word(settings as [u8; 36..], 0, 0x1502);
+    accepted = false;
+    match terminal_settings_apply(&policy_settings, settings as [u8; 36..]) {
+        TerminalSettingsResult::Applied => { accepted = terminal_settings_byte(&policy_settings, 0) == 2; }
+        TerminalSettingsResult::Unsupported => { }
+    }
+    check("BRKINT is accepted and read back", accepted);
     let mut rejected: bool = true;
     // Every flags word has at least one unsupported bit. Refuse the actual
     // setters, not just the validation helper, and check state preservation.

@@ -42,7 +42,7 @@ kernel/arch/arm64/kernel/protocol_trace_probe.tkb	6	13	0	present when the truste
 kernel/arch/arm64/kernel/session_probe.tkb	2	7	0	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/kernel/signal_boundary_probe.tkb	8	88	13	present when the trusted-module list was added (#1622); casts 49 -> 86 for #1957 poll-linux rows, which hand EL0 stack arrays to raw svc5 calls (an EL0 test fixture with no kernel authority); casts 74 -> 88 and externs 11 -> 13 for the pselect6 rows of #1979, the same stack arrays and two assembly stubs that set all six argument registers
 kernel/arch/arm64/kernel/spread_probe.tkb	1	5	0	present when the trusted-module list was added (#1622)
-kernel/arch/arm64/kernel/terminal_probe.tkb	5	22	3	present when the trusted-module list was added (#1622)
+kernel/arch/arm64/kernel/terminal_probe.tkb	5	24	3	present when the trusted-module list was added (#1622); two casts pass the pollfd and the int of the FIONREAD check (#1711)
 kernel/arch/arm64/kernel/timer.tkb	0	0	1	present when the trusted-module list was added (#1622)
 kernel/arch/arm64/kernel/user_access_extern.tkb	0	0	4	present when the trusted-module list was added (#1622)
 kernel/arch/riscv/kernel/user_access_extern.tkb	0	0	4	the riscv32 user-access window leaves (sstatus.SUM) in user_access.S, the same names as the arm64 file (#1841)

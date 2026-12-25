@@ -95,6 +95,22 @@ fn terminal_rx_reset(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
     terminal_state_put(guard, record);
 }
 
+fn terminal_rx_readable(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
+        -> {0..<KERNEL_UART_RX_CAPACITY as usize} {
+    terminal_state_frames_claim(guard);
+    let mut record: TerminalStateRecord[0] = terminal_state_take(guard);
+    let answer: {0..<KERNEL_UART_RX_CAPACITY as usize} =
+        match place_borrow(guard, terminal_state_store.frames) {
+            Place::Empty => { 0 }
+            Place::Full(frames) => {
+                kernel_uart_rx_readable(&record.rx,
+                    region_at(frames, 1).bytes as [u8; KERNEL_UART_RX_CAPACITY..])
+            }
+        };
+    terminal_state_put(guard, record);
+    return answer;
+}
+
 // The caller has seen terminal_rx_pending() answer true under this guard.
 fn terminal_rx_read(guard: borrow ProcessRunGuard[&scheduled_process_run_lock])
         -> UartRxReadResult {
