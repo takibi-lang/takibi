@@ -53,8 +53,8 @@ type t = {
 (* The smallest chunk region_pool_grow takes for a record of this size and
    alignment (GitHub issue #2540): one record and its state word, the chunk's
    own words, and what the first record's alignment may skip. The body in
-   Region_builtin computes the same; a test holds the two together at the
-   boundary. *)
+   Region_builtin computes the same. Each side has a test at its boundary: the
+   compiler tests for this one, linux_user/region_proto for the built-in. *)
 let pool_chunk_least ~size ~align = 32 + max align 16 + 16 + size + 8
 
 let row action name = { name; action; per_type = false; unproven = false;
