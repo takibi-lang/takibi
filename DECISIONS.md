@@ -1117,3 +1117,9 @@ condition below applies, and reports the land afterwards.
   that the preempt count was zero. The value is a type, not a keyword, and the
   run-time check stays at the one place that makes it. Linux v6.12 relies on
   the same argument for `rq->curr` in `__schedule()`. [active] #2182
+- 2026-12-25 #2472 the order rule of #2227 covers a mask that is saved in a
+  plain integer, too: it is not given back under a guard that may be newer. It
+  adds no word. [active] #2472 #2227
+- 2026-12-25 #2560 an `nmi` function does not unmask interrupts either, and
+  what the debug stop's interrupt enters is held to `nmi` by a build check on
+  the call graph, because no function type says `nmi`. [active] #2560 #1937

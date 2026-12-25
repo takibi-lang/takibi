@@ -3465,3 +3465,11 @@ register. Context switch: no change. Timer tick: the same or fewer
 instructions; the switch away from a kernel path is one call more. Syscall
 entry: one `and` more in `kernel_activity_set`, because its cell is a word.
 Nothing is allocated. Adopted.
+
+## 2026-12-25: #2182 joined onto #2158, and the rules of #2472 and #2560 (linked images)
+
+Against c68be35e4 the linked images grow by the numbers of the section above:
+text +92 (QEMU) and +124 (RPi5) for the test images and +220 for both production
+images; data, bss and `usable_ram_start` do not change. The two rules after the
+join change no object: `main.o` and `main-production.o` of QEMU and RPi5 are byte
+for byte the same before and after them. No storage or allocation class is added.
