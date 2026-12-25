@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2689 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2690 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 524 |
-| kernel | 699 |
+| kernel | 700 |
 | linux_user | 25 |
 | model | 53 |
 | test | 534 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 798 |
 | qemu | 55 |
 | hardware | 60 |
-| review | 1573 |
+| review | 1574 |
 | design | 11 |
 
 ### Prevention rung
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 21 |
 | model check | 69 |
 | build check | 805 |
-| test | 610 |
+| test | 611 |
 | none | 632 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 271 | 150 | 7 | 10 | 133 | 248 | 27 | 5 | 9 | 0 | 0 | 860 |
+| 2026-12 | 271 | 151 | 7 | 10 | 133 | 248 | 27 | 5 | 9 | 0 | 0 | 861 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 10 | 2 | 185 | 10 | 24 | 618 | 1 | 860 |
+| 2026-12 | 10 | 10 | 2 | 185 | 10 | 24 | 619 | 1 | 861 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 204 | 10 | 12 | 255 | 231 | 148 | 860 |
+| 2026-12 | 204 | 10 | 12 | 255 | 232 | 148 | 861 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -737,3 +737,4 @@ every total and trend below leaves them out.
 | D3771 | 2026-12-24 | kernel | stat and fstat answered 0 for the device and the times of an ext2 inode and for a directory's block size and sectors, and no operation wrote times to disk | test | #2165 |
 | D3772 | 2026-12-24 | kernel | stat of an ext2 inode whose block could not be read succeeded with size 0 | type system | #2165 |
 | D4180 | 2026-12-25 | tooling | the known-intermittent check asked gh for issues without naming the repository, so in CI on a fork it asked the fork, which has none, and the lang part failed for every push | test | #2535 |
+| D4200 | 2026-12-25 | kernel | exec of a program with an interpreter mapped eight stack pages and recorded the top one as the lowest mapped, so the first fault below them met a mapped page and the program got SIGSEGV | test | #2080,#2370 |
