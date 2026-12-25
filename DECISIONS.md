@@ -1050,6 +1050,13 @@ condition below applies, and reports the land afterwards.
   although they used the protocol types. Rejected: a repair and a link check
   for each driver, which a new driver forgets. Speed is looked at when it
   becomes a problem. [active] #2493 #2494
+- 2026-12-24 #2494 #1171 type of a register that takes a DMA address
+  (maintainer): a register of an `io struct` may have the type of a struct
+  with exactly one private u32 field, and nothing wider. Each bus has its own
+  types, which only kernel/drivers/dma_address.tkb makes. Rejected: `private`
+  on a register, because the block's own file could still write a number;
+  registers as blocks of their own, because each needs a new trusted mint.
+  [active] #2494 #1171
 - 2026-12-24 #2495 user programs at fixed addresses (maintainer): the kernel
   loads ET_EXEC as well as ET_DYN, as Linux does; Takibi's riscv32 programs
   are linked at fixed addresses, which gives slightly smaller code. arm64 stays

@@ -611,6 +611,7 @@ item:
       Guarded_registry.finish ~at:$symbolstartpos ~hidden:private_fields
         name (List.map fst fields);
       Projected_lock_decl.finish name (function Projected_lock_decl.Word _ -> true | _ -> false);
+      Io_struct_registry.finish_struct name fields private_fields;
       StructDef (name, fields, is_packed, align_opt, private_fields, $symbolstartpos) }
   | owned_struct_intro LBRACE struct_fields RBRACE owner_prefix_opt
     { let (name, kind, static_params, is_private) = $1 in
@@ -684,6 +685,7 @@ item:
 struct_intro:
   | STRUCT IDENT
     { Type_layout.begin_struct $2;
+      Io_struct_registry.begin_plain $2;
       ($2, false, None, false) }
   (* GitHub issue #299: a fixed-layout record with one atomic commit
      publication field. Deliberately NOT combinable with `packed be` --

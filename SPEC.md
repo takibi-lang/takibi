@@ -7631,9 +7631,31 @@ uart.imsc = 0;
 ```
 
 - `name: type at OFFSET;` places a register; `at` is a word only in this
-  position. Types are fixed-width integers and arrays of them. A register
-  that is not naturally aligned, or that overlaps the one before it, is
-  refused; gaps are reserved bytes.
+  position. Types are fixed-width integers and arrays of them, and the
+  register words of the next item. A register that is not naturally
+  aligned, or that overlaps the one before it, is refused; gaps are
+  reserved bytes.
+- A register may have the type of a struct declared before the block whose
+  only field is one `private` `u32` (GitHub issue #2494). It is a 32-bit
+  register, read and written as a whole by one volatile access, and its
+  value is one that only the struct's own file can build: a number, or a
+  struct of another name, is a type error. Nothing wider is accepted. The
+  field must be exactly `u32` (no other integer, refinement, `io` type,
+  pointer, array or struct), it must be private, and the struct has no
+  second field, no `packed`, `be`, `align(N)`, `no_copy` or other modifier,
+  no static parameters and no `guarded_by`. An array of such words is
+  refused.
+
+  ```takibi
+  // dma_address.tkb; no other file can make a BusLow
+  struct BusLow { private word: u32; }
+  fn bus_low(span: borrow DmaDeviceSpan) -> BusLow !{unsafe} { ... }
+
+  // a driver
+  io struct DeviceRegs { ring_low: BusLow at 0x18; }
+  regs.ring_low = bus_low(span);
+  regs.ring_low = 0x1000;            // refused: an integer is not a BusLow
+  ```
 - An `io struct` is never a value: a global, local, parameter or return of
   that type is refused (a pointer, a reference, `sizeof` and `offsetof`
   are allowed). Every access to its fields is volatile.
