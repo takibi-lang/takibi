@@ -3318,3 +3318,23 @@ eight objects of linux_user with a locked cell gain the same function, 6
 bytes; the others are byte-identical. No storage, pool or lifetime is added,
 so the review above is reused. The compiler allocates 910.9 M words for the
 QEMU kernel, 910.7 M before. Adopted.
+
+## stack-kernel-8: #2525, #2104 and #2509 on the kernel with the counted ASID state (linked images)
+
+Against stack-kernel-7, `1e7a6a646`; the compiler and the locked cell are the
+only sources of the three branches that reach an object.
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +100 | +92 |
+| text, production | +92 | +100 |
+| text, debug | +344 | +344 |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+In each changed object the only sections that differ are functions of
+`locked_cell.tkb` and `.eh_frame`. The review of #2509 found no change of text in
+a release kernel. Here `AsidState` has 88 bytes in place of 24, so
+`locked_cell_load_boot` and `locked_cell_load_reporter` copy it through the
+stack, because the guard ends between the load and the return: 96 more bytes of
+code and 96 of stack, at boot and in a report only. No storage, pool or lifetime
+is added. Adopted.
