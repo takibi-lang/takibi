@@ -232,11 +232,16 @@ def compact(text: str) -> str:
 # outputs. scripts/check_source_scan_cache.py refuses a kernel rglob elsewhere.
 def kernel_tree(root=".", pattern="*.tkb") -> list:
     """Sorted paths under `root`/kernel matching `pattern` (recursively, as
-    rglob), leaving out everything under `root`/kernel/build."""
+    rglob), leaving out everything under `root`/kernel/build, which is not
+    walked: a worktree's build output grows to hundreds of thousands of files."""
     kernel = pathlib.Path(root) / "kernel"
     build = kernel / "build"
-    return sorted(path for path in kernel.rglob(pattern)
-                  if path != build and build not in path.parents)
+    found = [path for path in kernel.glob(pattern)
+             if path != build and build not in path.parents]
+    for child in kernel.iterdir():
+        if child != build and child.is_dir() and not child.is_symlink():
+            found += child.rglob(pattern)
+    return sorted(found)
 
 
 # GitHub issue #1660: a module root, `module NAME { "a.tkb", "b.tkb" }`,
