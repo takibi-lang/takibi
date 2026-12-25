@@ -3653,3 +3653,12 @@ Compiler checks, their documents and tests. The generated frame code changes
 only for an order of the fields that no kernel uses. `main.o` and
 `main-production.o` of both arm64 kernels are byte for byte those of 471ee89fb,
 so the measurement of the join above stands.
+
+## #2452, #2446, #2567: arm ranges, stack depth of instances, debug stack slots (reuse)
+
+A compiler rule, a build check with its table, and lifetime marks that the code
+generator emits with `-g` only. `main.o` and `main-production.o` of both arm64
+kernels are byte for byte those of 471ee89fb, so the measurement of the join
+above stands. The debug kernels, which are no linked image of this review, have
+a smaller deepest direct call path: 8704 bytes on QEMU and 8720 on RPi5, against
+9744 and 9664 with the frames of generic instances counted. Adopted.
