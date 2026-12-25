@@ -53,7 +53,7 @@
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
-| `--generate` | `effects\|words\|cli\|tla <dir>\|protocol-source <dir>` | print EFFECTS.md, WORDS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit |
+| `--generate` | `effects\|words\|declarations\|cli\|tla <dir>\|protocol-source <dir>` | print EFFECTS.md, WORDS.md, DECLARATIONS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit |
 
 ## Compiler development
 

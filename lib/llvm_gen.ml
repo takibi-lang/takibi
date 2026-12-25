@@ -9276,6 +9276,14 @@ let debug_type_metadata () =
     (quote !configured_target_triple) (String.concat "," enums) (String.concat "," variants)
     (String.concat "," constants)
 
+(* One q register against its frame field. `str` and `ldr` encode an offset up
+   to 255, or a multiple of 16; the frame may have any order, so another offset
+   goes through x9, the scratch of both sequences (GitHub issue #2205). *)
+let emit_frame_q op i offset =
+  let a fmt = Printf.ksprintf (Buffer.add_string raw_asm_buf) fmt in
+  if offset <= 255 || offset mod 16 = 0 then a "\t%s\tq%d, [sp, #%d]\n" op i offset
+  else a "\tadd\tx9, sp, #%d\n\t%s\tq%d, [x9]\n" offset op i
+
 (* Shared by gen_exception_entry and gen_exception_restore: the
    restore-frame/eret half, assuming sp already points at the frame AND
    DAIF.I is already masked (both are the caller's responsibility -- see
@@ -9302,7 +9310,7 @@ let emit_exception_restore off total =
   a "\tldr\tx9, [sp, #%d]\n\tmsr\tsp_el0, x9\n" (off "sp_el0");
   a "\tldr\tx9, [sp, #%d]\n\tmsr\ttpidr_el0, x9\n" (off "tpidr_el0");
   for i = 0 to 31 do
-    a "\tldr\tq%d, [sp, #%d]\n" i (off (Printf.sprintf "q%d" i))
+    emit_frame_q "ldr" i (off (Printf.sprintf "q%d" i))
   done;
   a "\tldr\tx9, [sp, #%d]\n\tmsr\tfpsr, x9\n" (off "fpsr");
   a "\tldr\tx9, [sp, #%d]\n\tmsr\tfpcr, x9\n" (off "fpcr");
@@ -9359,7 +9367,7 @@ let gen_aarch64_exception_entry name frame dispatch tail before after_switch gua
   List.iter (fun sysreg -> a "\tmrs\tx9, %s\n\tstr\tx9, [sp, #%d]\n" sysreg (off sysreg))
     ["sp_el0"; "elr_el1"; "spsr_el1"; "tpidr_el0"];
   for i = 0 to 31 do
-    a "\tstr\tq%d, [sp, #%d]\n" i (off (Printf.sprintf "q%d" i))
+    emit_frame_q "str" i (off (Printf.sprintf "q%d" i))
   done;
   List.iter (fun sysreg -> a "\tmrs\tx9, %s\n\tstr\tx9, [sp, #%d]\n" sysreg (off sysreg))
     ["fpsr"; "fpcr"];

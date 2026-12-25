@@ -292,6 +292,7 @@ let check_no_constant_names (d : protocol_decl) =
 (* Validate one declaration into the checked representation. *)
 let validate (d : protocol_decl) : t =
   let loc = d.proto_loc in
+  Declaration_rules.check_declaration (ProtocolDef d);
   let _, _, idx = d.proto_region in
   if List.length idx <> 2 then
     fail loc "protocol '%s' must retain region(T)[base, length]" d.proto_name;
@@ -302,7 +303,6 @@ let validate (d : protocol_decl) : t =
           if fresh then fail r.pr_loc "state '%s' parameter '%s' cannot be fresh"
             r.pr_name a) r.pr_args;
         let params = List.map fst r.pr_args in
-        check_distinct r.pr_loc "state parameter" params;
         let rec parse w rd dev ad = function
           | [] -> (w, rd, dev, ad)
           | "access" :: "write" :: rest when not w && not rd -> parse true rd dev ad rest
@@ -327,23 +327,25 @@ let validate (d : protocol_decl) : t =
           fail r.pr_loc "state '%s' is 'addressed', but a device state already \
             yields its span" r.pr_name;
         let w = w && not dev in
-        check_distinct r.pr_loc "state field" (List.map (fun (f, _, _) -> f) fields);
-        List.iter (fun (f, t, _) ->
+        List.iter (fun (f, t, first) ->
           if f = "memory" || (String.length f >= 4 && String.sub f 0 4 = "set_")
              || List.mem f [ "write"; "read"; "bytes"; "span"; "span_at";
                              "store"; "push"; "pushed" ] then
             fail r.pr_loc "state '%s' field '%s' collides with a generated name"
               r.pr_name f;
-          match t with
+          (match t with
           | TypeBool | TypeU8 | TypeU16 | TypeU32 | TypeU64 | TypeUsize
           | TypeI8 | TypeI16 | TypeI32 | TypeI64 | TypeIsize -> ()
           | _ -> fail r.pr_loc "state '%s' field '%s' must have a scalar type"
-                   r.pr_name f) fields;
+                   r.pr_name f);
+          let first = Exact_int.of_unsigned_int64 first in
+          if not (Const_env.holds t first) then
+            fail r.pr_loc "the first value %s of field '%s' of state '%s' does not fit %s"
+              (Exact_int.to_string first) f r.pr_name (Types.to_string (Types.of_ast t))) fields;
         Some ({ s_name = r.pr_name; s_params = params; s_write = w;
                 s_read = rd; s_device = dev; s_live = live; s_addressed = ad;
                 s_fields = fields }, r.pr_loc)
     | _ -> None) d.proto_items in
-  check_distinct loc "state" (List.map (fun (s, _) -> s.s_name) states);
   let states = List.map fst states in
   if states = [] then fail loc "protocol '%s' declares no state" d.proto_name;
   let find_state rloc n =
@@ -376,7 +378,6 @@ let validate (d : protocol_decl) : t =
         let s = find_state subj.pr_loc subj.pr_name in
         check_arity subj s;
         let bound = List.map fst subj.pr_args in
-        check_distinct oloc "observed parameter" bound;
         List.iter (fun (_, f) ->
           if f then fail oloc "an observed state cannot take a fresh parameter")
           subj.pr_args;
@@ -423,11 +424,6 @@ let validate (d : protocol_decl) : t =
             o_first = (match mods with
               | [ "snapshot"; "first"; f ] -> Some f | _ -> None) }) outs
     | _ -> []) d.proto_items in
-  check_distinct loc "observation outcome" (List.map (fun o -> o.o_name) outcomes);
-  let action_names = List.filter_map (function
-    | PTransition (n, _, _, _, _, _, _) | PObserve (n, _, _, _, _) -> Some n
-    | _ -> None) d.proto_items in
-  check_distinct loc "transition or observation" action_names;
   (* GitHub issue #1159: an action's value arguments are values handed
      from the caller to the lowering for this one action -- what a
      publication rings or how long its event is awaited -- not state: the
@@ -435,9 +431,6 @@ let validate (d : protocol_decl) : t =
      must not capture a name the generated wrapper binds. *)
   let _, _, region_idx = d.proto_region in
   List.iter (fun (n, (input : proto_ref), (vs : proto_arg list), results, snapshot) ->
-    check_distinct (match vs with v :: _ -> v.pv_loc | [] -> loc)
-      (Printf.sprintf "value argument of '%s'" n)
-      (List.map (fun v -> v.pv_name) vs);
     let bound = region_idx @ List.map fst input.pr_args
       @ List.concat_map (fun (r : proto_ref) -> List.map fst r.pr_args) results in
     List.iter (fun v ->
@@ -474,7 +467,6 @@ let validate (d : protocol_decl) : t =
           if f then fail input.pr_loc "transition '%s' input parameter '%s' \
             cannot be fresh" n a) input.pr_args;
         let bound = List.map fst input.pr_args in
-        check_distinct tloc "input parameter" bound;
         let witness = Option.map (fun (w : proto_ref) ->
           match List.find_opt (fun o -> o.o_name = w.pr_name) outcomes with
           | None -> fail w.pr_loc "transition '%s' consumes '%s', which no \
@@ -517,8 +509,6 @@ let validate (d : protocol_decl) : t =
                 bound by its input; write 'fresh %s' for a new identity" arg n
                 arg) r.pr_args;
           { a_label = a.pa_label; a_target = target.s_name }) alts in
-        check_distinct tloc "result label"
-          (List.filter_map (fun a -> a.a_label) alts);
         let rec parse sp pr ed ord = function
           | [] -> (sp, pr, ed, ord)
           | "split" :: rest when not sp -> parse true pr ed ord rest
@@ -635,7 +625,6 @@ let validate (d : protocol_decl) : t =
             (String.concat ", " supported_properties);
         Some p
     | _ -> None) d.proto_items in
-  check_distinct loc "property" props;
   if props = [] then fail loc "protocol '%s' declares no property" d.proto_name;
   let cells = match List.filter_map (function
       | PModel (k, n, mloc) -> Some (k, n, mloc) | _ -> None) d.proto_items with

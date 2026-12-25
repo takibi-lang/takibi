@@ -86,6 +86,16 @@ differ (a valid overload, see "Function Pointers, extern fn, and
 Overloading" below) -- only an identical name+signature pair, or a
 function colliding with a non-function kind, is rejected.
 
+## Declaration Rules
+
+[`DECLARATIONS.md`](DECLARATIONS.md) says for every declaration form, and for
+the arms of every kind of `match`, which name or value may not stand twice,
+which constants are checked, and which order is free. It is generated from
+`lib/declaration_rules.ml` by `takibi --generate declarations`, and
+`declaration-rules-control` in `make langcheck` keeps it current. For each rule
+`test/declaration_examples.txt` holds a program that is accepted and one that
+is refused.
+
 ## Compiler-Owned Words and Names
 
 Source words have four distinct classifications. The complete inventory is
@@ -1374,7 +1384,8 @@ fn path_view(slot: borrow SyscallSlot[0]) -> [u8; 256..]
   nothing, `return a == b` may use `a = b`, and `return g(...)` may use `g`'s
   own conditional ensures.
 - `ensures match result { K(x) => C, ..., _ => C }` needs a variant result.
-  The arms are checked like an ordinary match: every case once, or a `_`.
+  The arms are checked like an ordinary match: every case once, or a `_`,
+  which also stands once.
   Each arm means `tag == K and payload == x implies C`, which stays
   quantifier free. A `return K(e)` must show its arm's `C` with `x := e`;
   a `match g(...)` arm `K(x)` in the caller gets `C` with `x` the arm's
@@ -1982,7 +1993,8 @@ A lockword is a private AtomicWord member of a no_copy plain struct. Its
 distinct literals specify the free and held states. The form
 `lockword(0, owner)` instead makes every word other than free a held one,
 so the word can name its holder and carry flags beside it (the TaskMutex
-owner word). The free value of this form must be 0. A linear owner can
+owner word). The free value of this form must be 0. Each written value must
+fit the target's word. A linear owner can
 declare one private pin field with owns_lock. The named generated pin
 projector must resolve to the field's RegionPin specialization. The
 projected member must have a declared lockword. The declaration relies on
@@ -3828,7 +3840,8 @@ private(net) fn shared_helper() -> u64 { ... }
   root belongs to the module, and so does every file it lists. Adding a
   member is an edit to the root.
 - Each member declares `module NAME;` before every item except its
-  leading `use` lines. A member `use`s its root, because a member whose
+  leading `use` lines. A `use` below a module declaration, or below any other
+  item, is an error. A member `use`s its root, because a member whose
   root is not in the compile set is refused.
 - In a member, `private` means visible to every file of the module. All
   six rules below take this scope (global, function, opaque, view,
@@ -3995,7 +4008,8 @@ enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`
   (GitHub issue #2463).
 - A case without a value has the value of the case before it plus one, the
   first one 0. A written or counted value that does not fit the base, or that
-  another case has, is a compile error (GitHub issue #2073).
+  another case has, is a compile error (GitHub issue #2073). `_;` stands once,
+  at any place in the list.
 - Comparisons are the only operators on an enum. Arithmetic, `&`, `|`, `^`,
   shifts, `~` and unary minus would give a value of the enum that no check has
   seen, so they are errors on every enum, open ones included: cast to the base
@@ -4005,6 +4019,7 @@ enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`
   of the named variants. `int as Enum` inserts a runtime switch + trap on
   an unrecognized value (unless the source's static range is already
   provably a subset of the variants, in which case no check is emitted).
+  A `match` names a case, and `_`, at most once.
   `match` requires either all variants covered or a `_` wildcard arm; an
   uncovered case with no `_` compiles to LLVM `unreachable`, not a
   runtime trap -- so on an exhaustive enum, the *cast*'s check is the only
@@ -6055,6 +6070,10 @@ that supplies a local value must already be proved free of machine wrap.
 Unresolved or unproved obligations remain errors. Accepted affine call
 proofs emit an obligation for the existing Z3 replay.
 
+The name of a generic struct belongs to it alone: no function, constant, global
+or type may share it. Its parameters differ from each other, its fields too, and
+a value argument must fit the integer type of its parameter.
+
 A function that takes a parameter of generic struct type with a bare name
 in a value position (`fn pick(b: &B(N))`) is generic over that value
 parameter `N`, and every expression use of `N` in its body reads as the
@@ -6339,7 +6358,7 @@ position; `protocol` itself is the one contextual keyword.
   have both (below, GitHub issue #2550).
 - `state Name[params] attrs { f: T = k; ... }` (GitHub issue #1395) -- the
   state's owner also carries data fields: a scalar type each and an integer
-  literal initial value. An edge into a state carries each field the input
+  literal initial value that fits it (0 or 1 for `bool`). An edge into a state carries each field the input
   state declares with the same name and type and gives every other field its
   initial value (`P_init` initialises them all). So a ring's cursor travels
   with the owner across publish and completion, and exclusivity over it is
@@ -6488,7 +6507,9 @@ internal; its element accessors (`_read`, `_write`, `_store`, `_push`), device s
 Name>` can be read against it; only the declaration is validated.
 
 Rejected: unknown or duplicate states, outcomes, actions or labels; arity
-mismatches; unbound or shadowing identities; witnesses no observation of the
+mismatches; unbound or shadowing identities; a name given twice among the
+protocol's parameters and the region's base, or a state parameter that has the
+base's name; witnesses no observation of the
 input state produces; a witness with no arguments (it carries no request
 identifier); a transition out of a `device` state to any non-device state
 without a `completes` or `quiesces` witness; states unreachable from `init` (they would need an
@@ -6784,7 +6805,10 @@ moved across functions.
   needs none), `fpsr`, `fpcr` (`usize`). The generated stack allocation is
   rounded up to preserve AArch64's 16-byte SP alignment. Field declaration
   order is free -- offsets are
-  computed from whatever order the struct itself declares. `dispatch` is
+  computed from whatever order the struct itself declares. Each key stands
+  once, in any order. The declaration defines the symbol `name`, so no function
+  with a body and no other `exception_entry` or `exception_restore` may have
+  that name; an `extern fn` of the name is how a program calls it. `dispatch` is
   called with the frame's own stack address (as `usize`) after the save
   (and `before`, if given) and must return a `usize`, the frame address to
   resume from (unchanged from the hand-written convention it replaces).

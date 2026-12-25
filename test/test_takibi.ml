@@ -2769,7 +2769,7 @@ let parser_tests = [
   Alcotest.test_case "use \"path\"; parses to UseDef" `Quick (fun () ->
     match parse "use \"linux_user/common/netutil.tkb\";
                   fn f() {}" with
-    | [Ast.UseDef "linux_user/common/netutil.tkb"; Ast.FuncDef _] -> ()
+    | [Ast.UseDef ("linux_user/common/netutil.tkb", _); Ast.FuncDef _] -> ()
     | _ -> Alcotest.fail "expected [UseDef; FuncDef]"
   );
 
@@ -25466,11 +25466,12 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
              frame: ExcFrameReordered;
            }"));
        let asm = Buffer.contents Llvm_gen.raw_asm_buf in
+       (* GitHub issue #2205: no `ldr` of a q register encodes sp + 280. *)
        Alcotest.(check bool) "q0 restored at the unaligned offset 280 (0x118)" true
-         (contains_substring asm "ldr\tq0, [sp, #280]");
+         (contains_substring asm "add\tx9, sp, #280\n\tldr\tq0, [x9]");
        Alcotest.(check bool)
          "q0 is NOT restored at the wrongly-realigned offset 288 (0x120)" false
-         (contains_substring asm "ldr\tq0, [sp, #288]");
+         (contains_substring asm "#288");
        Target_info.reset ());
 
   Alcotest.test_case "exception_restore rejects an unknown key" `Quick
@@ -34262,8 +34263,93 @@ let use_closure_tests =
       ]));
   ]
 
+(* GitHub issue #2452: a program that is accepted, and one that is refused with
+   its file and line, for each rule of lib/declaration_rules.ml. *)
+let declaration_rule_tests =
+  let module Rules = Declaration_rules in
+  let title form =
+    String.concat "" (String.split_on_char '`' (Rules.row_of form).Rules.name) in
+  let blocks = lazy (
+    let read acc line =
+      if String.starts_with ~prefix:"=== " line then
+        (String.sub line 4 (String.length line - 4), []) :: acc
+      else match acc with
+        | (header, body) :: rest -> (header, line :: body) :: rest
+        | [] -> [] in
+    let texts = List.rev_map (fun (header, body) -> (header, List.rev body))
+      (List.fold_left read [] (In_channel.with_open_bin "declaration_examples.txt"
+         In_channel.input_lines)) in
+    let shared = List.filter_map (fun (header, body) ->
+      match String.split_on_char ' ' header with
+      | ["define"; name] -> Some ("@" ^ name, body)
+      | _ -> None) texts in
+    List.filter_map (fun (header, body) ->
+      match List.map String.trim (String.split_on_char '|' header) with
+      | form :: question :: verdict :: rest ->
+          let message, flags = match rest with
+            | [message; flags] -> message, flags
+            | [message] -> message, ""
+            | _ -> Alcotest.failf "bad header %S" header in
+          let body = List.concat_map (fun line ->
+            Option.value (List.assoc_opt line shared) ~default:[line]) body in
+          Some (form, question, verdict, message, flags, String.concat "\n" body ^ "\n")
+      | _ -> None) texts) in
+  let compile dir flags source =
+    let write name text = Out_channel.with_open_bin (Filename.concat dir name)
+      (fun oc -> output_string oc text) in
+    write "x.tkb" source;
+    write "helper.tkb" "fn helper() {}\n";
+    write "root.tkb" "module m { \"x.tkb\" }\n";
+    let compiler = takibi_cli_path () in
+    let args = Array.of_list ([compiler; "x.tkb"; "-o"; "x.o"; "--internal-allow-unused"]
+      @ List.filter (( <> ) "") (String.split_on_char ' ' flags)) in
+    let cwd = Sys.getcwd () in
+    Sys.chdir dir;
+    let o, i, e = Fun.protect ~finally:(fun () -> Sys.chdir cwd) (fun () ->
+      Unix.open_process_args_full compiler args (Unix.environment ())) in
+    close_out_noerr i;
+    let _ = read_all o in
+    let err = read_all e in
+    (Unix.close_process_full (o, i, e), err) in
+  let judge dir (_, question, verdict, message, flags, source) =
+    match compile dir flags source with
+    | Unix.WEXITED 0, _ when verdict = "ok" -> ()
+    | Unix.WEXITED 1, err when verdict <> "ok" && message <> "" ->
+        let place = Printf.sprintf "File \"x.tkb\", line %s, " verdict in
+        if not (List.exists (fun line ->
+            contains_substring line place && contains_substring line message)
+            (String.split_on_char '\n' err)) then
+          Alcotest.failf "%s: expected %S at line %s, got:\n%s\n%s"
+            question message verdict err source
+    | _, err -> Alcotest.failf "%s: expected %s, got:\n%s\n%s" question verdict err source in
+  Alcotest.test_case "every example belongs to a rule" `Quick (fun () ->
+    let titles = List.map title Rules.forms in
+    let questions = List.map (fun (short, _, _) -> short) Rules.questions in
+    List.iter (fun (form, question, _, _, _, _) ->
+      if not (List.mem form titles && List.mem question questions) then
+        Alcotest.failf "no rule for the example %S, %S" form question)
+      (Lazy.force blocks))
+  :: List.map (fun form -> Alcotest.test_case (title form) `Quick (fun () ->
+    let mine = List.filter (fun (f, _, _, _, _, _) -> f = title form) (Lazy.force blocks) in
+    List.iter (fun (question, _, answer) ->
+      let has accepted = List.exists (fun (_, q, verdict, _, _, _) ->
+        q = question && (verdict = "ok") = accepted) mine in
+      let need what present =
+        if not present then Alcotest.failf "%s: no program that is %s" question what in
+      match answer (Rules.row_of form) with
+      | Rules.Rule _ | Rules.Open _ -> need "accepted" (has true); need "refused" (has false)
+      | Rules.Free _ -> need "accepted" (has true)
+      | Rules.Not_asked _ ->
+          if has true || has false then Alcotest.failf "%s is not asked" question)
+      Rules.questions;
+    let dir = Filename.temp_dir "takibi-declaration-" "" in
+    Fun.protect ~finally:(fun () ->
+        Array.iter (fun f -> Sys.remove (Filename.concat dir f)) (Sys.readdir dir);
+        Unix.rmdir dir)
+      (fun () -> List.iter (judge dir) mine))) Rules.forms
+
 let use_resolver_tests =
-  let uses_of items = List.filter_map (function Ast.UseDef p -> Some p | _ -> None) items in
+  let uses_of items = List.filter_map (function Ast.UseDef (p, _) -> Some p | _ -> None) items in
   let make_fs pairs =
     let table = List.map (fun (path, src) -> (path, parse src)) pairs in
     let parse_file path =
@@ -34342,10 +34428,11 @@ let use_resolver_tests =
            "b.tkb", "fn early() {}\nuse \"a.tkb\";";
          ] in
          match Use_resolver.resolve ~parse_file ~prescan ["a.tkb"] with
-         | _ -> Alcotest.fail "expected Use_resolver.Use_error"
-         | exception Use_resolver.Use_error msg ->
-             Alcotest.(check bool) "mentions the offending file" true
-               (contains_substring msg "b.tkb"));
+         | _ -> Alcotest.fail "expected a TypeError"
+         | exception Types.TypeError (loc, msg) ->
+             Alcotest.(check int) "at the late `use`" 2 loc.Lexing.pos_lnum;
+             Alcotest.(check bool) "says where a `use` stands" true
+               (contains_substring msg "must appear before any other item"));
 
     (* GitHub issue #1561: the reserved `@` segment. *)
     Alcotest.test_case "resolve: --arch-dir rewrites a use path's @ segment" `Quick
@@ -34485,7 +34572,7 @@ let depfile_tests =
       let write name text =
         let oc = open_out (Filename.concat dir name) in
         output_string oc text; close_out oc in
-      write "root.tkb" "module m { \"member.tkb\" }\nuse \"member.tkb\";\n";
+      write "root.tkb" "use \"member.tkb\";\nmodule m { \"member.tkb\" }\n";
       let member_with_mint =
         "module m;\nstruct Inner { value: usize; }\nstruct Outer { inner: Inner; }\n\
          fn read(raw: *Outer) -> usize !{unsafe} { let c: &Inner = unsafe { &raw.inner }; return c.value; }\n\
@@ -34526,7 +34613,7 @@ let depfile_tests =
       write "member.tkb" "module m;\nfn helper() {}\n";
       write "joined.tkb" ("module m;\n" ^ String.concat "\n"
         (List.tl (String.split_on_char '\n' member_with_mint)));
-      write "root.tkb" "module m { \"member.tkb\", \"joined.tkb\" }\nuse \"member.tkb\";\nuse \"joined.tkb\";\n";
+      write "root.tkb" "use \"member.tkb\";\nuse \"joined.tkb\";\nmodule m { \"member.tkb\", \"joined.tkb\" }\n";
       write "main.tkb" "use \"root.tkb\";\nuse \"joined.tkb\";\nuse \"other.tkb\";\n\
                         fn main() -> i32 { probe(); return 0; }\n";
       let ok, err = run ["--confine-raw-authority"; "--raw-mint-file"; "m"] in
@@ -34563,7 +34650,7 @@ let depfile_tests =
 
     Alcotest.test_case "depfile_contents: output composed directly with \
                          Use_resolver.resolve's own result" `Quick (fun () ->
-      let uses_of items = List.filter_map (function Ast.UseDef p -> Some p | _ -> None) items in
+      let uses_of items = List.filter_map (function Ast.UseDef (p, _) -> Some p | _ -> None) items in
       let table = [
         "a.tkb", parse "use \"b.tkb\";\nfn a_fn() {}";
         "b.tkb", parse "fn b_fn() {}";
@@ -42112,9 +42199,9 @@ let protocol_tests = [
         "transition repost(Filled[g]) -> Fly[fresh req, g];");
       (* The identity comes back to its place two publications later. *)
       refused "swap" (done_req ^ take ^
-        "state Held[a, b] access write;
+        "state Held[a, c] access write;
          transition hold(Fly[r, p], Done[r]) -> Held[r, p];
-         transition swap(Held[a, b]) -> Fly[b, a];");
+         transition swap(Held[a, c]) -> Fly[c, a];");
       (* A witness that names two identities needs only one of them new. *)
       accepted "observe arrival(Fly[r, p]) -> Done[r, p] completes | Not;
          transition take(Fly[r, p], Done[r, p]) -> Filled[r];
@@ -52467,6 +52554,7 @@ let named_groups_unisolated = [
   "type_inf", infer_tests;
   "raw-lend", raw_lend_tests;
   "raw-write", raw_write_tests;
+  "declaration-rules", declaration_rule_tests;
   "use_resolver", use_resolver_tests;
   "use_closure", use_closure_tests;
   "depfile",      depfile_tests;

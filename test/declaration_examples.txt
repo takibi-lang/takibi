@@ -1,0 +1,857 @@
+# Programs for the rules of lib/declaration_rules.ml (GitHub issue #2452).
+#
+# test/test_takibi.ml gives each one to the compiler. The header is
+#   === form | question | verdict | message | flags
+# where form is the title of the row in DECLARATIONS.md without backquotes, and
+# verdict is `ok`, or the line of x.tkb that the message has to name. A line
+# `@NAME` stands for the text below `=== define NAME`. The program is x.tkb, and
+# beside it stand
+# helper.tkb with `fn helper() {}` and root.tkb with `module m { "x.tkb" }`. Every rule needs a program that is
+# accepted and one that is refused; every "free" one that is accepted.
+=== define FRAME
+struct packed Frame { x0: usize; x1: usize; x2: usize; x3: usize; x4: usize; x5: usize; x6:
+    usize; x7: usize; x8: usize; x9: usize; x10: usize; x11: usize; x12: usize; x13: usize; x14:
+    usize; x15: usize; x16: usize; x17: usize; x18: usize; x19: usize; x20: usize; x21: usize;
+    x22: usize; x23: usize; x24: usize; x25: usize; x26: usize; x27: usize; x28: usize; x29:
+    usize; x30: usize; sp_el0: usize; elr_el1: usize; spsr_el1: usize; q0: [u8; 16]; q1: [u8;
+    16]; q2: [u8; 16]; q3: [u8; 16]; q4: [u8; 16]; q5: [u8; 16]; q6: [u8; 16]; q7: [u8; 16]; q8:
+    [u8; 16]; q9: [u8; 16]; q10: [u8; 16]; q11: [u8; 16]; q12: [u8; 16]; q13: [u8; 16]; q14:
+    [u8; 16]; q15: [u8; 16]; q16: [u8; 16]; q17: [u8; 16]; q18: [u8; 16]; q19: [u8; 16]; q20:
+    [u8; 16]; q21: [u8; 16]; q22: [u8; 16]; q23: [u8; 16]; q24: [u8; 16]; q25: [u8; 16]; q26:
+    [u8; 16]; q27: [u8; 16]; q28: [u8; 16]; q29: [u8; 16]; q30: [u8; 16]; q31: [u8; 16]; fpsr:
+    usize; fpcr: usize; tpidr_el0: usize; }
+fn a(f: usize) -> usize { return f; }
+fn b(f: usize) -> usize { return f; }
+fn save() {}
+fn mask() {}
+fn ha(f: usize) {}
+fn hb(f: usize) {}
+=== define FRAME_ODD
+struct packed Frame { x0: usize; x1: usize; x2: usize; x3: usize; x4: usize; x5: usize; x6:
+    usize; x7: usize; x8: usize; x9: usize; x10: usize; x11: usize; x12: usize; x13: usize; x14:
+    usize; x15: usize; x16: usize; x17: usize; x18: usize; x19: usize; x20: usize; x21: usize;
+    x22: usize; x23: usize; x24: usize; x25: usize; x26: usize; x27: usize; x28: usize; x29:
+    usize; x30: usize; sp_el0: usize; elr_el1: usize; spsr_el1: usize; tpidr_el0: usize; q0:
+    [u8; 16]; q1: [u8; 16]; q2: [u8; 16]; q3: [u8; 16]; q4: [u8; 16]; q5: [u8; 16]; q6: [u8;
+    16]; q7: [u8; 16]; q8: [u8; 16]; q9: [u8; 16]; q10: [u8; 16]; q11: [u8; 16]; q12: [u8; 16];
+    q13: [u8; 16]; q14: [u8; 16]; q15: [u8; 16]; q16: [u8; 16]; q17: [u8; 16]; q18: [u8; 16];
+    q19: [u8; 16]; q20: [u8; 16]; q21: [u8; 16]; q22: [u8; 16]; q23: [u8; 16]; q24: [u8; 16];
+    q25: [u8; 16]; q26: [u8; 16]; q27: [u8; 16]; q28: [u8; 16]; q29: [u8; 16]; q30: [u8; 16];
+    q31: [u8; 16]; fpsr: usize; fpcr: usize; }
+fn a(f: usize) -> usize { return f; }
+fn b(f: usize) -> usize { return f; }
+fn save() {}
+fn mask() {}
+fn ha(f: usize) {}
+fn hb(f: usize) {}
+=== define PROTOCOL
+const N: usize = 64;
+protocol P[inst: usize] retains region(u8)[b, N] rx {
+    state Ready access write;
+    state Fly[req] device;
+    init Ready;
+    transition post(Ready) -> Fly[fresh req];
+    observe arrival(Fly[req]) -> Done[req] completes | Not;
+    transition take(Fly[req], Done[req]) -> Ready;
+    property disjoint;
+=== define BODIES
+}
+fn post(s: borrow P_Fly[b, o, 64, r]) {}
+fn arrival(s: borrow P_Fly[b, o, 64, r]) -> P_arrival_Raw { return P_arrival_Raw::Done; }
+fn take(s: borrow P_Fly[b, o, 64, r]) {}
+=== define LOCK
+struct no_copy AtomicWord { private value: usize; }
+struct Record { mutex: Mutex; }
+linear struct Owner[p: addr, k: usize] {
+    private pin: RegionPin(Record)[p,k] owns_lock(region_pin_record, mutex);
+}
+=== define REGIONS
+const N: usize = 64;
+protocol P[inst: usize] retains region(u8)[b, N] rx {
+    state Ready access write;
+    state Fly[req] device;
+    init Ready;
+    transition post(Ready) -> Fly[fresh req];
+    observe arrival(Fly[req]) -> Done[req] completes | Not;
+    transition take(Fly[req], Done[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+fn post(s: borrow P_Fly[b, o, 64, r]) {}
+fn arrival(s: borrow P_Fly[b, o, 64, r]) -> P_arrival_Raw { return P_arrival_Raw::Done; }
+fn take(s: borrow P_Fly[b, o, 64, r]) {}
+fn stop(x: P_Fly[b, o, 64, r]) -> usize { return stop(x); }
+linear struct Cap[b: addr, b__off: usize] { private memory: region(u8)[b, 64]; }
+fn wrap(m: region(u8)[b, 64]) -> Cap[b, b__off] { let mut c: Cap[b, b__off] = { m }; return c; }
+fn start(c: Cap[b, o]) -> P_Ready[b, o, 64] { return P_init(c.memory); }
+fn receive(ready: P_Ready[b, o, 64]) -> usize {
+    match P_post(ready) { P_post_Result::Fly(fly) => {
+        let P_arrival_Outcome::Done(w) = P_arrival(fly) else {
+            P_arrival_Outcome::Not => { return stop(fly); } };
+        region_release(P_release(P_take(fly, w)));
+        return 0;
+    } }
+}
+=== define SLOTS_1_TO_15
+    1 => h; 2 => h; 3 => h; 4 => h; 5 => h; 6 => h; 7 => h; 8 => h;
+    9 => h; 10 => h; 11 => h; 12 => h; 13 => h; 14 => h; 15 => h;
+=== const | Twice | ok |  |
+const A: u32 = 1;
+=== const | Twice | 2 | already defined |
+const A: u32 = 1;
+const A: u32 = 1;
+=== const | Fits | ok |  |
+const A: u8 = 255;
+=== const | Fits | 1 | integer literal 0x12c does not fit u8 |
+const A: u8 = 300;
+=== const | Fits | 1 | integer literal 0x80 does not fit i8 |
+const A: i8 = 128;
+=== const | Order | ok |  |
+const A: u32 = 2;
+const B: u32 = A;
+=== const | Order | 1 | declare it earlier |
+const B: u32 = A;
+const A: u32 = 2;
+=== global let | Twice | ok |  |
+let a: u32 = 1;
+=== global let | Twice | 2 | already defined |
+let a: u32 = 1;
+let a: u32 = 1;
+=== global let | Fits | ok |  |
+let a: [u8; 2] = { 1, 255 };
+=== global let | Fits | 1 | integer literal 0x12c does not fit u8 |
+let a: [u8; 2] = { 1, 300 };
+=== global let | Fits | 1 | 9 |
+let a: {0..<4 as usize} = 9;
+=== global let | Each word | ok |  |
+linear struct T[n: usize] { private f: usize; }
+private let mut g: [u32; 4] owned_by(T.f, 1);
+=== global let | Each word | 2 | owned_by qualifies a `let mut` global only |
+struct T { f: usize; }
+private let g: [u32; 4] owned_by(T.f, 1);
+=== global let | Inside | ok |  |
+private let g: [u32; 2] = { 1, 2 };
+=== global let | Inside | 2 | cannot hold a linear value |
+linear opaque struct L;
+let mut g: [*L; 2];
+=== global let | Order | ok |  |
+fn f() -> u32 { return a; }
+let a: u32 = 3;
+=== fn | Twice | ok |  |
+fn f(a: u32, b: u32) {}
+fn f(a: u64) {}
+=== fn | Twice | 1 | duplicate parameter 'a' of 'f' |
+fn f(a: u32, a: u32) {}
+=== fn | Twice | 2 | duplicate overload 'f' |
+fn f(a: u32) {}
+fn f(a: u32) {}
+=== fn | Inside | ok |  |
+generic variant G(T: type) { N; A(T); }
+fn f(x: G(u32)) {}
+=== fn | Inside | 3 | cannot pass the CPU authority inside a variant |
+struct cpu_authority C { private id: {0..<4 as usize}; }
+generic variant G(T: type) { N; A(T); }
+fn f(x: G(C)) {}
+=== fn | Order | ok |  |
+fn f() { g(); }
+fn g() {}
+=== fn without a body | Twice | ok |  |
+fn f(a: u32);
+fn f(a: u32) {}
+=== fn without a body | Twice | 2 | state an interface once |
+fn f(a: u32);
+fn f(a: u32);
+fn f(a: u32) {}
+=== fn without a body | Each word | ok |  |
+fn f(a: u32) !{logs};
+fn f(a: u32) !{logs} {}
+=== fn without a body | Each word | 2 | does not state the effect 'logs' |
+fn f(a: u32) !{logs};
+fn f(a: u32) {}
+=== fn without a body | Order | ok |  |
+fn g() { f(1); }
+fn f(a: u32);
+fn f(a: u32) {}
+=== extern fn | Twice | ok |  |
+extern fn f(a: u32, b: u32);
+=== extern fn | Twice | 1 | duplicate parameter 'a' of 'f' |
+extern fn f(a: u32, a: u32);
+=== extern fn | Twice | 1 | extern function 'f' cannot be overloaded |
+extern fn f(a: u32);
+extern fn f(a: u32);
+=== extern fn | Inside | ok |  |
+struct H { a: u32; }
+extern fn f(x: &H, y: *H);
+=== extern fn | Inside | 2 | extern function 'f' cannot carry the CPU authority or per-CPU storage |
+struct cpu_authority C { private id: {0..<4 as usize}; }
+extern fn f(x: &C);
+=== extern fn | Order | ok |  |
+fn f() !{unsafe} { unsafe { g() }; }
+extern fn g();
+=== extern symbol | Twice | ok |  |
+extern symbol s;
+=== extern symbol | Twice | 2 | already defined |
+extern symbol s;
+extern symbol s;
+=== extern symbol | Order | ok |  |
+fn f() -> usize { return s; }
+extern symbol s;
+=== enum | Twice | ok |  |
+enum E: u8 { A; B; _; }
+=== enum | Twice | 3 | duplicate case 'E::A' |
+enum E: u8 {
+    A; B;
+    A;
+}
+=== enum | Twice | 3 | 'E::C' has the value 1 of 'E::A' (GitHub issue #2073) |
+enum E: u8 {
+    A = 1; B = 0;
+    C;
+}
+=== enum | Twice | 1 | duplicate '_' in an enum |
+enum E: u8 { A; _; _; }
+=== enum | Fits | ok |  |
+enum E: u8 { A = 254; B; }
+=== enum | Fits | 3 | the value 300 of 'E::B' does not fit u8 |
+enum E: u8 {
+    A = 1;
+    B = 300;
+}
+=== enum | Fits | 3 | the value 256 of 'E::B' does not fit u8 |
+enum E: u8 {
+    A = 255;
+    B;
+}
+=== enum | Order | ok |  |
+fn f(e: E) -> u32 { match e { E::A => { return 1; } _ => { return 3; } } }
+enum E: u8 { _; B = 2; A = 1; }
+=== variant | Twice | ok |  |
+variant V { A; B; }
+=== variant | Twice | 1 | duplicate case 'V::A' |
+variant V { A; B; A; }
+=== variant | Twice | 1 | duplicate static parameter 'n' on variant 'V' |
+variant V[n: usize, n: usize] { A; }
+=== variant | Twice | 2 | duplicate existential 'n' |
+linear struct O[p: usize, q: usize] { a: usize; }
+variant V { A(exists n: usize. exists n: usize. O[n, n]); }
+=== variant | Inside | ok |  |
+variant V { N; A(u32); }
+=== variant | Inside | 1 | cannot contain borrow/sink |
+variant V { A(borrow *u8); }
+=== variant | Inside | 2 | io struct 'R' is a register block |
+io struct R { a: u32 at 0; }
+variant V { N; A((u32, R)); }
+=== variant | Order | ok |  |
+struct A { v: V; }
+variant V { N; A(S); }
+struct S { x: u32; }
+=== generic variant | Twice | ok |  |
+generic variant V(T: type) { A; B(T); }
+=== generic variant | Twice | 1 | duplicate case 'V::A' |
+generic variant V(T: type) { A; B(T); A; }
+=== generic variant | Twice | 1 | duplicate type parameter 'T' on variant 'V' |
+generic variant V(T: type, T: type) { A(T); }
+=== generic variant | Inside | ok |  |
+generic variant G(T: type) { N; A(T); }
+fn f(x: borrow *G(u32)) {}
+=== generic variant | Inside | 3 | io struct 'R' is a register block |
+io struct R { a: u32 at 0; }
+generic variant G(T: type) { N; A(T); }
+fn f(x: G(R)) {}
+=== generic variant | Order | ok |  |
+fn f(v: V(u32)) -> u32 { match v { V::N => { return 0; } V::A(x) => { return x; } } }
+generic variant V(T: type) { N; A(T); }
+=== struct | Twice | ok |  |
+struct S { a: u32; b: u32; }
+=== struct | Twice | 1 | duplicate field 'S.a' |
+struct S { a: u32; b: u32; a: u32; }
+=== struct | Twice | 1 | duplicate field 'S.a' |
+struct packed S { a: u32; a: u32; }
+=== struct | Fits | ok |  |
+struct S align(4) { a: u32; }
+io struct R { a: u32 at 0; b: u32 at 4; }
+=== struct | Fits | 1 | must be a power of two |
+struct S align(3) { a: u32; }
+=== struct | Fits | 1 | is not 4-byte aligned |
+io struct R { a: u32 at 0; b: u32 at 2; }
+=== struct | Fits | 1 | overlaps the field before it |
+io struct R { a: u32 at 0; b: u32 at 0; }
+=== struct | Inside | ok |  |
+struct H { a: [*u8; 2]; }
+=== struct | Inside | 2 | cannot hold a linear value |
+linear opaque struct L;
+struct H { a: [*L; 2]; }
+=== struct | Order | ok |  |
+struct A { b: B; }
+struct B { x: u32; }
+io struct R { b: u32 at 8; a: u32 at 0; }
+=== affine, linear or indexed struct | Twice | ok |  |
+linear struct S[n: usize, m: usize] { a: u32; b: u32; }
+=== affine, linear or indexed struct | Twice | 1 | duplicate field 'S.a' |
+linear struct S[n: usize] { a: u32; a: u32; }
+=== affine, linear or indexed struct | Twice | 1 | duplicate static parameter 'n' on struct 'S' |
+struct S[n: usize, n: usize] { a: u32; }
+=== affine, linear or indexed struct | Inside | ok |  |
+linear struct H[n: usize] { a: [u32; 2]; }
+=== affine, linear or indexed struct | Inside | 2 | cannot hold the CPU authority or per-CPU storage |
+struct cpu_authority C { private id: {0..<4 as usize}; }
+linear struct H[n: usize] { a: [C; 2]; }
+=== affine, linear or indexed struct | Order | ok |  |
+fn f(a: borrow O[n]) {}
+linear struct O[n: usize] { x: u32; }
+=== generic struct | Twice | ok |  |
+generic struct S(T: type, N: u8) { a: T; b: [u8; N]; }
+fn f(s: *S(u32, 4)) {}
+=== generic struct | Twice | 1 | duplicate field 'S.a' |
+generic struct S(T: type) { a: T; a: T; }
+=== generic struct | Twice | 1 | duplicate parameter 'T' on struct 'S' |
+generic struct S(T: type, T: type) { a: T; }
+=== generic struct | Twice | 1 | duplicate parameter 'N' on struct 'S' |
+generic struct S(N: usize, N: usize) { a: [u8; N]; }
+=== generic struct | Twice | 2 | 'E' is already defined as a generic struct |
+generic struct E(T: type) { a: T; }
+fn E(a: u32) {}
+=== generic struct | Twice | 2 | 'E' is already defined as a generic struct |
+generic struct E(T: type) { a: T; }
+const E: u32 = 1;
+=== generic struct | Twice | 2 | 'E' is already defined as a generic struct |
+generic struct E(T: type) { a: T; }
+enum E { A; }
+=== generic struct | Twice | 2 | 'E' is already defined as a generic struct |
+generic struct E(T: type) { a: T; }
+variant E { A; }
+=== generic struct | Twice | 2 | 'E' is already defined as a generic struct |
+generic struct E(T: type) { a: T; }
+struct E { a: u32; }
+=== generic struct | Twice | 2 | 'E' is already defined as a generic struct |
+generic struct E(T: type) { a: T; }
+generic struct E(T: type) { a: u32; }
+=== generic struct | Fits | ok |  |
+generic struct S(T: type, N: u8) { a: T; b: [u8; N]; }
+fn f(s: *S(u32, 255)) {}
+=== generic struct | Fits | 2 | generic struct 'S': the value 300 of 'N' does not fit u8 |
+generic struct S(T: type, N: u8) { a: T; b: [u8; N]; }
+fn f(s: *S(u32, 300)) {}
+=== generic struct | Fits | 2 | the value 200 of 'N' does not fit i8 |
+generic struct S(N: i8) { a: u32; }
+fn f(s: *S(200)) {}
+=== generic struct | Inside | ok |  |
+generic struct G(T: type) { a: T; }
+fn f(x: *G(u32)) {}
+=== generic struct | Inside | 2 | cannot hold a linear value |
+linear opaque struct L;
+generic struct G(T: type) { a: T; }
+fn f(x: *G(*L)) {}
+=== generic struct | Order | ok |  |
+fn f(s: *S(u32)) -> u32 { return s.a; }
+generic struct S(T: type) { a: T; }
+=== opaque struct | Twice | ok |  |
+linear opaque struct W;
+=== opaque struct | Twice | 2 | already defined |
+linear opaque struct W;
+linear opaque struct W;
+=== opaque struct | Order | ok |  |
+fn f(s: borrow *W) {}
+linear opaque struct W;
+=== view | Twice | ok |  |
+linear view W[n: usize, m: usize];
+=== view | Twice | 1 | duplicate static parameter 'n' on view 'W' |
+linear view W[n: usize, n: usize];
+=== view | Order | ok |  |
+fn f(s: borrow W) {}
+linear view W;
+=== protocol | Twice | ok |  | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate state 'Ready' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    state Ready access write;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate property 'disjoint' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    property disjoint;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate transition or observation 'post' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    transition post(Ready) -> Ready;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate transition or observation 'post' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    observe post(Ready) -> Quiet | Busy;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate observation outcome 'Done' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    observe again(Fly[req]) -> Done[req] completes | No;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate state parameter 'a' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    state X[a, a] access write;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | state parameter 'b' has the name of the region's base | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    state X[b] access write;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate state field 'n' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    state X access write { n: usize = 0; n: usize = 0; }
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate value argument of 'v' 'x' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    transition v(Ready, x: usize, x: usize) -> Ready;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 10 | duplicate result label 'Ready' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    transition two(Ready) -> Ready | Ready;
+    model cells 2;
+@BODIES
+=== protocol | Twice | 2 | protocol 'Q' names 'i' twice before its body | --regions --device-semantics-file x.tkb
+const N: usize = 64;
+protocol Q[i: usize, i: usize] retains region(u8)[b, N] rx { state Ready access write; init Ready; property disjoint; model cells 2; }
+=== protocol | Twice | 2 | protocol 'Q' names 'i' twice before its body | --regions --device-semantics-file x.tkb
+const N: usize = 64;
+protocol Q[i: usize] retains region(u8)[i, N] rx { state Ready access write; init Ready; property disjoint; model cells 2; }
+=== protocol | Fits | ok |  | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    state X access write { n: u8 = 255; b: bool = 1; }
+    transition go(Ready) -> X;
+    transition gone(X) -> Ready;
+    model cells 2;
+@BODIES
+fn go(s: borrow P_Ready[b, o, 64]) {}
+fn gone(s: borrow P_X[b, o, 64]) {}
+=== protocol | Fits | 10 | the first value 300 of field 'n' of state 'X' does not fit u8 | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    state X access write { n: u8 = 300; }
+    transition go(Ready) -> X;
+    transition gone(X) -> Ready;
+    model cells 2;
+@BODIES
+fn go(s: borrow P_Ready[b, o, 64]) {}
+fn gone(s: borrow P_X[b, o, 64]) {}
+=== protocol | Fits | 10 | the first value 3 of field 'n' of state 'X' does not fit bool | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    state X access write { n: bool = 3; }
+    transition go(Ready) -> X;
+    transition gone(X) -> Ready;
+    model cells 2;
+@BODIES
+fn go(s: borrow P_Ready[b, o, 64]) {}
+fn gone(s: borrow P_X[b, o, 64]) {}
+=== protocol | Fits | 10 | model cells must be 1..3 | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    model cells 0;
+@BODIES
+=== protocol | Fits | 10 | protocol model bound | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    model cells 9223372036854775809;
+@BODIES
+=== protocol | Each word | ok |  | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    model cells 2;
+@BODIES
+=== protocol | Each word | 4 | initial state 'Live' cannot be a 'device' state | --regions --device-semantics-file x.tkb
+const N: usize = 64;
+protocol Q[i: usize] retains region(u8)[b, N] rx {
+    state Live device;
+    init Live;
+    transition go(Live) -> Live;
+    property disjoint;
+    model cells 2;
+}
+=== protocol | Each word | 10 | leaves device state 'Fly' for 'Ready' | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    transition back(Fly[req]) -> Ready;
+    model cells 2;
+@BODIES
+=== protocol | Request | ok |  | --regions --device-semantics-file x.tkb
+@PROTOCOL
+    model cells 2;
+@BODIES
+=== protocol | Request | 10 | witness argument | --regions --device-semantics-file x.tkb
+const N: usize = 64;
+protocol P[inst: usize] retains region(u8)[b, N] rx {
+    state Ready access write;
+    state Filled[g] access write;
+    state Fly[req, prev] device;
+    init Ready;
+    transition first(Ready) -> Filled[fresh g];
+    transition post(Filled[prev]) -> Fly[fresh req, prev];
+    observe arrival(Fly[req, prev]) -> Done[req] completes | Not;
+    transition take(Fly[req, prev], Done[prev]) -> Filled[req];
+    transition drop(Filled[g]) -> Ready;
+    property disjoint;
+    model cells 1;
+}
+=== protocol | Request | 11 | gives the region to the device again under the same | --regions --device-semantics-file x.tkb
+const N: usize = 64;
+protocol P[inst: usize] retains region(u8)[b, N] rx {
+    state Ready access write;
+    state Filled[g] access write;
+    state Fly[req, prev] device;
+    init Ready;
+    transition first(Ready) -> Filled[fresh g];
+    transition post(Filled[prev]) -> Fly[fresh req, prev];
+    observe arrival(Fly[req, prev]) -> Done[req] completes | Not;
+    transition take(Fly[req, prev], Done[req]) -> Filled[req];
+    transition repost(Filled[g]) -> Fly[g, fresh prev];
+    transition drop(Filled[g]) -> Ready;
+    property disjoint;
+    model cells 1;
+}
+=== protocol | Inside | ok |  | --regions --device-semantics-file x.tkb --target aarch64-none-elf
+@REGIONS
+private region let mut buf: [u8; 128] align(64);
+fn f() -> usize {
+    let RegionOf(u8)::Taken(m) = region_of(buf) else { RegionOf(u8)::Gone => { return 1; } };
+    let (head, tail) = region_split_static(m, 64);
+    region_release(head);
+    return receive(start(wrap(tail)));
+}
+=== protocol | Inside | 32 | whole number of 64-byte cache lines | --regions --device-semantics-file x.tkb --target aarch64-none-elf
+@REGIONS
+private region let mut buf: [u8; 80] align(64);
+fn f() -> usize {
+    let RegionOf(u8)::Taken(m) = region_of(buf) else { RegionOf(u8)::Gone => { return 1; } };
+    let (head, tail) = region_split_static(m, 16);
+    region_release(head);
+    return receive(start(wrap(tail)));
+}
+=== protocol | Order | ok |  | --regions --device-semantics-file x.tkb
+protocol P[inst: usize] retains region(u8)[b, N] rx {
+    model cells 2;
+    property disjoint;
+    transition take(Fly[req], Done[req]) -> Ready;
+    observe arrival(Fly[req]) -> Done[req] completes | Not;
+    transition post(Ready) -> Fly[fresh req];
+    init Ready;
+    state Fly[req] device;
+    state Ready access write;
+@BODIES
+const N: usize = 64;
+=== vector_table | Twice | ok |  | --target aarch64-none-elf
+extern symbol h;
+vector_table {
+    0 => h;
+@SLOTS_1_TO_15
+}
+=== vector_table | Twice | 2 | vector_table slot 5 is listed more than once | --target aarch64-none-elf
+extern symbol h;
+vector_table {
+    0 => h; 5 => h;
+@SLOTS_1_TO_15
+}
+=== vector_table | Twice | 7 | a program may declare at most one vector_table | --target aarch64-none-elf
+extern symbol h;
+vector_table {
+    0 => h;
+@SLOTS_1_TO_15
+}
+vector_table {
+    0 => h;
+@SLOTS_1_TO_15
+}
+=== vector_table | Fits | ok |  | --target aarch64-none-elf
+extern symbol h;
+vector_table {
+    0 => h;
+@SLOTS_1_TO_15
+}
+=== vector_table | Fits | 2 | slot 16 | --target aarch64-none-elf
+extern symbol h;
+vector_table {
+    0 => h; 16 => h;
+@SLOTS_1_TO_15
+}
+=== vector_table | Each word | ok |  | --target aarch64-none-elf
+fn h() {}
+vector_table {
+    0 => h;
+@SLOTS_1_TO_15
+}
+=== vector_table | Each word | 2 | is a struct, not a function | --target aarch64-none-elf
+struct h { a: u32; }
+vector_table {
+    0 => h;
+@SLOTS_1_TO_15
+}
+=== vector_table | Each word | 2 | vector_table is missing slot 0 | --target aarch64-none-elf
+extern symbol h;
+vector_table {
+@SLOTS_1_TO_15
+}
+=== vector_table | Order | ok |  | --target aarch64-none-elf
+vector_table {
+@SLOTS_1_TO_15
+    0 => h;
+}
+extern symbol h;
+=== exception_entry | Twice | ok |  | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; before: save; dispatch: b; }
+=== exception_entry | Twice | 18 | exception_entry 'e' gives the key 'before' more than once | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; before: save; before: mask; dispatch: b; }
+=== exception_entry | Twice | 18 | exception_entry 'e' gives the key 'dispatch' more than once | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; dispatch: a; dispatch: b; }
+=== exception_entry | Twice | 18 | exception_entry 'e' gives the key 'frame' more than once | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Nosuch; frame: Frame; dispatch: b; }
+=== exception_entry | Twice | 19 | 'e' is already defined as an exception_entry | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; dispatch: b; }
+exception_entry e { frame: Frame; dispatch: b; }
+=== exception_entry | Twice | 19 | 'e' is already defined as a function | --target aarch64-none-elf
+@FRAME
+fn e(x: usize) {}
+exception_entry e { frame: Frame; dispatch: b; }
+=== exception_entry | Fits | ok |  | --target aarch64-none-elf
+@FRAME
+const SH: usize = 14;
+extern symbol st;
+exception_entry e { frame: Frame; dispatch: b; stack_guard_shift: SH;
+    stack_guard_stack: st; stack_guard_handler: ha; }
+=== exception_entry | Fits | 20 | stack_guard_shift | --target aarch64-none-elf
+@FRAME
+const SH: usize = 64;
+extern symbol st;
+exception_entry e { frame: Frame; dispatch: b; stack_guard_shift: SH;
+    stack_guard_stack: st; stack_guard_handler: ha; }
+=== exception_entry | Each word | ok |  | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; dispatch: b; }
+=== exception_entry | Each word | 18 | dispatch target 'save' has the wrong signature | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; dispatch: save; }
+=== exception_entry | Each word | 18 | before target 'a' has the wrong signature | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; before: a; dispatch: b; }
+=== exception_entry | Each word | 18 | exactly one of dispatch or tail | --target aarch64-none-elf
+@FRAME
+exception_entry e { frame: Frame; dispatch: b; tail: save; }
+=== exception_entry | Order | ok |  | --target aarch64-none-elf
+exception_entry e { dispatch: b; before: save; frame: Frame; }
+@FRAME
+=== exception_entry | Order | ok |  | --target aarch64-none-elf
+@FRAME_ODD
+exception_entry e { frame: Frame; dispatch: b; }
+=== exception_restore | Twice | ok |  | --target aarch64-none-elf
+@FRAME
+exception_restore r { frame: Frame; after_switch: ha; }
+=== exception_restore | Twice | 18 | exception_restore 'r' gives the key 'after_switch' more than once | --target aarch64-none-elf
+@FRAME
+exception_restore r { frame: Frame; after_switch: ha; after_switch: hb; }
+=== exception_restore | Twice | 18 | exception_restore 'r' gives the key 'frame' more than once | --target aarch64-none-elf
+@FRAME
+exception_restore r { frame: Nosuch; frame: Frame; }
+=== exception_restore | Twice | ok |  | --target aarch64-none-elf
+@FRAME
+extern fn r(x: usize) !{noreturn};
+exception_restore r { frame: Frame; }
+=== exception_restore | Twice | 19 | 'r' is already defined as an exception_restore | --target aarch64-none-elf
+@FRAME
+exception_restore r { frame: Frame; }
+exception_restore r { frame: Frame; }
+=== exception_restore | Each word | ok |  | --target aarch64-none-elf
+@FRAME
+exception_restore r { frame: Frame; after_switch: ha; }
+=== exception_restore | Each word | 18 | after_switch target 'save' has the wrong signature | --target aarch64-none-elf
+@FRAME
+exception_restore r { frame: Frame; after_switch: save; }
+=== exception_restore | Order | ok |  | --target aarch64-none-elf
+exception_restore r { after_switch: ha; frame: Frame; }
+@FRAME
+=== exception_restore | Order | ok |  | --target aarch64-none-elf
+@FRAME_ODD
+exception_restore r { frame: Frame; }
+=== module | Twice | ok |  |
+use "root.tkb";
+module m;
+fn f() {}
+=== module | Twice | 2 | declares a module twice |
+module m;
+module m;
+=== use | Twice | ok |  |
+use "helper.tkb";
+use "helper.tkb";
+fn g() { helper(); }
+=== use | Order | ok |  |
+use "helper.tkb";
+fn g() { helper(); }
+=== use | Order | 2 | must appear before any other item |
+fn g() {}
+use "helper.tkb";
+=== use | Order | 2 | must appear before any other item |
+module m;
+use "root.tkb";
+fn f() {}
+=== lockword | Twice | ok |  | --regions
+struct no_copy Mutex { private word: AtomicWord lockword(0, owner); }
+@LOCK
+=== lockword | Twice | 1 | expected one lockword on a plain struct | --regions
+struct no_copy Mutex { private word: AtomicWord lockword(0, 1); private other: AtomicWord lockword(0, 1); }
+@LOCK
+=== lockword | Fits | ok |  | --regions
+struct no_copy Mutex { private word: AtomicWord lockword(0, 1); }
+@LOCK
+=== lockword | Fits | ok |  | --regions --target riscv32-none-elf --features +m,+a
+struct no_copy Mutex { private word: AtomicWord lockword(0, 4294967295); }
+@LOCK
+=== lockword | Fits | 1 | needs a distinct free and held value | --regions
+struct no_copy Mutex { private word: AtomicWord lockword(1, 1); }
+@LOCK
+=== lockword | Fits | 1 | needs the free value 0 | --regions
+struct no_copy Mutex { private word: AtomicWord lockword(3, owner); }
+@LOCK
+=== lockword | Fits | 1 | the lockword value 4294967296 does not fit the word | --regions --target riscv32-none-elf --features +m,+a
+struct no_copy Mutex { private word: AtomicWord lockword(0, 4294967296); }
+@LOCK
+=== lockword | Fits | 1 | the lockword value 4294967296 does not fit the word | --regions --target riscv32-none-elf --features +m,+a
+struct no_copy Mutex { private word: AtomicWord lockword(4294967296, 0); }
+@LOCK
+=== lockword | Inside | ok |  | --regions
+struct no_copy Mutex { private word: AtomicWord lockword(0, owner); }
+@LOCK
+generic variant G(T: type) { N; A(T); }
+extern fn f(x: G(u32));
+=== lockword | Inside | 8 | an external declaration cannot carry a protected owner | --regions
+struct no_copy Mutex { private word: AtomicWord lockword(0, owner); }
+@LOCK
+generic variant G(T: type) { N; A(T); }
+extern fn f(x: G(Owner[p, k]));
+=== effect row !{...} | Twice | ok |  |
+fn f() !{logs, locks} {}
+=== effect row !{...} | Twice | 1 | duplicate effect 'logs' on function 'f' |
+fn f() !{logs, logs} {}
+=== effect row !{...} | Twice | 1 | duplicate effect 'logs' on extern function 'f' |
+extern fn f() !{logs, logs};
+=== effect row !{...} | Each word | ok |  |
+fn w() !{logs} {}
+fn early() !{mmu_off, devices_unmapped} { }
+=== effect row !{...} | Each word | 2 | requires the MMU |
+fn needm() !{requires_mmu} { }
+fn early() !{mmu_off, devices_unmapped} { needm(); }
+=== effect row !{...} | Each word | 2 | before the device map is built |
+fn needd() !{requires_devices} { }
+fn exc() !{exception, devices_unmapped} { needd(); }
+=== effect row !{...} | Each word | 2 | has effect locks |
+fn lk() !{locks} {}
+fn exc() !{debug_stopped, interrupt} { lk(); }
+=== effect row !{...} | Order | ok |  |
+fn f() !{logs, locks} {}
+fn g() !{locks, logs} {}
+=== arms on an enum | Twice | ok |  |
+enum C { A; B; }
+fn f(c: C) -> i32 { match c { C::A => { return 1; } C::B => { return 2; } } }
+=== arms on an enum | Twice | 2 | duplicate match arm 'C::A' |
+enum C { A; B; }
+fn f(c: C) -> i32 { match c { C::A => { return 1; } C::A => { return 2; } C::B => { return 3; } } }
+=== arms on an enum | Twice | 2 | duplicate '_' wildcard match arm |
+enum C { A; B; }
+fn f(c: C) -> i32 { match c { _ => { return 1; } _ => { return 2; } } }
+=== arms on an enum | Order | ok |  |
+enum C { A; B; }
+fn f(c: C) -> i32 { match c { _ => { return 1; } C::B => { return 2; } } }
+=== arms on a variant | Twice | ok |  |
+variant C { A; B; }
+fn f(c: C) -> i32 { match c { C::A => { return 1; } C::B => { return 2; } } }
+=== arms on a variant | Twice | 2 | duplicate match arm 'C::A' |
+variant C { A; B; }
+fn f(c: C) -> i32 { match c { C::A => { return 1; } C::A => { return 2; } C::B => { return 3; } } }
+=== arms on a variant | Twice | 2 | duplicate '_' wildcard match arm |
+variant C { A; B; }
+fn f(c: C) -> i32 { match c { _ => { return 1; } _ => { return 2; } } }
+=== arms on a variant | Order | ok |  |
+variant C { A; B; }
+fn f(c: C) -> i32 { match c { _ => { return 1; } C::B => { return 2; } } }
+=== arms on an enum | Twice | ok |  |
+enum C { A; B; _; }
+fn f(c: C) -> i32 { match c { C::A => { return 1; } _ => { return 2; } } }
+=== arms on an enum | Twice | 2 | duplicate '_' wildcard match arm |
+enum C { A; B; _; }
+fn f(c: C) -> i32 { match c { _ => { return 1; } _ => { return 2; } } }
+=== arms on an enum | Order | ok |  |
+enum C { A; B; _; }
+fn f(c: C) -> i32 { match c { _ => { return 1; } C::B => { return 2; } } }
+=== arms on a variant | Inside | ok |  |
+variant V { N; A(u32); }
+fn f(v: V) { match v { V::N => {} _ => {} } }
+=== arms on a variant | Inside | 3 | linear variant 'V' cannot use a wildcard arm |
+linear struct O[n: usize] { x: u32; }
+variant V { N; A(O[3]); }
+fn f(v: V) { match v { V::N => {} _ => {} } }
+=== arms on an integer | Twice | ok |  |
+fn f(c: u8) -> i32 { match c { 0 | 1 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Twice | 1 | duplicate match arm literal '0' |
+fn f(c: u8) -> i32 { match c { 0 => { return 1; } 0 => { return 2; } _ => { return 3; } } }
+=== arms on an integer | Twice | 1 | duplicate match arm literal '10' |
+fn f(c: u8) -> i32 { match c { 10 | 0xa => { return 1; } _ => { return 3; } } }
+=== arms on an integer | Twice | 1 | duplicate '_' wildcard match arm |
+fn f(c: u8) -> i32 { match c { _ => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Order | ok |  |
+fn f(c: u8) -> i32 { match c { _ => { return 1; } 7 => { return 2; } } }
+=== arms on an integer | Fits | ok |  |
+fn f(c: u8) -> i32 { match c { 255 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | ok |  |
+fn f(c: {0..<4 as u8}) -> i32 { match c { 9 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 1 | match arm literal 300 does not fit |
+fn f(c: u8) -> i32 { match c { 300 => { return 1; } _ => { return 2; } } }
+=== arms on an integer | Fits | 1 | match arm literal -1 does not fit |
+fn f(c: u8) -> i32 { match c { -1 => { return 1; } _ => { return 2; } } }
+=== arms on a byte slice | Twice | ok |  |
+fn f(c: []const u8) -> i32 { match c { bs"a" => { return 1; } _ => { return 2; } } }
+=== arms on a byte slice | Twice | 1 | duplicate byte-slice match arm bs"a" |
+fn f(c: []const u8) -> i32 { match c { bs"a" => { return 1; } bs"a" => { return 2; } _ => { return 3; } } }
+=== arms on a byte slice | Twice | 1 | duplicate '_' wildcard match arm |
+fn f(c: []const u8) -> i32 { match c { _ => { return 1; } _ => { return 2; } } }
+=== arms on a byte slice | Order | ok |  |
+fn f(c: []const u8) -> i32 { match c { _ => { return 1; } bs"a" => { return 2; } } }
+=== arms on a byte slice | Fits | ok |  |
+fn f(c: [const u8; 4..]) -> i32 { match c { bs"abcd" => { return 1; } _ => { return 2; } } }
+=== arms on a byte slice | Fits | 1 | proven minimum length 4 |
+fn f(c: [const u8; 4..]) -> i32 { match c { bs"a" => { return 1; } _ => { return 2; } } }
+=== arms of match n as Enum | Twice | ok |  |
+enum C: u8 { A; B; }
+fn f(c: u8) -> i32 { match c as C { C::A => { return 1; } C::B => { return 2; } miss => { return 3; } } }
+=== arms of match n as Enum | Twice | 2 | duplicate match arm 'C::A' |
+enum C: u8 { A; B; }
+fn f(c: u8) -> i32 { match c as C { C::A => { return 1; } C::A => { return 2; } C::B => { return 3; } miss => { return 4; } } }
+=== arms of match n as Enum | Twice | 2 | duplicate 'miss' match arm |
+enum C: u8 { A; B; }
+fn f(c: u8) -> i32 { match c as C { C::A => { return 1; } C::B => { return 3; } miss => { return 4; } miss => { return 5; } } }
+=== arms of match n as Enum | Order | ok |  |
+enum C: u8 { A; B; }
+fn f(c: u8) -> i32 { match c as C { miss => { return 3; } C::B => { return 2; } C::A => { return 1; } } }
+=== arms of match n as Enum | Fits | ok |  |
+enum C: u16 { A; B = 300; }
+fn f(c: u16) -> i32 { match c as C { C::A => { return 1; } C::B => { return 2; } miss => { return 3; } } }
+=== arms of match n as Enum | Fits | 2 | 'C::B' = 300 does not fit 'u8' |
+enum C: u16 { A; B = 300; }
+fn f(c: u8) -> i32 { match c as C { C::A => { return 1; } C::B => { return 2; } miss => { return 3; } } }
+=== arms of ensures match result | Twice | ok |  |
+struct S { a: u32; }
+variant R { Ready; Busy; }
+fn fill(p: borrow uninit &mut S) -> R ensures match result { R::Ready => init_fields(p), _ => true } { p.a = 1; return R::Ready; }
+=== arms of ensures match result | Twice | 3 | case 'Ready' appears twice |
+struct S { a: u32; }
+variant R { Ready; Busy; }
+fn fill(p: borrow uninit &mut S) -> R ensures match result { R::Ready => true, R::Ready => init_fields(p), _ => true } { return R::Ready; }
+=== arms of ensures match result | Twice | 3 | case '_' appears twice |
+struct S { a: u32; }
+variant R { Ready; Busy; }
+fn fill(p: borrow uninit &mut S) -> R ensures match result { _ => true, _ => init_fields(p) } { return R::Ready; }
+=== arms of ensures match result | Order | ok |  |
+struct S { a: u32; }
+variant R { Ready; Busy; }
+fn fill(p: borrow uninit &mut S) -> R ensures match result { _ => true, R::Ready => init_fields(p) } { p.a = 1; return R::Ready; }
+fn g() -> u32 { let mut s: S; match fill(&s) { R::Ready => { return s.a; } R::Busy => { return 0; } } }

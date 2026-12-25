@@ -294,6 +294,16 @@ language-words-control: build
 	fi; \
 	echo "PASS language-words-control: WORDS.md matches lib/language_words.ml"
 
+.PHONY: declaration-rules-control
+declaration-rules-control: build
+	@tmp=`mktemp`; trap 'rm -f "$$tmp"' EXIT; \
+	$(NICE_HEAVY) $(TAKIBI) --generate declarations > "$$tmp"; \
+	if ! cmp -s DECLARATIONS.md "$$tmp"; then \
+		echo "FAIL declaration-rules-control: DECLARATIONS.md is stale; regenerate with $(TAKIBI) --generate declarations > DECLARATIONS.md" >&2; \
+		diff -u DECLARATIONS.md "$$tmp" >&2 || true; exit 1; \
+	fi; \
+	echo "PASS declaration-rules-control: DECLARATIONS.md matches lib/declaration_rules.ml"
+
 .PHONY: cli-flags-control
 cli-flags-control: build
 	@tmp=`mktemp`; trap 'rm -f "$$tmp"' EXIT; \
@@ -342,7 +352,7 @@ defects-md:
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control compiler-matches-check riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control declaration-rules-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control compiler-matches-check riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.

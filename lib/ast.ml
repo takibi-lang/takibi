@@ -868,7 +868,7 @@ type toplevel =
      VariantDef per instance afterwards, for code generation only. *)
   | ProtocolDef of protocol_decl
   (* GitHub issue #720: see protocol_decl above. *)
-  | UseDef of string
+  | UseDef of string * loc
   (* use "path/to/file.tkb"; -- GitHub issue #55. Path is resolved relative
      to the compiler's own working directory (the same convention already
      used for every file named on the command line), not to the file the
@@ -882,7 +882,7 @@ type toplevel =
      silent no-op) -- see that module for why. *)
 [@@deriving show]
 
-(* Where a declaration stands. A `use` has no location of its own. *)
+(* Where a declaration stands. *)
 let toplevel_loc = function
   | FuncDef f -> f.def_loc
   | LetDef (_, _, _, _, _, _, loc) | ConstDef (_, _, _, loc)
@@ -895,7 +895,7 @@ let toplevel_loc = function
   | GenericVariantDef (_, _, _, _, _, loc) -> loc
   | EnumDef (_, _, _, _, locs) -> locs.enum_loc
   | ProtocolDef p -> p.proto_loc
-  | UseDef _ -> Lexing.dummy_pos
+  | UseDef (_, loc) -> loc
 
 let show_toplevel_list lst =
   String.concat "\n" (List.map show_toplevel lst)

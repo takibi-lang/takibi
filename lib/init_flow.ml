@@ -1524,11 +1524,14 @@ let check
           | None -> error c.cloc "`ensures match result` needs a variant result type"
           | Some cases ->
               let seen = Hashtbl.create 8 in
+              (* The callee read the first of two arms, and a caller both. *)
+              Declaration_rules.(Option.iter (fun (_, again) ->
+                error c.cloc (Printf.sprintf "case '%s' appears twice" again.label))
+                (repeated (contract_entries c.cloc
+                   (List.map (fun ((pat : Init_state.arm_pat), _) -> pat.case) arms))));
               List.iter (fun ((pat : Init_state.arm_pat), _) ->
                 match pat.case with
                 | Some k ->
-                    if Hashtbl.mem seen k then
-                      error c.cloc (Printf.sprintf "case '%s' appears twice" k);
                     Hashtbl.replace seen k ();
                     (match List.assoc_opt k cases with
                      | None -> error c.cloc (Printf.sprintf

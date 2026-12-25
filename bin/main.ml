@@ -196,10 +196,11 @@ let () =
     flag "--facts" Facts ~arg:dir (set facts_dir)
       "write every fact file (listed below) into this directory";
     flag "--generate" Generated
-      (Choice ([("effects", None); ("words", None); ("cli", None);
+      (Choice ([("effects", None); ("words", None); ("declarations", None);
+                ("cli", None);
                 ("tla", Some "<dir>"); ("protocol-source", Some "<dir>")],
                fun kind dir -> generate := Some (kind, dir)))
-      "print EFFECTS.md, WORDS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit";
+      "print EFFECTS.md, WORDS.md, DECLARATIONS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit";
     (* GitHub issue #778: a model-check fault control only. *)
     flag "--internal-tla-omit-cache" Development
       ~arg:("publish|finish|refresh|store", "'publish', 'finish', 'refresh' or 'store'")
@@ -320,6 +321,8 @@ let () =
   (match !generate with
    | Some ("effects", _) -> print_string (Effect_rules.markdown ()); exit 0
    | Some ("words", _) -> print_string (Words_doc.markdown ()); exit 0
+   | Some ("declarations", _) ->
+       print_string (Declaration_rules.markdown ()); exit 0
    | Some ("cli", _) ->
        print_string (Cli_flags.markdown ~facts:fact_files flags); exit 0
    | _ -> ());

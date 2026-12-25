@@ -51,7 +51,7 @@ lib/line_owner.ml	7	0
 lib/llvm_gen.ml	209	120
 lib/loan_inference.ml	12	8
 lib/loop_transfer.ml	9	0
-lib/monomorphize.ml	34	53
+lib/monomorphize.ml	33	53
 lib/owned_by_registry.ml	1	0
 lib/owner_accessor.ml	3	0
 lib/owner_flow.ml	11	0
@@ -61,7 +61,7 @@ lib/pop_finish.ml	4	0
 lib/pop_range.ml	4	0
 lib/prefix_constructor.ml	4	0
 lib/projected_lock.ml	24	3
-lib/protocol_decl.ml	49	1
+lib/protocol_decl.ml	48	1
 lib/publish_record.ml	5	4
 lib/range_obligation.ml	1	0
 lib/raw_authority_policy.ml	3	0

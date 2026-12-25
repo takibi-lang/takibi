@@ -11372,8 +11372,8 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
             "'%s::%s' = %s does not fit '%s'; narrow or widen n first"
             ename vname (Exact_int.to_string value) (to_string base)))
       ) enum_variants;
+      Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Conversion_arms s.loc arms);
       let covered = Hashtbl.create 4 in
-      let misses = ref 0 in
       let raw_locals' = List.fold_left (fun rl arm ->
         let body = match arm with
           | Ast.ArmVariant (aname, vname, binding, body) ->
@@ -11386,16 +11386,9 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
               if not (List.mem_assoc vname enum_variants) then
                 raise (TypeError (s.loc, Printf.sprintf
                   "unknown variant '%s::%s'" ename vname));
-              if Hashtbl.mem covered vname then
-                raise (TypeError (s.loc, Printf.sprintf
-                  "duplicate match arm '%s::%s'" ename vname));
               Hashtbl.replace covered vname ();
               body
-          | Ast.ArmMiss body ->
-              incr misses;
-              if !misses > 1 then
-                raise (TypeError (s.loc, "duplicate 'miss' match arm"));
-              body
+          | Ast.ArmMiss body -> body
           | Ast.ArmWild _ ->
               raise (TypeError (s.loc, Printf.sprintf
                 "`match n as %s` cannot use '_': name every variant and \
@@ -11442,6 +11435,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       (match repr dt with
        | TStruct ename when StringMap.mem ename eenv ->
            let (_, enum_variants, is_ne) = StringMap.find ename eenv in
+           Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Enum_arms s.loc arms);
            let has_wild = ref false in
            let covered = Hashtbl.create 4 in
            let raw_locals' = List.fold_left (fun rl arm ->
@@ -11458,9 +11452,6 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                   | None -> raise (TypeError (s.loc, Printf.sprintf
                       "unknown variant '%s::%s'" ename vname))
                   | Some _ -> ());
-                 if Hashtbl.mem covered vname then
-                   raise (TypeError (s.loc, Printf.sprintf
-                     "duplicate match arm '%s::%s'" ename vname));
                  Hashtbl.replace covered vname ();
                  infer_arm_body tyenv rl body
              | Ast.ArmMiss _ ->
@@ -11496,6 +11487,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | None -> raise (TypeError (disc.loc, Printf.sprintf
                  "unknown variant type '%s'" vtype))
            in
+           Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Variant_arms s.loc arms);
            let has_wild = ref false in
            let covered = Hashtbl.create 4 in
            let open_payload schema =
@@ -11545,9 +11537,6 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                    raise (TypeError (s.loc, Printf.sprintf
                      "arm type '%s' does not match discriminant '%s'"
                      aname vtype));
-                 if Hashtbl.mem covered cname then
-                   raise (TypeError (s.loc, Printf.sprintf
-                     "duplicate match arm '%s::%s'" vtype cname));
                  Hashtbl.add covered cname ();
                  let payload = match List.assoc_opt cname cases with
                    | None -> raise (TypeError (s.loc, Printf.sprintf
@@ -11612,9 +11601,6 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                  raise (TypeError (s.loc,
                    "a 'miss' arm is only legal in `match n as Enum`"))
              | Ast.ArmWild body ->
-                 if !has_wild then
-                   raise (TypeError (s.loc,
-                     "duplicate '_' wildcard match arm"));
                  has_wild := true;
                  if Hashtbl.find_opt variant_kinds vtype = Some Ast.KindLinear then
                    raise (TypeError (s.loc, Printf.sprintf
@@ -11648,27 +11634,17 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | TRefinedInt (_, _, b) -> b
              | b -> b
            in
+           Declaration_rules.(refuse_repeated_arms Integer_arms s.loc arms
+             ~literal:(fun written -> match_int_literal s.loc written base_ty));
            let has_wild = ref false in
-           let seen = Hashtbl.create 4 in
            let raw_locals' = List.fold_left (fun rl arm ->
              match arm with
-             | Ast.ArmIntLit (lits, body) ->
-                 List.iter (fun written ->
-                   let lit = match_int_literal s.loc written base_ty in
-                   if Hashtbl.mem seen lit then
-                     raise (TypeError (s.loc, Printf.sprintf
-                       "duplicate match arm literal '%s'"
-                       (Exact_int.to_string written)));
-                   Hashtbl.replace seen lit ()
-                 ) lits;
+             | Ast.ArmIntLit (_, body) ->
                  infer_arm_body tyenv rl body
              | Ast.ArmMiss _ ->
                  raise (TypeError (s.loc,
                    "a 'miss' arm is only legal in `match n as Enum`"))
              | Ast.ArmWild body ->
-                 if !has_wild then
-                   raise (TypeError (s.loc,
-                     "duplicate '_' wildcard match arm"));
                  has_wild := true;
                  infer_arm_body tyenv rl body
              | Ast.ArmVariant (aname, _, _, _) ->
@@ -11685,8 +11661,8 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                 (an integer's value space cannot be exhaustively listed)"));
            (tyenv, raw_locals')
        | TSlice (TU8, minimum, _) ->
+           Declaration_rules.(refuse_repeated_arms ~literal:Fun.id Bytes_arms s.loc arms);
            let has_wild = ref false in
-           let seen = Hashtbl.create 4 in
            let raw_locals' = List.fold_left (fun rl arm ->
              match arm with
              | Ast.ArmByteSliceLit (bytes, body) ->
@@ -11694,18 +11670,11 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
                    raise (TypeError (s.loc, Printf.sprintf
                      "byte-slice pattern bs%S has length %d but the discriminant has proven minimum length %d"
                      bytes (String.length bytes) minimum));
-                 if Hashtbl.mem seen bytes then
-                   raise (TypeError (s.loc, Printf.sprintf
-                     "duplicate byte-slice match arm bs%S" bytes));
-                 Hashtbl.add seen bytes ();
                  infer_arm_body tyenv rl body
              | Ast.ArmMiss _ ->
                  raise (TypeError (s.loc,
                    "a 'miss' arm is only legal in `match n as Enum`"))
              | Ast.ArmWild body ->
-                 if !has_wild then
-                   raise (TypeError (s.loc,
-                     "duplicate '_' wildcard match arm"));
                  has_wild := true;
                  infer_arm_body tyenv rl body
              | Ast.ArmVariant (aname, _, _, _) ->
@@ -14157,17 +14126,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
      | Ast.StaticAssert _
      | Ast.Break | Ast.Continue -> ())
   in
-  (* GitHub issue #2215: a later one of the same name hides the first. *)
-  let reject_repeated loc describe names =
-    ignore (List.fold_left (fun seen name ->
-      if List.mem name seen then
-        raise (TypeError (loc, "duplicate " ^ describe name));
-      name :: seen) [] names) in
+  (* Declaration_rules has refused every name that stands twice. *)
   let rec validate_toplevel_def = function
     | Ast.FuncDef f ->
-        reject_repeated f.def_loc
-          (fun name -> Printf.sprintf "parameter '%s' of '%s'" name f.name)
-          (List.map fst f.params);
         Option.iter
           (validate_effects ~allow_declaration_only:true ~allow_noreturn:true f.def_loc "function" f.name)
           f.effects;
@@ -14259,9 +14220,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         allow_implicit_static := false;
         List.iter validate_stmt_types f.body
     | Ast.ExternFuncDef (name, params, ret, effects, eloc) ->
-        reject_repeated eloc
-          (fun p -> Printf.sprintf "parameter '%s' of '%s'" p name)
-          (List.map fst params);
         if List.exists (fun (_, ty) -> Option.fold ~none:false ~some:type_contains_owner_prefix ty) params
            || Option.fold ~none:false ~some:type_contains_owner_prefix ret then
           raise (TypeError (eloc, "an extern function cannot carry an owner prefix invariant"));
@@ -14398,20 +14356,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                 (Option.fold ~none:"18446744073709551616"
                    ~some:Exact_int.to_string value)
                 ename name (to_string (of_ast base)))))
-          (Const_env.enum_case_values base cases) at.case_locs;
-        ignore (List.fold_left2 (fun seen (name, _) loc ->
-          reject_repeated loc (Printf.sprintf "case '%s::%s'" ename) (name :: seen);
-          name :: seen) [] cases at.case_locs);
-        (* GitHub issue #2073: two cases of one value are one case for a match. *)
-        ignore (List.fold_left2 (fun seen (name, value) loc ->
-          Option.iter (fun (first, _) -> raise (TypeError (loc, Printf.sprintf
-            "'%s::%s' has the value %s of '%s::%s' (GitHub issue #2073)" ename name
-            (Exact_int.to_string value) ename first)))
-            (List.find_opt (fun (_, v) -> Exact_int.equal_integer v value) seen);
-          (name, value) :: seen) [] (Const_env.enum_values base cases) at.case_locs)
+          (Const_env.enum_case_values base cases) at.case_locs
     | Ast.StructDef (sname, fields, _, _, _, sloc) ->
-        reject_repeated sloc (Printf.sprintf "field '%s.%s'" sname)
-          (List.map fst fields);
         validation_static_scope := None;
         allow_implicit_static := false;
         List.iter (fun (fname, ty) ->
@@ -14527,8 +14473,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           validate_nonparam_type sloc ty;
           holder_named_self := false) fields
     | Ast.OwnedStructDef (sname, okind, params, fields, _, _, private_fields, _, sloc) ->
-        reject_repeated sloc (Printf.sprintf "field '%s.%s'" sname)
-          (List.map fst fields);
         Option.iter (fun (prefix : Init_state.owner_prefix) ->
           if okind <> Ast.KindLinear || not (List.mem prefix.owner private_fields)
               || not (List.mem prefix.extent private_fields) || prefix.owner = prefix.extent then
@@ -14550,9 +14494,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         let scope = Hashtbl.create 8 in
         List.iter (fun (name, sort) ->
           bind_static sloc name sort;
-          if Hashtbl.mem scope name then
-            raise (TypeError (sloc, Printf.sprintf
-              "duplicate static parameter '%s' on struct '%s'" name sname));
           Hashtbl.add scope name sort
         ) params;
         validation_static_scope := Some scope;
@@ -14670,23 +14611,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
            the same way ViewDef's are below (valid sorts, no duplicates)
            and then made visible to every case payload's own static-name
            validation -- which is the entire point of declaring them. *)
-        let param_seen = Hashtbl.create 8 in
-        List.iter (fun (name, sort) ->
-          bind_static vloc name sort;
-          if Hashtbl.mem param_seen name then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate static parameter '%s' on variant '%s'" name vname));
-          Hashtbl.add param_seen name sort
-        ) params;
+        List.iter (fun (name, sort) -> bind_static vloc name sort) params;
         let seed_params scope =
           List.iter (fun (name, sort) -> Hashtbl.replace scope name sort) params
         in
-        let seen = Hashtbl.create 8 in
         List.iter (fun (cname, payload) ->
-          if Hashtbl.mem seen cname then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate case '%s::%s'" vname cname));
-          Hashtbl.add seen cname ();
           Option.iter (fun schema ->
             reject_io_value vloc schema;
             if ast_contains_stable_owner_value schema then
@@ -14766,15 +14695,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           ) payload
         ) cases;
         validation_static_scope := None
-    | Ast.ViewDef (vname, _, params, _, vloc) ->
-        let seen = Hashtbl.create 8 in
-        List.iter (fun (name, sort) ->
-          bind_static vloc name sort;
-          if Hashtbl.mem seen name then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate static parameter '%s' on view '%s'" name vname));
-          Hashtbl.add seen name ()
-        ) params;
+    | Ast.ViewDef (_, _, params, _, vloc) ->
+        List.iter (fun (name, sort) -> bind_static vloc name sort) params;
         validation_static_scope := None
     | Ast.VectorTableDef (entries, loc) ->
         (* GitHub issue #227 item 2: slot range/uniqueness/exhaustiveness are
@@ -14796,9 +14718,6 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             raise (TypeError (loc, Printf.sprintf
               "vector_table slot %d is out of range for this target (must be 0..<%d)"
               slot slot_count));
-          if Hashtbl.mem seen slot then
-            raise (TypeError (loc, Printf.sprintf
-              "vector_table slot %d is listed more than once" slot));
           Hashtbl.add seen slot ();
           check_private_function_access loc target;
           (match Hashtbl.find_opt toplevel_names target with
@@ -14978,14 +14897,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
        would be with every type parameter replaced by a plain stand-in;
        what a type argument may be is checked at each instance. *)
     | Ast.GenericVariantDef (vname, tparams, params, cases, must_use, vloc) ->
-        let seen = Hashtbl.create 4 in
-        List.iter (fun name ->
-          if Hashtbl.mem seen name then
-            raise (TypeError (vloc, Printf.sprintf
-              "duplicate type parameter '%s' on variant '%s'" name vname));
-          Hashtbl.add seen name ()) tparams;
         let rec stand_in = function
-          | Ast.TypeNamed name when Hashtbl.mem seen name -> Ast.TypeUsize
+          | Ast.TypeNamed name when List.mem name tparams -> Ast.TypeUsize
           | Ast.TypePtr t -> Ast.TypePtr (stand_in t)
           | Ast.TypeExists (n, sort, body) -> Ast.TypeExists (n, sort, stand_in body)
           | t -> t in

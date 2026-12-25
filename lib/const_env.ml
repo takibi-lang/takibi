@@ -104,6 +104,14 @@ let literal_value ty (written : Exact_int.integer) =
       Exact_int.of_signed_int64 (Exact_int.pattern written)
   | _ -> written
 
+(* Whether a value written as [written] is one of a scalar type: every constant
+   of a declaration asks this (Declaration_rules, "Fits"). *)
+let holds ty (written : Exact_int.integer) =
+  match integer_type ty with
+  | Some (signed, bits) ->
+      Exact_int.(within (limits ~signed bits) (literal_value ty written))
+  | None -> ty = Ast.TypeBool && Exact_int.(within (zero, of_int 1) written)
+
 (* The value of each case of an enum over [base]: the written one, or one more
    than the case before. None: past 2^64 - 1. The checker refuses every value
    that does not fit [base], and a value that two cases share. *)

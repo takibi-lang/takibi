@@ -975,6 +975,7 @@ let rec run ?(explain_inference = false) (prog : toplevel list) : toplevel list 
   Unique_names.run out
 
 and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
+  Declaration_rules.check prog;
   let prog = Generic_variant.with_builtins prog in
   let prog = Generic_variant.desugar_place_borrows prog in
   Hashtbl.reset generic_variant_names;
@@ -991,9 +992,6 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
   let struct_templates : (string, struct_template) Hashtbl.t = Hashtbl.create 8 in
   List.iter (function
     | GenericStructDef (name, tps, fields, packed, align, priv, loc) ->
-        if Hashtbl.mem struct_templates name then
-          raise (Types.TypeError (loc, Printf.sprintf
-            "'%s' is already defined as a generic struct" name));
         if name = "Atomic" then
           Atomic_enum_registry.file := Some (Ast.source_file_of_loc loc);
         Hashtbl.replace struct_templates name
@@ -1069,7 +1067,13 @@ and run_unchecked ~explain_inference (prog : toplevel list) : toplevel list =
         | GPValue _, GType _ -> raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
             "generic struct '%s': parameter '%s' expects a value, \
              got a type" name pname))
-        | _ -> ()) tpl.st_params gargs
+        | GPValue base, GValue value ->
+            if not (Const_env.holds base (Exact_int.of_int value)) then
+              raise (Types.TypeError (Lexing.dummy_pos, Printf.sprintf
+                "generic struct '%s': the value %d of '%s' does not fit %s"
+                name value pname (Types.to_string (Types.of_ast base))))
+        | GPType, GType _ -> ()  (* the instance is checked as a struct *)
+        ) tpl.st_params gargs
     in
     (* Runs under the statement or declaration that names the type. *)
     let collect_resolve name args =

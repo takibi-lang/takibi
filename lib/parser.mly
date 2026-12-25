@@ -683,7 +683,7 @@ item:
     ps = view_static_params LBRACE cases = variant_cases RBRACE
     { GenericVariantDef (name, tps, ps, cases, true, $symbolstartpos) }
   | USE STRING SEMI
-    { UseDef $2 }
+    { UseDef ($2, $symbolstartpos) }
 
 struct_intro:
   | STRUCT IDENT
@@ -858,7 +858,7 @@ proto_item:
       if k <> "model" then
         raise (Types.TypeError (loc, Printf.sprintf
           "unknown protocol item '%s %s'" k n));
-      PModel (n, Int64.to_int v, loc) }
+      PModel (n, narrow_int64 loc "protocol model bound" v, loc) }
 
 (* GitHub issue #954: `requires` and `ensures` are keywords for function
    contracts; a protocol transition still takes `requires` as a modifier. *)
@@ -975,7 +975,10 @@ exc_entry_fields:
 
 enum_variants:
   | /* empty */                         { ([], false, []) }
-  | UNDERSCORE SEMI enum_variants       { let (vs, _, locs) = $3 in (vs, true, locs) }
+  | UNDERSCORE SEMI enum_variants
+    { let (vs, again, locs) = $3 in
+      if again then raise (Types.TypeError ($symbolstartpos, "duplicate '_' in an enum"));
+      (vs, true, locs) }
   | IDENT ASSIGN INT SEMI enum_variants
     { let (vs, ne, locs) = $5 in
       (($1, Some (Exact_int.of_unsigned_int64 $3)) :: vs, ne,
