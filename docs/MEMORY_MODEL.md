@@ -258,9 +258,53 @@ authority**: a linear token taken by an atomic claim on a cell of the same
 element, or a `Place`. `ClaimCell(T)` (`kernel/lib/claim_cell.tkb`) is the
 kernel's form of it; the crash snapshots and the trace probes use it.
 
-**P4. A plain per-CPU field that an interrupt handler also uses is accessed
-only with that interrupt masked.** Otherwise it must be a cell. Stopping
-preemption does not stop interrupts.
+**P4. An interrupt can come between two accesses of a plain per-CPU field.**
+Stopping preemption does not stop interrupts. So:
+
+1. A field that only the process switch writes may be read with preemption off.
+2. A field that an interrupt function writes itself is accessed with the
+   interrupt masked, or is a cell.
+3. A function that switches the process from an interrupt takes a value that
+   proves that the preempt count was zero.
+
+The compiler asks one question of every access that is not known to be masked:
+can an interrupt function reach another access of the same field, where one of
+the two writes? If so, it refuses the program. "Reach" follows every call. A
+function that is used as a value counts as called.
+
+What an interrupt reaches only behind the proof, a parameter of type
+`PreemptCountZero`, is not counted. The interrupted code had no `preempt_off`
+block open, so such an access cannot fall into one. This is why (1) holds: the
+switch writes the field, and it runs only when no such block is open. The same
+argument covers a write by the task and a read by the switch, so the compiler
+allows both.
+
+`PreemptCountZero` is a private linear view. `kernel/kernel/cpu_authority.tkb`
+makes it in three places:
+
+- `preempt_count_zero_at` reads the count of the interrupted stack. This is
+  the one run-time check.
+- `preempt_count_zero_of_user` is for a frame that returns to the user. The
+  user has no `preempt_off` block of the kernel open.
+- `preempt_count_zero_adopt` is for the hook after the switch. The tick had
+  the proof, and assembly cannot carry it.
+
+The state of the interrupt mask itself (`irq_pmr` in
+`kernel/arch/arm64/boot/cpu.tkb`) cannot be protected by the mask. It is made of
+cells, and the reason is written there.
+
+**What P4 trusts.**
+
+- Which functions an interrupt enters: those declared `interrupt`, and the
+  parts of an exception entry that has one. The trap function of riscv32 serves
+  interrupts and system calls and is not declared so. That kernel has one
+  per-CPU field, and only its interrupt path uses it.
+- The three places that make the proof, assembly and `extern fn`.
+- That a function declared `irq_masking_guard`, `masks_irq` or
+  `restores_saved_irq` does what it says.
+- An `nmi` function. A mask does not stop it. The stop request of the debugger
+  is one, and it reads four fields that the scheduler writes under its lock. The
+  debugger checks the pool generation before it uses them.
 
 **Why.** A `CpuHere` is not unique. An interrupt handler, or a second
 `preempt_off` inside the first, makes another one for the same core. A borrow
@@ -517,7 +561,7 @@ Counts are from text searches at 27230cc5 and are approximate.
 | Pools and slot reuse, about 26 allocation sites | legal. `region_slot_zero` covers the production records; the others fill the slot or are tests. The compiler checks each (#2139) |
 | DMA buffers and rings | legal; section 7 describes them. #2047 reports two virtio stores in the wrong order for D2 |
 | Atomics, about 1,900 calls | legal. An operation on a cell takes `&` |
-| Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4, which nothing checks. `reschedule_pending` in `process.tkb` is one to check: the tick sets it, and the syscall return path reads and clears it under `preempt_off`, which does not mask interrupts |
+| Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4. Since #2182 the flags that a tick shares with the code it takes, such as `reschedule_pending`, are cells with relaxed access |
 | `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
 | Packet headers, 14 functions | legal: the header view is made again after the slice below it was used, mostly for a checksum |
 | `syscall_scratch`, 10 functions | legal: each splits one buffer of the call's own slot into parts that do not overlap, or reads what it needs before the next slice |
@@ -579,7 +623,7 @@ still let some programs through; they are in the issue tracker, not here.
 | S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
 | no data race, in the region library itself | enforced for the slot words of a pool, which `region_unpin` and `region_retire` change without the pool's lock: every access is an acquire load, a release store or a compare-exchange, and the accessor that gives a plain pointer takes a header index only (`{0..<3}`). The first-chunk word is published with a release store, for the walk that takes no lock. `region_pool_lock_contended_hint` still reads the lock word plainly, as a count's hint that decides nothing | trusted; #2229, #953 |
 | P1, P2 per-CPU by value | enforced: a borrow of a plain field is rejected, in every form and inside `unsafe`; a cell is lent with `&` and not after its block. What a guard gives is not looked at (P3) | `lib/ir_per_cpu.ml`, `lib/ir_borrow.ml`; Alcotest group `per-cpu-borrow` |
-| P4 fields shared with a handler | not enforced: compiles without masking. On 2026-12-25 the QEMU kernel had 417 accesses; 74, to 27 fields of 8 stores, are not known to be masked and conflict with one that an `interrupt` function reaches | #2182; #2138 covers plain globals |
+| P4 fields shared with a handler | enforced: an access that is not known to be masked is refused when an interrupt function reaches another access of the field and one of the two writes. What is behind the proof `PreemptCountZero` is not counted. Both kernels have 338 accesses to plain fields and none is refused (`--facts percpu.tsv`). Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
 | D1 `io` only for registers | an `io` type protects nothing, so S1 refuses the global where S1 is enforced | #2138 |
 | D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted; #2047, #2494 |
 | D6 page-table entries | trusted code | trusted |

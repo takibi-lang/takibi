@@ -2959,6 +2959,21 @@ fn handoff_take(cpu: CpuHere) -> Place(exists page: usize. PageOwner[page]) {
   into one is an error, also for one call and inside `unsafe`: an interrupt
   handler, or a second `preempt_off` inside the first, has the same element,
   so no borrow of it is exclusive (GitHub issue #2182).
+- `preempt_off` does not mask interrupts. An access of a plain field where
+  interrupts are not known to be masked is an error if a function that an
+  interrupt reaches accesses the same field and one of the two writes. Mask the
+  interrupt for the access, or make the field a cell. "Known to be masked"
+  means that a guard from an `irq_masking_guard` function is live, that this
+  function masked them, that the function is declared `interrupt`, or that
+  every caller is masked. "Reaches" follows all calls, and a function used as a
+  value counts as called (GitHub issue #2182).
+- An access is not counted for the interrupt if every way to it from the
+  interrupt goes through a function with a parameter of type
+  `PreemptCountZero`. The value proves that the interrupted code had no
+  `preempt_off` block open. The compiler knows the type by its name, as
+  `MachineStopped`, and requires a `private linear view`, so only the file that
+  declares it can make one. A function that switches the process from an
+  interrupt takes it.
 - A cell is borrowed with `&`: an `AtomicWord`, a struct or an array of cells,
   such as a lock, and a struct whose other fields are all `guarded_by` a cell
   beside them. The borrow ends with the block, or the parameter, that supplied

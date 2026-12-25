@@ -55,6 +55,7 @@ let fact_files = [
   ("globals.tsv", "each mutable global's protection, then every use (docs/GLOBAL_PROTECTION.md)");
   ("fields.tsv", "each struct field, with reads and writes of that field name (docs/GLOBAL_PROTECTION.md)");
   ("heldguards.tsv", "the guards held at each call");
+  ("percpu.tsv", "each access to a plain per-CPU field, and whether an interrupt can meet it (#2182)");
   ("overflow.tsv", "each checked arithmetic site and its operand facts");
   ("rangeobl", "SMT-LIB obligations and size-omissions.tsv (docs/RANGE_OBLIGATIONS.md)");
   ("structs.tsv", "every struct's LLVM field offsets, then its .size and .members");
@@ -760,7 +761,9 @@ let () =
       if !ir_borrows <> "" then
         Ir_borrow.write ~changes:guards.changes !ir_borrows program;
       if !ir_guards <> "" then Ir_guards.write !ir_guards guards;
-      refuse (Ir_check.errors ~guards program);
+      let per_cpu = Ir_per_cpu.check program in
+      if facts_on then Ir_per_cpu.write (fact "percpu.tsv") per_cpu;
+      refuse (Ir_check.errors ~guards ~per_cpu program);
       if facts_on then Ir_guards.write_sites (fact "heldguards.tsv") guards;
       if !ir_run <> "" then begin
         let entry = match List.find_opt (function

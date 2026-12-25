@@ -256,7 +256,8 @@ one is visible there. The unsafe scope is on the instruction, as everywhere.
 **Masked interrupts.** Rule P4 asks this of each per-CPU access, so the access
 carries the answer: masked `by guard` (a guard of an `irq_masking_guard`
 function is live), `by instruction` (this function masked them), `by contract`
-(the function is declared `!{interrupt}`), or `not known`. It holds on every
+(the function is declared `!{interrupt}`, or, in the check of P4 only, every
+caller is masked), or `not known`. It holds on every
 path to the access. "Not known" does not mean unmasked. `preempt_off` does not
 mask, so it changes nothing here.
 

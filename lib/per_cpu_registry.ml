@@ -28,6 +28,9 @@ let rewritten : (string * int, string) Hashtbl.t = Hashtbl.create 8
    call made while one is live in its caller is held to the block's may_block
    rule, and rejected (type_inf.ml). *)
 let preempt_token_name = "PreemptOff"
+(* GitHub issue #2182: the proof that the code an interrupt took had a preempt
+   count of zero, known by its name as MachineStopped is. *)
+let count_zero_name = "PreemptCountZero"
 let preempt_off_mint_name = "preempt_off_enter"
 let preempt_off_exit_name = "preempt_off_exit"
 let preempt_off_mints : (string * int, unit) Hashtbl.t = Hashtbl.create 32

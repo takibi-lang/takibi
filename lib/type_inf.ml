@@ -12206,6 +12206,21 @@ let refuse_by_value_cycles (prog : Ast.toplevel list) =
   List.iter (function
     | Ast.StructDef (name, _, _, _, _, _) | OwnedStructDef (name, _, _, _, _, _, _, _, _)
     | VariantDef (name, _, _, _, _) -> visit StringSet.empty name
+      | _ -> ()) prog
+
+(* GitHub issue #2182: Ir_per_cpu takes a parameter of this type for the proof
+   that an interrupt took no preempt_off block, so no other file may make one. *)
+let validate_count_zero (prog : Ast.toplevel list) =
+  let name = Per_cpu_registry.count_zero_name in
+  let refuse loc = raise (TypeError (loc, Printf.sprintf
+    "%s is the proof that the code an interrupt took had a preempt count of zero: \
+     it must be a `private linear view`" name)) in
+  List.iter (function
+    | Ast.ViewDef (n, kind, _, is_private, loc) when n = name ->
+        if kind <> Ast.KindLinear || not is_private then refuse loc
+    | Ast.StructDef (n, _, _, _, _, loc) | Ast.OwnedStructDef (n, _, _, _, _, _, _, _, loc)
+    | Ast.OpaqueStructDef (n, _, _, loc) | Ast.VariantDef (n, _, _, _, loc)
+    | Ast.GenericVariantDef (n, _, _, _, _, loc) when n = name -> refuse loc
     | _ -> ()) prog
 
 let validate_per_cpu (prog : Ast.toplevel list) =
@@ -12536,6 +12551,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   validate_per_cpu prog;
   validate_owned_by prog;
   validate_stop_authority prog;
+  validate_count_zero prog;
   (* GitHub issue #79 follow-up: ONE flat namespace for every top-level
      name, not just functions and globals (the two kinds fixed earlier in
      this same follow-up) -- struct, opaque struct, and enum names now

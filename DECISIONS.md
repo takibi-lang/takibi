@@ -1110,3 +1110,10 @@ condition below applies, and reports the land afterwards.
   still with no allowlist; it replaces scripts/buildcheck_nmi_reachable.py.
   No effect or word is new: `atomic_u64_cell_store` declares the lock class
   `acquires_lock_99_u64_cell` on both architectures. [active] #1937 #1929 #1841
+- 2026-12-25 #2182 per-CPU fields and interrupts (maintainer): a plain per-CPU
+  field that only the process switch writes may be read with preemption off;
+  one that an interrupt function writes itself is accessed masked or is a
+  cell; a function that switches from an interrupt takes a value that proves
+  that the preempt count was zero. The value is a type, not a keyword, and the
+  run-time check stays at the one place that makes it. Linux v6.12 relies on
+  the same argument for `rq->curr` in `__schedule()`. [active] #2182

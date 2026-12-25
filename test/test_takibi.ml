@@ -250,7 +250,7 @@ let held_guard_sites files =
     let program, missing = Ir_lower.write ~tables:[] ~sources:[] ~entries:[] types prog in
     Ir_check.reject (Ir_check.missing_errors missing);
     let guards = Ir_guards.check ~sites:true program in
-    Ir_check.reject (Ir_check.errors ~guards program);
+    Ir_check.reject (Ir_check.errors ~guards ~per_cpu:(Ir_per_cpu.check program) program);
     guards.sites)
 
 (* Runs the full pipeline through LLVM codegen (no object-file emission).
@@ -45566,6 +45566,95 @@ let per_cpu_borrow_tests =
         } }|};
   ]
 
+(* GitHub issue #2182, rule P4: a plain field that an interrupt uses too. *)
+let per_cpu_interrupt_tests =
+  let prelude = {|struct no_copy AtomicWord { private value: usize; }
+    struct cpu_authority Cpu { private id: {0..<1 as usize}; }
+    struct per_cpu Slot { value: u64; other: u64; note: AtomicWord; }
+    private let mut slots: [Slot; 1];
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = { 0 }; return c; }
+    private fn preempt_off_exit() {}
+    let mut masked: usize = 0;
+    private linear struct Mask[unit: usize] { private flags: usize; }
+    fn mask() -> Mask[0] !{irq_masking_guard} {
+      let mut m: Mask[0] = { masked }; masked = 1; return m;
+    }
+    private fn word(m: sink Mask[0]) -> usize { return m.flags; }
+    fn unmask(m: sink Mask[0]) !{restores_saved_irq} {
+      masked = word(m);
+    }
+    private linear view PreemptCountZero;
+    must_use variant PreemptCount { Open; Zero(PreemptCountZero); }
+    fn count_zero(count: usize) -> PreemptCount {
+      if (count != 0) { return PreemptCount::Open; }
+      return PreemptCount::Zero(view PreemptCountZero);
+    }
+    inline fn spent(proof: sink PreemptCountZero) {}
+    |} in
+  (* Each program has only the helpers that it uses: an unused one is an
+     unmasked access too. *)
+  let bump = "fn bump() { preempt_off (c) { slots[c].value = 1; } }\n"
+  and reader = "fn read() -> u64 { preempt_off (c) { return slots[c].value; } }\n"
+  and switch = "fn switch_to(proof: sink PreemptCountZero, v: u64) {
+      preempt_off (c) { slots[c].value = v; } spent(proof); }\n"
+  and proven = {|match count_zero(0) {
+      PreemptCount::Open => {} PreemptCount::Zero(p) => { switch_to(p, 1); } }|} in
+  let tick body = "fn tick() !{interrupt} { " ^ body ^ " }\n" in
+  let refused name message body = Alcotest.test_case name `Quick
+      (expect_type_error message (prelude ^ body)) in
+  let accepted name body = Alcotest.test_case name `Quick (expect_ok (prelude ^ body)) in
+  let written = "'slots[cpu].value' is written here while interrupts are not known"
+  and read = "'slots[cpu].value' is read here while interrupts are not known" in
+  [ refused "the issue's second program" "'slots[cpu].value' is"
+      {|fn handler(cpu: Cpu) !{interrupt} { slots[cpu].value = slots[cpu].value + 1; }
+        fn g() { preempt_off (c) { slots[c].value = slots[c].value + 1; } }|};
+    refused "through helpers on both sides" written
+      (bump ^ tick "bump();" ^ "fn g() { bump(); }");
+    refused "written by the handler, read with preemption off only" read
+      (reader ^ tick "preempt_off (c) { slots[c].value = 1; }" ^ "fn g() -> u64 { return read(); }");
+    refused "read by the handler, written with preemption off only" written
+      (reader ^ tick "let v = read();" ^ "fn g() { preempt_off (c) { slots[c].value = 1; } }");
+    refused "the handler hands on the function" written
+      (bump ^ "fn none() {} let mut hook: fn() = none;\n" ^ tick "hook = bump;");
+    refused "a switch from an interrupt without the proof" read
+      ("fn switch_bare(v: u64) { preempt_off (c) { slots[c].value = v; } }\n"
+       ^ reader ^ "fn quiet() -> u64 { let m = mask(); let v = read(); unmask(m); return v; }\n"
+       ^ "fn g() -> u64 { return read(); } fn masked_tick() !{interrupt} { switch_bare(1); }");
+    refused "the proof of one call does not cover another" read
+      (switch ^ reader ^ tick (proven ^ " preempt_off (c) { slots[c].value = 2; }")
+       ^ "fn g() -> u64 { return read(); }");
+    refused "one of two callers is not masked" written
+      (bump ^ tick "bump();"
+       ^ "fn g() { let m = mask(); bump(); unmask(m); } fn h() { bump(); }");
+    refused "after the mask is given back" read
+      (bump ^ tick "bump();"
+       ^ "fn g() -> u64 { let m = mask(); unmask(m); preempt_off (c) { return slots[c].value; } }");
+    accepted "what only a proven switch writes is read with preemption off"
+      (switch ^ reader ^ tick proven ^ "fn g() -> u64 { return read(); }");
+    accepted "masked, also through a helper"
+      (bump ^ tick "bump();" ^ "fn g() { let m = mask(); bump(); unmask(m); }");
+    accepted "both sides read"
+      (reader ^ tick "let v = read();" ^ "fn g() -> u64 { return read(); }");
+    accepted "another field"
+      (bump ^ tick "bump();" ^ "fn g() { preempt_off (c) { slots[c].other = 1; } }");
+    accepted "a cell"
+      (tick "preempt_off (c) { atomic_word_store_relaxed(&slots[c].note, 1); }"
+       ^ "fn g() -> usize { preempt_off (c) { return atomic_word_load_relaxed(&slots[c].note); } }");
+    accepted "no interrupt" (bump ^ "fn g() { bump(); }");
+    Alcotest.test_case "a forged proof" `Quick (fun () ->
+      (* The view is made in its own file only. *)
+      let judge use = ignore (held_guard_sites [("cpu.tkb", prelude ^ switch); ("driver.tkb", use)]) in
+      judge (tick proven);
+      match judge (tick "switch_to(view PreemptCountZero, 1);") with
+      | () -> Alcotest.fail "a proof made in another file was accepted"
+      | exception Types.TypeError (_, message) ->
+          Alcotest.(check bool) message true (contains_substring message "PreemptCountZero"));
+    Alcotest.test_case "the proof must be a private linear view" `Quick (fun () ->
+      List.iter (fun declared -> expect_type_error "must be a `private linear view`" declared ())
+        ["linear view PreemptCountZero;"; "private affine view PreemptCountZero;";
+         "struct PreemptCountZero { a: u8; }"; "variant PreemptCountZero { A; }"]);
+  ]
+
 let operand_order_tests =
   let owned = {|let mut pool: [u8; 8]; let mut zeros: [u8; 8]; let mut tab: [usize; 8];
 struct Rec { k: usize; b: [u8; 8]; arr: [Rec2; 4]; } struct Rec2 { k: usize; q: [u8; 8]; }
@@ -48062,7 +48151,7 @@ let ir_ownership_tests =
           (List.length (borrow_rows good));
         (* v.a is read after the release: a copy is no value from the entry. *)
         Alcotest.(check (list string)) (order ^ ": errors") []
-          (List.map snd (Ir_check.errors ~guards good));
+          (List.map snd (Ir_check.errors ~guards ~per_cpu:(Ir_per_cpu.check good) good));
         (* The wrapper calls the lowering in both orders, so a lock that the
            lowering takes is seen at the poll. *)
         let under rank = List.filter_map (fun (x : Ir_guards.finding) ->
@@ -51263,6 +51352,7 @@ let named_groups_unisolated = [
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;
   "per-cpu-borrow", per_cpu_borrow_tests;
+  "per-cpu-interrupt", per_cpu_interrupt_tests;
   "settled-programs", settled_program_tests;
   "function-value", function_value_tests;
   "ir-interp", ir_interp_tests;
