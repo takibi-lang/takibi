@@ -551,6 +551,9 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/arch/arm64/kernel/irq_finish.tkb \
 	kernel/drivers/serial/platform_uart_common.tkb \
 	kernel/arch/arm64/kernel/secondary.tkb \
+	kernel/arch/arm64/kernel/idle_wait.tkb \
+	kernel/kernel/idle.tkb \
+	kernel/kernel/tick.tkb \
 	kernel/arch/arm64/kernel/timer.tkb \
 	kernel/mm/asid.tkb \
 	kernel/mm/asid_boot_config.tkb \
@@ -2651,7 +2654,7 @@ $(KERNEL_QEMU_MAIN_O): $(KERNEL_QEMU_MAIN_TKB) $(KERNEL_INIT_TEST_DRIVER_TKB) $(
 
 # Issue #587 negative control: the same QEMU source closure, with only the
 # NetRx scan moved before its process-run lock in the generated overlay.
-$(KERNEL_QEMU_NET_WAKE_CONTROL_O): $(KERNEL_QEMU_MAIN_O) $(KERNEL_PROCESS_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_DIR)/arch/arm64/kernel/secondary.tkb scripts/build_qemu_net_wake_control.py | $(KERNEL_QEMU_BUILD_DIR)
+$(KERNEL_QEMU_NET_WAKE_CONTROL_O): $(KERNEL_QEMU_MAIN_O) $(KERNEL_PROCESS_TKB) $(KERNEL_QEMU_TIMER_IRQ_TKB) $(KERNEL_DIR)/kernel/tick.tkb scripts/build_qemu_net_wake_control.py | $(KERNEL_QEMU_BUILD_DIR)
 	python3 scripts/build_qemu_net_wake_control.py . $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR)
 	cd $(KERNEL_QEMU_NET_WAKE_CONTROL_DIR) && $(NICE_HEAVY) $(abspath $(TAKIBI)) kernel/platform/qemu/uart.tkb kernel/platform/rpi5/pcie.tkb kernel/platform/qemu/usb_disk_absent.tkb kernel/platform/qemu/mmu_layout.tkb kernel/boot/fdt.tkb kernel/platform/qemu/memory.tkb kernel/drivers/net/virtio_net.tkb kernel/drivers/block/virtio_blk.tkb kernel/platform/qemu/init.tkb $(KERNEL_QEMU_COMPILE_FLAGS) $(KERNEL_UNUSED_CHECK_QEMU) --facts $(abspath $@).facts -o $(abspath $@)
 

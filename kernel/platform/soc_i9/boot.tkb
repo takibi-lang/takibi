@@ -1,0 +1,75 @@
+// The boot steps that every kernel image of the takibi-hardware SoC runs, and
+// of QEMU `virt` standing in for it (GitHub issue #1841): the counterpart of
+// kernel/platform/qemu/boot.tkb. The production root (kernel/init/production.tkb)
+// and the test roots of kernel/tests/riscv32_core/ use it.
+//
+// Interrupts are still masked when kernel_platform_boot_start returns: the idle
+// loop opens them.
+//
+// Current limitations (2026-12-25):
+// - One hart boots, so every other one is reported as not present
+//   (kernel/arch/riscv/kernel/secondary.tkb).
+// - The root device is an ext2 image in the kernel image (block_memory.tkb). An
+//   image linked with block_absent.tkb has none.
+// - No power-off: the SoC has no such register, and QEMU's is not used.
+// - Log bytes are written by a wait on the UART, not by its interrupt.
+use "kernel/arch/@/boot/boot_extern.tkb";
+use "kernel/arch/@/boot/fdt_timebase.tkb";
+use "kernel/arch/@/kernel/secondary.tkb";
+use "kernel/arch/@/kernel/vector_table.tkb";
+use "kernel/drivers/block/memory.tkb";
+use "kernel/init/boot_memory.tkb";
+use "kernel/init/boot_prologue.tkb";
+use "kernel/init/secondary_boot.tkb";
+use "kernel/kernel/random.tkb";
+use "kernel/net/tcp_isn.tkb";
+use "kernel/platform/soc_i9/intc.tkb";
+use "kernel/platform/soc_i9/timer.tkb";
+
+fn kernel_platform_boot_start(phase: borrow BootPhase[boot]) !{logs, unsafe} {
+    match fdt_find_timebase_frequency(boot_dtb_address_read()) {
+        FdtTimebaseResult::Found(hz) => { soc_i9_timebase_record(phase, hz as u64); }
+        // No console yet: the runner's timeout reports it.
+        FdtTimebaseResult::NotFound => { while (true) {} }
+        FdtTimebaseResult::Invalid => { while (true) {} }
+    }
+    kernel_mmu_init();
+    kernel_boot_prologue(phase);
+    kernel_boot_memory_apply();
+    if (platform_irq_init(phase, boot_dtb_address_read()) == false) {
+        kernel_boot_log("devices: no PLIC or UART source in the boot DTB; halting\n");
+        while (true) {}
+    }
+}
+
+// No network device (net_absent.tkb). The two keys are set before any process.
+fn kernel_platform_net_link_up(phase: borrow BootPhase[boot]) !{unsafe} {
+    tcp_isn_key_init(phase);
+    random_key_init(phase);
+}
+
+// The answer of a PSCI that knows no such CPU, which is what the caller and
+// cpu_start_finish take it for.
+fn kernel_secondary_boot_cpu_on(start: CpuStart[&kernel_world_stop]) -> usize {
+    cpu_start_finish(start, PSCI_RET_INVALID_PARAMETERS);
+    return PSCI_RET_INVALID_PARAMETERS;
+}
+
+fn kernel_platform_root_device() -> KernelBlockDeviceResult {
+    match virtio_block_device_ext2() {
+        KernelBlockDeviceResult::Invalid => {
+            kernel_boot_log("block device: none, no root filesystem\n");
+            return KernelBlockDeviceResult::Invalid;
+        }
+        KernelBlockDeviceResult::Ready(device) => {
+            return KernelBlockDeviceResult::Ready(device);
+        }
+    }
+}
+
+// The caller parks.
+fn platform_shutdown() {}
+
+// kernel/kernel/uart_irq_affinity.tkb's, for the DDB lane's hung core: the PLIC
+// source is hart 0's alone and no hart hangs here.
+fn uart_irq_hang_active_cpu() -> usize { return 0; }

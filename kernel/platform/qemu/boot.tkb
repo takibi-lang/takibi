@@ -7,6 +7,8 @@ use "kernel/arch/@/kernel/secondary.tkb";
 use "kernel/init/boot_memory.tkb";
 use "kernel/init/boot_prologue.tkb";
 use "kernel/init/secondary_boot.tkb";
+use "kernel/kernel/idle.tkb";
+use "kernel/kernel/tick.tkb";
 use "kernel/kernel/random.tkb";
 
 // GitHub issue #237: QEMU `virt`'s own guest-visible PSCI conduit is HVC,

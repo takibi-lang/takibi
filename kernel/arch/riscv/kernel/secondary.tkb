@@ -1,0 +1,33 @@
+// The harts after hart 0, under the names of kernel/arch/arm64/kernel/
+// secondary.tkb, so that kernel/init/secondary_boot.tkb reports them (GitHub
+// issue #1841). entry.S brings a hart that the boot ROM wakes to
+// secondary_main, and this kernel starts none: each parks there.
+//
+// Current limitations (2026-12-25):
+// - One hart. A second one needs its user code synchronized (a fence.i on every
+//   hart, user_entry.S), its own timer and idle loop, and hart 0 to ring it
+//   (kernel/arch/riscv/kernel/ipi.tkb) (#1844).
+use "kernel/kernel/idle.tkb";
+use "kernel/kernel/online_cores.tkb";
+use "kernel/lib/execution_model.tkb";
+use "kernel/mm/address_space.tkb";
+use "kernel/mm/process_image.tkb";
+
+const SECONDARY_CORE_ID: usize = 1;
+
+fn secondary_main(hartid: usize) {}
+
+fn kernel_secondary_boot_state_clear() !{unsafe} {
+    process_image_pool_init_before_secondary();
+    address_space_backing_pool_init_before_secondary();
+    kernel_online_cores_reset();
+}
+
+// No hart publishes that it started.
+fn kernel_secondary_boot_state_value_for(core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
+    return 0;
+}
+
+fn secondary_ticks_independent_for(core: {0..<KERNEL_MAX_CORES as usize}) -> bool {
+    return false;
+}

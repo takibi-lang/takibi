@@ -805,7 +805,7 @@ crash_snapshot_copy_saved_frame:
     ret
 
 /* Leave a process's kernel stack for this CPU's idle stack, then branch to
- * the matching reenter in arch/arm64/kernel/secondary.tkb, which releases
+ * the matching reenter in kernel/kernel/idle.tkb, which releases
  * the stack (exit, yield, block) or only idles (tick). Every core takes the
  * same path (GitHub issue #821): its idle stack is entry <core index> of the
  * array that starts at the boot stack (link.ld), entries 1 to 3 being the

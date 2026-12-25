@@ -288,7 +288,7 @@ image that the root embeds and names with `block_memory_image`, behind
 `block_absent.tkb` stands in the images without files, and answers for QEMU's
 virtio disk below `kernel/drivers/block/memory.tkb`, so the block layer and ext2
 are the ones arm64 runs. It only reads (`kernel/SYSCALLS.md`, "A read-only
-root"). Today `kernel/tests/riscv32_core/root_files.tkb` is the one user;
+root"). `kernel/tests/riscv32_core/root_files.tkb` and `production_boot.tkb` use it;
 `scripts/run_riscv32_core_qemutest.py` makes the image.
 
 ## procfs and /proc/takibi
@@ -2212,8 +2212,12 @@ RPi5 and QEMU/AArch64 (see "QEMU/AArch64 integration" above) are both
 implemented today. The next port is 32-bit RISC-V (RV32IMA, Sv32). Its
 architecture code is under `arch/riscv/`; `make riscv32-kernel-qemu` boots a
 test harness that takes traps, timer interrupts and inter-hart interrupts,
-turns Sv32 on and enters a small user program. The kernel itself, with its
-processes, filesystem and network, does not run there yet.
+turns Sv32 on and enters a small user program. `make riscv32-core-qemu` boots
+the kernel itself on one hart, the production boot (`init/production.tkb`)
+included: it mounts an ext2 image that the kernel image carries, starts PID 1
+from it, and runs processes under the same scheduler, tick and system calls as
+arm64. There is no BusyBox for riscv32, no storage or network device, and no
+second hart yet.
 
 ## Additional dependencies
 

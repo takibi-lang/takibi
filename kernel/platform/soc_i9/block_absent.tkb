@@ -12,10 +12,10 @@
 // answers disk_status, disk_read_sectors and disk_write_sectors for the
 // flash and keeps the virtio half absent; no user of memory.tkb changes.
 //
-// Current limitations (2026-12-23). Keep this list current as call sites
+// Current limitations (2026-12-25). Keep this list current as call sites
 // change; a limitation that goes stale is worse than none.
-// - Type-checked only (CORE_SET in scripts/buildcheck_riscv32_compile.py): no
-//   image links it until the riscv32 kernel links its process core.
+// - Linked by the images without files. Those with an ext2 image in the kernel
+//   link block_memory.tkb in its place.
 // - memory.tkb takes KERNEL_EXT2_IMAGE_LEN as the USB disk's length. A
 //   smaller flash region needs a length from the driver there.
 use "kernel/drivers/block/device_lock.tkb";

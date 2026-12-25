@@ -79,31 +79,3 @@ fn timer_irq_setup() {
     timer_tick_rearm();
     enable_cntp();
 }
-
-// GitHub issue #932: every core's timer tick, core 0's included, runs this
-// one body; kernel_tick (secondary.tkb) then runs the shared scheduling
-// half. Rearm, count, wake, profile, busy-worker note: each is this core's
-// own and costs one load or compare when there is nothing to do.
-fn timer_irq_handler() !{interrupt, unsafe} {
-    timer_tick_rearm();
-    kernel_tick_note();
-    // GitHub issue #829: this core's own tick-wake list -- the deadline and
-    // NetRx waiters that blocked here -- on every tick, regardless of which
-    // EL it interrupted: waking is not a scheduling decision and does not
-    // belong behind the EL0-only half. Takes the run lock only when its
-    // list has something due (GitHub issue #587: the lock a waiter
-    // publishes Blocked under; it masks interrupts, so this core cannot
-    // interrupt its own holder).
-    kernel_process_tick_wake_if_due();
-    // GitHub issue #1172: setitimer's ITIMER_REAL, one load while no
-    // timer is due.
-    kernel_process_itimer_fire_if_due();
-    // GitHub issue #497: arm or disarm this core's profile counter.
-    profile_session_sync();
-    // GitHub issue #572: a tick on a CPU where a busy worker waits.
-    workload_busy_note_tick();
-    // GitHub issue #1675: no tick SEV to other cores. A core's own tick
-    // ends its own WFE (the exception return sets its event register), so
-    // an interrupt_wait() caller wakes once per tick of the core it waits
-    // on, and no wait counts wakes as time.
-}

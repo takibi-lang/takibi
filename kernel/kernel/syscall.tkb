@@ -10333,7 +10333,7 @@ private fn selected_fatal_exit_commit(
 // GitHub issue #846: retransmit every connection's due segments, from a
 // context that holds no connection and no lock -- the return to EL0 after
 // an interrupt (kernel_irq_return_complete below) and the idle loop
-// (kernel/arch/arm64/kernel/secondary.tkb). Linux runs its retransmit
+// (kernel/kernel/idle.tkb). Linux runs its retransmit
 // timer as a softirq on the way out of an interrupt; this is that shape
 // without a new thread. Nothing is due: one load and a branch. Otherwise
 // the capability is taken only if it is free right now -- a syscall

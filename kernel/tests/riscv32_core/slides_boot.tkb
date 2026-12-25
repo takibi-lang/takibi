@@ -5,7 +5,8 @@
 //
 // Current limitations (2026-12-24):
 // - Those of fb_standin.tkb: nothing here is about the device's own behaviour.
-use "kernel/tests/riscv32_core/core_start.tkb";
+use "kernel/platform/soc_i9/boot.tkb";
+use "kernel/kernel/profile_session.tkb";
 use "kernel/tests/riscv32_core/core_program.tkb";
 use "kernel/tests/riscv32_core/fb_standin.tkb";
 use "kernel/tests/riscv32_core/root_files.tkb";
@@ -27,7 +28,9 @@ fn kernel_idle_test_probes(core_id: {0..<KERNEL_MAX_CORES as usize}) {}
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
-    core_start(phase, dtb);
+    kernel_platform_boot_start(phase);
+    // No report of this root reads the sampler.
+    irqsoff_standing_stop();
     if (fb_standin_attach(phase) == false || fbdev_attach(phase) == false) {
         kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
     }

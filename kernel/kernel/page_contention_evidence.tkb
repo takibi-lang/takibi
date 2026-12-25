@@ -70,7 +70,7 @@ fn page_contention_secondary_run(cpu: {0..<KERNEL_MAX_CORES as usize}) !{allocat
     // GitHub issue #510: the second half of the start handshake
     // kernel/kernel/fd_table.tkb's probe already had. Without it this core
     // -- driven from the idle loop in
-    // kernel/arch/arm64/kernel/secondary.tkb, which re-enters an armed
+    // kernel/kernel/idle.tkb, which re-enters an armed
     // probe after every `wfi` wake -- can run every round and leave before
     // core 0 gets a slice, and the overlap core 0 then asserts is a number
     // from a phase the cores never shared. A cycle that comes back false

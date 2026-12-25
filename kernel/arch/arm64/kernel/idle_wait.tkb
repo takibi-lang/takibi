@@ -1,0 +1,7 @@
+// How an idle CPU waits (kernel/kernel/idle.tkb): wfi, not interrupt_wait's
+// wfe, because a core waiting on wfe is woken by any core's SEV, and an idle
+// core wakes for its own interrupt and nothing else. An interrupt between the
+// loop's look and the wfi is served at the next tick.
+inline fn idle_wait() {
+    wfi();
+}

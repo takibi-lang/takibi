@@ -4,7 +4,8 @@
 // it through the PLIC (#1844 slice 27), and the program reads them. Before
 // that the program draws through /dev/fb0 on a framebuffer made of memory.
 // When the DTB asks for it, a kernel stack overflows instead (#2501).
-use "kernel/tests/riscv32_core/core_start.tkb";
+use "kernel/platform/soc_i9/boot.tkb";
+use "kernel/kernel/profile_session.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/tests/riscv32_core/core_program.tkb";
 use "kernel/init/init_process.tkb";
@@ -235,7 +236,9 @@ fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
     let mut phase = boot_phase_mint();
-    core_start(phase, dtb);
+    kernel_platform_boot_start(phase);
+    // No report of this root reads the sampler.
+    irqsoff_standing_stop();
     if (fb_standin_attach(phase) == false || fbdev_attach(phase) == false) {
         kernel_boot_log("FAIL riscv32 core: no framebuffer\n");
     }

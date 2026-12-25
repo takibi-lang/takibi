@@ -69,7 +69,8 @@ ONLINE_COUNT = """fn kernel_online_core_count() -> usize {
     return 1;
 }"""
 ONLINE_CALLERS = {
-    "kernel_online_cores_reset": "kernel/arch/arm64/kernel/secondary.tkb:kernel_secondary_boot_state_clear",
+    "kernel_online_cores_reset": "kernel/arch/arm64/kernel/secondary.tkb:kernel_secondary_boot_state_clear,"
+                                 "kernel/arch/riscv/kernel/secondary.tkb:kernel_secondary_boot_state_clear",
     "kernel_secondary_boot_state_clear": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_report",
     "kernel_online_core_note_cpu_on": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_attempt",
     "kernel_secondary_boot_attempt": "kernel/init/secondary_boot.tkb:kernel_secondary_boot_report",

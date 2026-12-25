@@ -38,7 +38,9 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     refused whatever would change one, with the errors of a Linux whose root is
     mounted read only. A sixth has program/exec.tkb: a child that it forks runs
     program/second.tkb of that image by path, which checks what it was left, and
-    each file that execve must refuse is refused to PID 1, which goes on.
+    each file that execve must refuse is refused to PID 1, which goes on. A seventh
+    is of production_boot.tkb, the boot of arm64's production image
+    (kernel/init/production.tkb): it starts PID 1 from the ext2 image.
     Requires the boot line
     that names S-mode (#2434), "core: boot thread ready", the three PASS lines,
     the program's lines and no FAIL line.
@@ -65,7 +67,7 @@ may print the line it breaks. The same for the unplanted kernel with a DTB
 that names source 10, and with none; with three faults in the kernel's own
 sources (FB_PLANTS): a wrong line length reported, no bound on a mapping, and a
 mapping whose every page is the buffer's last one, which only the comparison of
-the pixels can see; with twelve faults in fork, waitid and signals
+the pixels can see; with the faults in fork, waitid, signals
 (FAMILY_PLANTS), each of which must stop program/family.tkb at the step that
 looks for it; with a root that files open for writing on and a disk that is a
 block off (FILES_PLANTS); with three faults in execve (EXEC_PLANTS); with a slide file in the viewer that has one pixel changed
@@ -115,7 +117,9 @@ SLIDES_QEMU_MAIN = CORE + "slides_boot.tkb"
 # The roots that mount root_image's ext2 image: they link the block device in
 # memory where the others have none.
 SLIDES_MAIN = CORE + "soc_i9_slides.tkb"
-ROOTS_WITH_FILES = (SLIDES_QEMU_MAIN, SLIDES_MAIN)
+# The neutral production boot, which defines what standin.tkb does for the others.
+PRODUCTION_MAIN = CORE + "production_boot.tkb"
+ROOTS_WITH_FILES = (SLIDES_QEMU_MAIN, SLIDES_MAIN, PRODUCTION_MAIN)
 BLOCK_ABSENT = "kernel/platform/soc_i9/block_absent.tkb"
 BLOCK_MEMORY = "kernel/platform/soc_i9/block_memory.tkb"
 ENTRIES = ["main", "secondary_main", "kernel_invariant_evidence",
@@ -306,10 +310,27 @@ EXEC_PLANTS = [
          "if (syscall_inode_mode_allows(mode, 1) == false) {", "if (false) {")},
      b"exec: refusals leave the caller failed at 3\n"),
 ]
+# The neutral production boot (#1841): its own lines, then those of exec.tkb. A
+# hart that no one starts is reported by kernel/init/secondary_boot.tkb.
+PRODUCTION_LINES = [
+    b"smp bringup: core1 not present\n", b"smp bringup: core3 not present\n",
+    b"rootfs image: ext2 /bin/busybox.static ready\n"] + EXEC_LINES
+PRODUCTION_PLANTS = [
+    ("no-root", "a production boot whose root device is absent",
+     {"kernel/platform/soc_i9/boot.tkb": (
+         "match virtio_block_device_ext2() {", "match usb_mass_storage_block_device() {")},
+     b"block device: none, no root filesystem\n"),
+    ("other-init", "a production boot that starts another file as PID 1",
+     {"kernel/init/exec.tkb": (
+         'mount, bs"bin/busybox.static", metadata)', 'mount, bs"bin/second", metadata)')},
+     VIEWER_END),
+]
 PROGRAM_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "program.elf")
 ROOT_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "root.ext2")
 # The same with the slides alone, for the SoC.
 SLIDES_ROOT_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "slides.ext2")
+# The files, and program/exec.tkb at the path that the kernel starts PID 1 from.
+PRODUCTION_ROOT_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "production.ext2")
 VIEWER_FILE = os.path.join(ROOT, "kernel", "build", "riscv32_core", "viewer.elf")
 TIMEOUT = 60.0
 # The SoC (--soc): the slides root in takibi-hardware's Verilator simulation.
@@ -445,6 +466,8 @@ def program_build(takibi, out):
     programs["root"] = slides_root(out, deck, programs)
     slides.write_file(ROOT_FILE, programs["root"])
     slides.write_file(SLIDES_ROOT_FILE, slides_root(out, deck))
+    slides.write_file(PRODUCTION_ROOT_FILE, root_image(
+        out, root_files(programs) + [("/bin/busybox.static", 0o755, programs["exec"])]))
     return programs
 
 
@@ -693,8 +716,8 @@ def compile_core(takibi, out, main, cwd=ROOT):
     os.makedirs(out, exist_ok=True)
     obj = os.path.join(out, "core.o")
     command = [takibi] + core + [
-        CORE + "standin.tkb", "kernel/arch/riscv/lib/int64.tkb", main,
-        "--target", harness.TRIPLE, "--arch-dir", compile_check.ARCH_DIR,
+        path for path in (CORE + "standin.tkb",) if main != PRODUCTION_MAIN] + [
+        "kernel/arch/riscv/lib/int64.tkb", main, "--target", harness.TRIPLE, "--arch-dir", compile_check.ARCH_DIR,
         "--features", "+m,+a", "--regions", "--check-unused-file", main,
         "-o", obj, "--facts", obj + ".facts"] + harness.caller_rules(main)
     for entry in ENTRIES:
@@ -753,7 +776,8 @@ def slides_deck():
 def compile_only(takibi, out):
     program_build(takibi, os.path.join(out, "program"))
     roots = {"kernel": MAIN, "slides-qemu": SLIDES_QEMU_MAIN,
-             "slides": SLIDES_MAIN, "soc-program": SOC_PROGRAM_MAIN}
+             "slides": SLIDES_MAIN, "soc-program": SOC_PROGRAM_MAIN,
+             "production": PRODUCTION_MAIN}
     with concurrent.futures.ThreadPoolExecutor() as pool:
         list(pool.map(lambda root: compile_core(
             takibi, os.path.join(out, root[0]), root[1]), roots.items()))
@@ -1007,12 +1031,12 @@ def write_dtb(out, name, uart_source, overflow=None):
     return path
 
 
-# No harness.ICOUNT here. This hart sleeps with no timer armed. Under QEMU
-# 8.2.2 with "-icount shift=0,sleep=off" the key then never arrived, and
-# QEMU's own monitor did not answer (5 of 5 boots); with sleep=on or without
-# -icount it did. The harness kernel always has a timer when it sleeps.
-# qemu-tick-window: host-ceiling one hart and no guest timer; the verdict is
-# the printed lines, and a count of idle passes that does not depend on time.
+# harness.ICOUNT only for the programs that no key drives (boot_lines): their
+# sleeps are then instruction budgets, whatever the host's load. A boot that
+# waits for a key runs on the host's clock, or sleep=off would make a second
+# between two keys thousands of ticks.
+# qemu-tick-window: host-ceiling one hart; the verdict is the printed lines,
+# and a count of idle passes with room for three seconds of ticks.
 def device_memory(path, elf):
     """The stand-in's registers and pixels, written out by QEMU, over its QMP
     socket at path, and what lay past the picture before the boot. The guest is
@@ -1083,7 +1107,8 @@ def boot_slides(rom, elf, dtb):
 
 def boot_lines(rom, elf, dtb, end=VIEWER_END):
     """(transcript, seconds) of a program in OTHERS, up to the line end."""
-    text, seconds, _ = session(rom, elf, dtb, None, (), 0.0, end)
+    text, seconds, _ = session(rom, elf, dtb, None, (), 0.0, end,
+                               clock=harness.ICOUNT)
     return text, seconds
 
 
@@ -1106,6 +1131,16 @@ def files_fault(text):
 
 def exec_fault(text):
     return lines_fault(text, EXEC_LINES, 62)
+
+
+def production_fault(text):
+    return lines_fault(text, PRODUCTION_LINES, 62)
+
+
+# What each control of a line-judged boot needs: judge and plant.
+def line_controls():
+    return [(judge, plant) for _, plants, judge in OTHERS for plant in plants] + [
+        (production_fault, plant) for plant in PRODUCTION_PLANTS]
 
 
 # Programs that take the viewer's place: name, plants, judge.
@@ -1143,7 +1178,7 @@ def has_come(end, text):
                      text) is not None
 
 
-def session(rom, elf, dtb, ready, keys, after, end, every=False):
+def session(rom, elf, dtb, ready, keys, after, end, every=False, clock=()):
     """(transcript without returns, seconds, screens). keys[k] is sent once
     ready(transcript, k) has held for `after` seconds; the framebuffer is read
     then when `every` is set, and at end."""
@@ -1154,7 +1189,7 @@ def session(rom, elf, dtb, ready, keys, after, end, every=False):
             % (dtb, SOC_DTB_ADDRESS)]
         process = subprocess.Popen(
             [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
-             "-m", "8M", "-smp", "1"]
+             "-m", "8M", "-smp", "1", *clock]
             + loader + ["-bios", rom] + harness.used_ram(elf)
             + qemu_alignment.arguments(elf) + ["-nographic", "-monitor", "none", "-qmp", "unix:%s,server=on,wait=off" % qmp,
                         "-serial", "stdio"],
@@ -1252,6 +1287,8 @@ def build_images(takibi, out, controls):
         images["slides"], "files", programs["viewer"], programs["files"])
     images["exec"] = other_program_image(
         images["slides"], "exec", programs["viewer"], programs["exec"])
+    images["production"] = build(takibi, os.path.join(out, "production"),
+                                 main=PRODUCTION_MAIN)
     images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
     images["source10.dtb"] = write_dtb(out, "source10.dtb", 10)
     for which, _, _ in OVERFLOWS:
@@ -1287,6 +1324,10 @@ def build_images(takibi, out, controls):
                             cwd=planted_tree(tmp, texts), asm=texts)
         images[name] = other_program_image(
             planted, other, programs["viewer"], programs[other])
+    for name, _, files, _ in PRODUCTION_PLANTS:
+        with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+            images[name] = build(takibi, os.path.join(out, name), main=PRODUCTION_MAIN,
+                                 cwd=planted_tree(tmp, planted_texts(files)))
     for name, core, files in ASM_PLANTS:
         images[name] = build(takibi, os.path.join(out, name),
                              obj=os.path.join(out, core, "core.o"),
@@ -1355,6 +1396,12 @@ def main(argv):
         sys.stdout.write(text.decode(errors="replace"))
         print("FAIL %s: the program that runs others: %s" % (LANE, fault), file=sys.stderr)
         return 1
+    text, production_seconds = boot_lines(rom, images["production"], good)
+    fault = production_fault(text)
+    if fault:
+        sys.stdout.write(text.decode(errors="replace"))
+        print("FAIL %s: the neutral production boot: %s" % (LANE, fault), file=sys.stderr)
+        return 1
     for which, what, name in OVERFLOWS:
         text = boot_overflow(rom, kernel, images["overflow%d.dtb" % which], name)
         fault = overflow_fault(text, name)
@@ -1377,11 +1424,13 @@ def main(argv):
                     "%.2fs; the slide viewer in U showed %d slides on keys, "
                     "each to the pixel; a program forked and waited in %.2fs; "
                     "one read files from an ext2 image in memory in %.2fs and one ran others from there in %.2fs; "
+                    "the neutral production boot started PID 1 from that image in %.2fs; "
                     "one of the other ELF type ran too; "
                     "%d stack overflows were reported from their guard pages"
                     % (seconds, len(screens), family_seconds, files_seconds, exec_seconds,
+                       production_seconds,
                        len(OVERFLOWS)),
-                    boots=6 + len(OVERFLOWS))
+                    boots=7 + len(OVERFLOWS))
         return 0
     for name, what, _, _, reason, broken in PLANTS:
         text, _, _ = boot(rom, images[name], good)
@@ -1422,8 +1471,7 @@ def main(argv):
                   % (LANE, what, fault, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused: %s" % (what, fault))
-    for judge, name, what, line in [(judge, plant[0], plant[1], plant[3]) for _, plants,
-                                    judge in OTHERS for plant in plants]:
+    for judge, (name, what, _, line) in line_controls():
         text, _ = boot_lines(rom, images[name], good, line or VIEWER_END)
         fault = judge(text)
         if MODE not in text or fault is None or (line or VIEWER_END) not in text:
@@ -1466,8 +1514,8 @@ def main(argv):
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                   + sum(len(plants) for _, plants, _ in OTHERS) + len(wrong_decks()) + 6),
-                boots=11 + sum(len(plants) for _, plants, _ in OTHERS) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                   + len(line_controls()) + len(wrong_decks()) + 6),
+                boots=12 + len(line_controls()) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                 + len(wrong_decks()))
     return 0
 

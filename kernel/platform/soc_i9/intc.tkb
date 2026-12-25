@@ -16,7 +16,7 @@ use "kernel/lib/boot_once.tkb";
 use "kernel/arch/@/boot/cpu.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/plic.tkb";
-use "kernel/arch/@/kernel/timer.tkb";
+use "kernel/platform/soc_i9/timer.tkb";
 use "kernel/boot/fdt.tkb";
 use "kernel/drivers/serial/ns16550_console.tkb";
 
@@ -51,8 +51,9 @@ fn platform_irq_init(phase: borrow BootPhase[boot], dtb: usize) -> bool !{unsafe
         RiscvPlicContextResult::NotFound => { return false; }
         RiscvPlicContextResult::Beyond => { return false; }
     }
-    // enable_irq opens the timer too, and its compare register is not reset.
-    riscv_timer_disarm();
+    // The first tick. enable_irq opens the timer too, and its compare register
+    // is not reset, so it must hold a deadline by then.
+    timer_tick_rearm();
     return true;
 }
 

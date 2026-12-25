@@ -200,7 +200,7 @@ def boot_root_problems(row, origin, text):
         expect("the handoff must start the record, before the backing",
                layouts.get("BootRootStorage", [])[:2] == [
                    ("secondary", "0"), ("backing", str(2 * word))])
-        boundary = {writer: {primary}, primary: {"core_start"} if riscv else set(),
+        boundary = {writer: {primary}, primary: {"kernel_platform_boot_start"} if riscv else set(),
                     secondary: set()}
         for callee, allowed in boundary.items():
             callers = {entry["name"] for entry in table

@@ -1,0 +1,8 @@
+// How an idle hart waits (kernel/kernel/idle.tkb): interrupt_wait, not wfi. An
+// interrupt that lands after the loop's look at the process table and before a
+// plain wfi leaves the hart asleep with work to do, until the next tick. Every
+// trap return sets this hart's event (event_wait.tkb), so the wait returns at
+// once when anything ran since the look.
+inline fn idle_wait() {
+    interrupt_wait();
+}

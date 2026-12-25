@@ -126,7 +126,7 @@ def call_edges(callgraph: Path) -> set[tuple[str, str]]:
 
     Takibi resolves names across the whole compiled closure, so a file can
     call into a test file it never `use`s (#1621: syscall.tkb calls
-    test_driver.tkb and secondary.tkb calls every contention probe that
+    test_driver.tkb and idle.tkb calls every contention probe that
     way). The call graph is the authoritative edge set; `use` edges are the
     lexical pre-check the fast gate can run without a build.
     """

@@ -1,0 +1,5 @@
+// The linked riscv32 kernel's trap vector, under the name neutral roots use
+// for it (kernel/init/production.tkb). AArch64 has a table of sixteen slots;
+// riscv32 has one entry, riscv_trap_entry, where entry.S points stvec, and
+// kernel_trap.S parts interrupts from exceptions behind it (#1844).
+use "kernel/arch/@/kernel/kernel_trap.tkb";

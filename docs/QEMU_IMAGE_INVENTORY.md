@@ -22,7 +22,7 @@ only so an anchor break shows at build time, #1685).
 | kernel-production.elf | production root | no test driver, probes, ext2 fixture or embedded EL0 payloads (#1800, #1801) |
 | kernel-dma-fixture-positive.elf | overlay `_build/qemu-dma-fixture-positive` | replaces `platform/qemu/init.tkb`, `virtio_blk.tkb`, `virtio_blk_dma.tkb`, `virtio_net.tkb`; fixture root `kernel/tests/qemu/dma/virtio_blk_fixture.tkb` |
 | kernel-invariant-fixture.elf | overlay `_build/qemu-invariant-fixture` | replaces the QEMU main body with `kernel/tests/qemu/invariant_stop/fixture.tkb` |
-| kernel-net-wake-control.elf | overlay `_build/qemu-net-wake-control-overlay` | `secondary.tkb`, `timer.tkb` edited: NetRx scan before its run lock (#587/#829 reverted control) |
+| kernel-net-wake-control.elf | overlay `_build/qemu-net-wake-control-overlay` | `kernel/kernel/tick.tkb` edited: NetRx scan before its run lock (#587/#829 reverted control) |
 | kernel-race-W-armed.elf (10) | `build_qemu_race_window.py W` | `KERNEL_STALL_PROBES = 1` plus a spin or prepared hold at the window |
 | kernel-race-W-reverted.elf (22) | `build_qemu_race_window.py W --revert` | the armed edits plus the check under test removed (mutation) |
 

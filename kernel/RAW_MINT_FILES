@@ -93,7 +93,8 @@ extern kernel/kernel/cpu_authority.tkb
 extern kernel/mm/user_access.tkb
 # Callers that show a condition no type carries yet: the ends of a context (a
 # resume, an idle entry, a departure). The reason stands at each call.
-extern kernel/arch/arm64/kernel/secondary.tkb
+extern kernel/kernel/idle.tkb
+extern kernel/kernel/tick.tkb
 extern kernel/init/production.tkb
 extern kernel/init/test_driver.tkb
 extern kernel/kernel/process.tkb
