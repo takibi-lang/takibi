@@ -3481,3 +3481,26 @@ gave 205 objects that are byte for byte the same with the compiler before and
 after the change, and 21 riscv32 compiles did too. The one new object is the
 program linux_user/aggregate_align. A variant or a tuple with an over-aligned
 struct is larger now; no source of the kernel or linux_user has one.
+
+## 2026-12-25: virtqueues and the DCBAA as `device access write` owners (#2550)
+
+The linked images against those of the base (bfbb64eb6), in bytes of
+llvm-size:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | +6620 | +88 | 0 |
+| QEMU production | +6028 | +88 | 0 |
+| RPi5 test | +5512 | +48 | -4096 |
+| RPi5 production | +5480 | +48 | -4096 |
+
+`usable_ram_start` does not change in any image. The text is the owners'
+take and put around each request, the generated wrappers and their cleans, and
+the start and reset of three queues; about 700 bytes are added on the submit
+paths. The descriptor tables and avail rings moved from three structs to
+globals of their own with whole cache lines. The DCBAA grew from 520 to 576
+bytes, aligned to 1024. No allocation class is added.
+
+The ceiling of test-only text on QEMU rises by 520 bytes: the receive
+capability lost its two avail counters, so it travels in registers, and the
+kernel's network probes spill and reload it.
