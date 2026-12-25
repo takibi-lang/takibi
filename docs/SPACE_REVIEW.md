@@ -3304,3 +3304,17 @@ among them, and all 128 objects of linux_user are byte-identical with the
 compiler and the sources before it, so the review above is reused. The compiler
 allocates 910.7 M words for the QEMU kernel, 909.4 M before, and 1007.4 M for
 the RPi5, 1006.0 M before. Adopted.
+
+## Issue 2509: a guard type names its lock (object and image comparison)
+
+The change is in the compiler, SPEC.md, tests and kernel/lib/locked_cell.tkb.
+main.o and main-production.o of both kernels gain one function of 16 bytes,
+`locked_cell_end_unlocked`, which every caller inlines and the linker drops.
+In the linked release kernels the size of text, data and bss is the same;
+`.eh_frame` differs by 4 bytes, which moves `.got` and `.data` by 8 bytes in
+some images, and only those addresses in the code change. The debug kernels grow by 160
+bytes of text: the boot and reporter copies make and end a guard there. The
+eight objects of linux_user with a locked cell gain the same function, 6
+bytes; the others are byte-identical. No storage, pool or lifetime is added,
+so the review above is reused. The compiler allocates 910.9 M words for the
+QEMU kernel, 910.7 M before. Adopted.
