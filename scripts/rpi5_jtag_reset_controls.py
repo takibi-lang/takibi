@@ -14,11 +14,10 @@ LOADER = ROOT / "scripts" / "rpi5_jtag_load.sh"
 
 FAKE_OPENOCD = r'''#!/bin/sh
 set -eu
-count_file="$RPI5_FAKE_COUNT"
 count=0
-if [ -f "$count_file" ]; then count=$(cat "$count_file"); fi
+if [ -f "$RPI5_FAKE_COUNT" ]; then read -r count < "$RPI5_FAKE_COUNT"; fi
 count=$((count + 1))
-printf '%s\n' "$count" > "$count_file"
+printf '%s\n' "$count" > "$RPI5_FAKE_COUNT"
 printf '%s\000' "$@" > "$RPI5_FAKE_ARGS.$count"
 if [ "$count" -eq 1 ]; then
     printf '%s\n' 'bcm2712.cpu0 halted in AArch64 state, current mode: EL0T'
@@ -67,6 +66,12 @@ case "$RPI5_FAKE_CASE" in
             fi
             exit 0
         fi ;;
+    never_safe)
+        # One observation without a mode line is one more attempt, not an end.
+        if [ "$count" -eq 4 ]; then
+            printf '%s\n' 'pc (/64): 0x0000000000000200'
+            exit 0
+        fi ;;
     low_el1)
         printf '%s\n' 'bcm2712.cpu0 halted in AArch64 state, current mode: EL1H'
         printf '%s\n' 'pc (/64): 0x0000000000201000' 'MMU: enabled'
@@ -95,7 +100,18 @@ def copy_into_checkout(source: Path, checkout: Path) -> Path:
     return script
 
 
-def run_case(case: str) -> tuple[subprocess.CompletedProcess[str], int, list[list[str]]]:
+# The one case whose preflight finds cpu0 at EL0, and so takes one session more.
+EL0_PREFLIGHT = "transient_then_safe"
+# How many times a case looks for the stub after the reset. The bounded retry
+# is never_safe's subject, and the default is enough for the others that
+# succeed; each further attempt costs a dozen processes (#2559).
+VERIFY_ATTEMPTS = {"low_el1": 1, "wrong_stub_signature": 2}
+
+
+def run_case(case: str) -> tuple[subprocess.CompletedProcess[str], int, dict[int, list[str]]]:
+    """The result, the number of the last OpenOCD session, and each session's
+    commands by number. Sessions are numbered as in a case that starts at EL0:
+    1 and 2 are the preflight, 3 arms the reset. Without EL0, 1 is left out."""
     with tempfile.TemporaryDirectory() as raw:
         temp = Path(raw)
         # The absolute -f path contains "resume" and must remain one argument.
@@ -121,13 +137,18 @@ def run_case(case: str) -> tuple[subprocess.CompletedProcess[str], int, list[lis
                                     "\nEOF\n", encoding="ascii")
             fake_objdump.chmod(0o755)
         count_file = temp / "count"
+        first = 1
+        if case != EL0_PREFLIGHT:
+            first = 2
+            count_file.write_text("1\n", encoding="ascii")
         env = os.environ.copy()
         env.update({
             "PATH": f"{temp}:{env['PATH']}",
+            "LC_ALL": "C",
             "RPI5_FAKE_COUNT": str(count_file),
             "RPI5_FAKE_ARGS": str(temp / "args"),
             "RPI5_FAKE_CASE": case,
-            "RPI5_RESET_MAX_ATTEMPTS": "3",
+            "RPI5_RESET_MAX_ATTEMPTS": str(VERIFY_ATTEMPTS.get(case, 3)),
             "RPI5_RESET_PREFLIGHT_MAX_ATTEMPTS": "3",
             "RPI5_RESET_RETRY_SECONDS": "0",
             "RPI5_OPENOCD_TIMEOUT": "2",
@@ -136,31 +157,31 @@ def run_case(case: str) -> tuple[subprocess.CompletedProcess[str], int, list[lis
             ["bash", str(reset), "--resident-image-unchanged"],
             cwd=checkout, env=env, text=True, capture_output=True, check=False)
         count = int(count_file.read_text(encoding="ascii"))
-        commands = [
-            openocd_commands(temp / f"args.{index}")
-            for index in range(1, count + 1)
-        ]
+        commands = {
+            index: openocd_commands(temp / f"args.{index}")
+            for index in range(first, count + 1)
+        }
         return result, count, commands
 
 
 def verify() -> None:
-    result, count, commands = run_case("transient_then_safe")
+    result, count, commands = run_case(EL0_PREFLIGHT)
     if result.returncode != 0:
         raise SystemExit("transient EL1 state was not retried:\n" + result.stderr)
     if count != 5:
         raise SystemExit("safe state was not accepted on the next observation")
-    if ("resume" in commands[0]
-            or "bp 0x200c80 4 hw" not in commands[1]
-            or "wait_halt 30000" not in commands[1]):
+    if ("resume" in commands[1]
+            or "bp 0x200c80 4 hw" not in commands[2]
+            or "wait_halt 30000" not in commands[2]):
         raise SystemExit("EL0 preflight was not caught at the next EL1 IRQ")
-    if not any("takibi_arm_reset $takibi_smc 0x3c5" in command for command in commands[2]):
+    if not any("takibi_arm_reset $takibi_smc 0x3c5" in command for command in commands[3]):
         raise SystemExit("EL1 preflight did not preserve its exception level")
-    if "resume" not in commands[3]:
+    if "resume" not in commands[4]:
         raise SystemExit("transient observation left the CPU halted")
     # GitHub issue #1197: an EL1 kernel with WXN cannot fetch the trampoline
     # written to RESET_ADDR, so the reset must jump to an smc #0 in its text.
-    if not any("read_memory" in command for command in commands[2]) or not any(
-            "takibi_arm_reset $takibi_smc" in command for command in commands[2]):
+    if not any("read_memory" in command for command in commands[3]) or not any(
+            "takibi_arm_reset $takibi_smc" in command for command in commands[3]):
         raise SystemExit("EL1 reset does not jump to the resident kernel's smc")
 
     result, count, _ = run_case("no_smc")
@@ -178,20 +199,20 @@ def verify() -> None:
 
     for case in ("low_el1", "wrong_stub_signature"):
         result, count, _ = run_case(case)
-        if result.returncode == 0 or count != 6 or "no verified MMU-off SD stub" not in result.stderr:
+        if result.returncode == 0 or count != 3 + VERIFY_ATTEMPTS[case] or "no verified MMU-off SD stub" not in result.stderr:
             raise SystemExit(f"{case}: wrong endpoint certified reset")
 
-    if not all(any(f"[takibi_register {name}]" in command for command in commands[2])
+    if not all(any(f"[takibi_register {name}]" in command for command in commands[3])
                for name in ("pc", "cpsr", "x0")):
         raise SystemExit("arm does not require readback of PC, CPSR and x0")
-    if any(command.startswith("mww ") for command in commands[2]):
+    if any(command.startswith("mww ") for command in commands[3]):
         raise SystemExit("EL1 reset still depends on writing a scratch mapping")
 
     result, count, peer_calls = run_case("peer_eligible")
     if result.returncode != 0 or count != 5 or "CPU1 carries the exact linked" not in result.stdout:
         raise SystemExit("explicit pre-arm scan failure did not allow an identified peer")
     if not any("read_memory $address 32" in command and "($cpsr & 15) == 5" in command
-               for command in peer_calls[3]):
+               for command in peer_calls[4]):
         raise SystemExit("peer selection did not require EL1H and exact live image reads")
 
     result, count, _ = run_case("peer_unreadable")
@@ -203,7 +224,8 @@ def verify() -> None:
         raise SystemExit("unsafe state was accepted")
     if count != 6:
         raise SystemExit("unsafe state did not consume the bounded retries")
-    if not all("resume" in invocation for invocation in commands[3:]):
+    if not all("resume" in invocation for number, invocation in commands.items()
+               if number > 3):
         raise SystemExit("an unsafe observation left the CPU halted")
     if "after 3 attempts" not in result.stderr:
         raise SystemExit("bounded failure omitted its attempt count")
@@ -304,7 +326,7 @@ def verify_loader_refuses_high_pc() -> None:
 FAKE_LOADER_OPENOCD = r'''#!/bin/sh
 set -eu
 count=0
-if [ -f "$RPI5_FAKE_COUNT" ]; then count=$(cat "$RPI5_FAKE_COUNT"); fi
+if [ -f "$RPI5_FAKE_COUNT" ]; then read -r count < "$RPI5_FAKE_COUNT"; fi
 count=$((count + 1))
 printf '%s\n' "$count" > "$RPI5_FAKE_COUNT"
 printf '%s\000' "$@" > "$RPI5_FAKE_ARGS.$count"
@@ -379,6 +401,7 @@ def verify_loader_releases_every_core() -> None:
                 env = {key: value for key, value in os.environ.items()
                        if not key.startswith("RPI5_")}
                 env.update({"PATH": f"{temp}:{env['PATH']}",
+                            "LC_ALL": "C",
                             "RPI5_FAKE_COUNT": str(temp / "count"),
                             "RPI5_FAKE_ARGS": str(temp / "args"),
                             "RPI5_FAKE_MODE": mode})
