@@ -2950,3 +2950,24 @@ Against `8cacb03ed`.
 No storage, pool or lifetime is added. The test kernels grow by two boot checks
 (`scripts/test_production_delta.tsv`). A pool operation has an acquire load for
 each slot word it looks at, where it had a plain one. Adopted.
+
+## stack-kernel-7: the compiler and kernel lines on main with block groups and getrandom (linked images)
+
+The whole join against `a713598cf` (linked images, `scripts/space_delta.py`):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +2856 | +5720 |
+| text, production | +840 | +3632 |
+| data | -40 | -40 |
+| bss, `kernel.elf` | +4096 | -4096 |
+| bss, production | +4096 | 0 |
+| `usable_ram_start`, `kernel.elf` | +32768 | 0 |
+
+The storage is that of the reviews above: `process_queues` with 2808 bytes,
+`asid_cell` larger by 64, the retry counters of the rollover gone. No symbol is
+new to the join itself. A `ProcessRecord` is 40 bytes larger, and a chunk still
+holds five. On the RPi5, 2581 bytes of the text are the USB provisioning image.
+The bss moves by whole pages of alignment, and the end of the QEMU test image
+crosses one 32 KiB step. The fixture disk keeps its 8 MiB: `/pad` gives 8 blocks
+to the test programs. Adopted.
