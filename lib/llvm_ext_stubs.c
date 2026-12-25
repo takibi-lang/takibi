@@ -24,6 +24,12 @@ CAMLprim value takibi_llvm_build_atomic_cmpxchg_native(
   return to_val(instruction);
 }
 
+CAMLprim value takibi_llvm_set_relaxed(value access, value bytes) {
+  LLVMSetOrdering(Value_val(access), LLVMAtomicOrderingMonotonic);
+  LLVMSetAlignment(Value_val(access), Int_val(bytes));
+  return Val_unit;
+}
+
 CAMLprim value takibi_llvm_build_atomic_cmpxchg_bytecode(value *argv,
                                                           int argn) {
   (void)argn;

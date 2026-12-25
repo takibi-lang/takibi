@@ -26582,6 +26582,8 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        Alcotest.(check (list string)) "atomic contracts"
          ["atomic_load_acquire:load:acquire";
           "atomic_store_release:store:release";
+          "atomic_load_relaxed:load:relaxed";
+          "atomic_store_relaxed:store:relaxed";
           "atomic_swap_acquire:exchange:acquire";
           "atomic_fetch_add_relaxed:fetch_add:relaxed";
           "atomic_compare_exchange_acquire:compare_exchange:acquire";
@@ -26689,11 +26691,36 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
          expect_type_error "compiler builtin"
            (Printf.sprintf "fn %s() {}" name) ())
          ["atomic_load_acquire"; "atomic_store_release";
+          "atomic_load_relaxed"; "atomic_store_relaxed";
+          "atomic_word_load_relaxed"; "atomic_word_store_relaxed";
           "atomic_swap_acquire"; "atomic_fetch_add_relaxed";
           "atomic_compare_exchange_acquire";
           "atomic_compare_exchange_acq_rel";
           "atomic_compare_swap_acquire"; "atomic_compare_swap_acq_rel";
           "atomic_word_compare_swap"; "atomic_word_compare_swap_acq_rel"]);
+
+  Alcotest.test_case
+    "issue #2182: a relaxed load and store are ordinary accesses that LLVM keeps whole"
+    `Quick
+    (fun () ->
+       List.iter (fun (triple, word) ->
+         with_codegen_target triple (fun () ->
+           expect_codegen_ok
+             "struct no_copy AtomicWord { private value: usize; }
+              let mut noted: AtomicWord;
+              fn issue2182_relaxed(v: usize) -> usize {
+                atomic_word_store_relaxed(&noted, v);
+                return atomic_word_load_relaxed(&noted);
+              }" ();
+           let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+           Alcotest.(check bool) (triple ^ ": load")
+             true (contains_substring ir ("load atomic " ^ word));
+           Alcotest.(check bool) (triple ^ ": store")
+             true (contains_substring ir ("store atomic " ^ word));
+           Alcotest.(check bool) (triple ^ ": no order")
+             true (contains_substring ir "monotonic, align"
+                   && not (contains_substring ir "ldar"))))
+         ["aarch64-none-elf", "i64"; "x86_64-pc-linux-gnu", "i64"]);
 
   (* ---- GitHub issue #613: compare-and-swap returns the value it observed
      on failure, so no second load stands in for the failed observation. *)

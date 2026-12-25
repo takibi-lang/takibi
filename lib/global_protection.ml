@@ -191,7 +191,7 @@ let collect_uses (prog : toplevel list) : use list =
     match e.desc with
     | FieldGet _ | Index _ when is_scalar_path e && global_root locals e <> None ->
         place "load" e (Option.get (global_root locals e))
-    | Call ("atomic_word_load", [ { desc = AddrOf inner; _ } ])
+    | Call (("atomic_word_load" | "atomic_word_load_relaxed"), [ { desc = AddrOf inner; _ } ])
       when global_root locals inner <> None ->
         place "atomic_load" inner (Option.get (global_root locals inner))
     | Call (("publish_begin" | "publish_copy" | "dma_prepare_tx") as callee,
@@ -266,7 +266,7 @@ let collect_uses (prog : toplevel list) : use list =
   and stmt_uses fn locals (s : stmt) =
     let e = expr fn locals "read" in
     match s.desc with
-    | Expr { desc = Call (("atomic_word_store" | "atomic_word_fetch_add"
+    | Expr { desc = Call (("atomic_word_store" | "atomic_word_store_relaxed" | "atomic_word_fetch_add"
                           | "atomic_word_fetch_sub"),
                           { desc = AddrOf inner; _ } :: rest); _ }
       when (match root inner with

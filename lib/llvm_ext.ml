@@ -8,6 +8,11 @@ external build_atomic_cmpxchg :
   = "takibi_llvm_build_atomic_cmpxchg_bytecode"
     "takibi_llvm_build_atomic_cmpxchg_native"
 
+(* GitHub issue #2182: makes a built load or store an LLVM atomic with the
+   relaxed ("monotonic") ordering, aligned to [bytes]. *)
+external set_relaxed : Llvm.llvalue -> int -> unit
+  = "takibi_llvm_set_relaxed" [@@noalloc]
+
 external create_type_attr :
   Llvm.llcontext -> string -> Llvm.lltype -> Llvm.llattribute
   = "takibi_llvm_create_type_attr"

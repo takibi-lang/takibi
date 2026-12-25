@@ -5299,11 +5299,13 @@ it is a linear struct rather than an erased view.
 
 ### Atomic Operations (GitHub issues #17 and #450)
 
-Eight intrinsics, usable only inside `unsafe { ... }`:
+Ten intrinsics, usable only inside `unsafe { ... }`:
 
 ```
 atomic_load_acquire(addr: usize) -> usize
 atomic_store_release(addr: usize, value: usize)
+atomic_load_relaxed(addr: usize) -> usize
+atomic_store_relaxed(addr: usize, value: usize)
 atomic_swap_acquire(addr: usize, value: usize) -> usize
 atomic_fetch_add_relaxed(addr: usize, value: usize) -> usize
 atomic_compare_exchange_acquire(addr: usize, expected: usize,
@@ -5322,6 +5324,8 @@ Their target-independent contracts are:
 |---|---|---|
 | `atomic_load_acquire` | load | acquire |
 | `atomic_store_release` | store | release |
+| `atomic_load_relaxed` | load | relaxed |
+| `atomic_store_relaxed` | store | relaxed |
 | `atomic_swap_acquire` | exchange | acquire |
 | `atomic_fetch_add_relaxed` | fetch-add | relaxed |
 | `atomic_compare_exchange_acquire` | compare-exchange | acquire on success, relaxed on failure |
@@ -5385,12 +5389,14 @@ anything.
 
 **Atomic cells (GitHub issue #637 stage 3).** A word shared without a lock
 is declared as an `AtomicWord` (`struct no_copy AtomicWord { private value:
-usize; }`, kernel/lib/atomic_word.tkb) and reached only through eight
+usize; }`, kernel/lib/atomic_word.tkb) and reached only through ten
 built-in operations that take a pointer to one:
 
 ```
 atomic_word_load(cell: *AtomicWord) -> usize                  // acquire
 atomic_word_store(cell: *AtomicWord, value: usize)            // release
+atomic_word_load_relaxed(cell: *AtomicWord) -> usize          // relaxed
+atomic_word_store_relaxed(cell: *AtomicWord, value: usize)    // relaxed
 atomic_word_swap(cell: *AtomicWord, value: usize) -> usize    // acquire
 atomic_word_fetch_add(cell: *AtomicWord, value: usize) -> usize   // relaxed
 atomic_word_compare_exchange(cell: *AtomicWord, expected: usize,
@@ -5430,13 +5436,15 @@ code: AtomicWord; }`) is an `AtomicWord` holding an enum's code:
 ```
 atomic_enum_store(cell: &Atomic(E), value: E)   // release store of value as usize
 atomic_enum_load(cell: &Atomic(E)) -> E         // acquire load, read back as E
+atomic_enum_store_relaxed(cell: &Atomic(E), value: E)   // the same, relaxed
+atomic_enum_load_relaxed(cell: &Atomic(E)) -> E
 ```
 
 - `E` must be an enum whose underlying type is `u8`; `Atomic(usize)` or an
   `Atomic` of a wider enum is a compile error. An integer word stays an
   `AtomicWord`.
-- The word is private to atomic_enum.tkb and only `atomic_enum_store`
-  writes it, from an `E`, so the load's `(code as u8) as E` read-back in
+- The word is private to atomic_enum.tkb and only the two stores
+  write it, from an `E`, so the load's `(code as u8) as E` read-back in
   that file carries no runtime variant check. That one shape in that file
   is the only int-to-enum cast exempt from the check.
 - Load and store only. The layout is `AtomicWord`'s, so a debugger reads
@@ -5450,6 +5458,8 @@ selected `--cpu` picks the encoding. Measured on real objdump output:
 |---|---|---|
 | `atomic_load_acquire` | `ldar` | `ldar` |
 | `atomic_store_release` | `stlr` | `stlr` |
+| `atomic_load_relaxed` | `ldr` | `ldr` |
+| `atomic_store_relaxed` | `str` | `str` |
 | `atomic_swap_acquire` | `ldaxr`/`stxr` retry loop | `swpa` |
 | `atomic_fetch_add_relaxed` | `ldxr`/`add`/`stxr` retry loop | `ldadd` |
 | `atomic_compare_exchange_acquire` | `ldaxr`/`stxr` retry loop | `casa` |
@@ -5457,7 +5467,13 @@ selected `--cpu` picks the encoding. Measured on real objdump output:
 | `atomic_compare_swap_acquire` | `ldaxr`/`stxr` retry loop | `casa` |
 | `atomic_compare_swap_acq_rel` | `ldaxr`/`stlxr` retry loop | `casal` |
 
-The load and store are inline asm rather than LLVM atomics because the
+A relaxed load or store orders nothing. It is for a word that one CPU's
+interrupt shares with the code it takes (GitHub issue #2182), and it is the
+instruction of a plain access: what it adds is that the compiler neither
+splits nor repeats it. Another CPU that reads such a word learns nothing about
+other memory.
+
+The acquire load and the release store are inline asm rather than LLVM atomics because the
 OCaml bindings expose no ordering on `build_load`/`build_store` -- there is
 no `set_ordering` and no `build_fence` in LLVM 19's bindings. Nothing is
 lost by naming them: `ldar`/`stlr` are ARMv8.0 baseline and have no LSE

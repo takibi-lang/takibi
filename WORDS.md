@@ -194,6 +194,8 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `csrw_stimecmph` | instruction |
 | `atomic_load_acquire` | atomic (atomic_spec.ml) |
 | `atomic_store_release` | atomic (atomic_spec.ml) |
+| `atomic_load_relaxed` | atomic (atomic_spec.ml) |
+| `atomic_store_relaxed` | atomic (atomic_spec.ml) |
 | `atomic_swap_acquire` | atomic (atomic_spec.ml) |
 | `atomic_fetch_add_relaxed` | atomic (atomic_spec.ml) |
 | `atomic_compare_exchange_acquire` | atomic (atomic_spec.ml) |
@@ -202,6 +204,8 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `atomic_compare_swap_acq_rel` | atomic (atomic_spec.ml) |
 | `atomic_word_load` | atomic (atomic_spec.ml) |
 | `atomic_word_store` | atomic (atomic_spec.ml) |
+| `atomic_word_load_relaxed` | atomic (atomic_spec.ml) |
+| `atomic_word_store_relaxed` | atomic (atomic_spec.ml) |
 | `atomic_word_swap` | atomic (atomic_spec.ml) |
 | `atomic_word_fetch_add` | atomic (atomic_spec.ml) |
 | `atomic_word_compare_exchange` | atomic (atomic_spec.ml) |

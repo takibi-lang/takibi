@@ -414,6 +414,7 @@ rules globally.
   fails it until a sourced table is added. The block base addresses and
   windows are outside it.
 - Raw atomic intrinsics (`atomic_load_acquire`, `atomic_store_release`,
+  `atomic_load_relaxed`, `atomic_store_relaxed`,
   `atomic_swap_acquire`, `atomic_fetch_add_relaxed`, and
   `atomic_compare_exchange_acquire`) make a cross-core ordering or atomicity
   claim. The inventory reports these blocks as `raw atomic operation`. The

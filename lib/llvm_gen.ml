@@ -4754,7 +4754,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
               E, so the code is one of E's; monomorphize.ml has checked E
               is a u8 enum. Only this exact shape in that file is exempt. *)
            let atomic_enum_readback = match src_e.desc with
-             | Cast (TypeU8, { desc = Call ("atomic_word_load", [_]); _ }) ->
+             | Cast (TypeU8, { desc = Call (("atomic_word_load"
+                                            | "atomic_word_load_relaxed"), [_]); _ }) ->
                  !Atomic_enum_registry.file
                  = Some (Ast.source_file_of_loc e.loc)
              | _ -> false in
@@ -5465,6 +5466,24 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              else (assert is_x86_64; "movq $1, ($0)") in
            let inline = const_inline_asm fty asm "r,r,~{memory}" true false in
            ignore (build_call fty inline [| a; v |] "" builder);
+           (TypeVoid, const_null (i1_type context))
+       | Atomic_spec.Load, Atomic_spec.Relaxed, [addr_e] ->
+           (* GitHub issue #2182: an LLVM atomic, so that every target picks
+              its ordinary load or store and LLVM may neither split nor
+              repeat it. *)
+           let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
+           let p = build_inttoptr a (pointer_type context) "atomic.addr"
+             builder in
+           let v = build_load ity p "atomic.load" builder in
+           Llvm_ext.set_relaxed v (integer_bitwidth ity / 8);
+           (TypeUsize, v)
+       | Atomic_spec.Store, Atomic_spec.Relaxed, [addr_e; val_e] ->
+           let (_, a) = gen_expr ~expected_ty:TypeUsize locals addr_e in
+           let v = gen_expr_as locals TypeUsize val_e in
+           let p = build_inttoptr a (pointer_type context) "atomic.addr"
+             builder in
+           Llvm_ext.set_relaxed (build_store v p builder)
+             (integer_bitwidth ity / 8);
            (TypeVoid, const_null (i1_type context))
        | (Atomic_spec.Exchange | Atomic_spec.Fetch_add), ordering,
          [addr_e; val_e] ->
