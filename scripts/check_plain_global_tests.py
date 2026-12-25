@@ -6,7 +6,9 @@ the global protection rule when it became the default there. The test program
 itself refuses a case that its row does not describe, or that has a plain
 global and no row. This check compares the list with the one at the merge base
 with origin/main, and refuses a new row and a row with more programs. A base
-without the list is the branch that adds it.
+without the list is the branch that adds it. In a repository without a remote,
+such as the copy that slowcheck_relayout_fragility.py makes, there is nothing
+to compare with; with a remote, a missing merge base is a failure.
 
 A program may move from accepted to refused when the compiler gets a new rule,
 so the sum of the two numbers is what must not grow.
@@ -54,12 +56,14 @@ def compare(now: str, base: str | None) -> list[str]:
     return problems
 
 
-def git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+def base_list(root: Path) -> tuple[str | None, str]:
+    """The list at the merge base with origin/main, and a note when there is none."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True)
 
-
-def base_list() -> str | None:
-    """The list at the merge base with origin/main."""
+    remotes = git("remote")
+    if remotes.returncode == 0 and not remotes.stdout.strip():
+        return None, "; not compared, this repository has no remote"
     base = git("merge-base", "origin/main", "HEAD")
     if base.returncode:
         raise SystemExit("FAIL plain-global-tests: no merge base with origin/main, so "
@@ -69,16 +73,16 @@ def base_list() -> str | None:
     if names.returncode:
         raise SystemExit(f"FAIL plain-global-tests: {names.stderr.strip()}")
     if not names.stdout.strip():
-        return None
+        return None, "; the base has no list yet"
     shown = git("show", f"{commit}:{LIST}")
     if shown.returncode:
         raise SystemExit(f"FAIL plain-global-tests: {shown.stderr.strip()}")
-    return shown.stdout
+    return shown.stdout, ""
 
 
 def main() -> int:
     path = ROOT / LIST
-    base = base_list()
+    base, note = base_list(ROOT)
     if not path.exists():
         print(f"FAIL plain-global-tests: {LIST} is missing")
         return 1
@@ -94,8 +98,7 @@ def main() -> int:
     report_pass("plain-global-tests",
                 f"{len(accepted)} tests with {sum(a for a, _ in rows)} accepted programs, and "
                 f"{len(refused)} that only expect another error, of {sum(r for _, r in rows)} "
-                "refused programs, still have a plain global"
-                + ("; no base list yet" if base is None else ""),
+                "refused programs, still have a plain global" + note,
                 bytes=len(now))
     return 0
 

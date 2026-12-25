@@ -3404,3 +3404,9 @@ The compiler refuses more programs, and holds match arms and enum values
 exactly. No kernel source changes. `main.o` and the linked development and
 production images of QEMU and RPi5 are byte for byte those of the base,
 a00ad4b11. No storage, allocation class or lifetime changes.
+
+## 2026-12-25: the compiler tests and the global protection rule (#2138)
+
+One comment of `bin/main.ml` changes, and no kernel source. `main.o`,
+`kernel.elf` and `kernel-production.elf` of QEMU and RPi5 are byte for byte
+those of the base, dcc1008f4. No storage, allocation class or lifetime changes.
