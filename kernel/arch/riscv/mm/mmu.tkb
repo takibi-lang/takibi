@@ -45,7 +45,7 @@ private const SV32_SATP_ASID_BITS: usize = 9;
 // bits that stuck. A hart that keeps none still gets the full field's
 // numbers: with a width of 0 the allocator had no number for any process, and
 // each start asked for a rollover until the stack ran into .bss (defect
-// D4209). Such a number never reads back from satp, so mmu_activate_root
+// D3644). Such a number never reads back from satp, so mmu_activate_root
 // flushes on every switch, as Linux does when it has too few ASIDs.
 fn sv32_asid_number_bits(kept: usize) -> usize {
     if (kept == 0) { return SV32_SATP_ASID_BITS; }
