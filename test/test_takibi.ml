@@ -27844,25 +27844,28 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        let storage =
          "struct publish Ev { seq: usize; count: usize; }
           struct publish Other { seq: usize; count: usize; }
-          let mut source: Ev;
-          let mut destination: Ev;
-          let mut stage: Ev;
-          let mut other: Other;
-          let mut shared: [Ev; 2];
+          struct Two { a: Ev; b: Ev; } struct Wide { two: Two; ev: Ev; }
+         " in
+       let places =
+         "let mut source: Ev = { 0, 0 };
+          let mut destination: Ev = { 0, 0 };
+          let mut other: Other = { 0, 0 };
+          let mut shared: [Ev; 2] = { { 0, 0 }, { 0, 0 } };
+          let mut wide: Wide = { { { 0, 0 }, { 0, 0 } }, { 0, 0 } };
          " in
        List.iter (fun args ->
          expect_type_error "direct addresses with separate storage roots"
-           (storage ^ "fn copy() -> usize { return publish_copy(" ^ args ^ "); }") ())
+           (storage ^ "fn copy() -> usize { " ^ places ^ "return publish_copy(" ^ args ^ "); }") ())
          ["&source, &destination, &source";
           "&source, &destination, &destination";
           "&source, &shared[0], &shared[1]"];
        expect_type_error "direct addresses with separate storage roots"
          (storage ^
-          "fn copy(p: &mut Ev) -> usize { return publish_copy(&source, &destination, p); }") ();
+          "fn copy(p: &mut Ev) -> usize { " ^ places
+          ^ "return publish_copy(&source, &destination, p); }") ();
        (* GitHub issue #2182: two fields of what one `&mut` refers to. *)
-       let two = storage ^ "struct Two { a: Ev; b: Ev; } struct Wide { two: Two; ev: Ev; }
-                            let mut wide: Wide;
-                            fn copy(p: &mut Two, q: &mut Two, r: &mut Ev, s: &Two) -> usize { return publish_copy(" in
+       let two = storage ^ "fn copy(p: &mut Two, q: &mut Two, r: &mut Ev, s: &Two) -> usize { "
+                 ^ places ^ "return publish_copy(" in
        expect_ok (two ^ "&source, &p.a, &p.b); }") ();
        expect_ok (two ^ "&shared[1], &p.b, &p.a); }") ();
        expect_ok (two ^ "&source, &destination, &p.a); }") ();
@@ -27873,10 +27876,11 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        expect_type_error "" (two ^ "&source, &s.a, &s.b); }") ();
        expect_type_error "scratch must have the source publication record type"
          (storage ^
-          "fn copy() -> usize { return publish_copy(&source, &destination, &other); }") ();
+          "fn copy() -> usize { " ^ places
+          ^ "return publish_copy(&source, &destination, &other); }") ();
        expect_type_error "uninitialized"
          (storage ^
-          "fn copy() -> usize {
+          "fn copy() -> usize { " ^ places ^ "
              let mut mine: Ev;
              let taken = publish_copy(&source, &mine);
              if (taken == 0) { return 0; }
@@ -45488,7 +45492,7 @@ let per_cpu_borrow_tests =
     refused "kept in a local struct" "bytes"
       {|struct Box { s: []u8; }
         fn f() { preempt_off (c) { let mut b: Box = { slots[c].bytes as []u8 }; b.s[0] = 1; } }|};
-    refused "a nested field" "inner.v"
+    refused "a nested per-CPU field" "inner.v"
       "fn f() { preempt_off (c) { let q: *u64 = &slots[c].inner.v; } }";
     refused "an element" "rows"
       "fn f() { preempt_off (c) { let q: &mut In = &slots[c].rows[1]; q.v = 1; } }";
@@ -46531,10 +46535,12 @@ fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return stor
     ];
     (* #2188 *)
     issue 2188 ~before:{|struct cpu_authority CpuHere { private id: {0..<4 as usize}; }
-let mut current: {0..<4 as usize} = 0;
-private fn preempt_off_enter() -> CpuHere { let mut c: CpuHere = { current }; return c; }
+struct no_copy AtomicWord { private value: usize; }
+let mut current: AtomicWord;
+private fn preempt_off_enter() -> CpuHere {
+  let mut c: CpuHere = { atomic_word_load(&current) & 3 }; return c; }
 private fn preempt_off_exit() {}
-fn migrate(to: {0..<4 as usize}) { current = to; }
+fn migrate(to: {0..<4 as usize}) { atomic_word_store(&current, to); }
 struct per_cpu Store { v: u32; }
 private let mut store: [Store; 4];
 fn see(k: {0..<4 as usize}) -> usize { migrate(k); preempt_off (c) { return store[c].v as usize; } }

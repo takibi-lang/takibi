@@ -215,16 +215,6 @@
 
 1	0	#2187: see
 
-0	1	#2188: array
-
-0	1	#2188: cpu_kept
-
-1	0	#2188: field to helper in block
-
-0	1	#2188: leak out param
-
-0	1	#2188: slot_kept
-
 0	1	#2202: a generic argument
 
 0	1	#2202: a generic argument in sizeof
@@ -2622,8 +2612,6 @@
 1	0	issue #100 positive control: an IN-RANGE literal struct field (declare, assign, read as an array index, pass to a refined parameter, read through a pointer) compiles with zero trap sites -- this basic mechanism already worked before the literal-value fix; this regression-covers it staying that way
 
 1	0	issue #1393: size facts report a missing recount alongside an emitted obligation
-
-0	6	issue #1487: explicit staging requires separate direct storage roots
 
 2	0	issue #1487: publish_copy writes the destination only on a matched recheck
 
