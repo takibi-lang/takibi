@@ -26,8 +26,9 @@
      excepted (a whole struct value copies fields), and so does taking its
      typed address `&p`; reinterpreting it with `as` (`p as []u8`,
      `&p as *u8`, `&p as usize`) or sub-slicing it needs padding too;
-   - a slice view of a struct reached through a reference needs a type
-     without padding: nothing here says whether its padding was written;
+   - a byte view of storage that is no tracked place (behind a reference or
+     a raw pointer, an element of a slice, a global) needs a type without
+     padding: nothing here says whether its padding was written;
    - assigning a place initializes every field leaf under it and leaves its
      padding uninit, whatever the value is: a struct value brings no padding
      (GitHub issues #2288, #1754);
@@ -213,6 +214,7 @@ let check
     ?(note_unsafe : Ast.loc -> unit = fun _ -> ())
     ?(decide_index : Ast.loc -> string option -> unit = fun _ _ -> ())
     ?(decide_array_index : Ast.loc -> string option -> unit = fun _ _ -> ())
+    ~(byte_view_pointee : Ast.expr -> Ast.type_expr option)
     (finfo : Types.func_info) (fdef : Ast.func) =
   let bindings = finfo.Types.bindings in
   (* GitHub issue #763: every independent error is recorded, in traversal
@@ -570,6 +572,16 @@ let check
     not p.inside
     && (match Option.map strip (leaf_type p.root p.path) with
         | Some (Ast.TypeSlice _) -> true | _ -> false)
+    && not (p.path = [] && (match Hashtbl.find_opt roots p.root with
+                            | Some r -> r.out_param | None -> false)) in
+  (* The same for a pointer or a reference: what it points at is not the
+     pointer. An output parameter's leaves are those of its pointee. *)
+  let pointer_leaf p =
+    not p.inside
+    && (match Option.map strip (leaf_type p.root p.path) with
+        | Some (Ast.TypePtr _ | Ast.TypeAlignedPtr _ | Ast.TypeRef _
+               | Ast.TypeRefMut _) -> true
+        | _ -> false)
     && not (p.path = [] && (match Hashtbl.find_opt roots p.root with
                             | Some r -> r.out_param | None -> false)) in
   (* The length of an array or slice leaf as a term. *)
@@ -2190,6 +2202,9 @@ let check
     | Ast.Call (f, _) -> Option.map whole_param (callee_ret f)
     | _ -> None in
   let padded ty = List.exists (fun (path, _) -> is_pad path) (leaves_of [] [] ty) in
+  (* The view that [written_arg] walks: its bytes are not read. *)
+  let only_written : Ast.expr option ref = ref None in
+  let written_only e = Option.fold ~none:false ~some:(( == ) e) !only_written in
   (* A binding of a value (GitHub issues #1754, #2288): the fields are
      written, the padding is not. Without padding there is nothing to track. *)
   let bind_value st name id ty =
@@ -2202,25 +2217,41 @@ let check
         { st with u = List.fold_left (fun u (path, _) ->
             if is_pad path then Leaves.add (key, path) u else u) st.u leaves }
     | _ -> st in
-  (* GitHub issue #2416: the struct with padding that a slice view of [e]
-     shows through a reference. A `borrow uninit` parameter is a place of
-     its own, so its padding is tracked instead. *)
-  let padded_behind_reference (e : Ast.expr) =
-    let reference (b : Ast.expr) = match expr_ty b with
-      | Some (Ast.TypeRef t | Ast.TypeRefMut t)
-        when not (match place b with
-          | Some { path = []; inside = false; root } -> (Hashtbl.find roots root).out_param
-          | _ -> false) -> Some t
-      | _ -> None in
-    let rec reached (b : Ast.expr) = match b.desc with
+  (* GitHub issues #2416, #2481: what leads from the text to the storage that
+     the pointer [e] shows, or None when that storage is a tracked place, whose
+     padding has a state of its own. One walk for every form: whatever it does
+     not know to be tracked is not. A `borrow uninit` parameter is the one
+     pointer or slice whose storage is tracked. *)
+  let untracked_storage (e : Ast.expr) =
+    let step (b : Ast.expr) =
+      match place b with
+      | Some { path = []; inside = false; root }
+        when (Hashtbl.find roots root).out_param -> `Tracked
+      | _ -> (match expr_ty b with
+          | Some (Ast.TypeRef _ | Ast.TypeRefMut _) -> `Through "through a reference"
+          | Some (Ast.TypePtr _ | Ast.TypeAlignedPtr _) -> `Through "through a raw pointer"
+          | Some (Ast.TypeSlice _) -> `Through "in an element of a slice"
+          | Some _ -> `Inline
+          | None -> `Through "through a pointer") in
+    let rec storage (b : Ast.expr) = match b.desc with
       | Ast.FieldGet (b, _) | Ast.Index (b, _) | Ast.Deref b ->
-          reference b <> None || reached b
-      | Ast.Unsafe b -> reached b
-      | _ -> false in
-    let shown = match e.desc with
-      | Ast.AddrOf b -> if reached b then expr_ty b else None
-      | _ -> reference e in
-    match shown with Some ty when padded ty -> Some ty | _ -> None in
+          (match step b with
+           | `Tracked -> None | `Through how -> Some how | `Inline -> storage b)
+      | Ast.Unsafe b -> storage b
+      | Ast.Var x when Local_bindings.id_for_expr bindings b = None
+                       && not (StringMap.mem x scratch_names) -> Some "in a global"
+      | Ast.Var _ -> None
+      | _ -> Some "in storage without a name" in
+    let rec pointer (e : Ast.expr) = match e.desc with
+      | Ast.AddrOf b ->
+          (match storage b with
+           | None when place b = None -> Some "in storage that is not followed"
+           | how -> how)
+      | Ast.Unsafe e -> pointer e
+      | _ -> (match step e with
+          | `Tracked -> None | `Through how -> Some how
+          | `Inline -> Some "through a pointer") in
+    pointer e in
   let is_raw ty = match ty with
     | Some (Ast.TypePtr _ | Ast.TypeAlignedPtr _) -> true | _ -> false in
   (* The types a callee can store through an argument of this type, and
@@ -2436,17 +2467,19 @@ let check
            element and establishes no initialization fact. *)
         incr unsafe_uses;
         place_subexprs_view st inner
-    | Ast.Cast (target, ({ desc = Ast.AddrOf inner; _ } as viewed))
-    | Ast.Cast (target, (inner as viewed)) ->
+    | Ast.Cast (_, ({ desc = Ast.AddrOf inner; _ } as viewed))
+    | Ast.Cast (_, (inner as viewed)) ->
         (* Reinterpreting a place (or its address) with `as` exposes its
-           bytes, padding included. *)
-        (match strip target, padded_behind_reference viewed with
-         | Ast.TypeSlice _, Some ty ->
+           bytes, padding included. The type checker says which casts are
+           byte views and of what (GitHub issue #2481). *)
+        (match byte_view_pointee viewed, untracked_storage viewed with
+         | Some ty, Some how when not (written_only e) && padded ty ->
              error e.loc (Printf.sprintf
-               "a struct is viewed as bytes through a reference here, but %s \
-                has padding, and a reference does not say that it was \
-                written; clear, fill and view the struct in the function that \
-                holds it, or name the padding as a field%s"
+               "a struct is viewed as bytes %s here, but %s has padding, and \
+                nothing here says that it was written; clear, fill and view \
+                a local struct in one function, or name the padding as a \
+                field%s"
+               how
                (match ty with
                 | Ast.TypeNamed n | Ast.TypeIndexed (n, _) -> "'" ^ n ^ "'"
                 | _ -> "the type")
@@ -2606,7 +2639,8 @@ let check
        cannot initialize it, so the argument is an ordinary read. *)
     let rec through_descriptor (e : Ast.expr) = match e.desc with
       | Ast.Cast (_, i) | Ast.SliceOf (i, _, _) -> through_descriptor i
-      | _ -> (match place e with Some p -> descriptor_leaf p | None -> false) in
+      | _ -> (match place e with
+          | Some p -> descriptor_leaf p || pointer_leaf p | None -> false) in
     if through_descriptor a then `Other else
     match a.desc with
     | Ast.AddrOf inner | Ast.Cast (_, inner) ->
@@ -2643,13 +2677,15 @@ let check
     let pads = List.filter (fun (r, l) -> r = p.root && is_prefix p.path l && is_pad l)
         (all_leaves p.root) in
     lose_padding (fill st p) pads
-  (* An argument that the callee only writes. Its bytes are not read, so what
-     lies behind a reference may have padding. *)
-  and written_arg st (a : Ast.expr) = match a.desc with
-    | Ast.Cast (_, viewed) ->
-        let inner = match viewed.desc with Ast.AddrOf b -> b | _ -> viewed in
-        if place inner = None then expr st inner else expr st a
-    | _ -> expr st a
+  (* An argument that the callee only writes. Its bytes are not read, so
+     storage that is no tracked place may have padding. *)
+  and written_arg st (a : Ast.expr) =
+    let rec view (a : Ast.expr) = match a.desc with
+      | Ast.Unsafe b -> view b | _ -> a in
+    let before = !only_written in
+    only_written := Some (view a);
+    let st = expr st a in
+    only_written := before; st
   (* A call: arguments, then the callee's contract. Returns the state after
      the call and the facts that hold only for some results. [result] is
      the term the caller binds the result to, if any. *)

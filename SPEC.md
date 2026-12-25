@@ -1031,16 +1031,19 @@ Rules:
   so a struct whose bytes are viewed is cleared first and then filled field by
   field. A field store never writes padding, and does not undo a clear, except
   that storing a variant leaves the padding of that variant `uninit`.
-- A slice view of a struct reached through a `&T` or `&mut T` reference, such
-  as `s as []const u8` with `s: borrow &S` or `s: borrow init &S`, is an error
-  when the struct has padding (GitHub issue #2416): the reference does not say
-  whether the padding was written. Clear, fill and view the struct in one
-  function, or name the padding as a field, or declare the struct `packed`. A
-  `borrow uninit` parameter is a tracked place, so its padding is known.
-  `zero_fill`, the destination of `slice_copy` and a `borrow uninit` argument
-  only write the bytes, so they accept such a view. Views through a raw
-  pointer, of an element of an untracked slice and of a global that is not
-  `scratch` are not checked for padding.
+- A byte view (`p as []u8`, `p as []const u8`) of a struct or an array with
+  padding is an error when the storage is no tracked place (GitHub issues
+  #2416, #2481): nothing says there whether the padding was written. That is
+  storage behind a `&T` or `&mut T` reference, `borrow init &S` included,
+  behind a raw pointer, in an element of a slice, or in a global that is not
+  `scratch`; `unsafe` does not lift the rule. Clear, fill and view a local
+  struct in one function, or name the padding as a field, or declare the
+  struct `packed`. A `borrow uninit` parameter is a tracked place, so its
+  padding is known. `zero_fill`, the destination of `slice_copy` and a
+  `borrow uninit` argument only write the bytes, so they accept such a view.
+  A raw pointer cast is no byte view: reading through `p as *u8`, for `p: *S`,
+  or through a pointer cast to another struct type, is not checked for
+  padding. For a tracked place, `&p as *u8` is.
 - An array or slice leaf that is `uninit` also carries the set of its
   elements known `init` (GitHub issue #954). A slice leaf is a pointer/length
   descriptor, so only a `borrow uninit` slice parameter, whose descriptor the

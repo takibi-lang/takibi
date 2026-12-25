@@ -4951,6 +4951,11 @@ let index_resolved_ty : (Lexing.position, Ast.type_expr) Hashtbl.t = Hashtbl.cre
 let slice_cast_len : (Lexing.position, int) Hashtbl.t = Hashtbl.create 64
 (* GitHub issue #794: source location -> byte length of a pointer's byte view. *)
 let byte_view_len : (Lexing.position, int) Hashtbl.t = Hashtbl.create 16
+(* GitHub issue #2481: the pointer expression of a byte view -> its pointee.
+   Every byte view is entered here, so Init_flow asks its padding question of
+   all of them and recognizes none by its spelling. *)
+let byte_view_pointee : Ast.type_expr Local_bindings.Expr_table.t =
+  Local_bindings.Expr_table.create 16
 
 (* Collect per-variable bounds from a condition: v >= lo / v < hi / && chains.
    Returns name -> (lo_opt, hi_opt). Commutative forms (lo < v) are also handled. *)
@@ -9982,6 +9987,7 @@ and byte_view_cast senv eenv (e : Ast.expr) src_ty tgt el_want want_min want_acc
             (to_string src_ty) (to_string tgt) why (to_string tgt)))
   end;
   Hashtbl.replace byte_view_len e.loc n;
+  Local_bindings.Expr_table.replace byte_view_pointee e (to_ast pointee);
   TSlice (TU8, n, want_access)
 
 (* GitHub issue #941: an operand that names an array place (a variable or
@@ -12418,6 +12424,7 @@ let reset_compilation_state () =
   Hashtbl.reset publish_begin_record;  (* GitHub issue #476, same lifetime *)
   Hashtbl.reset slice_cast_len;
   Hashtbl.reset byte_view_len;     (* GitHub issue #372, same lifetime *)
+  Local_bindings.Expr_table.reset byte_view_pointee;
   Hashtbl.reset overflow_audit_table;
   Hashtbl.reset raw_deref_table;
   unsafe_site_table := UnsafeSites.empty;
@@ -12487,6 +12494,7 @@ let reset_compilation_state () =
     "type_checker_consumed_unsafe_at", Hashtbl.length type_checker_consumed_unsafe_at;
     "index_resolved_ty", Hashtbl.length index_resolved_ty;
     "slice_cast_len", Hashtbl.length slice_cast_len;
+    "byte_view_pointee", Local_bindings.Expr_table.length byte_view_pointee;
     "view_kinds", Hashtbl.length view_kinds;
     "view_params", Hashtbl.length view_params;
     "variant_defs", Hashtbl.length variant_defs;
@@ -15940,6 +15948,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     ~pointer_store_origin:(fun e -> Local_bindings.Expr_table.find_opt pointer_store_origins e)
     ~global_view_origin:(fun e -> !init_origin finfo fdef e)
     ~noreturn:checked_noreturn_call
+    ~byte_view_pointee:(Local_bindings.Expr_table.find_opt byte_view_pointee)
     ~note_unsafe:(fun loc -> if not !discovering_owner_facts then Hashtbl.replace type_checker_consumed_unsafe_at loc ())
     ~struct_fields:init_struct_fields
     ~callee:(fun name call ->

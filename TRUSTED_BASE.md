@@ -891,9 +891,9 @@ rules globally.
   `init_fields` transfers only fields. Mutable aggregate calls discard
   pre-call padding facts; whole-byte output contracts can restore them.
   A struct value brings no padding, a variant's unused bytes are padding, and
-  a byte view through a reference needs a type without padding. The same view
-  through a raw pointer, of an element of an untracked slice or of an
-  ordinary global is not checked.
+  a byte view of storage that is no tracked place (behind a reference or a raw
+  pointer, a slice element, an ordinary global) needs a type without padding.
+  A read through a raw pointer that was cast to another type is not checked.
   Z3 re-checks finite leaf coverage at tracked reads, whole-record contracts
   and output returns, plus the existing interval goals. Its premises are
   the flow checker's state facts and layout leaves, not an independently

@@ -1123,3 +1123,7 @@ condition below applies, and reports the land afterwards.
 - 2026-12-25 #2560 an `nmi` function does not unmask interrupts either, and
   what the debug stop's interrupt enters is held to `nmi` by a build check on
   the call graph, because no function type says `nmi`. [active] #2560 #1937
+- 2026-12-24 #2481 byte views of padded structs (maintainer): refused through a
+  raw pointer, of a slice element and of a global, as through a reference
+  (#2416). `unsafe` does not lift it; views that are only written stay
+  accepted. [active] #2481

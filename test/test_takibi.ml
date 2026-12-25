@@ -50829,6 +50829,11 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
       (expect_type_error "is used as bytes here, but the padding of") in
   let through name = case (name ^ " says nothing of the padding")
       (expect_type_error "viewed as bytes through a reference here") in
+  let untracked how name = case (name ^ " says nothing of the padding")
+      (expect_type_error ("viewed as bytes " ^ how ^ " here, but")) in
+  let raw = untracked "through a raw pointer"
+  and element = untracked "in an element of a slice"
+  and global = untracked "in a global" in
   let ok name = case (name ^ " is accepted") expect_ok in
   [ bad "#2288: a struct assigned from a cleared one"
       "fn f() -> u8 { let mut v: P; zero_fill(&v as []u8); let mut w: P; w = v;
@@ -50920,6 +50925,60 @@ fn clear(o: borrow uninit []u8) { zero_fill(o); }
     ok "a borrow uninit parameter cleared, filled and viewed"
       "fn f(s: borrow uninit &mut P) -> u8 { zero_fill(s as []u8); s.a = 1; s.b = 2;
          return bytes(s as []const u8); }";
+    raw "#2481: a raw pointer parameter"
+      "fn f(x: *P) -> u8 !{unsafe} { return bytes(unsafe { x as []const u8 }); }";
+    raw "#2481: a struct inside the one a raw pointer names"
+      "fn f(x: *Outer) -> u8 !{unsafe} { return bytes(unsafe { &x.p as []const u8 }); }";
+    raw "#2481: a local that holds the address of a struct"
+      "fn f() -> u8 !{unsafe} { let mut s: P = mk(); let r = &s;
+         return bytes(unsafe { r as []const u8 }); }";
+    raw "#2481: a tracked local that holds a pointer"
+      "fn f() -> u8 !{unsafe} { let mut s: P = mk(); let mut r: *P; r = &s;
+         return bytes(unsafe { r as []const u8 }); }";
+    raw "#2481: a pointer cast to the struct"
+      "fn f(x: usize) -> u8 !{unsafe} { return bytes(unsafe { (x as *P) as []const u8 }); }";
+    raw "#2481: a pointer of a generic function"
+      "fn g(T: type, x: &T, k: *T) -> u8 !{unsafe} { return bytes(unsafe { k as []const u8 }); }
+       fn f(y: borrow &P, x: borrow &Tight) -> u8 !{unsafe} { return g(x, x) + g(y, y); }";
+    untracked "through a pointer" "#2481: the result of a call through a function value"
+      "fn f(g: fn() -> *P) -> u8 !{unsafe} { return bytes(unsafe { g() as []const u8 }); }";
+    element "#2481: an element of a slice"
+      "fn f(v: borrow [P; 1..]) -> u8 { return bytes(&v[0] as []const u8); }";
+    element "#2481: a struct inside an element"
+      "fn f(v: borrow [Outer; 1..]) -> u8 { return bytes(&v[0].p as []const u8); }";
+    element "#2481: a view that is bound first"
+      "fn f(v: borrow [P; 1..]) -> u8 { let b = &v[0] as []const u8; return bytes(b); }";
+    global "#2481: a global"
+      "private let mut G: A;
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G as []const u8 }); }";
+    global "#2481: a global array"
+      "private let mut G: [P; 4];
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G as []const u8 }); }";
+    global "#2481: an element of a global array"
+      "private let mut G: [P; 4];
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G[1] as []const u8 }); }";
+    global "#2481: a field of a global"
+      "private let mut G: Outer;
+       fn f() -> u8 !{unsafe} { return bytes(unsafe { &G.p as []const u8 }); }";
+    bad "#2481: an element of an output slice that was assigned"
+      "fn f(v: borrow uninit [P; 1..]) -> u8 { zero_fill(v); v[0] = mk();
+         return bytes(&v[0] as []const u8); }";
+    ok "#2481: an element of an output slice that was cleared"
+      "fn f(v: borrow uninit [P; 1..]) -> u8 { zero_fill(v); return bytes(&v[0] as []const u8); }";
+    ok "#2481: an element of a cleared local array"
+      "fn f() -> u8 { let mut v: [P; 4]; zero_fill(&v as []u8); return bytes(&v[1] as []const u8); }";
+    ok "#2481: structs without padding in the three places"
+      "private let mut G: Named;
+       fn f(x: *Named, v: borrow [Tight; 1..]) -> u8 !{unsafe} {
+         return bytes(unsafe { x as []const u8 }) + bytes(&v[0] as []const u8)
+           + bytes(unsafe { &G as []const u8 }); }";
+    ok "#2481: bytes in the three places that are only written"
+      "private let mut G: A;
+       fn f(x: *P, v: [P; 1..], b: borrow []const u8) !{unsafe} {
+         zero_fill(unsafe { x as []u8 }); clear(unsafe { x as []u8 });
+         slice_copy(unsafe { x as []u8 }, b);
+         zero_fill(&v[0] as []u8); clear(&v[0] as []u8); slice_copy(&v[0] as []u8, b);
+         unsafe { zero_fill(&G as []u8); clear(&G as []u8); } }";
     ok "bytes behind a reference that are only written"
       "fn f(s: borrow &mut P, b: borrow []const u8) { zero_fill(s as []u8);
          clear(s as []u8); slice_copy(s as []u8, b); }";
@@ -50960,6 +51019,15 @@ fn whole(p: borrow uninit *S) !{unsafe} { unsafe { p.x = 1; } unsafe { p.y = 1; 
     bad "#2342: a scratch array passed to zero_fill" "'buf[literal:3]' is uninitialized" (base ^
       {|scratch let mut buf: [usize; 4];
 fn g() -> usize { zero_fill(buf); return buf[3]; }|});
+    bad "#2481: a pointer that was never assigned, passed to zero_fill" "'r' is uninitialized" (base ^
+      {|fn g() -> usize !{unsafe} { let mut r: *S; unsafe { zero_fill(r); } return r.x; }|});
+    bad "#2481: a pointer that was never assigned, passed as an out pointer" "'r' is uninitialized" (base ^
+      {|fn g() !{unsafe} { let mut r: *S; unsafe { whole(r); } }|});
+    bad "#2481: a pointer that was never assigned, viewed as bytes" "'r' is uninitialized" (base ^
+      {|fn g() !{unsafe} { let mut r: *S; unsafe { zero_fill(r as []u8); } }|});
+    ok "#2481: an assigned pointer passed to zero_fill and as an out pointer" (base ^
+      {|fn g(p: *S) -> usize !{unsafe} { let mut r: *S; r = p;
+         unsafe { zero_fill(r); whole(r); zero_fill(r as []u8); } return r.x; }|});
     ok "#2342: the first element after zero_fill" (base ^
       {|fn g() -> usize { let mut s: [usize; 4]; zero_fill(s); return s[0]; }|});
     ok "#2342: the first element after an out pointer" (base ^
