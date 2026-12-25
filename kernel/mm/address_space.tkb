@@ -1854,7 +1854,7 @@ fn address_space_replace_with_zero(
         PageAllocResult::OutOfMemory => { return false; }
         PageAllocResult::Allocated(page) => {
             let bytes = page_bytes(page);
-            for i: usize in 0..<4096 { bytes[i] = 0; }
+            zero_fill(bytes[0..<4096]);
             match address_space_map_page_ordinary(root, index, page, flags) {
                 AddressSpacePteWriteResult::Invalid => { return false; }
                 AddressSpacePteWriteResult::OutOfMemory => { return false; }
@@ -2274,7 +2274,7 @@ fn process_address_space_probe_written(result: UserWriteResult) -> bool {
 fn process_address_space_probe_map(
         root: AddressSpaceRoot, index: usize, page: sink PageOwner[page_id]) -> bool {
     let bytes = page_bytes(page);
-    for i: usize in 0..<4096 { bytes[i] = 0; }
+    zero_fill(bytes[0..<4096]);
     match address_space_map_page_ordinary(root, index, page, user_protection_pte_flags(UserProtection::RwXn)) {
         AddressSpacePteWriteResult::Invalid => {
             return false;

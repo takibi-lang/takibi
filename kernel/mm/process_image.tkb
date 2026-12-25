@@ -1583,7 +1583,7 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         }
         PageAllocResult::Allocated(stack_page) => {
             let bytes = page_bytes(stack_page);
-            for i: usize in 0..<4096 { bytes[i] = 0; }
+            zero_fill(bytes[0..<4096]);
             match address_space_map_page_ordinary(
                     address_space_boot_root(), process_stack_top_page(), stack_page, user_protection_pte_flags(UserProtection::RwXn)) {
                 AddressSpacePteWriteResult::Invalid => {
@@ -1945,7 +1945,7 @@ fn process_image_prepare_stack(page: borrow PageOwner[page],
     }
     let argument_count: {1..<16 as usize} = argc;
     let bytes = page_bytes(page);
-    for i: usize in 0..<4096 { bytes[i] = 0; }
+    zero_fill(bytes[0..<4096]);
     let stack = bytes[PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES..<PAGE_SIZE];
 
     let virtual_base: usize = USER_TEXT_VA +
@@ -2059,7 +2059,7 @@ fn process_dynamic_prepare_stack(page: borrow PageOwner[page],
     }
     let argument_count: {1..<16 as usize} = argc;
     let bytes = page_bytes(page);
-    for i: usize in 0..<4096 { bytes[i] = 0; }
+    zero_fill(bytes[0..<4096]);
     let stack = bytes[PAGE_SIZE - PROCESS_STACK_LAYOUT_BYTES..<PAGE_SIZE];
 
     let virtual_base: usize = USER_TEXT_VA +
@@ -2235,7 +2235,7 @@ private fn process_image_load_page(slot: borrow ProcessImageSlot[0],
         }
     }
     let bytes = page_bytes(page);
-    for i: usize in 0..<4096 { bytes[i] = 0; }
+    zero_fill(bytes[0..<4096]);
 
     let page_start: usize = leaf_table_index * PAGE_SIZE;
     let page_end: usize = page_start + PAGE_SIZE;
@@ -2313,7 +2313,7 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
         ProcessImageSourceState::Ext2(selected) => { selected }
     };
     let bytes = page_bytes(page);
-    for i: usize in 0..<4096 { bytes[i] = 0; }
+    zero_fill(bytes[0..<4096]);
     let page_start: usize = leaf_table_index * PAGE_SIZE;
     let page_end: usize = page_start + PAGE_SIZE;
     let segment_start: usize = (header.virtual_address as usize) + load_bias;
@@ -2502,7 +2502,7 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind
             PageAllocResult::OutOfMemory => { return false; }
             PageAllocResult::Allocated(stack_page) => {
                 let bytes = page_bytes(stack_page);
-                for i: usize in 0..<4096 { bytes[i] = 0; }
+                zero_fill(bytes[0..<4096]);
                 if (process_image_install_page_ordinary(target,
                         stack_page, leaf_table_index, user_protection_pte_flags(UserProtection::RwXn)) == false) {
                     return false;
@@ -2766,7 +2766,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
             }
             PageAllocResult::Allocated(heap_page) => {
                 let bytes = page_bytes(heap_page);
-                for i: usize in 0..<4096 { bytes[i] = 0; }
+                zero_fill(bytes[0..<4096]);
                 if (process_image_install_page(target,
                         heap_page, leaf_table_index,
                         user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
@@ -2797,7 +2797,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
             }
             PageAllocResult::Allocated(stack_page) => {
                 let bytes = page_bytes(stack_page);
-                for i: usize in 0..<4096 { bytes[i] = 0; }
+                zero_fill(bytes[0..<4096]);
                 if (process_image_install_page(target,
                         stack_page, leaf_table_index,
                         user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
@@ -2990,7 +2990,7 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
             }
             PageAllocResult::Allocated(heap_page) => {
                 let bytes = page_bytes(heap_page);
-                for i: usize in 0..<4096 { bytes[i] = 0; }
+                zero_fill(bytes[0..<4096]);
                 if (process_image_install_page(target,
                         heap_page, leaf_table_index, user_protection_pte_flags(UserProtection::RwXn), reservation, leaf_table_slots) == false) {
                     process_image_cleanup_root(target, reservation);
@@ -3697,7 +3697,7 @@ private fn mmap_region_page_in(target: AddressSpaceRoot,
         PageAllocResult::OutOfMemory => { return false; }
         PageAllocResult::Allocated(fresh) => {
             let bytes = page_bytes(fresh);
-            for i: usize in 0..<4096 { bytes[i] = 0; }
+            zero_fill(bytes[0..<4096]);
             return process_image_install_page_ordinary(target, fresh, page, user_protection_pte_flags(UserProtection::RwXn));
         }
     }
@@ -3716,7 +3716,7 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
         PageAllocResult::OutOfMemory => { return MmapFileFill::NoMemory; }
         PageAllocResult::Allocated(fresh) => {
             let bytes = page_bytes(fresh);
-            for i: usize in 0..<PAGE_SIZE { bytes[i] = 0; }
+            zero_fill(bytes[0..<PAGE_SIZE]);
             let mut block: [u8; KERNEL_BLOCK_SIZE];
             let mut copied: usize = 0;
             let mut readable: bool = true;
@@ -3729,11 +3729,9 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
                         if (count > KERNEL_BLOCK_SIZE || count > PAGE_SIZE - at) {
                             readable = false;
                         } else {
-                            for i: usize in 0..<KERNEL_BLOCK_SIZE {
-                                let place: usize = at + i;
-                                if (i < count && place < PAGE_SIZE) {
-                                    bytes[place] = block[i];
-                                }
+                            let chunk = block as []u8;
+                            if (at <= bytes.len && count <= chunk.len) {
+                                slice_copy(bytes[at..<bytes.len], chunk[0..<count]);
                             }
                             copied = at + count;
                             ended = count == 0;

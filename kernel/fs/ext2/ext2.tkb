@@ -1294,9 +1294,7 @@ private fn ext2_file_block_fill(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mou
     match ext2_file_block_lookup(slot, mount, inode, block_index) {
         Ext2PointerResult::Invalid => { return false; }
         Ext2PointerResult::Hole => {
-            for byte: usize in 0..<KERNEL_BLOCK_SIZE {
-                ext2_scratch[slot.index].file[byte] = 0;
-            }
+            zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
             return true;
         }
         Ext2PointerResult::Block(block) => {
@@ -2565,9 +2563,7 @@ private fn ext2_walk_visit(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
             return true;
         }
         Ext2WalkMode::Scrub => {
-            for i: usize in 0..<KERNEL_BLOCK_SIZE {
-                ext2_scratch[slot.index].file[i] = 0;
-            }
+            zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
             match ext2_block_write(mount, block,
                                    ext2_scratch[slot.index].file as []u8) {
                 BlockIoResult::Invalid => { }
@@ -3389,9 +3385,7 @@ fn ext2_allocate_block(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slo
         }
         Ext2BitmapClaimResult::Claimed(bitmap_index) => {
             let block_number: usize = bitmap_index + 1;
-            for i: usize in 0..<KERNEL_BLOCK_SIZE {
-                ext2_scratch[slot.index].file[i] = 0;
-            }
+            zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
             match ext2_block_write(mount, block_number,
                               ext2_scratch[slot.index].file as []u8) {
                 BlockIoResult::Invalid => {
@@ -3471,7 +3465,7 @@ fn ext2_inode_number(owner: borrow Ext2InodeOwner[inode]) -> usize @ inode {
 fn ext2_release_block(slot: borrow Ext2Slot[0], mount: borrow &Ext2Mount,
                       owner: sink Ext2BlockOwner[block])
         -> Ext2OwnerReleaseResult {
-    for i: usize in 0..<KERNEL_BLOCK_SIZE { ext2_scratch[slot.index].file[i] = 0; }
+    zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
     match ext2_block_write(mount, owner.block_number,
                       ext2_scratch[slot.index].file as []u8) {
         BlockIoResult::Invalid => { return Ext2OwnerReleaseResult::Invalid; }
@@ -3545,9 +3539,7 @@ private fn ext2_write_allocations_rollback(guard: borrow Ext2MutationGuard[&ext2
                         block - 1) == false) {
                     settled = false;
                 }
-                for byte: usize in 0..<KERNEL_BLOCK_SIZE {
-                    ext2_scratch[slot.index].file[byte] = 0;
-                }
+                zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
                 match block_write(mount.device, block,
                                   ext2_scratch[slot.index].file as []u8) {
                     BlockIoResult::Invalid => { }
@@ -3875,9 +3867,7 @@ private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutati
                                 ext2_zero_past_size(slot,
                                         index * KERNEL_BLOCK_SIZE, inode.size);
                             } else {
-                                for byte: usize in 0..<KERNEL_BLOCK_SIZE {
-                                    ext2_scratch[slot.index].file[byte] = 0;
-                                }
+                                zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
                             }
                             let start: usize = index * KERNEL_BLOCK_SIZE;
                             for byte: usize in 0..<KERNEL_BLOCK_SIZE {
@@ -3940,9 +3930,7 @@ private fn ext2_update_regular_file(guard: borrow Ext2MutationGuard[&ext2_mutati
                         }
                     }
                 }
-                for byte: usize in 0..<KERNEL_BLOCK_SIZE {
-                    ext2_scratch[slot.index].file[byte] = 0;
-                }
+                zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
                 let mut next: usize = 0;
                 for direct: usize in 0..<EXT2_MAX_DIRECT_BLOCKS {
                     if (direct < new_count &&
@@ -4482,7 +4470,7 @@ private fn ext2_directory_init_claimed(slot: borrow Ext2Slot[0],
         inode_number > mount.inode_count) {
         return false;
     }
-    for i: usize in 0..<KERNEL_BLOCK_SIZE { ext2_scratch[slot.index].file[i] = 0; }
+    zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
     let mut base: Ext2Bytes = ext2_file();
     let mut parent_entry: Ext2Bytes = ext2_at(base, 12);
     if (ext2_put_u32(slot, base, 0, inode_number as u32) == false ||
@@ -4542,7 +4530,7 @@ private fn ext2_directory_grow_logged(guard: borrow Ext2MutationGuard[&ext2_muta
             Ext2BitmapClaimResult::Claimed(found) => { indirect = found; }
         }
     }
-    for i: usize in 0..<KERNEL_BLOCK_SIZE { ext2_scratch[slot.index].file[i] = 0; }
+    zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
     let mut base: Ext2Bytes = ext2_file();
     if (ext2_put_u32(slot, base, 0, inode_number as u32) == false ||
         ext2_put_u16(slot, base, 4, KERNEL_BLOCK_SIZE as u16) == false) {
@@ -4559,9 +4547,7 @@ private fn ext2_directory_grow_logged(guard: borrow Ext2MutationGuard[&ext2_muta
         return Ext2DirectoryAddResult::Invalid;
     }
     if (indirect != 0) {
-        for i: usize in 0..<KERNEL_BLOCK_SIZE {
-            ext2_scratch[slot.index].file[i] = 0;
-        }
+        zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
         if (ext2_put_u32(slot, ext2_file(), 0, block as u32) == false ||
             ext2_claimed_write(slot, mount, claims, indirect) == false) {
             return Ext2DirectoryAddResult::Invalid;
@@ -5132,7 +5118,7 @@ private fn ext2_create_file_in_with(guard: borrow Ext2MutationGuard[&ext2_mutati
         if (full) { return Ext2CreateResult::NoSpace; }
         return Ext2CreateResult::Invalid;
     }
-    for i: usize in 0..<KERNEL_BLOCK_SIZE { ext2_scratch[slot.index].file[i] = 0; }
+    zero_fill(ext2_scratch[slot.index].file[0..<KERNEL_BLOCK_SIZE]);
     let data = ext2_scratch[slot.index].file as []u8;
     slice_copy(data, content);
     let mut undo: Ext2Undo[0] = ext2_undo_begin();
