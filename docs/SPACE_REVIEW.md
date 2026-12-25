@@ -3222,3 +3222,11 @@ data keep their size. The timer interval in a process record is 8 bytes for 4;
 the pool still puts 7 records in a chunk of 4 pages, and the core image keeps its
 943 allocator pages and 108 processes. The stack offset in tp (#2511) replaces a shift in the overflow path.
 Adopted.
+
+## #2160, the alignment of packed fields (linked images)
+
+arm64: no function of the QEMU and RPi5 kernels changes. riscv32: 11 functions
+that build or read network headers, which are packed and start at any address,
+take bytes for a word; the core image and the slides image are 92 bytes of text
+smaller, because loading bytes in wire order also saves the swap. No data or BSS
+changes. Adopted.
