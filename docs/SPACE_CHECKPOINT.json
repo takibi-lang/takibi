@@ -2,11 +2,11 @@
   "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "2a538faff4b16af983bbbe91eca47c7a9be9abbf5fbb47d3aeead7fe39fc8942",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 04e73802: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). stack-kernel-7, the join of stack-kernel-6 and issue-1761 with main: the linked QEMU and RPi5 kernels against those of a713598cf.",
+  "source_sha256": "96d0137ce65ee92028715b65187f61110d381e6b28a869067f7653863a04fe1c",
+  "workload": "Pull requests #2543 to #2547 merged on 87c8df5ed: the linked QEMU and RPi5 kernels against those of 87c8df5ed.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. Production text grows by 840 bytes on QEMU and 3632 on the RPi5, of which 2581 are the USB provisioning image. The one new store is process_queues, 2808 bytes; asid_cell grows by 64 and data falls by 40. No page pool, allocation class or lifetime is added.",
+  "assessment": "Accepted. Production text grows by 4188 bytes on QEMU and 1508 on the RPi5, where the USB provisioning image shrinks by 2713. Data, bss and usable_ram_start do not move. No page pool, allocation class or lifetime is added.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
