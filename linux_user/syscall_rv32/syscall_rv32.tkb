@@ -48,7 +48,7 @@ fn duplicates(planted_row: usize, planted: usize) -> usize {
 fn app_main() {
     expect("no duplicate rv32 or canonical number: ",
            duplicates(SYSCALL_RV32_ENTRIES, 0) == 0);
-    // Control: row 1 (dup3, 24) planted with row 0's rv32 number (17).
+    // Control: row 1 (dup, 23) planted with row 0's rv32 number (17).
     expect("planted duplicate is counted: ", duplicates(1, 17) == 1);
     expect("same-number calls: ", maps_to(63, 63) && maps_to(64, 64) &&
            maps_to(134, 134) && maps_to(291, 291));

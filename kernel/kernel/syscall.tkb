@@ -9226,6 +9226,45 @@ private fn syscall_fcntl_socket_admits(cmd: usize) -> usize {
     return LINUX_EBADF;
 }
 
+// F_DUPFD and dup(2): the lowest free descriptor at or above `first`, sharing
+// the open file of `fd`, or the errno.
+private fn syscall_fd_duplicate_from(fd: usize, first: usize, close_on_exec: bool)
+        -> usize !{unsafe} {
+    if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) {
+        return LINUX_EBADF;
+    }
+    match unified_fd_alloc(kernel_syscall_process_key(), first) {
+        UnifiedFdAllocResult::Full => {
+            kernel_boot_log_resource_exhausted("process fd table",
+                                               kernel_syscall_fd_limit_soft());
+            return LINUX_EMFILE;
+        }
+        UnifiedFdAllocResult::Allocated(new_fd) => {
+            match unified_fd_duplicate(kernel_syscall_process_key(), fd, new_fd) {
+                UnifiedFdInstallResult::Invalid => { return LINUX_EBADF; }
+                // Issue #401: fd_table has already named this an invariant
+                // break -- more references than descriptor slots -- so there is
+                // nothing to report as exhaustion here. The errno stays EMFILE:
+                // refusing the operation is what keeps a broken invariant from
+                // becoming a broken kernel.
+                UnifiedFdInstallResult::RefOverflow => { return LINUX_EMFILE; }
+                UnifiedFdInstallResult::NoMemory => {
+                    kernel_boot_log_resource_exhausted("descriptor block (out of pages)", 0);
+                    return LINUX_ENOMEM;
+                }
+                UnifiedFdInstallResult::Ok => {}
+            }
+            if (close_on_exec) {
+                match unified_fd_set_close_on_exec(kernel_syscall_process_key(), new_fd, true) {
+                    UnifiedFdResult::Invalid => { return LINUX_EBADF; }
+                    UnifiedFdResult::Ok => {}
+                }
+            }
+            return new_fd;
+        }
+    }
+}
+
 // struct flock of both user ABIs: l_type and l_whence (16 bits each) at 0,
 // l_start at 8, l_len at 16 and l_pid (32 bits) at 24.
 private const FLOCK_BYTES: usize = 32;
@@ -13694,52 +13733,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
         }
         if (cmd == LINUX_F_DUPFD || cmd == LINUX_F_DUPFD_CLOEXEC) {
-            match unified_fd_alloc(kernel_syscall_process_key(), arg) {
-                UnifiedFdAllocResult::Full => {
-                    let limit: usize = kernel_syscall_fd_limit_soft();
-                    if (arg >= limit) {
-                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                    }
-                    kernel_boot_log_resource_exhausted("process fd table", limit);
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EMFILE), current_authority);
-                }
-                UnifiedFdAllocResult::Allocated(new_fd) => {
-                    match unified_fd_duplicate(
-                            kernel_syscall_process_key(), fd, new_fd) {
-                        UnifiedFdInstallResult::Invalid => {
-                            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-                        }
-                        UnifiedFdInstallResult::RefOverflow => {
-                            // Issue #401: fd_table has already named this
-                            // an invariant break -- more references than
-                            // descriptor slots -- so there is nothing to
-                            // report as exhaustion here. The errno stays
-                            // EMFILE: refusing the operation is what keeps
-                            // a broken invariant from becoming a broken
-                            // kernel.
-                            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EMFILE), current_authority);
-                        }
-                        UnifiedFdInstallResult::NoMemory => {
-                            kernel_boot_log_resource_exhausted(
-                                "descriptor block (out of pages)", 0);
-                            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOMEM), current_authority);
-                        }
-                        UnifiedFdInstallResult::Ok => {
-                            if (cmd == LINUX_F_DUPFD_CLOEXEC) {
-                                match unified_fd_set_close_on_exec(
-                                        kernel_syscall_process_key(),
-                                        new_fd, true) {
-                                    UnifiedFdResult::Invalid => {
-                                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-                                    }
-                                    UnifiedFdResult::Ok => {}
-                                }
-                            }
-                            return syscall_finish_current(frame, SyscallAction::Resume(new_fd), current_authority);
-                        }
-                    }
-                }
+            if (arg >= kernel_syscall_fd_limit_soft()) {
+                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
             }
+            return syscall_finish_current(frame, SyscallAction::Resume(
+                syscall_fd_duplicate_from(fd, arg, cmd == LINUX_F_DUPFD_CLOEXEC)), current_authority);
         }
         if ((cmd == LINUX_F_GETLK || cmd == LINUX_F_SETLK || cmd == LINUX_F_SETLKW) &&
             kernel_syscall_file_is_open(fd) &&
@@ -13748,6 +13746,14 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 syscall_fcntl_lock(current_authority, fd, cmd, arg)), current_authority);
         }
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ENOSYS), current_authority);
+    }
+
+    if (number == 23) {
+        // GitHub issue #2530: dup(2) is F_DUPFD from 0 on, but no lowest
+        // number is asked for, so a limit of 0 is EMFILE here too.
+        let fildes: usize = x0;
+        return syscall_finish_current(frame, SyscallAction::Resume(
+            syscall_fd_duplicate_from(fildes, 0, false)), current_authority);
     }
 
     if (number == 24) {
