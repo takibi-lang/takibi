@@ -304,6 +304,12 @@ cli-flags-control: build
 	fi; \
 	echo "PASS cli-flags-control: CLI.md matches the flag table in bin/main.ml"
 
+# GitHub issue #2450: the catch-all arms and dropped types in the matches of
+# lib/, read from the .cmt files that `build` writes. Under one second.
+.PHONY: compiler-matches-check
+compiler-matches-check: build
+	@$(NICE_HEAVY) python3 scripts/buildcheck_compiler_matches.py
+
 # GitHub issue #526: the fast gate's membership rule, expressed as a number.
 # The slowest legitimate member measured about 0.8s standalone
 # (check_process_running_mints_controls.py, 2026-10-17, after #808 moved the
@@ -336,7 +342,7 @@ defects-md:
 # CHECK_TIMEOUT_SECONDS, which is what makes "the fast gate is for checks
 # that read tracked files" a mechanism instead of a sentence: a member that
 # waits is killed and this lane goes red.
-langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
+langcheck: diagnostic-event-ids-check asid-boot-config-control unused-function-control forbid-unsafe-control effect-matrix-control language-words-control cli-flags-control arch-interface-control ir-coverage-control pool-liveness-control wont-compile-control regions-flag-control range-obligation-compile-control compiler-matches-check riscv32-compile-check hardware-lock-check fb-contract-compile riscv32-kernel-soc-fb-compile riscv32-roots-compile
 	@bash scripts/lane_timing.sh begin langcheck
 	@bash scripts/run_check_lane.sh check $(CHECK_TIMEOUT_SECONDS) $(CHECK_CPU_BUDGET_MS) $(CHECK_CPU_BUDGET_REFS)
 # Preserve the source scan in this checkout, including its Git metadata.

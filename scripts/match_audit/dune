@@ -1,0 +1,4 @@
+; GitHub issue #2450: reads the .cmt files of lib/ (see match_audit.ml).
+(executable
+ (name match_audit)
+ (libraries compiler-libs.common))
