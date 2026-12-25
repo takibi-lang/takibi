@@ -6226,10 +6226,19 @@ private fn syscall_poll_expired(
 // pselect6(nfds, read, write, except, timeout, {sigmask, sigsetsize}), on
 // ppoll's in-place sleep. An nfds past POLL_MAX is looked at up to POLL_MAX,
 // as Linux clips it to the size of the caller's descriptor table.
-private fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
+private noinline fn syscall_pselect(reader: borrow &mut SyscallExt2Reader, called: MaybeFrame,
         current_authority: sink ProcessCurrent[process, ProcessState::Running],
-        n: usize, inp: usize, outp: usize, exp: usize, tsp: usize, sig: usize)
+        n: usize, inp: usize, outp: usize, exp: usize, tsp: usize)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
+    // The sixth argument is read from the frame, which every EL0 call has.
+    let MaybeFrame::Frame(entry) = called else {
+        MaybeFrame::NoFrame => {
+            return syscall_finish_current(MaybeFrame::NoFrame,
+                SyscallAction::Resume(LINUX_EINVAL), current_authority);
+        }
+    };
+    let sig: usize = frame_syscall_argument(entry, 5);
+    let frame: MaybeFrame = MaybeFrame::Frame(entry);
     let mut nfds: usize = n & 0xFFFFFFFF;
     if (nfds >= 0x80000000) {
         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
@@ -12063,6 +12072,215 @@ fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize !{unsaf
     return answer;
 }
 
+// The next six are whole arms of the dispatcher. Its frame is under every
+// exec's in the call path, and a debug build gives each local a slot of its
+// own there, so an arm with locals is a function.
+
+// rt_sigaction(sig, act, oact, sigsetsize). Every standard
+// signal keeps its action (GitHub issue #629); SIGKILL and SIGSTOP
+// cannot have one, and real-time signals have no table here.
+// SIGCHLD=SIG_IGN is not merely a handler choice on Linux: children
+// must not remain as zombies (kernel_process_child_exit reads it).
+private noinline fn syscall_rt_sigaction(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        sig: usize, act: usize, oact: usize) -> usize !{unsafe} {
+    if (signal_is_standard(sig) == false ||
+        sig == LINUX_SIGKILL || sig == LINUX_SIGSTOP) {
+        return LINUX_EINVAL;
+    }
+    if (oact != 0) {
+        match user_range_check_write(current_authority, oact,
+                                     user_abi_sigaction_bytes(user_abi_current())) {
+            UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+            UserWriteRangeResult::Ok(range) => {
+                let mut old: SignalAction =
+                    kernel_process_current_signal_action(current_authority, sig);
+                let written =
+                    syscall_sigaction_write(current_authority, range, old);
+                match written {
+                    UserWriteResult::Fault => { return LINUX_EFAULT; }
+                    UserWriteResult::Written => {}
+                }
+            }
+        }
+    }
+    if (act != 0) {
+        match user_range_check_read(current_authority, act,
+                                    user_abi_sigaction_bytes(user_abi_current())) {
+            UserReadRangeResult::Fault => {
+                return LINUX_EFAULT;
+            }
+            UserReadRangeResult::Ok(range) => {
+                let mut handler: usize = 0;
+                let mut flags: usize = 0;
+                let mut restorer: usize = 0;
+                let mut mask: u64 = 0;
+                let mut read_ok: bool = false;
+                match syscall_sigaction_read(range) {
+                    SyscallSigactionRead::Fault => {}
+                    SyscallSigactionRead::Read(requested) => {
+                        handler = requested.handler;
+                        flags = requested.flags;
+                        restorer = requested.restorer;
+                        mask = requested.mask;
+                        read_ok = true;
+                    }
+                }
+                if (read_ok == false) {
+                    return LINUX_EFAULT;
+                }
+                // GitHub issue #627: a handler returns through the
+                // caller's restorer; there is no vDSO to fall back on.
+                if (handler > 1 &&
+                    (((flags as usize) & LINUX_SA_RESTORER) == 0 ||
+                     restorer == 0)) {
+                    return LINUX_EINVAL;
+                }
+                let mut action: SignalAction = {
+                    handler as usize, flags as usize,
+                    restorer as usize, mask };
+                kernel_process_current_set_signal_action(current_authority,
+                    sig, action);
+            }
+        }
+    }
+    return 0;
+}
+
+private noinline fn syscall_clock_gettime(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        which_clock: usize, tp: usize) -> usize !{unsafe} {
+    match user_range_check_write(current_authority, tp, 16) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            // GitHub issue #1166: CLOCK_REALTIME is the fixed epoch
+            // plus CLOCK_MONOTONIC, so it advances as Linux's does. It
+            // used to be the epoch alone, and stress-ng's
+            // stress_yield_sleep_ms -- sleep 1 ms until the realtime
+            // clock has moved 1 ms -- slept forever. There is no RTC,
+            // so the epoch is still the fixed WALL_CLOCK_EPOCH (2023-11-14).
+            if (which_clock != 0 && which_clock != 1) {
+                return LINUX_EINVAL;
+            }
+            let frequency: u64 = counter_frequency();
+            if (frequency == 0) {
+                return LINUX_EINVAL;
+            }
+            let ticks: u64 = counter_read();
+            let mut whole: u64 = ticks / frequency;
+            let remainder: u64 = ticks % frequency;
+            let nanos: u64 = (remainder * 1000000000) / frequency;
+            if (which_clock == 0) {
+                wall_clock_note(whole);
+                match u64_checked_add(whole, WALL_CLOCK_EPOCH) {
+                    CheckedU64::Overflow => {
+                        return LINUX_EINVAL;
+                    }
+                    CheckedU64::Value(value) => { whole = value; }
+                }
+            }
+            let seconds: u64 = whole;
+            match user_write_join(user_write_u64(current_authority, range, 0, seconds),
+                                  user_write_u64(current_authority, range, 8, nanos)) {
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => {}
+            }
+        }
+    }
+    return 0;
+}
+
+private noinline fn syscall_sysinfo(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        info: usize) -> usize !{unsafe} {
+    // Linux aarch64 struct sysinfo. BusyBox ps consumes uptime; keep the
+    // rest zero until a concrete consumer needs accounted values.
+    match user_range_check_write(current_authority, info, 112) {
+        UserWriteRangeResult::Fault => {
+            return LINUX_EFAULT;
+        }
+        UserWriteRangeResult::Ok(range) => {
+            let frequency: u64 = counter_frequency();
+            let mut uptime: usize = 0;
+            if (frequency > 0) {
+                uptime = (counter_read() / frequency) as usize;
+            }
+            match user_write_join(user_zero_fill(current_authority, range),
+                                  user_write_u64(current_authority, range, 0, uptime as u64)) {
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => {}
+            }
+        }
+    }
+    return 0;
+}
+
+private noinline fn syscall_sched_setaffinity(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        pid: usize, len: usize, user_mask_ptr: usize) -> usize !{unsafe} {
+    if (len < 8) { return LINUX_EINVAL; }
+    let mut requested: usize = 0;
+    match user_range_check_read(current_authority, user_mask_ptr, 8) {
+        UserReadRangeResult::Fault => {
+            return LINUX_EFAULT;
+        }
+        UserReadRangeResult::Ok(mask_range) => {
+            let (mask_ok, mask_raw) = user_read_u64(mask_range, 0);
+            if (mask_ok == false) {
+                return LINUX_EFAULT;
+            }
+            requested = mask_raw as usize;
+        }
+    }
+    let mut caller: ProcessCredentials = kernel_process_current_credentials();
+    match kernel_process_affinity_set(&caller, pid, requested) {
+        ProcessAffinitySet::Missing => {
+            return LINUX_ESRCH;
+        }
+        ProcessAffinitySet::NotPermitted => {
+            return LINUX_EPERM;
+        }
+        ProcessAffinitySet::Invalid => {
+            return LINUX_EINVAL;
+        }
+        ProcessAffinitySet::Set => {
+            return 0;
+        }
+    }
+}
+
+private noinline fn syscall_kill_send(pid: usize, sig: usize) -> usize !{unsafe} {
+    let mut sender: ProcessCredentials = kernel_process_current_credentials();
+    match kernel_process_kill(&sender, pid, sig, kernel_process_current_pid()) {
+        ProcessKillResult::Missing => {
+            return LINUX_ESRCH;
+        }
+        ProcessKillResult::NotPermitted => {
+            return LINUX_EPERM;
+        }
+        ProcessKillResult::Delivered => {
+            return 0;
+        }
+    }
+}
+
+private noinline fn syscall_rt_sigtimedwait(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        uthese: usize, uinfo: usize, uts: usize, sigsetsize: usize) -> SyscallAction !{unsafe} {
+    if (sigsetsize != 8) { return SyscallAction::Resume(LINUX_EINVAL); }
+    // The maintained BusyBox path passes NULL siginfo. Refuse a shape
+    // whose output this kernel cannot yet fill instead of returning a
+    // signal number beside untouched userspace memory.
+    if (uinfo != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
+    match user_range_check_read(current_authority, uthese, 8) {
+        UserReadRangeResult::Fault => {
+            return SyscallAction::Resume(LINUX_EFAULT);
+        }
+        UserReadRangeResult::Ok(range) => {
+            let (read_ok, wait_set) = user_read_u64(range, 0);
+            if (read_ok == false) {
+                return SyscallAction::Resume(LINUX_EFAULT);
+            }
+            return syscall_signal_wait(current_authority, wait_set, uts);
+        }
+    }
+}
+
 fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usize,
                            x2: usize, x3: usize, x4: usize, frame: MaybeFrame,
                            ext2_reader: borrow &mut SyscallExt2Reader)
@@ -13094,44 +13312,10 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_current(frame, syscall_syslog(current_authority, x0, x1, x2), current_authority);
     }
     if (number == 113) {
-        match user_range_check_write(current_authority, x1, 16) {
-            UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-            UserWriteRangeResult::Ok(range) => {
-                // GitHub issue #1166: CLOCK_REALTIME is the fixed epoch
-                // plus CLOCK_MONOTONIC, so it advances as Linux's does. It
-                // used to be the epoch alone, and stress-ng's
-                // stress_yield_sleep_ms -- sleep 1 ms until the realtime
-                // clock has moved 1 ms -- slept forever. There is no RTC,
-                // so the epoch is still the fixed WALL_CLOCK_EPOCH (2023-11-14).
-                if (x0 != 0 && x0 != 1) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                }
-                let frequency: u64 = counter_frequency();
-                if (frequency == 0) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                }
-                let ticks: u64 = counter_read();
-                let mut whole: u64 = ticks / frequency;
-                let remainder: u64 = ticks % frequency;
-                let nanos: u64 = (remainder * 1000000000) / frequency;
-                if (x0 == 0) {
-                    wall_clock_note(whole);
-                    match u64_checked_add(whole, WALL_CLOCK_EPOCH) {
-                        CheckedU64::Overflow => {
-                            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                        }
-                        CheckedU64::Value(value) => { whole = value; }
-                    }
-                }
-                let seconds: u64 = whole;
-                match user_write_join(user_write_u64(current_authority, range, 0, seconds),
-                                      user_write_u64(current_authority, range, 8, nanos)) {
-                    UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                    UserWriteResult::Written => {}
-                }
-            }
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+        let which_clock: usize = x0;
+        let tp: usize = x1;
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_clock_gettime(current_authority, which_clock, tp)), current_authority);
     }
     if (number == AARCH64_NR_UMASK) {
         // GitHub issue #1147: umask(2) returns the old mask and keeps the
@@ -13151,26 +13335,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             current_authority);
     }
     if (number == AARCH64_NR_SYSINFO) {
-        // Linux aarch64 struct sysinfo. BusyBox ps consumes uptime; keep the
-        // rest zero until a concrete consumer needs accounted values.
-        match user_range_check_write(current_authority, x0, 112) {
-            UserWriteRangeResult::Fault => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-            }
-            UserWriteRangeResult::Ok(range) => {
-                let frequency: u64 = counter_frequency();
-                let mut uptime: usize = 0;
-                if (frequency > 0) {
-                    uptime = (counter_read() / frequency) as usize;
-                }
-                match user_write_join(user_zero_fill(current_authority, range),
-                                      user_write_u64(current_authority, range, 0, uptime as u64)) {
-                    UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                    UserWriteResult::Written => {}
-                }
-            }
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_sysinfo(current_authority, x0)), current_authority);
     }
     if (number == AARCH64_NR_SIGALTSTACK) {
         // Whether the caller runs on its alternate stack is a question
@@ -13188,75 +13354,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             SyscallAction::Resume(answer), current_authority);
     }
     if (number == AARCH64_NR_RT_SIGACTION) {
-        // rt_sigaction(sig, act, oact, sigsetsize). Every standard
-        // signal keeps its action (GitHub issue #629); SIGKILL and SIGSTOP
-        // cannot have one, and real-time signals have no table here.
-        // SIGCHLD=SIG_IGN is not merely a handler choice on Linux: children
-        // must not remain as zombies (kernel_process_child_exit reads it).
         let sig: usize = x0;
         let act: usize = x1;
         let oact: usize = x2;
-        if (signal_is_standard(sig) == false ||
-            sig == LINUX_SIGKILL || sig == LINUX_SIGSTOP) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-        }
-        if (oact != 0) {
-            match user_range_check_write(current_authority, oact,
-                                         user_abi_sigaction_bytes(user_abi_current())) {
-                UserWriteRangeResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                UserWriteRangeResult::Ok(range) => {
-                    let mut old: SignalAction =
-                        kernel_process_current_signal_action(current_authority, sig);
-                    let written =
-                        syscall_sigaction_write(current_authority, range, old);
-                    match written {
-                        UserWriteResult::Fault => { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority); }
-                        UserWriteResult::Written => {}
-                    }
-                }
-            }
-        }
-        if (act != 0) {
-            match user_range_check_read(current_authority, act,
-                                        user_abi_sigaction_bytes(user_abi_current())) {
-                UserReadRangeResult::Fault => {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-                }
-                UserReadRangeResult::Ok(range) => {
-                    let mut handler: usize = 0;
-                    let mut flags: usize = 0;
-                    let mut restorer: usize = 0;
-                    let mut mask: u64 = 0;
-                    let mut read_ok: bool = false;
-                    match syscall_sigaction_read(range) {
-                        SyscallSigactionRead::Fault => {}
-                        SyscallSigactionRead::Read(requested) => {
-                            handler = requested.handler;
-                            flags = requested.flags;
-                            restorer = requested.restorer;
-                            mask = requested.mask;
-                            read_ok = true;
-                        }
-                    }
-                    if (read_ok == false) {
-                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-                    }
-                    // GitHub issue #627: a handler returns through the
-                    // caller's restorer; there is no vDSO to fall back on.
-                    if (handler > 1 &&
-                        (((flags as usize) & LINUX_SA_RESTORER) == 0 ||
-                         restorer == 0)) {
-                        return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                    }
-                    let mut action: SignalAction = {
-                        handler as usize, flags as usize,
-                        restorer as usize, mask };
-                    kernel_process_current_set_signal_action(current_authority,
-                        sig, action);
-                }
-            }
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_rt_sigaction(current_authority, sig, act, oact)), current_authority);
     }
     if (number == 135) {
         if (x3 != 8) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
@@ -13307,23 +13409,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_signal_return(current_authority, frame);
     }
     if (number == AARCH64_NR_RT_SIGTIMEDWAIT) {
-        if (x3 != 8) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
-        // The maintained BusyBox path passes NULL siginfo. Refuse a shape
-        // whose output this kernel cannot yet fill instead of returning a
-        // signal number beside untouched userspace memory.
-        if (x1 != 0) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
-        match user_range_check_read(current_authority, x0, 8) {
-            UserReadRangeResult::Fault => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-            }
-            UserReadRangeResult::Ok(range) => {
-                let (read_ok, wait_set) = user_read_u64(range, 0);
-                if (read_ok == false) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-                }
-                return syscall_finish_current(frame, syscall_signal_wait(current_authority, wait_set, x2), current_authority);
-            }
-        }
+        return syscall_finish_current(frame,
+            syscall_rt_sigtimedwait(current_authority, x0, x1, x2, x3), current_authority);
     }
     if (number == AARCH64_NR_KILL) {
         // GitHub issue #629: 0 and the standard signals, except SIGCONT
@@ -13336,18 +13423,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             kernel_process_current_signal_terminates(x1)) {
             return kernel_syscall_exit_current_process_maybe_frame(frame, current_authority, process_end_signaled(x1));
         }
-        let mut sender: ProcessCredentials = kernel_process_current_credentials();
-        match kernel_process_kill(&sender, x0, x1, kernel_process_current_pid()) {
-            ProcessKillResult::Missing => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ESRCH), current_authority);
-            }
-            ProcessKillResult::NotPermitted => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EPERM), current_authority);
-            }
-            ProcessKillResult::Delivered => {
-                return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
-            }
-        }
+        return syscall_finish_current(frame, SyscallAction::Resume(syscall_kill_send(x0, x1)), current_authority);
     }
     if (number == 205) {
         let fd: usize = x0;
@@ -13465,35 +13541,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
     }
     if (number == AARCH64_NR_SCHED_SETAFFINITY) {
-        if (x1 < 8) { return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority); }
-        let mut requested: usize = 0;
-        match user_range_check_read(current_authority, x2, 8) {
-            UserReadRangeResult::Fault => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-            }
-            UserReadRangeResult::Ok(mask_range) => {
-                let (mask_ok, mask_raw) = user_read_u64(mask_range, 0);
-                if (mask_ok == false) {
-                    return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
-                }
-                requested = mask_raw as usize;
-            }
-        }
-        let mut caller: ProcessCredentials = kernel_process_current_credentials();
-        match kernel_process_affinity_set(&caller, x0, requested) {
-            ProcessAffinitySet::Missing => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_ESRCH), current_authority);
-            }
-            ProcessAffinitySet::NotPermitted => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EPERM), current_authority);
-            }
-            ProcessAffinitySet::Invalid => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-            }
-            ProcessAffinitySet::Set => {
-                return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
-            }
-        }
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(syscall_sched_setaffinity(current_authority, x0, x1, x2)), current_authority);
     }
     if (number == AARCH64_NR_GETSID) {
         // pid_t is signed 32-bit at the Linux syscall boundary.
@@ -13655,16 +13704,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         let outp: usize = x2;
         let exp: usize = x3;
         let tsp: usize = x4;
-        // The sixth argument is read from the frame, which every EL0 call has.
-        let MaybeFrame::Frame(entry) = frame else {
-            MaybeFrame::NoFrame => {
-                return syscall_finish_current(MaybeFrame::NoFrame,
-                    SyscallAction::Resume(LINUX_EINVAL), current_authority);
-            }
-        };
-        let sig: usize = frame_syscall_argument(entry, 5);
-        return syscall_pselect(ext2_reader, MaybeFrame::Frame(entry), current_authority, n, inp, outp,
-                               exp, tsp, sig);
+        return syscall_pselect(ext2_reader, frame, current_authority, n, inp, outp, exp, tsp);
     }
     if (number == AARCH64_NR_PPOLL) {
         // Linux's set_user_sigmask (kernel/signal.c): a given mask must be

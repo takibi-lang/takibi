@@ -59,7 +59,6 @@ UNBOUND_ARMS: dict = {
     "bind": "#1925",
     "brk": "#1925",
     "chdir": "#1925",
-    "clock_gettime": "#1925",
     "clone/vhangup/timer_create/clone3": "#1925",
     "close": "#1925",
     "epoll_ctl/faccessat/faccessat2": "#1925",
