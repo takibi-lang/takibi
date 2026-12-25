@@ -47,6 +47,7 @@ use "kernel/kernel/wait_status.tkb";
 use "kernel/printk/number.tkb";
 use "kernel/kernel/workload_profile.tkb";
 use "kernel/kernel/profile_timeline.tkb";
+use "kernel/kernel/user_count_zero.tkb";
 
 // Current limitations (2026-10-20, issues #295 and #831). Keep this list
 // current as call sites change; a limitation that goes stale here is worse
@@ -430,7 +431,7 @@ struct ProcessRecord {
     // a CPU. Saved and restored at the stack handoff, in padding.
     parked_activity: KernelActivity;
     // GitHub issue #1843: the syscall number beside it, also in padding.
-    parked_syscall: u32;
+    parked_syscall: usize;
     deadline_result: usize;
     // GitHub issue #302: wait4()'s status pointer, owned per-slot so a
     // multi-level concurrent wait4() chain delivers each blocked parent's
@@ -1455,16 +1456,18 @@ fn kernel_activity_name(activity: KernelActivity) -> []const u8 {
     }
 }
 
-// GitHub issue #1159: each CPU's activity word, a per_cpu store. The own
-// element is reached under preempt_off; another CPU's only by stopped_read
-// with the world stopped (DDB).
-struct per_cpu KernelActivityCell {
-    private activity: KernelActivity;
+// GitHub issue #1159: each CPU's activity word. An interrupt on the same CPU
+// notes its own activity over the one it took, so both notes are cells
+// (#2182). DDB reads another CPU's with the world stopped, which a per_cpu
+// store admits for plain fields only: this is an ordinary array, and its
+// writers index it with the CPU of their preempt_off block.
+struct KernelActivityCell {
+    private activity: Atomic(KernelActivity);
     // GitHub issue #1843: the number of the syscall the task on this CPU
     // last entered, as its caller passed it (saturated to u32), so an oops
     // with activity=syscall says which one. Written at dispatch only; it
     // goes with its task at the stack handoff, as the activity does.
-    private syscall: u32;
+    private syscall: AtomicWord;
 }
 private let mut kernel_activity: [KernelActivityCell; KERNEL_MAX_CORES];
 private let mut scheduled_process_missing_site: Atomic(KernelActivity);
@@ -1473,47 +1476,55 @@ private let mut scheduled_process_missing_site: Atomic(KernelActivity);
 fn kernel_activity_enter(activity: KernelActivity) -> KernelActivity {
     let mut previous: KernelActivity = KernelActivity::None;
     preempt_off (cpu) {
-        previous = kernel_activity[cpu].activity;
-        kernel_activity[cpu].activity = activity;
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        previous = atomic_enum_load_relaxed(cell);
+        atomic_enum_store_relaxed(cell, activity);
     }
     return previous;
 }
 
 fn kernel_activity_leave(previous: KernelActivity) {
-    preempt_off (cpu) { kernel_activity[cpu].activity = previous; }
+    preempt_off (cpu) {
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        atomic_enum_store_relaxed(cell, previous);
+    }
 }
 
 fn kernel_activity_set(activity: KernelActivity) {
-    preempt_off (cpu) { kernel_activity[cpu].activity = activity; }
+    preempt_off (cpu) {
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        atomic_enum_store_relaxed(cell, activity);
+    }
 }
 
 // Any CPU's word, for a reporter that runs with every CPU stopped.
 fn kernel_activity_of(stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}) -> KernelActivity {
-    return stopped_read(stopped, kernel_activity[core].activity);
+    let cell: &Atomic(KernelActivity) = &kernel_activity[core].activity;
+    return atomic_enum_load_relaxed(cell);
 }
 
 // GitHub issue #1843: kernel_syscall_dispatch records the number it
 // serves. A separate call from kernel_activity_set(KernelActivity::Syscall)
 // so that call stays the one the model-function map reads.
 fn kernel_activity_note_syscall(raw_number: usize) {
-    let mut word: u32 = 0xFFFFFFFF;
-    if (raw_number < 0xFFFFFFFF) { word = raw_number as u32; }
+    let mut word: usize = 0xFFFFFFFF;
+    if (raw_number < 0xFFFFFFFF) { word = raw_number; }
     kernel_activity_set_syscall_word(word);
 }
 
-fn kernel_activity_set_syscall_word(word: u32) {
-    preempt_off (cpu) { kernel_activity[cpu].syscall = word; }
+fn kernel_activity_set_syscall_word(word: usize) {
+    preempt_off (cpu) { atomic_word_store_relaxed(&kernel_activity[cpu_here_index(cpu)].syscall, word); }
 }
 
-fn kernel_activity_syscall_word_here() -> u32 {
-    let mut word: u32 = 0;
-    preempt_off (cpu) { word = kernel_activity[cpu].syscall; }
+fn kernel_activity_syscall_word_here() -> usize {
+    let mut word: usize = 0;
+    preempt_off (cpu) { word = atomic_word_load_relaxed(&kernel_activity[cpu_here_index(cpu)].syscall); }
     return word;
 }
 
 fn kernel_activity_syscall_here() -> usize {
-    return kernel_activity_syscall_word_here() as usize;
+    return kernel_activity_syscall_word_here();
 }
 
 fn kernel_activity_syscall_code() -> usize {
@@ -1523,7 +1534,10 @@ fn kernel_activity_syscall_code() -> usize {
 // This CPU's word, read in one preempt_off region.
 fn kernel_activity_here() -> KernelActivity {
     let mut activity: KernelActivity = KernelActivity::None;
-    preempt_off (cpu) { activity = kernel_activity[cpu].activity; }
+    preempt_off (cpu) {
+        let cell: &Atomic(KernelActivity) = &kernel_activity[cpu_here_index(cpu)].activity;
+        activity = atomic_enum_load_relaxed(cell);
+    }
     return activity;
 }
 
@@ -5531,8 +5545,11 @@ struct per_cpu ExecutionState {
     // writes or reads it, unlike the parent's record, which a sibling's exit
     // on another CPU could overwrite (#633).
     private last_exited_child_pid: usize;
-    private reschedule_pending: bool;
-    private scheduler_enabled: bool;
+    // The tick writes the first and reads the second, in code that has a
+    // preempt_off block open too, so both are cells (#2182). Only this CPU
+    // uses them, which asks for no order.
+    private reschedule_pending: AtomicWord;
+    private scheduler_enabled: AtomicWord;
 }
 
 private let mut execution_state: [ExecutionState; KERNEL_MAX_CORES];
@@ -7098,8 +7115,8 @@ fn kernel_process_execution_reset() !{changes_witness_ProcessCurrent, changes_wi
     // the previous workload enabled until later in this reset allowed an IRQ
     // to select a half-cleared stale context.
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
     }
     {
         let placement_guard = process_run_lock();
@@ -7182,8 +7199,8 @@ fn kernel_process_boot_handoff(phase: sink TestDriverPhase[driver])
     // The test-driver phase ends here, before peers may dispatch (#1462).
     test_driver_phase_end(phase);
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
     }
     process_image_activate_boot_root();
     let guard = process_run_lock();
@@ -7213,8 +7230,8 @@ fn kernel_process_boot_handoff(phase: sink TestDriverPhase[driver])
 
 fn kernel_process_request_reschedule() {
     preempt_off (cpu) {
-        if (execution_state[cpu].scheduler_enabled) {
-            execution_state[cpu].reschedule_pending = true;
+        if (atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0) {
+            atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 1);
             process_test_evidence_record_deferred_request();
         }
     }
@@ -7223,32 +7240,26 @@ fn kernel_process_request_reschedule() {
 #[test_only]
 fn kernel_process_scheduler_enable() {
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = true;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 1);
     }
 }
 
 #[test_only]
 fn kernel_process_scheduler_disable() {
     preempt_off (cpu) {
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
     }
 }
 
 // Lookup-only debugger view of the scheduler control bits. DDB must not
 // acquire an owner or make a scheduling decision merely to describe them.
-fn kernel_process_ddb_scheduler_enabled(
-        stopped: borrow MachineStopped[&kernel_world_stop],
-        core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (stopped_read(stopped, execution_state[core].scheduler_enabled)) { return 1; }
-    return 0;
+fn kernel_process_ddb_scheduler_enabled(cpu: CpuHere) -> usize {
+    return atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled);
 }
 
-fn kernel_process_ddb_reschedule_pending(
-        stopped: borrow MachineStopped[&kernel_world_stop],
-        core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (stopped_read(stopped, execution_state[core].reschedule_pending)) { return 1; }
-    return 0;
+fn kernel_process_ddb_reschedule_pending(cpu: CpuHere) -> usize {
+    return atomic_word_load_relaxed(&execution_state[cpu].reschedule_pending);
 }
 
 // GitHub issue #414: how many process records the pool is holding. The
@@ -7433,8 +7444,8 @@ fn kernel_process_core0_leave_excluded(frame: borrow FrameRef[process, level])
         }
         scheduled_process_record_live_locked(guard, execution_state[execution_cpu].current_handle).saved_sp = frame_ref_address(frame);
         execution_current_set_live(guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         atomic_word_store(&kernel_process_core0_idle_seen, 1);
         process_run_unlock(guard);
         return true;
@@ -7480,8 +7491,8 @@ inline fn kernel_process_syscall_migration_prepare(generation: usize @ process) 
             return SyscallMigrationAdmission::Admitted;
         }
         if (here == 0) {
-            if (execution_state[cpu].scheduler_enabled) {
-                execution_state[cpu].reschedule_pending = true;
+            if (atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0) {
+                atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 1);
                 process_test_evidence_record_deferred_request();
             }
             process_run_unlock(guard);
@@ -7533,8 +7544,8 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
         }
         let allowed: bool = kernel_process_cpu_allows_slot(guard, here, slot);
         if (here == 0 || allowed) {
-            if (allowed == false && execution_state[cpu].scheduler_enabled) {
-                execution_state[cpu].reschedule_pending = true;
+            if (allowed == false && atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0) {
+                atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 1);
                 process_test_evidence_record_deferred_request();
             }
             process_run_unlock(guard);
@@ -7545,8 +7556,8 @@ fn kernel_process_migrate_current(pending: sink SyscallMigrationPermit[process],
         el0_context_retry_syscall(frame);
         scheduled_process_record_live_locked(guard, current).saved_sp = frame_ref_address(frame);
         execution_current_set_live(guard, cpu, false);
-        execution_state[cpu].scheduler_enabled = false;
-        execution_state[cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0);
         process_run_unlock(guard);
         return SyscallMigrationCommit::Departed(span);
     }
@@ -8118,8 +8129,8 @@ private fn kernel_process_secondary_start_reserved(
                 }
                 execution_current_set_handle(guard, execution_cpu, to);
                 execution_current_set_live(guard, execution_cpu, true);
-                execution_state[execution_cpu].scheduler_enabled = true;
-                execution_state[execution_cpu].reschedule_pending = false;
+                atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 1);
+                atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
                 timer_tick_rearm();
                 workload_busy_note_selected_locked(
                     guard, scheduled_process_pid_of_handle(to));
@@ -8247,7 +8258,8 @@ private fn kernel_process_idle_starvation_note(
 // A per-CPU store (#981): a single preempt_off region carries the same
 // CPU authority from publication to release, and its body cannot block.
 struct per_cpu ProcessClaim {
-    private pid: usize;
+    // A cell: a stop request that lands inside the window reads it (#2182).
+    private pid: AtomicWord;
 }
 
 private let mut kernel_process_claim: [ProcessClaim; KERNEL_MAX_CORES];
@@ -8259,16 +8271,16 @@ private let mut kernel_process_claim: [ProcessClaim; KERNEL_MAX_CORES];
 private linear view ProcessClaimHeld[claim: usize];
 
 private fn kernel_process_claim_begin(cpu: CpuHere, pid: usize) -> ProcessClaimHeld[0] {
-    kernel_process_claim[cpu].pid = pid;
+    atomic_word_store_relaxed(&kernel_process_claim[cpu].pid, pid);
     return view ProcessClaimHeld[0];
 }
 
 private fn kernel_process_claim_end(cpu: CpuHere, claim: sink ProcessClaimHeld[0]) {
-    kernel_process_claim[cpu].pid = 0;
+    atomic_word_store_relaxed(&kernel_process_claim[cpu].pid, 0);
 }
 
 fn kernel_process_claimed_pid_or_zero() -> usize {
-    preempt_off (cpu) { return kernel_process_claim[cpu].pid; }
+    preempt_off (cpu) { return atomic_word_load_relaxed(&kernel_process_claim[cpu].pid); }
 }
 
 // Called by a secondary CPU's architectural idle loop. Idle means no admitted
@@ -9395,13 +9407,15 @@ must_use variant TimerSwitch {
     ToIdle;
 }
 
-fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel::El0])
-        -> TimerSwitch !{interrupt} {
+// GitHub issue #2182: `proof` says that the tick interrupted no preempt_off
+// block, so what the switch writes cannot change under one.
+fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel::El0],
+        proof: borrow PreemptCountZero) -> TimerSwitch !{interrupt} {
     preempt_off (execution_cpu) {
-        if (execution_state[execution_cpu].scheduler_enabled == false) {
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].scheduler_enabled) == 0) {
             return TimerSwitch::Resume(current);
         }
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         kernel_process_spread_timer_enter(current);
         let ProcessRunningHere::Running(current_authority) = process_running_here() else {
             ProcessRunningHere::Idle => { return TimerSwitch::Resume(current); }
@@ -9426,7 +9440,7 @@ fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel:
                 }
             }
         }
-        if (kernel_process_tick_leave_excluded(current)) {
+        if (kernel_process_tick_leave_excluded(current, proof)) {
             return TimerSwitch::ToIdle;
         }
         return TimerSwitch::Resume(current);
@@ -9446,7 +9460,8 @@ fn kernel_process_timer_schedule(current: sink FrameRef[process, ExceptionLevel:
 // the Ready published below is immediately takeable, and the frame the
 // taker resumes is the one this entry saved.
 private fn kernel_process_tick_leave_excluded(
-        frame: borrow FrameRef[process, level]) -> bool !{changes_witness_ProcessCurrent, interrupt} {
+        frame: borrow FrameRef[process, level],
+        proof: borrow PreemptCountZero) -> bool !{changes_witness_ProcessCurrent, interrupt} {
     preempt_off (execution_cpu) {
         let guard = process_run_lock();
         if (execution_state[execution_cpu].current_live == false ||
@@ -9465,8 +9480,8 @@ private fn kernel_process_tick_leave_excluded(
         // Leave its root before it can run elsewhere, as every idle entry does.
         address_space_activate_boot_root();
         execution_current_set_live(guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         if (kernel_process_yield_handle(guard, outgoing) == false) {
             process_run_unlock(guard);
             kernel_invariant_stop_with_frame(frame);
@@ -9479,32 +9494,37 @@ private fn kernel_process_tick_leave_excluded(
 
 // GitHub issue #638 stage 8: whether this tick, taken at EL1, may switch away
 // from the frame. Only inside the scenario's window, and then only with the
-// count at zero: the consult is what the flip keeps.
+// count at zero: the consult is what the flip keeps. Zero carries the proof
+// that the switch asks for.
 fn kernel_process_el1_preempt_consult(
-        frame: borrow FrameRef[process, ExceptionLevel::El1]) -> bool !{interrupt, unsafe} {
+        frame: borrow FrameRef[process, ExceptionLevel::El1]) -> PreemptCount !{interrupt, unsafe} {
     let mut enabled: bool = false;
-    preempt_off (cpu) { enabled = execution_state[cpu].scheduler_enabled; }
-    if (enabled == false) { return false; }
+    preempt_off (cpu) { enabled = atomic_word_load_relaxed(&execution_state[cpu].scheduler_enabled) != 0; }
+    if (enabled == false) { return PreemptCount::Open; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => { return false; }
+        ProcessCurrentRead::Idle => { return PreemptCount::Open; }
     };
     let pid: usize = scheduled_process_pid_of_handle(current_task);
     if (el1_preempt_window_admits(pid, frame_return_address(frame)) == false) {
-        return false;
+        return PreemptCount::Open;
     }
-    if (preempt_count_zero_at(frame_ref_address(frame)) == false) {
-        el1_preempt_count_refused();
-        return false;
-    }
+    let PreemptCount::Zero(proof) = preempt_count_zero_at(frame_ref_address(frame)) else {
+        PreemptCount::Open => {
+            el1_preempt_count_refused();
+            return PreemptCount::Open;
+        }
+    };
     // GitHub issue #638 stage 9 (b): a tick that came through the posted-PMR
     // gap interrupted a masked path; switching away would freeze it masked,
     // which the El1 resume below stops on.
     if (irq_nest_interrupted_masked_here()) {
-        return false;
+        preempt_count_zero_end(proof);
+        return PreemptCount::Open;
     }
-    preempt_off (cpu) { execution_state[cpu].reschedule_pending = false; }
-    return true;
+    preempt_off (cpu) { atomic_word_store_relaxed(&execution_state[cpu].reschedule_pending, 0); }
+    return PreemptCount::Zero(proof);
 }
+
 
 // #638 stage 9 (c): /bin/protocol-trace's real window, opened for the
 // calling process and closed by the same, which then reports whether a tick
@@ -9627,13 +9647,13 @@ fn kernel_process_el1_preempt_scenario(target: usize) -> usize !{unsafe} {
 private fn kernel_process_syscall_return_schedule(current: borrow FrameRef[process, level],
         admission: FrameScheduleAdmission) -> FrameSwitch {
     preempt_off (execution_cpu) {
-        if (execution_state[execution_cpu].scheduler_enabled == false) {
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].scheduler_enabled) == 0) {
             return FrameSwitch::Stay;
         }
-        if (execution_state[execution_cpu].reschedule_pending == false) {
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].reschedule_pending) == 0) {
             return FrameSwitch::Stay;
         }
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         let ProcessRunningHere::Running(current_authority) = process_running_here() else {
             ProcessRunningHere::Idle => { return FrameSwitch::Stay; }
         };
@@ -9939,8 +9959,8 @@ private fn kernel_process_block_to_idle(
         }
         kernel_process_trace_handle(ProcessTraceBlock, from, from, trace_aux);
         execution_current_set_live(guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
         return true;
     }
 }
@@ -10167,7 +10187,7 @@ const PROCESS_CPU_TICKS_PER_SECOND: usize = 64;
 // and a stale handle read here would count as a recycled read.
 fn kernel_process_tick_charge(user: bool) !{interrupt, unsafe} {
     preempt_off (execution_cpu) {
-        if (execution_state[execution_cpu].scheduler_enabled == false) { return; }
+        if (atomic_word_load_relaxed(&execution_state[execution_cpu].scheduler_enabled) == 0) { return; }
         let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
             ProcessCurrentRead::Idle => {
                 return;
@@ -12778,8 +12798,11 @@ private fn kernel_process_probe_tick_masked(sp: usize) -> usize {
 // The frame address a tick resumes, 1 when it leaves for idle instead.
 private fn kernel_process_probe_tick_address(sp: usize) -> usize
         !{interrupt} {
-    let address: usize = match kernel_process_timer_schedule(
-            frame_ref_from_el0_entry(sp, kernel_process_entry_generation())) {
+    let frame = frame_ref_from_el0_entry(sp, kernel_process_entry_generation());
+    let proof: PreemptCountZero = frame_user_count_zero(frame);
+    let switched: TimerSwitch = kernel_process_timer_schedule(frame, proof);
+    preempt_count_zero_end(proof);
+    let address: usize = match switched {
         TimerSwitch::Resume(resumed) => { frame_ref_address(resumed) }
         TimerSwitch::Ordinary(target) => {
             process_ordinary_probe_reject(target);
@@ -15164,8 +15187,8 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
             execution_state[execution_cpu].deferred_reap_live = true;
         }
         execution_current_set_live(exit_guard, execution_cpu, false);
-        execution_state[execution_cpu].scheduler_enabled = false;
-        execution_state[execution_cpu].reschedule_pending = false;
+        atomic_word_store_relaxed(&execution_state[execution_cpu].scheduler_enabled, 0);
+        atomic_word_store_relaxed(&execution_state[execution_cpu].reschedule_pending, 0);
     }
     process_run_unlock(exit_guard);
     { let mut __running_result: ExitSwitch = ExitSwitch::Idle(preempt_span_for_resume(span)); return __running_result; }

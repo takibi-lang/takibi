@@ -573,6 +573,7 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/asid_contention_evidence.tkb \
 	kernel/kernel/ext2_mutation_contention_evidence.tkb \
 	kernel/kernel/cpu_authority.tkb \
+	kernel/kernel/user_count_zero.tkb \
 	kernel/kernel/spin_lock_class.tkb \
 	kernel/kernel/ext2_file_position.tkb \
 	kernel/kernel/file_lock.tkb \

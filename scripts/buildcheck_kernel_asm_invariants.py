@@ -642,6 +642,11 @@ def check_mutex_masks_before_taking(insns):
     irq_save = [text for _, text, fn in insns if fn == "irq_save"]
     irq_save_masks = (any("<irq_priority_mask_write>" in x for x in irq_save)
                       and any("DAIFSet" in x for x in irq_save))
+    # GitHub issue #2182: the save makes a linear guard first, in two inline
+    # functions that a debug build calls.
+    for inner in ("irq_mask_opened", "irq_mask_saved"):
+        if any("<%s>" % inner in x for x in saver):
+            saver = [text for _, text, fn in insns if fn == inner]
     if saver and not any("<disable_irq>" in x or "DAIFSet" in x
                          or ("<irq_save>" in x and irq_save_masks)
                          for x in saver):

@@ -299,13 +299,44 @@ private fn preempt_count_here() -> usize {
     return preempt_count_add(0);
 }
 
+// GitHub issue #2182: the proof that the code an interrupt took had no region
+// and no span open. The compiler knows it by its name: what an interrupt
+// reaches only through a parameter of this type cannot fall into a preempt_off
+// block, so a per-CPU field that only such code writes needs no mask. A
+// function that switches the process from an interrupt therefore takes one.
+// It takes no register and no storage. Its three mints are below, and
+// scripts/allowed_callers.tsv names who may call them.
+private linear view PreemptCountZero;
+
+must_use variant PreemptCount {
+    Open;
+    Zero(PreemptCountZero);
+}
+
 // GitHub issue #638 stage 8: the IRQ-return consult. A tick may switch away
 // from the frame it interrupted only when the stack that frame stands on has
 // no region and no span open. Masked, in the handler, so the answer cannot
 // move under it.
-fn preempt_count_zero_at(frame_sp: usize) -> bool !{interrupt} {
-    return preempt_count_at(frame_sp) == 0;
+fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt} {
+    if (preempt_count_at(frame_sp) != 0) { return PreemptCount::Open; }
+    return PreemptCount::Zero(view PreemptCountZero);
 }
+
+// The interrupted code was the user's, which opens no region of the kernel.
+// Its one caller takes a frame whose level was read from the saved status word
+// (frame_level in kernel/arch/@/kernel/frame_ref.tkb).
+inline fn preempt_count_zero_of_user() -> PreemptCountZero {
+    return view PreemptCountZero;
+}
+
+// The return hook of an interrupt whose tick switched takes the proof back: a
+// value that crosses assembly loses its type. Its one caller has found the
+// frame that this CPU's tick noted (el1_preempt_switch_take).
+inline fn preempt_count_zero_adopt() -> PreemptCountZero {
+    return view PreemptCountZero;
+}
+
+inline fn preempt_count_zero_end(proof: sink PreemptCountZero) {}
 
 // A blocking point's runtime check: nothing may block inside a region.
 // Called first by every function the kernel declares the leaves of

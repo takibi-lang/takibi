@@ -87,13 +87,10 @@ ref	kernel/arch/arm64/kernel/irq_finish.tkb	kernel_timer_tick_leave	fn	kernel/ar
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	uart_irq_after_eoi	fn	kernel/kernel/uart_irq_affinity.tkb
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	uart_irq_hang_poll	fn	kernel/kernel/uart_irq_affinity.tkb
 ref	kernel/arch/arm64/kernel/irq_finish.tkb	workload_profile_irq_exit	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameScheduleAdmission	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	FrameSwitch	type	kernel/kernel/process.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	IdleStackClean	type	kernel/kernel/cpu_authority.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	IrqResume	type	kernel/arch/arm64/kernel/gicv2.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	KernelActivity	type	kernel/kernel/process.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	LeveledFrame	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	ProcessSecondaryStart	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	TimerSwitch	type	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	address_space_backing_pool_init_before_secondary	fn	kernel/mm/address_space.tkb
@@ -103,11 +100,8 @@ ref	kernel/arch/arm64/kernel/secondary.tkb	disable_irq	fn	kernel/arch/arm64/boot
 ref	kernel/arch/arm64/kernel/secondary.tkb	el0_context_resume	fn	kernel/arch/arm64/kernel/user_entry_extern.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	el1_preempt_switch_note	fn	kernel/kernel/el1_preempt_scenario.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	enable_irq	fn	kernel/arch/arm64/boot/cpu.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	frame_level	fn	kernel/arch/arm64/kernel/frame_ref.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	frame_ref_address	fn	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	gic_pmu_core_enable	fn	kernel/platform/qemu/intc.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	gic_pmu_core_enable	fn	kernel/platform/rpi5/intc.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	idle_stack_clean_enter	fn	kernel/kernel/cpu_authority.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	kernel_activity_set	fn	kernel/kernel/process.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	kernel_cache_geometry_require	fn	kernel/init/boot_prologue.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	kernel_ext2_reclaim_idle_pass	fn	kernel/kernel/syscall.tkb
@@ -130,8 +124,6 @@ ref	kernel/arch/arm64/kernel/secondary.tkb	ordinary_resume_from_process	fn	kerne
 ref	kernel/arch/arm64/kernel/secondary.tkb	platform_fan_report_pass	fn	kernel/platform/qemu/fan_absent.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	platform_fan_report_pass	fn	kernel/platform/rpi5/fan.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	platform_irq_cpu_interface_init	fn	kernel/arch/arm64/kernel/gicv2.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	preempt_count_idle_reset	fn	kernel/kernel/cpu_authority.tkb
-ref	kernel/arch/arm64/kernel/secondary.tkb	preempt_span_resume	fn	kernel/kernel/cpu_authority.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	process_image_pool_init_before_secondary	fn	kernel/mm/process_image.tkb
 ref	kernel/arch/arm64/kernel/secondary.tkb	workload_profile_idle_enter	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/arch/arm64/kernel/timer.tkb	gic_timer_ppi_enable	fn	kernel/platform/qemu/timer_irq.tkb
@@ -440,9 +432,7 @@ ref	kernel/kernel/profile_samples.tkb	profile_session_sampling	fn	kernel/kernel/
 ref	kernel/kernel/profile_session.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/profile_session.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/profile_session.tkb	kernel_process_current_pid	fn	kernel/kernel/process.tkb
-ref	kernel/kernel/profile_timeline.tkb	irq_save	fn	kernel/arch/arm64/boot/cpu.tkb
 ref	kernel/kernel/profile_timeline.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
-ref	kernel/kernel/profile_timeline.tkb	mutex_irq_restore	fn	kernel/lib/pool_lock.tkb
 ref	kernel/kernel/protocol_trace.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/protocol_trace.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/kernel/protocol_trace.tkb	kernel_boot_log	fn	kernel/printk/log.tkb
@@ -589,8 +579,6 @@ ref	kernel/kernel/workload_evidence.tkb	kernel_syscall_process_slot	fn	kernel/ke
 ref	kernel/kernel/workload_evidence.tkb	kernel_workload_console_ddb_hold	fn	kernel/kernel/console_contention_evidence.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/kernel/workload_profile.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
-ref	kernel/kernel/workload_profile.tkb	irq_save	fn	kernel/arch/arm64/boot/cpu.tkb
-ref	kernel/kernel/workload_profile.tkb	mutex_irq_restore	fn	kernel/lib/pool_lock.tkb
 ref	kernel/lib/boot_once.tkb	boot_once_unwritten_stop	fn	kernel/init/boot_prologue.tkb
 ref	kernel/lib/diagnostic_ring.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/lib/diagnostic_ring.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
@@ -792,7 +780,6 @@ ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_pin_begin	fn	kernel/kernel/ni
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_pin_end	fn	kernel/kernel/nic_irq_affinity.tkb
 ref	kernel/platform/qemu/init.tkb	nic_irq_evidence_rotation_report	fn	kernel/kernel/nic_irq_affinity.tkb
 ref	kernel/platform/qemu/init.tkb	virtio_net_intid	fn	kernel/drivers/net/virtio_net.tkb
-ref	kernel/platform/qemu/intc.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/platform/qemu/intc.tkb	workload_profile_irq_enter	fn	kernel/kernel/workload_profile.tkb
 ref	kernel/platform/qemu/irq_source.tkb	FrameRef	type	kernel/arch/arm64/kernel/frame_ref.tkb
 ref	kernel/platform/qemu/irq_source.tkb	boot_once_get	fn	kernel/lib/boot_once.tkb
@@ -1088,10 +1075,7 @@ ref	kernel/printk/console_lock.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/printk/console_lock.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
 ref	kernel/printk/log.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/printk/log.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb
-ref	kernel/printk/log.tkb	irq_cpu_masked	fn	kernel/arch/arm64/boot/cpu.tkb
 ref	kernel/printk/log.tkb	kernel_process_cpu_stack_owner	fn	kernel/kernel/process.tkb
-ref	kernel/printk/log.tkb	mutex_irq_restore	fn	kernel/lib/pool_lock.tkb
-ref	kernel/printk/log.tkb	mutex_irq_save	fn	kernel/lib/pool_lock.tkb
 ref	kernel/printk/log_ring_trace.tkb	counter_read_ordered	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/printk/log_ring_trace.tkb	cpu_id	fn	kernel/platform/qemu/boot.tkb
 ref	kernel/printk/log_ring_trace.tkb	cpu_id	fn	kernel/platform/rpi5/boot.tkb

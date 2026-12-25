@@ -26,7 +26,9 @@ a read below a write can still see an earlier run's value (MoveCostOpen does).
 A use that is not `store[authority].field...` (an address, a whole element) is
 refused: it would carry the field out of what this list can see. The address of
 a `ClaimCell` field is admitted, and counts as a read and a write: the compiler
-lends its value only to who claimed it (kernel/lib/claim_cell.tkb).
+lends its value only to who claimed it (kernel/lib/claim_cell.tkb). The address
+of an `AtomicWord` field is admitted as the operand of a load or a store of the
+cell, and counts as that read or write (#2182).
 """
 
 import re
@@ -45,6 +47,8 @@ COLUMNS = ("store", "field", "verdict", "regions", "writers", "readers", "caller
 FUNCTION = function_header()
 STRUCT = re.compile(r"\bstruct\s+per_cpu\s+(\w+)\s*\{([^}]*)\}")
 CLAIM = re.compile(r"(\w+)\s*:\s*ClaimCell\(")
+CELL = re.compile(r"(\w+)\s*:\s*AtomicWord\b")
+CELL_USE = re.compile(r"\batomic_word_(load|store)(?:_relaxed)?\s*\(\s*$")
 FIELD = re.compile(r"(?:^|[;{\s])(?:private\s+)?(\w+)\s*:", re.M)
 GLOBAL = re.compile(r"\blet\s+mut\s+(\w+)\s*:\s*\[\s*(\w+)\s*;\s*KERNEL_MAX_CORES\s*\]")
 REGION = re.compile(r"\bpreempt_off\s*\(\s*\w+\s*\)\s*\{")
@@ -86,10 +90,11 @@ def scan_file(code):
     # A file that declares no per_cpu struct has no field and no store.
     if "per_cpu" not in code:
         return frozen_scan((), {}, ())
-    fields, claimed = set(), set()
+    fields, claimed, cells = set(), set(), set()
     for name, body in STRUCT.findall(code):
         fields.update((name, field) for field in FIELD.findall(body))
         claimed.update((name, field) for field in CLAIM.findall(body))
+        cells.update((name, field) for field in CELL.findall(body))
     types = {name for name, _ in fields}
     stores = {g: t for g, t in GLOBAL.findall(code) if t in types}
     uses = {}
@@ -119,7 +124,10 @@ def scan_file(code):
             index = bisect_right(start_offsets, match.start()) - 1
             function = starts[index][2] if index >= 0 else "<top level>"
             lent = bool(match.group(1)) and (element, field) in claimed
-            if field is None or (match.group(1) and not lent):
+            cell = None
+            if match.group(1) and (element, field) in cells:
+                cell = CELL_USE.search(body[max(0, match.start() - 64):match.start()])
+            if field is None or (match.group(1) and not lent and not cell):
                 line = body.count("\n", 0, match.start()) + 1
                 problems.append(f"line {line}: {store} is used other than as "
                                 f"{store}[authority].field")
@@ -134,8 +142,12 @@ def scan_file(code):
                     region = (function, start)
             entry = uses.setdefault((element, field), (set(), set(), set(), set()))
             entry[2].add(region)
-            if re.search(r"\breturn\s+$", body[max(0, match.start() - 16):match.start()]):
+            before = match.start() - len(cell.group(0)) if cell else match.start()
+            if re.search(r"\breturn\s+$", body[max(0, before - 16):before]):
                 entry[3].add(function)
+            if cell:
+                entry[0 if cell.group(1) == "store" else 1].add(function)
+                continue
             assign = match.group(4)
             stopped_destination = match.start() in stopped_destinations
             if assign or stopped_destination or lent:
@@ -247,7 +259,15 @@ def controls():
     cell = source.replace("x: usize;", "x: ClaimCell(T);").replace("g[c].x = 1;", "let p = &g[c].x;")
     if problems_of({"a": cell}, [dict(row, readers="get,put")]):
         sys.exit("ERROR per-cpu-carried-fields: control: the address of a claim cell was refused")
+    word = (source.replace("x: usize;", "x: AtomicWord;")
+            .replace("g[c].x = 1;", "atomic_word_store_relaxed(&g[c].x, 1);")
+            .replace("return g[c].x;", "return atomic_word_load_relaxed(&g[c].x);"))
+    if problems_of({"a": word}, [row]):
+        sys.exit("ERROR per-cpu-carried-fields: control: a cell's load and store were not counted")
     cases = {
+        "cell lent": ({"a": word + "fn o() { preempt_off (c) { take(&g[c].x); } }\n"}, [row]),
+        "new cell writer": ({"a": word + "fn o() { preempt_off (c) { atomic_word_store(&g[c].x, 1); } }\n"}, [row]),
+        "new caller of a returning cell reader": ({"a": word + "fn o() -> usize { return get(); }\n"}, [row]),
         "claim cell not counted": ({"a": cell}, [row]),
         "new stopped writer": ({"a": stopped}, [row]),
         "no row": ({"a": source}, []),
@@ -265,7 +285,7 @@ def controls():
     for label, (texts, rows) in cases.items():
         if not problems_of(texts, rows):
             sys.exit(f"ERROR per-cpu-carried-fields: control '{label}' was not refused")
-    return len(cases) + 4
+    return len(cases) + 5
 
 
 def main():

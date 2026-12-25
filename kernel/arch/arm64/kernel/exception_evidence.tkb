@@ -2830,8 +2830,8 @@ private fn kernel_ddb_enter_stopped(
         guarded_ref(stopped_world, ddb_state.snapshot).esr_el1 = mrs_esr_el1();
         guarded_ref(stopped_world, ddb_state.snapshot).far_el1 = mrs_far_el1();
     }
-    guarded_ref(stopped_world, ddb_state.snapshot).scheduler_enabled = kernel_process_ddb_scheduler_enabled(stopped_world, cpu_here_index(exception_cpu_here()));
-    guarded_ref(stopped_world, ddb_state.snapshot).reschedule_pending = kernel_process_ddb_reschedule_pending(stopped_world, cpu_here_index(exception_cpu_here()));
+    guarded_ref(stopped_world, ddb_state.snapshot).scheduler_enabled = kernel_process_ddb_scheduler_enabled(exception_cpu_here());
+    guarded_ref(stopped_world, ddb_state.snapshot).reschedule_pending = kernel_process_ddb_reschedule_pending(exception_cpu_here());
     guarded_ref(stopped_world, ddb_state.snapshot).frame_sp = frame_sp;
     if (kernel_process_stopped_metadata_busy(stopped_world)) {
         ddb_puts("ddb: process metadata unavailable reason=pool-busy\n");

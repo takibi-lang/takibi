@@ -22,6 +22,7 @@
 use "kernel/arch/@/kernel/timer.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/lib/pool_lock.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/printk/number.tkb";
 

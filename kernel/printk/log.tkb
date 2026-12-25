@@ -32,6 +32,7 @@ use "kernel/arch/@/kernel/console.tkb";
 use "kernel/kernel/cpu_authority.tkb";
 use "kernel/kernel/task_mutex_wait.tkb";
 use "kernel/lib/occupancy.tkb";
+use "kernel/lib/pool_lock.tkb";
 
 // GitHub issue #613 (docs/LOG_RING_DESIGN.md, option B): the retained ring is
 // fixed slots with one state word each, written through a reservation token

@@ -10331,7 +10331,15 @@ fn kernel_irq_return_complete(frame_sp: usize) !{unsafe} {
 // switched. Then it is a switch like any other: the outgoing stack is released
 // here, and the incoming frame gets what el0_irq_entry's return gives it.
 fn kernel_irq_el1_return_complete(frame_sp: usize) !{unsafe} {
-    if (el1_preempt_switch_take(frame_sp) == false) { return; }
+    match el1_preempt_switch_take(frame_sp) {
+        PreemptCount::Open => {}
+        PreemptCount::Zero(proof) => { kernel_irq_el1_switched_complete(proof, frame_sp); }
+    }
+}
+
+private inline fn kernel_irq_el1_switched_complete(proof: sink PreemptCountZero,
+                                                   frame_sp: usize) !{unsafe} {
+    preempt_count_zero_end(proof);
     kernel_irq_return_complete(frame_sp);
 }
 

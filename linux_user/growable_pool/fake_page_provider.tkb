@@ -102,6 +102,10 @@ private let mut fake_state: [FakePageState; 1];
 struct cpu_authority FakeCpu { private id: {0..<1 as usize}; }
 private(report_uart) fn preempt_off_enter() -> FakeCpu { let mut cpu: FakeCpu = { 0 }; return cpu; }
 private(report_uart) fn preempt_off_exit() {}
+// The real provider holds its lock, which masks interrupts, around what is
+// below. A host program takes none, so this only says so to the compiler:
+// intrusive_pool has an `interrupt` function that reaches the pool (#2182).
+private fn fake_irq_mask() !{masks_irq} {}
 
 
 linear struct PageOwner[page: usize] {
@@ -121,6 +125,7 @@ fn page_owner_new(index: {0..<PAGE_COUNT as usize},
 }
 
 fn page_allocator_init() {
+    fake_irq_mask();
     preempt_off (cpu) {
         for i: usize in 0..<PAGE_COUNT {
             fake_state[cpu].generation[i] = 0;
@@ -134,6 +139,7 @@ fn page_allocator_init() {
 
 private fn fake_page_claim(index: {0..<PAGE_COUNT as usize},
                            owner: PageOwnerTag) -> usize {
+    fake_irq_mask();
     preempt_off (cpu) {
         let generation: usize = fake_state[cpu].last_generation + 1;
         fake_state[cpu].last_generation = generation;
@@ -159,6 +165,7 @@ enum PageOwnerTag: u8 {
 }
 
 fn page_alloc(owner: PageOwnerTag) -> PageAllocResult {
+    fake_irq_mask();
     preempt_off (cpu) {
         for i: usize in 0..<PAGE_COUNT {
             if (fake_state[cpu].generation[i] == 0) {
@@ -190,6 +197,7 @@ fn page_owner_transfer_index(owner: sink PageOwner[page])
 // plain-physical-address argument. Added for GitHub issue #346, the first
 // caller that ever gives a page back.
 fn page_transferred_release_physical(physical: usize) !{unsafe} {
+    fake_irq_mask();
     preempt_off (cpu) {
         let base: usize = unsafe { (fake_pages as *u8) as usize };
         let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
@@ -224,6 +232,7 @@ fn page_bytes(owner: borrow PageOwner[page]) -> [u8; PAGE_SIZE..] @ page !{unsaf
 }
 
 fn page_allocator_live_count() -> usize {
+    fake_irq_mask();
     preempt_off (cpu) {
         return fake_state[cpu].live;
     }
@@ -237,6 +246,7 @@ fn page_allocator_live_count() -> usize {
 // that answered loosely would let the prototype pass a check the kernel
 // fails.
 fn page_owner_tag_at(address: usize) -> PageOwnerTag !{unsafe} {
+    fake_irq_mask();
     preempt_off (cpu) {
         let base: usize = unsafe { (fake_pages as *u8) as usize };
         let pool_bytes: usize = PAGE_SIZE * PAGE_COUNT;
@@ -312,6 +322,7 @@ private fn page_run_owner_new(index: {0..<PAGE_COUNT as usize}, count: usize,
 
 // Is a run of `count` pages starting at `start` entirely free?
 private fn fake_page_run_is_free(start: usize, count: usize) -> bool {
+    fake_irq_mask();
     preempt_off (cpu) {
         if (start + count > PAGE_COUNT) { return false; }
         for i: usize in 0..<PAGE_COUNT {
@@ -337,6 +348,7 @@ fn page_alloc_contiguous(count: usize, owner: PageOwnerTag)
 
 private fn fake_page_run_alloc(count: usize, align_pages: usize,
                                owner: PageOwnerTag) -> PageRunAllocResult {
+    fake_irq_mask();
     preempt_off (cpu) {
         if (count == 0 || align_pages == 0 || count > PAGE_COUNT) {
             return PageRunAllocResult::OutOfMemory;
@@ -405,6 +417,7 @@ fn page_run_transferred_release_physical(physical: usize, count: usize)
 }
 
 private fn fake_page_run_release(start: usize, count: usize) !{unsafe} {
+    fake_irq_mask();
     preempt_off (cpu) {
         for i: usize in 0..<PAGE_COUNT {
             if (i >= start && i < start + count) {

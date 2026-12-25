@@ -174,7 +174,7 @@ WINDOWS = {
     "705": {
         "spin": None,
         "check": [("kernel/process.tkb",
-                   "    if (kernel_process_tick_leave_excluded(current)) {\n",
+                   "    if (kernel_process_tick_leave_excluded(current, proof)) {\n",
                    "    if (false) {\n")],
     },
     # GitHub issue #609: a peer published its process Blocked in wait4 and
@@ -544,8 +544,8 @@ WINDOWS["1626-no-idle-reclaim"] = {
 WINDOWS["638-no-consult"] = {
     "spin": None,
     "check": ("kernel/process.tkb",
-              "    if (preempt_count_zero_at(frame_ref_address(frame)) == false) {\n        el1_preempt_count_refused();",
-              "    if (preempt_count_zero_at(frame_ref_address(frame)) == false && false) {\n        el1_preempt_count_refused();"),
+              "    let PreemptCount::Zero(proof) = preempt_count_zero_at(frame_ref_address(frame)) else {",
+              "    let PreemptCount::Zero(proof) = PreemptCount::Zero(preempt_count_zero_adopt()) else {"),
 }
 
 # On-demand value-domain control for the scheduler's real PID0 publication

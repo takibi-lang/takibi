@@ -32,6 +32,8 @@ use "kernel/lib/wall_clock.tkb";
 use "kernel/kernel/stall_probe.tkb";
 use "kernel/kernel/online_cores.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/kernel/cpu_authority.tkb";
+use "kernel/kernel/user_count_zero.tkb";
 use "kernel/arch/arm64/kernel/timer.tkb";
 
 // Which core today's platform wrapper starts. The common path below accepts
@@ -245,6 +247,14 @@ fn kernel_idle_tick_reenter() {
     kernel_idle_loop(clean);
 }
 
+// GitHub issue #2182: the switch away from a kernel path. What it writes cannot
+// change under a preempt_off block, because `proof` says that none was open.
+private fn kernel_tick_switch(frame: borrow FrameRef[process, ExceptionLevel::El1],
+        proof: sink PreemptCountZero) -> FrameSwitch !{interrupt} {
+    preempt_count_zero_end(proof);
+    return kernel_process_schedule(frame, FrameScheduleAdmission::Generic);
+}
+
 // The one timer-tick entry for every core (GitHub issues #447, #775, #932).
 // Each platform rearms the timer before it (irq_timer_clear, GitHub issue
 // #774), acknowledges its own GIC source after this returns and then
@@ -270,25 +280,31 @@ fn kernel_tick(frame: sink FrameRef[process, level])
         LeveledFrame::El0(user_frame) => {
             kernel_stack_guard_check_interrupt();  // issue #375
             kernel_process_tick_charge(true);
-            return kernel_process_timer_schedule(user_frame);
+            let proof: PreemptCountZero = frame_user_count_zero(user_frame);
+            let switched: TimerSwitch = kernel_process_timer_schedule(user_frame, proof);
+            preempt_count_zero_end(proof);
+            return switched;
         }
         LeveledFrame::El1(kernel_frame) => {
             kernel_process_tick_charge(false);
             // GitHub issue #638 stage 8: the IRQ-return consult.
-            if (kernel_process_el1_preempt_consult(kernel_frame)) {
-                match kernel_process_schedule(kernel_frame, FrameScheduleAdmission::Generic) {
-                    FrameSwitch::Stay => {}
-                    FrameSwitch::Switch(switched) => {
-                        let (next, span) = switched;
-                        el1_preempt_switch_note(frame_ref_address(next));
-                        // Its span ends at this entry's after_switch.
-                        preempt_span_resume(span);
-                        return TimerSwitch::Resume(next);
-                    }
-                    FrameSwitch::Ordinary(switched) => {
-                        let (next, span) = switched;
-                        preempt_span_resume(span);
-                        return TimerSwitch::Ordinary(next);
+            match kernel_process_el1_preempt_consult(kernel_frame) {
+                PreemptCount::Open => {}
+                PreemptCount::Zero(proof) => {
+                    match kernel_tick_switch(kernel_frame, proof) {
+                        FrameSwitch::Stay => {}
+                        FrameSwitch::Switch(switched) => {
+                            let (next, span) = switched;
+                            el1_preempt_switch_note(frame_ref_address(next));
+                            // Its span ends at this entry's after_switch.
+                            preempt_span_resume(span);
+                            return TimerSwitch::Resume(next);
+                        }
+                        FrameSwitch::Ordinary(switched) => {
+                            let (next, span) = switched;
+                            preempt_span_resume(span);
+                            return TimerSwitch::Ordinary(next);
+                        }
                     }
                 }
             }
