@@ -550,17 +550,12 @@ WINDOWS["638-no-consult"] = {
 
 # On-demand value-domain control for the scheduler's real PID0 publication
 # probe. The ordinary boot is the positive run; this restores the old zero
-# discriminator at the actual current/stack readers, not a parallel helper.
+# discriminator in the one decoder of the current/stack readers.
 WINDOWS["638-zero-pid"] = {
     "spin": None,
-    "check": [
-        ("kernel/process.tkb",
-         "if (guarded_ref(guard, execution_observation.current_live)[core])",
-         "if (guarded_ref(guard, execution_observation.current_pid)[core] != 0)"),
-        ("kernel/process.tkb",
-         "if (guarded_ref(guard, execution_observation.stack_live)[core])",
-         "if (guarded_ref(guard, execution_observation.stack_pid)[core] != 0)"),
-    ],
+    "check": ("kernel/process.tkb",
+              "    if (word == 0) { return none; }\n",
+              "    if (word <= 1) { return none; }\n"),
 }
 
 # GitHub issue #1211: the RX interrupt has echoed a line end, and its resume

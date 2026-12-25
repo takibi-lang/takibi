@@ -1144,9 +1144,7 @@ fn kernel_world_stop_serve(frame: borrow FrameRef[process, level]) !{nmi, unsafe
     kernel_ddb_stopped_root_publish(cpu,
         frame_ref_address(frame),
         kernel_process_claimed_pid_or_zero());
-    kernel_process_execution_stop_publish(cpu);
     world_stop_interrupt_hold();
-    kernel_process_execution_stop_retire(cpu);
     kernel_ddb_stopped_root_retire(cpu);
     // GitHub issue #497: a profile session DDB started or stopped while
     // this core was held arms or disarms this core's own counter.
@@ -2805,7 +2803,6 @@ private fn kernel_ddb_enter_stopped(
         stopped_world: borrow MachineStopped[&kernel_world_stop],
         frame_sp: usize, entry_kind: usize, entry_source: usize)
         !{interrupt, unsafe} {
-    kernel_process_execution_stop_publish(exception_cpu_here());
     atomic_word_store(&ddb_snapshot_published_sequence, 0);
     guarded_ref(stopped_world, ddb_state.snapshot).sequence = guarded_ref(stopped_world, ddb_state.snapshot).sequence + 1;
     // The logical core, not MPIDR: RPi5 numbers cores in Aff1 and keeps Aff0
@@ -3182,7 +3179,6 @@ fn kernel_ddb_enter(frame_sp: usize, entry_kind: usize, entry_source: usize)
         MachineStopResult::Complete(stopped_world) => {
             kernel_ddb_enter_stopped(
                 stopped_world, frame_sp, entry_kind, entry_source);
-            kernel_process_execution_stop_retire(exception_cpu_here());
             machine_stop_release(stopped_world, &kernel_world_stop);
         }
     }

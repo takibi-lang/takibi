@@ -1551,18 +1551,8 @@ fn kernel_activity_here() -> KernelActivity {
 fn kernel_process_cpu_current_pid(
         stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    match execution_stop_read(stopped, core) {
-        ExecutionStopRead::Missing => { return 0; }
-        ExecutionStopRead::Present(words) => {
-            if (words.current_live == false) { return 0; }
-            match execution_stop_pid(stopped, words.current_slot, words.current_generation) {
-                ExecutionStopPid::Missing => { return 0; }
-                ExecutionStopPid::Busy => { return 0; }
-                ExecutionStopPid::Stale => { return 0; }
-                ExecutionStopPid::Found(pid) => { return pid; }
-            }
-        }
-    }
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.current[core]), 0);
 }
 
 // Who stands on this CPU's stack, as a word only ever compared: the record's
@@ -1576,18 +1566,8 @@ fn kernel_process_cpu_stack_owner(cpu: CpuHere) -> usize {
 fn kernel_process_cpu_stack_pid(
         stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    match execution_stop_read(stopped, core) {
-        ExecutionStopRead::Missing => { return 0; }
-        ExecutionStopRead::Present(words) => {
-            if (words.stack_live == false) { return 0; }
-            match execution_stop_pid(stopped, words.stack_slot, words.stack_generation) {
-                ExecutionStopPid::Missing => { return 0; }
-                ExecutionStopPid::Busy => { return 0; }
-                ExecutionStopPid::Stale => { return 0; }
-                ExecutionStopPid::Found(pid) => { return pid; }
-            }
-        }
-    }
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.stack[core]), 0);
 }
 
 // The oops record keeps words, not enums, because it is a retained layout
@@ -5554,182 +5534,89 @@ struct per_cpu ExecutionState {
 
 private let mut execution_state: [ExecutionState; KERNEL_MAX_CORES];
 
-// A stop entry copies opaque handles through their public scalar accessors
-// on their owning CPU. Complete-stop readers inspect only these scalar words,
-// then validate the retained pool generation before reading a process record.
-// This is stop-time diagnostic storage, not the always-on trace publication.
-struct ExecutionStopWords {
-    private current_slot: usize;
-    private current_generation: usize;
-    private stack_slot: usize;
-    private stack_generation: usize;
-    private current_live: bool;
-    private stack_live: bool;
-}
-struct per_cpu ExecutionStopCell {
-    private words: ExecutionStopWords;
-    private held: bool;
-}
-private let mut execution_stop: [ExecutionStopCell; KERNEL_MAX_CORES];
-
-fn kernel_process_execution_stop_publish(cpu: CpuHere) {
-    let mut words: ExecutionStopWords = {
-        region_held_address(execution_state[cpu].current_handle.pool_index),
-        region_held_generation(execution_state[cpu].current_handle.pool_index),
-        region_held_address(execution_state[cpu].stack_handle.pool_index),
-        region_held_generation(execution_state[cpu].stack_handle.pool_index),
-        execution_state[cpu].current_live, execution_state[cpu].stack_live
-    };
-    execution_stop[cpu].words = words;
-    execution_stop[cpu].held = true;
-}
-
-fn kernel_process_execution_stop_retire(cpu: CpuHere) {
-    execution_stop[cpu].held = false;
-}
-
-must_use variant ExecutionStopRead {
-    Missing;
-    Present(ExecutionStopWords);
-}
-
-private fn execution_stop_read(stopped: borrow MachineStopped[&kernel_world_stop],
-        core: {0..<KERNEL_MAX_CORES as usize}) -> ExecutionStopRead {
-    if (stopped_read(stopped, execution_stop[core].held) == false) {
-        return ExecutionStopRead::Missing;
-    }
-    let mut words: ExecutionStopWords = {
-        stopped_read(stopped, execution_stop[core].words.current_slot),
-        stopped_read(stopped, execution_stop[core].words.current_generation),
-        stopped_read(stopped, execution_stop[core].words.stack_slot),
-        stopped_read(stopped, execution_stop[core].words.stack_generation),
-        stopped_read(stopped, execution_stop[core].words.current_live),
-        stopped_read(stopped, execution_stop[core].words.stack_live)
-    };
-    return ExecutionStopRead::Present(words);
-}
-
-must_use variant ExecutionStopPid {
-    Missing;
-    Busy;
-    Stale;
-    Found(usize);
-}
-
-private fn execution_stop_pid(stopped: borrow MachineStopped[&kernel_world_stop],
-        address: usize, generation: usize) -> ExecutionStopPid {
-    if (atomic_word_load(&scheduled_process_pool_ready) == 0) {
-        return ExecutionStopPid::Missing;
-    }
-    if (region_pool_lock_contended_hint(&scheduled_process_pool)) {
-        return ExecutionStopPid::Busy;
-    }
-    let occupant: usize = region_pool_generation_unproven__ProcessRecord(
-        &scheduled_process_pool, address);
-    if (occupant == 0 || occupant != generation) { return ExecutionStopPid::Stale; }
-    // The scalar address came from a RegionHeld and was revalidated against
-    // this stopped allocation. Re-enter only the existing stopped inspection.
-    match scheduled_process_record_stopped(stopped, stopped, process_slot_from_pool(address)) {
-        ProcessRecordStopped::Absent => { return ExecutionStopPid::Stale; }
-        ProcessRecordStopped::Present(inspected) => {
-            let record = scheduled_process_stopped_transfer(inspected, stopped);
-            let pid: usize = process_fixed_pid(&record.fixed);
-            scheduled_process_stopped_view_drop(inspected);
-            return ExecutionStopPid::Found(pid);
-        }
-    }
-}
-
 // GitHub issue #1929 (#1841 slice 6c, maintainer decision (b)): the pid whose
 // kernel stack holds a stopped peer's world-stop frame, read by the
 // inspecting CPU with the world stopped. The peer used to compute it in its
-// `nmi` root through process_pool_lock; this reads the stack words that peer
-// published (kernel_process_execution_stop_publish) and the stopped pool
-// instead, so the nmi root takes no lock. 0 when absent, busy, stale, or the
-// frame is not within that process's stack (kernel_process_frame_belongs_to).
+// `nmi` root through process_pool_lock; this finds the record of the pid that
+// the peer's scheduler published, so the nmi root takes no lock. 0 when
+// absent, busy, stale, or the frame is not within that process's stack
+// (kernel_process_frame_belongs_to).
 fn kernel_process_stopped_frame_pid(
         stopped: borrow MachineStopped[&kernel_world_stop],
         core: {0..<KERNEL_MAX_CORES as usize}, frame_sp: usize) -> usize {
-    match execution_stop_read(stopped, core) {
-        ExecutionStopRead::Missing => { return 0; }
-        ExecutionStopRead::Present(words) => {
-            if (words.stack_live == false) { return 0; }
-            if (atomic_word_load(&scheduled_process_pool_ready) == 0) { return 0; }
-            if (region_pool_lock_contended_hint(&scheduled_process_pool)) { return 0; }
-            let occupant: usize = region_pool_generation_unproven__ProcessRecord(
-                &scheduled_process_pool, words.stack_slot);
-            if (occupant == 0 || occupant != words.stack_generation) { return 0; }
-            match scheduled_process_record_stopped(stopped, stopped,
-                                                   process_slot_from_pool(words.stack_slot)) {
-                ProcessRecordStopped::Absent => { return 0; }
-                ProcessRecordStopped::Present(inspected) => {
-                    let record = scheduled_process_stopped_transfer(inspected, stopped);
-                    let pid: usize = process_fixed_pid(&record.fixed);
-                    let run: usize = process_fixed_stack_run(&record.fixed);
-                    scheduled_process_stopped_view_drop(inspected);
-                    if (kernel_stack_run_usable(run) == false) { return 0; }
-                    let bottom: usize = run + KERNEL_PROCESS_STACK_SIZE;
-                    let top: usize = run + KERNEL_STACK_RUN_BYTES;
-                    if (frame_sp < bottom || frame_sp >= top ||
-                        top - frame_sp < EXC_CONTEXT_SIZE) { return 0; }
-                    return pid;
-                }
-            }
+    let pid: usize = kernel_process_cpu_stack_pid(stopped, core);
+    let ProcessSlotForPidResult::Found(slot) =
+            scheduled_process_slot_for_pid_stopped(stopped, pid) else {
+        ProcessSlotForPidResult::Missing => { return 0; }
+    };
+    match scheduled_process_record_stopped(stopped, stopped, slot) {
+        ProcessRecordStopped::Absent => { return 0; }
+        ProcessRecordStopped::Present(inspected) => {
+            let record = scheduled_process_stopped_transfer(inspected, stopped);
+            let run: usize = process_fixed_stack_run(&record.fixed);
+            scheduled_process_stopped_view_drop(inspected);
+            if (kernel_stack_run_usable(run) == false) { return 0; }
+            let bottom: usize = run + KERNEL_PROCESS_STACK_SIZE;
+            let top: usize = run + KERNEL_STACK_RUN_BYTES;
+            if (frame_sp < bottom || frame_sp >= top ||
+                top - frame_sp < EXC_CONTEXT_SIZE) { return 0; }
+            return pid;
         }
     }
 }
 
-// Cross-CPU trace observation is a PID-only publication, not CPU authority.
-// The same run hold changes the owning CPU's placement and its published PID.
-// Publication consistency rests on the closed writer set below, not on per_cpu
-// typing alone. Publication is maintained even while tracing is inactive:
-// a live handle publication performs a pooled PID lookup, and separate
-// handle/live updates may publish twice. Its cost belongs in the RPi5
-// measurement; it is not an inactive-trace fast path.
-// PID 0 is the live boot thread, so absence has its own bit.
-// BSS initializes every core's live bits false, including inactive cores.
-struct ExecutionObservation {
-    private current_pid: [usize; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
-    private stack_pid: [usize; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
-    private current_live: [bool; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
-    private stack_live: [bool; KERNEL_MAX_CORES] guarded_by(scheduled_process_run_lock);
+// What another CPU may read of this CPU's placement: for the current process
+// and for the owner of the physical stack, one word each, the PID plus one,
+// or 0 for none. PID 0 is the live boot thread, so absence is not PID 0, and
+// BSS says none for every core, including inactive ones.
+//
+// One word is one publication, so no reader sees half of a change: not the
+// protocol trace, and not the debugger, whose stop request is above the
+// interrupt mask and may come between any two instructions of the code that
+// holds the run lock (GitHub issue #2562). The handle and its live bit are
+// several words, so the stop request does not read those.
+//
+// The setters below are the closed writer set, under the run lock. They
+// publish also while tracing is inactive: a live handle costs a pooled PID
+// lookup, and separate handle/live updates may publish twice. Its cost belongs
+// in the RPi5 measurement; it is not an inactive-trace fast path.
+struct no_copy ExecutionObservation {
+    private current: [AtomicWord; KERNEL_MAX_CORES];
+    private stack: [AtomicWord; KERNEL_MAX_CORES];
 }
 private let mut execution_observation: ExecutionObservation;
+
+private inline fn execution_shown_pid(word: usize, none: usize) -> usize {
+    if (word == 0) { return none; }
+    return word - 1;
+}
 
 private fn execution_observed_current_pid(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (guarded_ref(guard, execution_observation.current_live)[core]) {
-        return guarded_ref(guard, execution_observation.current_pid)[core];
-    }
-    return PROTOCOL_TRACE_NONE;
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.current[core]), PROTOCOL_TRACE_NONE);
 }
 
 private fn execution_observed_stack_pid(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         core: {0..<KERNEL_MAX_CORES as usize}) -> usize {
-    if (guarded_ref(guard, execution_observation.stack_live)[core]) {
-        return guarded_ref(guard, execution_observation.stack_pid)[core];
-    }
-    return PROTOCOL_TRACE_NONE;
+    return execution_shown_pid(
+        atomic_word_load_relaxed(&execution_observation.stack[core]), PROTOCOL_TRACE_NONE);
 }
 
 private fn execution_current_publish(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere) {
     let index: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
-    let mut pid: usize = 0;
-    if (execution_state[cpu].current_live) {
-        pid = scheduled_process_pid_of_handle(execution_state[cpu].current_handle);
-    }
-    guarded_ref(guard, execution_observation.current_pid)[index] = pid;
-    guarded_ref(guard, execution_observation.current_live)[index] =
-        execution_state[cpu].current_live;
+    let mut shown: usize = 0;
     // GitHub issue #638 R2 (D26, E4): the owner tag a TaskMutex waiter
     // compares, published where current changes.
     let mut tag: usize = 0;
     if (execution_state[cpu].current_live) {
+        shown = scheduled_process_pid_of_handle(execution_state[cpu].current_handle) + 1;
         tag = process_task_mutex_tag_of(execution_state[cpu].current_handle);
     }
+    atomic_word_store_relaxed(&execution_observation.current[index], shown);
     task_mutex_cpu_owner_publish(index, tag);
 }
 
@@ -5752,13 +5639,11 @@ fn kernel_process_task_mutex_tag() -> usize {
 private fn execution_stack_publish(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         cpu: CpuHere) {
     let index: {0..<KERNEL_MAX_CORES as usize} = cpu_here_index(cpu);
-    let mut pid: usize = 0;
+    let mut shown: usize = 0;
     if (execution_state[cpu].stack_live) {
-        pid = scheduled_process_pid_of_handle(execution_state[cpu].stack_handle);
+        shown = scheduled_process_pid_of_handle(execution_state[cpu].stack_handle) + 1;
     }
-    guarded_ref(guard, execution_observation.stack_pid)[index] = pid;
-    guarded_ref(guard, execution_observation.stack_live)[index] =
-        execution_state[cpu].stack_live;
+    atomic_word_store_relaxed(&execution_observation.stack[index], shown);
 }
 
 private fn execution_current_set_handle(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],

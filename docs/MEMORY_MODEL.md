@@ -293,7 +293,22 @@ The state of the interrupt mask itself (`irq_pmr` in
 `kernel/arch/arm64/boot/cpu.tkb`) cannot be protected by the mask. It is made of
 cells, and the reason is written there.
 
-**What P4 trusts.**
+**P5. A mask does not stop an `nmi` function** (#2562). A plain per-CPU field
+that an `nmi` function reaches is used by `nmi` functions only, or nobody writes
+it. The compiler refuses every other access of the field, masked or not and
+with or without the proof, where one of the two writes. The repair is a cell.
+Values that must agree go into one cell: an `nmi` function that comes between two
+stores cannot wait for the second one, because the writer is the code under it.
+
+The debugger's stop request is such a function. It read the scheduler's two
+handles and their live bits. Address, generation and live bit of a handle must
+agree, and it could find a new generation beside an old address; the generation
+check then refused the handle, and the debugger showed no process. The
+scheduler now publishes one word for each of the two processes, the PID plus one
+(`ExecutionObservation` in `kernel/kernel/process.tkb`), and the stop request
+reads neither. The debugger reads the words when the machine has stopped.
+
+**What P4 and P5 trust.**
 
 - Which functions an interrupt enters: those declared `interrupt`, and the
   parts of an exception entry that has one. The trap function of riscv32 serves
@@ -302,9 +317,15 @@ cells, and the reason is written there.
 - The three places that make the proof, assembly and `extern fn`.
 - That a function declared `irq_masking_guard`, `masks_irq` or
   `restores_saved_irq` does what it says.
-- An `nmi` function. A mask does not stop it. The stop request of the debugger
-  is one, and it reads four fields that the scheduler writes under its lock. The
-  debugger checks the pool generation before it uses them.
+- That one `nmi` function does not interrupt another. The kernel has one case: the
+  stop that is no debug stop runs the same handler as an ordinary interrupt, and
+  a debug stop can come on top of it. The handler's plain fields are only read
+  while the inner stop lasts, and the inner stop writes them all first.
+- The way of an `nmi` interrupt before its handler. `gic_irq_dispatch` is declared
+  `interrupt`, and the entry before it reads the current process's live bit and
+  generation (`kernel_process_entry_generation`). For the debug stop the answer is
+  only the frame's index in the type and decides nothing; the frame goes back as
+  it came. `scripts/buildcheck_nmi_entry.py` holds the calls of the dispatch.
 
 **Why.** A `CpuHere` is not unique. An interrupt handler, or a second
 `preempt_off` inside the first, makes another one for the same core. A borrow
@@ -633,7 +654,8 @@ still let some programs through; they are in the issue tracker, not here.
 | S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
 | no data race, in the region library itself | enforced for the slot words of a pool, which `region_unpin` and `region_retire` change without the pool's lock: every access is an acquire load, a release store or a compare-exchange, and the accessor that gives a plain pointer takes a header index only (`{0..<3}`). The first-chunk word is published with a release store, for the walk that takes no lock. `region_pool_lock_contended_hint` still reads the lock word plainly, as a count's hint that decides nothing | trusted; #2229, #953 |
 | P1, P2 per-CPU by value | enforced: a borrow of a plain field is rejected, in every form and inside `unsafe`; a cell is lent with `&` and not after its block. What a guard gives is not looked at (P3) | `lib/ir_per_cpu.ml`, `lib/ir_borrow.ml`; Alcotest group `per-cpu-borrow` |
-| P4 fields shared with a handler | enforced: an access that is not known to be masked is refused when an interrupt function reaches another access of the field and one of the two writes. What is behind the proof `PreemptCountZero` is not counted. Both kernels have 338 accesses to plain fields and none is refused (`--facts percpu.tsv`). Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
+| P4 fields shared with a handler | enforced: an access that is not known to be masked is refused when an interrupt function reaches another access of the field and one of the two writes. What is behind the proof `PreemptCountZero` is not counted. Both kernels have 326 accesses to plain fields and none is refused (`--facts percpu.tsv`). Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
+| P5 fields shared with an `nmi` function | enforced: an access by other code is refused, masked or not, when a function that declares `nmi` reaches another access of the field and one of the two writes. Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
 | D1 `io` only for registers | an `io` type protects nothing, so S1 refuses the global where S1 is enforced | #2138 |
 | D2 to D5 and D7 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Writes: a table or ring in a `device access write` state has no plain write, and the compiler emits the order; that the element is not in use by the device is trusted. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted |
 | D6 page-table entries | trusted code | trusted |

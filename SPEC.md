@@ -3322,6 +3322,10 @@ interrupted. No function type says `nmi`, so the compiler does not know which
 function a non-maskable interrupt enters; in the kernel
 `scripts/buildcheck_nmi_entry.py` holds that place to `nmi` functions.
 
+A plain field of a `struct per_cpu` that an `nmi` function reaches may not be used
+by other code where one of the two writes, whether or not that code masks
+interrupts (GitHub issue #2562; docs/MEMORY_MODEL.md, P5). Make the field a cell.
+
 `debug_stopped` is the same rule for the side that STOPS the machine for a
 debugger or a crash report (GitHub issue #920). That stop escalates to the
 pseudo-NMI, so a core it holds may own any lock, and the stopping side must

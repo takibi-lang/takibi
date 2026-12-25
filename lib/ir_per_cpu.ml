@@ -75,7 +75,12 @@ let borrow_errors (program : program) =
      had a preempt count of zero, so that no preempt_off block was open. An
      access there cannot fall into one. The proof is a parameter of the type
      Per_cpu_registry.count_zero_name. An interrupt that a vector takes from a
-     lower exception level interrupted no kernel code at all. *)
+     lower exception level interrupted no kernel code at all.
+
+   Neither a mask nor that proof stops an `nmi` function (#2562). What it
+   reaches conflicts with every access that ordinary code makes, where one of
+   the two writes. Ordinary code is what is entered in another way than through
+   an `nmi` function; one nmi function is taken not to interrupt another. *)
 
 type access = {
   store : string;
@@ -127,6 +132,8 @@ type graph = {
   functions : (string, func) Hashtbl.t;    (* with the callers' mask filled in *)
   interrupt : (string, reached * string list) Hashtbl.t;
       (* with the way to it from where the interrupt enters, innermost first *)
+  nmi : (string, string list) Hashtbl.t;   (* what an nmi function reaches, and the way *)
+  ordinary : (string, string list) Hashtbl.t;   (* the same for other code *)
 }
 
 let effect_of (program : program) =
@@ -217,7 +224,26 @@ let graph (program : program) =
         List.iter (fun (part, key) ->
           if List.mem part ["before"; "dispatch"; "after_switch"] then reach how [] key) parts
     | _ -> ()) program.entries;
-  { functions; interrupt }
+  (* The same walk for `nmi`, and for all that is not entered through it. *)
+  let is_nmi (f : func) = List.mem "nmi" f.effects in
+  let nmi = Hashtbl.create 64 and ordinary = Hashtbl.create 1024 in
+  let rec walk seen enters way key = match Hashtbl.find_opt functions key with
+    | Some f when enters f && not (Hashtbl.mem seen key) ->
+        let way = key :: way in
+        Hashtbl.replace seen key way;
+        let walk = walk seen enters way in
+        each_instr (fun i ->
+          if calls_a_value i.op then Hashtbl.iter (fun key () -> walk key) values;
+          Option.iter walk (called i.op);
+          List.iter walk (named_functions (op_operands i.op))) f
+    | _ -> () in
+  List.iter (fun (f : func) ->
+    if is_nmi f then walk nmi (fun _ -> true) [] f.key) program.functions;
+  let root (f : func) = Hashtbl.mem outside f.key || Hashtbl.mem values f.key
+    || not (Hashtbl.mem nmi f.key) in
+  List.iter (fun (f : func) ->
+    if root f then walk ordinary (fun f -> not (is_nmi f)) [] f.key) program.functions;
+  { functions; interrupt; nmi; ordinary }
 
 let accesses structs graph (program : program) =
   List.concat_map (fun (f : func) ->
@@ -232,7 +258,7 @@ let accesses structs graph (program : program) =
       | Store (p, _, _) | Exchange (p, _) -> access true p
       | _ -> []) b.instrs) f.blocks) program.functions
 
-type conflict = { here : access; other : access }
+type conflict = { here : access; other : access; from_nmi : bool }
 
 let rec overlap a b = match a, b with
   | [], _ | _, [] -> true
@@ -245,24 +271,36 @@ type found = { graph : graph; accesses : access list; conflicts : conflict list 
 let check (program : program) =
   let graph = graph program in
   let accesses = accesses (structs program) graph program in
-  let interrupts = Hashtbl.create 64 in
-  List.iter (fun a -> match Hashtbl.find_opt graph.interrupt a.func with
+  let interrupts = Hashtbl.create 64 and nmis = Hashtbl.create 16 in
+  List.iter (fun a ->
+    if Hashtbl.mem graph.nmi a.func then Hashtbl.add nmis a.store a;
+    match Hashtbl.find_opt graph.interrupt a.func with
     | Some (Any_time, _) -> Hashtbl.add interrupts a.store a
     | _ -> ()) accesses;
   let conflicts = List.filter_map (fun here ->
-    if here.masked <> None then None
-    else
+    let against from_nmi table =
       let others = List.filter (fun other ->
         (here.writes || other.writes) && overlap here.fields other.fields)
-        (Hashtbl.find_all interrupts here.store) in
+        (Hashtbl.find_all table here.store) in
       let rank a = (not a.writes, a.func = here.func, Ast.source_file_of_loc a.at, a.at.Lexing.pos_cnum) in
       match List.sort (fun a b -> compare (rank a) (rank b)) others with
-      | other :: _ -> Some { here; other }
-      | [] -> None) accesses in
+      | other :: _ -> Some { here; other; from_nmi }
+      | [] -> None in
+    let nmi = if Hashtbl.mem graph.ordinary here.func then against true nmis else None in
+    match nmi with
+    | None when here.masked = None -> against false interrupts
+    | found -> found) accesses in
   { graph; accesses; conflicts }
 
 let conflict_errors found =
-  List.map (fun { here; other } -> (here.at, Printf.sprintf
+  List.map (fun { here; other; from_nmi } -> (here.at, if from_nmi then Printf.sprintf
+    "the plain per-CPU field '%s' is %s here, and '%s' %s it from an nmi function (%s:%d). \
+     A mask does not stop an nmi function, so it can come between two steps of this \
+     code. Make the field a cell, and use one cell for values that must agree"
+    (field_name here) (if here.writes then "written" else "read")
+    (Ir_ownership.source_name other.func) (if other.writes then "writes" else "reads")
+    (Ast.source_file_of_loc other.at) other.at.pos_lnum
+  else Printf.sprintf
     "the plain per-CPU field '%s' is %s here while interrupts are not known to be masked, \
      and '%s' %s it from an interrupt (%s:%d). preempt_off does not stop an interrupt. \
      Mask it for this access, make the field a cell, or, if that function only switches \
@@ -277,8 +315,8 @@ let write file found =
   let refused = Hashtbl.create 64 in
   List.iter (fun c -> Hashtbl.replace refused c.here ()) found.conflicts;
   Out_channel.with_open_bin file (fun out ->
-    output_string out "field\taccess\tmasked\tinterrupt\tfunction\tat\tverdict\n";
-    List.iter (fun a -> Printf.fprintf out "%s\t%s\t%s\t%s\t%s\t%s:%d\t%s\n"
+    output_string out "field\taccess\tmasked\tinterrupt\tnmi\tfunction\tat\tverdict\n";
+    List.iter (fun a -> Printf.fprintf out "%s\t%s\t%s\t%s\t%s\t%s\t%s:%d\t%s\n"
       (field_name a) (if a.writes then "write" else "read")
       (match a.masked with
        | None -> "not known" | Some By_guard -> "guard" | Some By_instruction -> "instruction"
@@ -287,5 +325,7 @@ let write file found =
        | None -> "-"
        | Some (how, way) -> (match how with Any_time -> "any time: " | Count_zero -> "count zero: ")
            ^ String.concat " < " way)
+      (match Hashtbl.find_opt found.graph.nmi a.func with
+       | None -> "-" | Some way -> String.concat " < " way)
       a.func (Ast.source_file_of_loc a.at) a.at.pos_lnum
       (if Hashtbl.mem refused a then "refused" else "ok")) found.accesses)

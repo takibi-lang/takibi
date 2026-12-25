@@ -259,7 +259,8 @@ carries the answer: masked `by guard` (a guard of an `irq_masking_guard`
 function is live), `by instruction` (this function masked them), `by contract`
 (the function is declared `!{interrupt}`, or, in the check of P4 only, every
 caller is masked), or `not known`. It holds on every
-path to the access. "Not known" does not mean unmasked. `preempt_off` does not
+path to the access. An `nmi` function is not stopped by a mask, so rule P5 asks
+for the functions only, and not for this answer. "Not known" does not mean unmasked. `preempt_off` does not
 mask, so it changes nothing here.
 
 **What changes the mask.** Every `Call`, every machine instruction that reads

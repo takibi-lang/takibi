@@ -46082,6 +46082,9 @@ let per_cpu_interrupt_tests =
   let accepted name body = Alcotest.test_case name `Quick (expect_ok (prelude ^ body)) in
   let written = "'slots[cpu].value' is written here while interrupts are not known"
   and read = "'slots[cpu].value' is read here while interrupts are not known" in
+  let stop body = "fn stop() !{nmi} { preempt_off (c) { " ^ body ^ " } }\n"
+  and nmi_meets here other does = Printf.sprintf
+      "'slots[cpu].value' is %s here, and '%s' %s it from an nmi function" here other does in
   [ refused "the issue's second program" "'slots[cpu].value' is"
       {|fn handler(cpu: Cpu) !{interrupt} { slots[cpu].value = slots[cpu].value + 1; }
         fn g() { preempt_off (c) { slots[c].value = slots[c].value + 1; } }|};
@@ -46118,6 +46121,28 @@ let per_cpu_interrupt_tests =
       (tick "preempt_off (c) { atomic_word_store_relaxed(&slots[c].note, 1); }"
        ^ "fn g() -> usize { preempt_off (c) { return atomic_word_load_relaxed(&slots[c].note); } }");
     accepted "no interrupt" (bump ^ "fn g() { bump(); }");
+    (* GitHub issue #2562: a mask does not stop an nmi function. *)
+    refused "read by an nmi function, written masked" (nmi_meets "written" "stop" "reads")
+      (stop "let v = slots[c].value;" ^ "fn g() { let m = mask(); preempt_off (c) { slots[c].value = 1; } unmask(m); }");
+    refused "written by an nmi function, read masked" (nmi_meets "read" "stop" "writes")
+      (stop "slots[c].value = 1;"
+       ^ "fn g() -> u64 { let m = mask(); let mut v: u64 = 0; preempt_off (c) { v = slots[c].value; } unmask(m); return v; }");
+    refused "an interrupt function's access" (nmi_meets "written" "read" "reads")
+      (reader ^ "fn stop() !{nmi} { let v = read(); }\n" ^ tick "preempt_off (c) { slots[c].value = 1; }");
+    refused "the proof of a zero count does not stop an nmi function" (nmi_meets "written" "read" "reads")
+      (switch ^ reader ^ "fn stop() !{nmi} { let v = read(); }\n" ^ tick proven);
+    refused "one function that an nmi function and other code enter" (nmi_meets "written" "bump" "writes")
+      (bump ^ "fn stop() !{nmi} { bump(); }\n" ^ "fn g() { let m = mask(); bump(); unmask(m); }");
+    refused "one helper on the way of both" (nmi_meets "written" "bump" "writes")
+      (bump ^ "fn via() { bump(); }\nfn stop() !{nmi} { via(); }\n" ^ tick "via();");
+    accepted "a field that only nmi functions use"
+      (bump ^ reader ^ "fn stop() !{nmi} { bump(); let v = read(); }\n"
+       ^ tick "stop();" ^ "fn g() { preempt_off (c) { slots[c].other = 1; } }");
+    accepted "an nmi function and other code both read"
+      (reader ^ "fn stop() !{nmi} { let v = read(); }\n" ^ "fn g() -> u64 { return read(); }");
+    accepted "an nmi function reads a cell"
+      (stop "let v = atomic_word_load_relaxed(&slots[c].note);"
+       ^ "fn g() { preempt_off (c) { atomic_word_store_relaxed(&slots[c].note, 1); } }");
     Alcotest.test_case "a forged proof" `Quick (fun () ->
       (* The view is made in its own file only. *)
       let judge use = ignore (held_guard_sites [("cpu.tkb", prelude ^ switch); ("driver.tkb", use)]) in
