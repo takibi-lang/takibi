@@ -15990,10 +15990,10 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                 }
                 let mut total: usize = 0;
                 for index: usize in 0..<iovcnt {
-                    let (base_ok, iov_base) = user_read_u64(
+                    let (base_ok, iov_base) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-                    let (len_ok, iov_len) = user_read_u64(
+                    let (len_ok, iov_len) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_len));
                     if (base_ok == false || len_ok == false) {
@@ -16002,7 +16002,7 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                     }
                     if (iov_len == 0) { continue; }
                     match syscall_read_segment(reader, current_authority,
-                        fd, iov_base as usize, iov_len as usize) {
+                        fd, iov_base, iov_len) {
                         SyscallIoResult::Errno(e) => {
                             if (total == 0) { return SyscallAction::Resume(e); }
                             return SyscallAction::Resume(total);
@@ -16037,7 +16037,7 @@ private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
                                 CheckedUsize::Value(v) => { total = v; }
                             }
                             // A short read ends the vector, including EOF.
-                            if (n < iov_len as usize) { return SyscallAction::Resume(total); }
+                            if (n < iov_len) { return SyscallAction::Resume(total); }
                         }
                     }
                 }
@@ -16062,9 +16062,9 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
     let mut change = pipe_change_none(owner);
     let mut total: usize = 0;
     for index: usize in 0..<iovcnt {
-        let (base_ok, iov_base) = user_read_u64(
+        let (base_ok, iov_base) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-        let (len_ok, iov_len) = user_read_u64(
+        let (len_ok, iov_len) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
         if (base_ok == false || len_ok == false) {
             pipe_put_changed(owner, change);
@@ -16083,7 +16083,7 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
                 return SyscallAction::Resume(total);
             }
             let SyscallPipeCopy::Copied(delivered) = syscall_pipe_copy_out(
-                    current_authority, owner, iov_base as usize, iov_len as usize) else {
+                    current_authority, owner, iov_base, iov_len) else {
                 SyscallPipeCopy::Fault => {
                     pipe_put_changed(owner, change);
                     if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -16099,7 +16099,7 @@ private fn syscall_pipe_readv(current_authority: borrow ProcessCurrent[current_p
                 }
                 CheckedUsize::Value(v) => { total = v; }
             }
-            if (delivered < iov_len as usize) {
+            if (delivered < iov_len) {
                 pipe_put_changed(owner, change);
                 return SyscallAction::Resume(total);
             }
@@ -16122,9 +16122,9 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
     let mut change = pipe_change_none(owner);
     let mut total: usize = 0;
     for index: usize in 0..<iovcnt {
-        let (base_ok, iov_base) = user_read_u64(
+        let (base_ok, iov_base) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-        let (len_ok, iov_len) = user_read_u64(
+        let (len_ok, iov_len) = user_read_word(
             array_range, index * sizeof(Iovec) + offsetof(Iovec, iov_len));
         if (base_ok == false || len_ok == false) {
             pipe_put_changed(owner, change);
@@ -16137,7 +16137,7 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
                 if (total != 0) { return SyscallAction::Resume(total); }
                 return syscall_io_action(current_authority, SyscallIoResult::PipeBroken);
             }
-            let amount: usize = pipe_write_amount(pipe_of(owner), iov_len as usize);
+            let amount: usize = pipe_write_amount(pipe_of(owner), iov_len);
             if (amount == 0) {
                 if (total == 0) {
                     if (pipe_put_waiting_unchanged(owner, change)) {
@@ -16149,7 +16149,7 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
                 return SyscallAction::Resume(total);
             }
             let SyscallPipeCopy::Copied(accepted) = syscall_pipe_copy_in(
-                    current_authority, owner, iov_base as usize, amount) else {
+                    current_authority, owner, iov_base, amount) else {
                 SyscallPipeCopy::Fault => {
                     pipe_put_changed(owner, change);
                     if (total == 0) { return SyscallAction::Resume(LINUX_EFAULT); }
@@ -16165,7 +16165,7 @@ private fn syscall_pipe_writev(current_authority: borrow ProcessCurrent[current_
                 }
                 CheckedUsize::Value(v) => { total = v; }
             }
-            if (accepted < iov_len as usize) {
+            if (accepted < iov_len) {
                 pipe_put_changed(owner, change);
                 return SyscallAction::Resume(total);
             }
@@ -16205,10 +16205,10 @@ private inline fn syscall_writev_current(
                 }
                 let mut total: usize = 0;
                 for index: usize in 0..<iovcnt {
-                    let (base_ok, iov_base) = user_read_u64(
+                    let (base_ok, iov_base) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_base));
-                    let (len_ok, iov_len) = user_read_u64(
+                    let (len_ok, iov_len) = user_read_word(
                         array_range,
                         index * sizeof(Iovec) + offsetof(Iovec, iov_len));
                     if (base_ok == false || len_ok == false) {
@@ -16217,7 +16217,7 @@ private inline fn syscall_writev_current(
                     }
                     if (iov_len == 0) { continue; }
                     match syscall_write_segment(current_authority,
-                        fd, iov_base as usize, iov_len as usize) {
+                        fd, iov_base, iov_len) {
                         SyscallIoResult::Errno(e) => {
                             if (total == 0) { return SyscallAction::Resume(e); }
                             return SyscallAction::Resume(total);
@@ -16253,7 +16253,7 @@ private inline fn syscall_writev_current(
                             }
                             // A short segment ends the call: what is left
                             // goes in the caller's next writev.
-                            if (n < iov_len as usize) {
+                            if (n < iov_len) {
                                 return SyscallAction::Resume(total);
                             }
                         }
