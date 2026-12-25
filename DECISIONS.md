@@ -1097,3 +1097,8 @@ condition below applies, and reports the land afterwards.
 - 2026-12-24 #2368 random bytes without a seed (maintainer): getrandom answers
   with bytes that can be predicted, the boot log warns, and
   /proc/takibi/security lists `random-key`. [active] #2368
+- 2026-12-25 #2138 reach of the global protection rule: it holds for every
+  program that the `takibi` command compiles, without a flag, linux_user
+  included. The compiler's unit tests that call the type checker directly do
+  not meet it for now; whether to convert them is open with the maintainer.
+  [active] #2138
