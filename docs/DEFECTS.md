@@ -22,7 +22,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2778 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 450 | 2026-08-27 .. 2026-12-11 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 451 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 564 |
-| kernel | 718 |
+| kernel | 719 |
 | linux_user | 25 |
 | model | 53 |
 | test | 539 |
@@ -98,7 +98,7 @@ every total and trend below leaves them out.
 | type-error | 73 |
 | compiler-lint | 27 |
 | runtime-check | 11 |
-| test | 806 |
+| test | 807 |
 | qemu | 55 |
 | hardware | 60 |
 | review | 1629 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 30 |
 | model check | 69 |
 | build check | 806 |
-| test | 637 |
+| test | 638 |
 | none | 634 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 311 | 169 | 7 | 10 | 138 | 249 | 27 | 5 | 9 | 0 | 0 | 925 |
+| 2026-12 | 311 | 170 | 7 | 10 | 138 | 249 | 27 | 5 | 9 | 0 | 0 | 926 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 11 | 2 | 193 | 10 | 24 | 674 | 1 | 925 |
+| 2026-12 | 10 | 11 | 2 | 194 | 10 | 24 | 674 | 1 | 926 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 230 | 19 | 12 | 256 | 258 | 150 | 925 |
+| 2026-12 | 230 | 19 | 12 | 256 | 259 | 150 | 926 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -826,3 +826,4 @@ every total and trend below leaves them out.
 | D4286 | 2026-12-25 | worker-slip | three new tests of generated code looked for AArch64 text without naming the target, so they failed with riscv32 as the default | build check | #2499 |
 | D4287 | 2026-12-25 | worker-slip | a planted fault of check_stack_proof_states_controls.py was made with str.replace on two source lines, so it planted nothing once the source was laid out differently | build check | #2154 |
 | D4288 | 2026-12-25 | test | the affinity-reap gdb stage waited for kernel_process_signal_send, which kill(2) no longer calls since the permission check moved it to kernel_process_kill, so its breakpoint was never hit | test | #2151 |
+| D4289 | 2026-12-25 | kernel | pselect6 was not dispatched, so a program that calls select got no Linux answer and a call stopped the QEMU lane at DDB | test | #1979 |
