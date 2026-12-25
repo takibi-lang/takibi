@@ -237,12 +237,18 @@ PLAIN_OUTPUT = {
 }
 
 
+# The repository that the issue numbers in this tree belong to. Named, because
+# `gh` otherwise asks the clone's own remote, and in CI on a fork that is the
+# fork, which has no issues or other ones (GitHub issue #2535).
+ISSUE_REPOSITORY = "takibi-lang/takibi"
+
+
 def issue_states():
     """Every issue's state, in one request rather than one per reference."""
     try:
         result = subprocess.run(
-            ["gh", "issue", "list", "--state", "all", "--limit", "2000",
-             "--json", "number,state"],
+            ["gh", "issue", "list", "--repo", ISSUE_REPOSITORY,
+             "--state", "all", "--limit", "2000", "--json", "number,state"],
             capture_output=True, text=True, check=True, timeout=120,
             env={**os.environ, **PLAIN_OUTPUT})
     except (OSError, subprocess.CalledProcessError,

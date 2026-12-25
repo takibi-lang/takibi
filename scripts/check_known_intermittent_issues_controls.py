@@ -151,8 +151,10 @@ def unreadable_answers(finder):
     # escape codes and `gh` reports no error about it.
     CASES.note()
     seen = {}
+    command = []
 
     def capture(*args, **kwargs):
+        command.extend(args[0])
         seen.update(kwargs.get("env") or {})
         return Finished("[]")
 
@@ -161,6 +163,11 @@ def unreadable_answers(finder):
         finder.issue_states()
     finally:
         finder.subprocess.run = saved
+    # A fork's CI asked the fork, which has no issues (GitHub issue #2535).
+    CASES.note()
+    if ("--repo", "takibi-lang/takibi") not in zip(command, command[1:]):
+        failures.append("the gh call does not name the repository that the "
+                        "issue numbers belong to")
     if not seen:
         failures.append("the gh call passes no environment, so a runner that "
                         "forces colour would colour the JSON")
