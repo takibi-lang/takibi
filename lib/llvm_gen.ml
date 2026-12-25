@@ -2518,7 +2518,9 @@ let entry_alloca llty name =
     | At_end bb -> builder_at_end context bb in
   build_alloca llty name b
 
-let copy_aggregate_inline ?(volatile = false) ~at ~src_align dst src llty =
+(* [dst_align]: LLVM knows the alignment of an alloca or a global and of no
+   other address, and reading it from one is undefined. *)
+let copy_aggregate_inline ?(volatile = false) ?dst_align ~at ~src_align dst src llty =
   let dl = match !target_data with
     | Some dl -> dl
     | None -> raise (Error "BUG: #943 aggregate copy before the data layout") in
@@ -2534,7 +2536,8 @@ let copy_aggregate_inline ?(volatile = false) ~at ~src_align dst src llty =
          const_int (i1_type context) (if volatile then 1 else 0) |]
       "" at in
   let attr n = create_enum_attr context "align" (Int64.of_int (max 1 n)) in
-  add_call_site_attr call (attr (alignment dst)) (AttrIndex.Param 0);
+  let dst_align = match dst_align with Some n -> n | None -> alignment dst in
+  add_call_site_attr call (attr dst_align) (AttrIndex.Param 0);
   add_call_site_attr call (attr src_align) (AttrIndex.Param 1)
 
 (* The argument `v` of AST type `ty` for a slot of LLVM type `slot_ty`. *)
@@ -6081,7 +6084,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                let from = field_address src idx ("publish.src." ^ fname) in
                let into = field_address dst idx (prefix ^ fname) in
                if classify_type fty = TypeKind.Array then
-                 copy_aggregate_inline ~volatile:true ~at:builder ~src_align:1 into from fty
+                 copy_aggregate_inline ~volatile:true ~at:builder ~src_align:1
+                   ~dst_align:(Llvm_target.DataLayout.abi_align fty
+                                 (Option.get !target_data)) into from fty
                else begin
                  let value = build_load fty from ("publish.v." ^ fname) builder in
                  set_volatile true value;

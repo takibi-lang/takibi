@@ -21552,6 +21552,20 @@ let codegen_tests = [
          ["x86_64-unknown-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
 
   Alcotest.test_case
+    "#2075: the copy of a publish record's array field states its alignment" `Quick
+    (fun () ->
+       let (_ : Llvm_target.TargetMachine.t) =
+         Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
+       ignore (gen_codegen
+         "struct publish Rec2075 { seq: usize; words: [u32; 8]; }
+          fn copy(s: Rec2075) -> usize {
+            let mut d: Rec2075; let mut t: Rec2075;
+            return publish_copy(&s, &d, &t); }");
+       let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+       Alcotest.(check bool) "align 4" true
+         (contains_substring ir "ptr align 4 %publish.dst.words"));
+
+  Alcotest.test_case
     "#2075: a variant or tuple layout that differs stops the build" `Quick
     (fun () ->
        let (_ : Llvm_target.TargetMachine.t) =
