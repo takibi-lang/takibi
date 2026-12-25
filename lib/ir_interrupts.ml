@@ -27,8 +27,8 @@ type effect_ =
 
 (* The instructions that touch the mask. *)
 let machine_change name =
-  if name = Instr_spec.irq_mask then Some Irq_mask
-  else if name = Instr_spec.irq_unmask then Some Irq_unmask
+  if Instr_spec.is_irq_mask name then Some Irq_mask
+  else if Instr_spec.is_irq_unmask name then Some Irq_unmask
   else if Instr_spec.is_irq_save name then Some Irq_save
   else if Instr_spec.is_irq_write name then Some Irq_write
   else if name = "csrr_sie" then Some Irq_save

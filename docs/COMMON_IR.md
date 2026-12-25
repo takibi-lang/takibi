@@ -275,7 +275,7 @@ interrupts stand before it, and what it does to them.
 
 | Note | Instruction |
 | --- | --- |
-| `masks`, `unmasks`, `saves` | `msr_daifset_irq`, `msr_daifclr_irq`, `mrs_daif`; `saves` also `csrr_sie` and `csrr_sstatus`; `masks` also a call of a `masks_irq` function |
+| `masks`, `unmasks`, `saves` | `msr_daifset_irq`, `msr_daifclr_irq`, `mrs_daif`; `csrci_sstatus_sie`, `csrsi_sstatus_sie`; `saves` also `csrr_sie` and `csrr_sstatus`; `masks` also a call of a `masks_irq` function |
 | `writes` | `csrw_sie`, `csrw_sstatus`: the value, an operand, decides |
 | `restores` | a call of a `restores_saved_irq` function |
 | `may unmask` | a call that can reach an unmask or a RISC-V write, or a call through a pointer |

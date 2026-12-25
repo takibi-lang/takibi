@@ -552,7 +552,7 @@ let analyse p reach (f : func) ~report ~visit =
                 let keys = path reach.graph callee Instr_spec.may_unmask
                     ~skip:(fun k -> List.mem k reach.given_back) in
                 let instruction = match List.rev keys with
-                  | last :: _ -> last | [] -> Instr_spec.irq_unmask in
+                  | last :: _ -> last | [] -> List.hd Instr_spec.unmasking in
                 " reaches " ^ instruction ^ chain_text keys)
          | None -> ());
       if first_across mask <> None then
@@ -690,7 +690,7 @@ let analyse p reach (f : func) ~report ~visit =
         let given = judge s i callee (op_operands i.op) in
         let s = nowhere s given in
         let s = if not mask_context then s
-          else if callee = Instr_spec.irq_mask || List.mem callee reach.masking then
+          else if Instr_spec.is_irq_mask callee || List.mem callee reach.masking then
             { s with opened = false }
           else if Instr_spec.may_unmask callee
                || Hashtbl.mem (Lazy.force reach.unmasks) callee then { s with opened = true }

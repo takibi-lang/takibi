@@ -175,6 +175,8 @@ The complete inventory of source words the compiler gives a meaning, generated f
 | `csrw_sstatus` | instruction |
 | `csrr_sie` | instruction |
 | `csrw_sie` | instruction |
+| `csrsi_sstatus_sie` | instruction |
+| `csrci_sstatus_sie` | instruction |
 | `read_tp` | instruction |
 | `csrr_sip` | instruction |
 | `csrw_sip` | instruction |

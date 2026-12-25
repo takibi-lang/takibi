@@ -25864,7 +25864,52 @@ fn hidden_witnessed() -> usize {
        (* The read inside a write is no save: the restore after it belongs to
           the save before the mask. *)
        expect_ok (base ^ "fn f() { let s = csrr_sstatus(); mask2228();
-                          csrw_sstatus(csrr_sstatus() | 256); restore2228(s); backoff2228(); }") ()));
+                          csrw_sstatus(csrr_sstatus() | 256); restore2228(s); backoff2228(); }") ();
+       (* SIE alone: the instruction says which, as msr_daifset_irq does. *)
+       expect_type_error "'csrsi_sstatus_sie' reaches csrsi_sstatus_sie"
+         (under "csrsi_sstatus_sie();") ();
+       expect_type_error "reaches csrsi_sstatus_sie (on2228 -> csrsi_sstatus_sie)"
+         ("fn on2228() { csrsi_sstatus_sie(); }" ^ under "on2228();") ();
+       expect_ok ("fn off2228() { csrci_sstatus_sie(); }"
+                  ^ under "csrci_sstatus_sie(); off2228();") ();
+       expect_type_error "masked them with no guard"
+         (base ^ "fn f() { csrci_sstatus_sie(); backoff2228(); }") ();
+       expect_ok (base ^ "fn f() { csrci_sstatus_sie(); csrsi_sstatus_sie(); backoff2228(); }") ();
+       (* An interrupt function's call needs a mask that nothing undid. *)
+       let tick = base ^ "fn tick2228() !{interrupt} {}
+         fn g() !{interrupt} { csrsi_sstatus_sie(); " in
+       expect_type_error "'tick2228' is an interrupt function" (tick ^ "tick2228(); }") ();
+       expect_ok (tick ^ "csrci_sstatus_sie(); tick2228(); }") ()));
+
+  (* The programs of the issue as they stand there. *)
+  Alcotest.test_case "issue #2228: the issue's two programs" `Quick
+    (fun () -> with_codegen_target "riscv32-unknown-none-elf" (fun () ->
+       let program enable body = "linear struct G[unit: usize] { private flags: usize; }
+         fn restore(flags: usize) !{restores_saved_irq} { if (flags == 0) { csrw_sstatus(2); } }
+         fn take() -> G[0] !{irq_masking_guard} { csrw_sstatus(0); let mut g: G[0] = { 0 }; return g; }
+         fn give(g: sink G[0]) { restore(g.flags); }
+         fn enable() { " ^ enable ^ " }
+         fn f() { let a = take(); " ^ body ^ " give(a); }
+         fn main() -> i32 { f(); return 0; }" in
+       let refused = expect_type_error "cannot restore IRQs while 'a' (G) is live" in
+       List.iter (fun set ->
+         refused (program set "enable();") ();
+         refused (program "" set) ()) ["csrw_sstatus(2);"; "csrsi_sstatus_sie();"]));
+
+  Alcotest.test_case "issue #2228: every row that can write the interrupt mask has a role" `Quick
+    (fun () ->
+       let open Takibi.Instr_spec in
+       let writes (_, asm) =
+         let has = contains_substring asm in
+         (has "msr" && not (has "mrs") && has "DAIF" || has "msr daif")
+         || (has "csr" && not (has "csrr ") && (has "sstatus" || has " sie")) in
+       let writers = List.filter (fun spec -> List.exists writes spec.lowerings) all in
+       Alcotest.(check (list string)) "the rows"
+         ["csrci_sstatus_sie"; "csrsi_sstatus_sie"; "csrw_sie"; "csrw_sstatus";
+          "msr_daifclr_irq"; "msr_daifset_irq"]
+         (List.sort compare (List.map (fun spec -> spec.name) writers));
+       List.iter (fun spec -> Alcotest.(check bool) spec.name true
+         (is_irq_mask spec.name || may_unmask spec.name)) writers);
 
   (* GitHub issue #920: the kernel's IRQ mask moved from DAIF.I to the GIC
      priority mask, an MMIO store the #528/#809 checks cannot see. A
@@ -31830,6 +31875,8 @@ fn check() {
          "csrw_sstatus", "csrw\tsstatus, a0";
          "csrr_sie", "csrr\ta0, sie";
          "csrw_sie", "csrw\tsie, a0";
+         "csrsi_sstatus_sie", "csrsi\tsstatus, 0x2";
+         "csrci_sstatus_sie", "csrci\tsstatus, 0x2";
          "csrr_sip", "csrr\ta0, sip";
          "csrw_sip", "csrw\tsip, a0";
          "read_tp", "mv\ta0, tp";

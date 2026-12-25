@@ -56,7 +56,7 @@ private fn riscv_user_fault_word(scause: usize, address: usize) -> usize {
 }
 
 private inline fn riscv_interrupts_open() {
-    csrw_sstatus(csrr_sstatus() | RISCV_SSTATUS_SIE);
+    csrsi_sstatus_sie();
 }
 
 // A synchronous trap from U, called with interrupts masked and the frame at

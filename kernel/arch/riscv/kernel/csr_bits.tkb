@@ -26,11 +26,11 @@ inline fn riscv_hart_id() -> {0..<RISCV_MAX_HARTS as usize} {
 
 // Interrupts off on this hart (sstatus.SIE).
 inline fn riscv_interrupts_mask() !{masks_irq} {
-    csrw_sstatus(csrr_sstatus() & (RISCV_WORD_ONES ^ RISCV_SSTATUS_SIE));
+    csrci_sstatus_sie();
 }
 
 // Puts back the SIE of an sstatus read before riscv_interrupts_mask, and
 // changes nothing else.
 inline fn riscv_interrupts_restore(saved: usize) !{restores_saved_irq} {
-    csrw_sstatus(csrr_sstatus() | (saved & RISCV_SSTATUS_SIE));
+    if ((saved & RISCV_SSTATUS_SIE) != 0) { csrsi_sstatus_sie(); }
 }

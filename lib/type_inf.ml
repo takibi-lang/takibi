@@ -19161,9 +19161,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     if current = 0 then state
     else if StringSet.mem target mask_noreturn then mask_dead
     else if Instr_spec.is_irq_save target then mask_save state
-    else if target = Instr_spec.irq_mask
+    else if Instr_spec.is_irq_mask target
             || StringSet.mem target mask_primitives then (2, depth, saved)
-    else if target = Instr_spec.irq_unmask then (1, depth, saved)
+    else if Instr_spec.is_irq_unmask target then (1, depth, saved)
     else if StringSet.mem target mask_restorers then mask_restore state
     else if StringSet.mem target mask_guards then state
     else match StringMap.find_opt target !mask_summaries with
@@ -19178,8 +19178,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   (* Whether [mask_transfer target] keeps every state or drops every state. *)
   let mask_uniform target =
     StringSet.mem target mask_noreturn
-    || not (Instr_spec.is_irq_save target || target = Instr_spec.irq_mask
-            || target = Instr_spec.irq_unmask
+    || not (Instr_spec.is_irq_save target || Instr_spec.is_irq_mask target
+            || Instr_spec.is_irq_unmask target
             || StringSet.mem target mask_primitives
             || StringSet.mem target mask_restorers)
        && (StringSet.mem target mask_guards
@@ -19229,7 +19229,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let mask_walk body entry on_masked_call =
     let returned = ref mask_dead in
     let jumps = ref (mask_dead, mask_dead) in
-    let masker = ref Instr_spec.irq_mask in
+    let masker = ref (List.hd Instr_spec.(names_with_role Irq_mask)) in
     let rec expr state (e : Ast.expr) = match e.desc with
       | Ast.Call (name, args) ->
           let before = state in

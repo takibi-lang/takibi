@@ -3460,10 +3460,12 @@ function that restores exactly a state its caller saved -- the kernel's
 trusts that claim. While a marked guard is live, calling a function from
 which `msr_daifclr_irq` is reachable through resolved direct calls, without
 passing through a `restores_saved_irq` function, is a compile error naming
-the guard. On riscv32 the same holds for `csrw_sstatus` and `csrw_sie`
+the guard. On riscv32 the same holds for `csrsi_sstatus_sie`, which sets
+`sstatus.SIE`, and for `csrw_sstatus` and `csrw_sie`
 (#2228): one write masks or unmasks as its value says, which is not judged,
-so a function that only masks declares `masks_irq`. So is calling one of
-these instructions directly or calling through a
+so a function that only masks with one declares `masks_irq`.
+`csrci_sstatus_sie`, which clears `sstatus.SIE`, only masks. So is calling one of
+these unmasking instructions directly or calling through a
 function pointer whose target may be unknown. This also applies when a direct
 callee contains an indirect call. A guard passed to the
 call is being released rather than held across it, and is not counted. This
@@ -3539,7 +3541,7 @@ row may carry it. Reaching it is a compile error in three places:
 - while an `irq_masking_guard` or `lock_guard_<rank>_<name>` guard is live,
   unless the guard is passed to the call (the callee holds it and is checked
   the same way);
-- after a bare mask on the same path: `msr_daifset_irq` or a `masks_irq`
+- after a bare mask on the same path: `msr_daifset_irq`, `csrci_sstatus_sie` or a `masks_irq`
   function reached with no guard, or a save (`mrs_daif`, as `mutex_irq_save` does,
   or `csrr_sstatus` outside a `csrw_sstatus` argument) whose
   `restores_saved_irq` restore has not yet run. Saves nest; an inner restore
@@ -5321,6 +5323,8 @@ translation), `sfence_vma_asid(asid)` (one address space's non-global
 translations) and `sfence_vma_va(va)` (one page, every address space; #1841); and one CSR read `csrr_<csr>() -> usize` or write
 `csrw_<csr>(v: usize)` per CSR, never a CSR chosen by an operand:
 `csrr_sstatus`, `csrw_sstatus`, `csrr_sie`, `csrw_sie`, `csrr_sip`, `csrw_sip`,
+`csrsi_sstatus_sie` and `csrci_sstatus_sie` (#2228: no argument; set and clear
+`sstatus.SIE` and no other bit, as `msr_daifclr_irq` and `msr_daifset_irq` do for `DAIF.I`),
 `read_tp` (#1675: `tp`, which names the hart), `csrr_stvec`, `csrw_stvec`, `csrr_sscratch`, `csrw_sscratch`, `csrr_sepc`,
 `csrw_sepc`, `csrr_scause`, `csrr_stval`, `csrr_satp`, `csrw_satp`,
 `csrr_time`, `csrr_timeh`, `csrw_stimecmp`, `csrw_stimecmph` (Sstc, #1671).
