@@ -255,7 +255,7 @@ fn pipe_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
 // The take for a caller holding only a borrowed current -- readv/writev, a
 // syscall entered with no frame, close and exit. It sleeps like the parked
 // take since #1586 (maintainer D40); a caller with no task spins.
-private inline fn pipe_lock(mutex: *TaskMutex @ id)
+private inline fn pipe_lock(mutex: &TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection, acquires(mutex)} {
     task_mutex_acquire(mutex);
 }
@@ -269,7 +269,7 @@ private inline fn pipe_lock_parked(mutex: &TaskMutex @ id,
     task_mutex_acquire(mutex);
 }
 
-private inline fn pipe_unlock(mutex: *TaskMutex @ id)
+private inline fn pipe_unlock(mutex: &TaskMutex @ id)
         !{locks, unsafe, releases(mutex)} {
     task_mutex_release(mutex);
 }

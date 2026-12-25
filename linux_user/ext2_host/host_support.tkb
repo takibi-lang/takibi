@@ -14,7 +14,7 @@ fn workload_profile_note_block_write(bytes: usize) { }
 fn task_mutex_wake(owner: usize) {}
 // #1586: the kernel's sleeping acquire and slot-pool sleep; one thread here,
 // so the acquire is the spin and a full pool is never slept on.
-fn task_mutex_acquire(m: *TaskMutex @ id)
+fn task_mutex_acquire(m: &TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }

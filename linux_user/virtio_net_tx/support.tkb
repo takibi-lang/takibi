@@ -535,7 +535,7 @@ fn boot_once_unwritten_stop() {
 // parked waiters; this native harness parks none.
 fn task_mutex_wake(address: usize) {}
 // #1586: the kernel's sleeping acquire; this harness has no task to sleep.
-fn task_mutex_acquire(m: *TaskMutex @ id)
+fn task_mutex_acquire(m: &TaskMutex @ id)
         !{locks, may_block, unsafe, acquires_lock_30_connection} borrows(m) {
     task_mutex_spin(m, 0);
 }
