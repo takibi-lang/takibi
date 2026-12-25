@@ -3612,3 +3612,12 @@ allocation and a hold no longer shift the generation into the slot's word; its
 data and BSS are the same. A chunk already counted 8 bytes a slot, of which
 riscv32 used 4, so every chunk holds as many records as before; the records
 start 4 bytes a slot later in the chunk, rounded to 16. Adopted.
+
+## #2418, #2489, #2228 and #2563, the riscv32 checks and the SIE instructions (linked images)
+
+Against fd9da482f. arm64: the kernel objects and images are the same bytes, so
+nothing changes. riscv32: each image of the linked core loses 148 bytes of text,
+because one csrsi or csrci replaces a read, an operation and a write of sstatus.
+A harness image loses 40 bytes for that and gains 212 or 228, its trap path
+being two functions and the assembly that parts them. The bare images are the
+same. Data and BSS keep their sizes. Adopted.
