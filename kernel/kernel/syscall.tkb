@@ -3331,14 +3331,31 @@ private fn syscall_copy_user_string(
     return SyscallUserStringResult::Unterminated;
 }
 
+// Each run of slashes in a path becomes one (GitHub issue #2094), and the
+// bytes this frees become 0. Returns the new length.
+private fn syscall_path_join_slashes(path: borrow [u8; 256..], length: usize) -> usize {
+    let mut kept: usize = 0;
+    let mut slash: bool = false;
+    for index: usize in 0..<256 {
+        let byte: u8 = path[index];
+        path[index] = 0;
+        if (index >= length || (slash && byte == 0x2F)) { continue; }
+        slash = byte == 0x2F;
+        if (kept <= index) { path[kept] = byte; }
+        kept = kept + 1;
+    }
+    return kept;
+}
+
 private fn syscall_copy_path_name(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         address: usize, path_view: borrow [u8; 256..]) -> SyscallPathResult {
-    let length: usize = match syscall_copy_user_string(current_authority, address, path_view) {
+    let copied: usize = match syscall_copy_user_string(current_authority, address, path_view) {
         SyscallUserStringResult::Fault => { return SyscallPathResult::Fault; }
         SyscallUserStringResult::Unterminated => { return SyscallPathResult::Invalid; }
         SyscallUserStringResult::Terminated(count) => { count }
     };
+    let length: usize = syscall_path_join_slashes(path_view, copied);
     if (length < 1 || length > 255) {
         return SyscallPathResult::Invalid;
     }

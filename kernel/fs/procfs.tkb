@@ -96,7 +96,19 @@ private fn procfs_parse_pid(component: borrow []const u8) -> ProcfsPidResult {
     return ProcfsPidResult::Parsed(pid);
 }
 
+// A slash at the end names a directory only.
 fn procfs_lookup(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
+    if (path.len < 2) { return procfs_lookup_name(path); }
+    let last: usize = path.len - 1;
+    if (last >= path.len || path[last] != 0x2F) { return procfs_lookup_name(path); }
+    let ProcfsLookupResult::Found(node) = procfs_lookup_name(path[0..<last]) else {
+        ProcfsLookupResult::Missing => { return ProcfsLookupResult::Missing; }
+    };
+    if (procfs_node_is_directory(node)) { return ProcfsLookupResult::Found(node); }
+    return ProcfsLookupResult::Missing;
+}
+
+private fn procfs_lookup_name(path: borrow []const u8) -> ProcfsLookupResult !{unsafe} {
     let root_name = path[0..<path.len];
     match root_name {
         bs"proc" => {

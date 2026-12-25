@@ -19,5 +19,6 @@
 ^userspace itimer:
 ^userspace credentials:
 ^userspace getrandom:
+^userspace path slashes:
 ^userspace signal conformance:
 ^userspace signal xfail #
