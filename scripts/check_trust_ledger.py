@@ -57,7 +57,10 @@ Modes:
                                         every category, its count and its date
                                         (make trustedbasecheck)
   check_trust_ledger.py --append [--reason CAT=TEXT ...] [--build-dir DIR]
-                                        append today's entry
+                                        append today's entry; without a build
+                                        it refuses when a file of
+                                        kernel/RAW_MINT_FILES changed since the
+                                        last entry with raw-site rows (#2409)
 
 The check refuses: an entry whose changed category has no reason; a fallen
 trust count whose reason names no rule in RULES; a risen trust count whose
@@ -70,6 +73,7 @@ ordinary checks. Publication requires an attributed entry for the fall.
 
 import ast
 import datetime
+import hashlib
 import json
 import re
 import subprocess
@@ -389,6 +393,62 @@ def last_recorded(series, index, category):
     return None
 
 
+def mint_digests():
+    """What each mint file held when an entry was measured from a build."""
+    return {path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest()[:12]
+            for path in sorted(mint_list(KERNEL / "RAW_MINT_FILES"))}
+
+
+def has_raw_sites(counts):
+    return "raw_sites_qemu" in counts and "raw_sites_rpi5" in counts
+
+
+def files_changed_since(head):
+    """The files that differ from commit `head`, or None when it is not here."""
+    diff = subprocess.run(["git", "diff", "--name-only", head, "--"], cwd=ROOT,
+                          capture_output=True, text=True)
+    return None if diff.returncode else set(diff.stdout.splitlines())
+
+
+def unbuilt_mint_problems(series, counts, digests, changed_since=files_changed_since):
+    """GitHub issue #2409: the raw sites of a changed mint file can have grown,
+    and only a build counts them. Without this the first check to see it was
+    the land's --check-raw-sites. An entry before #2409 has no digests, so its
+    commit answers; a commit that a rebase replaced leaves every file open."""
+    if has_raw_sites(counts):
+        return []
+    last = next((e for e in reversed(series) if has_raw_sites(e["counts"])), None)
+    if last is None:
+        return []
+    if "mint_files" in last:
+        changed = [path for path in digests if last["mint_files"].get(path) != digests[path]]
+    else:
+        names = changed_since(last["head"])
+        changed = [path for path in digests if names is None or path in names]
+    if not changed:
+        return []
+    return [f"{path} is in kernel/RAW_MINT_FILES and differs from the last entry with "
+            f"raw-site rows ({last['date']}, {last['head']})" for path in changed] + [
+        "its raw sites are counted only from a build: run `make kernelbuild`, then "
+        "--append with --build-dir kernel/build"]
+
+
+def stale_raw_site_problems(build_dir, paths):
+    """Facts older than a mint file that the kernel compiles measure the file
+    as it was."""
+    problems = []
+    for target in ("qemu", "rpi5"):
+        tsv = build_dir / target / "main.o.facts" / "rawsites.tsv"
+        if not tsv.exists():
+            problems.append(f"{tsv} is missing; run `make kernelbuild`")
+            continue
+        used = (tsv.parent / "deps.d").read_text().split()
+        problems += [f"{path} is newer than {tsv}; run `make kernelbuild`"
+                     for path in paths if path in used
+                     and (ROOT / path).stat().st_mtime > tsv.stat().st_mtime]
+    return problems
+
+
 def raw_site_growth_problems(series, counts):
     problems = []
     for category, current in sorted(counts.items()):
@@ -620,6 +680,24 @@ def controls():
             "append the built measurement and its reason",
             "raw_sites_qemu grew from 9 to 10; append the built measurement and its reason"]:
         sys.exit("ERROR trust-ledger: control: raw growth missed across a source-only row")
+    # #2409: a changed mint file, with and without a build.
+    mint = "kernel/mm/memory_map.tkb"
+    built = {"raw_sites_qemu": 9, "raw_sites_rpi5": 10}
+    old = [entry(built, {}), entry({"per_cpu_stores": 3}, {})]
+    new = [dict(old[0], mint_files={mint: "1"}), old[1]]
+    for label, series, counts, digest, names, refused in (
+            ("changed, no build", new, {}, "2", None, True),
+            ("changed, one kernel built", new, {"raw_sites_qemu": 9}, "2", None, True),
+            ("changed, built", new, built, "2", None, False),
+            ("unchanged, no build", new, {}, "1", None, False),
+            ("changed since the commit, no build", old, {}, "2", {mint}, True),
+            ("another file changed, no build", old, {}, "2", {"Makefile"}, False),
+            ("commit gone, no build", old, {}, "2", None, True)):
+        problems = unbuilt_mint_problems(series, counts, {mint: digest}, lambda head: names)
+        text = "\n".join(problems)
+        if bool(problems) != refused or refused and not (
+                mint in text and "--build-dir kernel/build" in text):
+            sys.exit(f"ERROR trust-ledger: control: mint file {label}: {problems}")
     planted = dict(base["counts"], raw_mint_files=15)
     receipt = "python3 scripts/check_trust_ledger.py --require-attributed-falls\n"
     if not tree_problems(base, planted, require_attributed_falls=strict_flag(
@@ -632,7 +710,7 @@ def controls():
         sys.exit("ERROR trust-ledger: control: the strict receipt was refused")
     if not receipt_problems({"worker.md": "python3 scripts/check_trust_ledger.py\n"}):
         sys.exit("ERROR trust-ledger: control: a permissive receipt was accepted")
-    return len(cases) + 18
+    return len(cases) + 25
 
 
 def append(args):
@@ -650,13 +728,23 @@ def append(args):
             sys.exit(f"usage: unknown argument {arg}")
     data = json.loads(LEDGER.read_text()) if LEDGER.exists() else {"series": []}
     counts = measure_tree()
+    digests = mint_digests()
+    refused = []
     if build_dir is not None:
         counts.update(measure_build(build_dir))
+        refused = stale_raw_site_problems(build_dir, digests)
+    refused = refused or unbuilt_mint_problems(data["series"], counts, digests)
+    if refused:
+        for problem in refused:
+            print(f"ERROR trust-ledger: {problem}")
+        sys.exit("ERROR trust-ledger: nothing appended")
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT,
                           capture_output=True, text=True, check=True).stdout.strip()
     changes = reasons if data["series"] else {"*": reasons.get("*", "first entry")}
     data["series"].append({"date": date, "head": head, "counts": counts,
                            "changes": changes})
+    if has_raw_sites(counts):
+        data["series"][-1]["mint_files"] = digests
     problems = series_problems(data["series"])
     if problems:
         for problem in problems:

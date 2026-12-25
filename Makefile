@@ -3066,6 +3066,8 @@ _kernelbuild-check: _kernelbuild-images
 	MAKE='$(MAKE)' bash scripts/buildcheck_ext2_reproducible.sh $(KERNEL_USER_BUILD_DIR) $(KERNEL_EXT2_FAKE_TIME)
 	MAKE='$(MAKE)' bash scripts/buildcheck_kernel_reproducible.sh $(KERNEL_QEMU_MAIN_TKB)=$(KERNEL_QEMU_MAIN_O) $(KERNEL_RPI5_MAIN_TKB)=$(KERNEL_RPI5_MAIN_O)
 	python3 scripts/buildcheck_kernel_elf_closure.py .
+	@# GitHub issue #2409: a worker's gate shows raw-site growth before a land.
+	python3 scripts/check_trust_ledger.py --check-raw-sites $(KERNEL_DIR)/build
 
 kernelbuild-check: build
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) _kernelbuild-check
