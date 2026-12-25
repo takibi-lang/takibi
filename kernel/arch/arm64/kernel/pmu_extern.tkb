@@ -15,7 +15,7 @@ extern fn pmu_sample_supported() -> usize;
 
 // Arm the 64-bit cycle counter to overflow after `period` cycles, counting
 // at EL0 and EL1 alike, and enable its overflow interrupt.
-extern fn pmu_sample_start(period: usize);
+extern fn pmu_sample_start(period: usize) !{};
 
 // 1 when the cycle counter's overflow status bit is set.
 extern fn pmu_sample_pending() -> usize;
@@ -35,7 +35,7 @@ extern fn pmu_sample_state() -> usize;
 extern fn pmu_sample_rearm(period: usize);
 
 // Disable the counter and its interrupt, and clear any latched overflow.
-extern fn pmu_sample_stop();
+extern fn pmu_sample_stop() !{};
 
 // GitHub issue #503: the event-counter pair, CPU_CYCLES in event counter 0
 // and INST_RETIRED in event counter 1. Separate from the sampler's cycle

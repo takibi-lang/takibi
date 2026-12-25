@@ -25558,6 +25558,62 @@ fn hidden_witnessed() -> usize {
          "extern fn lock920b() !{locks};
           fn irq920() !{interrupt} { lock920b(); }" ());
 
+  (* GitHub issue #1937: a lock class whose function does not say `locks`,
+     and anything that may mask interrupts, are out of an nmi root's reach. *)
+  Alcotest.test_case
+    "issue #1937: an nmi root reaches no lock class and no interrupt mask"
+    `Quick
+    (fun () ->
+       Fun.protect ~finally:Target_info.reset @@ fun () ->
+       Target_info.configure ~pointer_bits:64 "aarch64-none-elf";
+       let base =
+         "fn class1937() !{acquires_lock_99_cell} {}
+          fn dis1937() !{masks_irq} {}
+          fn try1937() !{unsafe} { dis1937(); }
+          fn call1937(f: fn !{unsafe}() -> void) { f(); }
+          fn keep1937(f: fn !{unsafe}() -> void) {}
+          fn plain1937() !{unsafe} {}
+          extern fn silent1937();
+          extern fn stated1937() !{};
+          extern fn masks1937() !{masks_irq};
+          " in
+       let bad message body = expect_type_error message
+         (base ^ "fn helper1937() { " ^ body ^ " }
+                  fn stop1937() !{nmi} { helper1937(); }") () in
+       let good role body = expect_ok
+         (base ^ "fn helper1937() { " ^ body ^ " }
+                  fn root1937() !{" ^ role ^ "} { helper1937(); }") () in
+       bad "nmi function 'stop1937' takes a ranked lock class via stop1937 -> helper1937 -> class1937"
+         "class1937();";
+       bad "nmi function 'stop1937' may mask interrupts via stop1937 -> helper1937 -> try1937 -> dis1937"
+         "try1937();";
+       expect_type_error "via stop1937 -> try1937 -> save1937 -> msr_daifset_irq"
+         "fn save1937() -> usize {
+            let f: usize = mrs_daif(); msr_daifset_irq(); return f; }
+          fn restore1937(f: usize) !{restores_saved_irq} {
+            if (f == 0) { msr_daifclr_irq(); } }
+          fn try1937() { let f: usize = save1937(); restore1937(f); }
+          fn stop1937() !{nmi} { try1937(); }" ();
+       (* A function type does not say whether the function masks. *)
+       bad "helper1937 -> call1937 -> <indirect call>" "call1937(try1937);";
+       bad "helper1937 -> call1937 -> <indirect call>" "call1937(plain1937);";
+       bad "helper1937 -> <indirect call>"
+         "let mut f = plain1937; f = try1937; f();";
+       bad "may mask interrupts via stop1937 -> helper1937 -> silent1937" "silent1937();";
+       bad "may mask interrupts via stop1937 -> helper1937 -> masks1937" "masks1937();";
+       good "nmi" "stated1937(); plain1937();";
+       good "nmi" "keep1937(try1937);";
+       (* The other roots keep their rules. *)
+       good "interrupt" "class1937(); try1937(); call1937(plain1937); silent1937();";
+       good "debug_stopped" "class1937(); try1937(); silent1937();";
+       (* RV32 keeps the mask in a register that a write may set or clear. *)
+       Target_info.configure ~pointer_bits:32 "riscv32-unknown-none-elf";
+       List.iter (fun write -> expect_type_error
+         ("may mask interrupts via stop1937 -> hart1937 -> " ^ write)
+         ("fn hart1937(v: usize) { " ^ write ^ "(v); }
+           fn stop1937() !{nmi} { hart1937(0); }") ())
+         ["csrw_sstatus"; "csrw_sie"]);
+
   (* GitHub issue #920 (decisions 2 and 3): the debug/crash stop escalates
      to the pseudo-NMI, so a held core may own any lock. Its caller is a
      `debug_stopped` root: it reaches no lock and spends the token inside. *)

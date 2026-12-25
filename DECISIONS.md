@@ -1105,3 +1105,8 @@ condition below applies, and reports the land afterwards.
   together with the syntax edition and not in bulk before it, and a listed
   test that is changed for another reason is converted with it.
   [active] #2138 #2551 #1009
+- 2026-12-25 #1937 the 2026-12-20 rule of #1841 and #1929, that no cell writer
+  and no masking lock is reachable from an `nmi` root, is the compiler's now,
+  still with no allowlist; it replaces scripts/buildcheck_nmi_reachable.py.
+  No effect or word is new: `atomic_u64_cell_store` declares the lock class
+  `acquires_lock_99_u64_cell` on both architectures. [active] #1937 #1929 #1841

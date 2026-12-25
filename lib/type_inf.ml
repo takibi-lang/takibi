@@ -18520,6 +18520,10 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     let indirect_effects = ref StringSet.empty in
     let contains_unsafe = ref false in
     let has_unknown_indirect_call = ref false in
+    let may_mask_through origin =
+      let word = Effect_rules.masks_irq_annotation in
+      direct_effects := StringSet.add word !direct_effects;
+      direct_effect_origins := StringMap.add word origin !direct_effect_origins in
     let rec visit_expr (e : Ast.expr) =
       if Hashtbl.mem io_handle_accesses (loc_key e.loc) then begin
         direct_effects := StringSet.add "requires_devices" !direct_effects;
@@ -18544,7 +18548,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
               StringSet.add "requires_mmu" !direct_effects;
             direct_effect_origins :=
               StringMap.add "requires_mmu" name !direct_effect_origins
-          end
+          end else if Instr_spec.may_mask_irq name then may_mask_through name
           else
             let target = Option.value
               (StringMap.find_opt (loc_key e.loc) !resolved_call_targets)
@@ -18562,7 +18566,13 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                        List.iter (fun eff ->
                          indirect_effects := StringSet.add eff !indirect_effects
                        ) effects
-                   | Some None | None -> has_unknown_indirect_call := true)
+                   | Some None | None -> has_unknown_indirect_call := true);
+            (* GitHub issue #1937: an effect row does not say whether the
+               function masks interrupts, so a call through a value may. *)
+            (match StringMap.find_opt (loc_key e.loc)
+                     !resolved_indirect_call_effects with
+             | Some (Some _) -> may_mask_through "<indirect call>"
+             | Some None | None -> ())
       | Ast.VariantCtor (_, _, payload) -> visit_expr payload
       | Ast.BinOp (_, left, right) -> visit_expr left; visit_expr right
       | Ast.Bnot x | Ast.Deref x | Ast.AddrOf x | Ast.Cast (_, x)
@@ -18620,7 +18630,12 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   ) StringMap.empty prog in
   let explicit_effect eff = StringMap.fold (fun key effects found ->
     match effects with
-    | Some effects when List.mem eff effects -> StringSet.add key found
+    | Some effects when List.exists (Effect_rules.states eff) effects ->
+        StringSet.add key found
+    (* GitHub issue #1937: an extern function with no row says nothing. *)
+    | None when eff = Effect_rules.masks_irq_annotation
+                && not (StringMap.mem key effect_summaries) ->
+        StringSet.add key found
     | _ -> found
   ) declared_effects StringSet.empty in
   let explicit_unsafe = StringMap.fold (fun key effects unsafe ->
@@ -18650,7 +18665,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     (eff, close_property (explicit_effect eff)
       (fun direct indirect _ _ ->
         StringSet.mem eff direct || StringSet.mem eff indirect))
-  ) compositional_effects in
+  ) (compositional_effects
+     @ [Effect_rules.any_lock_class; Effect_rules.masks_irq_annotation]) in
   let closed_effect eff = List.assoc eff closed_effects in
   let may_unsafe = close_property explicit_unsafe
     (fun _ indirect direct_unsafe _ ->
@@ -19317,6 +19333,9 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
           | "requires_irq_unmasked" ->
               "reaches a back-off that needs IRQs unmasked (#809), but \
                this root runs with IRQs masked,"
+          | "masks_irq" -> "may mask interrupts"
+          | fact when fact = Effect_rules.any_lock_class ->
+              "takes a ranked lock class"
           | other -> "has effect " ^ other
         in
         raise (TypeError (StringMap.find key effect_locs, Printf.sprintf

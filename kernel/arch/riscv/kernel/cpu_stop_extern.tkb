@@ -6,9 +6,9 @@ use "kernel/arch/riscv/kernel/barrier.tkb";
 // (exception_evidence.tkb, #1844 slice 3), which parks the hart.
 extern fn kernel_invariant_stop() !{noreturn, kernel_stop};
 // This hart's id times the per-core stack group stride (tp).
-extern fn kernel_cpu_offset() -> usize;
+extern fn kernel_cpu_offset() -> usize !{};
 // The preempt word of the stack sp stands on (#638); add returns the count
 // before the add.
-extern fn preempt_count_add(delta: usize) -> usize;
+extern fn preempt_count_add(delta: usize) -> usize !{};
 extern fn preempt_count_at(sp: usize) -> usize;
 extern fn preempt_count_reset();

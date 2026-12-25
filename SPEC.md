@@ -3282,6 +3282,17 @@ contain `locks`, `may_block`, `allocates`, `logs` or
 `requires_irq_unmasked`, and an unknown indirect call is rejected as for
 `interrupt`. `nmi` cannot be combined with `interrupt` or `exception`.
 
+Two more things are refused in that graph (GitHub issue #1937). One is a
+function that declares `acquires_lock_<rank>_<name>`, whether or not it also
+says `locks`. The other is a call that may mask interrupts: `msr_daifset_irq`,
+a write of the RISC-V `sstatus` or `sie` register, or a function that declares
+`masks_irq`. The save under a masking lock is such a call, so a lock that
+only tries and never waits is refused too. No function type says whether a
+function masks, so every call through a function value counts as one that may,
+whatever its effect row says. So does a call of an `extern fn` without an
+effect row; a row, `!{}` included, is trusted. A function value that the
+handler only stores or passes on is not a call.
+
 `debug_stopped` is the same rule for the side that STOPS the machine for a
 debugger or a crash report (GitHub issue #920). That stop escalates to the
 pseudo-NMI, so a core it holds may own any lock, and the stopping side must
