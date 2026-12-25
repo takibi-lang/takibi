@@ -146,6 +146,9 @@ interp25: 126
 bad-loader: 126
 loader-restored
 re-exec-ok
+env: [1] [a b]
+env: []
+env: [2] []
 mkdir: can't create directory '/etc/made': File exists
 mkdir: can't create directory '/hello.txt/x': Not a directory
 rmdir: '/etc/made': Directory not empty

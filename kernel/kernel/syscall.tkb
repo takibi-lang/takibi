@@ -587,13 +587,15 @@ fn kernel_syscall_exec_argc() -> usize {
 // kernel_syscall_child_exec_return before anything reaches user_entry.S, so
 // no slot holds it in between, and a prepare without a page, or a second
 // page beside it, cannot be written.
+//
+// GitHub issue #2091: execve writes the page whole, argv's strings and then
+// envp's in one run, the path after them, and how many variables there are.
+const EXEC_ARGS_PATH_OFFSET: usize = PROCESS_EXEC_STRINGS_BYTES;
+const EXEC_ARGS_PATH_END: usize = EXEC_ARGS_PATH_OFFSET + 256;
 
-fn kernel_syscall_exec_argv_copy(destination: borrow [u8; 512..]) !{unsafe} {
-    let mut slot: ProcessSlot = kernel_syscall_process_slot();
-    let guard = process_run_lock();
-    let copied: usize = slice_copy(destination as []u8,
-        scheduled_process_exec_of_slot(guard, slot).command_line as []u8);
-    process_run_unlock(guard);
+// The number of variables is at most PROCESS_EXEC_ENVC_MAX: one byte.
+fn syscall_exec_args_variables(args: borrow [u8; PAGE_SIZE..]) -> usize {
+    return args[EXEC_ARGS_PATH_END] as usize;
 }
 fn kernel_syscall_exec_clear() {
     // No caller holds the run lock (test_driver's exec handoff).
@@ -13059,7 +13061,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
             MaybeFrame::Frame(found) => { found }
         };
-        match syscall_execve_current(ext2_reader, current_authority, number, x0, x1, x2, x4) {
+        match syscall_execve_current(ext2_reader, current_authority, number, x0, x1, x2, x3, x4) {
             SyscallExecveResult::Refused(errno) => {
                 return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
                     SyscallAction::Resume(errno), current_authority);
@@ -14604,6 +14606,74 @@ private inline fn syscall_stage_exec_path(
     }
 }
 
+must_use variant SyscallExecEnvironment { Errno(usize); Copied(usize); }
+
+// GitHub issue #2091: envp's strings behind argv's, whose length is `start`,
+// and their number. An envp of NULL is an empty one, as on Linux; an entry
+// or a string that cannot be read is EFAULT, and more than
+// PROCESS_EXEC_ENVC_MAX strings or PROCESS_EXEC_ENV_BYTES bytes are E2BIG.
+private fn syscall_exec_environment(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        envp: usize, strings: borrow [u8; PROCESS_EXEC_STRINGS_BYTES..], start: usize)
+        -> SyscallExecEnvironment !{unsafe} {
+    if (envp == 0) { return SyscallExecEnvironment::Copied(0); }
+    let word: usize = user_abi_word_bytes(user_abi_current());
+    let mut offset: usize = start;
+    for index: usize in 0..<PROCESS_EXEC_ENVC_MAX + 1 {
+        let entry: usize = match checked_add_usize(envp, index * word) {
+            CheckedUsize::Overflow => { return SyscallExecEnvironment::Errno(LINUX_EFAULT); }
+            CheckedUsize::Value(at) => { at }
+        };
+        let mut string: usize = 0;
+        match user_range_check_read(current_authority, entry, word) {
+            UserReadRangeResult::Fault => { return SyscallExecEnvironment::Errno(LINUX_EFAULT); }
+            UserReadRangeResult::Ok(range) => {
+                let (ok, address) = user_read_word(range, 0);
+                if (ok == false) { return SyscallExecEnvironment::Errno(LINUX_EFAULT); }
+                string = address as usize;
+            }
+        }
+        if (string == 0) { return SyscallExecEnvironment::Copied(index); }
+        if (index == PROCESS_EXEC_ENVC_MAX) { break; }
+        // One range check for what the string can still take of its page: a
+        // page is readable as a whole.
+        let mut ended: bool = false;
+        while (ended == false) {
+            let length: usize = PAGE_SIZE - string % PAGE_SIZE;
+            match user_range_check_read(current_authority, string, length) {
+                UserReadRangeResult::Fault => {
+                    return SyscallExecEnvironment::Errno(LINUX_EFAULT);
+                }
+                UserReadRangeResult::Ok(range) => {
+                    let mut taken: usize = 0;
+                    while (ended == false && taken < length) {
+                        let at: usize = offset;
+                        if (at >= PROCESS_EXEC_STRINGS_BYTES ||
+                            at - start >= PROCESS_EXEC_ENV_BYTES) {
+                            return SyscallExecEnvironment::Errno(LINUX_E2BIG);
+                        }
+                        let value: u8 = user_read_byte(range, taken);
+                        strings[at] = value;
+                        ended = value == 0;
+                        offset = at + 1;
+                        taken = taken + 1;
+                    }
+                }
+            }
+            if (ended == false) {
+                let next: usize = match checked_add_usize(string, length) {
+                    CheckedUsize::Overflow => {
+                        return SyscallExecEnvironment::Errno(LINUX_EFAULT);
+                    }
+                    CheckedUsize::Value(after) => { after }
+                };
+                string = next;
+            }
+        }
+    }
+    return SyscallExecEnvironment::Errno(LINUX_E2BIG);
+}
+
 must_use variant SyscallExecDirectory { Errno(usize); Prefix(usize); }
 
 // Stages the absolute path of the directory a relative exec path starts at,
@@ -14669,17 +14739,17 @@ private fn syscall_exec_path_is_symlink(reader: borrow &SyscallExt2Reader, path:
 }
 
 private fn syscall_execve_current(reader: borrow &SyscallExt2Reader,
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x4: usize)
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x3: usize, x4: usize)
         -> SyscallExecveResult !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let result: SyscallExecveResult = syscall_execve_current_with(reader, slot, current_authority, number, x0, x1, x2, x4);
+    let result: SyscallExecveResult = syscall_execve_current_with(reader, slot, current_authority, number, x0, x1, x2, x3, x4);
     syscall_slot_release(slot);
     return result;
 }
 
 private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         
-        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x4: usize)
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x3: usize, x4: usize)
         -> SyscallExecveResult !{unsafe} {
     // First handoff slice: only the current parent image may request an
     // exec. The child path still needs a process-owned image token and is
@@ -14691,12 +14761,14 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
     // (#775, #831).
     let mut path_address: usize = x0;
     let mut argv_address: usize = x1;
+    let mut envp_address: usize = x2;
     // execve is execveat(AT_FDCWD, path, argv, envp, 0).
     let mut dirfd: usize = LINUX_AT_FDCWD;
     let mut flags: usize = 0;
     if (number == AARCH64_NR_EXECVEAT) {
         path_address = x1;
         argv_address = x2;
+        envp_address = x3;
         dirfd = x0;
         flags = x4 & 0xFFFFFFFF;
     }
@@ -14910,8 +14982,9 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
     }
     if (argc >= 16) { return SyscallExecveResult::Refused(LINUX_EINVAL); }
     let packed_argc: {0..<16 as usize} = argc;
-    // GitHub issue #700: the last fallible step, before anything below
-    // records the exec as pending. The page leaves in the result (#1080).
+    // GitHub issue #700: the page is taken, and the environment copied into
+    // it, before anything below records the exec as pending. The page leaves
+    // in the result (#1080), or is given back with the errno.
     let args_page = match page_alloc(PageOwnerTag::ExecArgs) {
         PageAllocResult::OutOfMemory => {
             return SyscallExecveResult::Refused(LINUX_ENOMEM);
@@ -14921,12 +14994,28 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
     // The path slot now holds the final ELF name, including after a shebang
     // chain. Carry it past the syscall scratch lifetime on the existing page.
     let exec_args: [u8; PAGE_SIZE..] = page_bytes(args_page);
+    zero_fill(exec_args[0..<4096]);
     let selected_path_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
     let selected_path = selected_path_buffer[512..<768];
     let has_executable: bool = syscall_exec_inode_number(exec_inode) != 0;
-    syscall_stage_exec_path(exec_args[512..<768], selected_path, has_executable);
+    syscall_stage_exec_path(exec_args[EXEC_ARGS_PATH_OFFSET..<EXEC_ARGS_PATH_END], selected_path, has_executable);
     let diagnostic_argv_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
     let diagnostic_argv: []u8 = diagnostic_argv_buffer[0..<512];
+    if (output_offset > diagnostic_argv.len) {
+        page_free(args_page);
+        return SyscallExecveResult::Refused(LINUX_E2BIG);
+    }
+    slice_copy(exec_args[0..<512], diagnostic_argv[0..<output_offset]);
+    match syscall_exec_environment(current_authority, envp_address,
+                                   exec_args[0..<PROCESS_EXEC_STRINGS_BYTES], output_offset) {
+        SyscallExecEnvironment::Errno(errno) => {
+            page_free(args_page);
+            return SyscallExecveResult::Refused(errno);
+        }
+        SyscallExecEnvironment::Copied(variables) => {
+            exec_args[EXEC_ARGS_PATH_END] = variables as u8;
+        }
+    }
     // GitHub issue #618: one critical section, so a procfs snapshot on
     // another CPU copies the old command line or the new one, never
     // half of each.
