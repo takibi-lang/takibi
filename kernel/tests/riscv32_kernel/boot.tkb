@@ -136,8 +136,10 @@ let USER_PROGRAM: [u32; 16] = {
 // The user page's mapping; the runner's control plants UserCodeWithoutU.
 let USER_CODE_MAPPING: Sv32Mapping = Sv32Mapping::UserCode;
 
+// Each takes one trap and returns after it (probes.S).
 extern fn rv_probe_breakpoint();
 extern fn rv_probe_illegal();
+// The address must be mapped, or the load must be meant to fault.
 extern fn rv_probe_load(address: usize) -> usize;
 // The breakpoint probe's ebreak address (probes.S, #1894).
 extern fn rv_probe_breakpoint_address() -> usize;
@@ -480,7 +482,7 @@ fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
     }
 }
 
-fn traps_check(dtb: usize) {
+fn traps_check(dtb: usize) !{unsafe} {
     let mut ticks: usize = 0;
     match fdt_find_timebase_frequency(dtb) {
         FdtTimebaseResult::Found(hz) => { ticks = hz / TIMER_MS_PER_SECOND; }
@@ -492,12 +494,12 @@ fn traps_check(dtb: usize) {
         uart_puts(timebase_fail_line());
         stop();
     }
-    rv_probe_breakpoint();
+    unsafe { rv_probe_breakpoint(); }
     if (atomic_word_load(&breakpoint_frame_pointer) != PROBE_BREAKPOINT_S0) {
         uart_puts(trap_s0_fail_line());
         stop();
     }
-    if (atomic_word_load(&breakpoint_return_address) != rv_probe_breakpoint_address()) {
+    if (atomic_word_load(&breakpoint_return_address) != unsafe { rv_probe_breakpoint_address() }) {
         uart_puts(trap_return_address_fail_line());
         stop();
     }
@@ -510,7 +512,7 @@ fn traps_check(dtb: usize) {
         uart_puts(trap_window_fail_line());
         stop();
     }
-    rv_probe_illegal();
+    unsafe { rv_probe_illegal(); }
     riscv_timer_interrupt_enable();
     riscv_timer_arm(ticks);
     while (riscv_trap_timer_count(0) == 0) {
@@ -538,7 +540,7 @@ fn traps_check(dtb: usize) {
 noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
     let fp: usize = caller_frame_address();
     let sp: usize = caller_stack_address();
-    if (fp != rv_frame_pointer() || fp % 16 != 0 || fp >= outer_fp) {
+    if (fp != unsafe { rv_frame_pointer() } || fp % 16 != 0 || fp >= outer_fp) {
         return false;
     }
     if (sp == 0 || sp % 16 != 0 || sp > frame_record_previous_address(fp)) {
@@ -551,7 +553,7 @@ noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
 }
 
 noinline fn frame_record_outer() -> bool !{unsafe} {
-    let fp: usize = rv_frame_pointer();
+    let fp: usize = unsafe { rv_frame_pointer() };
     return frame_record_inner(fp);
 }
 
@@ -1207,7 +1209,7 @@ fn stack_test_mapping_ok(slot: borrow StackSlot[n]) -> bool !{unsafe} {
         if (stack_slot_map_page(slot, page, stack_test_page(page))) { return false; }
         if (stack_slot_entry_read(slot, page)
                 != stack_slot_entry_expected(stack_test_page(page))) { return false; }
-        if (rv_probe_load(stack_slot_va(slot) + (page + 1) * USER_PAGE_BYTES)
+        if (unsafe { rv_probe_load(stack_slot_va(slot) + (page + 1) * USER_PAGE_BYTES) }
                 != 0x51A0 + page) { return false; }
     }
     return stack_slot_guard_ok(slot)
@@ -1270,14 +1272,14 @@ fn asid0_probe_map(user_entry: usize) {
 // changed without an sfence.vma, and only mmu_activate_root's own flush makes
 // the second load see the new frame. The runner plants a bare satp write in
 // its place, which must print the FAIL line.
-fn mmu_asid0_flushes() -> bool {
+fn mmu_asid0_flushes() -> bool !{unsafe} {
     let root: usize = sv32_root_physical();
     asid0_probe_map(sv32_table_entry(&sv32_user_leaf, 0));  // the user program's page
     kernel_mmu_activate(root, 0);
-    let before: usize = rv_probe_load(ASID0_PROBE_VA);
+    let before: usize = unsafe { rv_probe_load(ASID0_PROBE_VA) };
     asid0_probe_map(sv32_table_entry(&sv32_user_leaf, 1));  // its stack page, still zero
     mmu_activate_root(root, 0);
-    let after: usize = rv_probe_load(ASID0_PROBE_VA);
+    let after: usize = unsafe { rv_probe_load(ASID0_PROBE_VA) };
     sv32_table_entry_set(&sv32_user_leaf, 2, 0);
     kernel_mmu_activate(root, HARNESS_ASID);
     return before == atomic_word_load(&user_code_page[0]) && after == 0;
@@ -1331,7 +1333,7 @@ fn main(hartid: usize, dtb: usize) !{unsafe} {
     memory_check(dtb);
     context_check();
     let kernel_top: usize = (&user_trap_stack[0]) as usize + 8192;
-    riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
+    unsafe { riscv_trap_resume(riscv_trap_frame_user(kernel_top, USER_BASE,
                                             USER_STACK_VA + USER_PAGE_BYTES,
-                                            USER_TP));
+                                            USER_TP)); }
 }

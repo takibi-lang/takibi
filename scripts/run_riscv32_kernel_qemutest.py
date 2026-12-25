@@ -303,8 +303,8 @@ MMU_ASID0_FAIL = PLIC_PASS + (b"FAIL riscv32 mmu: activating a root under "
 MMU_ASID0_ACTIVATE = "    mmu_activate_root(root, 0);\n"
 MMU_ASID0_BARE = "    csrw_satp(csrr_satp());\n"
 MMU_CHECK = "    mmu_check();\n"
-MMU_STORE_TEXT = MMU_CHECK + "    rv_probe_store(rv_probe_breakpoint_address());\n"
-MMU_JUMP_DATA = MMU_CHECK + "    rv_probe_jump(sv32_root_physical());\n"
+MMU_STORE_TEXT = MMU_CHECK + "    unsafe { rv_probe_store(rv_probe_breakpoint_address()); }\n"
+MMU_JUMP_DATA = MMU_CHECK + "    unsafe { rv_probe_jump(sv32_root_physical()); }\n"
 MMU_PROBE_DECLS = ("extern fn rv_probe_store(address: usize);\n"
                    "extern fn rv_probe_jump(address: usize);\n")
 # GitHub issue #1841 slice 20: the process stack window, in
@@ -319,7 +319,7 @@ STACKS_LINK = "    mmu_stack_window_link(1, stack_test_page(STACK_TEST_LEAVES + 
 STACKS_OPEN = "    stack_window_open(slots);\n"
 STACKS_OPEN_MORE = "    stack_window_open(slots + 1);\n"
 STACKS_GUARD = "    return stack_slot_guard_ok(slot)\n"
-STACKS_GUARD_STORE = ("    rv_probe_store(stack_slot_va(slot) + 0xFFC);\n"
+STACKS_GUARD_STORE = ("    unsafe { rv_probe_store(stack_slot_va(slot) + 0xFFC); }\n"
                       + STACKS_GUARD)
 STACKS_GUARD_VA = 0xC0000FFC
 # GitHub issue #1841 slice 21: platform_memory_detect over the ROM's DTB.
@@ -444,8 +444,8 @@ HANG_START = """    .section .text.boot, "ax"
 _start:
     j _start
     /* Never reached: the images link the program that calls it. */
-    .globl boot_dtb_address_read
-boot_dtb_address_read:
+    .globl boot_dtb_address_read_asm
+boot_dtb_address_read_asm:
     ret
 """
 # A kernel whose first instruction is an ecall from S-mode: not delegated,
@@ -457,8 +457,8 @@ _start:
     ecall
 1:  j 1b
     /* Never reached: the images link the program that calls it. */
-    .globl boot_dtb_address_read
-boot_dtb_address_read:
+    .globl boot_dtb_address_read_asm
+boot_dtb_address_read_asm:
     ret
 """
 # probes.S breaking twice: the trap counts must catch it.
