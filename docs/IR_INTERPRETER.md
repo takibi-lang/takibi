@@ -22,7 +22,7 @@ Makefile's rule for `linux_user`.
 
 | Exit status | Meaning |
 | --- | --- |
-| the program's own | it ran to its end, or called `linux_exit`. As for a process, the low 8 bits of the integer that the entry function returns; 0 when it returns nothing. Another result type is refused |
+| the program's own | it ran to its end, or called `linux_exit` (the wrapper of the external `linux_exit_asm`). As for a process, the low 8 bits of the integer that the entry function returns; 0 when it returns nothing. Another result type is refused |
 | 124 | **violation**: a rule of the memory model, or something the checker claimed, does not hold |
 | 125 | **trap**: a check that the program itself makes has failed. This is defined behaviour |
 | 126 | **refused**: the interpreter cannot run this |
@@ -162,7 +162,7 @@ It stops with status 126. It never skips such an instruction:
 - `publish_*` records
 - `io_read_span`, `io_readv` and the like
 - every `extern fn` except `linux_write` to descriptors 1 and 2, and
-  `linux_exit`; external symbols
+  `linux_exit_asm`; external symbols
 - a function that does not lower, though none is known
 - more instructions than `--internal-ir-run-limit` (100,000,000)
 - "internal: ...": the IR contradicts itself. This is a defect. One such check

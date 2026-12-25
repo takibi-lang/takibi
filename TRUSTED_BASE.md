@@ -135,6 +135,8 @@ MMIO, DMA, and context-switching code still require reviewed unsafe sites.
 raw-field reference mints, local unsafe assertions and calls of
 `region_bytes_assume` to explicitly declared mint files (`--raw-mint-file`).
 Both maintained kernels build with it; their list is `kernel/RAW_MINT_FILES`.
+Its second kind of entry, `extern <file>` (`--extern-call-file`, #2137), lets a
+file mark calls of extern functions and nothing else.
 The list is a ratchet the compiler enforces: an entry that does not exist, or
 that this compilation reads and that holds no counted site, is rejected (a
 file only the other target compiles is skipped). `--facts rawsites.tsv`
@@ -1014,7 +1016,12 @@ rules globally.
   `RecordLifetime.tla` models that ordering (`ReadsOnlyLiveRecords`).
 - `extern fn` and `extern symbol` declarations trust the linked symbol's ABI,
   effects, lifetime behavior, and implementation. Checker-only borrow and
-  effect contracts cannot be verified against an unavailable body.
+  effect contracts cannot be verified against an unavailable body. Every call
+  of an `extern fn` stands in `unsafe` (#2137), so what is trusted about a call
+  is written in one of two places. A wrapper whose extern is safe for every
+  argument, or whose types carry the condition, says why once. Any other caller
+  says at the call why the condition holds, for example that a resumed frame's
+  address space is current. No check compares these reasons with the assembly.
 - Boot, exception entry, context switching, user entry, and architectural
   probe assembly trust instruction semantics, register-save conventions,
   stack setup, privilege transitions, and linker placement. Generated layout

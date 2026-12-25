@@ -6660,7 +6660,22 @@ moved across functions.
 - `extern fn name(params) -> ret;` declares an externally-defined
   (assembly-implemented) function, emitting an LLVM `declare`. `extern
   fn` is **not** overloadable -- its unmangled symbol name is an external
-  ABI contract.
+  ABI contract. A call needs `unsafe` (GitHub issue #2137): the compiler sees
+  no body, so the caller shows that the function's condition holds. For the
+  same reason the name is no function value, inside `unsafe` either. An extern
+  that is safe for every argument gets one wrapper that says so, and the rest
+  of the program calls that:
+
+  ```takibi
+  extern fn cpu_offset_asm() -> usize !{};
+  // Safe for every caller: it reads one register.
+  inline fn cpu_offset() -> usize !{unsafe} {
+      return unsafe { cpu_offset_asm() };
+  }
+  ```
+
+  The wrapper says in its own effect row what the extern's row says. An extern
+  without a row may mask interrupts, and so may a wrapper of it.
 - A call of a function's name calls the function, whatever else has the
   name. It is a compile error while a function value of that name is in
   scope: a parameter, a local, a loop variable, a match payload or a global
@@ -6859,9 +6874,13 @@ moved across functions.
   as an explicit inlining request. In normal optimized builds the backend
   emits LLVM's `alwaysinline` function attribute and runs the corresponding
   `always-inline` pass. Takibi does not otherwise inline ordinary `fn`
-  definitions implicitly. `-g` builds currently disable the inlining pass
-  to keep GDB stepping and local-variable visibility stable; use a
-  non-`-g` build when checking object-code inlining behavior.
+  definitions implicitly. A `-g` build inlines only a wrapper of an extern
+  function, that is, an `inline fn` whose whole body is one `unsafe` call of an
+  extern with plain arguments: names, literals, their fields and addresses
+  (GitHub issue #2137). The assembly behind it may read its return address or
+  its caller's frame, which must be the same caller in both builds. Every other
+  function keeps its call there, for GDB stepping and local-variable
+  visibility; use a non-`-g` build when checking object-code inlining behavior.
 - `noinline fn name(params) -> ret { ... }` is `inline`'s opposite: it
   emits LLVM's `noinline` function attribute, an explicit, permanent
   guarantee that this function keeps its own call site and its own stack
@@ -7391,12 +7410,12 @@ variant, an array or a struct at all, inside `unsafe` either (GitHub issue
 #2038). A function pointer comes from a function's name.
 
 The compiler does **not** yet ask for `unsafe` on a read through a raw
-pointer, on any access through an `*io T`, on a call of an `extern
-fn`, or on a literal that makes an authority. These still carry the
+pointer, on any access through an `*io T`, or on a literal that makes an
+authority. These still carry the
 obligations of [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and
-#2137 makes `unsafe` required there. Until then `unsafe` around a raw access or
-a direct call of an `extern fn` is accepted and never reported as unnecessary,
-so code can be marked before the rule. Pointer arithmetic alone needs none and
+#2137 makes `unsafe` required there. Until then `unsafe` around a raw access
+is accepted and never reported as unnecessary, so code can be marked before the
+rule. Pointer arithmetic alone needs none and
 will not.
 
 `unsafe` is also not extended to an exhaustive enum's runtime variant check
@@ -7472,6 +7491,15 @@ propagated unsafe effects, so a safe caller can invoke a named trusted mint.
 Path spellings are normalized lexically, including absolute/relative paths,
 `.` and `..`. Generic instance positions retain the original source boundary.
 Compiler-generated region primitives have their own virtual trusted source.
+
+A file declared with repeatable `--extern-call-file <path>` (GitHub issue
+#2137) may use `unsafe` for one thing: a single call of an `extern fn` with
+plain arguments, which are names, literals, variants, their fields and
+addresses. Anything else in that `unsafe`, an index, a cast, another call or a
+second statement, is refused there, so listing a large file for its extern
+calls grants it no raw access. An entry that marks no extern call, or that is a
+mint file too, is an error. `--facts DIR` counts these calls per file in
+`DIR/externcalls.tsv`, apart from the raw sites of `rawsites.tsv`.
 
 This policy changes neither pointer representation nor runtime behavior. It
 confines trust, rather than proving the physical claims within a declared mint

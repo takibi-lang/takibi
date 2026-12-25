@@ -5637,6 +5637,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            | Some _ when Initializer_function.mem name ->
                raise (TypeError (e.loc, Printf.sprintf
                  "function '%s' has no run-time code, so it cannot be used as a value: its body is a struct literal, which only a global's initializer may ask for" name))
+           | Some _ when StringSet.mem name !extern_functions ->
+               raise (TypeError (e.loc, Printf.sprintf
+                 "extern function '%s' cannot be used as a value: its call needs `unsafe`, which a function type cannot state; use a function that calls it (GitHub issue #2137)"
+                 name))
            | Some [(target, ft)] ->
                resolved_function_values :=
                  StringMap.add (loc_key e.loc) target !resolved_function_values;
@@ -8685,8 +8689,11 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
           fname));
       let ft_opt = match direct with
         | Some [(target, ft)] ->
-            if !unsafe_depth > 0 && StringSet.mem fname !extern_functions then
-              note_type_checker_unsafe_use ();
+            if StringSet.mem fname !extern_functions then
+              if !unsafe_depth > 0 then note_type_checker_unsafe_use ()
+              else raise (TypeError (e.loc, Printf.sprintf
+                "'%s' is an extern function: the compiler does not see its body, so a call needs `unsafe { %s(...) }` where its condition is shown to hold, or a wrapper function that does this once (GitHub issue #2137)"
+                fname fname));
             record_call_target e.loc fname target;
             Some (instantiate_static_params ft)
         | Some candidates ->

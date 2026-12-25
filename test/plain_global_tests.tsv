@@ -2671,13 +2671,13 @@
 
 0	1	issue #557: a no-copy struct cannot be assigned as a whole across files
 
-0	3	issue #557: aggregate copies cannot duplicate an embedded lock
+0	2	issue #557: aggregate copies cannot duplicate an embedded lock
 
 0	3	issue #557: embedded no-copy values and indirect stores are protected
 
 1	0	issue #557: fresh lock storage and pointer operations remain valid
 
-0	6	issue #557: initialization, argument, and return cannot copy a lock
+0	5	issue #557: initialization, argument, and return cannot copy a lock
 
 1	0	issue #557: ordinary private handles remain copyable
 

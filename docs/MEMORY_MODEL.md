@@ -475,7 +475,7 @@ and "goal" is the rule.
 | direct call; `borrow mut` argument | what the signature says | F1, F2 | no |
 | call of an `unsafe fn` | what its comment says | F1, F2 | not in the language yet; goal yes |
 | call through a function pointer | as the pointer type says; a function that asks more is not a value (#2236) | every fact about places reachable by arguments or authorities; all moves of its arguments | no; an `unsafe fn` cannot become an ordinary pointer |
-| `extern fn` | what its declaration says | as an indirect call | now no, goal yes |
+| `extern fn` | what its declaration says | as an indirect call | now yes, goal yes; it is not a value |
 | `return`, `break`, `continue` | no borrow of a local leaves its scope | facts about ended places | no |
 | **Authorities** | | | |
 | `view V[...]`; literal of a private linear, `cpu_authority` or lock-guard type | the writer shows that no other exists | nothing | now no, goal yes if it gives access to memory |
@@ -643,7 +643,8 @@ still let some programs through; they are in the issue tracker, not here.
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for a reference or a slice made through a raw pointer | enforced | - |
 | `unsafe` for a write through `*T` | enforced; not for `*io T` | - |
-| `unsafe` for a raw read, any `*io T` access, `extern fn`, mints, `unsafe fn` | not enforced | #2137 |
+| `unsafe` for a call of an `extern fn` | enforced | - |
+| `unsafe` for a raw read, any `*io T` access, mints, `unsafe fn` | not enforced | #2137 |
 | `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
 
 The common IR (#2133) must be able to express every row of the operation

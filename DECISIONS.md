@@ -1008,6 +1008,10 @@ condition below applies, and reports the land afterwards.
   a slice; an extern that is safe for every argument gets one reviewed wrapper
   instead of a `safe` word, so the wrappers are the boundary of the trusted
   code. [active] #2137
+- 2026-12-24 #2137 names of extern wrappers (maintainer): the wrapper takes the
+  old name and the assembly symbol is renamed (`_asm`); `kernel/RAW_MINT_FILES`
+  has a second kind of entry, `extern <file>`, for files whose `unsafe` only
+  calls an extern function. [active] #2137
 - 2026-12-24 #2209 arch interface (maintainer, option A): an operation that
   neutral code calls is declared once on the neutral side without a body, and
   the compiler refuses an implementation with a weaker signature. Only
