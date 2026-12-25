@@ -13785,7 +13785,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
         PageAllocResult::OutOfMemory => { return SyscallCowReadReport::Failed; }
         PageAllocResult::Allocated(page) => {
             let bytes = page_bytes(page);
-            for i: usize in 0..<4096 { bytes[i] = 0; }
+            zero_fill(bytes[0..<4096]);
             let physical: usize = page_physical_address(page);
             match address_space_map_page_ordinary(root, probe_index, page,
                                          user_protection_pte_flags(UserProtection::RwXn)) {
