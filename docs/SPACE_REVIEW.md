@@ -3365,8 +3365,8 @@ allocation changes. Adopted.
 
 ## Issue 2138: root 0's record in a file of its own (linked images)
 
-Against `4f72e6828`. Two functions are new, `boot_root_activate` (132 bytes) and
-`boot_root_backing`, which each release caller inlines;
+Against `4f72e6828`. Two functions are new, `boot_root_activate` (104 bytes) and
+`boot_root_backing` (36 bytes), which each release caller inlines;
 `address_space_initialize_boot_root` loses 56 bytes.
 
 | | QEMU | RPi5 |

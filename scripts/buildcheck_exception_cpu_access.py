@@ -33,7 +33,7 @@ def main():
                           ('array payload field', 'pointer or a slice')))
     cases.append(('immutable global alias',
                   '\nprivate let mirror_alias: *CrashSnapshot = &crash_snapshot_published[0];\n',
-                  False, ('global initializer: unsupported constant expression',)))
+                  False, ('nothing protects the mutable global', 'crash_snapshot_published')))
     for _, code, _, _ in cases:
         if not problems(source + code):
             raise SystemExit('FAIL exception-cpu-access: source policy missed an escape')
