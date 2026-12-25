@@ -112,8 +112,8 @@ def controls(text):
                                          'let index: {0..<KERNEL_MAX_CORES as usize} = core;', 1)),
         ('zero sentinel', text.replace('if (word == 0)', 'if (word <= 1)', 1)),
         ('PID zero published as none', text.replace('.stack_handle) + 1;', '.stack_handle);', 1)),
-        ('a second word', text.replace('    task_mutex_cpu_owner_publish(index, tag);',
-                                       '    atomic_word_store_relaxed(&execution_observation.stack[index], tag);', 1)),
+        ('a second word', text.replace('task_mutex_cpu_owner_publish(index, tag);',
+                                       'atomic_word_store_relaxed(&execution_observation.stack[index], tag);', 1)),
     ]
     for label, planted in cases:
         if planted == text or not problems(planted):
