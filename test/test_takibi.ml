@@ -3911,6 +3911,27 @@ let expect_backing_error fragment files () =
       if not (contains_substring msg fragment)
       then Alcotest.failf "TypeError %S does not contain %S" msg fragment
 
+(* GitHub issue #2444: a chunk from byte [at] of a declared array. *)
+let pool_chunk_2444 ~align ~at grow = Printf.sprintf {|
+struct Node { key: usize; value: usize; }
+private let mut pool: RegionPool(Node);
+private region let mut pages: [u8; 1024] %s;
+fn f() {
+    let RegionOf(u8)::Taken(whole) = region_of(pages) else {
+        RegionOf(u8)::Gone => { return; }
+    };
+    let (head, chunk) = region_split_static(whole, %d);
+    region_release(head);
+    let g = region_pool_lock(&pool);
+    match %s {
+        RegionGrow(Node)::Grown => {}
+        RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); }
+    }
+    region_pool_unlock(g);
+}
+|} align at grow
+
 let claim_2419 effects claim = Printf.sprintf {|
 private region let mut bytes: [u8; 64];
 fn probe() %s {
@@ -7858,11 +7879,22 @@ fn probe() {
          let stats = region_pool_space_stats(g);
        }");
 
+  (* #2444: what a chunk's type shows, a call of region_pool_grow is
+     refused for. *)
+  Alcotest.test_case "region pool: a chunk off its words' alignment" `Quick
+    (expect_region_error "starts at byte 9 of 'pages'"
+      (pool_chunk_2444 ~align:"align(64)" ~at:9 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a chunk of an array with no alignment" `Quick
+    (expect_region_error "declare the array with align(8)"
+      (pool_chunk_2444 ~align:"" ~at:0 "region_pool_grow(g, chunk)"));
+  Alcotest.test_case "region pool: a chunk on its words' alignment" `Quick
+    (fun () -> ignore (infer_regions
+      (pool_chunk_2444 ~align:"align(8)" ~at:8 "region_pool_grow(g, chunk)")));
   Alcotest.test_case "region pool: a chunk given and still used" `Quick
     (expect_region_error "already consumed"
       "struct Node { key: usize; value: usize; }
        let mut pool: RegionPool(Node);
-       region let mut pages: [u8; 1024];
+       region let mut pages: [u8; 1024] align(8);
        fn f() {
          let RegionOf(u8)::Taken(chunk) = region_of(pages) else {
            RegionOf(u8)::Gone => { return; }
@@ -7871,6 +7903,7 @@ fn probe() {
          match region_pool_grow(g, chunk) {
            RegionGrow(Node)::Grown => {}
            RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+           RegionGrow(Node)::Misaligned(back) => { region_release(back); }
          }
          region_release(chunk);
          region_pool_unlock(g);
@@ -8496,6 +8529,7 @@ fn stored_release(holder: sink StoredHolder[k]) { stored_drop(holder.token); }
          match region_pool_grow(g, chunk) {
            RegionGrow(Node)::Grown => {}
            RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+           RegionGrow(Node)::Misaligned(back) => { region_release(back); }
          }
          region_pool_unlock(g);
        }"));

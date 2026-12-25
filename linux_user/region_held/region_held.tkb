@@ -6,7 +6,7 @@
 // test/test_takibi.ml, "region_hold".
 struct Rec { value: usize; other: usize; }
 private let mut pool: RegionPool(Rec);
-private region let mut bytes: [u8; 1024];
+private region let mut bytes: [u8; 1024] align(16);
 
 fn held_value(r: RegionHeld(Rec)) -> usize !{unsafe} {
     let guard = region_pool_lock(&pool);
@@ -42,6 +42,7 @@ fn app_main() !{unsafe} {
     let guard = region_pool_lock(&pool);
     match region_pool_grow(guard, chunk) {
         RegionGrow(Rec)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("FAIL grow\n"); return; }
+        RegionGrow(Rec)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts("FAIL grow\n"); return; }
         RegionGrow(Rec)::Grown => {}
     }
     let RegionPoolAlloc(Rec)::Allocated(slot) = region_alloc(guard) else {

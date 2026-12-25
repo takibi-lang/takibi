@@ -834,6 +834,13 @@ private fn process_image_pool_grow(
                         base, PROCESS_IMAGE_CHUNK_PAGES);
                     return false;
                 }
+                RegionGrow(ProcessImageRecord)::Misaligned(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(
+                        base, PROCESS_IMAGE_CHUNK_PAGES);
+                    return false;
+                }
             }
         }
     }
@@ -3513,6 +3520,13 @@ private fn mmap_region_pool_grow(
             match region_pool_grow(guard, chunk) {
                 RegionGrow(MmapRegionBitmap)::Grown => { return true; }
                 RegionGrow(MmapRegionBitmap)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(
+                        base, MMAP_REGION_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(MmapRegionBitmap)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(

@@ -5841,13 +5841,27 @@ global (`private let mut connections: RegionPool(Node);`), taken with
 `region_pool_lock(&connections)` and given back with `region_pool_unlock`.
 `region_pool_grow(pool, chunk)` takes a byte region (`region(u8)`, from the
 page allocator or a declared `[u8; N]`) as a new chunk, or gives it back as
-`TooSmall`; `region_pool_shrink(pool)` gives a chunk whose slots are all
+`TooSmall` or `Misaligned` (below); `region_pool_shrink(pool)` gives a chunk whose slots are all
 free back as a byte region. `region_alloc`, `region_give`, `region_take`
 and `region_free` are overloaded for a pool; a handle names its chunk, slot
 and generation. Pool allocation returns `RegionPoolAlloc(T)::Allocated(slot)`,
 `Full` (no free slot), or `Exhausted` (no allocation stamps remain). Tables
 continue to return `RegionAlloc(T)`. Callers must handle every outcome; growing
 a chunk cannot remedy `Exhausted`.
+
+A chunk holds the pool's own words and then the records, so it has a least
+size and an alignment (GitHub issue #2444):
+
+- The chunk must start at a multiple of `alignof(usize)`. A chunk cut out of
+  a declared array is checked at compile time: the array needs `align(8)`
+  (`align(4)` on a 32-bit target) or more, and the offset of the chunk must be
+  a multiple of that. For any other chunk `region_pool_grow` checks the
+  address and answers `RegionGrow(T)::Misaligned(chunk)`.
+- The records start at a multiple of `alignof(T)`, whatever the chunk's own
+  address is, so a `struct T align(64)` keeps its alignment in a pool. The
+  bytes that this skips are lost to the chunk.
+- The smallest chunk is `56 + max(alignof(T), 16) + sizeof(T)` bytes; a
+  smaller one is `TooSmall`.
 
 A pool is `no_copy`: copying or replacing its whole value is a compile error,
 so its lock, membership and generation counter cannot be duplicated or rewound

@@ -134,6 +134,11 @@ private fn contention_pool_init() !{unsafe} {
                     region_release(back);
                     page_run_transferred_release_physical(base, CONTENTION_CHUNK_PAGES);
                 }
+                RegionGrow(ContentionItem)::Misaligned(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, CONTENTION_CHUNK_PAGES);
+                }
             }
             contention_pool_unlock(guard);
         }

@@ -4748,6 +4748,15 @@ let check_scalar_cast_target loc (src_ty : ty) (tgt : ty) =
     | TSrcLoc | TVoid -> refuse "it is not a number or an address" in
   go tgt
 
+(* The type that a generated name such as `RegionPool__Node` ends in. *)
+let region_element_type = function
+  | "u8" -> Ast.TypeU8 | "u16" -> Ast.TypeU16 | "u32" -> Ast.TypeU32
+  | "u64" -> Ast.TypeU64 | "usize" -> Ast.TypeUsize
+  | "i8" -> Ast.TypeI8 | "i16" -> Ast.TypeI16 | "i32" -> Ast.TypeI32
+  | "i64" -> Ast.TypeI64 | "isize" -> Ast.TypeIsize
+  | "bool" -> Ast.TypeBool
+  | name -> Ast.TypeNamed name
+
 (* GitHub issue #2243: two region built-ins give a type to bytes that nobody
    stored as that type. region_bytes_typed__T reads existing bytes, so it
    follows the rule of the cast `bytes as *T` (#772). region_slot_zero stores
@@ -4759,15 +4768,7 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
     let n = String.length prefix in
     if String.starts_with ~prefix name
     then Some (String.sub name n (String.length name - n)) else None in
-  let claim_of elem =
-    let ty = match elem with
-      | "u8" -> Ast.TypeU8 | "u16" -> Ast.TypeU16 | "u32" -> Ast.TypeU32
-      | "u64" -> Ast.TypeU64 | "usize" -> Ast.TypeUsize
-      | "i8" -> Ast.TypeI8 | "i16" -> Ast.TypeI16 | "i32" -> Ast.TypeI32
-      | "i64" -> Ast.TypeI64 | "isize" -> Ast.TypeIsize
-      | "bool" -> Ast.TypeBool
-      | name -> Ast.TypeNamed name in
-    byte_claim senv eenv ty in
+  let claim_of elem = byte_claim senv eenv (region_element_type elem) in
   match after "region_bytes_typed__" fname, param_tys with
   | Some elem, _ ->
       Option.iter (fun why ->
@@ -4791,6 +4792,38 @@ let check_region_claims senv eenv loc fname (param_tys : ty list) =
            initialize the slot field by field (GitHub issue #2243)" elem why)))
           (Byte_claim.zero_store (claim_of elem))) elem
   | None, _ -> ()
+
+(* GitHub issue #2444: the address of a chunk that region_pool_grow takes is
+   known where the chunk is cut out of a declared array: the array's
+   alignment and the offset must give what the pool's words need. A chunk
+   from anywhere else is answered `Misaligned` at run time. *)
+let declared_byte_arrays : (string, int) Hashtbl.t = Hashtbl.create 8
+
+let check_pool_grow loc (params : ty list) =
+  let constant term =
+    match static_poly term with
+    | [], _ -> Some 0
+    | [ ([], n) ], _ -> Some n
+    | _ | exception Unify_error _ -> None in
+  match List.map strip_singleton params with
+  | TIndexedStruct (guard, _) :: TIndexedStruct ("region__u8", [ id; offset; _ ]) :: _
+    when String.starts_with ~prefix:"RegionPoolGuard__" guard ->
+      let word = Target_info.pointer_bit_width () / 8 in
+      (match static_repr id, constant offset with
+       | SGlobal array, Some offset ->
+           (match Hashtbl.find_opt declared_byte_arrays array with
+            | Some align when align mod word <> 0 ->
+                raise (TypeError (loc, Printf.sprintf
+                  "this chunk is cut out of '%s', which is aligned to %d, and a \
+                   pool's words need %d; declare the array with align(%d) or \
+                   more (GitHub issue #2444)" array align word word))
+            | Some _ when offset mod word <> 0 ->
+                raise (TypeError (loc, Printf.sprintf
+                  "this chunk starts at byte %d of '%s', and a pool's words \
+                   need a multiple of %d (GitHub issue #2444)" offset array word))
+            | _ -> ())
+       | _ -> ())
+  | _ -> ()
 
 let check_nonliteral_ptr_cast_needs_unsafe loc (src_expr : Ast.expr) (tgt : ty) =
   if not (is_literal_derived src_expr) then
@@ -8894,6 +8927,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
              | StructLit _ -> infer_expr senv eenv tyenv fenv arg
              | _ -> check_expr senv eenv tyenv fenv arg pt
            ) args param_tys in
+           if fname = "region_pool_grow" then
+             check_pool_grow e.loc param_tys;
            (match Hashtbl.find_opt function_where target with
             | None -> ()
             | Some (cmps, template) ->
@@ -12552,6 +12587,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
     | Ast.EnumDef (name, ty_opt, _, _, _) ->
         Hashtbl.replace layout_enum_underlying name
           (Option.value ty_opt ~default:Ast.TypeU32)
+    | _ -> ()) prog;
+  Hashtbl.reset declared_byte_arrays;
+  List.iter (function
+    | Ast.LetDef (name, Some (Ast.TypeArray (Ast.TypeU8, _)), _, align, _, _, _) ->
+        Hashtbl.replace declared_byte_arrays name (Option.value align ~default:1)
     | _ -> ()) prog;
   runtime_bounds_regions := List.fold_left (fun names -> function
     | Ast.OwnedStructDef (name, _, _, _, _, _, _, _, loc)

@@ -867,6 +867,13 @@ fn tcp_frame_take() -> (Place(exists p: addr. exists k: usize. RegionSlot(NetFra
                                     base, TCP_FRAME_CHUNK_PAGES);
                                 attempts = 2;
                             }
+                            RegionGrow(NetFrame)::Misaligned(back) => {
+                                let base: usize = region_bytes_address(back);
+                                region_release(back);
+                                page_run_transferred_release_physical(
+                                    base, TCP_FRAME_CHUNK_PAGES);
+                                attempts = 2;
+                            }
                         }
                     }
                 }
@@ -1541,6 +1548,13 @@ private fn tcp_connection_pool_grow(
                         base, TCP_CONNECTION_CHUNK_PAGES);
                     return false;
                 }
+                RegionGrow(TcpConnection)::Misaligned(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(
+                        base, TCP_CONNECTION_CHUNK_PAGES);
+                    return false;
+                }
             }
         }
     }
@@ -1951,6 +1965,12 @@ fn pin_sharing_setup() -> PinSharingSetupResult !{unsafe} {
     let guard = pin_sharing_lock();
     match region_pool_grow(guard, chunk) {
         RegionGrow(PinSharingCell)::TooSmall(back) => {
+            region_release(back);
+            pin_sharing_unlock(guard);
+            page_run_transferred_release_physical(base, 1);
+            return PinSharingSetupResult::InvalidLayout;
+        }
+        RegionGrow(PinSharingCell)::Misaligned(back) => {
             region_release(back);
             pin_sharing_unlock(guard);
             page_run_transferred_release_physical(base, 1);
@@ -2390,6 +2410,13 @@ fn tcp_retx_take() -> Place(exists p: addr. exists k: usize. RegionSlot(RetxEntr
                         match region_pool_grow(guard, chunk) {
                             RegionGrow(RetxEntry)::Grown => {}
                             RegionGrow(RetxEntry)::TooSmall(back) => {
+                                let base: usize = region_bytes_address(back);
+                                region_release(back);
+                                page_run_transferred_release_physical(
+                                    base, TCP_RETX_CHUNK_PAGES);
+                                attempts = 2;
+                            }
+                            RegionGrow(RetxEntry)::Misaligned(back) => {
                                 let base: usize = region_bytes_address(back);
                                 region_release(back);
                                 page_run_transferred_release_physical(

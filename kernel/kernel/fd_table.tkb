@@ -499,6 +499,12 @@ private fn fd_block_pool_grow(guard: borrow RegionPoolGuard(FdBlock)[blocks])
                     page_run_transferred_release_physical(base, FD_BLOCK_CHUNK_PAGES);
                     return false;
                 }
+                RegionGrow(FdBlock)::Misaligned(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, FD_BLOCK_CHUNK_PAGES);
+                    return false;
+                }
             }
         }
     }
@@ -759,6 +765,12 @@ private fn fd_context_pool_grow(
             match region_pool_grow(guard, chunk) {
                 RegionGrow(ProcessFdContext)::Grown => { return true; }
                 RegionGrow(ProcessFdContext)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, FD_CONTEXT_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(ProcessFdContext)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, FD_CONTEXT_CHUNK_PAGES);
@@ -2141,6 +2153,12 @@ private fn object_pool_grow(guard: borrow RegionPoolGuard(SharedObject)[objects]
             match region_pool_grow(guard, chunk) {
                 RegionGrow(SharedObject)::Grown => { return true; }
                 RegionGrow(SharedObject)::TooSmall(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, OBJECT_CHUNK_PAGES);
+                    return false;
+                }
+                RegionGrow(SharedObject)::Misaligned(back) => {
                     let base: usize = region_bytes_address(back);
                     region_release(back);
                     page_run_transferred_release_physical(base, OBJECT_CHUNK_PAGES);

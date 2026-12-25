@@ -121,7 +121,7 @@ fn test_locked_table() {
 // here from an array standing in for the page allocator -- and gives a chunk
 // whose slots are all free back as a byte region.
 private let mut connections: RegionPool(Node);
-private region let mut page_arena: [u8; 2048];
+private region let mut page_arena: [u8; 2048] align(16);
 
 // Observe the allocator's real headers under the same guard as its callers.
 fn print_pool_space(pool: borrow RegionPoolGuard(Node)[identity]) {
@@ -143,6 +143,7 @@ fn test_pool() {
     match region_pool_grow(pool, first) {
         RegionGrow(Node)::Grown => {}
         RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); }
     }
     let mut allocated: usize = 0;
     let mut full: bool = false;
@@ -166,6 +167,7 @@ fn test_pool() {
     match region_pool_grow(pool, second) {             // a second chunk
         RegionGrow(Node)::Grown => {}
         RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); }
     }
     print_pool_space(pool);
     match region_alloc(pool) {
@@ -193,7 +195,7 @@ fn test_pool() {
 // is never freed while pinned; retiring it stops new pins, and whoever
 // drops the last pin receives the slot to free.
 private let mut shared_objects: RegionPool(Node);
-private region let mut shared_pages: [u8; 1024];
+private region let mut shared_pages: [u8; 1024] align(16);
 
 fn test_pins() {
     let RegionOf(u8)::Taken(pages) = region_of(shared_pages) else {
@@ -203,6 +205,7 @@ fn test_pins() {
     match region_pool_grow(pool, pages) {
         RegionGrow(Node)::Grown => {}
         RegionGrow(Node)::TooSmall(back) => { region_release(back); }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); }
     }
     let RegionPoolAlloc(Node)::Allocated(slot) = region_alloc(pool) else {
         RegionPoolAlloc(Node)::Exhausted => { region_pool_unlock(pool); uart_puts("pool: exhausted unexpectedly\n"); return; }
@@ -337,6 +340,10 @@ fn test_chunk_regrow() !{unsafe} {
                 region_release(back); region_pool_unlock(guard);
                 uart_puts("regrow: growth failed\n"); return;
             }
+            RegionGrow(Node)::Misaligned(back) => {
+                region_release(back); region_pool_unlock(guard);
+                uart_puts("regrow: growth failed\n"); return;
+            }
             RegionGrow(Node)::Grown => {}
         }
         let RegionPoolAlloc(Node)::Allocated(slot) = region_alloc(guard) else {
@@ -413,6 +420,7 @@ fn test_generation_exhaustion() !{unsafe} {
     let RegionBytes::Assumed(bytes) = region_bytes_assume(address, 4096) else {};
     match region_pool_grow(guard, bytes) {
         RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: growth failed\n"); return; }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: growth failed\n"); return; }
         RegionGrow(Node)::Grown => {}
     }
     let RegionPoolAlloc(Node)::Allocated(slot) = region_alloc(guard) else {
@@ -440,6 +448,7 @@ fn test_generation_exhaustion() !{unsafe} {
     };
     match region_pool_grow(guard, detached) {
         RegionGrow(Node)::TooSmall(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: regrow failed\n"); return; }
+        RegionGrow(Node)::Misaligned(back) => { region_release(back); region_pool_unlock(guard); uart_puts("exhaustion: regrow failed\n"); return; }
         RegionGrow(Node)::Grown => {}
     }
     for attempt: usize in 0..<2 {
@@ -455,6 +464,83 @@ fn test_generation_exhaustion() !{unsafe} {
     region_release(last);
     region_pool_unlock(guard);
     uart_puts("exhaustion: final stamp retires safely and regrow stays exhausted\n");
+}
+
+// Where a chunk may start and how small it may be (#2444). Sizes and
+// addresses here are run-time values, so the pool answers and not the
+// compiler. The smallest chunk of a 64-byte record aligned to 64 is
+// 32 + 64 + 16 + 64 + 8 bytes.
+struct WideRecord align(64) { word: u64; }
+private let mut wide_pool: RegionPool(WideRecord);
+
+enum ChunkAnswer { Holds; TooSmall; Misaligned; Wrong; }
+
+// Grows the empty pool by one chunk, takes every record there is, checks
+// each one's place, and empties the pool again.
+private fn try_chunk(address: usize, bytes: usize)
+        -> ChunkAnswer !{unsafe} {
+    let guard = region_pool_lock(&wide_pool);
+    let RegionBytes::Assumed(chunk) = region_bytes_assume(address, bytes) else {};
+    match region_pool_grow(guard, chunk) {
+        RegionGrow(WideRecord)::TooSmall(back) => {
+            region_release(back);
+            region_pool_unlock(guard);
+            return ChunkAnswer::TooSmall;
+        }
+        RegionGrow(WideRecord)::Misaligned(back) => {
+            region_release(back);
+            region_pool_unlock(guard);
+            return ChunkAnswer::Misaligned;
+        }
+        RegionGrow(WideRecord)::Grown => {}
+    }
+    let mut answer: ChunkAnswer = ChunkAnswer::Wrong;
+    match region_alloc(guard) {
+        RegionPoolAlloc(WideRecord)::Exhausted => {}
+        RegionPoolAlloc(WideRecord)::Full => {}
+        RegionPoolAlloc(WideRecord)::Allocated(slot) => {
+            answer = ChunkAnswer::Holds;
+            region_free(guard, slot);
+        }
+    }
+    // Every slot of the chunk, by address: aligned, and inside the bytes.
+    let mut place: usize = region_pool_first_unproven(&wide_pool);
+    while (place != 0) {
+        if (place % 64 != 0 || place < address + 4 * sizeof(usize) ||
+                place + sizeof(WideRecord) > address + bytes) {
+            answer = ChunkAnswer::Wrong;
+        }
+        place = region_pool_next_unproven(&wide_pool, place);
+    }
+    match region_pool_shrink(guard) {
+        RegionShrink(WideRecord)::Nothing => { answer = ChunkAnswer::Wrong; }
+        RegionShrink(WideRecord)::Chunk(back) => { region_release(back); }
+    }
+    region_pool_unlock(guard);
+    return answer;
+}
+
+fn test_chunk_places() !{unsafe} {
+    let base: usize = unsafe { &recycling_page.bytes[0] as usize };
+    let smallest: usize = 32 + 64 + 16 + 64 + 8;
+    // Every start inside one record's alignment that suits the words, with
+    // sizes from one byte too small up to three records; and every start
+    // inside a word.
+    let mut wrong: usize = 0;
+    for word: usize in 0..<8 {
+        for step: usize in 0..<16 {
+            let bytes: usize = smallest - 1 + step * 13;
+            let mut expected: ChunkAnswer = ChunkAnswer::Holds;
+            if (bytes < smallest) { expected = ChunkAnswer::TooSmall; }
+            if (try_chunk(base + word * 8, bytes) != expected) { wrong = wrong + 1; }
+        }
+    }
+    for start: usize in 1..<8 {
+        if (try_chunk(base + start, 512) != ChunkAnswer::Misaligned) { wrong = wrong + 1; }
+    }
+    uart_puts("chunks: wrong answers or places ");
+    uart_print(wrong);
+    uart_puts("\n");
 }
 
 // #720's memory substrate probe, not a device-completion transition.
@@ -517,5 +603,6 @@ fn app_main() {
     test_pins();
     test_chunk_regrow();
     test_generation_exhaustion();
+    test_chunk_places();
     test_retained_region();
 }

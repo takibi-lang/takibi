@@ -50,6 +50,11 @@ private fn replay_region_allocate(T: type,
                     page_run_transferred_release_physical(address, pages);
                     return ReplayAllocation::Failed;
                 }
+                RegionGrow(T)::Misaligned(back) => {
+                    region_release(back);
+                    page_run_transferred_release_physical(address, pages);
+                    return ReplayAllocation::Failed;
+                }
                 RegionGrow(T)::Grown => {}
             }
         }

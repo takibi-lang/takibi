@@ -179,6 +179,11 @@ private fn pool_walk_init() -> bool !{unsafe} {
                     region_release(back);
                     page_run_transferred_release_physical(base, POOL_WALK_CHUNK_PAGES);
                 }
+                RegionGrow(PoolWalkItem)::Misaligned(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(base, POOL_WALK_CHUNK_PAGES);
+                }
             }
             pool_walk_unlock(guard);
             if (grown == false) { return false; }

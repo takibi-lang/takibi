@@ -189,6 +189,11 @@ private fn pipe_pool_grow(guard: borrow RegionPoolGuard(Pipe)[pipes]) -> bool !{
                     page_run_transferred_release_physical(base, PIPE_CHUNK_PAGES);
                     return false;
                 }
+                RegionGrow(Pipe)::Misaligned(back) => {
+                    region_release(back);
+                    page_run_transferred_release_physical(base, PIPE_CHUNK_PAGES);
+                    return false;
+                }
             }
         }
     }

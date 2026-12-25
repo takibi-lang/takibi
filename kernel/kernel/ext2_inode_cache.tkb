@@ -199,6 +199,12 @@ private fn ext2_inode_pool_grow(
             page_run_transferred_release_physical(address, 1);
             return false;
         }
+        RegionGrow(Ext2InodeLifetime)::Misaligned(back) => {
+            let address: usize = region_bytes_address(back);
+            region_release(back);
+            page_run_transferred_release_physical(address, 1);
+            return false;
+        }
     }
 }
 

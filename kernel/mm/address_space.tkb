@@ -470,6 +470,13 @@ private fn address_space_backing_grow(
                         base, ADDRESS_SPACE_BACKING_CHUNK_PAGES);
                     return false;
                 }
+                RegionGrow(AddressSpaceBacking)::Misaligned(back) => {
+                    let base: usize = region_bytes_address(back);
+                    region_release(back);
+                    page_run_transferred_release_physical(
+                        base, ADDRESS_SPACE_BACKING_CHUNK_PAGES);
+                    return false;
+                }
             }
         }
     }
@@ -1193,6 +1200,10 @@ private fn address_space_leaf_table_pool_grow(
             match region_pool_grow(guard, bytes) {
                 RegionGrow(AddressSpaceLeafTableRecord)::Grown => { return true; }
                 RegionGrow(AddressSpaceLeafTableRecord)::TooSmall(back) => {
+                    address_space_leaf_table_pool_return_chunk(back);
+                    return false;
+                }
+                RegionGrow(AddressSpaceLeafTableRecord)::Misaligned(back) => {
                     address_space_leaf_table_pool_return_chunk(back);
                     return false;
                 }
