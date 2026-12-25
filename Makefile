@@ -1305,6 +1305,12 @@ linuxcheck: linuxbuild compiler-fuzz
 	 exp=$$(grep '^userspace record locks: ' kernel/tests/common/views/linux_file.expected); \
 	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  record lock probe (host Linux)"; \
 	 else echo "FAIL  record lock probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2433: the file attribute probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_FILE_ATTRIBUTE_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_FILE_ATTRIBUTE_LINUX_ELF)); \
+	 exp=$$(grep '^userspace file attributes: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  file attribute probe (host Linux)"; \
+	 else echo "FAIL  file attribute probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
 	@# GitHub issue #999: the signal conformance rows, the same way.
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)
 	@got=$$(bash scripts/qemu_user.sh $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF)); \
@@ -1484,6 +1490,8 @@ KERNEL_PATH_SLASH_LINUX_ELF := $(KERNEL_BUILD_DIR)/path_slash_probe.elf
 KERNEL_POSITIONED_IO_LINUX_ELF := $(KERNEL_BUILD_DIR)/positioned_io_probe.elf
 # GitHub issue #2377: its record lock probe alone, for host Linux.
 KERNEL_FILE_LOCK_LINUX_ELF := $(KERNEL_BUILD_DIR)/file_lock_probe.elf
+# GitHub issue #2433: its file attribute probe alone, for host Linux.
+KERNEL_FILE_ATTRIBUTE_LINUX_ELF := $(KERNEL_BUILD_DIR)/file_attribute_probe.elf
 # GitHub issue #999: its signal conformance probe alone, for host Linux.
 KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF := $(KERNEL_BUILD_DIR)/signal_conformance_probe.elf
 # GitHub issue #999: its SIGCHLD siginfo probe and expected-fail rows alone.
@@ -1802,9 +1810,9 @@ $(KERNEL_EXT2_IMAGE): Makefile $(KERNEL_EXT2_FIXTURE_DIR)/hello.txt $(KERNEL_EXT
 	# The 8 MiB extent is one full block group (#1998). /pad holds what the content does not need, because the boot
 	# fixture fills every free block before its ENOSPC checks: it refuses more
 	# than 540, and each one costs boot time. /pad is the room for new
-	# programs: shrink it by the blocks that one takes. Its 2163 data blocks
+	# programs: shrink it by the blocks that one takes. Its 2155 data blocks
 	# need 10 pointer blocks.
-	head -c 2214912 /dev/zero >$@.$(MAKE_PID).pad.tmp
+	head -c 2206720 /dev/zero >$@.$(MAKE_PID).pad.tmp
 	E2FSPROGS_FAKE_TIME=1700000000 e2cp $@.$(MAKE_PID).pad.tmp $@.$(MAKE_PID).tmp:/pad
 	rm -f $@.$(MAKE_PID).pad.tmp
 	# Execute-only file for the maintained access/faccessat R_OK and W_OK checks.
@@ -1989,7 +1997,7 @@ endef
 # so the resulting ET_DYN ELF has zero dynamic relocations -- verified
 # empirically before this rule existed (see HISTORY.md's #241 entry).
 $(KERNEL_RPI5_USER_PAYLOAD_TKB_O): $(KERNEL_RPI5_USER_PAYLOAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
+	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone file_attribute_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
 
 $(KERNEL_RPI5_USER_PAYLOAD_ASM_O): $(KERNEL_RPI5_USER_PAYLOAD_ASM_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
@@ -2058,6 +2066,10 @@ $(KERNEL_POSITIONED_IO_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RP
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_FILE_LOCK_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e file_lock_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+$(KERNEL_FILE_ATTRIBUTE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e file_attribute_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 $(KERNEL_SIGNAL_CONFORMANCE_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)

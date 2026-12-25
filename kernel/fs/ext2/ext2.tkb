@@ -5829,6 +5829,58 @@ private fn ext2_truncate_regular_file_with(guard: borrow Ext2MutationGuard[&ext2
     }
 }
 
+// What chmod and utimensat change in an inode (GitHub issue #2433). A time
+// is in seconds, all that an ext2 inode of 128 bytes keeps.
+struct Ext2InodeChange {
+    mode_set: bool;
+    access_set: bool;
+    content_set: bool;
+    mode: usize;
+    access: u32;
+    content: u32;
+}
+
+// The change, and the inode's change time, in one write of its table block.
+// False when the inode cannot be read or written; it is then as it was.
+fn ext2_inode_change(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], mount: borrow &Ext2Mount,
+        inode_number: usize, change: Ext2InodeChange) -> bool !{unsafe} {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: bool = ext2_inode_change_with(guard, slot, mount, inode_number, change);
+    ext2_slot_release(slot);
+    return result;
+}
+
+private fn ext2_inode_change_with(guard: borrow Ext2MutationGuard[&ext2_mutation_lock], slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, inode_number: usize, change: Ext2InodeChange) -> bool !{unsafe} {
+    let Ext2InodeResult::Inode(file) = ext2_read_inode(slot, mount, inode_number) else {
+        Ext2InodeResult::Invalid => { return false; }
+    };
+    match block_read(mount.device, file.table_block,
+                     ext2_scratch[slot.index].metadata as []u8) {
+        BlockIoResult::Invalid => { return false; }
+        BlockIoResult::Ok => { }
+    }
+    let mut undo: Ext2Undo[0] = ext2_undo_begin();
+    let mut done: bool = file.table_offset <= KERNEL_BLOCK_SIZE - 128 &&
+        ext2_undo_save(guard, slot, undo, file.table_block, false, file.table_offset, 20);
+    let mut inode_bytes: Ext2Bytes = ext2_at(ext2_metadata(), file.table_offset);
+    if (done && change.mode_set) {
+        done = ext2_put_u16(slot, inode_bytes, 0,
+                            ((file.mode & 0xF000) | (change.mode & 0xFFF)) as u16);
+    }
+    if (done && change.access_set) {
+        done = ext2_put_u32(slot, inode_bytes, EXT2_INODE_ATIME, change.access);
+    }
+    if (done && change.content_set) {
+        done = ext2_put_u32(slot, inode_bytes, EXT2_INODE_MTIME, change.content);
+    }
+    done = done && ext2_put_times(slot, inode_bytes, false) &&
+        ext2_undo_write(guard, slot, mount, undo, file.table_block, false);
+    // One row: a rejected write of it left nothing to put back.
+    ext2_undo_commit(undo);
+    return done;
+}
+
 private fn ext2_name_is_dot_entry(name: borrow []const u8) -> bool {
     if (name.len == 1) {
         if (name[0] == 0x2E) { return true; }

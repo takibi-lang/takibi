@@ -49,6 +49,7 @@ MUTATORS = (
     "ext2_recover",
     "ext2_create_empty_file_in",
     "ext2_truncate_regular_file",
+    "ext2_inode_change",
     "ext2_make_directory_in",
     "ext2_claim_directory",
     "ext2_unlink_name",

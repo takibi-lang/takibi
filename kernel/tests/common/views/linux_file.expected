@@ -22,6 +22,7 @@ userspace getrandom: 2496 bytes, flags 0 to 5, EINVAL for 6 to 8, EFAULT, stream
 userspace path slashes: runs of slashes and one after a directory open, stat, access and truncate as one slash; one after a file fails ok
 userspace positioned I/O: pread64 and pwrite64 keep the position, zeros past the old end, EINVAL, EFAULT, EBADF, EISDIR, ESPIPE; fsync and fdatasync ok
 userspace record locks: another process gets EAGAIN and F_GETLK's answer, locks join and split, a close and an exit drop them, EINVAL, EOVERFLOW, EBADF, EFAULT ok
+userspace file attributes: fchmodat and fchmod set the mode, utimensat the times, now, one alone or neither; no extended attributes; EPERM, EBADF, EFAULT, EINVAL, ENOENT ok
 userspace signal conformance: wait4 killed status, spinning child killed, ppoll pause EINTR, pipe read EINTR and SA_RESTART, fault kills SIGSEGV SIGSEGV SIGILL SIGBUS SIGTRAP ok
 userspace signal xfail #946: fault SIGSEGV killed without running the handler
 userspace signal xfail #911: rt_sigtimedwait did not fill siginfo
