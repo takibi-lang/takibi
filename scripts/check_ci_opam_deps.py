@@ -38,7 +38,7 @@ PACKAGE_OF = {
 }
 
 # Needs no opam package: shipped with the compiler, or built here.
-PROVIDED = {"unix", "str", "threads", "bytes", "takibi"}
+PROVIDED = {"unix", "str", "threads", "bytes", "compiler-libs", "takibi"}
 
 
 def parse_sexps(text: str) -> list[object]:
