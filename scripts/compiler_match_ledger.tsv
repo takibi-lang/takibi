@@ -35,7 +35,7 @@ lib/insert_body.ml	15	0
 lib/interface_decl.ml	2	2
 lib/io_struct_registry.ml	3	0
 lib/ir.ml	8	0
-lib/ir_borrow.ml	74	31
+lib/ir_borrow.ml	75	31
 lib/ir_events.ml	1	0
 lib/ir_guards.ml	21	7
 lib/ir_init.ml	18	12
@@ -72,7 +72,7 @@ lib/region_backing.ml	3	0
 lib/region_builtin.ml	5	0
 lib/runtime_bounds.ml	6	0
 lib/test_only.ml	2	0
-lib/type_inf.ml	851	516
+lib/type_inf.ml	854	516
 lib/type_layout.ml	10	17
 lib/types.ml	30	35
 lib/unique_names.ml	4	0
