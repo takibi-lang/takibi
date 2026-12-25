@@ -57,7 +57,25 @@ def strings(node, constants):
             yield from constants[child.id]
 
 
+# Where one string literal ends and the next begins: Python joins the two.
+JOIN = re.compile(r"""["'][\s\\]*[rbfuRBFU]{0,2}["']""")
+
+
+def may_spawn(text, runner_names):
+    """Whether the file must be parsed at all: a spawn has one of the modules
+    in its text, and a runner's name in its literals. Parsing every file of
+    scripts/ was most of this check's time (#2524)."""
+    if "subprocess" not in text and "exec" not in text:
+        return False
+    if any(runner in text for runner in runner_names):
+        return True
+    joined = JOIN.sub("", text)
+    return any(runner in joined for runner in runner_names)
+
+
 def python_problems(name, text, runner_names):
+    if not may_spawn(text, runner_names):
+        return []
     tree = ast.parse(text)
     constants = {}
     for node in tree.body:
@@ -115,6 +133,7 @@ def main():
     bad = 'import subprocess\nsubprocess.run(["bash", "scripts/run_x_qemutest.sh"], timeout=9)\n'
     if not python_problems("x.py", bad, controls) \
             or python_problems("x.py", bad + "lease(1)\n", controls) \
+            or not python_problems("x.py", bad.replace("run_x", "run_\" \\\n    r'x").replace('.sh"', ".sh'"), controls) \
             or not python_problems("x.py", 'import os\nR = "kernelsh-qemu"\nos.execvp("make", ["make", R])\n', controls) \
             or python_problems("x.py", 'P = "scripts/run_x_qemutest.sh"\nprint(open(P).read())\n', controls) \
             or not shell_problems("x.sh", 'timeout 9 bash run_x_qemutest.sh\n', controls) \
