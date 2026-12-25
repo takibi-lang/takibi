@@ -401,8 +401,6 @@ prune-worktrees:
 LINUX_AMD64_TARGET      := x86_64-pc-linux-gnu
 LINUX_USER_DIR           := linux_user
 LINUX_UNUSED_CHECK       := --external-entry main
-# Every mutable global states what protects it (#2138).
-LINUX_GLOBAL_CHECK       := --require-global-protection
 # GitHub issue #540: a function nothing reads is a build error. Assembly
 # reaches KERNEL_ASM_ENTRIES by name, which the compiler cannot see;
 # scripts/buildcheck_kernel_asm_entries.py keeps that list equal to the set the
@@ -996,7 +994,7 @@ $(EXT2_HOST_OBJECT) $(EXT2_HOST_CALLGRAPH) &: $(EXT2_HOST_DIR)/ext2_host.tkb $(C
 	@set -eu; tmp=$$(mktemp -d "_build/ext2-host.XXXXXX"); \
 		trap 'rm -rf -- "$$tmp"' EXIT; \
 		$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(EXT2_HOST_EXTRA_SRCS) $< \
-			-o "$$tmp/ext2_host.o" --regions --facts "$$tmp/facts" --require-ir $(LINUX_UNUSED_CHECK) $(LINUX_GLOBAL_CHECK) --check-unused-file $<; \
+			-o "$$tmp/ext2_host.o" --regions --facts "$$tmp/facts" --require-ir $(LINUX_UNUSED_CHECK) --check-unused-file $<; \
 		mkdir -p "$(dir $(EXT2_HOST_CALLGRAPH))"; \
 		mv "$$tmp/ext2_host.o" "$(EXT2_HOST_OBJECT)"; \
 		mv "$$tmp/facts/callgraph.tsv" "$(EXT2_HOST_CALLGRAPH)"; \
@@ -1154,7 +1152,7 @@ $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: LINUX_USER_EXTRA_SR
 $(LINUX_USER_DIR)/pool_space_replay/pool_space_replay_exe.o: $(LINUX_USER_DIR)/growable_pool/fake_page_provider.tkb kernel/lib/spinlock.tkb kernel/lib/mutex.tkb $(LINUX_USER_DIR)/intrusive_pool/pool_lock_check.tkb linux_user/intrusive_pool/intrusive_pool_lib.tkb kernel/lib/freelist.tkb kernel/lib/slotmap.tkb
 
 $(LINUX_USER_DIR)/%_exe.o: $(LINUX_USER_DIR)/%.tkb $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(COMMON_LINUX_PRINT_BASE) $(TAKIBI)
-	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(ARCH_DIR_FLAGS) $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) $(LINUX_GLOBAL_CHECK) --check-unused-file $< --facts $@.facts --require-ir
+	$(NICE_HEAVY) $(TAKIBI) $(COMMON_LINUX_UART) $(COMMON_LINUX_PRINT) $(LINUX_USER_EXTRA_SRCS) $< -o $@ $(ARCH_DIR_FLAGS) $(LINUX_USER_EXTRA_FLAGS) $(LINUX_UNUSED_CHECK) --check-unused-file $< --facts $@.facts --require-ir
 	$(record_inputs)
 
 $(LINUX_USER_DIR)/%.exe: $(LINUX_USER_DIR)/%_exe.o $(COMMON_LINUX_STARTUP_O) $(COMMON_LINUX_SYSCALL_O)
@@ -2006,7 +2004,7 @@ $(KERNEL_RPI5_CACHE_GEOMETRY_O): $(KERNEL_CACHE_GEOMETRY_S) | $(KERNEL_BUILD_DIR
 KERNEL_RAW_DEREF_DEPS := Makefile scripts/measure_trusted_base.py scripts/raw_deref_budget.tsv
 
 define KERNEL_EL0_COMPILE
-	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections --require-global-protection $(foreach entry,$(1),--external-entry $(entry)) --require-ir --facts $@.facts -o $@
+	$(NICE_HEAVY) $(TAKIBI) $(ARCH_DIR_FLAGS) $< --target $(RPI5_TARGET) --cpu $(RPI5_CPU) --no-frame-pointers --no-function-sections $(foreach entry,$(1),--external-entry $(entry)) --require-ir --facts $@.facts -o $@
 	$(record_inputs)
 	python3 scripts/measure_trusted_base.py --check-raw-deref el0 $@.facts/rawderef.tsv $@.facts/deps.d
 endef
@@ -4184,7 +4182,7 @@ KERNEL_DEVICE_SEMANTICS := $(foreach f,$(KERNEL_DEVICE_SEMANTICS_FILES),--device
 # GitHub issue #1561: the architecture tree a `use "kernel/arch/@/...";`
 # names. Relative, so the compiles that run in a copied tree resolve it there.
 ARCH_DIR_FLAGS := --arch-dir kernel/arch/arm64
-KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --require-global-protection --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
+KERNEL_COMPILE_FLAGS := $(ARCH_DIR_FLAGS) --regions --internal-kernel-pan-frame $(KERNEL_DEVICE_SEMANTICS) --dma-rx-allowed-callers $(abspath scripts/allowed_callers.tsv)
 KERNEL_QEMU_COMPILE_FLAGS := --target $(QEMU_TARGET) --cpu $(QEMU_CPU) $(KERNEL_COMPILE_FLAGS)
 KERNEL_RPI5_COMPILE_FLAGS := --target $(RPI5_TARGET) --cpu $(RPI5_CPU) $(KERNEL_COMPILE_FLAGS)
 ## rpi5-jtag-stub: the SD card's kernel_2712.img, a DTB-capturing spin stub

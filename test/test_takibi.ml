@@ -5682,8 +5682,8 @@ let infer_tests = [
           "fixed", "absent"; "owned", "slot_owned" ]);
 
   (* GitHub issue #2138: a mutable global that states no protection is refused
-     unless each use of it is inside `unsafe`. bin/main.ml reports these errors
-     with --require-global-protection. *)
+     unless each use of it is inside `unsafe`. bin/main.ml reports these errors;
+     the "strict defaults" case below covers that. *)
   Alcotest.test_case "issue #2138: a mutable global states what protects it, or is used only inside unsafe" `Quick
     (fun () ->
       let atomic = "struct no_copy AtomicWord { private value: usize; } " in
@@ -26169,7 +26169,21 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
       let ok, output = run ["--forbid-trap"] in
       Alcotest.(check bool) "a removed flag is an error" false ok;
       Alcotest.(check bool) "unknown flag" true
-        (contains_substring output "unknown flag '--forbid-trap'"));
+        (contains_substring output "unknown flag '--forbid-trap'");
+      (* GitHub issue #2138: so is a mutable global that nothing protects, and
+         no flag accepts it. *)
+      let oc = open_out source in
+      output_string oc "let mut plain: usize;\n\
+                        fn main() -> u8 { plain = 1; return 0; }\n";
+      close_out oc;
+      let ok, output = run ["--external-entry"; "main"; "--internal-allow-unused"; "--allow-trap"] in
+      Alcotest.(check bool) "an unprotected global is refused by default" false ok;
+      Alcotest.(check bool) "names the global" true
+        (contains_substring output "nothing protects the mutable global 'plain'");
+      let ok, output = run ["--require-global-protection"] in
+      Alcotest.(check bool) "its old flag is an error" false ok;
+      Alcotest.(check bool) "unknown old flag" true
+        (contains_substring output "unknown flag '--require-global-protection'"));
 
   Alcotest.test_case
     "issue #466: live lock guards enforce transitive rank order"

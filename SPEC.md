@@ -3065,9 +3065,11 @@ diagnostics) is not expressible; such a diagnostic array holds atomic words.
 ## Mutable Globals (GitHub issue #2138)
 
 Any core and any interrupt can reach a `let mut` global, so its type or its
-declaration must state what protects it. With `--require-global-protection`,
-anything else is a compile error at the declaration. Every kernel and every
-`linux_user` program is compiled with it (docs/GLOBAL_PROTECTION.md).
+declaration must state what protects it. Anything else is a compile error at
+the declaration, in every program that the `takibi` command compiles, and no
+flag turns it off (docs/GLOBAL_PROTECTION.md). The compiler's own unit tests
+(test/test_takibi.ml) call the type checker directly and do not meet the rule.
+An example elsewhere in this document may leave the protection out.
 
 ```takibi
 let mut ticks: usize;                         // error: nothing protects it

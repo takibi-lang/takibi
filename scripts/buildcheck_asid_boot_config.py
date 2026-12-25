@@ -278,6 +278,8 @@ NEGATIVE = (
      "private function"),
 )
 # Appended to a copy of the library: what the types refuse beside the words.
+# The copy keeps the library's path below the temporary directory, because the
+# compiler takes BootDefaultWord as a protection only from that file (#2138).
 INSIDE = (
     ('reused-writer', 'fn main() !{mmu_off, unsafe} { let writer = boot_default_writer_mint(&asid_bits); '
      'boot_default_set(&asid_bits, writer, 16); boot_default_set(&asid_bits, writer, 8); }',
@@ -303,8 +305,12 @@ def api(compiler):
         for prefix, name, body, diagnostic in (
                 (consumer, 'valid', POSITIVE, ''),
                 *((consumer, *case) for case in NEGATIVE),
+                (library, 'valid-copy', 'fn main() {}', ''),
                 *((library, *case) for case in INSIDE)):
             source = work / (name + '.tkb')
+            if prefix is library:
+                source = work / name / PATH
+                source.parent.mkdir(parents=True)
             source.write_text(prefix + body + '\n', encoding='ascii')
             result = subprocess.run(
                 [str(compiler.resolve()), str(source), '--target', 'aarch64-none-elf',

@@ -142,10 +142,10 @@ literal counts no write, so it is not judged.
 
 ## Who refuses what
 
-The compiler refuses, with `--require-global-protection`, which every kernel
-and every `linux_user` program is compiled with, a global whose class is
-`none` and a `scratch` one without `owned_by`, unless every use of it is
-inside `unsafe`.
+The compiler refuses a global whose class is `none` and a `scratch` one
+without `owned_by`, unless every use of it is inside `unsafe`. This holds for
+every program that the `takibi` command compiles; no flag turns it off. The
+compiler's own unit tests call the type checker directly and do not meet it.
 
 `scripts/buildcheck_global_protection.py` refuses what the compiler does not
 judge. Production means compiled into a kernel image, under `kernel/` and
@@ -1306,17 +1306,16 @@ names its page bytes, which stand for RAM, only inside `unsafe`.
 
 ### The compile error (2026-12-24)
 
-With `--require-global-protection` the compiler refuses a global of the class
+With a flag of its own the compiler refused a global of the class
 `none`, and a `scratch` one without `owned_by` (#2138,
 `Global_protection.errors`; the rule is SPEC.md, "Mutable Globals"). Every
 `linux_user` program is compiled with it. One form is left for a global that
 cannot move: it is accepted when every use is inside `unsafe`. Its class stays
 `none`.
 
-The kernel is not compiled with the flag. `address_space_backing_root0` would
-need the `unsafe` form, and `unsafe` is confined to the files of
-`kernel/RAW_MINT_FILES`, which do not hold it. The flag goes when that global
-has a form: then the rule holds in every program.
+The kernel was not compiled with the flag then. `address_space_backing_root0`
+would have needed the `unsafe` form, and `unsafe` is confined to the files of
+`kernel/RAW_MINT_FILES`, which did not hold it.
 
 ### The last row (2026-12-24)
 
@@ -1329,9 +1328,18 @@ that holds no lock, whose type is another one.
 
 `address_space_backing_root0` moved to `kernel/mm/boot_root_storage.tkb`
 (#2138, maintainer decision of 2026-12-24), so every kernel is compiled with
-`--require-global-protection`: both arm64 platforms, test, debug and
+the rule: both arm64 platforms, test, debug and
 production, the overlays and fixtures, the EL0 payloads and the riscv32
 kernels. The allow-list, its `--drop` and `--prune`, the reader check and the
 build admission `boot_root_initializer` are gone. The record's symbol, layout
-and order of writes did not change. The flag stays for the compiler's own test
-programs and the small programs in scripts, which it does not cover.
+and order of writes did not change.
+
+### The rule is the default (2026-12-25)
+
+The flag is gone, and the `takibi` command always applies the rule (#2138).
+The programs that were still compiled without it are converted: the samples
+0004 and 0010 of the defect catalog, a fixture of the pool control, and the
+API control of the ASID words, whose copy of the library now keeps the
+library's path, because `BootDefaultWord` is a class only there. The unit
+tests in test/test_takibi.ml stay outside: about 1900 of their 6100 programs
+have a global that the rule refuses.

@@ -4,8 +4,8 @@
 // No type of the language protects this record: it is written once before and
 // once after the MMU comes on, and assembly takes the address of its first
 // part. So every use of the global is inside `unsafe`, which is the one form
-// `--require-global-protection` accepts for it, and `unsafe` is allowed for it
-// in this file only (kernel/RAW_MINT_FILES). Nothing else belongs here.
+// the compiler accepts for it, and `unsafe` is allowed for it in this file
+// only (kernel/RAW_MINT_FILES). Nothing else belongs here.
 //
 // Current limitations (2026-12-25):
 // - THE UNSAFE BLOCKS ASSERT ONE WRITER. address_space_initialize_boot_root

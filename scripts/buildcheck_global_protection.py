@@ -2,9 +2,8 @@
 """What the compiler does not judge about the kernel's globals (GitHub issues
 #1012 and #2138).
 
-Every kernel is compiled with --require-global-protection, so the compiler
-itself refuses a `let mut` global whose type shows no protection, and a
-`scratch` one without `owned_by` (docs/GLOBAL_PROTECTION.md). This check reads
+The compiler itself refuses a `let mut` global whose type shows no protection,
+and a `scratch` one without `owned_by` (docs/GLOBAL_PROTECTION.md). This check reads
 the `--facts globals.tsv` tables of both arm64 kernels and the riscv32 harness
 kernels (#2418) and refuses what is left:
 
@@ -16,8 +15,8 @@ kernels (#2418) and refuses what is left:
   readers and writers, callers, layout and entry assembly are fixed;
 - a use of the process run lock outside its two raw wrappers.
 
-A kernel compiled without the flag fails here as well: an unprotected global
-has the class `none` in the table, whatever the compiler was told.
+A kernel from a compiler that lost the rule fails here as well: an unprotected
+global has the class `none` in the table.
 
 Production means compiled into a kernel image under kernel/ and outside
 kernel/tests and kernel/models. The number of UNSAFE_FORM rows is the

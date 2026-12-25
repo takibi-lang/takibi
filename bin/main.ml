@@ -97,7 +97,6 @@ let () =
   let report_phase = ref false in
   let ir_dir = ref "" in
   let require_ir = ref false in
-  let require_global_protection = ref false in
   let ir_run = ref "" in
   let ir_borrows = ref "" in
   let ir_ownership = ref "" in
@@ -269,8 +268,6 @@ let () =
       "lower the program to the common IR and write <dir>/ir.txt and <dir>/ir-coverage.tsv; a construct with no lowering is an error (docs/COMMON_IR.md)";
     flag "--require-ir" Development (on require_ir)
       "with --facts, reject a function or global that the common IR cannot express, and write ir-coverage.tsv (docs/COMMON_IR.md)";
-    flag "--require-global-protection" Development (on require_global_protection)
-      "reject a mutable global that states no protection (SPEC.md, \"Mutable Globals\"; GitHub issue #2138); every kernel and linux_user program is compiled with it";
     flag "--internal-ir-run" Development ~arg:("<function>", "a function name")
       (Arg (fun v -> ir_run := v))
       "run this function in the reference interpreter of the common IR instead of generating code; exits with the program's status, or 124 after a violation, 125 after a trap and 126 for what it cannot run (docs/IR_INTERPRETER.md)";
@@ -623,11 +620,11 @@ let () =
       | _ -> ()) prog;
 
     enter "policy";
-    (* GitHub issue #2138: every mutable global states what protects it. The
-       check always runs, because it also accepts the `unsafe` around a global
-       of that kind as necessary. *)
+    (* GitHub issue #2138: every mutable global states what protects it. No
+       flag turns this off. It also accepts the `unsafe` around a global of
+       that kind as necessary. The in-process compiler tests stop before it. *)
     (let errors = Global_protection.errors source_prog in
-     if !require_global_protection && errors <> [] then begin
+     if errors <> [] then begin
        List.iter (fun (loc, message) -> report_error loc message) errors;
        exit 1
      end);
