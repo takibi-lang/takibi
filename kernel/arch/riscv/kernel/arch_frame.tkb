@@ -25,6 +25,12 @@ inline fn frame_saved_state_is_user(state: usize) -> bool {
     return (state & SSTATUS_SPP) == 0;
 }
 
+// A syscall's sixth argument: x15, a5. The first five reach the dispatcher in
+// registers.
+inline fn frame_syscall_argument_five(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
+    return frame_general(frame, 15);
+}
+
 // The user stack pointer: x2.
 inline fn frame_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0]) -> usize !{unsafe} {
     return frame_user_sp(frame);

@@ -31,6 +31,9 @@ extern fn sigchld_probe_handler_address() -> usize;
 extern fn sigchld_probe_restorer_address() -> usize;
 extern fn altstack_probe_handler_address() -> usize;
 extern fn shared_probe_mmap(length: usize, prot: usize, flags: usize) -> usize;
+extern fn file_probe_mmap(address: usize, length: usize, prot: usize, flags: usize,
+                          fd: usize, offset: usize) -> usize;
+extern fn file_probe_call(address: usize) -> usize;
 extern fn xfail_probe_touch(address: usize);
 // GitHub issue #1373: each takes its fault and never returns.
 extern fn fault_probe_load_low();
@@ -51,6 +54,7 @@ const EISDIR_RC: usize = 0xFFFFFFFFFFFFFFEB;
 const O_CREAT_RDONLY: usize = 0x40;
 const O_CREAT_WRONLY: usize = 0x41;
 const O_CREAT_EXCL_RDWR: usize = 0xC2;
+const O_CREAT_TRUNC_RDWR: usize = 0x242;
 // GitHub issue #1016: O_TRUNC is 0x200.
 const O_TRUNC_RDWR: usize = 0x202;
 const O_TRUNC_RDONLY: usize = 0x200;
@@ -1340,6 +1344,7 @@ fn initial_user_payload() !{unsafe} {
         pipe_wrap_kernel_probe();
         statfs_umask_kernel_probe();
         mmap_region_probe();
+        file_mmap_probe();
         mmap_region_kernel_probe();
         realtime_clock_probe();
         itimer_probe();
@@ -2065,11 +2070,144 @@ fn mmap_region_probe() !{unsafe} {
                             message.len, 0, 0) != message.len);
 }
 
+/* GitHub issue #2371: a private file mapping, as a dynamic loader makes it.
+ * Read-only pages hold the file's bytes, zeros fill the last page, and they
+ * stay after close; a fixed mapping replaces part of an earlier one with
+ * another offset, writable, and its writes reach neither the file nor a
+ * forked parent; an executable page runs; a page past the end of the file
+ * is never zeros. Every answer is Linux's, compared by `make linuxcheck` as
+ * for mmap_region_probe. Touching a page past the end is left out: SIGBUS on
+ * Linux, SIGSEGV here. */
+const MPROTECT_SYSCALL: usize = 226;
+const MAP_PRIVATE_FILE: usize = 0x02;
+const MAP_FIXED_FLAG: usize = 0x10;
+const PROT_READ_ONLY: usize = 1;
+const PROT_READ_EXEC: usize = 5;
+const ENODEV_RC: usize = 0xFFFFFFFFFFFFFFED;
+const FILE_MMAP_CWD: usize = 0xFFFFFFFFFFFFFF9C;
+const FILE_MMAP_BLOCK: usize = 1024;
+const FILE_MMAP_LENGTH: usize = 8296;
+// movz w0, #0x2371; ret
+const FILE_MMAP_CODE: usize = 0xD65F03C052846E20;
+
+fn file_mmap_probe_alone() !{unsafe} {
+    file_mmap_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+// The file's word at `offset`; the first is code.
+fn file_mmap_word(offset: usize) -> usize {
+    if (offset == 0) { return FILE_MMAP_CODE; }
+    return 0x2371000000 + offset;
+}
+
+fn file_mmap_probe() !{unsafe} {
+    let path: usize = "mmap-probe" as *u8 as usize;
+    let made: usize = svc5(56, FILE_MMAP_CWD, path, O_CREAT_TRUNC_RDWR, 0x1A4, 0);
+    fail_if(src_loc(), made >= 64);
+    let mut block: [u8; FILE_MMAP_BLOCK];
+    for i: usize in 0..<FILE_MMAP_BLOCK { block[i] = 0; }
+    let block_base: *u8 = block as *u8;
+    let mut written: usize = 0;
+    while (written < FILE_MMAP_LENGTH) {
+        for word: usize in 0..<FILE_MMAP_BLOCK / 8 {
+            payload_write_u64(block_base, word * 8, file_mmap_word(written + word * 8));
+        }
+        let mut count: usize = FILE_MMAP_LENGTH - written;
+        if (count > FILE_MMAP_BLOCK) { count = FILE_MMAP_BLOCK; }
+        fail_if(src_loc(), svc5(64, made, ptr_of(block_base, 0), count, 0, 0) != count);
+        written = written + count;
+    }
+
+    // The refusals, in Linux's order.
+    fail_if(src_loc(), file_probe_mmap(0, 4096, PROT_READ_ONLY, MAP_PRIVATE_FILE, made, 100)
+                       != EINVAL_RC);
+    fail_if(src_loc(), file_probe_mmap(0, 4096, PROT_READ_ONLY, MAP_PRIVATE_FILE, 63, 0)
+                       != EBADF_RC);
+    fail_if(src_loc(), file_probe_mmap(0, 0, PROT_READ_ONLY, MAP_PRIVATE_FILE, made, 0)
+                       != EINVAL_RC);
+    let write_only: usize = svc5(56, FILE_MMAP_CWD, path, 1, 0, 0);
+    fail_if(src_loc(), write_only >= 64);
+    fail_if(src_loc(), file_probe_mmap(0, 4096, PROT_READ_ONLY, MAP_PRIVATE_FILE,
+                                       write_only, 0) != EACCES_RC);
+    fail_if(src_loc(), svc5(57, write_only, 0, 0, 0, 0) != 0);
+    let directory: usize = svc5(56, FILE_MMAP_CWD, "/" as *u8 as usize, 0, 0, 0);
+    fail_if(src_loc(), directory >= 64);
+    fail_if(src_loc(), file_probe_mmap(0, 4096, PROT_READ_ONLY, MAP_PRIVATE_FILE,
+                                       directory, 0) != ENODEV_RC);
+    fail_if(src_loc(), svc5(57, directory, 0, 0, 0, 0) != 0);
+
+    // Four pages, one more than the file has; page 1 is mapped over with
+    // page 2 of the file, writable; and the first page again, executable.
+    let own: usize = file_probe_mmap(0, 16384, PROT_READ_ONLY, MAP_PRIVATE_FILE, made, 0);
+    fail_if(src_loc(), own >= 0xFFFFFFFFFFFFF000 || own % 4096 != 0);
+    fail_if(src_loc(), file_probe_mmap(own + 4096, 4096, PROT_READ_WRITE,
+                                       MAP_PRIVATE_FILE | MAP_FIXED_FLAG, made, 8192)
+                       != own + 4096);
+    let code: usize = file_probe_mmap(0, 4096, PROT_READ_EXEC, MAP_PRIVATE_FILE, made, 0);
+    fail_if(src_loc(), code >= 0xFFFFFFFFFFFFF000);
+    let beyond: usize = file_probe_mmap(0, 4096, PROT_READ_ONLY, MAP_PRIVATE_FILE,
+                                        made, 0x100000);
+    fail_if(src_loc(), beyond >= 0xFFFFFFFFFFFFF000);
+    let own_base: *u8 = unsafe { own as *u8 };
+    for word: usize in 0..<512 {
+        let at: usize = word * 8;
+        let mut tail: usize = 0;
+        if (8192 + at < FILE_MMAP_LENGTH) { tail = file_mmap_word(8192 + at); }
+        fail_if(src_loc(), payload_read_u64(own_base, at) != file_mmap_word(at));
+        fail_if(src_loc(), payload_read_u64(own_base, 4096 + at) != tail);
+        fail_if(src_loc(), payload_read_u64(own_base, 8192 + at) != tail);
+    }
+    fail_if(src_loc(), file_probe_call(code) != 0x2371);
+    fail_if(src_loc(), svc5(64, 1, own + 12288, 1, 0, 0) != EFAULT_RC);
+    fail_if(src_loc(), svc5(64, 1, beyond, 1, 0, 0) != EFAULT_RC);
+
+    // A child writes its copy; the parent's page and the file keep theirs.
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        let mut answer: usize = 1;
+        if (payload_read_u64(own_base, 4096) == file_mmap_word(8192) &&
+            payload_read_u64(own_base, 8) == file_mmap_word(8)) { answer = 0; }
+        payload_write_u64(own_base, 4096, 0x2371A);
+        svc5(93, answer, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), child >= 0x8000000000000000);
+    let mut status: [u8; 8];
+    payload_put_u64(status[0..<8], 0xFF);
+    let status_base: *u8 = status as *u8;
+    fail_if(src_loc(), svc5(260, child, ptr_of(status_base, 0), 0, 0, 0) != child);
+    fail_if(src_loc(), (payload_read_u64(status_base, 0) & 0xFFFFFFFF) != 0);
+    fail_if(src_loc(), payload_read_u64(own_base, 4096) != file_mmap_word(8192));
+    payload_write_u64(own_base, 4096, 0x2371B);
+    fail_if(src_loc(), svc5(62, made, 8192, 0, 0, 0) != 8192);
+    fail_if(src_loc(), svc5(63, made, ptr_of(block_base, 0), 8, 0, 0) != 8);
+    fail_if(src_loc(), payload_read_u64(block_base, 0) != file_mmap_word(8192));
+    fail_if(src_loc(), svc5(57, made, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(35, FILE_MMAP_CWD, path, 0, 0, 0) != 0);
+
+    // The loader's last steps: bss over the end, RELRO made read-only.
+    fail_if(src_loc(), file_probe_mmap(own + 8192, 8192, PROT_READ_WRITE,
+                                       MAP_PRIVATE_ANONYMOUS | MAP_FIXED_FLAG,
+                                       0xFFFFFFFFFFFFFFFF, 0) != own + 8192);
+    fail_if(src_loc(), payload_read_u64(own_base, 8192) != 0);
+    payload_write_u64(own_base, 12288, 0x2371C);
+    fail_if(src_loc(), svc5(MPROTECT_SYSCALL, own + 4096, 4096, PROT_READ_ONLY, 0, 0) != 0);
+    fail_if(src_loc(), payload_read_u64(own_base, 4096) != 0x2371B);
+    fail_if(src_loc(), payload_read_u64(own_base, 0) != FILE_MMAP_CODE);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, own, 16384, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, code, 4096, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, beyond, 4096, 0, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace file mmap: private pages hold the file after close, zeros end its last page, a fixed mapping replaces a page, writes stay private, code runs, past the end EFAULT, refusals ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
 // The half qemu-user answers differently from Linux (it takes any advice
 // and does not look for an unmapped page): an unknown advice and
 // MADV_REMOVE on a private mapping are EINVAL (madvise_behavior_valid,
 // madvise_remove), a range with an unmapped page is ENOMEM; and this
-// kernel's own limit, a mapping larger than the 16 MiB region is ENOMEM.
+// kernel's own limit, a mapping larger than the 64 MiB region is ENOMEM.
 fn mmap_region_kernel_probe() !{unsafe} {
     let own: usize = shared_probe_mmap(8192, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS);
     fail_if(src_loc(), own >= 0xFFFFFFFFFFFFF000);
@@ -2078,10 +2216,17 @@ fn mmap_region_kernel_probe() !{unsafe} {
     fail_if(src_loc(), svc5(MUNMAP_SYSCALL, own + 4096, 4096, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(MADVISE_SYSCALL, own, 8192, MADV_DONTNEED, 0, 0) != ENOMEM_RC);
     fail_if(src_loc(), svc5(MUNMAP_SYSCALL, own, 4096, 0, 0, 0) != 0);
-    fail_if(src_loc(), shared_probe_mmap(0x1001000, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS)
+    fail_if(src_loc(), shared_probe_mmap(0x4001000, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS)
                        != ENOMEM_RC);
+    // GitHub issue #2371: what this kernel refuses and Linux maps, a shared
+    // file mapping and one both writable and executable.
+    let file: usize = svc5(56, FILE_MMAP_CWD, "/hello.txt" as *u8 as usize, 2, 0, 0);
+    fail_if(src_loc(), file >= 64);
+    fail_if(src_loc(), file_probe_mmap(0, 4096, PROT_READ_WRITE, 1, file, 0) != EINVAL_RC);
+    fail_if(src_loc(), file_probe_mmap(0, 4096, 7, MAP_PRIVATE_FILE, file, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(57, file, 0, 0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace mmap region limits: madvise unknown and MADV_REMOVE EINVAL, unmapped ENOMEM, over 16 MiB ENOMEM ok\n";
+        bs"userspace mmap region limits: madvise unknown and MADV_REMOVE EINVAL, unmapped ENOMEM, over 64 MiB ENOMEM, shared and writable-executable file EINVAL ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }
