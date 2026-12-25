@@ -3410,3 +3410,21 @@ a00ad4b11. No storage, allocation class or lifetime changes.
 One comment of `bin/main.ml` changes, and no kernel source. `main.o`,
 `kernel.elf` and `kernel-production.elf` of QEMU and RPi5 are byte for byte
 those of the base, dcc1008f4. No storage, allocation class or lifetime changes.
+
+## Issue #2182: a per-CPU buffer is used through a claim (compiled objects)
+
+The kernel objects against those of the base, c8935c008 (`llvm-size` and the
+disassembly by function, before linking):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text | +301 | +297 |
+| data | 0 | 0 |
+| bss | +64 | +64 |
+
+The bss is one claim word for each CPU's trace copy and probe copy; the crash
+reader's word was there before. Only the crash snapshot and console functions,
+three boot probes and the instances of `claim_cell_*` change. The context
+switch, the syscall entry and exit and the timer interrupt have the same
+instructions. Test-only text falls by 8 bytes on QEMU and 40 on RPi5 against
+its ceilings. Nothing is allocated. Adopted.
