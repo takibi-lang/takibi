@@ -268,6 +268,7 @@ No user source may call or define these.
 | `struct packed, struct packed be` | type_layout.ml |
 | `io struct` | io_struct_registry.ml |
 | `private f: T guarded_by(lock)` | guarded_registry.ml |
+| `linear struct G[c: addr] guards(S.lock)` | guarded_registry.ml |
 | `let mut g: T owned_by(Token.f, S)` | owned_by_registry.ml |
 | `scratch let mut` | init_state.ml |
 | `region let mut` | region_backing.ml |

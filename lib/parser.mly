@@ -608,7 +608,8 @@ item:
       Publish_registry.finish name fields;
       Dma_fixed_registry.finish name fields;
       Per_cpu_registry.finish name fields;
-      Guarded_registry.finish name (List.map fst fields);
+      Guarded_registry.finish ~at:$symbolstartpos ~hidden:private_fields
+        name (List.map fst fields);
       Projected_lock_decl.finish name (function Projected_lock_decl.Word _ -> true | _ -> false);
       StructDef (name, fields, is_packed, align_opt, private_fields, $symbolstartpos) }
   | owned_struct_intro LBRACE struct_fields RBRACE owner_prefix_opt
@@ -636,10 +637,11 @@ item:
        monomorphization substitutes a concrete type. *)
     { let (name, tps) = intro in
       let field_list = List.map (fun (fname, ty, _) -> (fname, ty)) fields in
-      Guarded_registry.finish name (List.map fst field_list);
       let private_fields =
         List.filter_map (fun (fname, _, is_priv) ->
           if is_priv then Some fname else None) fields in
+      Guarded_registry.finish ~at:$symbolstartpos ~hidden:private_fields
+        name (List.map fst field_list);
       GenericStructDef (name, tps, field_list, false, None, private_fields,
                          $symbolstartpos) }
   | p = private_flag k = owned_kind VIEW name = IDENT ps = view_static_params SEMI
@@ -732,7 +734,9 @@ struct_intro:
 
 owned_struct_intro:
   | p = private_flag k = owned_kind STRUCT name = IDENT ps = static_params
+    clause = guards_clause
     { Type_layout.begin_struct name;
+      Option.iter (Guarded_registry.declare_guard name) clause;
       (name, k, ps, p) }
   (* GitHub issue #368: an ORDINARY struct carrying static parameters.
      `static_params` is a non-empty bracketed list, so `struct Foo` and
@@ -754,6 +758,17 @@ owned_struct_intro:
   | p = private_flag STRUCT name = IDENT ps = static_params
     { Type_layout.begin_struct name;
       (name, Ast.KindPlain, ps, p) }
+
+(* GitHub issue #2509: the lock that a guard of this type holds. `guards` is
+   a word only here, as the words of `protocol` are. *)
+guards_clause:
+  | /* empty */ { None }
+  | word = IDENT LPAREN of_struct = IDENT DOT lock_field = IDENT RPAREN
+    { let written = $symbolstartpos in
+      if word <> "guards" then
+        raise (Types.TypeError (written, Printf.sprintf
+          "expected 'guards(Struct.lock)' or '{' here, found '%s'" word));
+      Some { Guarded_registry.of_struct; lock_field; written } }
 
 generic_struct_intro:
   | GENERIC STRUCT name = IDENT LPAREN tps = generic_params RPAREN

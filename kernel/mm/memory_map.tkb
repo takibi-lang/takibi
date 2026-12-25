@@ -27,13 +27,13 @@ let mut boot_page_pool_cell: LockedCell(BootPagePool);
 // The concrete return identity ties this reference to a borrowed guard
 // for boot_page_pool_cell.
 fn memory_map_pool_record(g: borrow LockedCellGuard[&boot_page_pool_cell])
-        -> &mut BootPagePool @ &boot_page_pool_cell !{unsafe} {
+        -> &mut BootPagePool @ &boot_page_pool_cell {
     return locked_cell_record(g, &boot_page_pool_cell);
 }
 
 // The same record under a guard taken without the lock (#2227).
 fn memory_map_pool_record_unlocked(g: borrow LockedCellUnlocked[&boot_page_pool_cell])
-        -> &mut BootPagePool @ &boot_page_pool_cell !{unsafe} {
+        -> &mut BootPagePool @ &boot_page_pool_cell {
     return locked_cell_record_unlocked(g, &boot_page_pool_cell);
 }
 

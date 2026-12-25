@@ -1035,9 +1035,11 @@ type:
   the pointer it returns dies with the guard. The embedded no_copy Mutex
   also excludes typed bulk operations and byte views of the whole cell.
   Ordinary payload-only bytes remain usable through the guarded accessor,
-  subject to the payload's type and the guard's lifetime. The `unsafe`
+  subject to the payload's type and the guard's lifetime.
   locked_cell_record lends a struct value as `&mut` under the same guard, for
-  a value whose parts are passed on. The `unsafe`
+  a value whose parts are passed on. Each access inside the file is checked
+  too: the value is `guarded_by(lock)`, and the guard's type says
+  `guards(LockedCell.lock)`. The `unsafe`
   locked_cell_take_unlocked returns `LockedCellUnlocked[id]`, for boot and
   terminal reports: it holds no lock and is no proof of masked interrupts.
 - Private `guarded_by(lock)` fields plus `GuardedFieldGuard[&lock]` -- one

@@ -219,7 +219,7 @@ after it. A borrow of such a place is derived from `a`.
 
 | Authority | Written as | What it carries |
 | --- | --- | --- |
-| `Guard` | `guarded_ref(g, p)`, `place_*(g, ...)` | the place of the guard; the global lock, or the place of the mutex or of the lock in the same struct (`guarded_by(field)`) |
+| `Guard` | `guarded_ref(g, p)`, `place_*(g, ...)` | the place of the guard; the global lock, or the place of the mutex or of the lock in the same struct (`guarded_by(field)`), also when the guard's type names it (`guards(S.field)`) |
 | `Cpu` | `store[cpu]` | the place of the CPU value; whether interrupts are masked |
 | `Stopped` | `stopped_read`, `stopped_store` | the place of the `MachineStopped` |
 | `Slot_token` | an element of an `owned_by` global | the place of the token |

@@ -2748,7 +2748,8 @@ let n: usize = guarded_ref(guard, ext2_mutation_state.fence_count);
 - The result is a place, not a value: an assignment to it, or an index or
   field below it, works on the field itself, with no copy. It lives for
   that one expression. It cannot be addressed (`&guarded_ref(...)`, also
-  through an index or field below it), and read as a value it must be a
+  through an index or field below it), except in the one `return` that "Which
+  lock a guard holds" below describes, and read as a value it must be a
   scalar or an enum, so no reference to the field and no aggregate copy
   outlives the guard.
 - A guarded array field (or an array below it) may become a slice, `as
@@ -2813,8 +2814,49 @@ differences:
   also a global. A Place field beside its lock declares nothing; it names the
   lock at each operation, `place_take(g, &r.lock, r.f)`.
 
-The guard must come from a lock taken in the same function. A signature
-cannot say yet that a guard holds the lock field of another parameter.
+#### Which lock a guard holds (GitHub issues #2135, #2509)
+
+```takibi
+private linear struct PipeGuard[p: addr] guards(Pipe.lock) { private flags: usize; }
+
+fn pipe_take(p: &Pipe @ i) -> PipeGuard[i] { ... }
+fn pipe_head(g: borrow PipeGuard[i], p: &Pipe @ i) -> &mut Header @ i {
+    return &guarded_ref(g, p.head);
+}
+```
+
+`guards(S.F)`, after the static parameters of a linear struct, says that each
+guard of this type holds the lock field `F` of an `S`. The index of the guard is
+then the address of the `S`, not of the lock, so a signature relates a guard to a
+struct that is another parameter. `guards` is an ordinary name everywhere else.
+
+- `guarded_ref(g, p.f)` with such a guard asks that `f` is `guarded_by(F)` and
+  that the guard's index is the address of `*p`. The guard of another `S`, and
+  a guard whose type names another lock of `S`, are refused. A struct with two
+  locks has two guard types.
+- `S` is a plain struct, or a generic one, and then the clause holds for every
+  instance. The guard's type is a linear struct with exactly one `addr` index.
+  Some field of `S` must be `guarded_by(F)`. A private `F` can be named only
+  where its file's fields can.
+- Two guard types may name the same lock, one of them for a time when the lock
+  cannot be taken (`LockedCellUnlocked`).
+- A guard type without the clause keeps the rule above: its index is the address
+  of the lock field.
+- A lock that lies in another struct than the data cannot be named.
+- Trusted: that the function that makes the guard has taken that lock of that
+  struct. So the guard's type is `private`.
+
+**The address of a guarded field** may leave a function in one form,
+`return &guarded_ref(g, r.f);`, where `g` is a `borrow` or `borrow mut`
+parameter and the result is `&T @ i` or `&mut T @ i` with an index `i` of `g`.
+The rules under "Guard-derived pointers" then end the result with the guard.
+`r` may be a parameter `&S @ i`, because a guard with the index `i` does not
+outlive that struct; `borrow &S` is lent for the call only and is refused. Any
+other address of a guarded field is refused as before.
+
+The result is an exclusive borrow of `r.f` in the caller. While it is used, a
+second result for the same field, an access to the field by name, and a new
+borrow of the struct are compile errors ([BORROW_LIST.md](docs/BORROW_LIST.md)).
 
 `linux_user/guarded_ref` stores through the place and reads it back under
 a later guard.

@@ -63,7 +63,6 @@ kernel/kernel/stack_symbols.tkb	0	0	13	the linker's static stack symbols, moved 
 kernel/kernel/stack_poison.tkb	2	2	0	present when the trusted-module list was added (#1622)
 kernel/kernel/syscall.tkb	0	0	1	present when the trusted-module list was added (#1622)
 kernel/mm/address_space.tkb	0	0	1	present when the trusted-module list was added (#1622)
-kernel/lib/locked_cell.tkb	2	0	0	a cell lends its struct value as `&mut` under its guard, one site for the locked guard and one for the unlocked guard; they replace the two casts of memory_map.tkb (#2476)
 kernel/mm/memory_map.tkb	5	3	0	present when the trusted-module list was added (#1622); unsafe 5 -> 6: boot RAM bytes read as PageMeta records, a claim that was made with no mark before #2243; unsafe 6 -> 7, casts 4 -> 5: #2227, the pool record under a guard taken without the lock, the same cast as under the locked guard, because that guard now has a type of its own
 kernel/mm/page.tkb	0	0	2	present when the trusted-module list was added (#1622)
 kernel/mm/user_memory.tkb	11	9	0	present when the trusted-module list was added (#1622)

@@ -1494,10 +1494,18 @@ let analyse p (f : func) ~ended ~report =
               (* A function with loan_transfer ties its result to another
                  parameter than its body does. The signature decides. *)
               let declared place = match place.base with
+                (* What a guard lends lies in the struct of its lock, which
+                   is another argument (#2509). *)
                 | Of_param n -> List.mem n authorities || List.mem n data
+                    || authorities <> [] && place.under = Guard_held
                 | _ -> true in
               Some (List.fold_left (fun acc place ->
-                if declared place then Refs.union acc (from_caller ?state arguments place) else acc)
+                if not (declared place) then acc
+                else
+                  let lent = from_caller ?state arguments place in
+                  Refs.union acc (if place.under <> Guard_held then lent
+                    else Refs.map (fun r ->
+                      { r with target = { r.target with under = Guard_held } }) lent))
                 Refs.empty places)
           | _ -> None in
         let inside = List.fold_left (fun acc n ->
@@ -1605,7 +1613,7 @@ let analyse p (f : func) ~ended ~report =
         let l = Hashtbl.find loans i.id in
         let fresh = Refs.filter (fun r ->
           (match r.target.base with Of_global _ -> r.loan = None | _ -> false)
-          || reaches_in r.target) l.targets in
+          || r.target.under = Guard_held || reaches_in r.target) l.targets in
         access (if l.exclusive then Lend else Share) fresh
       end;
       set rs;

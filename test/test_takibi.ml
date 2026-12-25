@@ -4899,6 +4899,30 @@ let own_cell_base = own_lock_base ^ "
     guarded_ref(g, c.value) = v; give2135(&c.lock, g); }
   "
 
+(* GitHub issue #2509: two locks in one struct, each with a guard's type that
+   names it and is indexed by the struct's address. *)
+let guards_base = "
+  struct Lock2509 { private word: usize; }
+  struct Rec2509 { a: usize; b: usize; }
+  struct Two2509 {
+    private x: Rec2509 guarded_by(la);
+    private y: usize guarded_by(lb);
+    private la: Lock2509;
+    private lb: Lock2509;
+  }
+  private linear struct GA2509[c: addr] guards(Two2509.la) { private f: usize; }
+  private linear struct GB2509[c: addr] guards(Two2509.lb) { private f: usize; }
+  fn ta2509(c: &Two2509 @ i) -> GA2509[i] { let mut g: GA2509[i] = { 0 }; return g; }
+  fn tb2509(c: &Two2509 @ i) -> GB2509[i] { let mut g: GB2509[i] = { 0 }; return g; }
+  fn ga2509(c: &Two2509 @ i, g: sink GA2509[i]) {}
+  fn gb2509(c: &Two2509 @ i, g: sink GB2509[i]) {}
+  fn part2509(g: borrow GA2509[i], c: &Two2509 @ i) -> &mut Rec2509 @ i {
+    return &guarded_ref(g, c.x); }
+  fn both2509(a: &mut Rec2509, b: &mut Rec2509) { a.a = 1; b.a = 2; }
+  let mut w2509: Two2509;
+  let mut v2509: Two2509;
+  "
+
 (* GitHub issue #1159 (2026-11-08): guarded_ref over guarded_by plain
    fields, with a guard indexed by the lock's address. *)
 let guarded_ref_base = "
@@ -43761,8 +43785,8 @@ let unlocked_cell_guard_tests =
   ]
 
 (* GitHub issue #2476: locked_cell_record lends a cell's struct as `&mut`. Its
-   one cast is inside the cell's file; the compiler ties the result to the
-   guard of that cell. *)
+   file has no cast since #2509; the compiler ties the result to the guard of
+   that cell. *)
 let locked_cell_record_tests =
   let files code =
     List.filter (fun (file, _) ->
@@ -43788,8 +43812,98 @@ let locked_cell_record_tests =
       "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); locked_cell_give(&cell, g); r.count = 1; }";
     bad "a part of the record is not used after the give" "is derived from linear value 'g'"
       "fn f() !{unsafe} { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); let l: &mut Links = &r.links; locked_cell_give(&cell, g); bump(l); }";
+    good "neither the accessor nor its caller is unsafe"
+      "fn f() { let g = locked_cell_take(&cell); let r = locked_cell_record(g, &cell); bump(&r.links); locked_cell_give(&cell, g); }";
+    bad "a second record while the first is used" "is borrowed exclusively here while"
+      "fn f() { let c: &LockedCell(Rec) = &cell; let g = locked_cell_take(c); let r = locked_cell_record(g, c); let s = locked_cell_record(g, c); r.count = 1; s.count = 2; locked_cell_give(c, g); }";
     bad "the unlocked guard does not open the locked record" "struct type mismatch: LockedCellUnlocked vs LockedCellGuard"
       "fn f() !{unsafe} { let g = locked_cell_take_unlocked(&cell); let r = locked_cell_record(g, &cell); r.count = 1; locked_cell_give_unlocked(&cell, g); }";
+  ]
+
+(* GitHub issue #2509: `guards(S.lock)` at a guard's type, and the one address
+   of a guarded place that a function may return. *)
+let guards_clause_tests =
+  let ok name code = Alcotest.test_case name `Quick
+    (expect_codegen_ok (guards_base ^ code)) in
+  let bad name message code = Alcotest.test_case name `Quick
+    (expect_type_error message (guards_base ^ code)) in
+  let clause name message text = bad name message
+    (text ^ " { private f: usize; }") in
+  let no_address = "its address would outlive the guard" in
+  let not_held = "guarded_ref guard does not hold 'c.la', the lock that guards 'Two2509.x'" in
+  [
+    ok "each guard opens what its lock guards"
+      "fn f(c: &Two2509 @ i) -> usize { let g = ta2509(c); let h = tb2509(c);
+         guarded_ref(h, c.y) = 3; let r = part2509(g, c); r.a = guarded_ref(h, c.y);
+         let n = r.a; gb2509(c, h); ga2509(c, g); return n; }";
+    ok "the guard names a global struct"
+      "fn r(g: borrow GA2509[&w2509]) -> &mut Rec2509 @ &w2509 { return &guarded_ref(g, w2509.x); }
+       fn f() { let g = ta2509(&w2509); let r1 = r(g); r1.a = 1; ga2509(&w2509, g); }";
+    ok "a shared reference to the place"
+      "fn r(g: borrow GA2509[i], c: &Two2509 @ i) -> &Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    ok "two structs, two guards"
+      "fn f() { let g = ta2509(&w2509); let h = ta2509(&v2509);
+         both2509(part2509(g, &w2509), part2509(h, &v2509)); ga2509(&v2509, h); ga2509(&w2509, g); }";
+    bad "the guard of the other lock of the struct"
+      "a 'GB2509' guards 'Two2509.lb', not 'la', the lock that guards 'Two2509.x'"
+      "fn f(g: borrow GB2509[i], c: &Two2509 @ i) { guarded_ref(g, c.x).a = 1; }";
+    bad "the guard of another struct, inside the accessor" not_held
+      "fn f(g: borrow GA2509[i], c: &Two2509 @ j) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "the guard of another struct, at the call" "static value mismatch"
+      "fn f() { let g = ta2509(&w2509); let r = part2509(g, &v2509); r.a = 1; ga2509(&w2509, g); }";
+    bad "a guard's type without a clause holds the lock, not the struct"
+      "guarded_ref guard does not hold 'c.la'"
+      "linear struct GP2509[l: addr] { private f: usize; }
+       fn f(g: borrow GP2509[i], c: &Two2509 @ i) { guarded_ref(g, c.x).a = 1; }";
+    bad "the result after its guard" "is derived from linear value 'g'"
+      "fn f() { let c: &Two2509 = &w2509; let g = ta2509(c); let r = part2509(g, c); ga2509(c, g); r.a = 1; }";
+    bad "a guard that the function took itself" no_address
+      "fn f(c: &Two2509 @ i, h: borrow GA2509[i]) -> &mut Rec2509 @ i {
+         let g = ta2509(c); return &guarded_ref(g, c.x); }";
+    bad "a local that has the name of the guard" no_address
+      "fn f(c: &Two2509 @ i, g: borrow GA2509[i]) -> &mut Rec2509 @ i {
+         let g = ta2509(c); return &guarded_ref(g, c.x); }";
+    bad "the address in a local first" no_address
+      "fn f(g: borrow GA2509[i], c: &Two2509 @ i) -> &mut Rec2509 @ i {
+         let r = &guarded_ref(g, c.x); return r; }";
+    bad "a raw pointer as the result" no_address
+      "fn f(g: borrow GA2509[i], c: &Two2509 @ i) -> *Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "a struct that was lent for the call only" "cannot be returned from this function"
+      "fn f(g: borrow GA2509[i], c: borrow &Two2509 @ i) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "the struct behind a raw pointer" "through the raw pointer type"
+      "fn f(g: borrow GA2509[i], c: *Two2509 @ i) -> &mut Rec2509 @ i { return &guarded_ref(g, c.x); }";
+    bad "a global lock does not make `&` to the struct writable" "cannot write"
+      "let mut far2509: Lock2509;
+       struct Far2509 { private x: Rec2509 guarded_by(far2509); }
+       linear struct GF2509[l: addr] { private f: usize; }
+       fn f(g: borrow GF2509[&far2509], c: &Far2509) -> &mut Rec2509 @ &far2509 { return &guarded_ref(g, c.x); }";
+    bad "two results in one call" "one call may not use a place in conflicting ways"
+      "fn f(c: &Two2509 @ i) { let g = ta2509(c); both2509(part2509(g, c), part2509(g, c)); ga2509(c, g); }";
+    bad "a second result while the first is used" "is borrowed exclusively here while"
+      "fn f(c: &Two2509 @ i) { let g = ta2509(c); let r = part2509(g, c); let s = part2509(g, c);
+         r.a = 1; s.a = 2; ga2509(c, g); }";
+    bad "the field by name while a result is used" "is written here while the exclusive borrow"
+      "fn f(c: &Two2509 @ i) { let g = ta2509(c); let r = part2509(g, c);
+         guarded_ref(g, c.x).a = 1; r.a = 2; ga2509(c, g); }";
+    clause "the guard is not linear" "a guard is a linear struct"
+      "affine struct GC2509[c: addr] guards(Two2509.la)";
+    clause "two addr indices" "a guard has exactly one addr index"
+      "linear struct GC2509[c: addr, d: addr] guards(Two2509.la)";
+    clause "no such struct" "'Three2509' is not a plain or generic struct"
+      "linear struct GC2509[c: addr] guards(Three2509.la)";
+    clause "no such field" "no field 'lc' in struct 'Two2509'"
+      "linear struct GC2509[c: addr] guards(Two2509.lc)";
+    clause "a field that guards nothing" "no field of 'Two2509' is declared guarded_by(x)"
+      "linear struct GC2509[c: addr] guards(Two2509.x)";
+    clause "another word" "expected 'guards(Struct.lock)' or '{' here, found 'holds'"
+      "linear struct GC2509[c: addr] holds(Two2509.la)";
+    Alcotest.test_case "a private lock of another file" `Quick
+      (expect_type_error_files "field 'LockedCell.lock' is private to"
+         (List.filter (fun (file, _) ->
+            file <> "kernel/drivers/serial/platform_uart_common.tkb")
+            (production_uart_registration_files "")
+          @ [("guards-probe.tkb",
+              "linear struct Forged[c: addr] guards(LockedCell.lock) { private f: usize; }")]));
   ]
 
 (* GitHub issue #1567: an untyped constant expression beside a 64-bit
@@ -45414,6 +45528,13 @@ let ir_interp_tests =
        fn poke(out: borrow []u8) { if (out.len > 1) { out[1] = 9; } }
        fn main() { let a: &Pipe2135 = &p2135; let b: &Pipe2135 = &p2135;
          let n = work(a); let m = work(b); linux_exit((n + m + work(a)) as i32); }");
+    (* #2509: what a guard lends through a function. *)
+    exits "a reference that a guard lends" 12
+      (guards_base ^ "fn work(c: &Two2509 @ i) -> usize { let g = ta2509(c);
+         let r = part2509(g, c); r.a = r.a + 4; r.b = 2; let n = r.a + r.b; ga2509(c, g); return n; }
+       fn main() { work(&w2509); linux_exit((work(&w2509) + guards_rest(&w2509)) as i32); }
+       fn guards_rest(c: &Two2509 @ i) -> usize { let g = tb2509(c); guarded_ref(g, c.y) = 2;
+         let n = guarded_ref(g, c.y); gb2509(c, g); return n; }");
     exits "for over a slice of refined elements" 23
       "let z: [{0..<2 as u64}; 3] = { 1, 0, 1 };
        let y: [{5..<9 as u8}; 3] = { 7, 8, 5 };
@@ -50385,6 +50506,7 @@ let named_groups_unisolated = [
   "irq-guard-order", irq_order_tests;
   "unlocked-cell-guard", unlocked_cell_guard_tests;
   "locked-cell-record", locked_cell_record_tests;
+  "guards-clause", guards_clause_tests;
   "loop-identity", loop_identity_tests;
   "settled-late", settled_late_tests;
   "builtin-names", builtin_name_tests;

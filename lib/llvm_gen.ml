@@ -4054,6 +4054,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
 
   | AddrOf inner ->
       (match inner.desc with
+       | Call ("guarded_ref", [_; place]) ->
+           gen_expr locals { e with desc = AddrOf place }
        | Var name ->
            (match local_find_opt locals name with
             | Some (Mut (ast_ty, alloca)) -> (TypePtr ast_ty, alloca)

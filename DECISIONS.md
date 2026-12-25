@@ -974,6 +974,12 @@ condition below applies, and reports the land afterwards.
 - 2026-12-24 #2135 step 4 (maintainer): `guarded_by` names a field of the same
   struct, so a lock inside a struct can protect the data beside it. [active]
   #2135
+- 2026-12-24 #2135 #2509 which lock a guard holds (maintainer, option C): the
+  guard's type names the lock field once, `guards(LockedCell.lock)`, and its
+  index is the address of the struct. Signatures do not change; a struct with
+  two locks has two guard types. Rejected: Clang's `REQUIRES(c.mu)` form, which
+  makes a private lock field part of public signatures. Not covered: a lock in
+  another struct than the data. [active] #2135 #2509
 - 2026-12-24 #2301 overloads (maintainer): a call is selected by variant
   instance and by slice length. Two overloads that differ only in the range of
   an integer or in the minimum length of a slice are refused, because a test

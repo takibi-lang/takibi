@@ -27,16 +27,16 @@ kernel/drivers/net/virtio_net.tkb
 # virtio_net: 1 site left, DDB used-index read, #1164 (its queues are a
 # typed global written through checked indexes since 2026-10-28, #637).
 kernel/kernel/stack_poison.tkb
-kernel/lib/locked_cell.tkb
-# locked_cell: the value of a cell as a `&mut` record under its guard, one
-# site for the lock and one for the unlocked guard (#2476). The two casts of
-# memory_map.tkb and the freelist probe go through them.
 kernel/mm/memory_map.tkb
 kernel/mm/user_memory.tkb
 kernel/platform/qemu/device_map.tkb
 kernel/platform/rpi5/device_map.tkb
 # page.tkb is also the one place a page run becomes a region
 # (page_run_into_region, #743); it leaves with #744.
+
+# kernel/lib/locked_cell.tkb left (2026-12-25, #2509): the value is guarded_by
+# the lock beside it, and `return &guarded_ref(g, cell.value)` lends it under
+# the guard of that cell.
 
 # kernel/drivers/block/virtio_blk.tkb left (2026-10-29, #1162): after its
 # typed queue (#1161) its one raw site was the span address export, which

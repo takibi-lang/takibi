@@ -550,10 +550,9 @@ comment lists the reads of the pair that still take no lock, and why.
 What the rules already fix: a pin or witness gives `&T` (S2), cells are used
 through it, and `&mut` covers only what a lock or an owner protects. What is
 **open** is how a program writes down which lock or owner protects each plain
-field of a record, when the lock is not taken in the same function.
-`guarded_by` can name a global lock or a lock in the same record, but a
-signature cannot say that a guard holds the lock of another parameter. See
-section 11.
+field of a record whose lock lies elsewhere. `guarded_by` can name a global lock
+or a lock in the same record, and a guard's type can say which lock of which
+record it holds, `guards(Pipe.lock)`. See section 11.
 
 ## 10. What is enforced today
 
@@ -565,12 +564,12 @@ still let some programs through; they are in the issue tracker, not here.
 | Rule | Today | Enforced by |
 | --- | --- | --- |
 | B1, B2 exclusive and frozen borrows | enforced for references and slices where the two places certainly overlap: `two(&p, &p)` and a write while lent are rejected. Not where they only may overlap, and not for a raw pointer made from the place | `lib/ir_borrow.ml` ([BORROW_LIST.md](BORROW_LIST.md)); the rest #2135 |
-| B2 cells through `&T` | enforced: `&p.word` through `&P` is accepted for a cell and for a struct of cells only, and refused for any other field. A type that keeps a plain value beside its cell (`LockedCell`, `SetOnce`, `BootOnce`, `InitOnce`) still takes `&mut` where it writes the value | #2135 |
+| B2 cells through `&T` | enforced: `&p.word` through `&P` is accepted for a cell and for a struct of cells only, and refused for any other field. `LockedCell` writes its value through `&` and the guard (`guarded_by`). The other types that keep a plain value beside a cell (`SetOnce`, `StopCell`, `BootOnce`, `InitOnce`) still take `&mut` where they write the value | #2135 |
 | B3, B4 length of a borrow, reborrow | enforced as B1 and B2 are. A use after the owner was consumed, got another value or left its scope is rejected, on every path and in every turn of a loop. A borrow of a local that is returned, stored outside the function or used after the local's scope is rejected (F5), and so is what a `borrow` parameter lent when it is stored | `lib/ir_borrow.ml`; the rest #2135 |
 | B5, B6 conflicts in a call | enforced where the places certainly overlap. Two indices that are not constants compile | `lib/ir_borrow.ml`; the rest #2135 |
 | B7 no stored references | enforced for fields, globals, array elements and tuples. The rule for slices from globals is not | #2135 |
 | B8 no write through a shared borrow | enforced, except through a cast to `*T`, which compiles without `unsafe` | #2137 |
-| B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected where they certainly overlap. A guard given to a call while a view is live compiles. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
+| B9 `region_at`, `guarded_ref`, records | partly: two `&mut` to one slot or pin, and two writable slices from one `borrow` through `P_S_bytes` or `dma_cpu_slice`, are rejected where they certainly overlap; so are two results of a function that returns `&guarded_ref(g, r.f)`, and an access to `r.f` beside one. A guard given to a call while a view is live compiles, if the call does not borrow the record too. A parameter cannot say which lock its view came from: `@ lock` on a parameter is the pointer's own address | #2135; notation open |
 | E1, E2, E3 order | holds in the generated code: an indexed place evaluates its base, then the index, then the assigned value. The bounds check of `base[i] = e` runs after `e`, on the base and the index already evaluated. The initialization, ownership, handle and lock checks walk the operands in this order (`Ast.operands`) and judge each when its operation runs (#2256) | code generation; `linux_user/index_base_order`; Alcotest group `operand-order` |
 | E4 reserved arguments | partly: consuming the owner, guard or witness that an earlier argument depends on is rejected, and so is a write or a second exclusive borrow of a place that certainly overlaps: `put(&v, set(&v, 6))` | `lib/ir_borrow.ml`; the rest #2135, #2136 |
 | S1 no plain globals | enforced with `--require-global-protection`, which `linux_user` is compiled with: a mutable global whose class is `none`, or a `scratch` one without `owned_by`, is refused unless every use of it is inside `unsafe`. The kernel has a build check instead, which refuses the class `none` outside its allow-list and grants one class the compiler does not: `boot_root_initializer`, to one record | the one kernel global (`address_space_backing_root0`), then the compiler's own test programs, #2138 |
@@ -611,7 +610,8 @@ Settled while writing:
 Open:
 
 - **The notation for a parameter that must be a view under a given lock**, or
-  a guard of the lock field of another parameter. That each field is declared,
+  a guard of a lock in another record than the data. A guard of a lock in the
+  same record is `guards(S.lock)` at its type. That each field is declared,
   and that pipes and sockets are split, is decided (#2135). A field beside its
   lock is declared `guarded_by(lock)`; until its record uses that, the field is
   the programmer's duty.
