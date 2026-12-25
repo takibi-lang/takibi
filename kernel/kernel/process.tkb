@@ -6664,7 +6664,7 @@ fn kernel_process_trace_record(event: usize, pid: usize, generation: usize,
     // exec commit). The mask holds the task on this CPU from choosing the
     // segment to the last word, so a preempted writer cannot move and write
     // into a peer's segment, whose counter only that peer may advance.
-    let irq_was_masked: usize = irq_save();
+    let irq_was_masked = irq_mask_take_unsampled();
     let cpu: {0..<KERNEL_MAX_CORES as usize} = kernel_crash_trace_cpu();
     let sequence: usize =
         atomic_word_fetch_add(&kernel_crash_trace_sequence, 1) + 1;
@@ -6686,7 +6686,7 @@ fn kernel_process_trace_record(event: usize, pid: usize, generation: usize,
     atomic_word_store(&kernel_crash_trace[base + KERNEL_PROCESS_TRACE_SAVED_SP_WORD], saved_sp);
     atomic_word_store(&kernel_crash_trace[base + KERNEL_PROCESS_TRACE_AUX_WORD], aux);
     atomic_word_store(&kernel_crash_trace[base + KERNEL_PROCESS_TRACE_SEQUENCE_WORD], sequence);
-    mutex_irq_restore(irq_was_masked);
+    irq_mask_give(irq_was_masked);
 }
 
 fn kernel_process_trace_enable() { atomic_word_store(&kernel_process_trace_enabled, 1); }
