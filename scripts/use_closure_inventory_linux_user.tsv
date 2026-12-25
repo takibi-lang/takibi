@@ -20,6 +20,8 @@ ref	_build/virtio-net-native/driver.tkb	kernel_boot_log	fn	linux_user/virtio_net
 ref	_build/virtio-net-native/driver.tkb	kernel_invariant_stop	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	kernel_world_stop	global	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	nic_irq_route	fn	linux_user/virtio_net_tx/support.tkb
+ref	_build/virtio-net-native/driver.tkb	virtio_fixture_avail_idx	fn	linux_user/virtio_net_tx/support.tkb
+ref	_build/virtio-net-native/driver.tkb	virtio_fixture_note_avail	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	virtio_fixture_notify	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	workload_profile_interrupt_wait	fn	linux_user/virtio_net_tx/support.tkb
 ref	_build/virtio-net-native/driver.tkb	workload_profile_note_network_rx	fn	linux_user/virtio_net_tx/support.tkb
@@ -209,6 +211,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/preempt_region/preempt_
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/print_hex/print_hex.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/print_int/print_int.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/print_ptr/print_ptr.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/protocol_live/protocol_live.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/protocol_ring/protocol_ring.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/protocol_snapshot/protocol_snapshot.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/protocol_tx/protocol_tx.tkb
@@ -444,6 +447,8 @@ ref	linux_user/print_int/print_int.tkb	uart_putc	fn	linux_user/common_linux/uart
 ref	linux_user/print_int/print_int.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/print_ptr/print_ptr.tkb	uart_print_hex	fn	linux_user/common/print.tkb
 ref	linux_user/print_ptr/print_ptr.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
+ref	linux_user/protocol_live/protocol_live.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
+ref	linux_user/protocol_live/protocol_live.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/protocol_ring/protocol_ring.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
 ref	linux_user/protocol_ring/protocol_ring.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/protocol_snapshot/protocol_snapshot.tkb	uart_print	fn	linux_user/common/print.tkb,linux_user/common_linux/print.tkb
@@ -592,8 +597,6 @@ ref	linux_user/variant_abi/variant_abi.tkb	uart_print	fn	linux_user/common/print
 ref	linux_user/variant_abi/variant_abi.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/virtio_net_reply/virtio_net_reply.tkb	run_driver_case	fn	linux_user/virtio_net_tx/support.tkb
 ref	linux_user/virtio_net_reply/virtio_net_reply.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
-ref	linux_user/virtio_net_tx/support.tkb	BootOnce	type	kernel/lib/boot_once.tkb
-ref	linux_user/virtio_net_tx/support.tkb	BootPhase	type	kernel/lib/boot_once.tkb
 ref	linux_user/virtio_net_tx/support.tkb	NET_KEPT_NONE	const	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	NetInitResult	type	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	NetKeptClaim	type	_build/virtio-net-native/driver.tkb
@@ -601,18 +604,9 @@ ref	linux_user/virtio_net_tx/support.tkb	NetPacket	type	_build/virtio-net-native
 ref	linux_user/virtio_net_tx/support.tkb	NetRxAcquire	type	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	NetRxCanAcquire	type	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	NetTxKeep	type	_build/virtio-net-native/driver.tkb
-ref	linux_user/virtio_net_tx/support.tkb	TaskMutex	type	kernel/lib/task_mutex.tkb
 ref	linux_user/virtio_net_tx/support.tkb	VIRTIO_PKT_NONE	const	kernel/drivers/net/virtio_net_tx_dma.tkb
 ref	linux_user/virtio_net_tx/support.tkb	VirtioNetShadows	type	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	VirtioNetTxCompletion	type	kernel/drivers/net/virtio_net_tx_wait.tkb
-ref	linux_user/virtio_net_tx/support.tkb	VirtioRingIndex	type	kernel/drivers/virtio_ring.tkb
-ref	linux_user/virtio_net_tx/support.tkb	VirtqUsedRing	type	kernel/drivers/virtio_used.tkb
-ref	linux_user/virtio_net_tx/support.tkb	block_device_give	fn	kernel/drivers/block/device_lock.tkb
-ref	linux_user/virtio_net_tx/support.tkb	block_device_lock	global	kernel/drivers/block/device_lock.tkb
-ref	linux_user/virtio_net_tx/support.tkb	block_device_take_unaccounted	fn	kernel/drivers/block/device_lock.tkb
-ref	linux_user/virtio_net_tx/support.tkb	boot_once_set	fn	kernel/lib/boot_once.tkb
-ref	linux_user/virtio_net_tx/support.tkb	boot_phase_end	fn	kernel/lib/boot_once.tkb
-ref	linux_user/virtio_net_tx/support.tkb	boot_phase_mint	fn	kernel/lib/boot_once.tkb
 ref	linux_user/virtio_net_tx/support.tkb	linux_exit	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/virtio_net_tx/support.tkb	net_init	fn	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	net_packet_free	fn	_build/virtio-net-native/driver.tkb
@@ -627,8 +621,6 @@ ref	linux_user/virtio_net_tx/support.tkb	net_shutdown	fn	_build/virtio-net-nativ
 ref	linux_user/virtio_net_tx/support.tkb	net_transmit_keep	fn	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	net_transmit_ready	fn	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	net_tx_keep_slot	fn	_build/virtio-net-native/driver.tkb
-ref	linux_user/virtio_net_tx/support.tkb	task_mutex_is_held	fn	kernel/lib/task_mutex.tkb
-ref	linux_user/virtio_net_tx/support.tkb	task_mutex_spin	fn	kernel/lib/task_mutex.tkb
 ref	linux_user/virtio_net_tx/support.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_base	global	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_net_gic_intid	global	_build/virtio-net-native/driver.tkb
@@ -642,7 +634,6 @@ ref	linux_user/virtio_net_tx/support.tkb	virtio_pkt_free_index	fn	kernel/drivers
 ref	linux_user/virtio_net_tx/support.tkb	virtio_pkt_out_count	fn	kernel/drivers/net/virtio_net_tx_dma.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_pkt_park	fn	kernel/drivers/net/virtio_net_tx_dma.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_pkt_take	fn	kernel/drivers/net/virtio_net_tx_dma.tkb
-ref	linux_user/virtio_net_tx/support.tkb	virtio_ring_index_next	fn	kernel/drivers/virtio_ring.tkb
 ref	linux_user/virtio_net_tx/support.tkb	virtio_rx_irq_flag	global	_build/virtio-net-native/driver.tkb
 ref	linux_user/virtio_net_tx/virtio_net_tx.tkb	run_driver_case	fn	linux_user/virtio_net_tx/support.tkb
 ref	linux_user/virtio_net_tx/virtio_net_tx.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb

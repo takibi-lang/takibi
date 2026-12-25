@@ -49,29 +49,21 @@ fn dma_fixture_register_address(low: u32, high: u32) -> usize {
     return (low as usize) | ((high as usize) << 32);
 }
 
-// The avail rings as the devices read them, at the addresses that the drivers
-// wrote to the queue registers.
-io struct DmaFixtureAvail { idx: u16 at 0x02; }
-let mut dma_fixture_blk_avail: IoHandle(DmaFixtureAvail);
-let mut dma_fixture_net_rx_avail: IoHandle(DmaFixtureAvail);
-let mut dma_fixture_net_tx_avail: IoHandle(DmaFixtureAvail);
-fn dma_fixture_avail_attach(handle: *IoHandle(DmaFixtureAvail), low: u32, high: u32) !{unsafe} {
-    let RegionBytes::Assumed(ring) = region_bytes_assume(
-        dma_fixture_register_address(low, high), 64) else {};
-    match io_handle_attach(handle, ring) {
-        IoAttach::Attached => {}
-        IoAttach::TooSmall => { dma_fixture_require(false, "avail window"); }
-    }
+// A ring as the device finds it, at the address that a driver wrote to its
+// queue registers. The avail ring begins as the used ring does: flags, idx.
+fn dma_fixture_ring(address: usize) -> *io VirtqUsedRing !{unsafe} {
+    return unsafe { address as *io VirtqUsedRing };
 }
-fn virtio_fixture_note_avail(queue: {0..<2 as usize}) !{unsafe} {
-    let low: u32 = dma_fixture_net_registers.queue_driver_low;
-    let high: u32 = dma_fixture_net_registers.queue_driver_high;
-    if (queue == 0) { dma_fixture_avail_attach(&dma_fixture_net_rx_avail, low, high); }
-    else { dma_fixture_avail_attach(&dma_fixture_net_tx_avail, low, high); }
+fn dma_fixture_ring_idx(address: usize) -> VirtioRingIndex !{unsafe} {
+    return dma_fixture_ring(address).idx;
 }
-fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex {
-    if (queue == 0) { return dma_fixture_net_rx_avail.idx as VirtioRingIndex; }
-    return dma_fixture_net_tx_avail.idx as VirtioRingIndex;
+let mut dma_fixture_net_avail: [AtomicWord; 2];
+fn virtio_fixture_note_avail(queue: {0..<2 as usize}) {
+    atomic_word_store(&dma_fixture_net_avail[queue], dma_fixture_register_address(
+        dma_fixture_net_registers.queue_driver_low, dma_fixture_net_registers.queue_driver_high));
+}
+fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex !{unsafe} {
+    return dma_fixture_ring_idx(atomic_word_load(&dma_fixture_net_avail[queue]));
 }
 
 fn dma_fixture_publish_used(used: *io VirtqUsedRing, index: VirtioRingIndex,
@@ -99,17 +91,17 @@ fn dma_fixture_notify() !{unsafe} {
         *status = response;
         let used_address: usize = dma_fixture_register_address(
             dma_fixture_registers.queue_device_low, dma_fixture_registers.queue_device_high);
-        let used: *io VirtqUsedRing = unsafe { used_address as *io VirtqUsedRing };
+        let used: *io VirtqUsedRing = dma_fixture_ring(used_address);
         // The write request has one device-writable byte. Mode 4 plants
         // a short report despite the successful status in that byte.
         let mut written: u32 = 1;
         if (mode == 4) { written = 0; }
         // At the doorbell the avail ring counts this request (#2550).
-        let index: VirtioRingIndex = used.idx;
-        dma_fixture_avail_attach(&dma_fixture_blk_avail, dma_fixture_registers.queue_driver_low,
-                                 dma_fixture_registers.queue_driver_high);
-        dma_fixture_require((dma_fixture_blk_avail.idx as VirtioRingIndex) ==
-                            virtio_ring_index_next(index), "avail.idx behind the doorbell");
+        let index: VirtioRingIndex = dma_fixture_ring_idx(used_address);
+        let offered: VirtioRingIndex = dma_fixture_ring_idx(dma_fixture_register_address(
+            dma_fixture_registers.queue_driver_low, dma_fixture_registers.queue_driver_high));
+        dma_fixture_require(offered == virtio_ring_index_next(index),
+                            "avail.idx behind the doorbell");
         dma_fixture_publish_used(used, index, written);
     }
 }
@@ -208,7 +200,7 @@ fn dma_fixture_net_contention() !{unsafe} {
     let out_before: usize = virtio_pkt_out_count();
     let guard = block_device_take_unaccounted();
     let address: usize = atomic_word_load(&virtio_net_used_addr[0]);
-    let used: *io VirtqUsedRing = unsafe { address as *io VirtqUsedRing };
+    let used: *io VirtqUsedRing = dma_fixture_ring(address);
     dma_fixture_publish_used(used, before.rx_used_seen, 74);
     dma_publish();
     atomic_word_store(&virtio_rx_irq_flag, 1);

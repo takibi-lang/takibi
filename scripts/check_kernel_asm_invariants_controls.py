@@ -47,13 +47,19 @@ def live_write_order_controls():
             for text in texts:
                 insns.append((pc, text, name))
                 pc += 4
-        return checker.check_live_write_order(insns, ("virtio_queue_describe",))
+        return checker.check_live_write_order(insns, {"virtio_queue_describe": "VirtioDesc_Live_store"})
 
     assert problems({}) == [], problems({})
     # A debug kernel's frame, reached through a register that is set from sp.
     framed = {"virtio_queue_describe": ["add x20, sp, #0xd0", "str x0, [x20, #0x8]",
                                         *entry, *clean, "str x0, [x20]", "ret"]}
     assert problems(framed) == [], problems(framed)
+    # A debug kernel calls the generated store.
+    call = ["str x5, [sp, #0x38]", "bl 0x5c <VirtioDesc_Live_store>", "ret"]
+    called = {"virtio_queue_describe": call, "VirtioDesc_Live_store": [*entry, *clean, "ret"]}
+    assert problems(called) == [], problems(called)
+    called["VirtioDesc_Live_store"] = [*clean, *entry, "ret"]
+    assert len(problems(called)) == 1, problems(called)
     for name, texts, diagnostic in (
             (checker.LIVE_KICK, [], "is not in this image"),
             (checker.LIVE_KICK, [index, *clean, "ret"], "the device must see"),

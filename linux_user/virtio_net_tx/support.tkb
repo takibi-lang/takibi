@@ -5,6 +5,7 @@
 // This net-only fixture never attaches or invokes the block reset entry.
 
 use "kernel/lib/atomic_word.tkb";
+use "kernel/drivers/virtio_queue.tkb";
 
 let mut virtio_blk_regs: IoHandle(VirtioMmioRegs);
 // The driver reaches these words through its IoHandle. The fixture plays the

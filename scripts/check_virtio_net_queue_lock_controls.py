@@ -7,8 +7,9 @@ from control_patch import replace_once
 from pass_line import CaseCount, report_pass
 
 CASES = CaseCount()
-BASE = ('fn net_rx_acquire(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] ' +
-        policy.NET_RX_BODY +
+RX = ('fn net_rx_acquire(ready: sink NetRxCanAcquire[net]) -> NetRxAcquire[net] ' +
+      policy.NET_RX_BODY)
+BASE = (RX +
         '\nprivate fn virtio_net_rx_refill(r: borrow mut NetRxCanAcquire[net]) ' +
         policy.NET_REFILL_BODY +
         '\nfn virtio_net_tx_ring(address: VirtioDmaAddress, length: usize) ' +
@@ -36,7 +37,7 @@ def main():
             ('blocking RX', 'match block_device_try_take()', 'match blocking_try()'),
             ('clear before try', TRY, '    atomic_word_store(&virtio_rx_irq_flag, 0);\n' + TRY),
             ('refill before try', TRY, '    virtio_net_rx_refill(ready);\n' + TRY)):
-        case(label, BASE.replace(old, new, 1), False)
+        case(label, replace_once(RX, old, new) + BASE[len(RX):], False)
     for label, old, new in (
             ('Busy flag loss', BUSY, 'atomic_word_store(&virtio_rx_irq_flag, 0); ' + BUSY),
             ('Busy mutation', BUSY, 'virtio_pkt_free_index(); ' + BUSY),

@@ -1529,8 +1529,10 @@ LIVE_KICK = "VirtioAvail_virtio_avail_kick"
 LIVE_KICK_STEPS = ["clean", "barrier", "store", "clean", "barrier"]
 AVAIL_IDX_STORE_RE = re.compile(r"strh w\d+, \[x\d+, #0x2\]")
 LIVE_STORE_STEPS = ["store", "clean", "barrier"]
-LIVE_STORES = ("virtio_queue_describe",)
-RPI5_LIVE_STORES = ("xhci_dcbaa_store",)
+# Each function that stores into a table, and the generated store in it, which
+# the debug kernels do not inline.
+LIVE_STORES = {"virtio_queue_describe": "VirtioDesc_Live_store"}
+RPI5_LIVE_STORES = {"xhci_dcbaa_store": "XhciDcbaa_Live_store"}
 
 
 def live_write_steps(body):
@@ -1547,12 +1549,16 @@ def live_write_steps(body):
     return steps
 
 
-def check_live_write_order(insns, stores=LIVE_STORES + RPI5_LIVE_STORES):
+def check_live_write_order(insns, stores):
     """An entry is visible before the index, and both before what follows."""
     failures = []
     for name, wanted in [(LIVE_KICK, LIVE_KICK_STEPS)] + [
             (name, LIVE_STORE_STEPS) for name in stores]:
-        body = list(linked_function_body(insns, name).values())
+        generated = stores.get(name)
+        body = []
+        for text in linked_function_body(insns, name).values():
+            called = generated and re.fullmatch(rf"bl 0x[0-9a-f]+ <{generated}>", text)
+            body += linked_function_body(insns, generated).values() if called else [text]
         if not body:
             failures.append(f"{name} is not in this image: the order of its writes to "
                             "a live DMA table is unverified (#2550)")
@@ -3021,7 +3027,7 @@ def main():
         + check_timer_tick_sends_no_sev(insns)
         + check_firmware_request_cleaned(insns, elf_path)
         + check_live_write_order(
-            insns, LIVE_STORES + (RPI5_LIVE_STORES if "rpi5" in elf_path else ()))
+            insns, LIVE_STORES | (RPI5_LIVE_STORES if "rpi5" in elf_path else {}))
         + check_first_field_order(insns, FIRST_FIELD_SNAPSHOTS)
         + (check_first_field_order(insns, RPI5_FIRST_FIELD_SNAPSHOTS) if "rpi5" in elf_path else [])
         + check_process_stack_cache_dispatch(insns)
