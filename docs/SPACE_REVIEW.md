@@ -3557,3 +3557,31 @@ scheduler state is gone, 192 bytes for four CPUs, and so is the live bit beside
 each published PID, 8 bytes. In the RPi5 test image the shorter text lets bss
 start one page lower, and it ends where it did, before the stacks. Context switch: the two publishers are 4 and 2 instructions
 shorter on QEMU, 3 and 2 on RPi5. Timer interrupt: no change.
+
+## 2026-12-25: smaller frames on the deepest debug paths (#2561, joined with #2562)
+
+The linked images against those of the base (95ec0f594), in bytes of llvm-size.
+The figures hold #2562, reviewed above, and #2561:
+
+| Image | text | data | bss |
+| --- | --- | --- | --- |
+| QEMU test | -12 | -8 | 0 |
+| QEMU production | -36 | -8 | 0 |
+| RPi5 test | +132 | -8 | 0 |
+| RPi5 production | +156 | -8 | 0 |
+| riscv32 core | +232 | 0 | -96 |
+| riscv32 slides | +232 | 0 | -96 |
+
+#2561 alone adds 508 bytes of instructions to the QEMU kernel and 592 to the
+RPi5 kernel: ten functions for arms of the system call dispatcher have a
+prologue each. `usable_ram_start` does not change in any image and no
+allocation class is added.
+
+Deepest static path, in bytes:
+
+| Image | before | after | budget |
+| --- | --- | --- | --- |
+| RPi5 debug | 10208 | 9568 | 10080 (was 10208) |
+| QEMU debug | 10288 | 9600 | 10112 (was 10320) |
+| RPi5 test | 7248 | 6912 | 7168 (was 7296) |
+| QEMU test | 7344 | 7008 | 7264 (was 7408) |
