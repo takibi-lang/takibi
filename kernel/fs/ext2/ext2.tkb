@@ -1507,20 +1507,43 @@ private inline fn ext2_read_directory_chunk_with(slot: borrow Ext2Slot[0],
     }
 }
 
+// For checks that compare one length: 0 for a failed read too, so no kernel
+// path may use it (GitHub issue #2263).
+#[test_only]
 fn ext2_regular_file_size(mount: borrow &Ext2Mount, inode_number: usize) -> usize {
     let slot: Ext2Slot[0] = ext2_slot_acquire();
-    let result: usize = ext2_regular_file_size_with(slot, mount, inode_number);
+    let bytes: usize = match ext2_regular_file_length_with(slot, mount, inode_number) {
+        Ext2RegularFileLength::Unreadable => { 0 }
+        Ext2RegularFileLength::NotRegular => { 0 }
+        Ext2RegularFileLength::Bytes(length) => { length }
+    };
+    ext2_slot_release(slot);
+    return bytes;
+}
+
+// GitHub issue #2263: a regular file's length, with the failed inode read told
+// apart from an inode that is no regular file. execve answers the first with
+// EIO and must not take it for a verdict about the file.
+must_use variant Ext2RegularFileLength { Unreadable; NotRegular; Bytes(usize); }
+
+fn ext2_regular_file_length(mount: borrow &Ext2Mount, inode_number: usize)
+        -> Ext2RegularFileLength {
+    let slot: Ext2Slot[0] = ext2_slot_acquire();
+    let result: Ext2RegularFileLength =
+        ext2_regular_file_length_with(slot, mount, inode_number);
     ext2_slot_release(slot);
     return result;
 }
 
-private inline fn ext2_regular_file_size_with(slot: borrow Ext2Slot[0],
-        mount: borrow &Ext2Mount, inode_number: usize) -> usize {
+private inline fn ext2_regular_file_length_with(slot: borrow Ext2Slot[0],
+        mount: borrow &Ext2Mount, inode_number: usize) -> Ext2RegularFileLength {
     match ext2_read_inode(slot, mount, inode_number) {
-        Ext2InodeResult::Invalid => { return 0; }
+        Ext2InodeResult::Invalid => { return Ext2RegularFileLength::Unreadable; }
         Ext2InodeResult::Inode(inode) => {
-            if ((inode.mode & 0xF000) != 0x8000) { return 0; }
-            return inode.size;
+            if ((inode.mode & 0xF000) != 0x8000) {
+                return Ext2RegularFileLength::NotRegular;
+            }
+            return Ext2RegularFileLength::Bytes(inode.size);
         }
     }
 }

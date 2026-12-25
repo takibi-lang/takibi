@@ -123,11 +123,15 @@ struct Ext2ExecImage {
 }
 // GitHub issue #1040: NotFound is "no regular file by this name", the one
 // case the static-BusyBox fallback exists for. Invalid is a file that is
-// there but is no image this kernel maps (unreadable, a length out of range,
-// or refused by the ELF validator); it used to be NotFound too, so an
+// there but is no image this kernel maps (a length out of range, or refused
+// by the ELF validator); it used to be NotFound too, so an
 // ET_EXEC binary ran BusyBox. Every caller now says what Invalid means.
+// GitHub issue #2263: Unreadable is a read that failed, of the name, the
+// inode or the header. It says nothing about the file, so execve's own
+// verdict on the same file does not exclude it.
 must_use variant ExecResolveResult {
     NotFound;
+    Unreadable;
     Invalid;
     Resolved(Ext2ExecImage);
 }
@@ -137,6 +141,7 @@ struct DynamicExt2ExecImages {
 }
 must_use variant DynamicExecResolveResult {
     NotRequested;
+    Unreadable;
     Invalid;
     Resolved(DynamicExt2ExecImages);
 }
@@ -146,12 +151,13 @@ must_use variant DynamicExecResolveResult {
 // shared scratch buffer; PT_LOAD bytes are streamed later by
 // process_image_map_ext2_in_root(). A name that does not resolve is
 // NotFound; a file that resolves but is not a mappable image is Invalid
-// (#1040).
+// (#1040). The callers' names are well-formed literals, so a lookup that
+// answers Invalid met a directory it could not read (#2263).
 fn kernel_exec_resolve_ext2_name_at(mount: borrow &Ext2Mount, name: borrow []const u8,
                                     metadata: [u8; EXEC_METADATA_SIZE..])
         -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
     match ext2_lookup_path(mount, name) {
-        Ext2LookupResult::Invalid => { return ExecResolveResult::NotFound; }
+        Ext2LookupResult::Invalid => { return ExecResolveResult::Unreadable; }
         Ext2LookupResult::NotFound => { return ExecResolveResult::NotFound; }
         Ext2LookupResult::Found(inode) => {
             return kernel_exec_resolve_ext2_inode_at(mount, inode, metadata);
@@ -163,15 +169,18 @@ fn kernel_exec_resolve_ext2_name_at(mount: borrow &Ext2Mount, name: borrow []con
 fn kernel_exec_resolve_ext2_inode_at(mount: borrow &Ext2Mount, inode: usize,
                                      metadata: [u8; EXEC_METADATA_SIZE..])
         -> ExecResolveResult !{unsafe} borrows(metadata -> metadata) {
-    let file_length: usize =
-        ext2_regular_file_size(mount, inode);
+    let file_length: usize = match ext2_regular_file_length(mount, inode) {
+        Ext2RegularFileLength::Unreadable => { return ExecResolveResult::Unreadable; }
+        Ext2RegularFileLength::NotRegular => { return ExecResolveResult::Invalid; }
+        Ext2RegularFileLength::Bytes(length) => { length }
+    };
     if (file_length == 0 ||
         file_length > ext2_max_regular_file_size()) {
         return ExecResolveResult::Invalid;
     }
     match ext2_read_file_chunk(mount, inode, 0, metadata) {
         Ext2ReadResult::Invalid => {
-            return ExecResolveResult::Invalid;
+            return ExecResolveResult::Unreadable;
         }
         Ext2ReadResult::Read(length) => {
             match distro_elf_validate_with_length(
@@ -204,6 +213,9 @@ fn kernel_exec_resolve_musl_pair(primary: Ext2ExecImage, mount: borrow &Ext2Moun
         ExecResolveResult::NotFound => {
             return DynamicExecResolveResult::Invalid;
         }
+        ExecResolveResult::Unreadable => {
+            return DynamicExecResolveResult::Unreadable;
+        }
         ExecResolveResult::Invalid => {
             return DynamicExecResolveResult::Invalid;
         }
@@ -227,6 +239,9 @@ fn kernel_exec_resolve_dynamic_ext2_images(mount: borrow &Ext2Mount,
         ExecResolveResult::NotFound => {
             return DynamicExecResolveResult::Invalid;
         }
+        ExecResolveResult::Unreadable => {
+            return DynamicExecResolveResult::Unreadable;
+        }
         ExecResolveResult::Invalid => {
             return DynamicExecResolveResult::Invalid;
         }
@@ -248,6 +263,7 @@ fn kernel_exec_resolve_dynamic_ext2_images(mount: borrow &Ext2Mount,
 // naming any other interpreter is refused rather than mapped as static.
 must_use variant ExecImageResolveResult {
     NoInode;
+    Unreadable;
     Invalid;
     Static(Ext2ExecImage);
     Dynamic(DynamicExt2ExecImages);
@@ -264,6 +280,11 @@ fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
             windows[EXEC_WINDOW_PRIMARY..<EXEC_WINDOW_INTERPRETER]) {
         ExecResolveResult::NotFound => {
             return ExecImageResolveResult::Invalid;
+        }
+        // GitHub issue #2263: the block execve read has left the cache and
+        // the disk refused the second read.
+        ExecResolveResult::Unreadable => {
+            return ExecImageResolveResult::Unreadable;
         }
         // GitHub issue #1040: syscall_exec_format already refused this
         // inode with ENOEXEC unless it validated, against the same window
@@ -282,6 +303,9 @@ fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
                 DynamicExecResolveResult::NotRequested => {
                     return ExecImageResolveResult::Invalid;
                 }
+                DynamicExecResolveResult::Unreadable => {
+                    return ExecImageResolveResult::Unreadable;
+                }
                 DynamicExecResolveResult::Invalid => {
                     return ExecImageResolveResult::Invalid;
                 }
@@ -293,12 +317,9 @@ fn kernel_exec_resolve_ext2_exec(mount: borrow &Ext2Mount,
     }
 }
 
-fn kernel_exec_primary_is_busybox_extras(inode: usize) -> bool !{unsafe} {
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
-        SyscallFilesystemReady::Unconfigured => { return false; }
-        SyscallFilesystemReady::Configured(found) => { found }
-    };
-    match ext2_lookup_path(&mount, bs"bin/busybox-extras") {
+fn kernel_exec_primary_is_busybox_extras(mount: borrow &Ext2Mount, inode: usize)
+        -> bool !{unsafe} {
+    match ext2_lookup_path(mount, bs"bin/busybox-extras") {
         Ext2LookupResult::Invalid => { return false; }
         Ext2LookupResult::NotFound => { return false; }
         Ext2LookupResult::Found(found) => { return found == inode; }
@@ -366,14 +387,15 @@ fn kernel_process_child_exec_map_result(current_authority: borrow ProcessCurrent
 // GitHub issue #1080: the page is the one execve allocated, carried here in
 // ChildExec. Only execve builds one, and it does so after setting the
 // pending mark, so neither a missing page nor a missing mark can reach here.
-fn kernel_process_child_exec_prepare(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+fn kernel_process_child_exec_prepare(reader: borrow &SyscallExt2Reader,
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         args_page: sink PageOwner[page]) -> KernelChildExecPrepareResult {
     let args: [u8; PAGE_SIZE..] = page_bytes(args_page);
     let argv: [u8; 512..] = args[0..<512];
     kernel_syscall_exec_argv_copy(argv);
     let slot: ExecWindowSlot[0] = exec_window_slot_acquire();
     let result: KernelChildExecPrepareResult =
-        kernel_process_child_exec_prepare_with(
+        kernel_process_child_exec_prepare_with(reader,
             current_authority, argv,
             exec_windows[slot.index].bytes as []u8);
     exec_window_slot_release(slot);
@@ -388,6 +410,9 @@ fn kernel_process_child_exec_prepare(current_authority: borrow ProcessCurrent[cu
         }
         KernelChildExecPrepareResult::DynamicResolveInvalid => {
             KernelChildExecPrepareResult::DynamicResolveInvalid
+        }
+        KernelChildExecPrepareResult::ImageUnreadable => {
+            KernelChildExecPrepareResult::ImageUnreadable
         }
         KernelChildExecPrepareResult::DynamicPairInvalid => {
             KernelChildExecPrepareResult::DynamicPairInvalid
@@ -418,7 +443,8 @@ fn kernel_process_child_exec_prepare(current_authority: borrow ProcessCurrent[cu
     return published;
 }
 
-private fn kernel_process_child_exec_prepare_with(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
+private fn kernel_process_child_exec_prepare_with(reader: borrow &SyscallExt2Reader,
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], argv: borrow []u8,
         windows: [u8; EXEC_WINDOWS_SIZE..])
         -> KernelChildExecPrepareResult borrows(windows) {
     kernel_process_trace_exec_prepare();
@@ -426,7 +452,7 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
         kernel_syscall_persistent_shell_checkpoint_exec_prepare(
             kernel_process_current_pid());
     }
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => {
             return KernelChildExecPrepareResult::NoImageResolved;
         }
@@ -446,6 +472,7 @@ private fn kernel_process_child_exec_prepare_with(current_authority: borrow Proc
             &resolved);
     match resolved {
         ExecImageResolveResult::NoInode => {}
+        ExecImageResolveResult::Unreadable => {}
         ExecImageResolveResult::Invalid => {}
         ExecImageResolveResult::Static(_) => {}
         ExecImageResolveResult::Dynamic(_) => {}
@@ -459,6 +486,7 @@ private fn kernel_process_child_exec_bound(resolved: borrow &ExecImageResolveRes
         -> (usize, usize) {
     match *resolved {
         ExecImageResolveResult::NoInode => { return (0, 0); }
+        ExecImageResolveResult::Unreadable => { return (0, 0); }
         ExecImageResolveResult::Invalid => { return (0, 0); }
         ExecImageResolveResult::Static(image) => {
             return process_image_exec_bound_static(&image.plan);
@@ -478,6 +506,9 @@ private fn kernel_process_child_exec_reserved(current_authority: borrow ProcessC
     match *resolved {
         ExecImageResolveResult::NoInode => {
             return KernelChildExecPrepareResult::NoImageResolved;
+        }
+        ExecImageResolveResult::Unreadable => {
+            return KernelChildExecPrepareResult::ImageUnreadable;
         }
         ExecImageResolveResult::Invalid => {
             return KernelChildExecPrepareResult::DynamicResolveInvalid;
@@ -540,6 +571,9 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
         ExecImageResolveResult::NoInode => {
             return KernelChildExecPrepareResult::NoImageResolved;
         }
+        ExecImageResolveResult::Unreadable => {
+            return KernelChildExecPrepareResult::ImageUnreadable;
+        }
         ExecImageResolveResult::Invalid => {
             return KernelChildExecPrepareResult::DynamicResolveInvalid;
         }
@@ -600,7 +634,7 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
                     // connected fixture's listener label and the peer-run
                     // evidence line for the pinned httpd's exec (#828).
                     if (kernel_exec_primary_is_busybox_extras(
-                            images.primary.inode)) {
+                            mount, images.primary.inode)) {
                         syscall_test_lifecycle_extras_exec();
                         workload_peer_daemon_handoff();
                     }
@@ -677,6 +711,11 @@ fn kernel_init_process_start(mount: borrow &Ext2Mount)
         ExecResolveResult::NotFound => {
             exec_window_slot_release(window);
             kernel_boot_log("rootfs image: /bin/busybox.static not found\n");
+            return KernelInitStartResult::NotStarted;
+        }
+        ExecResolveResult::Unreadable => {
+            exec_window_slot_release(window);
+            kernel_boot_log("rootfs image: /bin/busybox.static unreadable\n");
             return KernelInitStartResult::NotStarted;
         }
         ExecResolveResult::Invalid => {

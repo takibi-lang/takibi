@@ -63,8 +63,8 @@ CLOSE_CALLER = "syscall_finish_inode_retirement"
 CLOSE_MINT = "syscall_close_release_ext2_reader"
 CLOSE_DRAIN = "syscall_close_retirement_drain"
 CLOSE_BODIES = {
-    CLOSE_CALLER: "79bc152210f4a81a33aff160e448cf9f",
-    CLOSE_MINT: "9fa81d084ca850bfe5db414fd62cdebe",
+    CLOSE_CALLER: "0b73046f6ee5520d17ef1d837b24b5ee",
+    CLOSE_MINT: "dbf82a38042eb700d8fb933836d7cd35",
 }
 
 
@@ -85,11 +85,11 @@ def close_release_edge(rows: dict[str, dict]) -> tuple[str, str] | None:
 # statement order. Keep the reviewed release-to-call edges tied to the bodies
 # and keep inspecting every other edge.
 POSITION_RELEASE_BODIES = {
-    (POSITION, POSITION_WRITE): "01b2e2467c3e779b16375435286a8f1f",
-    (POSITION, "syscall_write_segment"): "01b2e2467c3e779b16375435286a8f1f",
-    (POSITION, "syscall_writev_current"): "01b2e2467c3e779b16375435286a8f1f",
+    (POSITION, POSITION_WRITE): "4165bec338917159906045f193b24e83",
+    (POSITION, "syscall_write_segment"): "4165bec338917159906045f193b24e83",
+    (POSITION, "syscall_writev_current"): "4165bec338917159906045f193b24e83",
     # #1626: the inactive retirement leaves its reader before one checked try.
-    (INACTIVE_RETIREMENT, "kernel_ext2_reclaim_without_task"): "6077260521709d6474ac91319afa060c",
+    (INACTIVE_RETIREMENT, "kernel_ext2_reclaim_without_task"): "9ca5b6ee330137abe59e0100b2496131",
 }
 
 

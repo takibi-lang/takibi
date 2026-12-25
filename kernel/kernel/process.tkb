@@ -6552,6 +6552,9 @@ must_use variant KernelChildExecPrepareResult {
     // GitHub issue #1079: the new image's pages could not be reserved. The
     // old image is still intact, so execve answers ENOMEM.
     ReserveOutOfMemory;
+    // GitHub issue #2263: a read of the program's or the loader's header
+    // failed, also before the teardown, so execve answers EIO.
+    ImageUnreadable;
 }
 private let mut kernel_process_trace_enabled: AtomicWord;
 // GitHub issue #652: debugger-owned filters, set from DDB (`trace omit N`,
@@ -6801,6 +6804,7 @@ fn kernel_process_exec_failure_set(result: KernelChildExecPrepareResult) {
         KernelChildExecPrepareResult::StaticMapOutOfMemory => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::StaticMapOutOfMemory); }
         KernelChildExecPrepareResult::ImageRecordOutOfMemory => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::ImageRecordOutOfMemory); }
         KernelChildExecPrepareResult::ReserveOutOfMemory => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::None); }
+        KernelChildExecPrepareResult::ImageUnreadable => { atomic_enum_store(&kernel_process_exec_failure_reason, KernelExecFailureReason::None); }
     }
 }
 

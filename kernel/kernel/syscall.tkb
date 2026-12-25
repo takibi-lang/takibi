@@ -326,11 +326,43 @@ const POLL_MAX: usize = 1024;
 private let mut syscall_filesystem: SetOnce(Ext2Mount);
 must_use variant SyscallFilesystemReady { Unconfigured; Configured(Ext2Mount); }
 
+//
+// GitHub issue #1761: every ext2 read needs the mount, so the mount is where
+// a read shows that no mutation overlaps it. A syscall gets it from one of the
+// two functions below. This one shows nothing: its callers are listed in
+// scripts/allowed_callers.tsv, each with its reason.
 fn syscall_filesystem_lookup() -> SyscallFilesystemReady {
     if (set_once_is_set(&syscall_filesystem) == false) {
         return SyscallFilesystemReady::Unconfigured;
     }
     return SyscallFilesystemReady::Configured(set_once_get(&syscall_filesystem));
+}
+
+// For a syscall counted as an ext2 reader. The type asks for the
+// registration, which only the dispatch makes; whether it is counted is a
+// run-time fact. An arm that syscall_ext2_read_mode forgets gets no mount,
+// so it fails at every call and names itself, and reads nothing.
+fn syscall_filesystem_reading(reader: borrow &SyscallExt2Reader)
+        -> SyscallFilesystemReady !{unsafe} {
+    match syscall_filesystem_lookup() {
+        SyscallFilesystemReady::Unconfigured => {
+            return SyscallFilesystemReady::Unconfigured;
+        }
+        SyscallFilesystemReady::Configured(found) => {
+            if (reader.reading) { return SyscallFilesystemReady::Configured(found); }
+        }
+    }
+    kernel_boot_log("ext2: no reader count, read refused: syscall=");
+    uart_put_udec(kernel_activity_syscall_here());
+    kernel_boot_log("\n");
+    return SyscallFilesystemReady::Unconfigured;
+}
+
+// For a syscall inside a mutation: the guard keeps every other one out.
+inline fn syscall_filesystem_mutating(
+        guard: borrow Ext2MutationGuard[&ext2_mutation_lock])
+        -> SyscallFilesystemReady {
+    return syscall_filesystem_lookup();
 }
 const SYSCALL_SCRIPT_LINE_MAX: usize = 256;
 // Scratch that lives only for one section of one syscall. The file buffer is a bounded one-block staging
@@ -448,14 +480,14 @@ struct SyscallExt2Reader {
     private reading: bool;
 }
 
-private fn syscall_ext2_reader_mark(reader: &mut SyscallExt2Reader)
+private fn syscall_ext2_reader_mark(reader: borrow &mut SyscallExt2Reader)
         !{changes_witness_CloseExt2ReaderReleased} {
     reader.reading = true;
 }
 
 // Whether this syscall was a counted reader, clearing the mark: the caller
 // owes ext2_read_leave exactly when this answers true.
-private fn syscall_ext2_reader_take(reader: &mut SyscallExt2Reader) -> bool {
+private fn syscall_ext2_reader_take(reader: borrow &mut SyscallExt2Reader) -> bool {
     let reading: bool = reader.reading;
     reader.reading = false;
     return reading;
@@ -655,6 +687,7 @@ must_use variant SyscallExecFormatResult {
 
 must_use variant SyscallExecTargetResult {
     Absent;
+    Unreadable;
     NotPermitted;
     Inode(usize);
 }
@@ -686,6 +719,8 @@ private fn syscall_exec_target(mount: borrow &Ext2Mount, name: []u8) -> SyscallE
         }
         Ext2LookupResult::Found(inode) => {
             let mode: usize = ext2_inode_mode(mount, inode);
+            // No inode a name leads to has mode 0: the inode read failed.
+            if (mode == 0) { return SyscallExecTargetResult::Unreadable; }
             if ((mode & 0xF000) != 0x8000) {
                 return SyscallExecTargetResult::NotPermitted;
             }
@@ -996,7 +1031,11 @@ must_use variant SyscallExecLoaderResult { Valid; Unreadable; Invalid; }
 private fn syscall_exec_loader_check(mount: borrow &Ext2Mount, inode: usize,
                                      window: borrow [u8; SYSCALL_EXEC_ELF_WINDOW_SIZE..])
         -> SyscallExecLoaderResult !{unsafe} {
-    let file_length: usize = ext2_regular_file_size(mount, inode);
+    let file_length: usize = match ext2_regular_file_length(mount, inode) {
+        Ext2RegularFileLength::Unreadable => { return SyscallExecLoaderResult::Unreadable; }
+        Ext2RegularFileLength::NotRegular => { return SyscallExecLoaderResult::Invalid; }
+        Ext2RegularFileLength::Bytes(bytes) => { bytes }
+    };
     if (file_length == 0 || file_length > ext2_max_regular_file_size()) {
         return SyscallExecLoaderResult::Invalid;
     }
@@ -1028,7 +1067,11 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
     let window: [u8; SYSCALL_EXEC_ELF_WINDOW_SIZE..] =
         syscall_scratch[slot.index].elf_buffer
             as [u8; SYSCALL_EXEC_ELF_WINDOW_SIZE..];
-    let file_length: usize = ext2_regular_file_size(mount, inode);
+    let file_length: usize = match ext2_regular_file_length(mount, inode) {
+        Ext2RegularFileLength::Unreadable => { return SyscallExecFormatResult::Unreadable; }
+        Ext2RegularFileLength::NotRegular => { return SyscallExecFormatResult::NotExecutable; }
+        Ext2RegularFileLength::Bytes(bytes) => { bytes }
+    };
     // The mapping path refuses the same lengths (kernel_exec_resolve_ext2_
     // inode_at); refusing them here is what keeps that refusal reachable
     // only as an invariant break.
@@ -1110,6 +1153,10 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
     let relative: []u8 = name[0..<bounded_name];
     let loader: usize = match ext2_lookup_path(mount, relative) {
         Ext2LookupResult::Invalid => {
+            // The musl loader's name is well formed, so the lookup met a
+            // directory it could not read (#2263); any other name may be
+            // one the lookup refuses.
+            if (musl) { return SyscallExecFormatResult::Unreadable; }
             return SyscallExecFormatResult::InterpreterAbsent;
         }
         Ext2LookupResult::NotFound => {
@@ -1136,10 +1183,10 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
     return SyscallExecFormatResult::Executable(judged);
 }
 
-private fn syscall_exec_format(slot: borrow SyscallSlot[0], path_length: usize)
+private fn syscall_exec_format(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0], path_length: usize)
         -> SyscallExecFormatResult !{unsafe}
         requires init(syscall_scratch[slot.index].file_buffer) {
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallExecFormatResult::NotMounted; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -1158,6 +1205,9 @@ private fn syscall_exec_format(slot: borrow SyscallSlot[0], path_length: usize)
         match syscall_exec_target(&mount, full[1..<full.len]) {
             SyscallExecTargetResult::Absent => {
                 return SyscallExecFormatResult::Absent;
+            }
+            SyscallExecTargetResult::Unreadable => {
+                return SyscallExecFormatResult::Unreadable;
             }
             SyscallExecTargetResult::NotPermitted => {
                 return SyscallExecFormatResult::NotPermitted;
@@ -1758,18 +1808,18 @@ const LINUX_EXT2_SUPER_MAGIC: usize = 0xEF53;
 const LINUX_PROC_SUPER_MAGIC: usize = 0x9FA0;
 const LINUX_ST_VALID: usize = 0x20;
 
-fn syscall_statfs(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+fn syscall_statfs(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
                   path: usize, buffer: usize) -> usize !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let answer: usize = syscall_statfs_with(slot, current_authority, path, buffer);
+    let answer: usize = syscall_statfs_with(reader, slot, current_authority, path, buffer);
     syscall_slot_release(slot);
     return answer;
 }
 
-private fn syscall_statfs_with(slot: borrow SyscallSlot[0],
+private fn syscall_statfs_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         path: usize, buffer: usize) -> usize !{unsafe} {
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return LINUX_ENOENT; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -3128,7 +3178,8 @@ fn kernel_syscall_filesystem_unconfigured_probe() -> bool !{unsafe} {
     // syscall_exec_format requires the staging buffer initialized, as
     // syscall_execve_current leaves it; this probe stages it the same way.
     zero_fill(syscall_scratch[slot.index].file_buffer as []u8);
-    let refused: bool = match syscall_exec_format(slot, 0) {
+    let mut reader: SyscallExt2Reader = { false };
+    let refused: bool = match syscall_exec_format(&reader, slot, 0) {
         SyscallExecFormatResult::NotMounted => { true }
         _ => { false }
     };
@@ -3862,11 +3913,11 @@ private inline fn syscall_seek_offset(base: usize, offset: usize) -> SyscallSeek
 // a pipe, socket or terminal is ESPIPE (their files are not FMODE_LSEEK);
 // /dev/null and /dev/zero answer 0 for any offset and whence, as
 // null_lseek (drivers/char/mem.c). An unused descriptor is EBADF.
-fn syscall_lseek(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
+fn syscall_lseek(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
     match unified_fd_kind(kernel_syscall_process_key(), fd) {
         UnifiedFdKind::Empty => { return LINUX_EBADF; }
         UnifiedFdKind::Terminal => { return LINUX_ESPIPE; }
-        UnifiedFdKind::OpenFile => { return syscall_lseek_file(fd, offset, whence); }
+        UnifiedFdKind::OpenFile => { return syscall_lseek_file(reader, fd, offset, whence); }
         UnifiedFdKind::Directory => { return syscall_lseek_directory(fd, offset, whence); }
         UnifiedFdKind::Listener => { return LINUX_ESPIPE; }
         UnifiedFdKind::Connection => { return LINUX_ESPIPE; }
@@ -3898,14 +3949,14 @@ private fn syscall_lseek_directory(fd: usize, offset: usize, whence: usize) -> u
 // An ext2 or procfs file: SEEK_SET, SEEK_CUR, and SEEK_END from the
 // inode's size (procfs EINVAL, as seq_lseek). A position below 0 or past
 // 2^63 is EINVAL, and so are SEEK_DATA and SEEK_HOLE.
-private fn syscall_lseek_file(fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
+private fn syscall_lseek_file(reader: borrow &SyscallExt2Reader, fd: usize, offset: usize, whence: usize) -> usize !{unsafe} {
     let mut base: usize = 0;
     if (whence == 1) {
         base = kernel_syscall_file_offset(fd);
     } else if (whence == 2) {
         let inode: usize = kernel_syscall_file_inode(fd);
         if (procfs_inode_is_ours(inode)) { return LINUX_EINVAL; }
-        let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
             SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
             SyscallFilesystemReady::Configured(found) => { found }
         };
@@ -4433,13 +4484,13 @@ private fn syscall_ext2_read_chunk(slot: borrow SyscallSlot[0],
     }
 }
 
-fn syscall_read_segment(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
+fn syscall_read_segment(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
     if (kernel_connected_fd_is_open(fd)) {
         return syscall_read_connected(current_authority, fd, address, requested);
     }
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let result: SyscallIoResult = syscall_read_segment_with(slot, current_authority, fd, address, requested);
+    let result: SyscallIoResult = syscall_read_segment_with(reader, slot, current_authority, fd, address, requested);
     syscall_slot_release(slot);
     return result;
 }
@@ -4628,7 +4679,7 @@ private fn syscall_read_connected_owned(
 // task-mutex-frameless-callers, #1586).
 enum SyscallPipeIo: u8 { Read; Write; PollWait; }
 
-private fn syscall_pipe_parked(reader: &mut SyscallExt2Reader,
+private fn syscall_pipe_parked(reader: borrow &mut SyscallExt2Reader,
         frame: MaybeFrame, current: sink ProcessCurrent[process, ProcessState::Running],
         fd: usize, address: usize, length: usize, operation: SyscallPipeIo) -> SyscallAction
         !{unsafe, may_block, requires_irq_unmasked} {
@@ -4731,7 +4782,7 @@ private fn syscall_pipe_io_action(current_authority: borrow ProcessCurrent[curre
     return syscall_io_action(current_authority, result);
 }
 
-private fn syscall_pipe_finish(reader: &mut SyscallExt2Reader, frame: MaybeFrame,
+private fn syscall_pipe_finish(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
         operation: SyscallPipeIo, action: SyscallAction,
         current: ProcessCurrent[process, ProcessState::Running]) -> SyscallAction !{unsafe} {
     match operation {
@@ -5054,7 +5105,7 @@ private fn syscall_read_pipe_end(current_authority: borrow ProcessCurrent[curren
     }
 }
 
-fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
+fn syscall_read_segment_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], fd: usize, address: usize, requested: usize)
         -> SyscallIoResult !{unsafe} {
         // GitHub issue #1980: one arm per descriptor kind, as Linux's
@@ -5151,7 +5202,7 @@ fn syscall_read_segment_with(slot: borrow SyscallSlot[0],
             }
             return SyscallIoResult::Transferred(amount);
         }
-        let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
             SyscallFilesystemReady::Unconfigured => { return SyscallIoResult::Errno(LINUX_EBADF); }
             SyscallFilesystemReady::Configured(found) => { found }
         };
@@ -6021,7 +6072,7 @@ private fn syscall_ppoll_pipe_register(table: sink PollTable[waiter],
 // A set of one descriptor that is not a pipe, with no sigmask, keeps the
 // rewinding waits it had (the terminal's UartRx, a socket's NetRx), whose
 // sources have no wait queue yet.
-private fn syscall_ppoll_in_place(reader: &mut SyscallExt2Reader, frame: MaybeFrame,
+private fn syscall_ppoll_in_place(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
         current: sink ProcessCurrent[process, ProcessState::Running],
         fds_address: usize, nfds: usize, timeout_address: usize, sigmask_address: usize)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
@@ -6212,7 +6263,7 @@ private fn syscall_ppoll_in_place_wanted(
 
 // ppoll without the in-place sleep: no frame, or one descriptor that is
 // not a pipe and no sigmask (the terminal and socket waits rewind).
-private fn syscall_ppoll_rewound(reader: &mut SyscallExt2Reader, frame: MaybeFrame,
+private fn syscall_ppoll_rewound(reader: borrow &mut SyscallExt2Reader, frame: MaybeFrame,
         current_authority: sink ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize, x3: usize)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
@@ -7188,7 +7239,7 @@ fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: usize)
 // action 8, which found the page again in a per-CPU slot. Every path ends in
 // el0_context_resume or a fail-stop.
 fn kernel_syscall_child_exec_return(frame: FrameRef[process, ExceptionLevel::El0],
-        args_page: sink PageOwner[page], ext2_reader: &mut SyscallExt2Reader) !{unsafe} {
+        args_page: sink PageOwner[page], ext2_reader: borrow &mut SyscallExt2Reader) !{unsafe} {
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => {
             page_free(args_page);
@@ -7198,7 +7249,7 @@ fn kernel_syscall_child_exec_return(frame: FrameRef[process, ExceptionLevel::El0
     };
     kernel_process_exec_failure_clear();
     let result: KernelChildExecPrepareResult =
-        kernel_process_child_exec_prepare(current_authority, args_page);
+        kernel_process_child_exec_prepare(ext2_reader, current_authority, args_page);
     // GitHub issue #597: the prepare was the last ext2 read of this execve.
     if (syscall_ext2_reader_take(ext2_reader)) {
         kernel_ext2_read_leave();
@@ -7209,6 +7260,8 @@ fn kernel_syscall_child_exec_return(frame: FrameRef[process, ExceptionLevel::El0
     // - Before it: ReserveOutOfMemory. The prepare resolves the image and
     //   reserves every page its map can allocate (page_reserve) first, so
     //   memory exhaustion is execve's ENOMEM and the old image runs on.
+    //   ImageUnreadable (#2263): the resolve reads the headers execve has
+    //   read already, and the disk may refuse the second read; EIO.
     // - After it, reachable from EL0: StaticImageInvalid and
     //   DynamicPairInvalid on an ext2 or block read error (a device's
     //   answer), and StaticMapOutOfMemory, ImageRecordOutOfMemory and the
@@ -7227,13 +7280,17 @@ fn kernel_syscall_child_exec_return(frame: FrameRef[process, ExceptionLevel::El0
     //   already checked the root), DynamicResolveInvalid (execve validated
     //   the same inode, and the loader the pair names, with the same
     //   validator and the same interpreter rule, #1723/#1724, and its ext2 reader
-    //   registration, held from dispatch to here, keeps writers out).
+    //   registration, held from dispatch to here, keeps writers out; a
+    //   read that fails is not this case).
     match result {
         KernelChildExecPrepareResult::Prepared(prepared) => {
             kernel_syscall_child_exec_enter(frame, current_authority, prepared);
         }
         KernelChildExecPrepareResult::ReserveOutOfMemory => {
-            kernel_syscall_child_exec_refused(frame, current_authority);
+            kernel_syscall_child_exec_refused(frame, current_authority, LINUX_ENOMEM);
+        }
+        KernelChildExecPrepareResult::ImageUnreadable => {
+            kernel_syscall_child_exec_refused(frame, current_authority, LINUX_EIO);
         }
         KernelChildExecPrepareResult::StaticImageInvalid => {
             kernel_syscall_child_exec_lost(frame, current_authority);
@@ -7314,14 +7371,16 @@ private fn kernel_syscall_child_exec_enter(frame: sink FrameRef[process, Excepti
     el0_context_resume(frame);
 }
 
-// GitHub issue #1079: the new image's pages could not be reserved, so the
-// prepare stopped before the teardown and the caller's image is intact.
-// execve returns ENOMEM to it, as for the argv page (#700).
+// GitHub issue #1079: the new image's pages could not be reserved, or a
+// header could not be read (#2263), so the prepare stopped before the
+// teardown and the caller's image is intact. execve returns the errno to it,
+// as for the argv page (#700).
 private fn kernel_syscall_child_exec_refused(frame: sink FrameRef[process, ExceptionLevel::El0],
-        current_authority: ProcessCurrent[current_process, ProcessState::Running]) !{unsafe} {
+        current_authority: ProcessCurrent[current_process, ProcessState::Running],
+        errno: usize) !{unsafe} {
     kernel_syscall_exec_clear();
     atomic_word_fetch_add(&kernel_syscall_exec_refused_count, 1);
-    el0_context_set_x0(frame, LINUX_ENOMEM);
+    el0_context_set_x0(frame, errno);
     workload_profile_el0_enter();
     process_current_end(current_authority);
     el0_context_resume(frame);
@@ -7564,7 +7623,7 @@ private fn syscall_mkdirat_under_with(slot: borrow SyscallSlot[0],
     // mkdirat(dirfd, pathname, mode), GitHub issue #538. `permissions` is
     // the mode with the umask applied (GitHub issue #1147); every process
     // is root, so nothing else in this kernel reads it.
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
         SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -7754,7 +7813,7 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
     if (x2 != 0 && x2 != LINUX_AT_REMOVEDIR) {
         return LINUX_EINVAL;
     }
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
         SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -7809,7 +7868,7 @@ private fn syscall_renameat_under_with(slot: borrow SyscallSlot[0],
     // Both paths are read through the one per-core path buffer, so the
     // old path's directory is resolved and its last component copied out
     // before the new path is read over it.
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
         SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -8381,7 +8440,9 @@ private fn syscall_ext2_read_mode(number: usize, fd: usize, flags: usize)
     if (number == AARCH64_NR_OPENAT || number == AARCH64_NR_CLOSE ||
         number == AARCH64_NR_NEWFSTATAT || number == AARCH64_NR_EXECVE ||
         number == AARCH64_NR_EXECVEAT || number == 21 || number == 48 ||
-        number == 439 ||
+        number == 439 || number == AARCH64_NR_STATFS ||
+        (number == 80 && (kernel_syscall_file_is_open(fd) ||
+                          kernel_syscall_directory_is_open(fd))) ||
         (number == AARCH64_NR_LSEEK && kernel_syscall_file_is_open(fd))) {
         return SyscallExt2ReadMode::Poll;
     }
@@ -8432,6 +8493,15 @@ private fn syscall_getrandom(current_authority: borrow ProcessCurrent[process, P
         done = done + piece;
     }
     return SyscallAction::Resume(done);
+}
+
+#[test_only]
+fn syscall_ext2_reader_counted(number: usize, fd: usize, flags: usize) -> bool {
+    match syscall_ext2_read_mode(number, fd, flags) {
+        SyscallExt2ReadMode::None => { return false; }
+        SyscallExt2ReadMode::Poll => { return true; }
+        SyscallExt2ReadMode::Park => { return true; }
+    }
 }
 
 // GitHub issue #1980: whether an fcntl command reaches a descriptor, one
@@ -9678,7 +9748,7 @@ fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize, frame_sp: usize)
 // on: an in-kernel probe, which has none, was answered ENOSYS before execve.
 private fn kernel_syscall_dispatch_child_exec(number: usize,
         frame: FrameRef[process, ExceptionLevel::El0], args_page: sink PageOwner[page],
-        ext2_reader: &mut SyscallExt2Reader) !{unsafe} {
+        ext2_reader: borrow &mut SyscallExt2Reader) !{unsafe} {
     workload_profile_syscall_complete(number);
     kernel_syscall_child_exec_return(frame, args_page, ext2_reader);
 }
@@ -9933,14 +10003,14 @@ private fn syscall_open_null_device(flags: usize) -> SyscallAction !{unsafe} {
     return SyscallAction::Resume(fd);
 }
 
-private fn syscall_openat_with(slot: borrow SyscallSlot[0],
+private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize)
         -> SyscallAction !{unsafe} {
     // openat(dirfd, pathname, flags) without O_CREAT: absolute paths start
     // at the ext2 root; relative paths use an open directory fd (or
     // AT_FDCWD, whose unsigned value lies outside the descriptor namespace).
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -10023,7 +10093,7 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     let create: bool = (x2 & LINUX_O_CREAT) != 0;
     let exclusive: bool = create && (x2 & LINUX_O_EXCL) != 0;
     let truncate: bool = (x2 & LINUX_O_TRUNC) != 0;
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -10423,7 +10493,7 @@ private fn syscall_truncate_under_with(slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         guard: borrow Ext2MutationGuard[&ext2_mutation_lock],
         number: usize, x0: usize, x1: usize) -> usize !{unsafe} {
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_mutating(guard) {
         SyscallFilesystemReady::Unconfigured => { return LINUX_EBADF; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -10469,16 +10539,16 @@ private fn syscall_ext2_truncate_inode(
     }
 }
 
-private fn syscall_openat(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+private fn syscall_openat(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize)
         -> SyscallAction !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let action: SyscallAction = syscall_openat_with(slot, current_authority, x0, x1, x2);
+    let action: SyscallAction = syscall_openat_with(reader, slot, current_authority, x0, x1, x2);
     syscall_slot_release(slot);
     return action;
 }
 
-private fn syscall_faccessat_with(slot: borrow SyscallSlot[0],
+private fn syscall_faccessat_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         number: usize, x0: usize, x1: usize, x2: usize, x3: usize)
         -> SyscallAction !{unsafe} {
@@ -10487,7 +10557,7 @@ private fn syscall_faccessat_with(slot: borrow SyscallSlot[0],
     // Real and effective identities are identical in this kernel, so
     // AT_EACCESS selects the same mode check. Other flags require path
     // behavior (such as no-follow or empty-path) that is not supported.
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -10532,16 +10602,16 @@ private fn syscall_faccessat_with(slot: borrow SyscallSlot[0],
     }
 }
 
-private fn syscall_faccessat(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+private fn syscall_faccessat(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         number: usize, x0: usize, x1: usize, x2: usize, x3: usize)
         -> SyscallAction !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let action: SyscallAction = syscall_faccessat_with(slot, current_authority, number, x0, x1, x2, x3);
+    let action: SyscallAction = syscall_faccessat_with(reader, slot, current_authority, number, x0, x1, x2, x3);
     syscall_slot_release(slot);
     return action;
 }
 
-private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
+private fn syscall_newfstatat_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize)
         -> SyscallAction !{unsafe} {
@@ -10575,7 +10645,7 @@ private fn syscall_newfstatat_with(slot: borrow SyscallSlot[0],
         UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         UserWriteRangeResult::Ok(precheck) => {}
     }
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -10681,12 +10751,12 @@ private fn syscall_stat_write_special(current_authority: borrow ProcessCurrent[p
 }
 
 // An ext2 or procfs inode a file or directory descriptor holds.
-private fn syscall_fstat_inode(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+private fn syscall_fstat_inode(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         address: usize, inode: usize, directory: bool) -> SyscallAction !{unsafe} {
     if (procfs_inode_is_ours(inode)) {
         return syscall_stat_write_procfs(current_authority, address, inode, directory);
     }
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -10700,7 +10770,7 @@ private fn syscall_fstat_inode(current_authority: borrow ProcessCurrent[process,
 // sock_alloc), the console S_IFCHR|0600 as devtmpfs makes /dev/console
 // (char 5:1), /dev/null and /dev/zero S_IFCHR|0666 (drivers/char/mem.c
 // devlist, chars 1:3 and 1:5).
-private fn syscall_fstat(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+private fn syscall_fstat(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         fd: usize, address: usize) -> SyscallAction !{unsafe} {
     match unified_fd_kind(kernel_syscall_process_key(), fd) {
         UnifiedFdKind::Empty => { return SyscallAction::Resume(LINUX_EBADF); }
@@ -10708,11 +10778,11 @@ private fn syscall_fstat(current_authority: borrow ProcessCurrent[process, Proce
             return syscall_stat_write_special(current_authority, address, 0x2180, 0x501);
         }
         UnifiedFdKind::OpenFile => {
-            return syscall_fstat_inode(current_authority, address,
+            return syscall_fstat_inode(reader, current_authority, address,
                 kernel_syscall_file_inode(fd), false);
         }
         UnifiedFdKind::Directory => {
-            return syscall_fstat_inode(current_authority, address,
+            return syscall_fstat_inode(reader, current_authority, address,
                 kernel_syscall_directory_inode(fd), true);
         }
         UnifiedFdKind::Listener => {
@@ -10736,11 +10806,11 @@ private fn syscall_fstat(current_authority: borrow ProcessCurrent[process, Proce
     }
 }
 
-private fn syscall_newfstatat(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+private fn syscall_newfstatat(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         x0: usize, x1: usize, x2: usize)
         -> SyscallAction !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let action: SyscallAction = syscall_newfstatat_with(slot, current_authority, x0, x1, x2);
+    let action: SyscallAction = syscall_newfstatat_with(reader, slot, current_authority, x0, x1, x2);
     syscall_slot_release(slot);
     return action;
 }
@@ -11011,7 +11081,7 @@ extern fn trial_close_retirement_wait(
 private linear view CloseExt2ReaderReleased[process: usize];
 
 private inline fn syscall_close_release_ext2_reader(
-        reader: &mut SyscallExt2Reader,
+        reader: borrow &mut SyscallExt2Reader,
         entry: borrow FrameRef[process, ExceptionLevel::El0])
         -> CloseExt2ReaderReleased[process] {
     if (syscall_ext2_reader_take(reader)) { kernel_ext2_read_leave(); }
@@ -11044,7 +11114,7 @@ private fn syscall_close_retirement_drain(
     }
 }
 
-private fn syscall_finish_plain_close(reader: &mut SyscallExt2Reader,
+private fn syscall_finish_plain_close(reader: borrow &mut SyscallExt2Reader,
         frame: MaybeFrame, current_authority: sink ProcessCurrent[process, ProcessState::Running],
         result: UnifiedFdResult) -> SyscallAction {
     match result {
@@ -11072,7 +11142,7 @@ private inline fn syscall_position_action(answer: SyscallPositionAnswer,
     }
 }
 
-private inline fn syscall_finish_inode_retirement(reader: &mut SyscallExt2Reader,
+private inline fn syscall_finish_inode_retirement(reader: borrow &mut SyscallExt2Reader,
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current_authority: sink ProcessCurrent[process, ProcessState::Running],
         reserved: sink CloseContinuationReserved[frame_process, storage],
@@ -11158,7 +11228,7 @@ private inline fn syscall_finish_inode_retirement(reader: &mut SyscallExt2Reader
 }
 
 // Keep the close continuation storage off the common syscall frame.
-private fn syscall_close_plain_with_slot(reader: &mut SyscallExt2Reader,
+private fn syscall_close_plain_with_slot(reader: borrow &mut SyscallExt2Reader,
         frame: MaybeFrame, fd: usize,
         current_authority: sink ProcessCurrent[process, ProcessState::Running])
         -> SyscallAction !{unsafe} {
@@ -11201,7 +11271,7 @@ private fn syscall_close_plain_with_slot(reader: &mut SyscallExt2Reader,
 
 private fn syscall_lseek_position_answer(
         position: borrow Ext2PositionGuard[records, key],
-        reader: &mut SyscallExt2Reader, entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+        reader: borrow &mut SyscallExt2Reader, entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, mount: borrow &Ext2Mount, inode: usize,
         offset: usize, whence: usize) -> usize !{unsafe, may_block, requires_irq_unmasked} {
     let mut base: usize = 0;
@@ -11257,7 +11327,7 @@ private fn syscall_read_position(
     return answer;
 }
 
-private fn syscall_finish_inode_retirement_without_current(reader: &mut SyscallExt2Reader,
+private fn syscall_finish_inode_retirement_without_current(reader: borrow &mut SyscallExt2Reader,
         reserved: sink CloseContinuationReserved[frame_process, storage], mount: borrow &Ext2Mount,
         cleanup: sink Ext2InodeCleanup[scope]) -> SyscallAction !{unsafe} {
     kernel_process_close_slot_end(reserved);
@@ -11533,7 +11603,7 @@ private fn syscall_write_position(
     return answer;
 }
 
-private fn syscall_with_position(reader: &mut SyscallExt2Reader,
+private fn syscall_with_position(reader: borrow &mut SyscallExt2Reader,
         entry: sink FrameRef[frame_process, ExceptionLevel::El0],
         current: sink ProcessCurrent[process, ProcessState::Running],
         fd: usize, offset: usize, whence: usize, mode: SyscallPositionIo,
@@ -11552,18 +11622,18 @@ private fn syscall_with_position(reader: &mut SyscallExt2Reader,
             }
             if (mode == SyscallPositionIo::Sendfile) {
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                    syscall_sendfile_current(current, offset, fd, 0, whence), current);
+                    syscall_sendfile_current(reader, current, offset, fd, 0, whence), current);
             }
             if (mode == SyscallPositionIo::ReadVector) {
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                    syscall_readv_current(current, fd, offset, whence), current);
+                    syscall_readv_current(reader, current, fd, offset, whence), current);
             }
             if (mode == SyscallPositionIo::Read) {
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                    syscall_io_action(current, syscall_read_segment(current, fd, offset, whence)), current);
+                    syscall_io_action(current, syscall_read_segment(reader, current, fd, offset, whence)), current);
             }
             return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(fd, offset, whence))), current);
+                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(reader, fd, offset, whence))), current);
         }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -11593,18 +11663,18 @@ private fn syscall_with_position(reader: &mut SyscallExt2Reader,
             }
             if (mode == SyscallPositionIo::Sendfile) {
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                    syscall_sendfile_current(current, offset, fd, 0, whence), current);
+                    syscall_sendfile_current(reader, current, offset, fd, 0, whence), current);
             }
             if (mode == SyscallPositionIo::ReadVector) {
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                    syscall_readv_current(current, fd, offset, whence), current);
+                    syscall_readv_current(reader, current, fd, offset, whence), current);
             }
             if (mode == SyscallPositionIo::Read) {
                 return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                    syscall_io_action(current, syscall_read_segment(current, fd, offset, whence)), current);
+                    syscall_io_action(current, syscall_read_segment(reader, current, fd, offset, whence)), current);
             }
             return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
-                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(fd, offset, whence))), current);
+                SyscallAction::Resume(syscall_seek_result(current, result, syscall_lseek(reader, fd, offset, whence))), current);
         }
         Ext2PositionOperationResult::Exhausted => {
             kernel_process_close_slot_end(reserved);
@@ -11751,7 +11821,7 @@ fn syscall_probe_ext2_position_holder(fd: usize, waiter: usize) -> usize !{unsaf
 
 fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usize,
                            x2: usize, x3: usize, x4: usize, frame: MaybeFrame,
-                           ext2_reader: &mut SyscallExt2Reader)
+                           ext2_reader: borrow &mut SyscallExt2Reader)
         -> SyscallAction !{unsafe} {
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
@@ -11955,7 +12025,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
 
     let mutating_open: bool = number == 56 && (x2 & LINUX_O_MUTATING) != 0;
     if (number == 56 && mutating_open == false) {
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_openat(current_authority, x0, x1, x2), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_openat(ext2_reader, current_authority, x0, x1, x2), current_authority);
     }
 
     let truncate_frame: MaybeFrame = match number {
@@ -12007,11 +12077,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 61) {
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_getdents64_current(current_authority, x0, x1, x2), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_getdents64_current(ext2_reader, current_authority, x0, x1, x2), current_authority);
     }
 
     if (number == 21 || number == 48 || number == 439) {
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_faccessat(current_authority, number, x0, x1, x2, x3), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_faccessat(ext2_reader, current_authority, number, x0, x1, x2, x3), current_authority);
     }
 
     if (number == AARCH64_NR_READLINKAT) {
@@ -12025,13 +12095,13 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
 
     if (number == 79) {
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_newfstatat(current_authority, x0, x1, x2), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_newfstatat(ext2_reader, current_authority, x0, x1, x2), current_authority);
     }
 
     if (number == 80) {
         let fd: usize = x0;
         let statbuf: usize = x1;
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_fstat(current_authority, fd, statbuf), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_fstat(ext2_reader, current_authority, fd, statbuf), current_authority);
     }
 
     if (number == AARCH64_NR_IOCTL) {
@@ -12067,12 +12137,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
-                        syscall_io_action(current_authority, syscall_read_segment(current_authority, x0, x1, x2)),
+                        syscall_io_action(current_authority, syscall_read_segment(ext2_reader, current_authority, x0, x1, x2)),
                         current_authority);
                 }
             }
         }
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_io_action(current_authority, syscall_read_segment(current_authority, x0, x1, x2)), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_io_action(current_authority, syscall_read_segment(ext2_reader, current_authority, x0, x1, x2)), current_authority);
     }
 
     if (number == AARCH64_NR_PIPE2) {
@@ -12094,13 +12164,13 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 procfs_inode_is_ours(kernel_syscall_file_inode(x0))) {
             return syscall_finish_ext2_reader(ext2_reader, frame,
                 SyscallAction::Resume(syscall_seek_result(current_authority, result,
-                    syscall_lseek(x0, offset, whence))), current_authority);
+                    syscall_lseek(ext2_reader, x0, offset, whence))), current_authority);
         }
         match frame {
             MaybeFrame::NoFrame => {
                 return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
                     SyscallAction::Resume(syscall_seek_result(current_authority, result,
-                        syscall_lseek(x0, offset, whence))), current_authority);
+                        syscall_lseek(ext2_reader, x0, offset, whence))), current_authority);
             }
             MaybeFrame::Frame(entry) => {
                 return syscall_with_position(ext2_reader, entry, current_authority,
@@ -12429,11 +12499,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
-                        syscall_sendfile_current(current_authority, x0, x1, x2, x3), current_authority);
+                        syscall_sendfile_current(ext2_reader, current_authority, x0, x1, x2, x3), current_authority);
                 }
             }
         }
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_sendfile_current(current_authority, x0, x1, x2, x3), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_sendfile_current(ext2_reader, current_authority, x0, x1, x2, x3), current_authority);
     }
 
     if (number == 210) {
@@ -12527,7 +12597,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
             MaybeFrame::Frame(found) => { found }
         };
-        match syscall_execve_current(current_authority, number, x0, x1, x2, x4) {
+        match syscall_execve_current(ext2_reader, current_authority, number, x0, x1, x2, x4) {
             SyscallExecveResult::Refused(errno) => {
                 return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
                     SyscallAction::Resume(errno), current_authority);
@@ -12832,8 +12902,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             current_authority);
     }
     if (number == AARCH64_NR_STATFS) {
-        return syscall_finish_current(frame,
-            SyscallAction::Resume(syscall_statfs(current_authority, x0, x1)),
+        return syscall_finish_ext2_reader(ext2_reader, frame,
+            SyscallAction::Resume(syscall_statfs(ext2_reader, current_authority, x0, x1)),
             current_authority);
     }
     if (number == AARCH64_NR_SYSINFO) {
@@ -13309,11 +13379,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 }
                 MaybeFrame::NoFrame => {
                     return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::NoFrame,
-                        syscall_readv_current(current_authority, x0, x1, x2), current_authority);
+                        syscall_readv_current(ext2_reader, current_authority, x0, x1, x2), current_authority);
                 }
             }
         }
-        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_readv_current(current_authority, x0, x1, x2), current_authority);
+        return syscall_finish_ext2_reader(ext2_reader, frame, syscall_readv_current(ext2_reader, current_authority, x0, x1, x2), current_authority);
     }
     if (number == AARCH64_NR_WRITEV) {
         if (x2 > 0 && x2 < IOV_MAX) {
@@ -13594,7 +13664,7 @@ private fn syscall_finish_current(
 
 // The reader's filesystem work has finished. Signal delivery may end the
 // process and close its files, which must be outside its own reader count.
-private fn syscall_finish_ext2_reader(reader: &mut SyscallExt2Reader,
+private fn syscall_finish_ext2_reader(reader: borrow &mut SyscallExt2Reader,
         frame: MaybeFrame, action: SyscallAction,
         current: ProcessCurrent[process, ProcessState::Running])
         -> SyscallAction !{unsafe} {
@@ -13769,16 +13839,16 @@ private fn syscall_clone_current(
 }
 
 // Borrow current through the getdents64 operation; ownership stays at dispatch.
-private fn syscall_getdents64_current(
+private fn syscall_getdents64_current(reader: borrow &SyscallExt2Reader,
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], x0: usize, x1: usize, x2: usize)
         -> SyscallAction !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let result: SyscallAction = syscall_getdents64_current_with(slot, current_authority, x0, x1, x2);
+    let result: SyscallAction = syscall_getdents64_current_with(reader, slot, current_authority, x0, x1, x2);
     syscall_slot_release(slot);
     return result;
 }
 
-private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
+private inline fn syscall_getdents64_current_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], x0: usize, x1: usize, x2: usize)
         -> SyscallAction !{unsafe} {
@@ -13923,7 +13993,7 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
                 }
                 return SyscallAction::Resume(written);
             }
-            let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+            let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
                 SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
                 SyscallFilesystemReady::Configured(found) => { found }
             };
@@ -14078,16 +14148,16 @@ private inline fn syscall_getdents64_current_with(slot: borrow SyscallSlot[0],
 }
 
 // Borrow current through the sendfile operation; ownership stays at dispatch.
-private fn syscall_sendfile_current(
+private fn syscall_sendfile_current(reader: borrow &SyscallExt2Reader,
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], x0: usize, x1: usize, x2: usize, x3: usize)
         -> SyscallAction !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let result: SyscallAction = syscall_sendfile_current_with(slot, current_authority, x0, x1, x2, x3);
+    let result: SyscallAction = syscall_sendfile_current_with(reader, slot, current_authority, x0, x1, x2, x3);
     syscall_slot_release(slot);
     return result;
 }
 
-private inline fn syscall_sendfile_current_with(slot: borrow SyscallSlot[0],
+private inline fn syscall_sendfile_current_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], x0: usize, x1: usize, x2: usize, x3: usize)
         -> SyscallAction !{unsafe} {
@@ -14110,7 +14180,7 @@ private inline fn syscall_sendfile_current_with(slot: borrow SyscallSlot[0],
         return SyscallAction::Resume(LINUX_EBADF);
     }
     if (offset_address != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallAction::Resume(LINUX_EBADF); }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -14242,7 +14312,7 @@ must_use variant SyscallExecDirectory { Errno(usize); Prefix(usize); }
 // it. The exec's ext2 reader count (syscall_ext2_read_mode) is held from
 // before this walk until the image is prepared, and a rename waits for it,
 // so the lookups that follow find the file this path named here.
-private fn syscall_exec_directory_path(slot: borrow SyscallSlot[0], dirfd: usize,
+private fn syscall_exec_directory_path(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0], dirfd: usize,
         name_length: usize) -> SyscallExecDirectory !{unsafe}
         requires init(syscall_scratch[slot.index].file_buffer) {
     let inode: usize = match kernel_syscall_path_start(dirfd, false) {
@@ -14254,7 +14324,7 @@ private fn syscall_exec_directory_path(slot: borrow SyscallSlot[0], dirfd: usize
     let built: []u8 = buffer[768..<1024];
     let mut length: usize = 0;
     if (inode != EXT2_ROOT_INODE) {
-        let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+        let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
             SyscallFilesystemReady::Unconfigured => {
                 return SyscallExecDirectory::Errno(LINUX_ENOENT);
             }
@@ -14282,9 +14352,9 @@ private fn syscall_exec_directory_path(slot: borrow SyscallSlot[0], dirfd: usize
     return SyscallExecDirectory::Prefix(length + 1);
 }
 
-private fn syscall_exec_path_is_symlink(path: borrow []const u8) -> bool !{unsafe} {
+private fn syscall_exec_path_is_symlink(reader: borrow &SyscallExt2Reader, path: borrow []const u8) -> bool !{unsafe} {
     if (path.len < 2) { return false; }
-    let mut mount: Ext2Mount = match syscall_filesystem_lookup() {
+    let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return false; }
         SyscallFilesystemReady::Configured(found) => { found }
     };
@@ -14297,16 +14367,16 @@ private fn syscall_exec_path_is_symlink(path: borrow []const u8) -> bool !{unsaf
     }
 }
 
-private fn syscall_execve_current(
+private fn syscall_execve_current(reader: borrow &SyscallExt2Reader,
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x4: usize)
         -> SyscallExecveResult !{unsafe} {
     let slot: SyscallSlot[0] = syscall_slot_acquire();
-    let result: SyscallExecveResult = syscall_execve_current_with(slot, current_authority, number, x0, x1, x2, x4);
+    let result: SyscallExecveResult = syscall_execve_current_with(reader, slot, current_authority, number, x0, x1, x2, x4);
     syscall_slot_release(slot);
     return result;
 }
 
-private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
+private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0],
         
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], number: usize, x0: usize, x1: usize, x2: usize, x4: usize)
         -> SyscallExecveResult !{unsafe} {
@@ -14365,7 +14435,7 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
         // GitHub issue #2007: a relative path becomes the absolute path of
         // the same file, which the format check, a script's interpreter and
         // /proc/self/exe all use.
-        match syscall_exec_directory_path(slot, dirfd, path_length) {
+        match syscall_exec_directory_path(reader, slot, dirfd, path_length) {
             SyscallExecDirectory::Errno(errno) => {
                 return SyscallExecveResult::Refused(errno);
             }
@@ -14395,7 +14465,7 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     }
     path_length = staged_length;
     if ((flags & LINUX_AT_SYMLINK_NOFOLLOW) != 0 &&
-        syscall_exec_path_is_symlink(exec_path[0..<staged_length])) {
+        syscall_exec_path_is_symlink(reader, exec_path[0..<staged_length])) {
         return SyscallExecveResult::Refused(LINUX_ELOOP);
     }
     // The executable format is decided from the file, before the
@@ -14405,7 +14475,7 @@ private inline fn syscall_execve_current_with(slot: borrow SyscallSlot[0],
     let mut script_argc: usize = 0;
     let mut script_offset: usize = 0;
     let mut exec_inode: SyscallExecInode = syscall_exec_inode_none();
-    match syscall_exec_format(slot, path_length) {
+    match syscall_exec_format(reader, slot, path_length) {
         SyscallExecFormatResult::NotMounted => {}
         SyscallExecFormatResult::Executable(inode) => {
             exec_inode = inode;
@@ -14618,7 +14688,7 @@ private inline fn syscall_mprotect_current(
 }
 
 // Borrow current through the readv operation; ownership stays at dispatch.
-private inline fn syscall_readv_current(
+private inline fn syscall_readv_current(reader: borrow &SyscallExt2Reader,
         current_authority: borrow ProcessCurrent[process, ProcessState::Running], x0: usize, x1: usize, x2: usize)
         -> SyscallAction !{unsafe} {
     let fd: usize = x0;
@@ -14658,7 +14728,7 @@ private inline fn syscall_readv_current(
                         return SyscallAction::Resume(total);
                     }
                     if (iov_len == 0) { continue; }
-                    match syscall_read_segment(current_authority,
+                    match syscall_read_segment(reader, current_authority,
                         fd, iov_base as usize, iov_len as usize) {
                         SyscallIoResult::Errno(e) => {
                             if (total == 0) { return SyscallAction::Resume(e); }
