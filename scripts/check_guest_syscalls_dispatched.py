@@ -233,7 +233,7 @@ def dispatched_uncached(raw: str):
 
 
 # canonical number -> why the rv32 table lists it before the kernel answers it.
-RV32_UNSERVED: dict = {278: "getrandom is being added for both architectures (#2368)"}
+RV32_UNSERVED: dict = {}
 
 RV32_TKB = "kernel/lib/syscall_number_rv32.tkb"
 RV32_TABLE_RE = re.compile(r"\bSYSCALL_RV32_TABLE\s*:\s*\[u16;\s*([0-9]+)\]\s*=\s*\{([^}]*)\}")

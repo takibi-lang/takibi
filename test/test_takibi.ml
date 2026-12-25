@@ -20772,11 +20772,9 @@ let codegen_tests = [
            fn wides(d: []u64, s: []const u64) { slice_copy(d, s); }
            fn bools(d: []bool, s: []const bool) { slice_copy(d, s); }
            fn pairs(d: []Pair, s: []const Pair) { slice_copy(d, s); }
-           fn devices(d: []io u8, s: []const io u8) { slice_copy(d, s); }
            fn clear_bytes(d: []u8) { zero_fill(d); }
            fn clear_halves(d: []u16) { zero_fill(d); }
            fn clear_wides(d: []u64) { zero_fill(d); }
-           fn clear_devices(d: []io u8) { zero_fill(d); }
          |});
          let ir name =
            match Hashtbl.find_opt Llvm_gen.functions name with
@@ -20794,7 +20792,7 @@ let codegen_tests = [
          List.iter (check by_words)
            ["bytes"; "halves"; "ranged"; "clear_bytes"; "clear_halves"];
          List.iter (check false)
-           ["wides"; "bools"; "pairs"; "devices"; "clear_wides"; "clear_devices"];
+           ["wides"; "bools"; "pairs"; "clear_wides"];
          List.iter (fun name ->
            Alcotest.(check bool) (triple ^ " offsets compared: " ^ name) by_words
              (contains_substring (ir name) "sc_same = icmp eq"))

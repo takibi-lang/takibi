@@ -4170,9 +4170,8 @@ How many bytes one access of `slice_copy` or `zero_fill` moves is not
 specified, but the result is always that of moving the elements forward one
 by one: elements that are integers narrower than a machine word may
 move a word at a time (GitHub issue #2517; not on AArch64). No such access
-is misaligned or touches memory outside the slices, and an `io` element keeps
-its own width. A reader on another core can therefore see any mixture of old
-and new elements, as before.
+is misaligned or touches memory outside the slices. A reader on another core
+can therefore see any mixture of old and new elements, as before.
 
 **Subtyping**: a slice with a larger proven minimum is a subtype of one
 with a smaller minimum (passable wherever the smaller minimum is

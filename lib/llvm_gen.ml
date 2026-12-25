@@ -1503,11 +1503,6 @@ let usize_lltype () =
 
 let isize_lltype () = usize_lltype ()
 
-let rec is_io_element = function
-  | TypeIo _ -> true
-  | TypeSingleton (t, _) | TypeRefined (_, _, t, _) -> is_io_element t
-  | _ -> false
-
 (* The loops of slice_copy ([src] given) and zero_fill ([src] absent) over [n]
    elements of [el] at [dst]. Phi loops, not allocas, so that one inside a
    while loop does not grow the stack; explicit loops, not llvm.memcpy or
@@ -1522,9 +1517,9 @@ let rec is_io_element = function
    leaves the slice. The result is that of the element loop even when the two
    overlap: at the same offset their distance is 0 or at least a word.
    AArch64 keeps the element loop: its images were measured and accepted with
-   it. So does an element of an io type, which is accessed by its own width.
+   it. No slice covers io storage (#2522), so every element may move with others.
    [unaligned] is zero_fill's own aarch64 case. *)
-let emit_element_loop ?src ?(unaligned = false) ?(io = false) prefix el dst n =
+let emit_element_loop ?src ?(unaligned = false) prefix el dst n =
   let usz = usize_lltype () in
   let name s = prefix ^ "_" ^ s in
   let loop ~start ~stop ~step ty ~align =
@@ -1561,7 +1556,7 @@ let emit_element_loop ?src ?(unaligned = false) ?(io = false) prefix el dst n =
         let bits = integer_bitwidth el in
         bits >= 8 && bits < word_bits && bits land (bits - 1) = 0
     | _ -> false in
-  if io || not narrow || starts_with (target_triple !the_module) "aarch64" then
+  if not narrow || starts_with (target_triple !the_module) "aarch64" then
     elements zero n
   else begin
     let bytes = word_bits / 8 and size = integer_bitwidth el / 8 in
@@ -6215,7 +6210,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          contract): copy min(dst.len, src.len) elements forward, return the
          count as usize. *)
       let (dt, dv) = gen_expr locals d_e in
-      let (st, sv) = gen_expr locals s_e in
+      let (_, sv) = gen_expr locals s_e in
       let elem_ty = match dt with
         | TypeSlice (el, _, _) -> el
         | _ -> raise (Error "BUG: slice_copy on non-slice (type_inf should reject)")
@@ -6224,10 +6219,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let sptr = slice_ptr sv and slen = slice_len sv in
       let lt = build_icmp Icmp.Ult dlen slen "sc_lt" builder in
       let n  = build_select lt dlen slen "sc_n" builder in
-      let io = is_io_element elem_ty || (match st with
-        | TypeSlice (el, _, _) -> is_io_element el
-        | _ -> false) in
-      emit_element_loop ~src:sptr ~io "sc" (ltype_of_ast elem_ty) dptr n;
+      emit_element_loop ~src:sptr "sc" (ltype_of_ast elem_ty) dptr n;
       (TypeUsize, n)
 
   | Call ("assume_init", [_]) ->
@@ -6265,8 +6257,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
         | _ -> None in
       (* Slicing makes no new alignment promise. The backend can split an
          unaligned store in the existing MMU-off strict-align closure. *)
-      let clear_loop ?io el dptr n ~unaligned =
-        emit_element_loop ~unaligned ?io "zf" el dptr n in
+      let clear_loop el dptr n ~unaligned =
+        emit_element_loop ~unaligned "zf" el dptr n in
       (match strip dt with
        | TypeSlice (elem_ty, min_len, access) ->
            let usz = usize_lltype () in
@@ -6310,7 +6302,6 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
                       word, build_mul (slice_len dv) (const_of_int64 usz count false)
                         "zf_words" builder) in
            clear_loop el dptr n ~unaligned:(Option.is_some words)
-             ~io:(is_io_element elem_ty)
        | TypePtr t | TypeRefMut t ->
            let whole = ltype_of_ast t in
            (match units whole with
