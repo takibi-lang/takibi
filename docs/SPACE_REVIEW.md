@@ -3448,3 +3448,20 @@ parameters of type `*TaskMutex` became `&TaskMutex`. `main.o`,
 the RPi5 debug object, four riscv32 kernels and the 127 linux_user objects are
 byte for byte the same before and after that. No storage, allocation class or
 lifetime changes.
+
+## Issue #2182: per-CPU flags as cells, and the proof of a count of zero (linked images)
+
+Against the base ada94d48b (`llvm-size`, and the disassembly by function):
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, test image | +92 | +124 |
+| text, production | +220 | +220 |
+| data, bss, `usable_ram_start` | 0 | 0 |
+
+The flags grow from a byte to a word and each CPU's activity from 8 to 16 bytes,
+which falls into padding of the sections. The proof takes no storage and no
+register. Context switch: no change. Timer tick: the same or fewer
+instructions; the switch away from a kernel path is one call more. Syscall
+entry: one `and` more in `kernel_activity_set`, because its cell is a word.
+Nothing is allocated. Adopted.
