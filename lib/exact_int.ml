@@ -4,8 +4,8 @@
    result has a larger magnitude gives None, so a caller cannot take a
    wrapped result for the mathematical one (GitHub issue #2439). *)
 
-type sign = Negative | Zero | Positive
-type integer = { sign : sign; magnitude : int64 }
+type sign = Negative | Zero | Positive [@@deriving show]
+type integer = { sign : sign; magnitude : int64 } [@@deriving show]
 
 let compare_magnitude = Int64.unsigned_compare
 

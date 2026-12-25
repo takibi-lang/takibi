@@ -3904,6 +3904,9 @@ enum Name: u16 { V1 = n1; ...; _; }             // non-exhaustive (trailing `_;`
   `u64`, `isize`, `usize`, `u16be` or `u32be`; without one it is `u32`.
   Anything else, `bool` and another enum included, is a compile error
   (GitHub issue #2463).
+- A case without a value has the value of the case before it plus one, the
+  first one 0. A written or counted value that does not fit the base is a
+  compile error.
 - Comparisons are the only operators on an enum. Arithmetic, `&`, `|`, `^`,
   shifts, `~` and unary minus would give a value of the enum that no check has
   seen, so they are errors on every enum, open ones included: cast to the base
@@ -4032,7 +4035,10 @@ arm, not once per literal.
   arm is what covers values outside the proven range, not a per-arm
   literal-range restriction. A negative literal against an unsigned base
   type is out of range and rejected (no wraparound-bit-pattern
-  reinterpretation).
+  reinterpretation). A literal names its exact value, up to 2^64 - 1 for
+  `u64` (GitHub issue #2529). Only at `i64` is a number above the range a
+  bit pattern, as in every other literal: `0xFFFFFFFFFFFFFFFF` is -1 there,
+  and a second arm of `-1` is a duplicate.
 - Mixing a literal arm and an `enum`/`variant` case arm in the same
   `match` is a compile error: the discriminant's type picks one arm
   grammar, not both.

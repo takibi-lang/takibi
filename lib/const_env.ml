@@ -88,6 +88,32 @@ let integer_type : Ast.type_expr -> (bool * int) option = function
         | Some _ -> Target_info.pointer_bit_width ())
   | _ -> None
 
+(* The value that a literal written alone stands for at type [ty]: at a signed
+   type of 64 bits a number above its range is a bit pattern (SPEC.md,
+   "Literals"), so 0xFFFFFFFFFFFFFFFF is -1 there. *)
+let literal_value ty (written : Exact_int.integer) =
+  match integer_type ty with
+  | Some (true, 64) when written.sign = Exact_int.Positive ->
+      Exact_int.of_signed_int64 (Exact_int.pattern written)
+  | _ -> written
+
+(* The value of each case of an enum over [base]: the written one, or one more
+   than the case before. None: past 2^64 - 1. The checker refuses every value
+   that does not fit [base], and a value that two cases share. *)
+let enum_case_values base cases =
+  let _, values = List.fold_left (fun (next, values) (name, written) ->
+    let value = match written with
+      | Some v -> Some (literal_value base v)
+      | None -> next in
+    let next = Option.bind value (Exact_int.add (Exact_int.of_int 1)) in
+    (next, (name, value) :: values)) (Some Exact_int.zero, []) cases in
+  List.rev values
+
+(* The same once the checker has accepted the declaration. *)
+let enum_values base cases =
+  List.filter_map (fun (name, value) -> Option.map (fun v -> (name, v)) value)
+    (enum_case_values base cases)
+
 (* Record `const name: ty = value;` and return the literal that stands for
    it, or the reason why the type cannot hold the value. [literal]: the
    initializer is one number, which at i64 and isize is a bit pattern

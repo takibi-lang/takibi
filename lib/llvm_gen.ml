@@ -345,7 +345,10 @@ let reset_target () =
 (* Enum underlying type registry: enum name -> underlying Ast type (u8/u16/u32/u64) *)
 let enum_underlying  : (string, Ast.type_expr) Hashtbl.t = Hashtbl.create 8
 (* Enum variant registry: enum name -> [(variant_name, discriminant_value)] *)
-let enum_variants_tbl: (string, (string * int) list) Hashtbl.t = Hashtbl.create 8
+(* The constant of [value] at an integer type that holds it. *)
+let const_exact ty value = const_of_int64 ty (Exact_int.pattern value) true
+
+let enum_variants_tbl: (string, (string * Exact_int.integer) list) Hashtbl.t = Hashtbl.create 8
 (* Non-exhaustive flag: enum name -> bool (true = has _ marker, int->enum cast skips trap) *)
 let enum_nonexhaustive: (string, bool) Hashtbl.t = Hashtbl.create 8
 (* Immutable global constant registry: name -> (declared_type, initializer_expr).
@@ -1998,9 +2001,9 @@ let rec ditype_of_ast (dib : Llvm_debuginfo.lldibuilder) (file : llmetadata) (ty
                 let elements =
                   Hashtbl.find enum_variants_tbl sname
                   |> List.map (fun (vname, value) ->
-                    Llvm_debuginfo.dibuild_create_enumerator dib
+                    Llvm_ext.dibuild_create_enumerator dib
                       ~name:(sname ^ "::" ^ vname)
-                      ~value
+                      ~value:(Exact_int.pattern value)
                       ~is_unsigned:(di_is_unsigned ut))
                   |> Array.of_list
                 in
@@ -4445,7 +4448,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              | None -> raise (Error (Printf.sprintf
                  "Unknown enum variant %s::%s" ename vname))
            in
-           (TypeNamed ename, const_int (ltype_of_ast ut) value)
+           (TypeNamed ename, const_exact (ltype_of_ast ut) value)
        | None ->
            let ename = generic_variant_instance_at e.loc ename in
            let layout = variant_case ename vname in
@@ -4708,7 +4711,8 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              | TypeRefined (a, b, _, _) ->
                  let rec all_in v =
                    v >= b
-                   || (List.exists (fun (_, dv) -> dv = v) variants
+                   || (List.exists (fun (_, dv) ->
+                         Exact_int.(equal_integer dv (of_int v))) variants
                        && all_in (v + 1))
                  in
                  all_in a
@@ -4743,7 +4747,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
              let ll_ut    = ltype_of_ast ut in
              let sw = build_switch v_coerced bad_bb (List.length variants) builder in
              List.iter (fun (_, value) ->
-               add_case sw (const_int ll_ut value) ok_bb
+               add_case sw (const_exact ll_ut value) ok_bb
              ) variants;
              emit_recorded_trap_block e.loc what ~bad_bb ~ok_bb;
              (TypeNamed ename, v_coerced)
@@ -7922,7 +7926,7 @@ let gen_func ?prog_types fdef =
                  full list is what matters for add_case below, not this
                  cosmetic label. *)
               (arm, append_block context
-                (Printf.sprintf "match_lit_%d" (List.hd lits)) f)
+                ("match_lit_" ^ Exact_int.to_string (List.hd lits)) f)
           | ArmByteSliceLit _ -> raise (Error
               "BUG: byte-slice arm escaped byte-slice match codegen")
         ) arms in
@@ -7950,7 +7954,7 @@ let gen_func ?prog_types fdef =
           | ArmVariant (ename, vname, _, _) ->
               let value = match variant_name with
                 | Some actual when actual = ename ->
-                    (variant_case ename vname).variant_tag
+                    Exact_int.of_int (variant_case ename vname).variant_tag
                 | Some actual -> raise (Error (Printf.sprintf
                     "BUG: match arm variant '%s' does not match '%s'"
                     ename actual))
@@ -7963,13 +7967,13 @@ let gen_func ?prog_types fdef =
                     in
                     List.assoc vname variants
               in
-              add_case sw (const_int switch_ll_ty value) bb
+              add_case sw (const_exact switch_ll_ty value) bb
           | ArmIntLit (lits, _) ->
               (* One add_case per literal, all pointing at this arm's
                  single shared block (GitHub issue #156's OR-pattern
                  alternation) -- gen_stmt for the body itself still runs
                  exactly once for this block below, not once per literal. *)
-              List.iter (fun lit -> add_case sw (const_int switch_ll_ty lit) bb) lits
+              List.iter (fun lit -> add_case sw (const_exact switch_ll_ty lit) bb) lits
           | ArmWild _ | ArmMiss _ -> ()
           | ArmByteSliceLit _ -> raise (Error
               "BUG: byte-slice arm escaped byte-slice match codegen")
@@ -8284,7 +8288,7 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
         | None -> raise (Error (Printf.sprintf "Unknown enum: %s" ename))
       in
       (match List.assoc_opt vname variants with
-       | Some value -> Int64.of_int value
+       | Some value -> Exact_int.pattern value
        | None -> raise (Error (Printf.sprintf "Unknown variant %s::%s" ename vname)))
   | Cast (target_ty, inner) ->
       (* GitHub issue #186: a u16be<->u16 or u32be<->u32 cast folded at
@@ -9051,8 +9055,8 @@ let debug_type_metadata () =
       "{\"name\":%s,\"underlying\":%s,\"size\":%Ld,\"cases\":[%s]}"
       (quote name) (quote (ty_str underlying)) size
       (comma_list (fun (case_name, value) ->
-         Printf.sprintf "{\"name\":%s,\"value\":%d}"
-           (quote case_name) value) cases))
+         Printf.sprintf "{\"name\":%s,\"value\":%s}"
+           (quote case_name) (Exact_int.to_string value)) cases))
   in
   let variant_return_abi name llty =
     if starts_with !configured_target_triple "aarch64"
@@ -9671,10 +9675,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
         let underlying =
           if !Range_obligation.fault_layout_shapes && name = "Skew1574Enum"
           then TypeU32 else underlying in
-        let (_, resolved) = List.fold_left (fun (next, acc) (vname, vopt) ->
-          let v = match vopt with Some v -> v | None -> next in
-          (v + 1, acc @ [(vname, v)])
-        ) (0, []) variants in
+        let resolved = Const_env.enum_values underlying variants in
         Hashtbl.add enum_underlying    name underlying;
         Hashtbl.add enum_variants_tbl  name resolved;
         Hashtbl.add enum_nonexhaustive name is_ne

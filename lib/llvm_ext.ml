@@ -18,6 +18,12 @@ external gep_source_element_type : Llvm.llvalue -> Llvm.lltype
 external allocated_type : Llvm.llvalue -> Llvm.lltype
   = "takibi_llvm_allocated_type"
 
+(* GitHub issue #2529: the upstream binding cuts the value to 32 bits. *)
+external dibuild_create_enumerator :
+  Llvm_debuginfo.lldibuilder -> name:string -> value:int64 ->
+  is_unsigned:bool -> Llvm.llmetadata
+  = "takibi_llvm_dibuild_create_enumerator"
+
 external enable_stack_size_section : Llvm_target.TargetMachine.t -> unit
   = "takibi_llvm_enable_stack_size_section" [@@noalloc]
 

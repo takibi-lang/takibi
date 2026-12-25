@@ -5,6 +5,7 @@
 #include <caml/alloc.h>
 #include <caml/memory.h>
 #include <llvm-c/Core.h>
+#include <llvm-c/DebugInfo.h>
 
 extern value to_val(void *ptr);
 extern void *from_val(value v);
@@ -38,6 +39,15 @@ CAMLprim value takibi_llvm_create_type_attr(value context, value name,
                                                   caml_string_length(name));
   return to_val(LLVMCreateTypeAttribute(
       (LLVMContextRef)from_val(context), kind, (LLVMTypeRef)from_val(type)));
+}
+
+/* GitHub issue #2529: the upstream binding passes the value through
+   Int_val, so an enum case from 2^31 on had another value in DWARF. */
+CAMLprim value takibi_llvm_dibuild_create_enumerator(
+    value builder, value name, value number, value is_unsigned) {
+  return to_val(LLVMDIBuilderCreateEnumerator(
+      *(LLVMDIBuilderRef *)(Data_custom_val(builder)), String_val(name),
+      caml_string_length(name), Int64_val(number), Bool_val(is_unsigned)));
 }
 
 /* GitHub issue #964: the types a GEP steps through and an alloca holds,

@@ -3308,7 +3308,8 @@ let parser_tests = [
         Alcotest.(check int) "3 variants" 3 (List.length variants);
         Alcotest.(check string) "variant0 name" "Red"   (fst (List.nth variants 0));
         Alcotest.(check string) "variant1 name" "Green" (fst (List.nth variants 1));
-        Alcotest.(check (option int)) "variant0 value" (Some 0) (snd (List.nth variants 0))
+        Alcotest.(check (option string)) "variant0 value" (Some "0")
+          (Option.map Exact_int.to_string (snd (List.nth variants 0)))
     | _ -> Alcotest.fail "expected EnumDef(Color, u8, 3 variants, false)"
   );
 
@@ -3363,7 +3364,8 @@ let parser_tests = [
     match parse "fn f(v: i32) { match v { 0 => { let x = 0; } _ => { let y = 1; } } }" with
     | [Ast.FuncDef { body = [s]; _ }] ->
         (match s.desc with
-         | Ast.Match (_, [Ast.ArmIntLit ([0], [_]); Ast.ArmWild [_]]) -> ()
+         | Ast.Match (_, [Ast.ArmIntLit (lits, [_]); Ast.ArmWild [_]])
+           when List.map Exact_int.to_int lits = List.map Option.some [0] -> ()
          | _ -> Alcotest.fail "expected Match(_, [ArmIntLit([0],_), ArmWild])")
     | _ -> Alcotest.fail "unexpected structure"
   );
@@ -3372,7 +3374,8 @@ let parser_tests = [
     match parse "fn f(v: i32) { match v { -1 => { let x = 0; } _ => { let y = 1; } } }" with
     | [Ast.FuncDef { body = [s]; _ }] ->
         (match s.desc with
-         | Ast.Match (_, [Ast.ArmIntLit ([-1], [_]); Ast.ArmWild [_]]) -> ()
+         | Ast.Match (_, [Ast.ArmIntLit (lits, [_]); Ast.ArmWild [_]])
+           when List.map Exact_int.to_int lits = List.map Option.some [-1] -> ()
          | _ -> Alcotest.fail "expected Match(_, [ArmIntLit([-1],_), ArmWild])")
     | _ -> Alcotest.fail "unexpected structure"
   );
@@ -3385,7 +3388,8 @@ let parser_tests = [
     match parse "fn f(v: i32) { match v { 1 | 2 | -3 => { let x = 0; } _ => { let y = 1; } } }" with
     | [Ast.FuncDef { body = [s]; _ }] ->
         (match s.desc with
-         | Ast.Match (_, [Ast.ArmIntLit ([1; 2; -3], [_]); Ast.ArmWild [_]]) -> ()
+         | Ast.Match (_, [Ast.ArmIntLit (lits, [_]); Ast.ArmWild [_]])
+           when List.map Exact_int.to_int lits = List.map Option.some [1; 2; -3] -> ()
          | _ -> Alcotest.fail "expected Match(_, [ArmIntLit([1;2;-3],_), ArmWild])")
     | _ -> Alcotest.fail "unexpected structure"
   );
@@ -29081,6 +29085,9 @@ fn check() {
             Busy = 3;
           }
 
+          enum DwarfWide: u64 { Bit31 = 0x80000000; Bit62 = 0x4000000000000000; }
+          let mut dwarf_global_wide: DwarfWide = DwarfWide::Bit62;
+
           struct DwarfPair {
             state: DwarfState;
             count: u32;
@@ -29108,6 +29115,9 @@ fn check() {
          true (contains_substring ir "!DICompositeType(tag: DW_TAG_enumeration_type, name: \"DwarfState\"");
        Alcotest.(check bool) "enum variants are symbolic"
          true (contains_substring ir "!DIEnumerator(name: \"DwarfState::Busy\", value: 3");
+       Alcotest.(check bool) "an enum value keeps all 64 bits (#2529)"
+         true (contains_substring ir "\"DwarfWide::Bit31\", value: 2147483648"
+               && contains_substring ir "\"DwarfWide::Bit62\", value: 4611686018427387904");
        Alcotest.(check bool) "struct DIType is named"
          true (contains_substring ir "!DICompositeType(tag: DW_TAG_structure_type, name: \"DwarfPair\"");
        Alcotest.(check bool) "struct member state is present"
@@ -47077,6 +47087,41 @@ let exact_constant_tests =
       "the same shift out of range",
         g "0..<3 as u64" ^ "fn f() { g(0xC000000000000000 >> 62); }",
         Some "does not fit" ];
+    (let arms ty lits = Printf.sprintf
+       "fn f(x: %s) -> i32 { match x { %s _ => { return 0; } } }" ty
+       (String.concat " " (List.map (fun l -> l ^ " => { return 1; }") lits)) in
+     let enum base cases = Printf.sprintf
+       "enum E: %s { %s }\nfn f(e: E) -> E { return e; }" base cases in
+     issue 2529 ~before:"" ~after:"" [
+      "both ends of u64", arms "u64" ["0"; "0xFFFFFFFFFFFFFFFF"; "0x4000000000000000";
+        "0x3FFFFFFFFFFFFFFF"; "0x8000000000000000"], None;
+      "both ends of i64", arms "i64" ["-9223372036854775808"; "9223372036854775807";
+        "-1"; "4611686018427387904"], None;
+      "a pattern at i64", arms "i64" ["0xFFFFFFFFFFFFFFFE"], None;
+      "one arm twice", arms "u64" ["0xFFFFFFFFFFFFFFFF"; "18446744073709551615"],
+        Some "duplicate match arm literal '18446744073709551615'";
+      "-1 and its pattern at i64", arms "i64" ["-1"; "0xFFFFFFFFFFFFFFFF"],
+        Some "duplicate match arm literal '18446744073709551615'";
+      "one below i64", arms "i64" ["-9223372036854775809"],
+        Some "match arm literal -9223372036854775809 does not fit type 'i64'";
+      "a negated pattern at i64", arms "i64" ["-0xFFFFFFFFFFFFFFFF"],
+        Some "match arm literal -18446744073709551615 does not fit type 'i64'";
+      "below zero at u64", arms "u64" ["-1"],
+        Some "match arm literal -1 does not fit type 'u64'";
+      "a pattern of 64 bits at i32 was -1", arms "i32" ["0xFFFFFFFFFFFFFFFF"],
+        Some "match arm literal 18446744073709551615 does not fit type 'i32'";
+      "a negated pattern at i32 was 1", arms "i32" ["-0xFFFFFFFFFFFFFFFF"],
+        Some "match arm literal -18446744073709551615 does not fit type 'i32'";
+      "enum values from 2^62 on", enum "u64" "A = 0x4000000000000000; B; C = 0xFFFFFFFFFFFFFFFF;", None;
+      "an enum pattern at i64", enum "i64" "A = 0xFFFFFFFFFFFFFFFF; B;", None;
+      "a counted enum value above u64", enum "u64" "A = 0xFFFFFFFFFFFFFFFF; B;",
+        Some "the value 18446744073709551616 of 'E::B' does not fit u64";
+      "a counted enum value above u8", enum "u8" "A = 255; B;",
+        Some "the value 256 of 'E::B' does not fit u8";
+      "a case that the matched integer cannot name",
+        "enum E: u64 { A = 0; B = 0xFFFFFFFFFFFFFFFF; }\n\
+         fn f(n: i64) { match n as E { E::A => { } E::B => { } miss => { } } }",
+        Some "'E::B' = 18446744073709551615 does not fit 'i64'" ]);
     issue 2440 ~before:(g "0..<8 as usize" ^ "fn h(k: {7..<8 as usize}) {}\nfn f() {")
       ~after:"}" [
       "min of a composed operand", "g(min(40 - 8, 7));", None;

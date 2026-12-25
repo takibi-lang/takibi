@@ -2217,14 +2217,20 @@ let for_end_past_counter base (hi : Ast.expr) =
        | _ -> None)
 
 let int_value_fits_base v base =
-  let (lo, hi_opt) = int_base_value_range base in
-  v >= lo && (match hi_opt with Some hi -> v <= hi | None -> true)
+  let limits = match int_base_value_range base with
+    | (lo, Some hi) -> Exact_int.(of_int lo, of_int hi)
+    | (_, None) -> Exact_int.limits ~signed:(base = TI64) 64 in
+  Exact_int.within limits v
 
-let check_match_int_literal_range loc lit base =
-  let out_of_range = not (int_value_fits_base lit base) in
-  if out_of_range then
+(* The value that an arm's literal names at the base of the match. *)
+let match_int_literal loc written base =
+  let value = if base = TI64 then Const_env.literal_value Ast.TypeI64 written
+    else written in
+  if not (int_value_fits_base value base) then
     raise (TypeError (loc, Printf.sprintf
-      "match arm literal %d does not fit type '%s'" lit (to_string base)))
+      "match arm literal %s does not fit type '%s'"
+      (Exact_int.to_string written) (to_string base)));
+  value
 
 (* The compile-time value of [e] as an operand of type [t]: literals,
    consts and checked arithmetic over them, folded at t's base width
@@ -11235,8 +11241,8 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
       List.iter (fun (vname, value) ->
         if not (int_value_fits_base value base) then
           raise (TypeError (inner.loc, Printf.sprintf
-            "'%s::%s' = %d does not fit '%s'; narrow or widen n first"
-            ename vname value (to_string base)))
+            "'%s::%s' = %s does not fit '%s'; narrow or widen n first"
+            ename vname (Exact_int.to_string value) (to_string base)))
       ) enum_variants;
       let covered = Hashtbl.create 4 in
       let misses = ref 0 in
@@ -11335,7 +11341,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | Ast.ArmIntLit (lits, _) ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "match arm literal '%s' cannot be used against enum discriminant '%s'"
-                   (String.concat " | " (List.map string_of_int lits)) ename))
+                   (String.concat " | " (List.map Exact_int.to_string lits)) ename))
              | Ast.ArmByteSliceLit _ ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "byte-slice literal match arm cannot be used against enum discriminant '%s'"
@@ -11487,7 +11493,7 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
              | Ast.ArmIntLit (lits, _) ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "match arm literal '%s' cannot be used against variant discriminant '%s'"
-                   (String.concat " | " (List.map string_of_int lits)) vtype))
+                   (String.concat " | " (List.map Exact_int.to_string lits)) vtype))
              | Ast.ArmByteSliceLit _ ->
                  raise (TypeError (s.loc, Printf.sprintf
                    "byte-slice literal match arm cannot be used against variant discriminant '%s'"
@@ -11516,12 +11522,13 @@ and infer_stmt_unscoped senv eenv tyenv fenv ret_ty raw_locals in_loop (s : Ast.
            let raw_locals' = List.fold_left (fun rl arm ->
              match arm with
              | Ast.ArmIntLit (lits, body) ->
-                 List.iter (fun lit ->
+                 List.iter (fun written ->
+                   let lit = match_int_literal s.loc written base_ty in
                    if Hashtbl.mem seen lit then
                      raise (TypeError (s.loc, Printf.sprintf
-                       "duplicate match arm literal '%d'" lit));
-                   Hashtbl.replace seen lit ();
-                   check_match_int_literal_range s.loc lit base_ty
+                       "duplicate match arm literal '%s'"
+                       (Exact_int.to_string written)));
+                   Hashtbl.replace seen lit ()
                  ) lits;
                  infer_arm_body tyenv rl body
              | Ast.ArmMiss _ ->
@@ -14131,13 +14138,15 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         List.iter2 (fun (name, value) loc ->
           match value, Const_env.integer_type base with
           | Some v, Some (signed, bits)
-            (* A pattern of 64 bits is read with the sign of the base. *)
-            when not Exact_int.(within (limits ~signed bits) (of_int v))
-                 && not (bits = 64 && v < 0) ->
+            when Exact_int.(within (limits ~signed bits) v) -> ()
+          | _, None -> ()
+          | _ ->
               raise (TypeError (loc, Printf.sprintf
-                "the value %Lu of '%s::%s' does not fit %s (GitHub issue #2439)"
-                (Int64.of_int v) ename name (to_string (of_ast base))))
-          | _ -> ()) cases at.case_locs;
+                "the value %s of '%s::%s' does not fit %s (GitHub issue #2439)"
+                (Option.fold ~none:"18446744073709551616"
+                   ~some:Exact_int.to_string value)
+                ename name (to_string (of_ast base)))))
+          (Const_env.enum_case_values base cases) at.case_locs;
         ignore (List.fold_left2 (fun seen (name, _) loc ->
           reject_repeated loc (Printf.sprintf "case '%s::%s'" ename) (name :: seen);
           name :: seen) [] cases at.case_locs)
@@ -14773,10 +14782,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   let eenv = List.fold_left (fun m -> function
     | Ast.EnumDef (name, ty_opt, variants, is_ne, _) ->
         let underlying = match ty_opt with Some t -> t | None -> Ast.TypeU32 in
-        let (_, resolved) = List.fold_left (fun (next, acc) (vname, vopt) ->
-          let v = match vopt with Some v -> v | None -> next in
-          (v + 1, acc @ [(vname, v)])
-        ) (0, []) variants in
+        let resolved = Const_env.enum_values underlying variants in
         StringMap.add name (underlying, resolved, is_ne) m
     | _ -> m
   ) StringMap.empty prog in

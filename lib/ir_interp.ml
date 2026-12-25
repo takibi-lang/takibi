@@ -146,7 +146,7 @@ type machine = {
   functions : (string, Ir.func) Hashtbl.t;
   compiled : (string, code) Hashtbl.t;
   structs : (string, (string * type_expr) list * bool * int option) Hashtbl.t;
-  enums : (string, type_expr * (string * int) list * bool) Hashtbl.t;
+  enums : (string, type_expr * (string * Exact_int.integer) list * bool) Hashtbl.t;
   variants : (string, string list * (string * type_expr option) list) Hashtbl.t;
   views : (string, unit) Hashtbl.t;
   layouts : (type_expr, int * int) Hashtbl.t;
@@ -320,7 +320,7 @@ let rec type_problem m t n = match shape t with
   | TypeNamed name | TypeIndexed (name, _) ->
       (match Hashtbl.find_opt m.enums name with
        | Some (_, cases, false)
-         when not (List.exists (fun (_, v) -> fit m t (Int64.of_int v) = n) cases) ->
+         when not (List.exists (fun (_, v) -> fit m t (Exact_int.pattern v) = n) cases) ->
            Some name
        | _ -> None)
   | _ -> None
@@ -639,7 +639,7 @@ let constant m c t = match (c : Ir.const) with
   | Bool b -> Word ((if b then 1L else 0L), None)
   | Enum (name, case) ->
       (match Hashtbl.find_opt m.enums name with
-       | Some (_, cases, _) -> Word (fit m t (Int64.of_int (List.assoc case cases)), None)
+       | Some (_, cases, _) -> Word (fit m t (Exact_int.pattern (List.assoc case cases)), None)
        | None -> refuse "internal: enum '%s' has no declaration" name)
   | Str s -> address_of (constant_bytes m s)
   | Bytes s ->
@@ -1573,7 +1573,7 @@ and run_block m frame (b : Ir.block) =
         | Ir.Case_int k -> fit m t k = n
         | Case_name (name, case) ->
             match Hashtbl.find_opt m.enums name, Hashtbl.find_opt m.variants name with
-            | Some (_, cases, _), _ -> fit m t (Int64.of_int (List.assoc case cases)) = n
+            | Some (_, cases, _), _ -> fit m t (Exact_int.pattern (List.assoc case cases)) = n
             | None, Some (_, cases) -> Int64.of_int (find_case cases name case) = n
             | None, None -> refuse "internal: '%s' has no declaration" name in
       (match List.find_opt (fun (labels, _) -> List.exists is labels) cases, default with

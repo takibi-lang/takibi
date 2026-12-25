@@ -31,7 +31,7 @@ let none = { bytes = None; zero = None; owned = None; publish = None }
 (* The declarations a named type stands for. *)
 type names = {
   fields : string -> (string * Ast.type_expr) list option;
-  enum : string -> (bool * int list) option;
+  enum : string -> (bool * Exact_int.integer list) option;
     (* Whether the enum is non-exhaustive, and the values of its cases. *)
   variant : string -> Ast.type_expr list ->
             (string * Ast.type_expr option) list option;
@@ -128,7 +128,7 @@ let of_type ?(zero_variant = true) (names : names) (ty : Ast.type_expr) : t =
     match names.enum name with
     | Some (true, _) -> none
     | Some (false, values) ->
-        let zero = if List.mem 0 values then None
+        let zero = if List.mem Exact_int.zero values then None
           else Some (Printf.sprintf "exhaustive enum '%s' has no 0 case" name) in
         claim ?zero (Printf.sprintf "exhaustive enum '%s'" name)
     | None ->

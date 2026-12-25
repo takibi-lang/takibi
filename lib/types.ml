@@ -1288,7 +1288,7 @@ type func_info = {
 
 type enum_info = {
   underlying : Ast.type_expr;         (* u8 / u16 / u32 / u64 *)
-  variants   : (string * int) list;   (* [(variant_name, discriminant_value); ...] *)
+  variants   : (string * Exact_int.integer) list;   (* [(variant_name, discriminant_value); ...] *)
 }
 
 (* Issue #1249: every sizeof folded into a type position (an array length

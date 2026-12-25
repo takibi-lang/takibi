@@ -13,5 +13,17 @@ mid-or-neg
 mid-or-neg
 mid-or-neg
 other
+u64 top
+u64 bit
+u64 bit
+u64 other
+i64 least
+i64 greatest
+i64 -1
+i64 other
+low
+next
+top
+miss
 swapped
 outer

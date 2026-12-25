@@ -569,7 +569,7 @@ and match_arm =
          checked integer-to-enum match `match n as E { ... }`. Legal only
          there; every variant of the exhaustive enum E must also have an
          arm, and `_` is rejected in that match. *)
-  | ArmIntLit  of int list * stmt list
+  | ArmIntLit  of Exact_int.integer list * stmt list
       (* N => { stmts }, or N1 | N2 | ... => { stmts } -- literal-integer
          match arm (GitHub issue #151), extended with pipe-separated
          alternation so several literals can share one body without
@@ -843,7 +843,7 @@ type toplevel =
      is_private (Stage 2, issue #108): value CONSTRUCTION -- any cast whose
      target type mentions this type -- is legal only in loc's file; naming
      the type stays legal everywhere. *)
-  | EnumDef of string * type_expr option * (string * int option) list * bool * enum_locs
+  | EnumDef of string * type_expr option * (string * Exact_int.integer option) list * bool * enum_locs
   (* enum Name: u16 { Variant = val; _; } -- bool = is_nonexhaustive *)
   | VariantDef of string * static_param list
       * (string * type_expr option) list * bool * loc

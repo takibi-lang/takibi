@@ -975,7 +975,7 @@ enum_variants:
   | UNDERSCORE SEMI enum_variants       { let (vs, _, locs) = $3 in (vs, true, locs) }
   | IDENT ASSIGN INT SEMI enum_variants
     { let (vs, ne, locs) = $5 in
-      (($1, Some (narrow_int64 $symbolstartpos "enum discriminant" $3)) :: vs, ne,
+      (($1, Some (Exact_int.of_unsigned_int64 $3)) :: vs, ne,
        $symbolstartpos :: locs) }
   | IDENT SEMI            enum_variants
     { let (vs, ne, locs) = $3 in (($1, None) :: vs, ne, $symbolstartpos :: locs) }
@@ -1419,16 +1419,14 @@ match_int_lits:
 
 match_int_lit:
   | n = INT
-    (* narrow_int64 gives the same hard-overflow-is-an-error treatment as
-       every other grammar position that needs a realistic native int
-       (array size, alignment, enum discriminant, refined type bound). *)
-    { narrow_int64 $symbolstartpos "match arm literal" n }
+    (* Exact: an arm names any value of a 64-bit base (GitHub issue #2529). *)
+    { Exact_int.of_unsigned_int64 n }
   | MINUS n = INT
     (* -N -- a negative literal pattern (e.g. matching a -1 sentinel),
        mirroring the desugared-unary-minus treatment `-expr` gets in
        ordinary expression position, but resolved directly to a negative
-       native int here since a pattern is not a general expression. *)
-    { - (narrow_int64 $symbolstartpos "match arm literal" n) }
+       number here since a pattern is not a general expression. *)
+    { Exact_int.(neg (of_unsigned_int64 n)) }
 
 (* arm_body: a match/let-match arm's body -- ordinary statements
    (reusing `stmt`'s full grammar verbatim: every existing statement form

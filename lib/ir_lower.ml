@@ -1367,7 +1367,7 @@ and lower_match st (s : stmt) (disc : expr) arms =
     let cases = List.filter_map (fun (_, label, a) -> match a with
       | ArmVariant (name, case, _, _) -> Some ([Ir.Case_name (name, case)], label)
       | ArmIntLit (ns, _) ->
-          Some (List.map (fun n -> Ir.Case_int (Int64.of_int n)) ns, label)
+          Some (List.map (fun n -> Ir.Case_int (Exact_int.pattern n)) ns, label)
       | ArmWild _ | ArmMiss _ | ArmByteSliceLit _ -> None) labelled in
     let default = List.find_map (fun (_, label, a) -> match a with
       | ArmWild _ | ArmMiss _ -> Some label | _ -> None) labelled in

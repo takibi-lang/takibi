@@ -353,7 +353,7 @@ type declaration =
       align : int option;
       roles : struct_role list }
   | Enum of { name : string; underlying : Ast.type_expr;
-              cases : (string * int) list;
+              cases : (string * Exact_int.integer) list;
               open_ : bool (* other values of [underlying] are valid too *) }
   | Variant of { name : string; types : string list; statics : Ast.static_param list;
                  cases : (string * Ast.type_expr option) list; must_use : bool }
@@ -1036,7 +1036,7 @@ let program_text (p : program) : string =
           (align a)
     | Enum { name; underlying; cases; open_ } ->
         line "enum %s: %s { %s%s }" name (type_text underlying)
-          (String.concat "; " (List.map (fun (c, v) -> Printf.sprintf "%s = %d" c v) cases))
+          (String.concat "; " (List.map (fun (c, v) -> Printf.sprintf "%s = %s" c (Exact_int.to_string v)) cases))
           (if open_ then "; _" else "")
     | Variant { name; types; statics = ps; cases; must_use } ->
         line "%svariant %s%s%s { %s }" (if must_use then "must_use " else "") name
