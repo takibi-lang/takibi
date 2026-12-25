@@ -74,6 +74,15 @@ let check ?(required_rx_mints = Names.empty) ?(rx_mints_only = false) path (grap
       | _ -> raise (Rule_error
           ("certified DMA RX mint " ^ mint ^ " needs exactly one reviewed caller on this target")))
       required_rx_mints;
+    (* GitHub issue #2489: a test program may define a function of a guarded
+       name itself (the riscv32 harness's own uart_puts). The program then
+       does not hold the guarded one, and the row says nothing about it. *)
+    let test_double target =
+      match List.filter (fun f -> snd (ids f) = target) rows with
+      | [] -> false
+      | found -> List.for_all (fun f ->
+          String.starts_with ~prefix:"kernel/tests/" (fst (ids f))) found in
+    let rules = List.filter (fun rule -> not (test_double rule.target)) rules in
     let add found row label =
       let name = Call_graph.reference_name label in
       if Names.mem name targets then

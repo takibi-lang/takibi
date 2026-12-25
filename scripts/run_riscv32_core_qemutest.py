@@ -674,7 +674,7 @@ def compile_core(takibi, out, main, cwd=ROOT):
         CORE + "standin.tkb", "kernel/arch/riscv/lib/int64.tkb", main,
         "--target", harness.TRIPLE, "--arch-dir", compile_check.ARCH_DIR,
         "--features", "+m,+a", "--regions", "--check-unused-file", main,
-        "-o", obj, "--facts", obj + ".facts"]
+        "-o", obj, "--facts", obj + ".facts"] + harness.caller_rules(main)
     for entry in ENTRIES:
         command += ["--external-entry", entry]
     harness.run(command, cwd)

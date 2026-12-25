@@ -61,6 +61,7 @@ import time
 import qemu_alignment
 from pass_line import report_pass
 from qemu_vcpu_lease import QEMU, lease
+from run_riscv32_kernel_qemutest import caller_rules
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "kernel", "tests", "riscv32_bare")
@@ -260,7 +261,7 @@ def compile_main(takibi, platform, out, main_path=None):
         "--features", "+a" if platform == "soc" else "+m,+a",
         "--regions", "--external-entry", "main"]
         + [a for u in unused for a in ("--check-unused-file", u)]
-        + ["-o", obj, "--facts", obj + ".facts"])
+        + ["-o", obj, "--facts", obj + ".facts"] + caller_rules(main_path))
     return obj
 
 

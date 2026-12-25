@@ -602,6 +602,15 @@ def build_planted_event(takibi, lane, out, name, main_text, needle, plant):
                               EVENT_USE, plant_use)
 
 
+def caller_rules(main):
+    """The caller table (#2489) for a maintained root. A planted root lies
+    under kernel/build, and the table names callers by file."""
+    path = os.path.relpath(os.path.join(ROOT, main), ROOT)
+    if not path.startswith("kernel/tests/"):
+        return []
+    return ["--kernel-allowed-callers", "scripts/allowed_callers.tsv"]
+
+
 def compile_main(takibi, main, obj, platform):
     """The takibi step alone: main.tkb to an RV32 object."""
     if platform and platform.get("slides"):
@@ -612,7 +621,7 @@ def compile_main(takibi, main, obj, platform):
          "--target", TRIPLE, "--features", features, "--regions",
          "--arch-dir", "kernel/arch/riscv",
          "--external-entry", "main", "--external-entry", "secondary_main",
-         "--check-unused-file", main, "-o", obj])
+         "--check-unused-file", main, "-o", obj] + caller_rules(main))
     run([sys.executable, os.path.join(ROOT, "scripts", "buildcheck_ir_coverage.py"),
          obj + ".facts"])
 

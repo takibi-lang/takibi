@@ -45629,7 +45629,7 @@ fn arch_b(i: {0..<BIT as u64}) -> u64 { return helper() + BIT + i; }|}]);
 
 (* GitHub issue #1008 s2: an allowed_callers.tsv row marked `direct`
    refuses a function-value use of its target by a listed caller too. *)
-let caller_policy_result ~direct value_use =
+let caller_policy_result ?home ?caller ~direct value_use =
   Compilation_state.reset ();
   ensure_inference_target ();
   let a = "kernel/kernel/cpu_authority.tkb" and b = "kernel/kernel/profile_samples.tkb" in
@@ -45640,8 +45640,9 @@ let caller_policy_result ~direct value_use =
     let lexbuf = Lexing.from_string src in
     Lexing.set_filename lexbuf filename;
     Parser.program Lexer.read lexbuf)
-    [a, "fn guarded() -> u64 { return 1; }\nfn other() -> u64 { return 2; }";
-     b, caller_body] in
+    [Option.value home ~default:a,
+     "fn guarded() -> u64 { return 1; }\nfn other() -> u64 { return 2; }";
+     Option.value caller ~default:b, caller_body] in
   let prog = Declared_type_resolver.run
       (Monomorphize.run (Dma_fixed_record.run (Publish_record.run prog))) in
   let types = Ir_check.infer_program prog in
@@ -45678,6 +45679,18 @@ let caller_policy_tests = [
   Alcotest.test_case "allowed callers: a plain row admits a value use by its listed caller" `Quick (fun () ->
     match caller_policy_result ~direct:false true with
     | Ok _ -> ()
+    | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
+  (* GitHub issue #2489: a riscv32 test root is held to the table. *)
+  Alcotest.test_case "allowed callers: an unlisted caller in a test root is refused" `Quick (fun () ->
+    match caller_policy_result ~caller:"kernel/tests/riscv32_core/core_boot.tkb" ~direct:false false with
+    | Ok _ -> Alcotest.fail "accepted a caller without a row"
+    | Error e -> Alcotest.(check bool) "names the caller" true
+        (List.exists (fun m -> contains_substring m "core_boot.tkb: listed uses guarded") e));
+  Alcotest.test_case "allowed callers: a test file's own function of a guarded name is no target" `Quick (fun () ->
+    match caller_policy_result ~home:"kernel/tests/riscv32_bare/hello.tkb"
+            ~caller:"kernel/tests/riscv32_bare/virt.tkb" ~direct:false false with
+    | Ok (0, 0) -> ()
+    | Ok _ -> Alcotest.fail "counted a row that guards nothing here"
     | Error e -> Alcotest.failf "refused: %s" (String.concat "; " e));
 ]
 
