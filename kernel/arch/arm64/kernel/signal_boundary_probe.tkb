@@ -8,7 +8,8 @@ use "kernel/arch/arm64/kernel/el0_affinity.tkb";
  */
 // Each of these runs one signal case in assembly. Its registers and stack are
 // its own; an address that it takes must name a live word of the caller, and
-// a `bad_sp` run never returns.
+// a `bad_sp` run never returns. The sets, the timeout and the mask pair of the
+// two pselect6 calls are the caller's own words.
 extern fn signal_boundary_run(mode: usize) -> usize;
 extern symbol signal_boundary_handler;
 extern symbol signal_boundary_restorer;
@@ -907,10 +908,10 @@ private fn boundary_poll_linux() !{unsafe} {
     wanted[0] = (1 << (read_fd & 63)) | (1 << 63);
     let wanted_at: usize = wanted as *usize as usize;
     let given: usize = wanted[0];
-    let closed: usize = signal_select(64, wanted_at, 0, 0, zero_at, 0);
+    let closed: usize = unsafe { signal_select(64, wanted_at, 0, 0, zero_at, 0) };
     let kept: bool = closed == PL_EBADF && wanted[0] == given;
     wanted[0] = 1 << (read_fd & 63);
-    let none: usize = signal_select(64, wanted_at, 0, 0, zero_at, 0);
+    let none: usize = unsafe { signal_select(64, wanted_at, 0, 0, zero_at, 0) };
     pl_row(bs"pselect6: EBADF leaves the sets, 0 clears them",
            kept && none == 0 && wanted[0] == 0);
 
@@ -923,12 +924,12 @@ private fn boundary_poll_linux() !{unsafe} {
     writable[0] = wanted[0];
     let mut urgent: [usize; 1];
     urgent[0] = wanted[0];
-    let both: usize = signal_select(64, wanted_at, writable as *usize as usize,
-                                    urgent as *usize as usize, zero_at, 0);
+    let both: usize = unsafe { signal_select(64, wanted_at, writable as *usize as usize,
+                                    urgent as *usize as usize, zero_at, 0) };
     let both_ok: bool = both == 2 && wanted[0] == 1 << (read_fd & 63) &&
         writable[0] == 1 << (write_fd & 63) && urgent[0] == 0;
     wanted[0] = 1 << (read_fd & 63);
-    let below: usize = signal_select(read_fd, wanted_at, 0, 0, zero_at, 0);
+    let below: usize = unsafe { signal_select(read_fd, wanted_at, 0, 0, zero_at, 0) };
     svc5(63, read_fd, byte as *u8 as usize, 1, 0, 0);
     pl_row(bs"pselect6: ready bits counted per set, below nfds only",
            both_ok && below == 0 && wanted[0] == 0);
@@ -943,8 +944,8 @@ private fn boundary_poll_linux() !{unsafe} {
     pair[0] = empty_at;
     pair[1] = 8;
     let select_sender: usize = interrupt_sender(me, 10, 100, 0);
-    let selected: usize = signal_interrupt_select(wanted_at,
-        left as *usize as usize, pair as *usize as usize, ran as *usize);
+    let selected: usize = unsafe { signal_interrupt_select(wanted_at,
+        left as *usize as usize, pair as *usize as usize, ran as *usize) };
     let select_reaped: bool = interrupt_reap(select_sender);
     pl_row(bs"pselect6: EINTR leaves the sets, writes the time left, handler under its mask",
            selected == INTERRUPT_EINTR && ran[0] == 1 && select_reaped &&
@@ -954,11 +955,11 @@ private fn boundary_poll_linux() !{unsafe} {
     left[0] = 0;
     left[1] = 100000000;
     pair[1] = 16;
-    let mis_paired: usize = signal_interrupt_select(wanted_at,
-        left as *usize as usize, pair as *usize as usize, ran as *usize);
+    let mis_paired: usize = unsafe { signal_interrupt_select(wanted_at,
+        left as *usize as usize, pair as *usize as usize, ran as *usize) };
     pair[1] = 8;
-    let lapsed: usize = signal_interrupt_select(wanted_at,
-        left as *usize as usize, pair as *usize as usize, ran as *usize);
+    let lapsed: usize = unsafe { signal_interrupt_select(wanted_at,
+        left as *usize as usize, pair as *usize as usize, ran as *usize) };
     pl_row(bs"pselect6: sigsetsize not 8 EINVAL, expiry clears the sets and the timeout",
            mis_paired == PL_EINVAL && lapsed == 0 && wanted[0] == 0 &&
            left[0] == 0 && left[1] == 0);
