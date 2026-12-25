@@ -96,9 +96,9 @@ park:
     j     park
 
     /* kernel/arch/riscv/boot/boot_extern.tkb: the ROM's a1. */
-    .globl boot_dtb_address_read
-    .type boot_dtb_address_read, @function
-boot_dtb_address_read:
+    .globl boot_dtb_address_read_asm
+    .type boot_dtb_address_read_asm, @function
+boot_dtb_address_read_asm:
     la    a0, boot_dtb_address
     lw    a0, 0(a0)
     ret

@@ -490,7 +490,8 @@ fn kernel_net_rx_frame_pending(stopped: borrow MachineStopped[&kernel_world_stop
     if (set_once_is_set(&gem_rx_ring_cpu_address) == false) { return NetPendingState::Unknown; }
     let ring: usize = set_once_get(&gem_rx_ring_cpu_address);
     if (ring == 0) { return NetPendingState::Unknown; }
-    kernel_ddb_dcache_clean_invalidate(ring);
+    // The ring lives as long as the kernel, and a clean loses no store.
+    unsafe { kernel_ddb_dcache_clean_invalidate(ring); }
     let word: usize = unsafe { atomic_load_acquire(ring) };
     if ((word & 1) != 0) { return NetPendingState::Yes; }
     return NetPendingState::No;

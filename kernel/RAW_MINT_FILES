@@ -74,3 +74,27 @@ kernel/arch/arm64/kernel/exception_evidence.tkb
 # rises by one, the raw sites do not. Removal tracked in #1883.
 kernel/kernel/ddb_output.tkb
 kernel/printk/log.tkb
+
+# Extern calls (#2137): `extern <file>` is the second kind of entry. An
+# `unsafe` in such a file may hold one call of an `extern fn` and nothing
+# else, so a listed file may still do no raw access. A mint file needs no such
+# entry. Two groups:
+# Wrappers: each function here is safe for every argument, or its types carry
+# the condition; the reason stands at the wrapper.
+extern kernel/arch/arm64/boot/boot_extern.tkb
+extern kernel/arch/arm64/kernel/arch_frame.tkb
+extern kernel/arch/arm64/kernel/cache_geometry_extern.tkb
+extern kernel/arch/arm64/kernel/caller_frame_extern.tkb
+extern kernel/arch/arm64/kernel/cpu_stop_extern.tkb
+extern kernel/arch/arm64/kernel/fpsimd_probe_extern.tkb
+extern kernel/arch/arm64/kernel/pmu_extern.tkb
+extern kernel/arch/arm64/kernel/user_access_extern.tkb
+extern kernel/kernel/cpu_authority.tkb
+extern kernel/mm/user_access.tkb
+# Callers that show a condition no type carries yet: the ends of a context (a
+# resume, an idle entry, a departure). The reason stands at each call.
+extern kernel/arch/arm64/kernel/secondary.tkb
+extern kernel/init/production.tkb
+extern kernel/init/test_driver.tkb
+extern kernel/kernel/process.tkb
+extern kernel/kernel/syscall.tkb

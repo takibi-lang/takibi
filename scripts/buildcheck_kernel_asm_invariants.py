@@ -515,18 +515,18 @@ def check_sctlr_clears_span(insns):
 # GitHub issue #1032: PSTATE.PAN is written only by the three
 # user-access leaves in user_entry.S: cleared (MSR PAN, #0) only in
 # user_access_open, set (MSR PAN, #1) only in user_access_close and
-# user_access_pan_enable. Their Takibi callers are fixed by
+# user_access_pan_enable_asm. Their Takibi callers are fixed by
 # scripts/allowed_callers.tsv; this pins the instructions themselves, so a
 # PAN write cannot appear anywhere else in the linked kernel.
 PAN_WRITE_RE = re.compile(r"^msr\s+PAN,\s*#(0x[0-9a-f]+|\d+)$", re.IGNORECASE)
 PAN_WRITERS = {"0": {"user_access_open"},
-               "1": {"user_access_close", "user_access_pan_enable"}}
+               "1": {"user_access_close", "user_access_pan_enable_asm"}}
 
 
 def check_pan_writes(insns):
     failures = []
     seen = {"user_access_open": 0, "user_access_close": 0,
-            "user_access_pan_enable": 0}
+            "user_access_pan_enable_asm": 0}
     for addr, text, fn in insns:
         m = PAN_WRITE_RE.match(text.split("//")[0].strip())
         if not m:
@@ -1315,22 +1315,22 @@ def ordinary_context_leaf_controls():
 ORDINARY_DEPARTURES = {
     "ordinary_depart_exception": "el0_context_resume",
     "ordinary_depart_idle": "kernel_idle_block_enter",
-    "ordinary_depart_ordinary": "ordinary_resume_from_process",
+    "ordinary_depart_ordinary": "ordinary_resume_from_process_asm",
 }
 ORDINARY_LANDINGS = {
-    "ordinary_resume_from_process": 0,
-    "ordinary_resume_from_irq": 1,
+    "ordinary_resume_from_process_asm": 0,
+    "ordinary_resume_from_irq_asm": 1,
 }
 ORDINARY_EDGES = {
     **{name: {"kernel_process_ext2_ordinary_park"} for name in ORDINARY_DEPARTURES},
     "ordinary_depart_idle": {
         "kernel_process_ext2_ordinary_park", "kernel_process_ext2_limited_park",
     },
-    "ordinary_resume_from_process": {
+    "ordinary_resume_from_process_asm": {
         "ordinary_depart_ordinary", "kernel_idle_loop",
         "kernel_syscall_block_return", "kernel_syscall_resume_tail",
     },
-    "ordinary_resume_from_irq": {"irq_resume_frame"},
+    "ordinary_resume_from_irq_asm": {"irq_resume_frame"},
     ORDINARY_SAVE: set(ORDINARY_DEPARTURES),
     ORDINARY_RESUME: set(ORDINARY_LANDINGS),
 }
@@ -1419,30 +1419,30 @@ def ordinary_context_predecessor_controls():
         (8, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_exception"),
         (12, "adr x5, 0x500 <kernel_idle_block_enter>", "ordinary_depart_idle"),
         (16, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_idle"),
-        (20, "adr x5, 0x1c <ordinary_resume_from_process>",
+        (20, "adr x5, 0x1c <ordinary_resume_from_process_asm>",
          "ordinary_depart_ordinary"),
         (24, f"b 0x400 <{ORDINARY_SAVE}>", "ordinary_depart_ordinary"),
-        (28, "mov x1, #0x0", "ordinary_resume_from_process"),
-        (32, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_process"),
-        (36, "mov x1, #0x1", "ordinary_resume_from_irq"),
-        (40, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_irq"),
+        (28, "mov x1, #0x0", "ordinary_resume_from_process_asm"),
+        (32, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_process_asm"),
+        (36, "mov x1, #0x1", "ordinary_resume_from_irq_asm"),
+        (40, f"b 0x600 <{ORDINARY_RESUME}>", "ordinary_resume_from_irq_asm"),
         (44, "bl 0x4 <ordinary_depart_exception>", "kernel_process_ext2_ordinary_park"),
         (48, "bl 0xc <ordinary_depart_idle>", "kernel_process_ext2_ordinary_park"),
         (50, "bl 0xc <ordinary_depart_idle>", "kernel_process_ext2_limited_park"),
         (52, "bl 0x14 <ordinary_depart_ordinary>", "kernel_process_ext2_ordinary_park"),
-        (56, "b 0x1c <ordinary_resume_from_process>", "kernel_idle_loop"),
-        (68, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_block_return"),
-        (72, "b 0x1c <ordinary_resume_from_process>", "kernel_syscall_resume_tail"),
-        (60, "b 0x24 <ordinary_resume_from_irq>", "irq_resume_frame"),
+        (56, "b 0x1c <ordinary_resume_from_process_asm>", "kernel_idle_loop"),
+        (68, "b 0x1c <ordinary_resume_from_process_asm>", "kernel_syscall_block_return"),
+        (72, "b 0x1c <ordinary_resume_from_process_asm>", "kernel_syscall_resume_tail"),
+        (60, "b 0x24 <ordinary_resume_from_irq_asm>", "irq_resume_frame"),
     ]
     if check_ordinary_context_predecessors(valid):
         return ["ordinary context control: complete predecessor set rejected"]
     close_valid = [
         *valid,
         (30, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
-         "ordinary_resume_from_process"),
+         "ordinary_resume_from_process_asm"),
         (38, f"tbnz w0, #0x0, 0x700 <{CLOSE_RESUME}>",
-         "ordinary_resume_from_irq"),
+         "ordinary_resume_from_irq_asm"),
         (80, f"bl 0x800 <{CLOSE_SAVE}>", "trial_process_close_park"),
         (0x700, "msr DAIFSet, #0x2", CLOSE_RESUME),
         (0x800, "msr DAIFSet, #0x2", CLOSE_SAVE),
@@ -1463,7 +1463,7 @@ def ordinary_context_predecessor_controls():
             (64, f"b 0x600 <{ORDINARY_RESUME}>", "unrelated_caller"),
         ], f"{ORDINARY_RESUME} must be reached from"),
         ("interior restore entry", valid[:-1] + [
-            (60, "b 0x28 <ordinary_resume_from_irq+0x4>", "irq_resume_frame"),
+            (60, "b 0x28 <ordinary_resume_from_irq_asm+0x4>", "irq_resume_frame"),
         ], "irq_resume_frame targets an interior instruction"),
     )
     failures = []
@@ -1835,7 +1835,7 @@ def check_l3_linked_order(body, before, after, reset):
     pending = [(min(body), False)]
     seen = set()
     reached = set()
-    terminal = set(linked_calls(body, "kernel_invariant_stop"))
+    terminal = set(linked_calls(body, "kernel_invariant_stop_asm"))
     while pending:
         pc, ready = pending.pop()
         if (pc, ready) in seen:
@@ -2619,7 +2619,7 @@ def check_el0_return_resets_pmr(insns):
     return failures
 
 
-STOP_ENTRIES = ("kernel_invariant_stop", "kernel_invariant_stop_with_frame")
+STOP_ENTRIES = ("kernel_invariant_stop_asm", "kernel_invariant_stop_with_frame_asm")
 
 
 def check_invariant_stop_capture(insns):
@@ -2635,14 +2635,14 @@ def check_invariant_stop_capture(insns):
             failures.append(f"explicit stop {entry}: incoming LR/origin capture unverified")
     # Only a branch reaches a stop. objdump also labels an adrp page or an
     # adr/ldr literal with the nearest symbol, so a jump table that happens
-    # to sit in the stop's page reads as `<kernel_invariant_stop+0x4>`
+    # to sit in the stop's page reads as `<kernel_invariant_stop_asm+0x4>`
     # without referring to it.
     branch = re.compile(r"(?:bl?|b\.\w+|cbn?z|tbn?z)\s")
     for address, text, _ in insns:
         if not branch.match(text):
             continue
         if any(re.search(r"<" + entry + r"(?:[+>])", text) for entry in STOP_ENTRIES):
-            if not re.fullmatch(r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?>", text):
+            if not re.fullmatch(r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?_asm>", text):
                 failures.append(f"explicit stop at 0x{address:x}: unsupported call instruction")
     return failures
 

@@ -1040,7 +1040,7 @@ private noinline fn kernel_test_httpd_images_probe() {
     }
 }
 
-fn kernel_test_driver_run(kernel_test_init_script: bool) {
+fn kernel_test_driver_run(kernel_test_init_script: bool) !{unsafe} {
     console_measure_begin();
     // GitHub issue #414: the same baseline idea, one layer up, and
     // deliberately taken BEFORE the probes rather than after them like the
@@ -1241,7 +1241,9 @@ irq_uart_rx_unmask();
                     atomic_word_fetch_add(&address_space_baseline, 1);
                     atomic_word_fetch_add(&image_record_baseline, 1);
                     kernel_process_boot_handoff(driver_phase);
-                    kernel_idle_boot_enter();
+                    // The handoff above released the boot context; nothing is left on
+                    // this stack.
+                    unsafe { kernel_idle_boot_enter(); }
                 }
             }
         }
@@ -1276,7 +1278,8 @@ fn kernel_test_main() !{unsafe} {
     // thing that can restore them. Runs here, right after the interrupt
     // path comes up, since the timer PPI it waits on is armed by
     // platform_irq_init() above and nothing later depends on it.
-    if (fpsimd_irq_probe() == 0) {
+    // Safe: it fills registers, waits for one interrupt and compares.
+    if (unsafe { fpsimd_irq_probe() } == 0) {
         kernel_boot_log("fp/simd irq: q0-q31+fpsr preserved across current-el irq\n");
     } else {
         kernel_boot_log("fp/simd irq: failed\n");

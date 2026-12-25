@@ -28,6 +28,15 @@ RATCHET = {
     # A device's bus addresses have types of their own (#2494).
     ("kernel/drivers/dma_address.tkb", "dma_span_cpu_address"):
         (EXPORT, "CPU physical address of a DMA span, for a DDB cache read"),
+    # Code addresses, compared with a saved PC or put into one. Each was an
+    # `extern fn` until its call needed unsafe (#2137), and this check reads
+    # only functions with a body.
+    ("kernel/arch/arm64/kernel/user_entry_extern.tkb", "el1_preempt_spin_begin_address"):
+        ("#2137", "first instruction of the spin, for a probe's PC check"),
+    ("kernel/arch/arm64/kernel/user_entry_extern.tkb", "el1_preempt_spin_end_address"):
+        ("#2137", "the end of the same spin"),
+    ("kernel/arch/arm64/kernel/user_entry_extern.tkb", "el1_resume_probe_landing_address"):
+        ("#2137", "the PC of the boot probe's hand-made El1 frame"),
     # Physical addresses that callers turn back into access: these move to
     # owners.
     ("kernel/arch/arm64/mm/mmu.tkb", "mmu_user_leaf_physical"):

@@ -166,7 +166,9 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
                     let (next, span) = started;
                     if (KERNEL_STALL_PROBES != 0) { stall_probe_note(STALL_PROBE_RESUME); }
                     preempt_span_resume(span);
-                    el0_context_resume(next);
+                    // The start took this frame's process, made it current with its
+                    // root, and the idle stack holds nothing.
+                    unsafe { el0_context_resume(next); }
                 }
                 ProcessSecondaryStart::Ordinary(started) => {
                     let (next, span) = started;
@@ -224,12 +226,13 @@ fn kernel_idle_yield_reenter() {
 // interrupt, with the value kernel_process_timer_schedule returned. The
 // tick gave the process back (GitHub issue #582), so leave the IRQ stack
 // for this CPU's idle loop rather than returning to a frame no longer ours.
-fn kernel_timer_tick_leave(switch: TimerSwitch) -> IrqResume !{interrupt} {
+fn kernel_timer_tick_leave(switch: TimerSwitch) -> IrqResume !{interrupt, unsafe} {
     match switch {
         TimerSwitch::Resume(frame) => { return IrqResume::Exception(frame); }
         TimerSwitch::Ordinary(target) => { return IrqResume::Ordinary(target); }
         TimerSwitch::ToIdle => {
-            kernel_idle_tick_enter();
+            // The tick published the process Ready and gave its stack back.
+            unsafe { kernel_idle_tick_enter(); }
         }
     }
 }

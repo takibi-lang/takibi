@@ -11,18 +11,27 @@ use "kernel/arch/riscv/kernel/el1_preempt_spin_extern.tkb";
 // mapped kernel view), before its executable user mapping is published.
 extern fn user_code_sync(address: usize, length: usize);
 
-// The two restores; neither returns.
+// The two restores; neither returns. The caller has made the frame's process
+// current on this hart, its address space included, and has given up the stack
+// it stands on.
 extern fn el0_context_resume(frame: sink FrameRef[process, level]) !{noreturn};
 extern fn el0_selected_context_resume(
         selected: sink SelectedEl0Restore[process]) !{noreturn};
 
 // The DDB breakpoint lane's debug trap (ebreak), #1844 slice 2.
-extern fn kernel_ddb_breakpoint();
+extern fn kernel_ddb_breakpoint_asm();
+// Safe for every caller: the debugger's handler returns to the next
+// instruction with every register restored.
+inline fn kernel_ddb_breakpoint() !{unsafe} {
+    unsafe { kernel_ddb_breakpoint_asm(); }
+}
 
-inline fn user_code_sync_page(page: borrow PageOwner[id])
+inline fn user_code_sync_page(page: borrow PageOwner[id]) !{unsafe}
         requires init(page_bytes(page)[0..<PAGE_SIZE])
         ensures init(page_bytes(page)[0..<PAGE_SIZE]) {
-    user_code_sync(page_physical_address(page), PAGE_SIZE);
+    // The borrowed owner keeps the page live, and the range is that page.
+    let address: usize = page_physical_address(page);
+    unsafe { user_code_sync(address, PAGE_SIZE); }
 }
 
 // The resumed user context's registers, under arm64's names: a0 is what
@@ -38,10 +47,11 @@ fn el0_context_retry_syscall(frame: borrow FrameRef[process, ExceptionLevel::El0
 }
 const RISCV_ECALL_BYTES: usize = 4;
 
-// Resume a frame whose process the caller does not name.
-fn frame_any_resume(any: sink AnyFrame) {
+// Resume a frame whose process the caller does not name. The caller owes what
+// el0_context_resume asks.
+fn frame_any_resume(any: sink AnyFrame) !{unsafe} {
     match any {
-        AnyFrame::Frame(frame) => { el0_context_resume(frame); }
+        AnyFrame::Frame(frame) => { unsafe { el0_context_resume(frame); } }
     }
 }
 
@@ -50,12 +60,20 @@ fn frame_any_resume(any: sink AnyFrame) {
 const ORDINARY_CONTEXT_BYTES: usize = 64;
 const CLOSE_CONTEXT_BYTES: usize = 96;
 
+// The idle entries leave the current stack for this CPU's idle stack. The
+// caller has published what its path gives up (the exited, blocked, yielded or
+// preempted process, or the boot context) and holds nothing on the old stack.
 extern fn kernel_idle_exit_enter() !{noreturn};
 extern fn kernel_idle_yield_enter() !{noreturn};
 extern fn kernel_idle_block_enter() !{noreturn};
 extern fn kernel_idle_tick_enter() !{noreturn};
 extern fn kernel_idle_boot_enter() !{noreturn};
-extern fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop};
+extern fn kernel_invariant_stop_with_frame_asm(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop};
+// Safe for every caller, as kernel_invariant_stop is: the borrowed frame is
+// only read.
+inline fn kernel_invariant_stop_with_frame(frame: borrow FrameRef[process, level]) !{noreturn, kernel_stop, unsafe} {
+    unsafe { kernel_invariant_stop_with_frame_asm(frame); }
+}
 
 // The kernel stack pointer (sp in S).
 extern fn kernel_stack_read_sp_riscv() -> usize;
@@ -67,7 +85,11 @@ fn el1_resume_probe_checked(frame_address: usize,
         results: borrow uninit [usize; 6..]) !{unsafe}
         ensures init(results[0..<6]) {
     let raw: *usize = unsafe { results as *usize };
-    el1_resume_probe_run(frame_address, raw);
+    unsafe { el1_resume_probe_run(frame_address, raw); }
     unsafe { assume_init(results[0..<6]); }
 }
-extern fn el1_resume_probe_landing_address() -> usize;
+extern fn el1_resume_probe_landing_address_asm() -> usize;
+// Safe: it gives the address of a label.
+inline fn el1_resume_probe_landing_address() -> usize !{unsafe} {
+    return unsafe { el1_resume_probe_landing_address_asm() };
+}

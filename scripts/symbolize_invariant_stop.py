@@ -36,7 +36,7 @@ def resolve(capture, elf, instructions):
         raise ValueError("call instruction is outside executable ELF segments")
     candidates = [text for address, text, _ in instructions if address == call]
     if len(candidates) != 1 or not re.fullmatch(
-            r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?>", candidates[0]):
+            r"bl\s+0x[0-9a-f]+ <kernel_invariant_stop(?:_with_frame)?_asm>", candidates[0]):
         raise ValueError("unsupported call instruction or assembly boundary")
     target = re.search(r"<(\w+)>", candidates[0]).group(1)
     if target not in STOP_ENTRIES:

@@ -78,28 +78,30 @@ inline fn frame_user_stack_set(frame: borrow FrameRef[process, ExceptionLevel::E
     frame_sp_el0_set(frame, value);
 }
 
-// The same writes through the assembly helpers of a resumed user context.
+// The same writes through the assembly helpers of a resumed user context. Each
+// is safe for every value: the word is the user program's own register, and
+// the borrowed frame is a saved El0 context.
 inline fn el0_context_set_return_address(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                         value: usize) {
-    el0_context_set_elr_el1(frame, value);
+                                         value: usize) !{unsafe} {
+    unsafe { el0_context_set_elr_el1(frame, value); }
 }
 
 inline fn el0_context_set_user_stack(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                     value: usize) {
-    el0_context_set_sp_el0(frame, value);
+                                     value: usize) !{unsafe} {
+    unsafe { el0_context_set_sp_el0(frame, value); }
 }
 
 inline fn el0_context_set_thread_pointer(frame: borrow FrameRef[process, ExceptionLevel::El0],
-                                         value: usize) {
-    el0_context_set_tpidr_el0(frame, value);
+                                         value: usize) !{unsafe} {
+    unsafe { el0_context_set_tpidr_el0(frame, value); }
 }
 
 // The kernel stack pointer, and the user translation root (TTBR0_EL1) for a
-// crash snapshot.
-inline fn kernel_stack_read_sp() -> usize {
-    return kernel_stack_read_sp_el1();
+// crash snapshot. Safe for every caller: each reads one register.
+inline fn kernel_stack_read_sp() -> usize !{unsafe} {
+    return unsafe { kernel_stack_read_sp_el1() };
 }
 
-inline fn crash_snapshot_read_user_root() -> usize {
-    return crash_snapshot_read_ttbr0_el1();
+inline fn crash_snapshot_read_user_root() -> usize !{unsafe} {
+    return unsafe { crash_snapshot_read_ttbr0_el1() };
 }

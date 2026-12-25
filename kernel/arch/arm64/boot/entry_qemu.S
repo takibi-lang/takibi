@@ -97,9 +97,9 @@ _start:
     wfe
     b       .Lpark
 
-    .global boot_dtb_address_read
-    .type boot_dtb_address_read, %function
-boot_dtb_address_read:
+    .global boot_dtb_address_read_asm
+    .type boot_dtb_address_read_asm, %function
+boot_dtb_address_read_asm:
     adrp    x0, boot_dtb_address
     add     x0, x0, :lo12:boot_dtb_address
     ldr     x0, [x0]

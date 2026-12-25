@@ -539,7 +539,7 @@ def main():
 
     # GitHub issue #1032: PSTATE.PAN written only by the user-access leaves.
     leaves = [
-        (0x7000, "msr PAN, #0x1", "user_access_pan_enable"),
+        (0x7000, "msr PAN, #0x1", "user_access_pan_enable_asm"),
         (0x7004, "msr PAN, #0x0", "user_access_open"),
         (0x7008, "msr PAN, #0x1", "user_access_close"),
     ]
@@ -772,12 +772,12 @@ def main():
                 f"mov x1, {context}", "mov x0, #0x1",
                 "b 0x5000 <kernel_invariant_evidence>")):
             capture.append((0x4000 + len(capture) * 4, instruction, entry))
-    capture.append((0x6000, "bl 0x4000 <kernel_invariant_stop>", "caller"))
+    capture.append((0x6000, "bl 0x4000 <kernel_invariant_stop_asm>", "caller"))
     CASES.note()
     assert not checker.check_invariant_stop_capture(capture)
     for offset, replacement in ((1, "mov x2, xzr"),
                                 (0, "bl 0x5000 <kernel_invariant_evidence>"),
-                                (10, "b 0x4000 <kernel_invariant_stop>")):
+                                (10, "b 0x4000 <kernel_invariant_stop_asm>")):
         mutated = list(capture)
         address, _, function = mutated[offset]
         mutated[offset] = (address, replacement, function)

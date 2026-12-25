@@ -16214,10 +16214,24 @@ extern fn ordinary_depart_idle(
 extern fn ordinary_depart_ordinary(
         saved: sink ProcessOrdinaryDestination[process],
         target: sink ProcessOrdinaryTarget[next]) -> usize !{may_block};
-extern fn ordinary_resume_from_process(
+extern fn ordinary_resume_from_process_asm(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
-extern fn ordinary_resume_from_irq(
+extern fn ordinary_resume_from_irq_asm(
         target: sink ProcessOrdinaryTarget[process]) !{noreturn};
+
+// Safe with every target that exists: only process_resume_commit makes one,
+// from the permit of an admitted resume, whose saved context was checked to lie
+// in the process's own stack. The target is consumed, so it resumes once. The
+// assembly masks IRQs before it leaves this stack.
+inline fn ordinary_resume_from_process(
+        target: sink ProcessOrdinaryTarget[process]) !{noreturn, unsafe} {
+    unsafe { ordinary_resume_from_process_asm(target); }
+}
+
+inline fn ordinary_resume_from_irq(
+        target: sink ProcessOrdinaryTarget[process]) !{noreturn, unsafe} {
+    unsafe { ordinary_resume_from_irq_asm(target); }
+}
 
 private fn process_ordinary_destination_end(saved: sink ProcessOrdinaryDestination[process]) {}
 
@@ -16528,7 +16542,10 @@ private fn trial_process_close_park(
         offsetof(ProcessRecord, ordinary_saved_sp);
     let mut destination: ProcessOrdinaryDestination[frame_process] = { address };
     preempt_span_resume(span);
-    let from_irq: usize = close_depart_idle(destination, (*words).words as [usize; 24..]);
+    // `reserved` shows that the words lie on this stack below the frame, and the
+    // process is published Blocked, so nothing here is used until it resumes.
+    let area = (*words).words as [usize; 24..];
+    let from_irq: usize = unsafe { close_depart_idle(destination, area) };
     let mut landing: TrialCloseLanding[process] = { original, from_irq };
     return TrialClosePark::Resumed(landing);
 }
@@ -16697,7 +16714,7 @@ private fn kernel_process_ext2_keyed_park_inner(
 private fn kernel_process_ext2_ordinary_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, reason: ProcessWaitReason, trace_aux: usize)
-        -> ProcessExt2Park !{may_block, requires_irq_unmasked} {
+        -> ProcessExt2Park !{may_block, requires_irq_unmasked, unsafe} {
     let address: usize = kernel_process_ext2_save_address(frame, original);
     if (address == 0) { return ProcessExt2Park::NoOrdinaryStack; }
     let mut destination: ProcessOrdinaryDestination[process] = { address };
@@ -16705,19 +16722,25 @@ private fn kernel_process_ext2_ordinary_park(
         BlockSwitch::Retry => { process_ordinary_destination_end(destination); }
         BlockSwitch::ToIdle(span) => {
             preempt_span_resume(span);
-            let from_irq: usize = ordinary_depart_idle(destination);
+            // The destination was made from the save address checked above.
+            // The process is published Blocked, so nothing here is used until it resumes.
+            let from_irq: usize = unsafe { ordinary_depart_idle(destination) };
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
         BlockSwitch::Switch(switched) => {
             let (next, span) = switched;
             preempt_span_resume(span);
-            let from_irq: usize = ordinary_depart_exception(destination, next);
+            // The destination was made from the save address checked above.
+            // `next` is the frame that the block selected and made current.
+            let from_irq: usize = unsafe { ordinary_depart_exception(destination, next) };
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
         BlockSwitch::Ordinary(switched) => {
             let (next, span) = switched;
             preempt_span_resume(span);
-            let from_irq: usize = ordinary_depart_ordinary(destination, next);
+            // The destination was made from the save address checked above.
+            // `next` is a target that the block admitted.
+            let from_irq: usize = unsafe { ordinary_depart_ordinary(destination, next) };
             kernel_process_ordinary_complete(frame, original, from_irq);
         }
     }
@@ -16825,7 +16848,7 @@ private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
 private fn kernel_process_ext2_limited_park(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, reason: ProcessWaitReason, trace_aux: usize)
-        -> ProcessExt2Park !{may_block} {
+        -> ProcessExt2Park !{may_block, unsafe} {
     let address: usize = kernel_process_ext2_save_address(frame, original);
     if (address == 0) { return ProcessExt2Park::NoOrdinaryStack; }
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
@@ -16857,7 +16880,9 @@ private fn kernel_process_ext2_limited_park(
         }
     }
     preempt_span_resume(span);
-    let from_irq: usize = ordinary_depart_idle(destination);
+    // The destination was made from the save address checked above.
+    // The process is published Blocked, so nothing here is used until it resumes.
+    let from_irq: usize = unsafe { ordinary_depart_idle(destination) };
     kernel_process_ordinary_validate(frame, original);
     preempt_count_after_switch();
     kernel_process_ext2_drain_land(frame, from_irq);

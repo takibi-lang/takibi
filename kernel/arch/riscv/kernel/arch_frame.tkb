@@ -69,9 +69,9 @@ inline fn el0_context_set_thread_pointer(frame: borrow FrameRef[process, Excepti
 }
 
 // The kernel stack pointer, and the user translation root (satp) for a crash
-// snapshot.
-inline fn kernel_stack_read_sp() -> usize {
-    return kernel_stack_read_sp_riscv();
+// snapshot. Safe for every caller: each reads one register.
+inline fn kernel_stack_read_sp() -> usize !{unsafe} {
+    return unsafe { kernel_stack_read_sp_riscv() };
 }
 
 inline fn crash_snapshot_read_user_root() -> usize {

@@ -4,7 +4,7 @@
 // kernel_cpu_offset is TPIDR_EL1 on the board: this core's index times the
 // per-core stride. The host process is one core, core 0, so it is 0.
 //
-// kernel_invariant_stop is the kernel's stop on a broken invariant. Here it
+// kernel_invariant_stop_asm is the kernel's stop on a broken invariant. Here it
 // writes a line the campaign driver recognises and exits with status 86,
 // which no other path of the program uses.
     .text
@@ -35,8 +35,8 @@ preempt_count_reset:
     movq $0, .Lpreempt_count(%rip)
     ret
 
-    .global kernel_invariant_stop
-kernel_invariant_stop:
+    .global kernel_invariant_stop_asm
+kernel_invariant_stop_asm:
     mov $1, %rax
     mov $2, %rdi
     lea .Lstop_msg(%rip), %rsi

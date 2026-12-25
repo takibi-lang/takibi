@@ -691,7 +691,9 @@ private fn ddb_read_kernel_byte(address: usize)
     kernel_ddb_memory_access[cpu].address = address;
     kernel_ddb_memory_access[cpu].faulted = false;
     kernel_ddb_memory_access[cpu].active = true;
-    let value: usize = kernel_ddb_guarded_read_u8(address);
+    // The word above names this address as the one load that may fault, so
+    // a fault answers `faulted`. The user of DDB chose the address.
+    let value: usize = unsafe { kernel_ddb_guarded_read_u8(address) };
     kernel_ddb_memory_access[cpu].active = false;
     if (kernel_ddb_memory_access[cpu].faulted) {
         return DdbByteReadResult::Fault;
@@ -3102,7 +3104,8 @@ private fn kernel_ddb_enter_stopped(
     // neither operation writes the UART on this nonterminal return.
     kernel_log_tx_resume_room(stopped_world);
     // Do this last: every command above may exercise the nested-fault path.
-    kernel_ddb_restore_fault_state(outer_esr_el1, outer_far_el1);
+    // The two values were read from the same registers at this entry.
+    unsafe { kernel_ddb_restore_fault_state(outer_esr_el1, outer_far_el1); }
 }
 
 // GitHub issue #632: a refused DDB used to say only "busy", and the stop
@@ -3999,9 +4002,10 @@ private fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: usize, c
     crash_snapshot_per_core[cpu].capture.far_el1 = mrs_far_el1();
     crash_snapshot_per_core[cpu].capture.elr_el1 = mrs_elr_el1();
     crash_snapshot_per_core[cpu].capture.spsr_el1 = mrs_spsr_el1();
-    crash_snapshot_per_core[cpu].capture.sp_el0 = crash_snapshot_read_sp_el0();
-    crash_snapshot_per_core[cpu].capture.tpidr_el0 = crash_snapshot_read_tpidr_el0();
-    crash_snapshot_per_core[cpu].capture.ttbr0_el1 = crash_snapshot_read_ttbr0_el1();
+    // Each of the two reads one register.
+    crash_snapshot_per_core[cpu].capture.sp_el0 = unsafe { crash_snapshot_read_sp_el0() };
+    crash_snapshot_per_core[cpu].capture.tpidr_el0 = unsafe { crash_snapshot_read_tpidr_el0() };
+    crash_snapshot_per_core[cpu].capture.ttbr0_el1 = crash_snapshot_read_user_root();
     crash_snapshot_per_core[cpu].capture.root_slot = process_slot_address(kernel_process_stopped_current_slot(cpu));
     crash_snapshot_per_core[cpu].capture.activity = kernel_activity_code_here();
     crash_snapshot_per_core[cpu].capture.activity_syscall = kernel_activity_syscall_here();

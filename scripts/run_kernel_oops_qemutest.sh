@@ -311,7 +311,7 @@ for _ in $(seq 1 50); do
             -ex "takibi-force-variant-return KernelChildExecPrepareResult CloneVmMissing"
         )
         if [ "$CONTEXT_CONTROL" != none ]; then
-            gdb_commands+=(-ex "break *kernel_invariant_stop_with_frame" -ex "continue")
+            gdb_commands+=(-ex "break *kernel_invariant_stop_with_frame_asm" -ex "continue")
             if [ "$CONTEXT_CONTROL" = invalid_address ]; then
                 gdb_commands+=(-ex "set \$x0 = 1")
             else

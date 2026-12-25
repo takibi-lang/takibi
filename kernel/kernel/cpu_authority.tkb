@@ -133,13 +133,20 @@ const KERNEL_PREEMPT_ASSERTS: usize = 1;
 const PERCPU_STACK_GROUP_SHIFT: usize = 16;
 
 // TPIDR_EL1's slot number, unchecked: the one read of kernel_cpu_offset
-// (scripts/allowed_callers.tsv).
-private inline fn preempt_slot_index() -> usize {
-    return kernel_cpu_offset() >> PERCPU_STACK_GROUP_SHIFT;
+// (scripts/allowed_callers.tsv). Safe for every caller: it reads one register.
+private inline fn preempt_slot_index() -> usize !{unsafe} {
+    return unsafe { kernel_cpu_offset() } >> PERCPU_STACK_GROUP_SHIFT;
+}
+
+// The preempt count is what makes a CpuHere true, so every change of it is an
+// obligation of this file: a raise is safe anywhere, and a lower or a reset
+// only where the span or region that raised the count ends.
+private inline fn preempt_count_raise() !{unsafe} {
+    unsafe { preempt_count_add(1); }
 }
 
 private inline fn preempt_off_enter() -> CpuHere {
-    preempt_count_add(1);
+    preempt_count_raise();
     let core: usize = cpu_id();
     if (core < KERNEL_MAX_CORES) {
         if (KERNEL_PREEMPT_ASSERTS != 0 && preempt_slot_index() != core) {
@@ -169,8 +176,11 @@ private inline fn preempt_off_available() -> bool {
 }
 
 // Called by the compiler at every exit of a preempt_off block.
-private inline fn preempt_off_exit() {
-    if (preempt_count_add(~(0 as usize)) == 0) {
+private inline fn preempt_off_exit() !{unsafe} {
+    // Minus one: the raise that this exit answers. The callers end a region, a
+    // lock or a span token.
+    let lower: usize = ~(0 as usize);
+    if (unsafe { preempt_count_add(lower) } == 0) {
         // An exit with no open region: the count wrapped.
         kernel_invariant_stop();
     }
@@ -183,7 +193,7 @@ private inline fn preempt_off_exit() {
 // pair (scripts/check_lock_rank_wrappers.py). Not a region: no authority is
 // minted.
 inline fn preempt_lock_raise() {
-    preempt_count_add(1);
+    preempt_count_raise();
 }
 
 inline fn preempt_lock_lower() {
@@ -202,14 +212,14 @@ linear struct PreemptOff[unit: usize] {
 }
 
 inline fn preempt_span_begin() -> PreemptOff[0] {
-    preempt_count_add(1);
+    preempt_count_raise();
     let mut span: PreemptOff[0] = { 0 };
     return span;
 }
 
 // Start a span that also supplies the CPU to a task-start operation.
 inline fn preempt_span_begin_for_start() -> PreemptOff[1] {
-    preempt_count_add(1);
+    preempt_count_raise();
     let core: usize = cpu_id();
     if (core < KERNEL_MAX_CORES) {
         let mut span: PreemptOff[1] = { core };
@@ -260,8 +270,9 @@ inline fn preempt_span_adopt() -> PreemptOff[0] {
 // resumes runs at count zero by construction (only a zero count is ever
 // switched away from), so the count of the stack it now stands on is reset:
 // that stack kept whatever count it had when it was left, a span's included.
-fn preempt_count_after_switch() {
-    preempt_count_reset();
+fn preempt_count_after_switch() !{unsafe} {
+    // The caller has just arrived on this stack, so no region or span is open.
+    unsafe { preempt_count_reset(); }
 }
 
 // GitHub issue #1380 (maintainer: a linear token): the idle stack's count was
@@ -274,8 +285,9 @@ linear struct IdleStackClean[unit: usize] {
 }
 
 // Reset the idle stack's count and say so: the only way to an idle loop.
-fn preempt_count_idle_reset() -> IdleStackClean[0] {
-    preempt_count_reset();
+fn preempt_count_idle_reset() -> IdleStackClean[0] !{unsafe} {
+    // An idle entry starts the idle stack anew, so nothing on it is open.
+    unsafe { preempt_count_reset(); }
     let mut clean: IdleStackClean[0] = { 1 };
     return clean;
 }
@@ -295,8 +307,9 @@ fn preempt_count_el1_resume_check() {
 }
 
 // This stack's preempt count.
-private fn preempt_count_here() -> usize {
-    return preempt_count_add(0);
+private fn preempt_count_here() -> usize !{unsafe} {
+    // Adding zero only reads.
+    return unsafe { preempt_count_add(0) };
 }
 
 // GitHub issue #2182: the proof that the code an interrupt took had no region
@@ -316,9 +329,10 @@ must_use variant PreemptCount {
 // GitHub issue #638 stage 8: the IRQ-return consult. A tick may switch away
 // from the frame it interrupted only when the stack that frame stands on has
 // no region and no span open. Masked, in the handler, so the answer cannot
-// move under it.
-fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt} {
-    if (preempt_count_at(frame_sp) != 0) { return PreemptCount::Open; }
+// move under it. The caller passes the address of a live kernel frame, whose
+// stack run holds the word that is read.
+fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt, unsafe} {
+    if (unsafe { preempt_count_at(frame_sp) } != 0) { return PreemptCount::Open; }
     return PreemptCount::Zero(view PreemptCountZero);
 }
 

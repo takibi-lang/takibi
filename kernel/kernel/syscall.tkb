@@ -7650,7 +7650,7 @@ struct SyscallBlockRewound { done: bool; }
 private fn kernel_syscall_block_choose(
         current_authority: ProcessCurrent[process, ProcessState::Running],
         frame_sp: usize,
-        reason: ProcessWaitReason, rewound: &mut SyscallBlockRewound) -> BlockSwitch {
+        reason: ProcessWaitReason, rewound: &mut SyscallBlockRewound) -> BlockSwitch !{unsafe} {
     let frame =
         frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation());
     if (reason ==
@@ -7709,7 +7709,8 @@ private fn kernel_syscall_block_choose(
         disable_irq();
         if (kernel_log_tx_writer_room()) {
             workload_profile_el0_enter();
-            el0_context_resume(frame);
+            // This process is still current, so its own frame resumes.
+            unsafe { el0_context_resume(frame); }
         }
         rewound.done = true;
         return kernel_process_block_uart_tx(frame);
@@ -7753,14 +7754,15 @@ private fn kernel_syscall_block_choose(
         if (waiting) {
             el0_context_retry_syscall(frame);
             workload_profile_el0_enter();
-            el0_context_resume(frame);
+            // This process is still current, so its own frame resumes.
+            unsafe { el0_context_resume(frame); }
         }
         kernel_syscall_uart_block_prepare(frame);
         return kernel_process_block_uart(frame);
     }
 }
 
-fn kernel_syscall_block_return(frame_sp: usize) {
+fn kernel_syscall_block_return(frame_sp: usize) !{unsafe} {
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { kernel_invariant_stop(); return; }
     };
@@ -7774,7 +7776,7 @@ fn kernel_syscall_block_return(frame_sp: usize) {
         // stack for this CPU's idle context.
         BlockSwitch::ToIdle(span) => {
             preempt_span_resume(span);
-            kernel_idle_block_enter();
+            unsafe { kernel_idle_block_enter(); }
         }
         BlockSwitch::Retry => {
             // Another CPU may reserve the last Ready successor after dispatch
@@ -7808,13 +7810,15 @@ fn kernel_syscall_block_return(frame_sp: usize) {
             // scheduled_process_ready_take finds no pending child and refuses
             // it on every CPU for good.
             workload_profile_el0_enter();
-            el0_context_resume(frame);
+            // This process is still current, so its own frame resumes.
+            unsafe { el0_context_resume(frame); }
         }
         BlockSwitch::Switch(switched) => {
             let (next, span) = switched;
             workload_profile_el0_enter();
             preempt_span_resume(span);
-            el0_context_resume(next);
+            // The block made this successor current, with its root.
+            unsafe { el0_context_resume(next); }
         }
         BlockSwitch::Ordinary(switched) => {
             let (next, span) = switched;
@@ -7841,7 +7845,7 @@ fn kernel_syscall_resume_return(frame_sp: usize, value: usize) {
 // hand must not be taken for the interrupted context by a tick. `span` is the
 // return's own; a Switch brings the schedule's, so the return's ends there.
 private fn kernel_syscall_resume_tail(frame: sink FrameRef[process, ExceptionLevel::El0],
-        value: usize, span: sink PreemptOff[0]) {
+        value: usize, span: sink PreemptOff[0]) !{unsafe} {
     el0_context_set_x0(frame, value);
     kernel_stack_guard_check(frame);  // issue #375
     match kernel_process_syscall_return_target(frame) {
@@ -7850,25 +7854,30 @@ private fn kernel_syscall_resume_tail(frame: sink FrameRef[process, ExceptionLev
             // one.
             if (kernel_process_core0_leave_excluded(frame)) {
                 preempt_span_resume(span);
-                kernel_idle_yield_enter();
+                // The line above gave the process away.
+                unsafe { kernel_idle_yield_enter(); }
             }
             workload_profile_el0_enter();
             preempt_span_resume(span);
-            el0_context_resume(frame);
+            // This process is still current, so its own frame resumes.
+            unsafe { el0_context_resume(frame); }
         }
         SyscallReturnTarget::SelectedEl0(switched) => {
             let (selected, next_span) = switched;
             workload_profile_el0_enter();
             preempt_span_end(span);
             preempt_span_resume(next_span);
-            el0_selected_context_resume(selected);
+            // `selected` is made only from the frame that the scheduler chose and
+            // made current, and it is spent here.
+            unsafe { el0_selected_context_resume(selected); }
         }
         SyscallReturnTarget::SelectedEl1(switched) => {
             let (next, next_span) = switched;
             workload_profile_el0_enter();
             preempt_span_end(span);
             preempt_span_resume(next_span);
-            el0_context_resume(next);
+            // The schedule made this successor current, with its root.
+            unsafe { el0_context_resume(next); }
         }
         SyscallReturnTarget::Ordinary(switched) => {
             let (next, next_span) = switched;
@@ -8085,7 +8094,8 @@ private fn kernel_syscall_child_exec_enter(frame: sink FrameRef[process, Excepti
     el0_context_set_x0(frame, 0);
     workload_profile_el0_enter();
     process_current_end(current_authority);
-    el0_context_resume(frame);
+    // The process that called execve is still current; this is its frame.
+    unsafe { el0_context_resume(frame); }
 }
 
 // GitHub issue #1079: the new image's pages could not be reserved, or a
@@ -8100,7 +8110,8 @@ private fn kernel_syscall_child_exec_refused(frame: sink FrameRef[process, Excep
     el0_context_set_x0(frame, errno);
     workload_profile_el0_enter();
     process_current_end(current_authority);
-    el0_context_resume(frame);
+    // The process that called execve is still current; this is its frame.
+    unsafe { el0_context_resume(frame); }
 }
 
 // GitHub issue #1079: an exec that failed past its point of no return (an
@@ -8178,10 +8189,12 @@ fn kernel_syscall_clone_parent_action(switch: sink ExitSwitch)
 // `parent_sp` is the assembly's encoding of an ExitSwitch: the successor's
 // frame, or 0 for "nothing admitted, idle" (see
 // kernel_syscall_clone_parent_action, the one place that encodes it).
-fn kernel_syscall_clone_parent_return(parent_sp: usize) {
+fn kernel_syscall_clone_parent_return(parent_sp: usize) !{unsafe} {
     kernel_process_child_exec_reap();
     if (parent_sp == 0) {
-        kernel_idle_exit_enter();
+        // The process exited and no successor was admitted, so nobody uses this
+        // stack again before the idle side gives it back.
+        unsafe { kernel_idle_exit_enter(); }
     }
     workload_profile_el0_enter();
     // GitHub issue #992: the frame ExitSwitch named, of whichever level.
@@ -10556,7 +10569,8 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
                                 SyscallMigrationCommit::Departed(span) => {
                                     workload_profile_syscall_depart();
                                     preempt_span_resume(span);
-                                    kernel_idle_yield_enter();
+                                    // The commit gave the process to the other CPU.
+                                    unsafe { kernel_idle_yield_enter(); }
                                     return (0, 0);
                                 }
                             };
@@ -12358,7 +12372,8 @@ private inline fn syscall_finish_inode_retirement(reader: borrow &mut SyscallExt
                         kernel_ext2_mutation_abort_drain(admission);
                         kernel_process_close_slot_end(reserved);
                         syscall_close_reader_release_end(released);
-                        let resumed = trial_close_retirement_wait(entry, pending, running);
+                        // Never linked: the declaration above says so.
+                        let resumed = unsafe { trial_close_retirement_wait(entry, pending, running) };
                         return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
                         syscall_position_action(answer, resumed), resumed);
                     }
@@ -12374,7 +12389,8 @@ private inline fn syscall_finish_inode_retirement(reader: borrow &mut SyscallExt
             }
             kernel_process_close_slot_end(reserved);
             syscall_close_reader_release_end(released);
-            let resumed = trial_close_retirement_wait(entry, pending, running);
+            // Never linked: the declaration above says so.
+            let resumed = unsafe { trial_close_retirement_wait(entry, pending, running) };
             return syscall_finish_ext2_reader(reader, MaybeFrame::Frame(entry),
                         syscall_position_action(answer, resumed), resumed);
         }

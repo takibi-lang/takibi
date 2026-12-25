@@ -63,7 +63,7 @@ CLOSE_CALLER = "syscall_finish_inode_retirement"
 CLOSE_MINT = "syscall_close_release_ext2_reader"
 CLOSE_DRAIN = "syscall_close_retirement_drain"
 CLOSE_BODIES = {
-    CLOSE_CALLER: "0b73046f6ee5520d17ef1d837b24b5ee",
+    CLOSE_CALLER: "ff276d727adecad6cb91c7ac776e2f4c",
     CLOSE_MINT: "dbf82a38042eb700d8fb933836d7cd35",
 }
 
