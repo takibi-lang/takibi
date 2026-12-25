@@ -77,6 +77,13 @@ inline fn signal_context_write(
     return written;
 }
 
+// Whether rt_sigreturn reads a frame at `base`, the SP that it was called
+// with: Linux refuses one that is not a multiple of 16 before it reads
+// anything (arch/arm64/kernel/signal.c; GitHub issue #2536).
+inline fn signal_frame_address_valid(base: usize) -> bool {
+    return (base & 15) == 0;
+}
+
 // The one copy of what the check judges and the restore installs.
 struct SignalContext {
     magic_ok: bool;

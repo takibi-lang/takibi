@@ -10485,6 +10485,9 @@ fn syscall_signal_return(current_authority: ProcessCurrent[current_process, Proc
 private fn syscall_signal_return_into(current_authority: ProcessCurrent[current_process, ProcessState::Running], here: borrow FrameRef[process, ExceptionLevel::El0])
         -> SyscallAction !{unsafe} {
     let base: usize = frame_user_stack(here);
+    if (signal_frame_address_valid(base) == false) {
+        return kernel_syscall_exit_current_process_frame(here, current_authority, process_end_signaled(LINUX_SIGSEGV));
+    }
     match user_range_check_read(current_authority, base,
                                 SIGFRAME_SIZE) {
         UserReadRangeResult::Fault => {
