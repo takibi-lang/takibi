@@ -47,6 +47,7 @@ let fact_files = [
   ("deps.d", "Make depfile: the use closure, then the policy files the compile read");
   ("rawderef.tsv", "every raw-pointer dereference (#639)");
   ("rawsites.tsv", "raw-authority site count per file (#739)");
+  ("externcalls.tsv", "marked extern call count per file (#2137)");
   ("callgraph.tsv", "the resolved call graph (docs/CALL_GRAPH.md)");
   ("useclosure.tsv", "each file's use edges, then names used from outside its use closure (#1860)");
   ("generated-switches.tsv", "generated exception stack handoff edges (docs/CALL_GRAPH.md)");
@@ -110,6 +111,7 @@ let () =
   let forbid_unsafe = ref false in
   let confine_raw_authority = ref false in
   let raw_mint_files = ref [] in
+  let extern_call_files = ref [] in
   let execution_model_file = ref "" in
   let diagnostic_event_file = ref "" in
   let device_semantics_files = ref [] in
@@ -165,6 +167,8 @@ let () =
       "only the --raw-mint-file files may mint raw authority";
     flag "--raw-mint-file" Policy ~arg:path (add raw_mint_files)
       "a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable)";
+    flag "--extern-call-file" Policy ~arg:path (add extern_call_files)
+      "a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable)";
     flag "--require-execution-model" Policy ~arg:path (set execution_model_file)
       "check the execution-model declarations in this file";
     flag "--check-diagnostic-event-ids" Policy ~arg:path (set diagnostic_event_file)
@@ -417,7 +421,8 @@ let () =
         ~policy:(Use_resolver.policy_inputs ~closure:(List.map fst resolved)
                    ~policy_files:(List.filter (fun e -> not (Module_scope.is_module_entry e))
                                     (List.rev !device_semantics_files
-                                     @ List.rev !raw_mint_files)
+                                     @ List.rev !raw_mint_files
+                                     @ List.rev !extern_call_files)
                                   @ (if !kernel_caller_rules <> "" then [!kernel_caller_rules]
                                      else if !dma_rx_caller_rules <> "" then [!dma_rx_caller_rules]
                                      else [])
@@ -629,18 +634,23 @@ let () =
        List.iter (fun (loc, message) -> report_error loc message) errors;
        exit 1
      end);
-    if !raw_mint_files <> [] && not !confine_raw_authority then begin
-      Printf.eprintf "Error: --raw-mint-file requires --confine-raw-authority\n";
-      exit 1
-    end;
+    List.iter (fun (flag, files) ->
+      if files <> [] && not !confine_raw_authority then begin
+        Printf.eprintf "Error: %s requires --confine-raw-authority\n" flag;
+        exit 1
+      end) ["--raw-mint-file", !raw_mint_files; "--extern-call-file", !extern_call_files];
     if !confine_raw_authority then begin
       let errors = Raw_authority_policy.check ~source_program:source_prog
-          ~mint_files:(expand "mint list" !raw_mint_files) () in
+          ~mint_files:(expand "mint list" !raw_mint_files)
+          ~extern_call_files:!extern_call_files () in
       List.iter (fun (loc, message) -> report_error loc message) errors;
       (* GitHub issue #739: the mint list is a ratchet; an entry that no
          longer exists or holds no raw site is rejected. *)
       let stale = Raw_authority_policy.stale_entries ~source_program:source_prog
           ~compiled_files ~mint_files:(file_entries !raw_mint_files) ()
+        @ Raw_authority_policy.stale_extern_call_entries ~source_program:source_prog
+            ~compiled_files ~mint_files:(expand "mint list" !raw_mint_files)
+            !extern_call_files
         @ List.map (fun m -> ("", m)) (Module_scope.stale_module_entries
             ~list_name:"mint list" ~no_grant:"holds a raw site"
             ~granted_files:(List.map fst (Raw_authority_policy.site_counts
@@ -655,6 +665,10 @@ let () =
       let out = open_out (fact "rawsites.tsv") in
       List.iter (fun (file, n) -> Printf.fprintf out "%d\t%s\n" n file)
         (Raw_authority_policy.site_counts ~source_program:source_prog ());
+      close_out out;
+      let out = open_out (fact "externcalls.tsv") in
+      List.iter (fun (file, n) -> Printf.fprintf out "%d\t%s\n" n file)
+        (Raw_authority_policy.extern_call_counts source_prog);
       close_out out
     end;
 

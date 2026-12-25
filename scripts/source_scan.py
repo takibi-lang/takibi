@@ -257,16 +257,29 @@ def module_files(root=".") -> dict:
     return found
 
 
+# The second kind of entry in kernel/RAW_MINT_FILES.
+EXTERN_ENTRY = "extern "
+
+
+def extern_call_files(path) -> list:
+    """The files whose `unsafe` may only call an extern function (#2137)."""
+    return [line.strip().removeprefix(EXTERN_ENTRY).strip()
+            for line in pathlib.Path(path).read_text().splitlines()
+            if line.startswith(EXTERN_ENTRY)]
+
+
 def policy_list(path, root=".") -> list:
     """The files a kernel policy list (kernel/RAW_MINT_FILES,
     kernel/DEVICE_SEMANTICS_FILES) grants, in order: a file entry as
     written, and a module-name entry (no '/', no .tkb suffix) as its root
-    and listed members, as the compiler expands it (#1660)."""
+    and listed members, as the compiler expands it (#1660). An
+    `extern <file>` entry grants no raw access and is left out (#2137);
+    extern_call_files gives those."""
     modules = None
     files = []
     for line in pathlib.Path(path).read_text().splitlines():
         entry = line.strip()
-        if not entry or entry.startswith("#"):
+        if not entry or entry.startswith(("#", EXTERN_ENTRY)):
             continue
         if "/" in entry or entry.endswith(".tkb"):
             files.append(entry)

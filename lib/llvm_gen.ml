@@ -530,6 +530,12 @@ let rec ty_str = function
    Everything DI-related elsewhere in this file (gen_func / gen_stmt / gen_program)
    checks !debug_info_enabled first and is a no-op when -g was not passed. *)
 let debug_info_enabled = ref false
+
+(* The program's extern functions. An `inline` wrapper of one extern call is
+   inlined in -g builds too: the assembly behind it may read its return
+   address or its caller's frame, and must see the same caller in both
+   builds (GitHub issue #2137). *)
+let extern_names = ref Extern_call.Names.empty
 let dibuilder_opt : Llvm_debuginfo.lldibuilder option ref = ref None
 let di_compile_unit : Llvm.llmetadata option ref = ref None
 (* GitHub issue #326: the primary_file enable_debug_info was first called
@@ -1467,7 +1473,8 @@ let keep_memcpys_inline () =
                                folding bounds-check icmp uge i, N to false
      * constraint-elimination: stronger constraint-based elimination (deduplicates range checks)
      * always-inline        : honor Takibi `inline fn` without enabling default<O2>/loop-idiom
-                              (disabled for -g builds to keep GDB stepping/locals stable)
+                              (in -g builds only for a wrapper of one extern call, to keep
+                              GDB stepping/locals stable: see [extern_names])
      * simplifycfg          : final cleanup of dead blocks
    - Release builds then split aggregate selects and phis
      (split_aggregate_merges, #893) and run early-cse,simplifycfg again. *)
@@ -1481,8 +1488,10 @@ let run_optimizations machine =
     | Error msg -> raise (Error (Printf.sprintf "IR optimization failed: %s" msg))
   in
   if !debug_info_enabled then
+    (* Only extern wrappers carry alwaysinline here ([extern_names]). *)
     run "function(mem2reg,early-cse,simplifycfg,\
-                  correlated-propagation,constraint-elimination,simplifycfg)"
+                  correlated-propagation,constraint-elimination,simplifycfg),\
+         always-inline"
   else begin
     (* Private indexed wrappers retain a real proof through a loan transfer.
        Scalar replacement before and after inlining removes their stack
@@ -8992,7 +9001,8 @@ let declare_func ?prog_types fdef =
        derived, so nothing outside the module names it either. *)
     if Ast.is_protocol_file (Ast.source_file_of_loc fdef.def_loc) then
       set_linkage Linkage.Internal f;
-    if fdef.is_inline then
+    if fdef.is_inline && (not !debug_info_enabled
+                          || Extern_call.is_wrapper !extern_names fdef) then
       add_function_attr f (create_enum_attr context "alwaysinline" 0L) AttrIndex.Function;
     if fdef.is_noinline then
       add_function_attr f (create_enum_attr context "noinline" 0L) AttrIndex.Function;
@@ -9742,6 +9752,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   end;
   if !debug_info_enabled then setup_debug_info_for_module ();
   current_program_types := prog_types;
+  extern_names := Extern_call.declared prog;
   trap_sites := [];  (* fresh per compilation (and per unit test) *)
   Buffer.clear raw_asm_buf;
   unsafe_depth := 0;

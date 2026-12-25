@@ -31,6 +31,7 @@
 | `--forbid-unsafe` | - | reject a reachable unsafe effect |
 | `--confine-raw-authority` | - | only the --raw-mint-file files may mint raw authority |
 | `--raw-mint-file` | `<path>` | a file, or a module name (its root and every listed member), allowed to mint raw authority (repeatable) |
+| `--extern-call-file` | `<path>` | a file whose `unsafe` may only call extern functions under --confine-raw-authority (repeatable) |
 | `--require-execution-model` | `<path>` | check the execution-model declarations in this file |
 | `--check-diagnostic-event-ids` | `<path>` | check resolved diagnostic event IDs declared in this file |
 | `--check-ext2-release-log` | - | check that ext2 release and create write through the undo log |
@@ -85,6 +86,7 @@
 | `deps.d` | Make depfile: the use closure, then the policy files the compile read |
 | `rawderef.tsv` | every raw-pointer dereference (#639) |
 | `rawsites.tsv` | raw-authority site count per file (#739) |
+| `externcalls.tsv` | marked extern call count per file (#2137) |
 | `callgraph.tsv` | the resolved call graph (docs/CALL_GRAPH.md) |
 | `useclosure.tsv` | each file's use edges, then names used from outside its use closure (#1860) |
 | `generated-switches.tsv` | generated exception stack handoff edges (docs/CALL_GRAPH.md) |
