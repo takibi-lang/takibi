@@ -1481,12 +1481,11 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
         return AddressSpacePteWriteResult::Invalid;
     }
     let checked: usize = slot;
-    if (address_space_backing_read(root).live == false) {
-        return AddressSpacePteWriteResult::Invalid;
-    }
+    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    if (backing.live == false) { return AddressSpacePteWriteResult::Invalid; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
-    let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
+    let branch_table_physical: usize = backing.branch_table_physical;
     let mut leaf_table_physical: usize =
         mmu_user_leaf_physical(branch_table_physical, branch);
     if (leaf_table_physical == 0) {
@@ -1565,6 +1564,40 @@ fn address_space_pte_read(root: AddressSpaceRoot, index: usize) -> usize {
         return mmu_pte_read(leaf_table_physical, index % USER_LEAF_ENTRY_COUNT);
     }
     return 0;
+}
+
+// One address space's branch table, looked up once for a walk over many
+// entries. address_space_pte_read looks the process and its backing up, under
+// two locks that mask IRQs, for every entry: a start of CPython's REPL took
+// them 80000 times. A step of the walk still reads the branch table, so it
+// sees a leaf table that was installed after the lookup.
+//
+// The value keeps nothing alive. It is made for the running process and used
+// inside one of its syscalls, where that process cannot be reaped and only its
+// own execve and exit replace its tables, after their last user range
+// (UserWriteRange, user_memory.tkb). scripts/allowed_callers.tsv names the
+// makers.
+struct AddressSpaceWalk {
+    private branch_table_physical: usize;
+}
+
+fn address_space_walk_of(root: AddressSpaceRoot) -> AddressSpaceWalk {
+    let slot: usize = root.slot;
+    let mut walk: AddressSpaceWalk = { 0 };
+    if (address_space_root_key_valid(slot) == false) { return walk; }
+    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    if (backing.live) { walk.branch_table_physical = backing.branch_table_physical; }
+    return walk;
+}
+
+// What address_space_pte_read answers for the walk's root.
+fn address_space_walk_pte(walk: AddressSpaceWalk, index: usize) -> usize {
+    if (index >= USER_SPACE_PAGE_COUNT || walk.branch_table_physical == 0) { return 0; }
+    let branch: usize = index / USER_LEAF_ENTRY_COUNT;
+    if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
+    let leaf_table_physical: usize = mmu_user_leaf_physical(walk.branch_table_physical, branch);
+    if (leaf_table_physical == 0) { return 0; }
+    return mmu_pte_read(leaf_table_physical, index % USER_LEAF_ENTRY_COUNT);
 }
 
 // GitHub issue #384: the physical page behind a user virtual address in
