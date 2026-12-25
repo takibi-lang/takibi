@@ -4,11 +4,11 @@ use "kernel/lib/u64_div.tkb";
 use "kernel/printk/number.tkb";
 use "linux_user/common_linux/uart.tkb";
 
-let mut wrong: usize;
-
-fn check(n: u64, d: u64) {
-    if (d == 0) { return; }
-    if (u64_div(n, d) != n / d || u64_rem(n, d) != n % d) { wrong = wrong + 1; }
+// The number of wrong answers, 0 or 1.
+fn check(n: u64, d: u64) -> usize {
+    if (d == 0) { return 0; }
+    if (u64_div(n, d) != n / d || u64_rem(n, d) != n % d) { return 1; }
+    return 0;
 }
 
 // 2^k - 1, 2^k and 2^k + 1 for each k.
@@ -27,9 +27,10 @@ fn next(state: u64) -> u64 {
 }
 
 fn app_main() {
+    let mut wrong: usize = 0;
     // Around every power of two, on both sides of the division.
     for i: usize in 0..<192 {
-        for j: usize in 0..<192 { check(edge(i), edge(j)); }
+        for j: usize in 0..<192 { wrong = wrong + check(edge(i), edge(j)); }
     }
     uart_puts("edges wrong=");
     uart_put_udec(wrong);
@@ -41,8 +42,8 @@ fn app_main() {
         let d: u64 = next(n);
         state = d;
         // Every divisor width: the top bits decide which path runs.
-        check(n, d >> (n & 63));
-        check(n >> (d & 63), d >> (n & 63));
+        wrong = wrong + check(n, d >> (n & 63));
+        wrong = wrong + check(n >> (d & 63), d >> (n & 63));
     }
     uart_puts("random wrong=");
     uart_put_udec(wrong);
