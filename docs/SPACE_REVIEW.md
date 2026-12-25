@@ -3432,3 +3432,9 @@ its ceilings. Nothing is allocated. Adopted.
 Joined onto stack-kernel-9 (`a00ad4b11`), linked images: text +264 QEMU and +280
 RPi5, production +216 and +268; data, bss and `usable_ram_start` 0, because the
 64 bytes of bss fall into padding.
+
+## Issue #1937: an nmi root reaches no lock class (compiled objects)
+
+The four kernel objects (QEMU and RPi5, test and production) have the same
+instructions and the same section sizes as before. Only effect rows changed in
+the kernel sources. Nothing to adopt or reject.
