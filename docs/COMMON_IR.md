@@ -16,6 +16,7 @@ Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/ir_events.ml` (what each instruction does to places and values),
 `lib/ir_places.ml` (which places are known to be empty),
 `lib/ir_guards.ml` (what runs while a guard is held, [GUARD_LIST.md](GUARD_LIST.md)),
+`lib/ir_saved_mask.ml` (which calls give back an interrupt mask that was saved in a plain integer),
 `lib/ir_init.ml` (which pool slots are initialized, [INIT_LIST.md](INIT_LIST.md)),
 `lib/ir_per_cpu.ml` (no borrow of a plain per-CPU field),
 `lib/expr_types.ml` (what the checker records for it).

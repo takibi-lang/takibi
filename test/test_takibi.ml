@@ -25451,7 +25451,8 @@ fn hidden_witnessed() -> usize {
        expect_ok (base ^
          "fn issue528_ok() {
             let g = issue528_take(1);
-            issue528_restore(1);
+            let f: usize = mrs_daif();
+            issue528_restore(f);
             issue528_put(g);
             issue528_enable();
           }") ();
@@ -35393,6 +35394,9 @@ linear struct G[unit: usize] { private flags: usize; }
 fn cond() -> bool { return true; }
 must_use variant TryG { Busy; Taken(G[0]); }
 |} in
+  let s = g ^ {|fn save() -> usize { let flags: usize = mrs_daif(); msr_daifset_irq(); return flags; }
+|} in
+  let plain name src = refused "(#2472)" name (s ^ src) in
   [
     bad "the first guard given back under the second"
       (g ^ {|fn f() { let a = take(); let b = take(); give(a); handler(); give(b); }|});
@@ -35533,6 +35537,57 @@ fn f(l: borrow Pg[&lock]) { let old = place_put(l, store.kept, take());
       (saves ^ {|fn take() -> G[0] !{irq_masking_guard} { let mut g: G[0] = { save() }; return g; }
 fn try_take() -> TryG !{irq_masking_guard} { let flags = save(); if (cond()) { restore(flags); return TryG::Busy; }
   let mut g: G[0] = { flags }; return TryG::Taken(g); }|});
+    (* GitHub issue #2472: a saved mask in a plain integer. *)
+    plain "the issue's program"
+      "fn f() { let s = save(); let g = take(); restore(s); handler(); give(g); }";
+    ok "the plain mask given back last"
+      (s ^ "fn f() { let s = save(); let g = take(); handler(); give(g); restore(s); }");
+    ok "a plain mask saved and given back under a guard"
+      (s ^ "fn f() { let g = take(); let s = save(); restore(s); handler(); give(g); }");
+    ok "a function that does both, under a guard"
+      (s ^ "fn both() { let s = save(); restore(s); } fn f() { let g = take(); both(); give(g); }");
+    plain "a plain mask given back by a function"
+      "fn back(s: usize) { restore(s); } fn back2(n: usize, s: usize) { back(s); }
+       fn f() { let s = save(); let g = take(); back2(1, s); give(g); }";
+    plain "a plain mask in a struct"
+      "struct S { s: usize; n: usize; } fn back(p: S) { restore(p.s); }
+       fn f() { let mut p: S = { save(), 1 }; let g = take(); back(p); give(g); }";
+    plain "a plain mask behind a reference"
+      "struct S { s: usize; n: usize; } fn back(p: &S) { restore(p.s); }
+       fn f() { let mut p: S = { save(), 1 }; let g = take(); back(&p); give(g); }";
+    plain "a plain mask in a variant"
+      "variant V { None; Some(usize); } fn f() { let v = V::Some(save()); let g = take();
+         match v { V::None => {} V::Some(s) => { restore(s); } } give(g); }";
+    plain "a plain mask in a global cell"
+      "struct no_copy AtomicWord { private value: usize; } let mut kept: AtomicWord;
+       fn back() { restore(atomic_word_load(&kept)); }
+       fn f() { atomic_word_store(&kept, save()); let g = take(); back(); give(g); }";
+    plain "a part of a plain mask"
+      "fn f() { let s = save(); let g = take(); restore(s & 128); give(g); }";
+    plain "a plain mask through a function"
+      "fn same(s: usize) -> usize { return s; }
+       fn f() { let s = save(); let g = take(); restore(same(s)); give(g); }";
+    plain "a plain mask of the caller"
+      "fn f(s: usize) { let g = take(); restore(s); give(g); }";
+    plain "a plain mask under a borrowed guard"
+      "fn f(g: borrow G[0], s: usize) { restore(s); }";
+    plain "a constant in place of a saved mask"
+      "fn back() { restore(0); } fn f() { let g = take(); back(); give(g); }";
+    plain "a plain mask while a variant may hold a guard"
+      "fn f() { let s = save(); let r = try_take(); restore(s);
+         match r { TryG::Busy => {} TryG::Taken(g) => { give(g); } } }";
+    plain "a guard taken after the save on one path"
+      "fn f() { let mut g = take(); let s = save(); if (cond()) { give(g); g = take(); }
+         restore(s); give(g); }";
+    plain "a guard taken again in a loop"
+      "fn f() { let mut g = take(); let mut s = save(); while (cond()) { restore(s); s = save(); give(g); g = take(); }
+         restore(s); give(g); }";
+    ok "a save in each turn of a loop"
+      (s ^ "fn f() { let g = take(); while (cond()) { let s = save(); restore(s); } give(g); }");
+    ok "a guard that is renamed after the save"
+      (s ^ "fn f() { let g = take(); let s = save(); let h = g; restore(s); give(h); }");
+    plain "a newer guard that is renamed"
+      "fn f() { let s = save(); let g = take(); let h = g; restore(s); give(h); }";
     ok "a linear value made under a save that is restored"
       (saves ^ {|fn make() -> G[0] { let flags = save(); let mut g: G[0] = { 0 }; restore(flags); return g; }|});
   ]

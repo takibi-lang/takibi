@@ -3488,10 +3488,25 @@ also under such a guard.
   (`mrs_daif`) is not yet restored must declare `irq_masking_guard`; otherwise
   its guard would escape the rule.
 
+A saved state in a plain integer has no place in that order, so it may not be
+given back under a guard that may be newer (GitHub issue #2472):
+
+```takibi
+let f = mutex_irq_save();
+let g = irq_mask_take();
+mutex_irq_restore(f);   // error: 'g' may have been taken after the save
+```
+
+- This holds for every call of a `restores_saved_irq` function, and of a
+  function that gives back a saved state that it got as an argument, from a
+  global or behind a pointer, or as a constant.
+- Accepted: a save after the guard was taken, on every path to the restore, and
+  a function that saves and gives back by itself.
+- The error advises to keep the saved state in a guard, too.
+
 Trusted: the file that declares a guard type, which builds it from the saved
-state and reads that state back. A saved state in a plain integer, with no
-guard, is not followed either. A target that saves the mask without `mrs_daif`
-gets no error for a missing word.
+state and reads that state back, and the claim of `restores_saved_irq`. A
+target that saves the mask without `mrs_daif` gets no error for a missing word.
 
 The IRQ mask the kernel uses need not be `DAIF.I` (GitHub issue #920). With
 a priority-mask pseudo-NMI, masking is a store to the interrupt controller's
