@@ -11,10 +11,13 @@ _start:
     ecall
     .size _start, . - _start
 
-/* user_syscall(number, a, b, c) */
+/* user_syscall(number, a, b, c), and the same with an address as b */
     .global user_syscall
     .type user_syscall, %function
+    .global user_syscall_buffer
+    .type user_syscall_buffer, %function
 user_syscall:
+user_syscall_buffer:
     mv      a7, a0
     mv      a0, a1
     mv      a1, a2
@@ -22,6 +25,7 @@ user_syscall:
     ecall
     ret
     .size user_syscall, . - user_syscall
+    .size user_syscall_buffer, . - user_syscall_buffer
 
 /* user_syscall6(number, a, b, c, d, e, f) */
     .global user_syscall6
