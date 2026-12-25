@@ -500,14 +500,28 @@ private fn user_write_byte_in_range(range: borrow UserWriteRange[process],
     return UserWriteResult::Written;
 }
 
+// GitHub issue #2531: a word of user memory at the address that the program
+// chose, which need not be a multiple of anything: Linux copies bytes there. A
+// struct packed has alignment 1, so an access through one never traps for its
+// address: one ldr or str on AArch64, as for a plain word, and bytes on riscv32,
+// whose hardware has no misaligned access.
+//
+// Current limitations (2026-12-25). Keep this list current as call sites
+// change; a limitation that goes stale is worse than none.
+// - On riscv32 the word is not one access: another hart, or a device, could see
+//   half of a store. Nothing here is shared with one. A word that is (a futex,
+//   clear_child_tid) needs an atomic, and an aligned address: EINVAL on Linux.
+struct packed UserWord32 { value: u32; }
+struct packed UserWord64 { value: u64; }
+
 fn user_write_u32(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u32)
         -> UserWriteResult !{unsafe} {
     if (offset + 4 > range.length || offset + 4 < offset) { return UserWriteResult::Fault; }
     if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let field: *u32 = unsafe { (range.address + offset) as *u32 };
+    let field: *UserWord32 = unsafe { (range.address + offset) as *UserWord32 };
     let window: UserAccessWindow[0] = user_access_window_open();
-    *field = value;
+    field.value = value;
     user_access_window_close(window);
     return UserWriteResult::Written;
 }
@@ -517,9 +531,9 @@ fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running]
         -> UserWriteResult !{unsafe} {
     if (offset + 8 > range.length || offset + 8 < offset) { return UserWriteResult::Fault; }
     if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let field: *u64 = unsafe { (range.address + offset) as *u64 };
+    let field: *UserWord64 = unsafe { (range.address + offset) as *UserWord64 };
     let window: UserAccessWindow[0] = user_access_window_open();
-    *field = value;
+    field.value = value;
     user_access_window_close(window);
     return UserWriteResult::Written;
 }
@@ -531,18 +545,18 @@ fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running]
 // "out of range" from a genuine value of 0.
 fn user_read_u32(range: borrow UserReadRange[process], offset: usize) -> (bool, u32) !{unsafe} {
     if (offset + 4 > range.length || offset + 4 < offset) { return (false, 0); }
-    let field: *u32 = unsafe { (range.address + offset) as *u32 };
+    let field: *UserWord32 = unsafe { (range.address + offset) as *UserWord32 };
     let window: UserAccessWindow[0] = user_access_window_open();
-    let value: u32 = *field;
+    let value: u32 = field.value;
     user_access_window_close(window);
     return (true, value);
 }
 
 fn user_read_u64(range: borrow UserReadRange[process], offset: usize) -> (bool, u64) !{unsafe} {
     if (offset + 8 > range.length || offset + 8 < offset) { return (false, 0); }
-    let field: *u64 = unsafe { (range.address + offset) as *u64 };
+    let field: *UserWord64 = unsafe { (range.address + offset) as *UserWord64 };
     let window: UserAccessWindow[0] = user_access_window_open();
-    let value: u64 = *field;
+    let value: u64 = field.value;
     user_access_window_close(window);
     return (true, value);
 }

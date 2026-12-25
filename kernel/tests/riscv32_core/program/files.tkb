@@ -202,9 +202,96 @@ private fn writes_refused() -> usize !{unsafe} {
     return 0;
 }
 
+const SYS_DUP: usize = 23;
+const SYS_GETDENTS64: usize = 61;
+const SYS_PRLIMIT64: usize = 261;
+const RLIMIT_NOFILE: usize = 7;
+const EMFILE: usize = 0xFFFFFFE8;
+
+private let mut limits: [u32; 4];
+
+// The soft limit of the number of descriptors.
+private fn limit_set(soft: u32) -> bool !{unsafe} {
+    limits[0] = soft;
+    return user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, (limits as *u32) as usize, 0, 0, 0) == 0;
+}
+
+// GitHub issue #2530: dup gives the lowest free descriptor for the same open
+// file.
+private fn descriptor_twice() -> usize !{unsafe} {
+    let fd: usize = file_open("/data", O_RDONLY);
+    let above: usize = file_open("/data", O_RDONLY);
+    if (fd >= FD_LIMIT || above != fd + 1) { return 1; }
+    if (read(fd, 100) != 100) { return 2; }
+    let twin: usize = user_syscall(SYS_DUP, fd, 0, 0);
+    if (twin != fd + 2) { return 3; }
+    // One position for both, and another for `above`.
+    if (read(twin, 100) != 100 || buffer_is_data(100, 100) == false) { return 4; }
+    if (read(fd, 100) != 100 || buffer_is_data(200, 100) == false) { return 5; }
+    if (read(above, 100) != 100 || buffer_is_data(0, 100) == false) { return 6; }
+    // The file stays open for the twin, and the lowest number is free again.
+    if (close(fd) == false || user_syscall(SYS_DUP, fd, 0, 0) != EBADF) { return 7; }
+    if (read(twin, 100) != 100 || buffer_is_data(300, 100) == false) { return 8; }
+    if (user_syscall(SYS_DUP, twin, 0, 0) != fd) { return 9; }
+    if (user_syscall(SYS_DUP, 0xFFFFFFFF, 0, 0) != EBADF) { return 10; }
+    // Full at the soft limit, whatever it is; a closed one is refused first.
+    if (user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, 0, (limits as *u32) as usize, 0, 0) != 0) { return 11; }
+    let soft: u32 = limits[0];
+    if (limit_set((twin + 1) as u32) == false || user_syscall(SYS_DUP, twin, 0, 0) != EMFILE ||
+        user_syscall(SYS_DUP, twin + 1, 0, 0) != EBADF) {
+        return 12;
+    }
+    if (limit_set(0) == false || user_syscall(SYS_DUP, twin, 0, 0) != EMFILE) { return 13; }
+    if (limit_set(soft) == false || user_syscall(SYS_DUP, twin, 0, 0) != twin + 1) { return 14; }
+    for k: usize in 0..<4 { if (close(fd + k) == false) { return 15; } }
+    return 0;
+}
+
+// GitHub issue #2531: struct statx, llseek's loff_t and getdents64's records at
+// addresses that are not a multiple of 4.
+private fn records_anywhere() -> usize !{unsafe} {
+    let fd: usize = file_open("/data", O_RDONLY);
+    let dir: usize = file_open("/dir", O_RDONLY);
+    if (fd >= FD_LIMIT || dir >= FD_LIMIT || statx(fd, "", AT_EMPTY_PATH) != 0) { return 1; }
+    for skew: usize in 1..<4 {
+        odd_clear();
+        if (user_syscall6(SYS_STATX, fd, address_of(""), AT_EMPTY_PATH, 0x7FF,
+                          odd_address(skew), 0) != 0) {
+            return 10 * skew + 1;
+        }
+        for k: usize in 0..<64 {
+            if (odd_word(skew + 4 * k) != record[k]) { return 10 * skew + 2; }
+        }
+        if (odd_byte(skew - 1) != ODD_UNTOUCHED || odd_byte(skew + 256) != ODD_UNTOUCHED) {
+            return 10 * skew + 3;
+        }
+        odd_clear();
+        if (user_syscall6(SYS_LLSEEK, fd, 0, 1234, odd_address(skew), SEEK_SET, 0) != 0 ||
+            odd_word(skew) != 1234 || odd_word(skew + 4) != 0 ||
+            odd_byte(skew - 1) != ODD_UNTOUCHED || odd_byte(skew + 8) != ODD_UNTOUCHED) {
+            return 10 * skew + 4;
+        }
+        // The records of ".", ".." and "inner": 24, 24 and 32 bytes. The image
+        // keeps no types of files in its directories.
+        odd_clear();
+        if (file_seek(dir, 0, SEEK_SET) != 0) { return 10 * skew + 5; }
+        let got: usize = user_syscall(SYS_GETDENTS64, dir, odd_address(skew), 256);
+        if (got != 80 || odd_word(skew) == 0 || odd_word(skew + 4) != 0 ||
+            odd_byte(skew + 16) != 24 || odd_byte(skew + 40) != 24 || odd_byte(skew + 64) != 32 || odd_byte(skew + 19) != 0x2E ||
+            odd_byte(skew + 20) != 0 || odd_byte(skew - 1) != ODD_UNTOUCHED ||
+            odd_byte(skew + got) != ODD_UNTOUCHED) {
+            return 10 * skew + 6;
+        }
+    }
+    if (close(fd) == false || close(dir) == false) { return 2; }
+    return 0;
+}
+
 fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("files", "a file reads", file_reads()) == false) { return 1; }
     if (part("files", "a file's status", file_status()) == false) { return 2; }
     if (part("files", "writes are refused", writes_refused()) == false) { return 3; }
+    if (part("files", "a descriptor twice", descriptor_twice()) == false) { return 4; }
+    if (part("files", "records at any address", records_anywhere()) == false) { return 5; }
     return 61;
 }

@@ -84,7 +84,9 @@ private fn second_runs() -> usize !{unsafe} {
         vector[1] = address_of("two words") as u32;
         vector[2] = address_of("") as u32;
         vector[3] = 0;
-        let refused: usize = execve("/bin/second", vector_address());
+        // argv at an odd address (#2531).
+        for k: usize in 0..<4 { odd_put(1 + 4 * k, vector[k]); }
+        let refused: usize = execve("/bin/second", odd_address(1));
         leave(2);
     }
     let status: usize = child_status(pid);

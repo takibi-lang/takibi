@@ -80,6 +80,10 @@ that names the stack and the hart. --controls plants a static stack without its
 guard page, a trap entry that does not look at sp, and a kernel that keeps the
 tp of a program without a stack.
 
+No boot may make a misaligned access, in any mode: QEMU ends at the first one
+(qemu_alignment.py, #2531). --controls plants kernels that read and write a
+user word with one access.
+
 Every boot starts in RAM that is not 0 (harness.used_ram, #2514); --controls
 plants an entry that leaves the static stacks' preempt words as they are."""
 import json
@@ -94,6 +98,7 @@ import tempfile
 import time
 
 import buildcheck_riscv32_compile as compile_check
+import qemu_alignment
 import run_riscv32_kernel_qemutest as harness
 import slides
 from make_fdt_fixture import Builder
@@ -189,7 +194,8 @@ FAMILY_LINES = [b"family: %s\n" % part for part in (
     b"a handler on another stack", b"blocked signals wait",
     b"default actions kill", b"a wait is interrupted",
     b"a child's end is a signal", b"a reservation ends at a trap",
-    b"a call without a stack", b"a timer of a day")]
+    b"a call without a stack", b"a timer of a day",
+    b"records at any address")]
 # Faults in the kernel's sources: name, what, {file: (text, replacement)}, and
 # what the transcript must hold.
 FAMILY_PLANTS = [
@@ -257,10 +263,20 @@ FAMILY_PLANTS = [
          "                value_us = value;",
          "                value_us = min(value, 0xFFFFFFFF);")},
      b"family: a timer of a day failed at 4\n"),
+    # QEMU itself refuses these two (#2531).
+    ("whole-u32", "a user word of 32 bits read and written whole",
+     {"kernel/mm/user_memory.tkb": (
+         "struct packed UserWord32 {", "struct UserWord32 {")},
+     b"\n" + qemu_alignment.REFUSED),
+    ("whole-u64", "a user word of 64 bits read and written whole",
+     {"kernel/mm/user_memory.tkb": (
+         "struct packed UserWord64 {", "struct UserWord64 {")},
+     b"\n" + qemu_alignment.REFUSED),
 ]
 # What program/files.tkb prints, and its faults in the same form.
 FILES_LINES = [b"files: %s\n" % part for part in (
-    b"a file reads", b"a file's status", b"writes are refused")]
+    b"a file reads", b"a file's status", b"writes are refused",
+    b"a descriptor twice", b"records at any address")]
 FILES_PLANTS = [
     ("writable-root", "a read-only disk whose files open for writing",
      {"kernel/arch/riscv/kernel/root_medium.tkb": (
@@ -1103,7 +1119,7 @@ def session(rom, elf, dtb, ready, keys, after, end, every=False):
             [harness.QEMU, "-machine", harness.MACHINE, "-cpu", harness.CPU,
              "-m", "8M", "-smp", "1"]
             + loader + ["-bios", rom] + harness.used_ram(elf)
-            + ["-nographic", "-monitor", "none", "-qmp", "unix:%s,server=on,wait=off" % qmp,
+            + qemu_alignment.arguments(elf) + ["-nographic", "-monitor", "none", "-qmp", "unix:%s,server=on,wait=off" % qmp,
                         "-serial", "stdio"],
             env=dict(os.environ, TAKIBI_QEMU_ARCH="riscv32"),
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,

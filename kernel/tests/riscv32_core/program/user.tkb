@@ -51,6 +51,36 @@ fn bytes_at(address: usize) -> *u8 !{unsafe} { return unsafe { address as *u8 };
 
 fn words_at(address: usize) -> *u32 !{unsafe} { return unsafe { address as *u32 }; }
 
+// A buffer for records at an address that is not a multiple of 4 (GitHub issue
+// #2531). Only bytes are read and written here: the program must not make a
+// misaligned access either.
+const ODD_BYTES: usize = 320;
+const ODD_UNTOUCHED: u8 = 0x55;
+private let mut odd: [u8; ODD_BYTES] align(16);
+
+fn odd_address(at: usize) -> usize { return (odd as *u8) as usize + at; }
+
+fn odd_clear() { for k: usize in 0..<ODD_BYTES { odd[k] = ODD_UNTOUCHED; } }
+
+fn odd_byte(at: usize) -> u8 {
+    if (at < ODD_BYTES) { return odd[at]; }
+    return 0;
+}
+
+fn odd_put(at: usize, value: u32) {
+    let mut rest: u32 = value;
+    for k: usize in 0..<4 {
+        let place: usize = at + k;
+        if (place < ODD_BYTES) { odd[place] = (rest & 0xFF) as u8; }
+        rest = rest >> 8;
+    }
+}
+
+fn odd_word(at: usize) -> u32 {
+    return (odd_byte(at) as u32) | ((odd_byte(at + 1) as u32) << 8) |
+           ((odd_byte(at + 2) as u32) << 16) | ((odd_byte(at + 3) as u32) << 24);
+}
+
 // Of a string, for a system call.
 fn address_of(text: *u8) -> usize { return text as usize; }
 

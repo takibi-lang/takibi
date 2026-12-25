@@ -36,6 +36,8 @@ run_riscv32_kernel_qemutest.py [--compile-only | --controls] [--platform soc|soc
     globals, read through QEMU's gdbstub before the guest is killed
     (#1880).
 
+    A misaligned access ends the run (qemu_alignment.py, #2531).
+
 --controls first runs the passing case, then must refuse within its bound:
 a wrong expected line, a kernel start that never reaches main (hung; its refusal must carry
 all four harts' registers with hart 0's pc at _start, #1880), and
@@ -97,6 +99,7 @@ import sys
 import tempfile
 import time
 
+import qemu_alignment
 import slides
 from pass_line import report_pass
 from qemu_vcpu_lease import QEMU, build_then_lease
@@ -819,7 +822,8 @@ def boot(rom, kernel, expected, timeout, parks=False, machine=MACHINE,
     t0 = time.monotonic()
     proc = subprocess.Popen(
         [QEMU, "-machine", machine, "-cpu", cpu,
-         "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom] + used_ram(kernel) + [
+         "-m", "8M", "-smp", str(smp)] + ICOUNT + ["-bios", rom] + used_ram(kernel)
+        + qemu_alignment.arguments(kernel) + [
          "-nographic", "-monitor", "none", "-serial", "stdio",
          "-chardev", "socket,id=gdb0,path=%s,server=on,wait=off" % sock,
          "-gdb", "chardev:gdb0"],

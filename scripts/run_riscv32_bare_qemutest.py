@@ -16,7 +16,8 @@ run_riscv32_bare_qemutest.py qemu [--controls] <takibi> <build-dir>
     pass command) within the timeout. The guest takes one vCPU through
     scripts/qemu.sh under the host-wide lease (#719). The console is a
     stdio mux, and stdin carries C-a b: one serial BREAK, which
-    console_test.tkb's ns16550 check (GitHub issue #1934) must see first.
+    console_test.tkb's ns16550 check (GitHub issue #1934) must see first. A
+    misaligned access ends the run (qemu_alignment.py, #2531).
 
 run_riscv32_bare_qemutest.py soc [--controls] <takibi> <build-dir>
     The same lines from soc_i9.tkb, after console_test.tkb's SoC check
@@ -56,6 +57,7 @@ import subprocess
 import sys
 import time
 
+import qemu_alignment
 from pass_line import report_pass
 from qemu_vcpu_lease import QEMU, lease
 
@@ -288,7 +290,8 @@ def boot_qemu(image, expected, timeout, send_break=True):
         proc = subprocess.run(
             [QEMU, "-M", "virt", "-bios", "none", "-nographic",
              "-monitor", "none", "-chardev", "stdio,id=con,mux=on",
-             "-serial", "chardev:con", "-kernel", image],
+             "-serial", "chardev:con", "-kernel", image]
+            + qemu_alignment.arguments(image),
             env=env, input=MUX_BREAK if send_break else b"",
             capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:

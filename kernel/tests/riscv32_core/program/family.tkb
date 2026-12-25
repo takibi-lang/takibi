@@ -201,6 +201,7 @@ private fn fork_shares_device() -> usize !{unsafe} {
 
 // family.S: the handler, the address its call returns to, and what both saw.
 extern symbol signal_handler;
+extern symbol signal_handler_odd;
 extern symbol signal_registers_back;
 extern symbol signal_area;
 extern fn signal_registers(number: usize, pid: usize) -> usize;
@@ -553,6 +554,211 @@ private fn long_timer() -> usize !{unsafe} {
     return 0;
 }
 
+const SYS_READV: usize = 65;
+const SYS_WRITEV: usize = 66;
+const SYS_PRLIMIT64: usize = 261;
+const SYS_CLOCK_GETTIME64: usize = 403;
+const SYS_CLOCK_NANOSLEEP_TIME64: usize = 407;
+const SYS_PPOLL_TIME64: usize = 414;
+const CLOCK_MONOTONIC: usize = 1;
+const RLIMIT_NOFILE: usize = 7;
+const POLLIN: u32 = 1;
+
+// The byte before `from` and the byte at `to` are as odd_clear left them.
+private fn odd_around(from: usize, to: usize) -> bool {
+    return odd_byte(from - 1) == ODD_UNTOUCHED && odd_byte(to) == ODD_UNTOUCHED;
+}
+
+// GitHub issue #2531: every record that a call here takes or gives, `skew` bytes
+// after a multiple of 16. The answers are those that a Linux gives the same calls.
+private fn records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+    // struct itimerval, in and out.
+    odd_clear();
+    odd_put(skew, 5000);
+    odd_put(skew + 4, 250000);
+    odd_put(skew + 8, 86400);
+    odd_put(skew + 12, 0);
+    if (user_syscall(SYS_SETITIMER, 0, odd_address(skew), 0) != 0) { return 1; }
+    odd_clear();
+    if (user_syscall(SYS_GETITIMER, 0, odd_address(skew), 0) != 0) { return 2; }
+    if (odd_word(skew) != 5000 || odd_word(skew + 4) != 250000 ||
+        odd_word(skew + 8) < 86340 || odd_word(skew + 8) >= 86400 ||
+        odd_around(skew, skew + 16) == false) {
+        return 3;
+    }
+    if (user_syscall(SYS_SETITIMER, 0, 0, 0) != 0) { return 4; }
+    // sigset_t, in and out.
+    odd_clear();
+    odd_put(skew, signal_bit(SIGUSR2));
+    odd_put(skew + 4, 0x80000000);
+    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_SETMASK, odd_address(skew), 0, 8, 0, 0) != 0) { return 5; }
+    odd_clear();
+    if (user_syscall6(SYS_RT_SIGPROCMASK, SIG_BLOCK, 0, odd_address(skew), 8, 0, 0) != 0) { return 6; }
+    if (odd_word(skew) != signal_bit(SIGUSR2) || odd_word(skew + 4) != 0x80000000 ||
+        odd_around(skew, skew + 8) == false) {
+        return 7;
+    }
+    // The signal waits, and rt_sigsuspend's own mask lets it through.
+    if (handle(SIGUSR2, 0, 0) == false || send(me(), SIGUSR2) != 0) { return 8; }
+    let runs: u32 = area(AREA_COUNT);
+    odd_put(skew, 0);
+    odd_put(skew + 4, 0);
+    if (user_syscall(SYS_RT_SIGSUSPEND, odd_address(skew), 8, 0) != EINTR ||
+        area(AREA_COUNT) != runs + 1) {
+        return 9;
+    }
+    if (mask_change(SIG_SETMASK, 0) == false) { return 10; }
+    // struct sigaction, in and out.
+    odd_clear();
+    odd_put(skew, signal_handler as u32);
+    odd_put(skew + 4, SA_RESTART);
+    odd_put(skew + 8, signal_bit(SIGTERM));
+    odd_put(skew + 12, 0);
+    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR2, odd_address(skew), 0, 8, 0, 0) != 0) { return 11; }
+    odd_clear();
+    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR2, 0, odd_address(skew), 8, 0, 0) != 0) { return 12; }
+    if (odd_word(skew) != signal_handler as u32 || odd_word(skew + 4) != SA_RESTART ||
+        odd_word(skew + 8) != signal_bit(SIGTERM) || odd_word(skew + 12) != 0 ||
+        odd_around(skew, skew + 16) == false) {
+        return 13;
+    }
+    // stack_t, in and out; the stack itself is at an odd address too.
+    let low: u32 = ((other_stack as *u32) as usize + skew) as u32;
+    odd_clear();
+    odd_put(skew, low);
+    odd_put(skew + 4, 0);
+    odd_put(skew + 8, 4000);
+    if (user_syscall(SYS_SIGALTSTACK, odd_address(skew), 0, 0) != 0) { return 14; }
+    if (handle(SIGUSR1, SA_ONSTACK, 0) == false || signal_registers(SIGUSR1, me()) != 0 ||
+        registers_kept(AREA_AFTER) == false || area(AREA_ENTRY + 3) != ((low + 4000 - 944) & 0xFFFFFFF0)) {
+        return 15;
+    }
+    odd_put(skew + 4, 2);
+    if (user_syscall(SYS_SIGALTSTACK, odd_address(skew), odd_address(skew + 16), 0) != 0) { return 16; }
+    if (odd_word(skew + 16) != low || odd_word(skew + 20) != 0 || odd_word(skew + 24) != 4000 ||
+        odd_around(skew + 16, skew + 28) == false) {
+        return 17;
+    }
+    return 0;
+}
+
+// The same for descriptors, waits and clocks.
+private fn more_records_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+    // The two descriptors of pipe2, then an array of struct iovec with one byte
+    // each, one struct pollfd and a time64 struct timespec.
+    odd_clear();
+    if (user_syscall(SYS_PIPE2, odd_address(skew), 0, 0) != 0 ||
+        odd_around(skew, skew + 8) == false) {
+        return 21;
+    }
+    let from: usize = odd_word(skew) as usize;
+    let to: usize = odd_word(skew + 4) as usize;
+    turn[0] = 0x71;
+    for k: usize in 0..<2 {
+        odd_put(skew + 8 * k, key_of_turn() as u32);
+        odd_put(skew + 8 * k + 4, 1);
+    }
+    if (user_syscall(SYS_WRITEV, to, odd_address(skew), 2) != 2) { return 22; }
+    odd_clear();
+    odd_put(skew, from as u32);
+    odd_put(skew + 4, POLLIN);
+    for k: usize in 0..<4 { odd_put(skew + 16 + 4 * k, 0); }
+    if (user_syscall6(SYS_PPOLL_TIME64, odd_address(skew), 1, odd_address(skew + 16), 0, 8, 0) != 1 ||
+        odd_word(skew + 4) != (POLLIN | (POLLIN << 16)) || odd_around(skew, skew + 8) == false) {
+        return 23;
+    }
+    odd_clear();
+    for k: usize in 0..<2 {
+        odd_put(skew + 8 * k, odd_address(skew + 32 + 8 * k) as u32);
+        odd_put(skew + 8 * k + 4, 1);
+    }
+    if (user_syscall(SYS_READV, from, odd_address(skew), 2) != 2 ||
+        odd_byte(skew + 32) != 0x71 || odd_byte(skew + 40) != 0x71 ||
+        odd_around(skew + 32, skew + 33) == false || odd_around(skew + 40, skew + 41) == false) {
+        return 24;
+    }
+    if (user_syscall(SYS_CLOSE, from, 0, 0) != 0 || user_syscall(SYS_CLOSE, to, 0, 0) != 0) { return 25; }
+    // siginfo_t and struct rusage of waitid.
+    let pid: usize = fork();
+    if (pid == 0) { leave(99); }
+    odd_clear();
+    if (user_syscall6(SYS_WAITID, P_PID, pid, odd_address(skew), WEXITED,
+                      odd_address(skew + 160), 0) != 0) {
+        return 26;
+    }
+    if (odd_word(skew) != SIGCHLD as u32 || odd_word(skew + 8) != CLD_EXITED ||
+        odd_word(skew + 12) != pid as u32 || odd_word(skew + 20) != 99 ||
+        odd_word(skew + 160) != 0 || odd_around(skew, skew + 128) == false ||
+        odd_around(skew + 160, skew + 232) == false) {
+        return 27;
+    }
+    // Two time64 struct timespec, out and in, and struct rlimit64.
+    odd_clear();
+    if (user_syscall(SYS_CLOCK_GETTIME64, CLOCK_MONOTONIC, odd_address(skew), 0) != 0 ||
+        odd_word(skew + 4) != 0 || odd_word(skew + 8) >= 1000000000 || odd_word(skew + 12) != 0 ||
+        odd_around(skew, skew + 16) == false) {
+        return 28;
+    }
+    odd_put(skew, 0);
+    // No tick yet, so no sleep: one nanosecond count too large, and none.
+    odd_put(skew + 8, 1000000000);
+    let too_large: usize =
+        user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0);
+    odd_put(skew + 8, 0);
+    if (too_large != EINVAL ||
+        user_syscall6(SYS_CLOCK_NANOSLEEP_TIME64, CLOCK_MONOTONIC, 0, odd_address(skew), 0, 0, 0) != 0) {
+        return 29;
+    }
+    odd_clear();
+    if (user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, 0, odd_address(skew), 0, 0) != 0 ||
+        odd_word(skew + 4) != 0 || odd_word(skew) == 0 || odd_word(skew + 8) < odd_word(skew) ||
+        odd_around(skew, skew + 16) == false ||
+        user_syscall6(SYS_PRLIMIT64, 0, RLIMIT_NOFILE, odd_address(skew), 0, 0, 0) != 0) {
+        return 30;
+    }
+    return 0;
+}
+
+private fn key_of_turn() -> usize { return (turn as *u8) as usize; }
+
+// The framebuffer's struct fb_cmap, with its three arrays at odd addresses.
+private fn colours_at(skew: {1..<4 as usize}) -> usize !{unsafe} {
+    let fd: usize = fb_open();
+    if (fd > 100) { return 41; }
+    odd_clear();
+    odd_put(skew, 0);
+    odd_put(skew + 4, 16);
+    for k: usize in 0..<3 { odd_put(skew + 8 + 4 * k, odd_address(skew + 32 + 32 * k) as u32); }
+    odd_put(skew + 20, 0);
+    if (user_syscall(SYS_IOCTL, fd, FBIOPUTCMAP, odd_address(skew)) != 0) { return 42; }
+    if (user_syscall(SYS_CLOSE, fd, 0, 0) != 0) { return 43; }
+    return 0;
+}
+
+private fn records_anywhere() -> usize !{unsafe} {
+    for skew: usize in 1..<4 {
+        let first: usize = records_at(skew);
+        if (first != 0) { return 100 * skew + first; }
+        let second: usize = more_records_at(skew);
+        if (second != 0) { return 100 * skew + second; }
+        let third: usize = colours_at(skew);
+        if (third != 0) { return 100 * skew + third; }
+    }
+    // A handler that returns with its frame at an odd address.
+    action[0] = signal_handler_odd as u32;
+    action[1] = 0;
+    action[2] = 0;
+    action[3] = 0;
+    if (user_syscall6(SYS_RT_SIGACTION, SIGUSR1, (action as *u32) as usize, 0, 8, 0, 0) != 0) { return 1; }
+    let runs: u32 = area(AREA_COUNT);
+    if (signal_registers(SIGUSR1, me()) != 0 || area(AREA_COUNT) != runs + 1 ||
+        registers_kept(AREA_AFTER) == false) {
+        return 2;
+    }
+    if (handle(SIGUSR1, 0, 0) == false) { return 3; }
+    return 0;
+}
+
 fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "fork copies", fork_copies()) == false) { return 1; }
     if (part("family", "wait refusals", wait_refusals()) == false) { return 2; }
@@ -569,5 +775,6 @@ fn program_main(stack: *usize) -> usize !{unsafe} {
     if (part("family", "a reservation ends at a trap", reservation_ends()) == false) { return 13; }
     if (part("family", "a call without a stack", call_with_no_stack()) == false) { return 14; }
     if (part("family", "a timer of a day", long_timer()) == false) { return 15; }
+    if (part("family", "records at any address", records_anywhere()) == false) { return 16; }
     return 60;
 }

@@ -84,6 +84,16 @@ clear. A new
 kernel stack must be the upper half of a 0x8000-aligned run, or every trap on
 it is reported as an overflow.
 
+## No misaligned access
+
+The SoC traps on a load or store whose address is not a multiple of its size,
+and a trap of the kernel's own there is fatal. A program may give a record at
+any address, and Linux takes it: `kernel/mm/user_memory.tkb` reads and writes
+user words through a `struct packed`, which the compiler does in bytes here.
+Do not cast a user address to a pointer to a word. QEMU does such an access, so
+the three riscv32 QEMU lanes load a plugin that ends the run at the first one,
+in any mode (`scripts/qemu_alignment.py`, #2531). It sees only what a run does.
+
 ## RAM is not 0 at power-on
 
 The board's SDRAM holds anything when the kernel starts; only `.bss` is

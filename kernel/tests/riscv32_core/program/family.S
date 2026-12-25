@@ -90,6 +90,29 @@ signal_handler:
     ret
     .size signal_handler, . - signal_handler
 
+/* A handler that returns through a copy of its frame at an odd address, for
+ * GitHub issue #2531: the kernel reads the whole frame there. */
+    .global signal_handler_odd
+    .type signal_handler_odd, %function
+signal_handler_odd:
+    lla     t0, signal_area
+    lw      t1, AREA_COUNT(t0)
+    addi    t1, t1, 1
+    sw      t1, AREA_COUNT(t0)
+    mv      t2, sp
+    addi    t3, sp, FRAME_BYTES
+    addi    sp, sp, -(FRAME_BYTES + 16) + 1
+    mv      t1, sp
+1:  lbu     t4, 0(t2)
+    sb      t4, 0(t1)
+    addi    t1, t1, 1
+    addi    t2, t2, 1
+    bne     t2, t3, 1b
+    li      a7, 139
+    ecall
+    unimp
+    .size signal_handler_odd, . - signal_handler_odd
+
 /* call_without_stack(seen, offset): getpid with sp 0 and `offset` in tp, which
  * is where the kernel keeps its own hart's offset. seen[0] and seen[1] are sp and tp
  * after the call. The answer is getpid's. */
