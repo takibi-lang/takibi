@@ -3438,3 +3438,13 @@ RPi5, production +216 and +268; data, bss and `usable_ram_start` 0, because the
 The four kernel objects (QEMU and RPi5, test and production) have the same
 instructions and the same section sizes as before. Only effect rows changed in
 the kernel sources. Nothing to adopt or reject.
+
+## 2026-12-25: #2182 and #1937 joined, TaskMutex operations by reference (#2158)
+
+The commits of #2182 and #1937 stand on dbac86c85 now, whose compiler changes
+move no kernel object; their two reviews above hold. After the join, 17
+parameters of type `*TaskMutex` became `&TaskMutex`. `main.o`,
+`main-production.o`, `kernel.elf` and `kernel-production.elf` of QEMU and RPi5,
+the RPi5 debug object, four riscv32 kernels and the 127 linux_user objects are
+byte for byte the same before and after that. No storage, allocation class or
+lifetime changes.
