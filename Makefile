@@ -2278,18 +2278,19 @@ $(KERNEL_SIGNAL_BOUNDARY_ASM_O): $(KERNEL_DIR)/arch/arm64/kernel/signal_boundary
 	$(LLVM_MC) -triple=$(RPI5_TARGET) -filetype=obj $< -o $@
 	$(record_inputs)
 
+# No symbols, as the user payload: the fixture image holds all three.
 $(KERNEL_SIGNAL_BOUNDARY_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
-	$(LLD) -pie --no-dynamic-linker -e signal_boundary_probe $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e signal_boundary_probe $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_TERMINAL_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
-	$(LLD) -pie --no-dynamic-linker -e signal_terminal_probe $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e signal_terminal_probe $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
 $(KERNEL_SIGNAL_TERMINAL_SKIP_ELF): $(KERNEL_SIGNAL_BOUNDARY_O) $(KERNEL_SIGNAL_BOUNDARY_ASM_O)
-	$(LLD) -pie --no-dynamic-linker -e signal_terminal_skip $^ -o $@
+	$(LLD) -pie --no-dynamic-linker --strip-all -e signal_terminal_skip $^ -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 
