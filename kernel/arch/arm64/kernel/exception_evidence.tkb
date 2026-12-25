@@ -1,5 +1,6 @@
 use "kernel/kernel/process.tkb";
 use "kernel/lib/execution_model.tkb";
+use "kernel/lib/claim_cell.tkb";
 use "kernel/kernel/fd_table.tkb";
 use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
 use "kernel/lib/occupancy.tkb";
@@ -77,7 +78,7 @@ struct CrashCapture {
     saved_spsr_el1: usize;
     saved_tpidr_el0: usize;
     trace_count: usize;
-    trace: [usize; KERNEL_CRASH_TRACE_WORDS];
+    // The mirror has the trace here; its capture is CrashSnapshotCell.trace.
     // Issue #294: current process's own descriptor table -- fd_kind[i]
     // (0=Empty/1=Terminal/2=OpenFile/3=Directory/4=Listener/5=Connection,
     // 7=Busy/8=Stale)
@@ -155,16 +156,21 @@ struct publish CrashSnapshot {
 // Reader scratch is static: a whole snapshot would exceed the small-frame gate.
 struct per_cpu CrashSnapshotCell {
     private capture: CrashCapture;
-    private observed: CrashSnapshot;
+    // Filled and read in place, so it is behind a claim (#2182).
+    private trace: ClaimCell(CrashTraceWords);
 }
 private let mut crash_snapshot_per_core: [CrashSnapshotCell; KERNEL_MAX_CORES];
 private let mut crash_snapshot_published: [CrashSnapshot; KERNEL_MAX_CORES];
 struct per_cpu CrashCaptureFlag { private active: bool; }
 private let mut crash_snapshot_capturing_per_core: [CrashCaptureFlag; KERNEL_MAX_CORES];
-// A separate allocation keeps scratch disjoint from the source and output.
+// What a reader copies a published record into. A nested reader finds the
+// claim taken and declines; it must not wait for the reader it interrupted.
+struct CrashReadScratch {
+    observed: CrashSnapshot;
+    staging: CrashSnapshot;
+}
 struct per_cpu CrashReadCell {
-    private active: AtomicWord;
-    private staging: CrashSnapshot;
+    private scratch: ClaimCell(CrashReadScratch);
 }
 private let mut crash_snapshot_reading_per_core: [CrashReadCell; KERNEL_MAX_CORES];
 
@@ -3240,8 +3246,7 @@ fn crash_snapshot_put_data_abort(esr: usize) {
 // dispatch, which claims around every command's output. The claim is not
 // reentrant, so taking it here as well would spin this core against itself
 // until the bound ran out.
-private fn crash_snapshot_render_every_core(cpu: CpuHere,
-        reader: borrow CrashSnapshotReader[slot]) !{unsafe} {
+private fn crash_snapshot_render_every_core(scratch: borrow &mut CrashReadScratch) !{unsafe} {
     let mut rendered: usize = 0;
     let mut previous: usize = 0;
     for round: usize in 0..<KERNEL_MAX_CORES {
@@ -3250,11 +3255,11 @@ private fn crash_snapshot_render_every_core(cpu: CpuHere,
         for core: usize in 0..<KERNEL_MAX_CORES {
             // Acquire, so a record this reads is one whose payload the
             // publishing core had finished writing.
-            match crash_snapshot_copy_published(cpu, core, reader) {
+            match crash_snapshot_copy_published(core, scratch) {
                 CrashSnapshotReadResult::Unpublished => { continue; }
                 CrashSnapshotReadResult::Ready => {}
             }
-            let order: usize = crash_snapshot_per_core[cpu].observed.fault_order;
+            let order: usize = scratch.observed.fault_order;
             if (order <= previous) { continue; }
             if (best_core == KERNEL_MAX_CORES || order < best_order) {
                 best_core = core;
@@ -3264,7 +3269,7 @@ private fn crash_snapshot_render_every_core(cpu: CpuHere,
         let chosen: usize = best_core;
         if (chosen < KERNEL_MAX_CORES) {
             previous = best_order;
-            if (crash_snapshot_render_core(cpu, chosen, reader)) { rendered = rendered + 1; }
+            if (crash_snapshot_render_core(chosen, scratch)) { rendered = rendered + 1; }
         } else {
             break;
         }
@@ -3452,60 +3457,38 @@ private fn crash_snapshot_render_from(record: borrow &CrashSnapshot,
 // output: this is what a single-core boot has always printed.
 must_use variant CrashSnapshotReadResult { Unpublished; Ready; }
 
-private linear struct CrashSnapshotReader[slot: addr] {
-    private held: usize;
-}
-
-must_use variant CrashSnapshotClaim[slot: addr] {
-    Busy;
-    Acquired(CrashSnapshotReader[slot]);
-}
-
-private fn crash_snapshot_copy_published(cpu: CpuHere,
+private fn crash_snapshot_copy_published(
         core: {0..<KERNEL_MAX_CORES as usize},
-        reader: borrow CrashSnapshotReader[slot]) -> CrashSnapshotReadResult {
+        scratch: borrow &mut CrashReadScratch) -> CrashSnapshotReadResult {
     let taken: usize = publish_copy(&crash_snapshot_published[core],
-                                    &crash_snapshot_per_core[cpu].observed,
-                                    &crash_snapshot_reading_per_core[cpu].staging);
+                                    &scratch.observed, &scratch.staging);
     if (taken == 0) { return CrashSnapshotReadResult::Unpublished; }
     return CrashSnapshotReadResult::Ready;
 }
 
 // A reader owns the cell selected by its CpuHere even if its source is a
-// different, running CPU. A nested reader must not wait for the interrupted
-// reader, and only the successful claim is released.
-private fn crash_snapshot_read_claim(active: &AtomicWord @ slot)
-        -> CrashSnapshotClaim[slot] {
-    if (atomic_word_swap(active, 1) != 0) { return CrashSnapshotClaim::Busy; }
-    let mut reader: CrashSnapshotReader[slot] = { 1 };
-    return CrashSnapshotClaim::Acquired(reader);
-}
-
-private fn crash_snapshot_read_release(active: &AtomicWord @ slot,
-        reader: sink CrashSnapshotReader[slot]) {
-    atomic_word_store(active, 0);
-}
-
+// different, running CPU.
 fn crash_snapshot_render(cpu: CpuHere) !{unsafe} {
-    match crash_snapshot_read_claim(&crash_snapshot_reading_per_core[cpu].active) {
-        CrashSnapshotClaim::Busy => {}
-        CrashSnapshotClaim::Acquired(reader) => {
-            crash_snapshot_render_core(cpu, cpu_here_index(cpu), reader);
-            crash_snapshot_read_release(&crash_snapshot_reading_per_core[cpu].active, reader);
+    let cell: &ClaimCell(CrashReadScratch) = &crash_snapshot_reading_per_core[cpu].scratch;
+    match claim_cell_take(cell) {
+        ClaimTake::Busy => {}
+        ClaimTake::Taken(reader) => {
+            crash_snapshot_render_core(cpu_here_index(cpu),
+                claim_cell_record(reader, cell));
+            claim_cell_give(cell, reader);
         }
     }
 }
 
 
 // One named core's published record, for the reader that walks them all.
-private fn crash_snapshot_render_core(cpu: CpuHere,
+private fn crash_snapshot_render_core(
         core: {0..<KERNEL_MAX_CORES as usize},
-        reader: borrow CrashSnapshotReader[slot]) -> bool !{unsafe} {
-    match crash_snapshot_copy_published(cpu, core, reader) {
+        scratch: borrow &mut CrashReadScratch) -> bool !{unsafe} {
+    match crash_snapshot_copy_published(core, scratch) {
         CrashSnapshotReadResult::Unpublished => { return false; }
         CrashSnapshotReadResult::Ready => {
-            crash_snapshot_render_from(&crash_snapshot_per_core[cpu].observed,
-                                        crash_snapshot_per_core[cpu].observed.root_slot);
+            crash_snapshot_render_from(&scratch.observed, scratch.observed.root_slot);
             return true;
         }
     }
@@ -3552,11 +3535,13 @@ private fn crash_console_parse_proc(
 }
 
 private fn crash_snapshot_render_cached(cpu: CpuHere) !{unsafe} {
-    match crash_snapshot_read_claim(&crash_snapshot_reading_per_core[cpu].active) {
-        CrashSnapshotClaim::Busy => { ddb_puts("oops: snapshot reader busy\n"); }
-        CrashSnapshotClaim::Acquired(reader) => {
-            crash_snapshot_render_every_core(cpu, reader);
-            crash_snapshot_read_release(&crash_snapshot_reading_per_core[cpu].active, reader);
+    let cell: &ClaimCell(CrashReadScratch) = &crash_snapshot_reading_per_core[cpu].scratch;
+    match claim_cell_take(cell) {
+        ClaimTake::Busy => { ddb_puts("oops: snapshot reader busy\n"); }
+        ClaimTake::Taken(reader) => {
+            crash_snapshot_render_every_core(
+                claim_cell_record(reader, cell));
+            claim_cell_give(cell, reader);
         }
     }
 }
@@ -3570,9 +3555,16 @@ private fn crash_console_dispatch_cached(cpu: CpuHere,
         return true;
     }
     if (crash_console_command_is(line, length, bs"trace")) {
-        kernel_process_trace_render(
-            crash_snapshot_per_core[cpu].capture.trace as []usize, crash_snapshot_per_core[cpu].capture.trace_count,
-            "trace");
+        let cell: &ClaimCell(CrashTraceWords) = &crash_snapshot_per_core[cpu].trace;
+        match claim_cell_take(cell) {
+            ClaimTake::Busy => { ddb_puts("trace: busy\n"); }
+            ClaimTake::Taken(claim) => {
+                let trace = claim_cell_record(claim, cell);
+                kernel_process_trace_render(trace.words as []usize,
+                    crash_snapshot_per_core[cpu].capture.trace_count, "trace");
+                claim_cell_give(cell, claim);
+            }
+        }
         return true;
     }
     if (crash_console_command_is(line, length, bs"help")) {
@@ -3939,8 +3931,17 @@ private fn crash_snapshot_publish(cpu: CpuHere) !{unsafe} {
     write.saved_spsr_el1 = crash_snapshot_per_core[cpu].capture.saved_spsr_el1;
     write.saved_tpidr_el0 = crash_snapshot_per_core[cpu].capture.saved_tpidr_el0;
     write.trace_count = crash_snapshot_per_core[cpu].capture.trace_count;
-    for item: usize in 0..<KERNEL_CRASH_TRACE_WORDS {
-        write.trace[item] = crash_snapshot_per_core[cpu].capture.trace[item];
+    let cell: &ClaimCell(CrashTraceWords) = &crash_snapshot_per_core[cpu].trace;
+    match claim_cell_take(cell) {
+        // Busy leaves the words zero, as publish_begin wrote them.
+        ClaimTake::Busy => {}
+        ClaimTake::Taken(claim) => {
+            let trace = claim_cell_record(claim, cell);
+            for item: usize in 0..<KERNEL_CRASH_TRACE_WORDS {
+                write.trace[item] = trace.words[item];
+            }
+            claim_cell_give(cell, claim);
+        }
     }
     for item: usize in 0..<CRASH_FD_SNAPSHOT_SLOTS {
         write.fd_kind[item] = crash_snapshot_per_core[cpu].capture.fd_kind[item];
@@ -4010,8 +4011,17 @@ private fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: usize, c
             frame_ref_from_entry(frame_sp, kernel_process_stopped_entry_generation(cpu)));
         crash_snapshot_per_core[cpu].capture.saved_frame_available = 1;
     }
-    crash_snapshot_per_core[cpu].capture.trace_count = kernel_process_crash_trace_copy(
-        crash_snapshot_per_core[cpu].capture.trace as []usize);
+    let cell: &ClaimCell(CrashTraceWords) = &crash_snapshot_per_core[cpu].trace;
+    match claim_cell_take(cell) {
+        // Not reached: the capture flag above admits one capture on a CPU.
+        ClaimTake::Busy => { crash_snapshot_per_core[cpu].capture.trace_count = 0; }
+        ClaimTake::Taken(claim) => {
+            let trace = claim_cell_record(claim, cell);
+            crash_snapshot_per_core[cpu].capture.trace_count =
+                kernel_process_crash_trace_copy(trace.words as []usize);
+            claim_cell_give(cell, claim);
+        }
+    }
     crash_snapshot_shared_unavailable(cpu);
     crash_world_stop_report(cpu, origin, frame_sp);
     crash_snapshot_park();

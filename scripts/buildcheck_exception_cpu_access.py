@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check real exception-array boundaries without assuming a scoped manual mint.
 
-Published record arrays reject slice decay in the compiler. Plain capture
-arrays can decay under unscoped CpuHere, so the bounded source policy must
-reject that same program. A global immutable mirror alias is tested separately.
+A plain per_cpu field cannot be borrowed, whichever way the CpuHere was made,
+and neither can what a claim cell keeps. A global immutable mirror alias is
+tested separately.
 """
 
 import argparse
@@ -25,18 +25,19 @@ def main():
     if problems(source):
         raise SystemExit('FAIL exception-cpu-access: production source policy is not positive')
     cases = []
-    for section in ('capture', 'observed'):
-        for field in ('trace', 'fd_kind', 'fd_object'):
-            code = ('\nprivate fn exception_array_control(cpu: CpuHere) -> []usize { '
-                    'return crash_snapshot_per_core[cpu].' + section + '.' + field + ' as []usize; }\n')
-            cases.append((section + '.' + field, code, section == 'capture',
-                          ('array payload field', 'pointer or a slice')))
+    for field in ('fd_kind', 'fd_object'):
+        cases.append(('capture.' + field,
+                      '\nprivate fn exception_array_control(cpu: CpuHere) -> []usize { '
+                      'return crash_snapshot_per_core[cpu].capture.' + field + ' as []usize; }\n',
+                      False, ("plain per-CPU field 'crash_snapshot_per_core[cpu].capture." + field,)))
+    cases.append(('claimed value by name', '''
+private fn exception_claim_control(cpu: CpuHere) -> usize {
+    return crash_snapshot_reading_per_core[cpu].scratch.value.staging.cpu;
+}
+''', False, ('private',)))
     cases.append(('immutable global alias',
                   '\nprivate let mirror_alias: *CrashSnapshot = &crash_snapshot_published[0];\n',
                   False, ('nothing protects the mutable global', 'crash_snapshot_published')))
-    for _, code, _, _ in cases:
-        if not problems(source + code):
-            raise SystemExit('FAIL exception-cpu-access: source policy missed an escape')
 
     for store, field, result_type in [
             ('ddb_stopped_root', 'claimed', 'usize'),
@@ -49,16 +50,14 @@ def main():
                       ('per-CPU store', 'indexed only by a CpuHere value')))
     cases.append(('claim released against another flag', """
 private fn exception_read_flag_control(cpu: CpuHere, other: CpuHere) {
-    match crash_snapshot_read_claim(&crash_snapshot_reading_per_core[cpu].active) {
-        CrashSnapshotClaim::Busy => {}
-        CrashSnapshotClaim::Acquired(reader) => {
-            crash_snapshot_read_release(&crash_snapshot_reading_per_core[other].active, reader);
-        }
+    let cell: &ClaimCell(CrashReadScratch) = &crash_snapshot_reading_per_core[cpu].scratch;
+    let peer: &ClaimCell(CrashReadScratch) = &crash_snapshot_reading_per_core[other].scratch;
+    match claim_cell_take(cell) {
+        ClaimTake::Busy => {}
+        ClaimTake::Taken(reader) => { claim_cell_give(peer, reader); }
     }
 }
-""", False, ('static value mismatch',
-              'crash_snapshot_reading_per_core[cpu.id].active',
-              'crash_snapshot_reading_per_core[other.id].active')))
+""", False, ('static value mismatch',)))
     for authority, accepts in [('MachineStopped', True), ('MachineStopPartial', False)]:
         code = ('\nprivate fn exception_stopped_control(stopped: borrow ' + authority +
                 '[&kernel_world_stop], core: {0..<KERNEL_MAX_CORES as usize}) -> usize { '

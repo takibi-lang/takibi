@@ -4805,15 +4805,16 @@ let per_cpu_base = "
   }
   linear view SlotGuard704[lock: addr];
   linear struct Token704[n: usize] { private id: usize @ n; }
+  struct no_copy AtomicWord { private value: usize; }
   struct per_cpu Slot704 {
-    private mutex: i32;
+    private mutex: AtomicWord;
     private value: Place(exists n: usize. Token704[n]);
   }
   private let mut slots704: [Slot704; 4];
-  fn slot_lock704(m: *i32 @ lock) -> SlotGuard704[lock] {
+  fn slot_lock704(m: &AtomicWord @ lock) -> SlotGuard704[lock] {
     return view SlotGuard704[lock];
   }
-  fn slot_unlock704(g: sink SlotGuard704[lock], m: *i32 @ lock) {}
+  fn slot_unlock704(g: sink SlotGuard704[lock], m: &AtomicWord @ lock) {}
   fn token_drop704(t: sink Token704[n]) {}
 "
 
@@ -27802,6 +27803,18 @@ fn caller() { leaf(); let g = take(1); leaf(); put(g); leaf(); }
        expect_type_error "direct addresses with separate storage roots"
          (storage ^
           "fn copy(p: &mut Ev) -> usize { return publish_copy(&source, &destination, p); }") ();
+       (* GitHub issue #2182: two fields of what one `&mut` refers to. *)
+       let two = storage ^ "struct Two { a: Ev; b: Ev; } struct Wide { two: Two; ev: Ev; }
+                            let mut wide: Wide;
+                            fn copy(p: &mut Two, q: &mut Two, r: &mut Ev, s: &Two) -> usize { return publish_copy(" in
+       expect_ok (two ^ "&source, &p.a, &p.b); }") ();
+       expect_ok (two ^ "&shared[1], &p.b, &p.a); }") ();
+       expect_ok (two ^ "&source, &destination, &p.a); }") ();
+       List.iter (fun args ->
+         expect_type_error "direct addresses with separate storage roots" (two ^ args ^ "); }") ())
+         [ "&source, &p.a, &p.a"; "&source, &p.a, &q.b"; "&wide.ev, &p.a, &p.b";
+           "&wide.two.a, &p.a, &p.b"; "&p.a, &p.b, &p.a"; "&source, &*r, &destination" ];
+       expect_type_error "" (two ^ "&source, &s.a, &s.b); }") ();
        expect_type_error "scratch must have the source publication record type"
          (storage ^
           "fn copy() -> usize { return publish_copy(&source, &destination, &other); }") ();
@@ -45367,6 +45380,105 @@ fn main() -> i32 {
    of every operation in the order they run, and judges each when the operation
    uses it (#2256, #2257, #2254, #2248, #2184, #1747, #1778, #2200). Each
    program has its operands in one expression. *)
+(* GitHub issue #2182: a plain field of a per-CPU element is read and written
+   by value, and only a cell is lent (docs/MEMORY_MODEL.md, P1 to P3). *)
+let per_cpu_borrow_tests =
+  let prelude = {|struct no_copy Word { private w: AtomicWord; }
+    struct no_copy AtomicWord { private value: usize; }
+    struct In { v: u64; w: u64; }
+    struct cpu_authority Cpu { private id: {0..<1 as usize}; }
+    struct Kept { private data: In guarded_by(held); private held: AtomicWord; }
+    struct Loose { data: In; held: AtomicWord; }
+    struct per_cpu Slot {
+      value: u64; inner: In; rows: [In; 2]; bytes: [u8; 8];
+      word: AtomicWord; words: [AtomicWord; 2]; lock: Word;
+      kept: Kept; loose: Loose;
+    }
+    private let mut slots: [Slot; 1];
+    let mut elsewhere: AtomicWord;
+    private linear struct Held[k: addr] guards(Kept.held) { private unit: usize; }
+    fn take(k: &Kept @ i) -> Held[i] { let mut h: Held[i] = { 0 }; return h; }
+    fn give(h: sink Held[i]) {}
+    fn data_of(h: borrow Held[i], k: &Kept @ i) -> &mut In @ i {
+      return &guarded_ref(h, k.data);
+    }
+    private fn preempt_off_enter() -> Cpu { let mut c: Cpu = { 0 }; return c; }
+    private fn preempt_off_exit() {}
+    fn look(p: borrow &In) -> u64 { return p.v; }
+    fn sum(s: borrow []const u8) -> usize { return s.len; }
+    fn bump(p: &AtomicWord) { atomic_word_store(p, 1); }
+    |} in
+  let refused name field body = Alcotest.test_case name `Quick
+      (expect_type_error ("the plain per-CPU field 'slots[cpu]." ^ field ^ "'") (prelude ^ body)) in
+  let accepted name body = Alcotest.test_case name `Quick (expect_ok (prelude ^ body)) in
+  [ refused "the issue's first program" "inner"
+      {|fn f() {
+          let mut spare: In = { 0, 0 };
+          let mut q: &mut In = &spare;
+          preempt_off (c) { q = &slots[c].inner; }
+          q.v = 1;
+        }|};
+    refused "a borrow that stays in the block" "inner"
+      "fn f() { preempt_off (c) { let q: &mut In = &slots[c].inner; q.v = 1; } }";
+    refused "a shared borrow" "inner"
+      "fn f() { preempt_off (c) { let q: &In = &slots[c].inner; look(q); } }";
+    refused "an argument" "inner" "fn f() { preempt_off (c) { look(&slots[c].inner); } }";
+    refused "stored in a struct of the caller" "bytes"
+      {|struct Box { s: []u8; }
+        fn f(b: &mut Box) { preempt_off (c) { b.s = slots[c].bytes as []u8; } }|};
+    refused "returned as a slice" "bytes" "fn f(c: Cpu) -> []u8 { return slots[c].bytes as []u8; }";
+    refused "returned as a raw pointer" "inner"
+      "fn f(c: Cpu) -> *In { return &slots[c].inner; }";
+    refused "kept in a local struct" "bytes"
+      {|struct Box { s: []u8; }
+        fn f() { preempt_off (c) { let mut b: Box = { slots[c].bytes as []u8 }; b.s[0] = 1; } }|};
+    refused "a nested field" "inner.v"
+      "fn f() { preempt_off (c) { let q: *u64 = &slots[c].inner.v; } }";
+    refused "an element" "rows"
+      "fn f() { preempt_off (c) { let q: &mut In = &slots[c].rows[1]; q.v = 1; } }";
+    refused "a slice" "bytes" "fn f() { preempt_off (c) { sum(slots[c].bytes as []u8); } }";
+    refused "a part of a slice" "bytes"
+      "fn f() { preempt_off (c) { sum(slots[c].bytes[2..<4]); } }";
+    refused "inside unsafe" "value"
+      "fn f() !{unsafe} { preempt_off (c) { unsafe { let q = &slots[c].value as *u64; *q = 1; } } }";
+    refused "plain data beside a cell that does not guard it" "loose"
+      "fn f() { preempt_off (c) { let q: &Loose = &slots[c].loose; bump(&q.held); } }";
+    accepted "by value"
+      {|fn f() -> u64 {
+          preempt_off (c) {
+            let mut whole: In = slots[c].inner;
+            slots[c].inner = whole;
+            slots[c].inner.v = slots[c].value + 1;
+            slots[c].rows[1].w = 2;
+            slots[c].bytes[3] = 4;
+          }
+          return 0;
+        }|};
+    accepted "cells"
+      {|fn f() { preempt_off (c) {
+          bump(&slots[c].word); bump(&slots[c].words[1]);
+          let l: &Word = &slots[c].lock;
+        } }|};
+    Alcotest.test_case "a cell is not lent exclusively" `Quick
+      (expect_type_error "is borrowed with `&` only"
+        (prelude ^ "fn f() { preempt_off (c) { let q: &mut AtomicWord = &slots[c].word; bump(q); } }"));
+    Alcotest.test_case "a cell after the block" `Quick
+      (expect_type_error "cannot be used after"
+        (prelude ^ {|fn f() {
+            let mut q: &AtomicWord = &elsewhere;
+            preempt_off (c) { q = &slots[c].word; }
+            bump(q);
+          }|}));
+    accepted "data behind a claim"
+      {|fn f() { preempt_off (c) {
+          let k: &Kept = &slots[c].kept;
+          let h = take(k);
+          let d = data_of(h, k);
+          d.v = 1;
+          give(h);
+        } }|};
+  ]
+
 let operand_order_tests =
   let owned = {|let mut pool: [u8; 8]; let mut zeros: [u8; 8]; let mut tab: [usize; 8];
 struct Rec { k: usize; b: [u8; 8]; arr: [Rec2; 4]; } struct Rec2 { k: usize; q: [u8; 8]; }
@@ -46399,7 +46511,8 @@ fn may_sleep() !{may_block} { migrate(2); }|} ~after:{||} [
     return see(0) * 16 + see(2);
 }|}, Some "after the scope of";
       "field to helper in block", {|fn bump(p: borrow *u32) !{unsafe} { unsafe { *p = *p + 1; } }
-fn g() { preempt_off (c) { bump(&store[c].v); } }|}, None;
+fn g() { preempt_off (c) { bump(&store[c].v); } }|},
+        Some "the plain per-CPU field 'store[cpu].v' is read and written by value";
     ];
     (* #2245 *)
     issue 2245 ~before:{|struct Rec { value: usize; next: usize; }
@@ -51060,6 +51173,7 @@ let named_groups_unisolated = [
   "binding-names", binding_name_tests;
   "common-ir", common_ir_tests;
   "operand-order", operand_order_tests;
+  "per-cpu-borrow", per_cpu_borrow_tests;
   "settled-programs", settled_program_tests;
   "function-value", function_value_tests;
   "ir-interp", ir_interp_tests;

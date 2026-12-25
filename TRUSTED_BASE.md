@@ -695,14 +695,14 @@ rules globally.
   debugger-visible mirror uses the compiler publication protocol. Readers
   check `publish_copy` success before consuming output. A failed recheck
   leaves the observed destination unchanged.
-  A single atomic claim protects both reader cells from same-CPU reentry;
-  different CPUs claim different cells. A checked, address-indexed linear
-  reader token is required by the copy and render helpers and can only be
-  consumed by release against the same claim word. The terminal exception
-  context supplies physical CPU stability. The exact adapters connect the
-  reader's claim to the same `CpuHere` used for staging and observed access.
+  A single atomic claim protects both reader records from same-CPU reentry;
+  different CPUs claim different cells. The records are inside the claimed
+  cell, so the compiler refuses an access without the claim, or with another
+  cell's. Trusted is the mint in `kernel/lib/claim_cell.tkb`: that a claim
+  exists only after the swap found the word free. The terminal exception
+  context supplies physical CPU stability.
   `scripts/check_exception_cpu_snapshots.py` closes the exact publisher,
-  reader adapters, terminal no-rearm flag and nested-array aliases.
+  reader adapters and terminal no-rearm flag.
   The mirror's class `publish` is the compiler's, and
   `scripts/buildcheck_global_protection.py` accepts it: the global is private and
   only the publication built-ins and a cache clean reach it. That one writer

@@ -153,6 +153,7 @@ ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/callstack/callstack.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/chacha20/chacha20.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/checked_u64/checked_u64.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/checked_usize/checked_usize.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/claim_cell/claim_cell.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/const_global/const_global.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/crc8/crc8.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/diagnostic_ring/diagnostic_ring.tkb

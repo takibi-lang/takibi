@@ -7780,34 +7780,51 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
             "publish_copy copies '%s' into '%s': the operands must have the same record type" src_name dst_name));
         src_name
       in
-      (* Deliberately require separate by-value storage roots. Following a
-         pointer, a slice, or a returned place could hide overlap and would
-         require a different alias proof. *)
-      let rec copy_storage_root (place : Ast.expr) =
-        let not_owned () =
-          raise (TypeError (place.loc,
-            "staged publish_copy requires direct addresses with separate storage roots"))
-        in
+      (* Where an operand of a staged copy lies: the name it starts from, the
+         fields on the way, and whether the name is a `&mut` reference.
+         Following any other pointer, a slice, or a returned place could hide
+         overlap and would require a different alias proof. *)
+      let not_separate (at : Ast.expr) =
+        raise (TypeError (at.loc,
+          "staged publish_copy requires direct addresses with separate storage roots")) in
+      let rec copy_storage (place : Ast.expr) =
         match place.desc with
         | Var name ->
             (match repr (lookup place.loc name tyenv) with
-             | TStruct _ | TArray _ -> name
-             | _ -> not_owned ())
-        | FieldGet (base, _) ->
+             | TStruct _ | TArray _ -> (name, [], false)
+             | TRefMut t when (match repr t with TStruct _ -> true | _ -> false) ->
+                 (name, [], true)
+             | _ -> not_separate place)
+        | FieldGet (base, field) ->
+            let name, fields, through = copy_storage base in
             (match repr (infer_expr senv eenv tyenv fenv base) with
-             | TStruct _ -> copy_storage_root base
-             | _ -> not_owned ())
+             | TStruct _ -> ()
+             | TRefMut _ when through && fields = [] -> ()
+             | _ -> not_separate place);
+            (name, fields @ [field], through)
         | Index (base, _) ->
             (match repr (place_undecayed_type senv eenv tyenv fenv base) with
-             | TArray _ -> copy_storage_root base
-             | _ -> not_owned ())
-        | _ -> not_owned ()
+             | TArray _ -> copy_storage base
+             | _ -> not_separate place)
+        | _ -> not_separate place
       in
-      let copy_root (arg : Ast.expr) =
+      let copy_place (arg : Ast.expr) =
         match arg.desc with
-        | AddrOf place -> copy_storage_root place
-        | _ -> raise (TypeError (arg.loc,
-            "staged publish_copy requires direct addresses with separate storage roots"))
+        | AddrOf place -> copy_storage place
+        | _ -> not_separate arg
+      in
+      (* A record that is a field of what a reference refers to is not in a
+         variable that is only a record, or an array of them: that would put
+         the outer struct inside its own field (GitHub issue #2182). *)
+      let separate (a, a_fields, a_through) (b, b_fields, b_through) =
+        let rec diverge = function
+          | x :: xs, y :: ys -> x <> y || diverge (xs, ys)
+          | _ -> false in
+        match a_through, b_through with
+        | false, false -> a <> b
+        | true, true -> a = b && diverge (a_fields, b_fields)
+        | true, false -> a_fields <> [] && b_fields = []
+        | false, true -> b_fields <> [] && a_fields = []
       in
       let token_record arg =
         let t = infer_expr senv eenv tyenv fenv arg in
@@ -7885,8 +7902,10 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            if src_name <> scratch_name then
              raise (TypeError (scratch.loc,
                "publish_copy scratch must have the source publication record type"));
-           let roots = List.map copy_root [src; dst; scratch] in
-           if List.length (List.sort_uniq String.compare roots) <> 3 then
+           let source = copy_place src and target = copy_place dst
+           and stage = copy_place scratch in
+           if not (separate source target && separate source stage
+                   && separate target stage) then
              raise (TypeError (e.loc,
                "staged publish_copy requires direct addresses with separate storage roots"));
            TUsize

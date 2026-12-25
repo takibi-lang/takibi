@@ -506,22 +506,22 @@ PYLINE
             -ex "set \$reader_cpu = \$x0"
             -ex "set \$local_reader = &crash_snapshot_reading_per_core[1]"
             -ex "set \$peer_reader = &crash_snapshot_reading_per_core[0]"
-            -ex 'python assert int(gdb.parse_and_eval("$local_reader->active.value")) == int(gdb.parse_and_eval("$peer_reader->active.value")) == 0'
-            -ex "set \$local_marker = \$local_reader->staging.valid"
-            -ex "set \$peer_cpu = \$peer_reader->staging.cpu"
-            -ex "set \$local_reader->active.value = 1"
-            -ex "set \$local_reader->staging.valid = 0x1487"
-            -ex "set \$reader_observed = crash_snapshot_per_core[1].observed.valid"
+            -ex 'python assert int(gdb.parse_and_eval("$local_reader->scratch.claimed.value")) == int(gdb.parse_and_eval("$peer_reader->scratch.claimed.value")) == 0'
+            -ex "set \$local_marker = \$local_reader->scratch.value.staging.valid"
+            -ex "set \$peer_cpu = \$peer_reader->scratch.value.staging.cpu"
+            -ex "set \$local_reader->scratch.claimed.value = 1"
+            -ex "set \$local_reader->scratch.value.staging.valid = 0x1487"
+            -ex "set \$reader_observed = crash_snapshot_reading_per_core[1].scratch.value.observed.valid"
             -ex "break *\$reader_return thread 2"
             -ex "takibi-bounded-continue $STAGE_SECONDS"
-            -ex 'python assert int(gdb.parse_and_eval("$local_reader->active.value == 1 && $local_reader->staging.valid == 0x1487 && crash_snapshot_per_core[1].observed.valid == $reader_observed")); print("takibi-crash-stage: busy preserves local reader")'
+            -ex 'python assert int(gdb.parse_and_eval("$local_reader->scratch.claimed.value == 1 && $local_reader->scratch.value.staging.valid == 0x1487 && crash_snapshot_reading_per_core[1].scratch.value.observed.valid == $reader_observed")); print("takibi-crash-stage: busy preserves local reader")'
             -ex "delete"
             # Replay the call with a peer claim. The real copy must update
             # the inspecting CPU's stage and leave the peer's sentinel alone.
-            -ex "set \$local_reader->active.value = 0"
-            -ex "set \$local_reader->staging.valid = \$local_marker"
-            -ex "set \$peer_reader->active.value = 1"
-            -ex "set \$peer_reader->staging.cpu = 0x1487"
+            -ex "set \$local_reader->scratch.claimed.value = 0"
+            -ex "set \$local_reader->scratch.value.staging.valid = \$local_marker"
+            -ex "set \$peer_reader->scratch.claimed.value = 1"
+            -ex "set \$peer_reader->scratch.value.staging.cpu = 0x1487"
             -ex "set \$pc = \$reader_pc"
             -ex "set \$x0 = \$reader_cpu"
             -ex "set \$x30 = \$reader_return"
@@ -530,9 +530,9 @@ PYLINE
             -ex "delete"
             -ex "break *\$x30 thread 2"
             -ex "takibi-bounded-continue $STAGE_SECONDS"
-            -ex 'python assert int(gdb.parse_and_eval("$local_reader->active.value == 1 && $local_reader->staging.cpu == 1 && $peer_reader->active.value == 1 && $peer_reader->staging.cpu == 0x1487")); print("takibi-crash-stage: distinct peer workspace")'
-            -ex "set \$peer_reader->active.value = 0"
-            -ex "set \$peer_reader->staging.cpu = \$peer_cpu"
+            -ex 'python assert int(gdb.parse_and_eval("$local_reader->scratch.claimed.value == 1 && $local_reader->scratch.value.staging.cpu == 1 && $peer_reader->scratch.claimed.value == 1 && $peer_reader->scratch.value.staging.cpu == 0x1487")); print("takibi-crash-stage: distinct peer workspace")'
+            -ex "set \$peer_reader->scratch.claimed.value = 0"
+            -ex "set \$peer_reader->scratch.value.staging.cpu = \$peer_cpu"
             -ex "delete"
             -ex "break *crash_report_claim thread 1"
             -ex "thread 1"

@@ -41,6 +41,7 @@ use "kernel/mm/address_space.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/locked_cell.tkb";
+use "kernel/lib/claim_cell.tkb";
 use "kernel/arch/@/kernel/debug_uart.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/printk/number.tkb";
@@ -6409,15 +6410,19 @@ const KERNEL_CRASH_TRACE_WORDS: usize = 192;
 const KERNEL_CRASH_TRACE_STORAGE_WORDS: usize = 768;
 // How many records the storage holds in total, for the reader's walk.
 const KERNEL_CRASH_TRACE_SLOTS: usize = 64;
+// One copy of the newest records, as kernel_process_crash_trace_copy fills it.
+struct CrashTraceWords {
+    words: [usize; KERNEL_CRASH_TRACE_WORDS];
+}
 // GitHub issue #1571: the boot probes' copy of the crash trace. A 1536-byte
 // array on the probe's own frame put kernel_process_scheduler_probe at 3 KiB
 // on the boot stack. Each copy and the scan of it run inside one preempt_off
-// region, so only the running CPU touches its element and nothing in the
-// region blocks; no interrupt handler uses this store. The live report
+// region and one claim of the element (#2182), and nothing in the region
+// blocks; no interrupt handler uses this store. The live report
 // (kernel_process_trace_report, also called from GDB) keeps its own stack
 // copy because a debugger call can land inside a probe's region.
 struct per_cpu ProcessProbeTraceCell {
-    private words: [usize; KERNEL_CRASH_TRACE_WORDS];
+    private copy: ClaimCell(CrashTraceWords);
 }
 private let mut process_probe_trace: [ProcessProbeTraceCell; KERNEL_MAX_CORES];
 const ProcessTraceFork: usize = 1;
@@ -12867,27 +12872,31 @@ fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
     let mut saw_block: bool = false;
     let mut saw_wake: bool = false;
     preempt_off (cpu) {
-        let trace = process_probe_trace[cpu].words as []usize;
-        let trace_count: usize = kernel_process_crash_trace_copy(trace);
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            if (item < trace_count) {
-                let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
-                let kind: usize =
-                    trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD];
-                if (kind == ProcessTraceBlock &&
-                    trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
-                    trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
-                    trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 3 &&
-                    trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 1) {
-                    saw_block = true;
+        let cell: &ClaimCell(CrashTraceWords) = &process_probe_trace[cpu].copy;
+        match claim_cell_take(cell) {
+            ClaimTake::Busy => {}
+            ClaimTake::Taken(claim) => {
+                let record = claim_cell_record(claim, cell);
+                let trace = record.words as []usize;
+                let trace_count: usize = kernel_process_crash_trace_copy(trace);
+                for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+                    if (item < trace_count) {
+                        let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
+                        if (trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
+                            trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid) {
+                            let kind: usize = trace[base + KERNEL_PROCESS_TRACE_EVENT_WORD];
+                            let state: usize = trace[base + KERNEL_PROCESS_TRACE_STATE_WORD];
+                            let reason: usize = trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD];
+                            if (kind == ProcessTraceBlock && state == 3 && reason == 1) {
+                                saw_block = true;
+                            }
+                            if (kind == ProcessTraceWake && state == 1 && reason == 0) {
+                                saw_wake = true;
+                            }
+                        }
+                    }
                 }
-                if (kind == ProcessTraceWake &&
-                    trace[base + KERNEL_PROCESS_TRACE_PID_WORD] == parent_pid + 1 &&
-                    trace[base + KERNEL_PROCESS_TRACE_PEER_PID_WORD] == parent_pid &&
-                    trace[base + KERNEL_PROCESS_TRACE_STATE_WORD] == 1 &&
-                    trace[base + KERNEL_PROCESS_TRACE_WAIT_REASON_WORD] == 0) {
-                    saw_wake = true;
-                }
+                claim_cell_give(cell, claim);
             }
         }
     }
@@ -13555,6 +13564,33 @@ private fn execution_current_set_live_here(live: bool)
     process_run_unlock(guard);
 }
 
+// Whether the newest records have an event of every kind in `wanted`, one bit
+// for each; false when this CPU's copy is claimed already.
+#[test_only]
+private fn kernel_process_probe_trace_holds(wanted: usize) -> bool {
+    let mut kinds: usize = 0;
+    preempt_off (cpu) {
+        let cell: &ClaimCell(CrashTraceWords) = &process_probe_trace[cpu].copy;
+        match claim_cell_take(cell) {
+            ClaimTake::Busy => {}
+            ClaimTake::Taken(claim) => {
+                let record = claim_cell_record(claim, cell);
+                let trace = record.words as []usize;
+                let trace_count: usize = kernel_process_crash_trace_copy(trace);
+                for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+                    if (item < trace_count) {
+                        kinds = kinds | (1 << (trace[
+                            item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+                            KERNEL_PROCESS_TRACE_EVENT_WORD] & 31));
+                    }
+                }
+                claim_cell_give(cell, claim);
+            }
+        }
+    }
+    return (kinds & wanted) == wanted;
+}
+
 #[test_only]
 fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     kernel_process_execution_reset();
@@ -13653,20 +13689,7 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     // Fork is deliberately checked before the later scheduler tail wraps it
     // out. The ring's job is to retain the most recent causal history, not
     // to promise that an older lifecycle event survives arbitrary switches.
-    let mut saw_fork: bool = false;
-    preempt_off (cpu) {
-        let fork_trace = process_probe_trace[cpu].words as []usize;
-        let fork_trace_count: usize =
-            kernel_process_crash_trace_copy(fork_trace);
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            if (item < fork_trace_count &&
-                fork_trace[
-                    item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-                    KERNEL_PROCESS_TRACE_EVENT_WORD] == ProcessTraceFork) {
-                saw_fork = true;
-            }
-        }
-    }
+    let saw_fork: bool = kernel_process_probe_trace_holds(1 << ProcessTraceFork);
     kernel_process_scheduler_enable();
     if (kernel_process_scheduler_probe_stack_depart() == false) {
         return false;
@@ -13701,29 +13724,14 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
         kernel_process_scheduler_probe_stack_arrive() == false) {
         return false;
     }
-    let mut saw_schedule: bool = false;
-    let mut saw_resume: bool = false;
-    let mut saw_activate: bool = false;
-    preempt_off (cpu) {
-        let trace = process_probe_trace[cpu].words as []usize;
-        let trace_count: usize = kernel_process_crash_trace_copy(trace);
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            if (item < trace_count) {
-                let kind: usize = trace[
-                    item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-                    KERNEL_PROCESS_TRACE_EVENT_WORD];
-                if (kind == ProcessTraceSchedule) { saw_schedule = true; }
-                if (kind == ProcessTraceResume) { saw_resume = true; }
-                if (kind == ProcessTraceAddressSpaceActivate) { saw_activate = true; }
-            }
-        }
-    }
+    let saw_switch: bool = kernel_process_probe_trace_holds(
+        (1 << ProcessTraceSchedule) | (1 << ProcessTraceResume) |
+        (1 << ProcessTraceAddressSpaceActivate));
     let ok: bool = parent_sp == kernel_process_scheduler_probe_frame_a() && child_sp == el1_frame &&
         deferred_parent_sp == kernel_process_scheduler_probe_frame_a() &&
         process_test_evidence_timer_switches() == 2 &&
         process_test_evidence_deferred_switches() == 1 &&
-        kernel_process_current_pid() == root_pid && saw_fork && saw_schedule &&
-        saw_resume && saw_activate;
+        kernel_process_current_pid() == root_pid && saw_fork && saw_switch;
     let continuation_ok: bool =
         kernel_process_exit_continuation_probe(root_handle);
     kernel_process_scheduler_disable();
@@ -13918,42 +13926,50 @@ fn kernel_process_crash_trace_ring_probe() -> bool {
     }
     let mut ok: bool = false;
     preempt_off (cpu) {
-        let copied = process_probe_trace[cpu].words as []usize;
-        let count: usize = kernel_process_crash_trace_copy(copied);
-        ok = count == KERNEL_CRASH_TRACE_EVENTS;
-        for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
-            let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
-            let expected: usize = item + 3;
-            if (copied[base] != expected ||
-                copied[base + 1] != 0 ||
-                copied[base + 2] != expected ||
-                copied[base + 3] != expected + 100 ||
-                copied[base + 4] != expected + 1000 ||
-                copied[base + 5] != expected + 200 ||
-                copied[base + 6] != expected + 2000 ||
-                copied[base + 7] != 3 || copied[base + 8] != 2 ||
-                copied[base + 9] != 7 || copied[base + 10] != expected + 300 ||
-                copied[base + 11] != expected + 400) {
-                ok = false;
+        let cell: &ClaimCell(CrashTraceWords) = &process_probe_trace[cpu].copy;
+        match claim_cell_take(cell) {
+            ClaimTake::Busy => {}
+            ClaimTake::Taken(claim) => {
+                let record = claim_cell_record(claim, cell);
+                let copied = record.words as []usize;
+                let count: usize = kernel_process_crash_trace_copy(copied);
+                ok = count == KERNEL_CRASH_TRACE_EVENTS;
+                for item: usize in 0..<KERNEL_CRASH_TRACE_EVENTS {
+                    let base: usize = item * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT;
+                    let expected: usize = item + 3;
+                    if (copied[base] != expected ||
+                        copied[base + 1] != 0 ||
+                        copied[base + 2] != expected ||
+                        copied[base + 3] != expected + 100 ||
+                        copied[base + 4] != expected + 1000 ||
+                        copied[base + 5] != expected + 200 ||
+                        copied[base + 6] != expected + 2000 ||
+                        copied[base + 7] != 3 || copied[base + 8] != 2 ||
+                        copied[base + 9] != 7 || copied[base + 10] != expected + 300 ||
+                        copied[base + 11] != expected + 400) {
+                        ok = false;
+                    }
+                }
+                // GitHub issue #1426: a reader on another core has no stop to stand
+                // on, only these two words. A record being rewritten (commit 0) is
+                // left out, and nothing is read across a reset (odd generation).
+                let newest: usize = kernel_crash_trace_slot(kernel_crash_trace_cpu(), 18);
+                let commit: *AtomicWord = &kernel_crash_trace[
+                    newest * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
+                    KERNEL_PROCESS_TRACE_SEQUENCE_WORD];
+                let committed: usize = atomic_word_load(commit);
+                atomic_word_store(commit, 0);
+                if (kernel_process_crash_trace_copy(copied) !=
+                        KERNEL_CRASH_TRACE_EVENTS - 1) { ok = false; }
+                atomic_word_store(commit, committed);
+                atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+                if (kernel_process_crash_trace_copy(copied) != 0) { ok = false; }
+                atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
+                if (kernel_process_crash_trace_copy(copied) !=
+                        KERNEL_CRASH_TRACE_EVENTS) { ok = false; }
+                claim_cell_give(cell, claim);
             }
         }
-        // GitHub issue #1426: a reader on another core has no stop to stand
-        // on, only these two words. A record being rewritten (commit 0) is
-        // left out, and nothing is read across a reset (odd generation).
-        let newest: usize = kernel_crash_trace_slot(kernel_crash_trace_cpu(), 18);
-        let commit: *AtomicWord = &kernel_crash_trace[
-            newest * KERNEL_PROCESS_TRACE_WORDS_PER_EVENT +
-            KERNEL_PROCESS_TRACE_SEQUENCE_WORD];
-        let committed: usize = atomic_word_load(commit);
-        atomic_word_store(commit, 0);
-        if (kernel_process_crash_trace_copy(copied) !=
-                KERNEL_CRASH_TRACE_EVENTS - 1) { ok = false; }
-        atomic_word_store(commit, committed);
-        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
-        if (kernel_process_crash_trace_copy(copied) != 0) { ok = false; }
-        atomic_word_fetch_add(&kernel_crash_trace_reset_generation, 1);
-        if (kernel_process_crash_trace_copy(copied) !=
-                KERNEL_CRASH_TRACE_EVENTS) { ok = false; }
     }
     kernel_process_execution_reset();
     kernel_process_trace_disable();

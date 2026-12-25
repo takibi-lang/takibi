@@ -147,7 +147,7 @@ words under boot ordering, without a typed stop witness.
 It shares the oops formatter and prints outside scheduler and interrupt
 writers. The boot probes that inspect the trace (scheduler, block/wake and
 ring-wrap) copy it into `process_probe_trace`, a per-CPU store reached only
-inside one `preempt_off` region per copy-and-scan, instead of onto their own
+inside one `preempt_off` region and one claim per copy-and-scan, instead of onto their own
 frames (#1571). The live report keeps its stack copy: a GDB call can land
 inside a probe's region.
 

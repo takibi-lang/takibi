@@ -255,7 +255,8 @@ end of the block that supplied the CPU authority.
 
 **P3. A large per-CPU buffer is used in place only through a second, unique
 authority**: a linear token taken by an atomic claim on a cell of the same
-element, or a `Place`. The crash snapshot reader works this way.
+element, or a `Place`. `ClaimCell(T)` (`kernel/lib/claim_cell.tkb`) is the
+kernel's form of it; the crash snapshots and the trace probes use it.
 
 **P4. A plain per-CPU field that an interrupt handler also uses is accessed
 only with that interrupt masked.** Otherwise it must be a cell. Stopping
@@ -508,7 +509,7 @@ Counts are from text searches at 27230cc5 and are approximate.
 
 | Pattern | Verdict |
 | --- | --- |
-| Scheduler and per-CPU state, about 400 uses | legal by value. 9 borrows of plain fields become illegal: 5 in `exception_evidence.tkb` (3467, 3468, 3506, 3573, 4013) and 4 probe traces in `process.tkb` (12962, 13538, 13588, 13804). They need the claim token of P3 |
+| Scheduler and per-CPU state, about 400 uses | legal by value. 9 borrows of plain fields were illegal, 5 in `exception_evidence.tkb` and 4 probe traces in `process.tkb`. Since #2182 their buffers are in a `ClaimCell`, the claim of P3 |
 | Spinlock guards, 451 `guarded_ref` | legal. The compiler already refuses two slices of one guarded field in one call |
 | Process, pipe, socket and descriptor records | **not legal as written**; see below |
 | Page tables, 2 raw accesses in `mmu.tkb` | legal inside `unsafe`. The entry write is a plain 8-byte store and must become an indivisible one (D6) |
@@ -577,8 +578,8 @@ still let some programs through; they are in the issue tracker, not here.
 | S3 reused slots | enforced for the fields of a slot ([INIT_LIST.md](INIT_LIST.md)). Its padding is not followed | `lib/ir_init.ml`; Alcotest group `slot-init` |
 | S4 no duplicates | enforced after the mint. A second mint of the same `view` or guard compiles | #2136, #2137 |
 | no data race, in the region library itself | enforced for the slot words of a pool, which `region_unpin` and `region_retire` change without the pool's lock: every access is an acquire load, a release store or a compare-exchange, and the accessor that gives a plain pointer takes a header index only (`{0..<3}`). The first-chunk word is published with a release store, for the walk that takes no lock. `region_pool_lock_contended_hint` still reads the lock word plainly, as a count's hint that decides nothing | trusted; #2229, #953 |
-| P1 per-CPU by value | partly: a whole element cannot be passed to a function. A borrow of a field compiles, and can outlive the block | no issue yet |
-| P4 fields shared with a handler | not enforced: compiles without masking | no issue yet; #2138 covers plain globals |
+| P1, P2 per-CPU by value | enforced: a borrow of a plain field is rejected, in every form and inside `unsafe`; a cell is lent with `&` and not after its block. What a guard gives is not looked at (P3) | `lib/ir_per_cpu.ml`, `lib/ir_borrow.ml`; Alcotest group `per-cpu-borrow` |
+| P4 fields shared with a handler | not enforced: compiles without masking. On 2026-12-25 the QEMU kernel had 417 accesses; 74, to 27 fields of 8 stores, are not known to be masked and conflict with one that an `interrupt` function reaches | #2182; #2138 covers plain globals |
 | D1 `io` only for registers | an `io` type protects nothing, so S1 refuses the global where S1 is enforced | #2138 |
 | D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted; #2047, #2494 |
 | D6 page-table entries | trusted code | trusted |

@@ -10,7 +10,7 @@ let missing_errors = List.map (fun (what, { Ir_lower.construct; at }) ->
 (* [guards] is what Ir_guards.check found in the program. *)
 let errors ~guards program =
   List.sort_uniq compare (Ir_ownership.errors program @ Ir_borrow.errors ~changes:guards.Ir_guards.changes program
-    @ Ir_guards.errors guards @ Ir_init.errors program)
+    @ Ir_guards.errors guards @ Ir_init.errors program @ Ir_per_cpu.errors program)
 
 let reject = function
   | [] -> ()

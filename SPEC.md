@@ -2954,6 +2954,18 @@ fn handoff_take(cpu: CpuHere) -> Place(exists page: usize. PageOwner[page]) {
   place rules then apply to `g[a].field` as to any container.
   The name `g` alone, `&g` and a slice of `g` reach every CPU's element, so
   they are rejected too.
+- A plain field of an element is read and written by value:
+  `store[cpu].count = store[cpu].count + 1;`. A reference, a pointer or a slice
+  into one is an error, also for one call and inside `unsafe`: an interrupt
+  handler, or a second `preempt_off` inside the first, has the same element,
+  so no borrow of it is exclusive (GitHub issue #2182).
+- A cell is borrowed with `&`: an `AtomicWord`, a struct or an array of cells,
+  such as a lock, and a struct whose other fields are all `guarded_by` a cell
+  beside them. The borrow ends with the block, or the parameter, that supplied
+  the CPU. What a guard gives (`guarded_ref`, a function that returns
+  `&guarded_ref(g, r.f)`, a place) may be used in place while the guard is
+  held. So a large buffer goes behind a claim: `ClaimCell(T)` of
+  `kernel/lib/claim_cell.tkb` in the kernel.
 - The authority is never stored: a global, a struct field, a variant payload
   or a place cannot hold one, and neither can a local of a generic variant type
   such as `Maybe(CpuHere)`. It lives in locals, parameters and returns
@@ -6139,9 +6151,12 @@ For an unusually large record, use
 storage explicitly. All three operands must be direct addresses of records
 of the same publication type, rooted in three distinct by-value storage
 bindings. Field access through ordinary records and indexing fixed arrays
-preserve the root. Raw or borrowed references, slices, returned places,
-and multiple fields or elements of one root cannot establish this
-separation. The destination has the same guarantees as in the two-argument
+preserve the root. Instead, an operand may be a field of the struct that a
+`&mut` binding refers to. It is separate from another field of the same
+struct through the same binding, and from a variable that is only a record or
+an array of records (GitHub issue #2182). Other references, raw pointers,
+slices, returned places, and two fields or elements of one variable cannot
+establish this separation. The destination has the same guarantees as in the two-argument
 form. The scratch payload may be overwritten even when the copy returns
 zero. If the first sequence load was nonzero, the operation clears the
 scratch publication word before writing the payload, so a touched scratch
