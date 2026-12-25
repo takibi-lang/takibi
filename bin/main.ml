@@ -621,7 +621,8 @@ let () =
     enter "policy";
     (* GitHub issue #2138: every mutable global states what protects it. No
        flag turns this off. It also accepts the `unsafe` around a global of
-       that kind as necessary. The in-process compiler tests stop before it. *)
+       that kind as necessary. The in-process compiler tests apply it in
+       test/test_takibi.ml (hold_to_global_rule). *)
     (let errors = Global_protection.errors source_prog in
      if errors <> [] then begin
        List.iter (fun (loc, message) -> report_error loc message) errors;

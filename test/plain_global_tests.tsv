@@ -1,0 +1,3894 @@
+# The tests of test/test_takibi.ml with a mutable global that nothing protects
+# (GitHub issue #2138). Columns: how many of the test's programs with such a
+# global the type checker accepts, how many it refuses for another error, and
+# the test's name. The list only shrinks: `make test` refuses a row that does
+# not fit its test, and scripts/check_plain_global_tests.py a new row or a
+# larger number. When a test is converted, delete its row or lower its number.
+# The empty line after each row stays: two branches that delete neighbouring
+# rows then merge without a conflict.
+
+1	0	#1279: a global still indexes
+
+1	0	#1714/#1715: a mutable global is not narrowed: a call writes it, a pointer parameter writes it, and a shadow does not hide it
+
+1	6	#1714/#2087: a lock identity ends when its index can be written unnamed
+
+1	3	#1714/#2097: a place known empty through an accessor ends when an argument is written
+
+1	0	#1714: `&s` before the branch, slice length form: a callee stores a shorter slice
+
+1	0	#1714: `&v` before the branch, index form: a store through the pointer leaves no range on v
+
+1	0	#1714: `&v` inside the condition itself ends the fact too
+
+1	0	#1714: a callee writes the index and the divisor through the earlier pointer
+
+1	0	#1714: a copy taken before the check keeps all three facts
+
+1	0	#1714: a local that shares a mutable global's name is still narrowed
+
+0	1	#1714: a mutable global is no subslice bound
+
+0	1	#1714: a mutable global slice keeps no minimum length for an argument
+
+1	0	#1714: a mutable global whose address this function took is not narrowed
+
+1	2	#1714: a scratch element's facts end when its selector can be written through a pointer
+
+1	0	#1714: a while condition gives its body none of the three facts
+
+1	0	#1714: the fallthrough of an early-return guard keeps none of the three facts
+
+1	0	#1714: the right operand of && and || gets none of the three facts
+
+1	0	#1744 control: a condition borrows
+
+1	1	#1744: a condition consumes a handle
+
+1	1	#1744: a condition consumes a view
+
+1	1	#1744: a condition consumes an indexed owner
+
+1	1	#1745: given away through a pointer, then again
+
+1	0	#1746 control: consumed, then assigned
+
+1	1	#1746: a must_use value
+
+1	1	#1746: for
+
+1	1	#1746: for over a slice
+
+1	1	#1746: while
+
+1	0	#1748 control: used in the same turn, before the release
+
+1	0	#1748 control: used until the turn that releases the owner and leaves
+
+1	1	#1748: a slice from a loop's owner is used after the loop
+
+1	1	#1748: a slice from a loop's owner is used in the next turn
+
+2	0	#1748: a slice of an earlier turn's owner
+
+0	1	#1749: a call to a private function after a block with its name is refused
+
+0	1	#1750: a write to a private global after a block with its name is refused
+
+0	1	#1751: a count held in a local is refused
+
+0	1	#1751: a count under n >= 64 is refused
+
+0	1	#1751: a count under the else branch of n < 64 is refused
+
+1	0	#1779 control: the witness is held
+
+1	1	#1779: the same in a loop
+
+1	1	#1779: the witness's local holds another witness
+
+0	1	#2019: the right side of && moves a selector
+
+1	0	#2040: copy in block
+
+0	1	#2040: leak_pointer
+
+0	1	#2040: leak_variant
+
+0	1	#2040: nested variant
+
+1	0	#2040: plain
+
+0	1	#2074: void as a global
+
+0	1	#2085: leak
+
+0	1	#2085: leak_linear
+
+1	0	#2085: local use
+
+1	0	#2085: local use linear
+
+0	1	#2085: slice of a sub-range
+
+0	1	#2085: store
+
+1	0	#2088 control: a wildcard for a payload that is no owner
+
+1	0	#2088 control: only a case without an owner is left
+
+1	0	#2088 control: the payload is bound
+
+1	1	#2088: a wildcard arm hides an owner
+
+0	1	#2104: a copy of a global struct
+
+0	1	#2104: a copy of a referenced struct
+
+0	1	#2104: a field of a field twice
+
+0	1	#2104: a field of a global
+
+0	1	#2104: a global
+
+0	1	#2104: a global once
+
+0	1	#2104: a literal
+
+0	1	#2104: a struct by value
+
+0	1	#2104: a struct copy
+
+0	1	#2104: an element of a global
+
+0	1	#2104: an element of a slice
+
+1	0	#2104: control: a field of a field
+
+1	0	#2104: control: a parameter and a local
+
+1	0	#2104: control: a plain field beside it
+
+1	0	#2104: control: lent from memory
+
+1	0	#2104: control: stored and dropped
+
+0	1	#2104: from global to global
+
+0	1	#2104: returned from a global
+
+0	1	#2104: through a mutable reference
+
+0	1	#2104: through a raw pointer
+
+0	1	#2104: through a reference
+
+0	1	#2108: a hidden preemption owner is held is refused
+
+1	0	#2135: a write under a guard is no write through a shared borrow
+
+1	0	#2136 control: the call is lent another owner
+
+1	0	#2136 control: the guard ends first
+
+1	0	#2136 control: the guard is given back after the call
+
+1	0	#2136 control: the owner is consumed after the call
+
+1	0	#2136: an authority ends before its guard
+
+1	0	#2136: an operand consumes the guard of a slice
+
+1	0	#2136: one call is lent an owner and consumes it
+
+1	1	#2143: a field of what an owner gives
+
+1	1	#2143: a reborrow of what an owner gives
+
+1	1	#2143: an element of what an owner gives
+
+0	1	#2143: kept
+
+0	1	#2143: kept direct
+
+0	1	#2143: kept via local
+
+0	1	#2157: a local is no DMA buffer by a global's alignment
+
+0	1	#2157: alignment is the binding's own is refused
+
+1	0	#2162: a file's own overload, though another file has a private one
+
+0	1	#2162: a private overload beside a public one of another file
+
+0	1	#2187: address
+
+0	1	#2187: by_copy
+
+0	1	#2187: by_fill
+
+0	1	#2187: by_loop
+
+0	1	#2187: by_name
+
+0	1	#2187: by_slice
+
+1	0	#2187: see
+
+0	1	#2188: array
+
+0	1	#2188: cpu_kept
+
+1	0	#2188: field to helper in block
+
+0	1	#2188: leak out param
+
+0	1	#2188: slot_kept
+
+0	1	#2202: a generic argument
+
+0	1	#2202: a generic argument in sizeof
+
+1	0	#2202: a generic argument of the file itself
+
+0	1	#2202: a slot of vector_table
+
+1	0	#2202: public names in the same places
+
+0	1	#2202: the after_switch of exception_restore
+
+0	1	#2202: the before of exception_entry
+
+0	1	#2202: the dispatch of exception_entry
+
+0	1	#2202: the lock of guarded_by
+
+0	1	#2202: the stack_guard_handler of exception_entry
+
+0	1	#2202: the stride of owned_by
+
+0	1	#2235: a field
+
+0	1	#2235: a field of a field
+
+0	1	#2235: a field, added to
+
+1	0	#2235: a local of the same name
+
+0	1	#2235: a loop binding
+
+1	0	#2235: a mutable global
+
+1	0	#2235: a mutable pattern binding
+
+1	0	#2235: a parameter
+
+0	1	#2235: a part
+
+0	1	#2235: a pattern binding
+
+0	1	#2235: a slice
+
+0	1	#2235: an address
+
+0	1	#2235: an array as a pointer
+
+0	1	#2235: an element
+
+0	1	#2235: an exclusive reference
+
+1	0	#2235: behind an immutable pointer
+
+1	0	#2235: read
+
+0	1	#2235: the address in a pattern binding
+
+0	1	#2241: elements that are no_copy
+
+0	1	#2241: elements that contain one
+
+0	1	#2241: elements with a guarded field
+
+1	0	#2241: ordinary elements
+
+0	1	#2243: a refined field of a fresh slot is refused
+
+1	0	#2245: both paths
+
+0	1	#2245: join global
+
+0	1	#2245: join local
+
+0	1	#2245: join other way
+
+0	1	#2245: loop
+
+1	0	#2249 control: one accessor
+
+1	0	#2249: a put through another accessor
+
+1	0	#2249: two parameters name one owner
+
+1	0	#2251 control: a callee that lends each alone
+
+1	0	#2251 control: one array and another struct
+
+1	0	#2251 control: two arrays
+
+0	1	#2251: a struct and the array in it
+
+0	1	#2251: an extern function
+
+0	1	#2251: an owner's array
+
+0	1	#2251: both parameters
+
+0	1	#2251: forwarded
+
+0	1	#2251: forwarded by one parameter
+
+0	1	#2251: the array in a struct twice
+
+1	0	#2268: the body makes what the condition consumes
+
+0	1	#2269: a field of an element, the index sets the slice (elem) is refused
+
+0	1	#2269: a field of an element, the index sets the slice (load) is refused
+
+0	1	#2269: a field of an element, the index sets the slice (store) is refused
+
+1	0	#2269: the slice set by an earlier statement needs no check
+
+1	0	#2271: part of an element of a set slice needs no check
+
+1	0	#2271: part of an element of an array needs no check
+
+0	1	#2271: part of an element of an unset slice (branch) is refused
+
+0	1	#2271: part of an element of an unset slice (field) is refused
+
+0	1	#2271: part of an element of an unset slice (local) is refused
+
+0	1	#2271: part of an element of an unset slice (value) is refused
+
+0	1	#2271: part of an element of an unset slice (y2) is refused
+
+0	1	#2271: part of an element of an unset slice (zero) is refused
+
+1	0	#2275: a result that is no number
+
+0	1	#2277: field of global
+
+0	1	#2277: frame
+
+0	1	#2277: global
+
+0	1	#2283: a range of a scratch array is one part only
+
+0	1	#2283: a range of a struct seen as bytes is one part only
+
+1	0	#2283: a range over storage that was cleared before is accepted
+
+0	1	#2283: a range passed on by an output is one part only
+
+0	1	#2283: a range under a condition is one part only
+
+0	1	#2284: back
+
+1	0	#2284: back without write
+
+0	1	#2284: place
+
+0	1	#2284: write first
+
+0	1	#2285: a loop body leaves padding undefined
+
+0	1	#2285: a loop body two steps away leaves padding undefined
+
+0	1	#2285: a loop left by break leaves padding undefined
+
+0	1	#2285: a while body leaves padding undefined
+
+0	1	#2285: the iteration before leaves padding undefined
+
+0	1	#2285: the right side of && leaves padding undefined
+
+0	1	#2285: the right side of || leaves padding undefined
+
+0	1	#2286: a kept result after a call leaves padding undefined
+
+0	1	#2286: a kept result after an assignment leaves padding undefined
+
+1	0	#2286: a kept result with nothing after it keeps padding
+
+1	0	#2286: the fields of a kept result stay, which keeps padding
+
+0	1	#2287: a call of a function value leaves padding undefined
+
+0	1	#2287: a call with a local pointer leaves padding undefined
+
+0	1	#2287: a call with a local reference leaves padding undefined
+
+0	1	#2287: a call with a mutable slice leaves padding undefined
+
+0	1	#2287: a call with a pointer to the place leaves padding undefined
+
+0	1	#2287: a call with one element leaves padding undefined
+
+1	0	#2287: a callee that writes another global keeps padding
+
+0	1	#2287: a callee that writes the scratch global leaves padding undefined
+
+1	0	#2287: a field store through a reference keeps padding
+
+1	0	#2287: a pointer to a scalar keeps padding
+
+1	0	#2287: a shared reference keeps padding
+
+0	1	#2287: a store into a field of an element leaves padding undefined
+
+0	1	#2287: a store through a reference leaves padding undefined
+
+1	0	#2287: a store to a global struct keeps padding
+
+0	1	#2291: base
+
+0	1	#2291: global
+
+0	1	#2291: global slice
+
+0	1	#2291: global struct
+
+1	0	#2291: let c = cur
+
+0	1	#2291: local struct
+
+1	0	#2291: no write
+
+0	1	#2291: raw pointer
+
+0	1	#2291: sets(&s)
+
+0	1	#2291: shadow
+
+0	1	#2293: the place after a tuple took the index's name is refused
+
+1	0	#2296: a callee reads through a field
+
+1	0	#2296: a callee writes through a field
+
+1	0	#2296: an accessor gives the slice
+
+1	0	#2296: control: the slice is not used again
+
+1	0	#2296: the struct and its slice in one call
+
+1	0	#2296: the struct is passed by value
+
+1	0	#2297: 23 parts
+
+1	0	#2297: 24 parts
+
+1	0	#2297: control: 23 parts, another range
+
+1	0	#2297: more parts
+
+0	1	#2302: a private global copied by an initializer
+
+1	0	#2302: a public global copied by an initializer
+
+0	1	#2302: a scalar constant copied by a global's initializer
+
+1	0	#2302: the declaring file copies its own constant
+
+0	1	#2302: the same for a mutable global
+
+0	1	#2302: the same without a type
+
+1	0	#2306 control: matched
+
+1	0	#2306: a part of the value puts into the place
+
+1	0	#2306: field_put of a value made from the old one
+
+1	1	#2306: place_is_full with an index that gives up the guard
+
+1	0	#2306: the value fills the place
+
+1	0	#2306: the value takes the content out
+
+1	0	#2310 control: matched
+
+1	0	#2310 control: taken again
+
+1	0	#2310: a put under the guard's other name
+
+1	0	#2310: the guard changes in the arm of place_borrow
+
+1	0	#2310: the guard goes through a tuple
+
+1	0	#2310: the guard goes through a variant
+
+1	0	#2310: the guard is given up and taken again
+
+1	0	#2311 control: a global struct
+
+1	0	#2311 control: matched
+
+1	0	#2311: a global pointer changes in a call
+
+1	0	#2311: a global pointer is assigned
+
+1	0	#2311: an accessor reads a global
+
+1	0	#2311: place_borrow through a global pointer
+
+0	1	#2313: a plain slice parameter
+
+1	0	#2313: borrowed
+
+0	1	#2313: bound, used only under guard
+
+0	1	#2313: owning
+
+0	1	#2313: returned
+
+0	1	#2313: stored
+
+0	1	#2313: typed
+
+1	0	#2315: a fresh holder used whole
+
+1	1	#2315: a fresh holder, then a put
+
+1	1	#2323: a slice from a match payload is used after the arm
+
+0	1	#2323: an element is used after its place_borrow arm
+
+0	1	#2324: a field cast to a slice of a shared-borrowed owner cannot be returned is refused
+
+0	1	#2324: a local alias of such a slice of a shared-borrowed owner cannot be returned is refused
+
+1	0	#2324: a part of a stored slice can be returned
+
+1	0	#2324: a reference through borrow mut can be returned
+
+0	1	#2324: a reference to a field of a shared-borrowed owner cannot be returned is refused
+
+0	1	#2324: a slice of a field of a shared-borrowed owner cannot be returned is refused
+
+1	0	#2324: a slice stored in an array can be returned
+
+0	1	#2330: a match value's name is the old binding in the head is refused
+
+0	1	#2331: a block's name does not end a loan is refused
+
+1	0	#2332 control: taken and put back
+
+1	1	#2332: a field filled in a loop
+
+1	1	#2332: a field taken in a loop
+
+1	0	#2334 control: a take in each turn
+
+1	0	#2334 control: the condition takes before every put
+
+1	0	#2334 control: the displaced value is matched
+
+1	0	#2334: a put after a loop whose body fills the place
+
+1	0	#2334: a take in the bound of a for
+
+1	0	#2334: a take in the collection of a for-in
+
+1	0	#2334: a while is left after a put
+
+1	0	#2334: a while is left on one path after a put
+
+0	1	#2335: a match value's name does not end a loan early is refused
+
+0	1	#2337: a borrow mut parameter in an inferred function value (affine) is refused
+
+0	1	#2337: a borrow mut parameter in an inferred function value (mutf) is refused
+
+0	1	#2337: a borrow mut parameter in an inferred function value (store) is refused
+
+1	0	#2337: the direct call needs no check
+
+0	1	#2338: a handle in a struct
+
+0	1	#2338: a handle in an array
+
+0	1	#2338: a register is read
+
+0	1	#2338: a register is written
+
+0	1	#2338: an array of registers
+
+1	0	#2338: every path sets the handle
+
+1	0	#2338: handles that were set
+
+0	1	#2338: one path sets the handle
+
+0	1	#2342: a scratch array passed to zero_fill is one part only
+
+0	1	#2391: an aligned pointer
+
+1	0	#2391: control: a literal address
+
+1	0	#2391: control: a plain record
+
+1	0	#2391: control: marked
+
+1	0	#2391: control: the same record
+
+0	1	#2391: from another record
+
+0	1	#2391: from one protected record to another
+
+0	1	#2391: from the address of a variable
+
+0	1	#2391: guarded_by
+
+0	1	#2391: in a field
+
+0	1	#2391: in an array
+
+0	1	#2391: no_copy
+
+0	1	#2391: publish
+
+0	1	#2413: affine
+
+1	0	#2442: a call that stores another struct keeps padding
+
+0	1	#2442: a call that stores through a raw pointer to another struct leaves padding undefined
+
+0	1	#2442: a call with a struct that holds a slice of this one leaves padding undefined
+
+1	0	#2442: a slice of another struct keeps padding
+
+0	1	#2442: a store through a raw pointer to another struct leaves padding undefined
+
+0	1	#2442: a store through a reference to a part leaves padding undefined
+
+1	0	#2442: a store through a reference to another struct keeps padding
+
+1	0	#2442: a struct that has this one inside is larger than the local keeps padding
+
+1	0	#2442: the same store on one path keeps padding
+
+0	1	#2443: two bindings of one name are told apart by their lines
+
+0	1	#2443: two names need no line
+
+1	0	#2461: DMA without Zicbom
+
+0	1	#2461: a value parameter as a type
+
+0	1	#2463: base *io u32
+
+0	1	#2463: base *u8
+
+0	1	#2463: base J
+
+0	1	#2463: base N
+
+0	1	#2463: base S
+
+0	1	#2463: base []u8
+
+0	1	#2463: base [u8; 2]
+
+0	1	#2463: base bool
+
+0	1	#2463: base fn(u8) -> u8
+
+0	1	#2463: base void
+
+1	0	#2510 control: a call result that holds only a raw pointer
+
+1	0	#2510 control: a raw pointer is only listed
+
+1	0	#2510 control: two places that may overlap are only listed
+
+1	0	#2510: a callee writes the place
+
+1	0	#2510: two ranges that overlap
+
+0	1	#2522: a cast of a field
+
+0	1	#2522: a cast of an array
+
+0	1	#2522: a field
+
+0	1	#2522: a field behind *io, cast
+
+0	1	#2522: a field behind *io, range
+
+0	1	#2522: a function pointer
+
+0	1	#2522: a generic argument
+
+0	1	#2522: a global
+
+0	1	#2522: a local
+
+0	1	#2522: a loop
+
+0	1	#2522: a parameter
+
+0	1	#2522: a parameter with a least length
+
+0	1	#2522: a payload
+
+0	1	#2522: a range of a field
+
+0	1	#2522: a range of a pointer
+
+0	1	#2522: a range of an array
+
+0	1	#2522: a readonly parameter
+
+0	1	#2522: a register array of a handle, cast
+
+0	1	#2522: a register array of a handle, range
+
+0	1	#2522: a register array, cast
+
+0	1	#2522: a register array, range
+
+0	1	#2522: a result
+
+0	1	#2522: an element of a slice
+
+0	1	#2522: an extern parameter
+
+1	0	#2522: control: ordinary elements
+
+1	0	#2522: control: pointers to registers
+
+1	0	#2522: control: the bytes of an ordinary record
+
+0	1	#2522: sizeof
+
+0	1	#2522: the bytes of a record
+
+0	1	#2525: an array of a handle as a number
+
+0	1	#2525: an array of a handle does not decay
+
+0	1	#2525: the address of an element of a handle
+
+1	0	#731: publish tokens and region elements from checked places are not raw
+
+1	0	#807 a product just past the array still needs its check
+
+1	0	#807 a product of two ranges proves an index (usb_xhci shape)
+
+1	0	#807 a refined sum past its base's width keeps no range
+
+1	0	#807 a refined times-constant past its base's width keeps no range
+
+1	0	#935 a signed i8 Sub past its base keeps no range
+
+1	0	#935 a u16 range past 255 does not survive a truncating `as u8`
+
+1	0	#935 a u64 range past 2^32 does not survive a truncating `as i32`
+
+1	0	#935 an unsigned Sub that cannot go below zero keeps its range
+
+1	0	#935 max(a - b, 0) on usize does not prove an index (issue reproducer)
+
+1	0	#935 usize minus a constant past its lower bound keeps no range
+
+1	0	#935 zero minus a usize range keeps no range
+
+1	0	#952 a folded u64 quotient of an all-ones literal proves no index
+
+0	1	#956 a wrapping constant argument does not take a refined type unproven
+
+1	0	#961 a max literal operand is read at the result's base
+
+0	1	#961 an unannotated for bound is read at the counter's base
+
+1	0	#961 an unannotated for bound the base holds stays refined
+
+1	0	#964: a payload bound from an sret result and only read is read in the result slot, not copied
+
+0	1	&T is rejected as a global type
+
+1	0	&name is the global beside a local of that name
+
+1	0	&x on an align(N) global proves *align(N) T
+
+0	1	(*p).f
+
+1	0	*align(N) T subtypes into *align(K) T when K divides N
+
+1	0	*align(N) T widens to a plain *T with no unsafe
+
+0	1	*p
+
+1	0	--external-entry learns which contracts it would lose
+
+0	1	AtomicWord cannot supply an aligned raw pointer
+
+0	1	AtomicWord element is not a raw pointer
+
+1	0	B1 control: the place is read after the last use
+
+1	0	B1: the place is read while it is lent
+
+1	0	B2 control: a write after the last read
+
+1	0	B2 control: an atomic operation through a shared reference
+
+1	0	B2: a write to a frozen place
+
+0	3	B2: only a cell may be written through a shared reference
+
+1	0	B3 control: a borrow made again in each turn
+
+1	0	B3 control: a comparison of an address is no address
+
+1	0	B3 control: a loan_transfer that does
+
+1	0	B3 control: a loop that only reads
+
+1	0	B3 control: a number lends nothing
+
+1	0	B3 control: a parameter that is not only lent is stored
+
+1	0	B3 control: a scalar read from such a value is a copy
+
+1	1	B3 control: nothing uses the pointer
+
+1	0	B3 control: such a value is used before its owner ends
+
+1	0	B3 control: the authority is still there
+
+1	0	B3 control: the last use comes before the owner is consumed
+
+1	0	B3 control: the last use is before the owner gets another value
+
+1	0	B3 control: the last use is in the scope
+
+1	0	B3 control: the signature names the owner
+
+1	1	B3: a borrow parameter is returned
+
+1	1	B3: a borrow parameter is stored
+
+1	1	B3: a loan_transfer that does not use its source
+
+1	0	B3: a loop over a slice lends it to the end
+
+1	0	B3: a pointer after the scope of its affine authority
+
+1	1	B3: a pointer from a local affine authority is returned
+
+1	1	B3: a pointer from an authority without a name
+
+1	1	B3: a pointer from an owner is returned without `@`
+
+1	1	B3: a pointer from an owner is stored
+
+1	1	B3: a pointer is used after its owner was consumed
+
+1	1	B3: a span is used after the memory's owner was consumed
+
+1	0	B3: a use in a later turn of a loop
+
+1	1	B3: a value without a pointer that the signature ties to its owner
+
+1	1	B3: an address kept as a number
+
+1	1	B3: an affine authority's scope ends (#2487)
+
+1	1	B3: the owner gets another value
+
+1	1	B3: the pointer came from an owner in a field of the consumed one
+
+1	1	B3: the same after the owner was moved
+
+1	1	B3: the same through a loan_transfer
+
+1	0	B4 control: the reborrow is used first
+
+1	0	B4: the source is used before the last use of its reborrow
+
+1	0	B5, 1 control: different constant indices
+
+1	0	B5, 1: one constant index twice
+
+1	0	B5, 1: two indices that are not constants
+
+1	0	B5, 2 control: different fields
+
+1	0	B5, 2: one field twice
+
+1	0	B5, 3 control: an index into the first of two constant ranges
+
+1	0	B5, 3 control: constant ranges that do not
+
+1	0	B5, 3: an index into the first of two ranges that overlap
+
+1	0	B5, 3: constant ranges that overlap
+
+1	0	B5, 4 control: a split at a shared boundary
+
+1	0	B5, 4: a split at two boundaries
+
+1	0	B6 control: one place shared twice
+
+1	0	B6 control: two owners
+
+1	0	B6 control: two places
+
+1	0	B6: one buffer as []const u8 and []u8
+
+1	1	B6: one owner as borrow and as sink
+
+1	0	B6: one place as shared and as exclusive
+
+1	0	B6: one place as two exclusive arguments
+
+1	0	B7 control: a slice from a global alone
+
+1	0	B7: a slice from a global with another borrow
+
+1	0	B8: a write through a shared borrow
+
+1	0	B9 control: guarded_ref of two fields
+
+1	0	B9 control: one after the other
+
+1	0	B9 control: owners with different constant indices
+
+1	0	B9 control: the owner is given to a call after the last use
+
+1	0	B9 control: the record ends after the last use
+
+1	0	B9 control: two raw pointers from one owner
+
+1	1	B9: a call that is not known
+
+1	1	B9: a record ends while a part of a lent slice is used
+
+1	1	B9: a record ends while an alias of a lent raw pointer is used
+
+1	1	B9: a record ends while an alias of a lent slice is used
+
+1	1	B9: a record ends while an element of a slot is used
+
+1	0	B9: a view, and a callee that uses the same record
+
+1	0	B9: a view, and its owner given to a call
+
+1	1	B9: a witness changes while what it gave is used
+
+1	1	B9: another owner's record ends
+
+1	0	B9: guarded_ref, and a callee that uses the field
+
+1	1	B9: the call that ends a record is given a pointer that may be into it
+
+1	1	B9: the same in a callee's callee
+
+1	0	B9: two records from one owner
+
+0	1	CPU authority cannot be kept in a global
+
+0	1	CPU bounds are enforced
+
+0	1	Calls with scalar arguments may still mutate reachable storage
+
+1	0	DMA RX alignment follows the target and exposes DMA_CACHE_LINE
+
+3	4	DMA RX fixed array range cannot exceed its allocation
+
+1	0	DWARF debug info (-g): a stable_replace() result's un-normalized variant-named local type produces no typeless local-variable metadata
+
+1	0	DWARF debug info (-g): attaching a DISubprogram plus a per-statement DILocation still produces IR that LLVM's verifier accepts, across nested If/While bodies (regression coverage for the -g flag)
+
+0	1	Different return origins remain unknown
+
+1	0	Direct writes through a returned global slice retain frame requirements
+
+1	0	E1: a slice base is loaded before its index
+
+1	0	E2: the target's parts, the value, then the store
+
+1	0	E3: op= evaluates its target twice
+
+1	0	E4 control: later arguments that only read
+
+1	0	E4: a callee writes the reserved global
+
+1	0	E4: a later argument writes the reserved place
+
+1	0	E4: an argument that writes what is reserved
+
+1	0	E4: reserve, evaluate the rest, activate, call
+
+1	0	Explicit external entry cannot erase inferred separation
+
+1	0	F5 control: a callee or an extern that only borrows
+
+1	0	F5 control: a slice of a global is stored in a global
+
+1	0	F5 control: a slice of what the caller lent is returned
+
+1	1	F5: a callee's callee keeps a pointer to a local
+
+1	1	F5: a slice of a local is returned
+
+1	1	F5: a slice of a local is stored in a global
+
+1	1	F5: a slice of a parameter's own copy is returned
+
+1	1	F5: an extern can keep a pointer to a local
+
+0	1	Function values cannot erase inferred separation
+
+1	0	GitHub issue #79: a refined `io` global (the common_stm32/uart.tkb ring-buffer idiom, `let mut head: io {0..<128 as usize};`) keeps its proven range across a read into a local, so `buf[head]` proves clean with zero trap sites -- regression for the real bug found while applying the trap-site rejection to every example: an UNREFINED `io usize` global has every WRITE site going through `% 128` (so the value is always in range at runtime) but loses that invariant at every READ site, since a bare usize global carries no memory of the range its writers respect. Fixed in the application code by refining the global's own declared type, not by changing the compiler -- this test exists so the underlying mechanism (a refined io global's read upgrading a local let's range, the same rule issue #77's Pass 2 fix relies on for plain globals) has its own regression coverage, independent of any example rebuild finding it by accident
+
+0	1	Global byte array copy does not initialize a longer destination
+
+1	0	Global byte array copy retains its exact source length
+
+0	1	I/O spans cannot hide source-owner release through a slice alias
+
+1	0	Inferred separation permits a fresh-local public wrapper
+
+1	0	LLVM emits scalar stores without aggregate loads
+
+1	0	Mul's constant-multiplier detection resolves a Const_env-named global (`idx * RX_BUF_SIZE`), not just a bare IntLit token -- found while removing net_rx_frame's unsafe (see CLAUDE.md's P4c section): the literal-vs-named-constant distinction is invisible in ordinary code, so this gap silently blocked the exact same idiom Mul already supported for a literal multiplier
+
+1	0	Named global writes infer a parameter separation requirement
+
+1	0	Named global writes preserve fresh local linked storage
+
+0	1	Opaque external calls still invalidate linked frames
+
+1	0	RISC-V 32 control: constant ranges that do not
+
+1	0	RISC-V 32: a local reborrow
+
+1	0	RISC-V 32: constant ranges that overlap
+
+1	0	RPi5 CPU_ON consumes the reservation
+
+0	1	Rebound slices cannot keep an earlier global origin
+
+1	0	Refinement Numerical Type: an if-narrowed u64 variable proves an array index with zero trap sites (regression for is_unsigned/canon_ty/narrowing all correctly recursing into a refined type's own base instead of assuming i32)
+
+1	0	Refinement Numerical Type: min(u64_val, LITERAL) still proves an array index against a smaller buffer than u64's own range would otherwise allow, i.e. the base-type generalization didn't regress min/max's clamping proof itself, just widened which base types it accepts
+
+1	0	Returned global slice writes preserve independent link storage
+
+1	0	Returned slice helpers compose global origin
+
+0	1	Scratch selectors are not independent named global objects
+
+1	0	Slice 1 ABI: static indices erase while the runtime index stays in the aggregate
+
+1	0	Slice 1: indexed linear owner carries the range-proven runtime index
+
+1	0	Slice 6 ABI: a singleton preserves its refined range for array bounds
+
+0	1	Slice 6: indexed views remain excluded from runtime storage
+
+1	0	StopCell is set under a borrowed machine stop
+
+0	1	StopCell set rejects a stop of another domain
+
+0	1	StopCell set without a machine stop does not compile
+
+0	1	StopCell's value is private to its file
+
+1	0	a Place payload with nested existentials can be put back
+
+1	4	a TRB takes an address or a packet, not a number for an address
+
+0	1	a `fn` sharing a name with an already-defined global `let` is rejected too (fn AFTER let -- the other ordering)
+
+0	1	a bare addr static named like a global is refused
+
+1	0	a binding of the body is accepted
+
+0	1	a boot-once write after the phase ends is refused
+
+1	0	a borrow that outlives its owner is refused
+
+1	1	a borrowed parameter is given away
+
+0	1	a branded stable cell cannot be copied
+
+0	1	a branded stable cell's field cannot bypass exchange
+
+1	0	a call narrowed by a cast in the middle keeps its check
+
+0	2	a call through a parameter, a local, a global or a payload (#2340)
+
+1	1	a call through a pointer may destroy it
+
+1	0	a call times 256 narrowed to a divisor keeps its check
+
+0	1	a callee that reads a field is refused
+
+1	0	a callee that reads a field that is written is accepted
+
+1	0	a callee writes a global that is lent
+
+1	0	a callee's callee writes another element than the caller's index names
+
+0	8	a cast cannot state a static index (#2352)
+
+1	0	a cast operand of literals is computed at the target (#1716)
+
+1	0	a change after the witness has ended is accepted
+
+1	0	a claim in unsafe is accepted
+
+1	0	a cleared slot that comes back from a callee is accepted
+
+0	1	a compound assignment to p.f
+
+0	1	a compound assignment to p[i]
+
+0	1	a concrete global address is not an integer index
+
+1	0	a concrete indexed Cell can be a generic pool payload
+
+0	1	a condition on the global itself, with its reason, is refused
+
+1	0	a condition that changes what it tested: if (#2015)
+
+1	0	a consumed affine binding may be reinitialized
+
+0	1	a contract the type cannot state is refused
+
+0	1	a copy is a move, not a second slot
+
+1	0	a copy of a counter as u16be is accepted
+
+1	0	a counted loop over the array is accepted
+
+1	0	a counter that hides a loan is accepted
+
+1	0	a dereference narrowed by a cast in the middle keeps its check
+
+1	0	a dereference times 256 narrowed to a divisor keeps its check
+
+0	1	a destructor cannot take a live loan as another argument
+
+1	0	a fact that a call made false (#1715)
+
+1	0	a fact that a store through an earlier pointer made false (#1714)
+
+1	0	a field narrowed by a cast in the middle keeps its check
+
+0	1	a field of an element of an array field
+
+0	46	a field refuses a number
+
+0	116	a field refuses every other bus and the other half
+
+22	0	a field takes the word its maker gives
+
+1	0	a field that both paths write is accepted
+
+0	1	a field that guards nothing
+
+1	0	a field that is written is accepted
+
+0	1	a field that only one path writes is refused
+
+0	1	a field through a local reference is refused
+
+0	1	a field through region_slot_at is refused
+
+1	0	a field times 256 narrowed to a divisor keeps its check
+
+0	1	a fixed global brand is not freshened at a call
+
+0	1	a function pointer called while a guard argument waits
+
+0	1	a function that returns with IRQs masked is refused
+
+1	0	a function's name is the first value, declared before or after
+
+1	0	a generic function call infers BOTH its type parameter and its value parameter from a bare pointer argument's own declared type, with no explicit arguments at the call site (const generics)
+
+0	1	a generic function's instance
+
+1	0	a generic struct field's array size may be a symbolic arithmetic expression over its own value parameter (`N + 1`), resolved once N is bound (const generics)
+
+0	1	a global `let` sharing a name with an already-defined `fn` is rejected (let AFTER fn)
+
+0	1	a global beside a generic function (#2400)
+
+0	1	a global lock does not make `&` to the struct writable
+
+0	1	a global lock: a guarded struct is still not copied
+
+1	0	a global that names a mutable or a later one is the program's error
+
+1	0	a global without a form for its value is a gap
+
+1	0	a global's pointer inside a returned variant is accepted
+
+0	1	a guard in a place is refused
+
+0	1	a guard or a handle, guarded compound
+
+0	1	a guard or a handle, guarded copy
+
+0	1	a guard or a handle, guarded elem index
+
+0	1	a guard or a handle, guarded elem read
+
+0	1	a guard or a handle, guarded elem store
+
+0	1	a guard or a handle, guarded for
+
+0	1	a guard or a handle, guarded slice release
+
+0	1	a guard or a handle, guarded slice sink
+
+0	1	a guard or a handle, guarded store
+
+0	1	a guard or a handle, handle arg
+
+0	1	a guard or a handle, handle outer nested
+
+0	1	a guard or a handle, handle temp
+
+0	1	a guard or a handle, handle witness gone
+
+0	1	a guard or a handle, irq released by arg
+
+0	1	a guard or a handle, owned compound
+
+0	1	a guard or a handle, owned store
+
+0	1	a guard or a handle, place put release
+
+0	1	a guard that the function took itself
+
+0	1	a guard's type without a clause holds the lock, not the struct
+
+1	1	a guarded field after its guard is gone
+
+1	1	a guarded place used after the guard is given up (#1778)
+
+1	1	a handle destroyed in the turn before
+
+1	1	a handle that got another field is another handle
+
+1	1	a handle whose witness is given away
+
+1	1	a handle without a witness
+
+0	1	a hidden guard bound under a name (#2304) is refused
+
+0	1	a hidden guard passed under a name is refused
+
+0	1	a hidden guard returned under a name is refused
+
+1	0	a hidden guard that stays hidden is accepted
+
+1	0	a hidden value kept across iterations is accepted
+
+0	4	a kinded or non-plain variant stays rejected in owned fields, payloads and globals (issue #896)
+
+0	1	a later value that does not fit an inferred row is refused
+
+0	1	a let of the iteration before (#2084) is refused
+
+0	1	a linear handle result is refused
+
+0	1	a literal as a private handle (#2147) is refused
+
+0	1	a literal bound as a private handle is refused
+
+0	1	a literal in another file is refused
+
+1	0	a literal through i8 keeps its check
+
+1	0	a loan of an erased witness ends with its last use
+
+0	1	a loan of an erased witness that is used after the change
+
+1	0	a local pointer is assigned
+
+1	0	a local pointer that stays
+
+1	0	a local read after its function returned
+
+0	1	a local shadow is not the global pool's address
+
+0	1	a local shadowing a global constant is rejected (Const_env resolves names with no scope info, so shadowing would let `for i in 0..<N` refine against the global's value while looping to the local's)
+
+0	1	a local that has the name of the guard
+
+0	1	a lock taken by an argument while a guard argument waits
+
+1	0	a loop is left while an outer owner is held
+
+0	1	a loop over a part is refused
+
+0	1	a loop that also moves its counter is refused
+
+1	0	a loop that clears the bytes again keeps padding
+
+0	1	a loop that skips an element is refused
+
+0	1	a loop that starts at one is refused
+
+0	1	a loop that starts at two is refused
+
+0	1	a loop that stops early is refused
+
+1	0	a loop that stores fields keeps padding
+
+1	0	a loop with a struct of its own keeps padding
+
+0	1	a mark around the struct only
+
+1	0	a mask with the literal on the left as u32be is accepted
+
+1	0	a masked call through a known row is accepted
+
+1	0	a named guard that becomes hidden is accepted
+
+1	0	a named guard under its name is accepted
+
+0	1	a nested field
+
+0	1	a nested struct with one field written is refused
+
+0	1	a new guard in a place is refused
+
+0	1	a non-terminating branch still shares consumption with what follows
+
+0	1	a null assignment is refused
+
+0	1	a null global is refused
+
+1	1	a parameter lost at a return
+
+0	1	a parameter with a hidden part and another value is refused
+
+1	0	a parameter with a hidden part is accepted
+
+0	1	a part of the array cleared is refused
+
+0	1	a pending argument loan blocks a later argument destructor
+
+1	0	a pending loan allows a directly known different record
+
+1	0	a place operation is one exchange under its guard
+
+0	1	a place taken by an argument may be filled by the callee
+
+1	0	a plain variant is accepted in an owned field, a payload and a global (issue #896)
+
+1	0	a pointer named before the loop is accepted
+
+0	1	a pointer that a call returns
+
+1	0	a pointer that leaves the element it borrows
+
+0	1	a private function of another file is refused
+
+1	0	a private global brand survives generic substitution into another file
+
+0	1	a private handle read through a field (#2328) is refused
+
+0	1	a private one of another file is refused
+
+1	0	a product inside a cast needs no check
+
+1	0	a product that wraps keeps its check
+
+1	0	a protocol's witness is discarded, then used
+
+1	1	a publish token is lost
+
+1	0	a put at another constant index
+
+1	0	a put in each turn
+
+1	0	a put on one path
+
+1	0	a put through an index into a part of the array
+
+0	1	a raw pointer argument is refused
+
+0	1	a raw pointer as the result
+
+0	1	a raw pointer in a global
+
+1	0	a raw pointer to an element is a borrow (#2414)
+
+0	1	a readonly view of an array of another width is refused
+
+0	1	a reference argument is refused
+
+1	0	a reference that a guard lends
+
+1	0	a register has rules of its own
+
+1	0	a renamed local that hides a loan is accepted
+
+1	0	a report names the instruction and the callers
+
+1	0	a result that keeps the argument's identity is accepted
+
+1	0	a result under its written type is accepted
+
+1	0	a right operand without effect keeps padding
+
+0	1	a safe pointer cast cannot change a Cell brand
+
+1	0	a second binding in a block has none of the outer one's facts (2 sites)
+
+1	0	a second binding in a block leaves the outer one's facts (0 sites)
+
+1	0	a second binding in a block leaves the parameter's static
+
+1	0	a second check changes no answer
+
+0	1	a second result while the first is used
+
+1	0	a shared reference to the place
+
+1	0	a signed value is sign-extended, an unsigned one is not (#1753)
+
+1	0	a slice kept from an earlier turn's owner (#1748)
+
+8	0	a slice payload keeps its length check
+
+8	0	a slice payload with a minimum needs none
+
+1	1	a slice taken from before its bound sets it (#2256)
+
+0	1	a slice used after a loop that consumed its owner
+
+0	1	a slice used in the turn after its owner went away
+
+1	1	a slice whose bound releases its owner (#2257)
+
+0	1	a slot from a function that allocates it is refused
+
+0	1	a slot given as it is is refused
+
+0	1	a slot held as it is is refused
+
+0	1	a slot of a table is refused
+
+0	1	a slot of the second turn of a loop is refused
+
+1	0	a slot that a callee clears is accepted
+
+0	1	a slot that a callee may clear is refused
+
+1	0	a slot that a callee of a callee clears is accepted
+
+0	1	a slot that comes back from a callee is refused
+
+1	0	a slot that is abandoned as it is is accepted
+
+1	0	a slot that is freed as it is is accepted
+
+1	0	a slot that is taken out again is accepted
+
+1	0	a slot whose record is cleared is accepted
+
+0	1	a slot zeroed in a loop is refused
+
+0	1	a slot zeroed on one path is refused
+
+10	0	a snapshot's entry, with both read orders
+
+0	1	a stack pointer inside a returned variant is refused
+
+0	1	a stack slice out of two variants (#2089) is refused
+
+0	1	a static address cannot name a function
+
+1	1	a stop excuses no second use
+
+1	1	a store into an owner that is gone
+
+1	1	a store whose value releases the owner (#2184)
+
+0	1	a struct field that is not an array is still not a slice source, and the error still names the unsafe escape hatch (issue #372)
+
+0	1	a struct literal assigned to an array element is rejected (issue #722)
+
+0	1	a struct that was lent for the call only
+
+1	0	a subslice after an early return is accepted
+
+0	1	a subslice beyond the array is refused
+
+1	0	a subslice from a refined parameter is accepted
+
+0	1	a subslice from a written variable is refused
+
+1	0	a subslice under two conditions is accepted
+
+1	0	a subslice up to a refined parameter is accepted
+
+0	1	a terminal stop consumption under a live native inspection
+
+1	0	a u16 counter as u16be is accepted
+
+0	1	a u32 counter as u16be is refused
+
+1	0	a u32 counter as u32be is accepted
+
+0	1	a u8 mask as u16be is refused
+
+0	1	a user type named like a pin gains no independent lifetime
+
+1	1	a value given away twice (#1745)
+
+1	0	a variant carrying &T is the accepted way to say absent (issue #659)
+
+0	1	a volatile Cell pointer cannot change brand on return to plain
+
+1	0	a volatile Cell pointer preserves an unchanged brand
+
+0	1	a volatile pointer cast cannot change a Cell brand
+
+1	0	a wait after the guard left its holder is accepted
+
+0	1	a wait under a stored guard is refused
+
+1	1	a where clause lost through a function value (#2236)
+
+1	0	a while loop over the array is accepted
+
+1	1	a wildcard hides what a take gives back
+
+0	1	a witness in a variant over its change (#2105) is refused
+
+0	1	a witness two variants deep is refused
+
+1	0	a write to a place lent to a running call
+
+4	6	a zeroed global whose type excludes zero is rejected (issue #906)
+
+3	7	a zeroed one is refused wherever the function pointer lies
+
+1	0	a zeroed slot is accepted
+
+1	2	a zeroed tuple payload (#2272)
+
+1	0	accepted: a guard or a handle, guarded
+
+1	0	accepted: a guard or a handle, guarded scalar
+
+1	0	accepted: a guard or a handle, handle before
+
+1	0	accepted: a guard or a handle, handle binop
+
+1	0	accepted: a guard or a handle, handle field
+
+1	0	accepted: a guard or a handle, handle witness
+
+1	0	accepted: a guard or a handle, handle witness temp
+
+1	0	accepted: a guard or a handle, irq held
+
+1	0	accepted: a guard or a handle, irq pending
+
+1	0	accepted: a guard or a handle, irq sink
+
+1	0	accepted: a guard or a handle, owned read
+
+1	0	accepted: a guard or a handle, place put
+
+1	0	accepted: an argument before the guard argument takes the other lock
+
+1	0	accepted: an owner, binop calls
+
+1	0	accepted: an owner, index then base
+
+1	0	accepted: an owner, len first
+
+1	0	accepted: an owner, ok let
+
+1	0	accepted: an owner, ok peek args
+
+1	0	accepted: an owner, struct lit
+
+1	0	accepted: an owner, tuple
+
+1	0	accepted: an uninitialized field, args
+
+1	0	accepted: an uninitialized field, copy
+
+1	0	accepted: an uninitialized field, copy src
+
+1	0	accepted: an uninitialized field, field rhs
+
+1	0	accepted: an uninitialized field, index rhs
+
+1	0	accepted: an uninitialized field, inline index
+
+1	0	accepted: an uninitialized field, inline view
+
+1	0	accepted: an uninitialized field, own store
+
+1	0	accepted: it runs before the guard is taken
+
+1	0	accepted: the other lock is taken first
+
+0	1	accepted_duplicate_mint
+
+0	1	action token: a boolean is not confirmation
+
+0	1	action token: a caller cannot forge provenance
+
+0	1	action token: a second consumption is refused
+
+0	1	action token: another static identity is refused
+
+1	0	action token: private linear confirmation is consumed
+
+0	1	action token: the lowering cannot reuse it
+
+1	0	action values: a borrowed guard reaches guarded_ref, accepted
+
+0	1	action values: a caller must pass them
+
+0	1	action values: a guard of another lock is refused in the lowering
+
+1	0	action values: passed to the lowering, accepted
+
+1	0	addr identity ABI: pointer remains runtime and indexed guard erases
+
+0	1	addr identity: a guard rejects a different global lock
+
+1	0	addr identity: one field place survives a guard transition
+
+1	0	addr identity: one global lock place balances
+
+1	0	addr identity: one immutable pointer binding balances
+
+0	1	addr identity: rebinding a pointer invalidates field places
+
+0	1	address cast retains stopped authority
+
+1	0	addrof io i32 global yields *io i32
+
+0	1	affine handle (#1745) through a typed local is refused
+
+1	0	affine handle (#1745): the right direct call is accepted
+
+0	1	affine handle (#1745): the wrong direct call is refused
+
+0	1	affine handle cannot be consumed twice
+
+0	1	affine handle cannot be used after consumption
+
+1	0	affine handle may be borrowed repeatedly then consumed
+
+1	0	affine local may be dropped without consumption
+
+1	0	affine local reassigned across loop iterations then consumed is allowed
+
+1	0	affine local returned directly counts as consumed
+
+1	0	affine parameter may be dropped by the callee
+
+0	1	affine ptr laundering remains illegal inside unsafe
+
+0	1	affine ptr laundering: `t as *Other` without unsafe is a compile error
+
+1	0	aligned pointer arithmetic and indexing codegens correctly
+
+1	0	aligned_ptr + (i * literal-multiple-of-N) stays *align(N) T
+
+0	1	aligned_ptr + an unproven offset decays to plain *T
+
+1	0	allocation index need not be the source first index
+
+0	1	an address as a number is refused
+
+1	0	an address-of cast to an affine handle needs no unsafe
+
+0	1	an affine handle cannot be cast to an integer for a null check
+
+0	1	an affine handle cannot be cast to usize
+
+1	1	an affine value used after one branch gave it away
+
+1	0	an align(N) array's own name decays to *align(N) T
+
+0	1	an aligned raw pointer
+
+0	1	an argument outside the parameter's range is refused
+
+0	1	an argument that needs IRQs unmasked while an IRQ guard waits
+
+0	1	an argument that unmasks IRQs while an IRQ guard waits
+
+1	0	an array longer than LLVM's count (#2217)
+
+0	1	an array of refined elements viewed for writing is refused
+
+1	0	an array used as a pointer is a borrow (#2414)
+
+1	0	an array-typed struct field is a slice source: value struct, through a pointer, and an array element's field (issue #372)
+
+1	1	an array-typed struct field's slice carries the field's own declared length as its minimum, so a shorter field is rejected against a required minimum (issue #372)
+
+1	0	an atomic builtin
+
+0	1	an effect of a callee is refused
+
+0	1	an effect outside the row is refused
+
+0	1	an element at another index is refused
+
+1	0	an element at the index that is written is accepted
+
+1	0	an element narrowed by a cast in the middle keeps its check
+
+0	1	an element of an array field
+
+1	0	an element times 256 narrowed to a divisor keeps its check
+
+1	0	an index by an untyped copy is accepted
+
+1	0	an index is assigned
+
+1	1	an index read before the assigned value sets it (#2256)
+
+1	0	an index that fits u8 needs no check
+
+1	0	an index that stays
+
+1	0	an index that u8 makes smaller needs no check
+
+1	0	an index through i8 (#2309) keeps its check
+
+1	0	an index through i8 and isize keeps its check
+
+0	1	an indexed place of the iteration before is refused
+
+0	1	an inner let of the same name is refused
+
+1	0	an interrupt call after a new mask is accepted
+
+0	1	an interrupt call after an unmask in an exception function (#2226) is refused
+
+0	1	an interrupt call after the guard left its holder (#2317) is refused
+
+1	0	an interrupt call before the unmask is accepted
+
+1	0	an interrupt call under a guard put back is accepted
+
+1	0	an interrupt call under a stored guard is accepted
+
+1	0	an interrupt call under the guard taken out is accepted
+
+0	1	an opened value of the iteration before is refused
+
+1	1	an operand that is read before the call that destroys
+
+1	1	an ordinary field of a holder whose owner is out
+
+0	1	an ordinary function as an initializer is refused
+
+1	0	an outer value named in a loop is accepted
+
+1	0	an output parameter is accepted
+
+0	1	an output parameter with a smaller promise is refused
+
+0	1	an owner, accessor store
+
+0	1	an owner, base then index
+
+0	1	an owner, binop rev
+
+0	1	an owner, borrow sink same call
+
+0	1	an owner, borrow then release
+
+0	1	an owner, cast sub
+
+0	1	an owner, deref store
+
+0	1	an owner, field compound
+
+0	1	an owner, field store
+
+0	1	an owner, for in
+
+0	1	an owner, if cond
+
+0	1	an owner, index read
+
+0	1	an owner, index store index
+
+0	1	an owner, index store value
+
+0	1	an owner, let subslice
+
+0	1	an owner, loan and owner same call
+
+0	1	an owner, match scrutinee
+
+0	1	an owner, nested field elem
+
+0	1	an owner, nested store
+
+0	1	an owner, slice copy dst
+
+0	1	an owner, slice copy src
+
+0	1	an owner, slice eq
+
+0	1	an owner, slice reassign
+
+0	1	an owner, subslice arg
+
+0	1	an owner, variant payload
+
+0	1	an owner, zero fill
+
+1	0	an unchanged Cell pointer preserves its brand
+
+0	1	an uninitialized field, call args
+
+0	1	an uninitialized field, call slice
+
+0	1	an uninitialized field, compound elem
+
+0	1	an uninitialized field, compound field
+
+0	1	an uninitialized field, copy dst
+
+0	1	an uninitialized field, elem store index
+
+0	1	an uninitialized field, eq
+
+0	1	an uninitialized field, field store index
+
+0	1	an uninitialized field, for in
+
+0	1	an uninitialized field, for range
+
+0	1	an uninitialized field, index base
+
+0	1	an uninitialized field, match
+
+0	1	an uninitialized field, slice base
+
+0	1	an uninitialized field, store base
+
+0	1	an uninitialized field, store base index
+
+0	1	an uninitialized field, struct lit
+
+0	1	an uninitialized field, tuple
+
+0	1	an uninitialized field, zero
+
+1	0	an unknown call after the unmask is accepted
+
+0	1	an unknown name is refused
+
+0	1	an unmask in a callee is refused
+
+0	1	an unmask in the iteration before is refused
+
+0	1	an unmask on one path is refused
+
+1	1	an unnamed result is lost
+
+1	0	an untyped copy after an early return is accepted
+
+1	0	an untyped copy as a refined argument is accepted
+
+1	0	an untyped copy as a shift amount is accepted
+
+0	1	an untyped copy below 9 as an argument is refused
+
+1	0	an untyped copy below 9 keeps its check
+
+1	0	an untyped copy of a global is accepted
+
+1	0	an untyped copy of a refined value is accepted
+
+1	0	an untyped copy that is written keeps its check
+
+0	1	an untyped pointer cannot mint a Cell brand without unsafe
+
+0	1	an untyped volatile pointer cannot mint a Cell brand
+
+0	1	annotation rejects multiple authority declarations
+
+0	1	annotation rejects two matching authorities
+
+0	1	another field than the one written is refused
+
+0	1	another file cannot forge a slot
+
+0	1	another file cannot release a slot
+
+1	0	another file starts a global of a private type
+
+0	1	another stop domain cannot inspect
+
+0	1	another type is refused
+
+0	1	another value is refused
+
+3	14	arithmetic on a range (#2353)
+
+1	0	array GEP preserves a usize index at i64 width on AArch64
+
+2	0	array bounds consume immutable exact value facts
+
+0	1	array size via named constant still bounds-checks
+
+1	0	array size via named constant type-checks like a literal
+
+1	0	array-to-slice cast carries the static length as the minimum: [u8; 16] as []u8 proves index 15 (zero sites)
+
+1	0	assign i32 to io i32 global type-checks
+
+1	0	assigning a correctly-sized array-cast-to-slice into a symbolic- minimum slice field succeeds
+
+0	1	assigning an UNDERSIZED array-cast-to-slice into a symbolic-minimum slice field is a compile-time type error -- the direct regression test for the freelist redesign's motivating gap (an unconstrained `[]T` field previously enforced nothing at all)
+
+0	1	authority guard: affine authority cannot expire under outer guard
+
+1	0	authority guard: an authority's name can be used again
+
+0	1	authority guard: authority assignment is rejected
+
+0	1	authority guard: borrowing cannot erase return tie
+
+0	1	authority guard: branch must release on both paths
+
+0	1	authority guard: constructor cast cannot erase tie
+
+0	1	authority guard: constructor function value cannot erase tie
+
+0	1	authority guard: field escape is rejected
+
+0	1	authority guard: global escape is rejected
+
+0	1	authority guard: live guard prevents phase end
+
+0	1	authority guard: local address cannot hide loan
+
+0	1	authority guard: moving guard preserves loan
+
+1	0	authority guard: ordered move and release ends loan
+
+1	0	authority guard: release before phase end
+
+1	0	authority guard: runtime indexed guard releases
+
+0	1	authority guard: shadow cannot hide outer loan
+
+0	1	authority guard: sibling argument cannot end its authority
+
+0	1	authority guard: sink consumer cannot launder through another sink
+
+0	1	authority guard: temporary authority is rejected
+
+0	1	authority guard: temporary guard retains argument loan
+
+0	1	authority guard: terminal consumer cannot return it
+
+0	1	authority guard: tuple escape is rejected
+
+0	1	authority guard: typed function pointer loses no annotation
+
+1	0	authority pointer ABI erases the guard tie and returns a plain pointer
+
+0	1	authority pointer: a guard cannot be rebound while a derived pointer is live
+
+0	1	authority pointer: a tied pointer cannot be laundered through a variant
+
+0	1	authority pointer: a tied pointer cannot be returned
+
+0	1	authority pointer: a tied pointer cannot be stored globally
+
+1	0	authority pointer: access before guard consumption is accepted
+
+0	1	authority pointer: all matching borrowed authorities constrain lifetime
+
+0	1	authority pointer: an immutable alias carries the authority tie
+
+0	1	authority pointer: an integer cannot be a return-region authority
+
+0	1	authority pointer: field access after unlock is rejected
+
+0	1	authority pointer: pointer reinterpretation retains the guard tie
+
+0	1	authority pointer: the annotation must name a borrowed indexed authority
+
+0	1	bare mask, callee that calls a parameter (#2264), is refused
+
+0	1	bare mask, unknown local (#2264), is refused
+
+0	1	bare mask, unknown value in a branch (#2264), is refused
+
+0	1	bare mask: the direct call is refused
+
+0	2	borrow field addresses cannot escape their non-retaining input
+
+0	1	borrowed aligned pointer is a possible record loan
+
+0	1	borrowed diagnostic loan cannot resume
+
+0	1	borrowed reference cannot forward to a retaining parameter
+
+0	1	borrowed stop cannot be consumed before a store
+
+0	5	borrows: legacy field addresses and owned data have separate origins
+
+0	1	borrows: unsupported representations cannot discard plain storage origins
+
+1	0	both branches always returning is still accepted (nothing continues)
+
+0	1	builtin pin consumption still ends its loan
+
+1	0	builtin pins preserve an independent payload lifetime
+
+1	0	byte-slice match guards loads and evaluates its subject once
+
+1	0	caller boundary preserves transferred destination loan
+
+0	1	canceled resume ticket cannot be used
+
+0	1	clock snapshot literal cannot be constructed externally
+
+1	0	comparison against a range-known VARIABLE narrows (the fact collapses to a constant -- still intervals): total <= bounded proves the index
+
+0	1	complete stop cannot release another controller
+
+0	1	concrete Cell rejects a different pool at exchange
+
+1	0	concrete global Cell stores and recovers its pool owner
+
+0	1	concrete-global guard return cannot escape a wrapper
+
+0	1	concrete-global guard return expires with its guard
+
+1	0	concrete-global guard return lowers field indexing
+
+0	1	concrete-global guard return rejects another issuer
+
+0	1	concrete-global guard return requires a tracked argument
+
+0	1	concrete-global pointer return rejects extern declarations
+
+0	1	concrete-global return does not match a different global
+
+0	1	concrete-global return does not match a sink guard
+
+0	1	concrete-global return rejects ambiguous authorities
+
+0	1	concrete-global return requires borrowed authority
+
+0	1	constant OOB on global array is a compile error
+
+0	1	constant OOB write on global i32 array is a compile error
+
+1	0	constant-stride batch subslices stay trap-free under a runtime batch guard: the loop proves offset, the constant stride proves the end bound, and the guard only controls how many entries are copied
+
+1	0	consumed in a loop that it then leaves
+
+1	1	consumed twice
+
+1	0	consuming in a branch that always returns does not leak into the continuation
+
+1	0	control: a callee's callee writes the lent element
+
+1	0	control: a handle that is read again
+
+1	0	control: a holder is discharged field by field
+
+1	0	control: a must_use value matched in each turn
+
+1	0	control: a pointer to data beside its own word
+
+1	0	control: a publish token
+
+1	0	control: a put into a place known to be empty
+
+1	0	control: a raw pointer that is not used again
+
+1	0	control: a store by name keeps the fact
+
+1	0	control: a witness is discarded and another one is used
+
+1	0	control: an address kept as a number
+
+1	0	control: an affine value may be dropped
+
+1	0	control: an early return has its own consumption
+
+1	0	control: the bound is computed first
+
+1	0	control: the callee runs after the last use
+
+1	0	control: the condition changes nothing
+
+1	0	control: the fact still holds
+
+1	0	control: the guard is given up after the call
+
+1	0	control: the index did not change
+
+1	0	control: the pointer is replaced in time
+
+1	0	control: the slice is read while the owner is held
+
+1	0	control: the value is computed first
+
+1	0	copy complete stop then resume
+
+0	1	dead destination
+
+0	1	dead source
+
+0	1	dereferenced record array slice retains indexed authority
+
+0	1	destination consumed before use
+
+0	1	destination pointer is not source loan
+
+1	0	device protocol operations say what they do
+
+0	1	device protocol: P_init's caller is not a function value
+
+1	0	device protocol: a backing global with no alignment
+
+0	1	device protocol: a run-time split point is refused
+
+0	1	device protocol: a span dies with its owner
+
+0	1	device protocol: a span is not stored
+
+1	0	device protocol: a split region off a line is refused
+
+1	0	device protocol: a split region starts on a line
+
+6	0	device protocol: a wrapped region is followed
+
+0	1	device protocol: a writable state has no span
+
+1	0	device protocol: an addressed writable state has a span
+
+1	0	device protocol: rx publishes then rings, finishes on completion
+
+1	0	device protocol: the backing global owns whole lines
+
+0	1	device protocol: the cache builtins are the generator's
+
+0	1	device protocol: the doorbell cannot write the region
+
+1	0	device protocol: the extent is whole lines
+
+1	0	device protocol: tx cleans, struct elements, span at
+
+0	1	devices_unmapped beside exception is refused
+
+0	1	devices_unmapped beside interrupt is refused
+
+0	1	devices_unmapped beside nmi is refused
+
+0	1	different generations
+
+0	1	different peers cannot compare observations
+
+0	1	different peers cannot share a budget
+
+0	1	different pointee kinds may refer to one record
+
+0	1	different source indices cannot be merged
+
+0	1	duplicate global `let` declarations are rejected (regression for the real tcp_echo.tkb/http_server.tkb redundant-offset-constant bug this check caught -- see HISTORY.md's issue #79 follow-up)
+
+0	1	duplicate release
+
+1	0	dynamic CPU and nested bounds lower checked stores
+
+1	0	dynamic indexed struct field assignment retains the array bounds trap
+
+1	0	each guard opens what its lock guards
+
+1	0	each mark is needed
+
+1	0	embed_file supports let mut for a writable embedded array
+
+1	0	entry acquires, borrows and releases
+
+1	0	enum struct field read through an array element codegens as a load
+
+1	0	equal input gives equal text
+
+1	0	equality narrowing: `if (ihl == 20)` gives ihl the exact range {20..<21 as i32}, proving the index (zero sites)
+
+1	0	erased transfer lowers to an ordinary pointer return
+
+0	1	erased view: globals and struct fields cannot store it
+
+0	1	erased view: sizeof in a slice base is rejected
+
+0	1	erased view: sizeof in an index base is rejected
+
+1	0	erased view: structural predicate is zero in direct and nested expressions
+
+1	0	erased witness scalar survives replacement
+
+0	1	every field, the array at all but one index is refused
+
+1	0	every field, the array at each index is accepted
+
+1	0	every runtime-trap lowering records one site and emits one llvm.trap call
+
+1	0	explicit atomic load and cell address codegen
+
+1	0	explicitly typed for-loop folds a const product into its counter proof
+
+0	1	extern transfer rejected
+
+1	0	facts classify the destination write and index/value reads
+
+1	0	field codegen prefers local pointer over same-named global
+
+1	0	field path: TWO DIFFERENT struct locals of the same type are independent paths (no false cross-aliasing)
+
+1	0	field path: an affine field may be dropped
+
+1	0	field path: consuming a field once via a sink call compiles
+
+1	0	field path: consuming on only ONE branch is fine (affine keeps its union/at-least-one-path semantics through fields too)
+
+0	1	field path: double-consuming the SAME field is now a compile error (the concrete hole this stage closes)
+
+0	1	field path: reassigning a field's RHS through another tracked variable consumes that variable too
+
+1	0	field path: returning a plain struct may weaken its affine field
+
+0	1	fixed DMA CPU slice cannot enter a retaining call
+
+0	1	fixed DMA authority cannot be zero initialized in another global
+
+0	1	fixed DMA slot cannot be replicated by zero initialization
+
+0	1	fixed DMA span cannot be retained
+
+1	0	fn pointer stored in global array type-checks
+
+1	0	for i: u8 in 0..<4 codegens a genuinely i8-wide counter and proves the array access with zero trap sites -- annotate once for the register width, then bridge to usize with an explicit `as {lo..<hi as usize}` cast at the index site (array/slice indexing is usize-only now, see require_usize_index): a FREE coercion since the bounds already match exactly, unlike the `for i in 0..<(4 as u8)` cast-based workaround, which gets the width but loses the elision entirely since a cast to a non-refined-syntax target always discards the source's proven range
+
+1	0	for loop variable has refined type (literal bounds)
+
+1	0	for-in rebinding a narrowed name: the element has no proof, and the outer v, which no statement wrote, keeps its own after the loop
+
+1	0	for-loop bound naming a global constant refines the counter: `for i in 0..<SIZE` elides the check against [T; SIZE] (linux_user/const_global's residual sites under the trap-site rejection)
+
+0	1	foreign destructive annotation is rejected
+
+0	1	foreign pool cannot enter the private allocation boundary
+
+1	0	generated functions: only the reached ones are emitted
+
+3	0	generic call resolved through nested index and slice bases
+
+1	0	generic inference ignores a global brand's source location
+
+0	1	generic payloads keep distinct concrete global brands
+
+1	0	generic value-parameter inference through &x.field where x's own type is a PLAIN (non-generic) struct (issue #259)
+
+1	0	global address does not disable a local cursor proof
+
+0	1	global aggregate initializer before function inference
+
+0	1	global assignment
+
+0	1	global enclosing aggregate
+
+1	0	global enum initializer: an enum variant folds to its underlying value
+
+0	1	global let initializer: referencing a `let mut` global is rejected -- a mutable global's value can change at runtime, so it is never a compile-time constant
+
+0	1	global let initializer: the address of a global is no constant
+
+0	1	global pointer-element slice preserves mint restriction
+
+0	1	global private owning handle
+
+0	1	global storage through inferred alias
+
+1	0	global struct variable type-checks
+
+0	2	globals (#2354)
+
+1	0	guard control: closed in time on every path
+
+1	0	guard control: the guard is closed first
+
+1	0	guard control: the signature names the authority
+
+1	1	guard: a guard of the turn before
+
+1	1	guard: a shadowed guard is still held
+
+1	1	guard: an affine authority has no name
+
+1	1	guard: closed on every path, but too late on one
+
+1	1	guard: closed on one path only
+
+1	1	guard: one call takes both
+
+1	1	guard: one call takes both, the guard has no name
+
+1	1	guard: passed through a function that hides its authority
+
+1	1	guard: returned while its authority ends here
+
+1	1	guard: returned without its authority
+
+1	1	guard: the authority ends first
+
+1	1	guard: the authority has no name
+
+1	1	guard: the authority is overwritten
+
+1	1	guard: the same after the guard was moved
+
+1	1	guard: the scope of an affine authority ends
+
+0	1	guarded aggregate: argument
+
+0	1	guarded aggregate: array copy
+
+0	1	guarded aggregate: array store
+
+0	1	guarded aggregate: byte read
+
+0	1	guarded aggregate: byte write
+
+0	1	guarded aggregate: copy
+
+0	1	guarded aggregate: discarded read
+
+1	0	guarded aggregate: fresh literal and pointer values remain usable
+
+0	1	guarded aggregate: generic container
+
+0	1	guarded aggregate: nested copy
+
+0	1	guarded aggregate: nested zero
+
+0	1	guarded aggregate: overwrite
+
+0	1	guarded aggregate: raw pointee erasure needs unsafe
+
+0	1	guarded aggregate: reference copy
+
+0	1	guarded aggregate: reference store
+
+0	1	guarded aggregate: reference zero
+
+0	1	guarded aggregate: return
+
+0	1	guarded aggregate: slice copy
+
+0	1	guarded aggregate: slice equal
+
+0	1	guarded aggregate: slice-to-byte pointer erasure needs unsafe
+
+1	0	guarded aggregate: static storage and ordinary fields remain usable
+
+0	1	guarded aggregate: tuple
+
+0	1	guarded aggregate: unsafe typed zero
+
+0	1	guarded aggregate: variant signature
+
+0	1	guarded aggregate: zero_fill
+
+0	1	guarded field: an unguarded address is rejected
+
+0	1	guarded field: an unguarded read is rejected
+
+0	1	guarded field: an unguarded write is rejected
+
+0	1	guarded slice: a guard of another lock, rejected
+
+1	0	guarded slice: borrowed arguments and slice_copy/slice_eq, accepted
+
+0	1	guarded slice: bound to a local, rejected
+
+0	1	guarded slice: into a parameter that is not borrowed, rejected
+
+0	1	guarded slice: the same field twice, one writable, rejected
+
+0	1	guarded_by place rejects a guard for another lock
+
+0	1	guarded_by place rejects another holder's token
+
+0	1	guarded_by place rejects the mutex form
+
+0	1	guarded_by place with self needs a holder-naming reference
+
+1	0	guarded_by place: put and take under the declared lock
+
+1	0	guarded_by place: put back after a take needs no Full arm
+
+0	1	guarded_by proven put rejects another holder's record
+
+1	0	guarded_ref compiles to the field's own address
+
+0	1	guarded_ref copies out a scalar, not an aggregate
+
+0	1	guarded_ref needs a guarded_by field
+
+1	0	guarded_ref reads and writes a guarded field in place
+
+0	1	guarded_ref rejects a guard of another lock
+
+0	1	guarded_ref store: a call in the value keeps lock order
+
+0	1	guarded_ref store: a pointer call in the value is refused
+
+0	1	guarded_ref store: a released guard is rejected
+
+0	1	guarded_ref store: a stack slice cannot be stored
+
+0	1	guarded_ref store: the stored value consumes a linear
+
+0	1	guarded_ref store: the value cannot release the store's own guard
+
+0	1	guarded_ref's array field is not a call argument
+
+0	1	guarded_ref's place cannot escape as a reference
+
+0	1	guarded_ref's place cannot escape through an element
+
+1	0	guarded_ref: an array field below a struct field, accepted
+
+1	0	guarded_ref: the access names the guard and its lock
+
+1	0	header overlay: accepted
+
+0	1	header overlay: aligned
+
+0	1	header overlay: bool field
+
+0	1	header overlay: enum field
+
+0	1	header overlay: escapes into a global
+
+0	1	header overlay: not packed
+
+0	1	header overlay: not used after its slice's owner ends
+
+0	1	header overlay: pointer field
+
+0	1	header overlay: refined field
+
+0	1	header overlay: too short
+
+1	0	header overlay: used while its slice's owner lives
+
+1	1	held at a call that does not return
+
+1	0	held at a declared stop of the kernel
+
+1	1	held at a function that ends in a stop and does not say so
+
+1	0	held at a function that ends in a stop and says so
+
+1	0	held guard report includes nested selector calls
+
+1	1	held in a loop without an exit
+
+0	1	helper_different_conservative
+
+0	1	helper_same
+
+1	0	i32 as {lo..<hi as usize} is a CHECKED cast: exactly one trap site (the range check), and the subsequent index is elided. Regression for the soundness hole where this cast was silently unchecked and arr[v as {0..<8 as i32}] became an unchecked OOB access (zero sites, zero traps, wrong)
+
+1	0	if (v>=0 && v<8) allows buf[v] write (cast to usize carries the narrowed range across the base change)
+
+1	0	if (v>=0 && v<8) narrows v to {0..<8 as i32}
+
+1	0	if-narrowing is killed by a for-counter rebinding the narrowed name: the fresh {0..<100 as i32} counter must not inherit the outer {0..<8 as i32} proof (1 site: the in-loop store against size 8; the read after is of the outer v, which no statement wrote)
+
+1	0	if-narrowing is killed by aliasing (&v) inside the branch: a write through the pointer can change v after the condition was checked
+
+1	0	if-narrowing is killed by assignment inside the branch: `if (0 <= v < 8) { v = 100; buf[v] }` keeps its bounds check
+
+1	0	if-narrowing still elides the check when the branch only reads the narrowed variable (the kill rule must not over-kill)
+
+2	0	immutable let with a same-base annotation keeps a refined initializer's range: `let x: usize = v` where v: {2..<5 as usize} still elides buf[x] (zero sites); let mut keeps the declared usize (one site)
+
+1	0	in an instance of a generic function
+
+1	0	independent page authority survives resume
+
+0	1	indexed cell copy rejects another cell guard
+
+0	1	indexed cell copy rejects consumed guard
+
+1	0	indexed cell value copy codegens
+
+1	3	indexed place checks follow LLVM evaluation order
+
+0	1	indexed reference blocks destructive mutation
+
+0	1	indexed reference cannot outlive consumed owner
+
+0	1	indexed reference cannot relabel unindexed parameter
+
+0	1	indexed reference cannot return stack address
+
+0	1	indexed reference cannot return stack address alias
+
+0	1	indexed reference cannot write after consumed owner
+
+0	1	indexed reference field address cannot relabel dereferenced borrow
+
+1	0	indexed reference passes to a nonretaining reference parameter
+
+1	0	indexed reference return and field update codegen
+
+1	0	indexed struct field assignment codegens through the element address
+
+1	0	indexed struct field write type-checks
+
+1	0	inferred global array value copies codegen
+
+1	0	inferred loans: a legacy reference field retains its referent not its wrapper
+
+0	1	inferred loans: actual reference retention remains rejected
+
+1	0	inferred loans: independent global result does not retain argument
+
+0	1	inferred loans: later retention propagates to callers
+
+0	1	inferred loans: local reference cannot store a slice globally
+
+0	1	inspection requires authority operand
+
+1	0	inspection: a pointer ends with its last use
+
+1	0	inspection: indices retain pool and controller
+
+0	1	inspection: no_copy payload cannot be copied
+
+0	1	inspection: pointer cannot be used after a resume
+
+0	1	inspection: pointer cannot outlive view
+
+0	1	inspection: record reference cannot cross resume
+
+0	1	inspection: record reference cannot outlive authority
+
+1	0	inspection: record reference reads while inspected
+
+0	1	inspection: retained view cannot cross resume
+
+0	1	inspection: retire invalidates retained view
+
+1	0	inspection: scalar copy survives resume
+
+0	1	inspection: take invalidates retained view
+
+0	1	inspection: wrong controller is refused
+
+0	1	inspection: wrong pool is refused
+
+0	1	integer fake stop rejected
+
+0	1	integer literal assigned to a STRUCT field is rejected (#460)
+
+0	1	integer literal assigned to an ARRAY is rejected (#487)
+
+1	0	interval arithmetic propagation: refined+refined, refined-refined, refined*positive-literal all carry ranges through immutable lets
+
+0	1	io handle boot wrapper rejects an ended phase
+
+1	0	io i32 global in comparison type-checks
+
+1	0	io i32 struct field type-checks
+
+1	0	isize range arithmetic can bridge to a proven usize subslice bound
+
+1	0	issue #100 positive control: an IN-RANGE literal struct field (declare, assign, read as an array index, pass to a refined parameter, read through a pointer) compiles with zero trap sites -- this basic mechanism already worked before the literal-value fix; this regression-covers it staying that way
+
+1	0	issue #1393: size facts report a missing recount alongside an emitted obligation
+
+0	6	issue #1487: explicit staging requires separate direct storage roots
+
+2	0	issue #1487: publish_copy writes the destination only on a matched recheck
+
+1	0	issue #1498: publish_copy in a loop reuses entry storage and resets each copy
+
+0	1	issue #1512: another scratch element is not initialized by a store
+
+1	0	issue #1512: the written scratch element stays readable
+
+0	1	issue #1557: device protocol cache steps are rejected on riscv64 at type-check time
+
+1	0	issue #183: reading an array-of-enum element by a CONSTANT index and comparing it inline to an enum literal codegens (used to crash with invalid LLVM IR: a pointer compared to an i8 literal, no load inserted)
+
+1	0	issue #183: reading an array-of-enum element by a RUNTIME (loop counter) index and comparing it inline to an enum literal codegens
+
+1	0	issue #1866: publication record operations lower to RVWMO fences on riscv32
+
+1	0	issue #203: a borrow uninit argument is init after the call
+
+0	1	issue #203: a scratch byte buffer must be filled before a copy-out
+
+0	1	issue #203: a scratch global is uninit at function entry
+
+1	0	issue #203: zero_fill makes a scratch byte buffer copyable
+
+1	0	issue #2048: publish_begin puts a store barrier between the clear and the payload
+
+3	11	issue #2159: every commit is checked, however the token reaches it
+
+4	0	issue #2343: C library names are marked, and names LLVM calls by itself are refused
+
+1	0	issue #299: a publish record's payload is written through the token
+
+0	2	issue #299: a store that bypasses the token is rejected
+
+1	2	issue #299: an unfinished record is a linear obligation
+
+1	0	issue #299: publish_begin clears the commit word before the payload
+
+1	0	issue #299: publish_copy re-reads the commit word after the copy
+
+1	0	issue #299: the declaration rules are checked where the record is written
+
+0	3	issue #299: the operations reject wrong arities and wrong arguments
+
+1	1	issue #451: an indexed linear STRUCT is a place guard too
+
+1	0	issue #474: static_assert does not treat a mutable array as constant
+
+4	4	issue #476: a commit requires every scalar payload field on every path
+
+1	0	issue #485: sizeof(T) resolves when T is an ordinary struct with a generic struct field
+
+2	8	issue #534: an array payload is written element by element through the token
+
+1	5	issue #554: a publish record is never assigned as a whole
+
+0	1	issue #557: a no-copy struct cannot be assigned as a whole across files
+
+0	3	issue #557: aggregate copies cannot duplicate an embedded lock
+
+0	3	issue #557: embedded no-copy values and indirect stores are protected
+
+1	0	issue #557: fresh lock storage and pointer operations remain valid
+
+0	6	issue #557: initialization, argument, and return cannot copy a lock
+
+1	0	issue #557: ordinary private handles remain copyable
+
+1	0	issue #77 negative control: sizeof of a non-packed struct still traps
+
+1	0	issue #77: sizeof/offsetof from a packed struct prove subslice bounds (direct, via let, offsetof via let)
+
+0	1	issue #954: a conditional ensures does not hold on the failure branch
+
+1	0	issue #954: a conditional ensures holds on the success branch
+
+1	0	issue #954: a conditional ensures with a symbolic length covers [0, n)
+
+0	1	issue #954: a contract cannot name an ordinary global
+
+1	0	issue #954: a match ensures gives the arm its payload's range
+
+0	1	issue #954: a read past the covered range names the first uncovered element
+
+1	0	issue #954: a scratch slot ensures and requires pair across calls
+
+0	1	issue #954: a scratch slot needs a linear owner's index
+
+0	1	issue #954: a scratch slot requires is checked at the call
+
+1	0	issue #954: a sub-range read inside the covered range is accepted
+
+1	0	issue #954: element stores of every element initialize a scratch array
+
+0	1	issue #954: element stores that miss one element leave a scratch array uninit
+
+1	0	issue #974: a scratch requires carries along a staging chain
+
+0	1	issue #974: a staging entry without the fill is rejected
+
+0	1	issue #974: a staging step without the requires is rejected
+
+0	1	issue #975: a bound call result does not show a wider range
+
+1	0	issue #975: a bound call result is returned under its contract
+
+1	0	issue #975: a difference is a fact side once it cannot wrap
+
+0	1	issue #975: a guard on the other branch of && is not a fact
+
+1	0	issue #975: a later guard extends the span inside its branch
+
+1	0	issue #975: a match on a bound call result gets the arm's range
+
+1	0	issue #975: a payload binder carries the arm's facts
+
+0	1	issue #975: a plain borrow argument is still read whole
+
+0	1	issue #975: a read past the guarded lower bound is rejected
+
+1	0	issue #975: a requires on a borrow uninit parameter is all a caller must show
+
+0	1	issue #975: a requires on a borrow uninit parameter is checked at the call
+
+0	1	issue #975: a signed comparison gives no fact
+
+1	0	issue #975: a sub-slice with a mutable end is an alias of its own length
+
+0	1	issue #975: a sum on a comparison side gives no fact (it may wrap)
+
+1	0	issue #975: an equality on the success path relates two terms
+
+1	0	issue #975: an || early return and a min binding bound the copied span
+
+1	0	issue #975: the && right operand sees the left one
+
+0	1	issue #975: the error lists the path facts it had
+
+0	1	issue #975: the for counter's bound is a fact; past the guard is not
+
+0	1	issue #975: without the equality the range is not shown
+
+1	0	issue #978: a fact about a mutable bound holds for its version
+
+0	1	issue #978: a fact about an older version is not about the new value
+
+1	0	kernel/drivers/net/rp1_gem.tkb: full stop admits the look
+
+0	1	kernel/drivers/net/rp1_gem.tkb: look under a subset stop
+
+0	1	kernel/drivers/net/rp1_gem.tkb: look with no stop
+
+1	0	kernel/drivers/net/virtio_net.tkb: full stop admits the look
+
+0	1	kernel/drivers/net/virtio_net.tkb: look under a subset stop
+
+0	1	kernel/drivers/net/virtio_net.tkb: look with no stop
+
+1	0	layout syntax works in valid index and slice bases
+
+1	1	lent and given away in one call
+
+2	0	let align(N) below the type's natural alignment is rejected on aarch64 and riscv32
+
+1	0	let-else linear payload remains fresh with break
+
+1	0	let-else linear payload remains fresh with continue
+
+0	1	linear handle (#1745) through a typed local is refused
+
+1	0	linear handle (#1745): the right direct call is accepted
+
+0	1	linear handle (#1745): the wrong direct call is refused
+
+1	0	linear: a discharged binding may be reinitialized
+
+0	1	linear: a linear-typed global is rejected
+
+0	1	linear: a pending obligation at a break is a compile error
+
+0	1	linear: a pending obligation at an early return is a compile error
+
+0	1	linear: a plain linear parameter consumed on only some paths is a compile error
+
+0	1	linear: a plain linear parameter never consumed at all is a compile error (fall-through path)
+
+1	0	linear: a sink parameter needs no further forwarding (terminal consumer compiles)
+
+0	1	linear: an array of linear values is rejected
+
+0	1	linear: an uninitialized linear let is a compile error
+
+0	1	linear: assigning over an undischarged obligation is a compile error
+
+0	1	linear: casting a linear value away is a compile error
+
+0	1	linear: consumed in only ONE branch is a compile error (linear forbids weakening)
+
+1	0	linear: consuming on BOTH branches of an if/else is fine (branching around a linear value is legal)
+
+1	0	linear: create + sink on the straight-line path is fine
+
+0	1	linear: double consume is a compile error
+
+0	1	linear: never consumed is a compile error
+
+1	0	linear: returning the obligation itself IS consumption (return-forward compiles)
+
+0	1	linear: storing into a struct field is rejected at the field declaration
+
+0	1	linear: storing through a pointer is a compile error
+
+0	1	linear: taking the address of a linear value is a compile error
+
+1	0	linear: the self-transform idiom `t = transform(t)` is fine (RHS consumes the old obligation first)
+
+1	0	literals at a refined type: the range is of the result, not the steps (#2314)
+
+1	0	loan scope ends before resume
+
+0	1	local authority shadow rejected
+
+0	1	local fake root rejected before index exemption
+
+0	1	loop_same_record
+
+1	1	lost at an early return
+
+1	1	lost at the end of a block
+
+1	1	lost on one branch
+
+0	1	malformed constant subslice (lo > hi) is still a compile error, and an array subslice out of the exact static size is too
+
+1	0	mask propagation is symmetric (literal & x) and composes with Mul (P4a): (v & 0x0f) * 4 carries {0..<16 as i32} to {0..<61 as i32}
+
+1	0	match through reference: a lent must_use variant is read in place (#1651)
+
+0	1	match through reference: a nested aggregate copy stays refused (#1651)
+
+1	0	match through reference: a nested scalar field reads through a borrow (#1651)
+
+0	1	match through reference: a resource payload is refused (#1651)
+
+0	1	match through reference: a sibling cannot end the lent variant's authority (#1651)
+
+0	1	match through reference: a variant address is only a call argument (#1651)
+
+0	1	match through reference: lending does not discharge must_use (#1651)
+
+0	1	match through reference: the borrowed payload cannot be returned (#1651)
+
+0	1	match through reference: the payload binder cannot be mut (#1651)
+
+2	0	max(a, LITERAL) clamps the lower bound; min/max with an unconstrained other operand falls back to plain i32 (conservative, not unsound)
+
+1	0	min
+
+1	0	min(a, LITERAL) clamps the upper bound to the literal regardless of a's own range, proving a subslice against a smaller buffer than a's own {0..<64 as i32} range would otherwise allow (zero trap sites) -- the idiom that makes linux_user/ip_parse's ihl clamp provable
+
+0	1	missing release
+
+0	1	missing release on an early return
+
+0	1	mmu_off beside devices_unmapped (#2265) is refused
+
+0	1	msc cbw typestate: a CDB byte after the run is refused
+
+0	1	msc cbw typestate: a header that never runs is refused
+
+1	0	msc cbw typestate: header, CDB bytes, then one run
+
+0	1	msc cbw typestate: no header, no token to run
+
+0	1	msc cbw typestate: one header runs once
+
+1	0	mutable global can be reassigned
+
+1	0	mutable global can have its address taken
+
+1	0	mutable global descriptor is not a stable loop extent
+
+1	0	negative control: a NON-private global is still freely readable/writable across files (private is opt-in, not a default restriction)
+
+1	0	negative control: an integer literal still reaches a scalar and a pointer
+
+1	0	negative control: one-branch affine consumption compiles because affine permits weakening
+
+0	1	negative_branch
+
+0	1	negative_distinct_handles_unknown
+
+0	1	negative_guard_release
+
+0	1	negative_locked_remove
+
+0	1	negative_lower_remove_locked
+
+0	1	negative_lower_remove_owned
+
+0	1	negative_pointer_alias
+
+0	1	negative_reopen_same_handle
+
+0	1	negative_running_end
+
+0	1	negative_running_owner_remove
+
+0	1	negative_same_record
+
+0	1	negative_wrong_identity
+
+0	1	nested array bounds are enforced
+
+1	0	nested for loops compile
+
+0	1	nested selector calls contribute to effect summaries
+
+0	1	nested selector calls enforce PreemptOff spans
+
+1	0	nested with &mut T
+
+0	1	nested: a shared reference to a field
+
+1	0	net capability: a packet goes back to its own device
+
+0	1	net capability: another device's packet is refused
+
+0	1	net capability: the stack cannot advance a shadow
+
+0	14	no other file makes an address or a word from a number
+
+0	3	no other file writes a private address field
+
+0	1	no such field
+
+0	1	no such struct
+
+0	1	no_copy bulk: array zero
+
+0	1	no_copy bulk: generic holder
+
+0	1	no_copy bulk: guard does not authorize whole container
+
+0	1	no_copy bulk: payload-only view expires with guard
+
+1	0	no_copy bulk: payload-only view stays usable with guard
+
+1	0	no_copy bulk: raw initialization is an explicit trust boundary
+
+0	1	no_copy bulk: raw pointee erasure needs unsafe
+
+0	1	no_copy bulk: readonly bytes
+
+0	1	no_copy bulk: reference zero
+
+0	1	no_copy bulk: slice copy
+
+0	1	no_copy bulk: slice equal
+
+0	1	no_copy bulk: slice-to-byte pointer erasure needs unsafe
+
+0	1	no_copy bulk: unsafe typed zero
+
+0	1	no_copy bulk: writable bytes
+
+0	1	no_copy bulk: zero container
+
+0	1	no_copy bulk: zero lock
+
+1	0	non-proven index (overflow range) still compiles
+
+2	4	nor is it assigned inside a variant or an indexed struct (#2279)
+
+0	1	old measurement is not a resume ticket
+
+1	0	one call compared with its argument is accepted
+
+0	1	one that reads a mutable global is refused
+
+1	0	one value named twice is accepted
+
+1	0	opaque handle pointers codegen without a concrete layout
+
+0	1	opaque ptr arithmetic: `t + 1` on an affine handle is a compile error (kind-duplication hole, user-review probe)
+
+0	1	opaque ptr deref: reading through an affine handle is a compile error (was an internal compiler error, invalid LLVM IR load of an opaque type)
+
+0	1	opaque ptr deref: writing through an affine handle is a compile error too (was also an internal compiler error)
+
+1	0	opaque struct is usable through pointers
+
+0	1	ordinary accessor temporary cannot lose its loan
+
+1	0	ordinary private storage stays legal
+
+0	1	ordinary wrapper callback cannot erase returned loan
+
+0	1	ordinary wrapper retains both declared authorities
+
+0	1	original alias remains tied to source
+
+0	1	own lock: a copy of the struct with its lock, rejected
+
+0	1	own lock: a reference that changes in a loop, rejected
+
+0	1	own lock: a reference to the field, rejected
+
+0	1	own lock: a write through `&` beside the guarded field, rejected
+
+0	1	own lock: a write through `&` without a guard, rejected
+
+0	1	own lock: an access without a guard, rejected
+
+0	1	own lock: an index that changes, rejected
+
+1	0	own lock: an instance of a generic struct
+
+0	1	own lock: an instance of a generic struct, no guard, rejected
+
+0	1	own lock: the guard of another struct, rejected
+
+0	1	own lock: the guard of the other lock of the struct, rejected
+
+0	1	own lock: the lock is a field and a global, rejected
+
+0	1	own lock: use after the guard is given back, rejected
+
+1	0	own lock: work under the guard through `&`, accepted
+
+0	1	owned stop is insufficient
+
+0	1	owner prefix invariant: place does not initialize the next byte
+
+1	0	owner prefix invariant: place recovers the actual initialized range
+
+0	1	owner prefix: place does not yet restore initialized bytes
+
+1	0	owner prefix: place returns owner and stored extent
+
+0	1	owner-derived pointer: not passed to a retaining parameter
+
+0	1	owner-derived pointer: refused after the owner is consumed
+
+1	0	owner-derived pointer: usable while the owner is held
+
+0	1	p.f through a pointer made from &mut T
+
+0	1	p[i]
+
+0	1	p[i].f
+
+0	1	parameter shadow of global rejected before index exemption
+
+0	1	partial is not inspection authority
+
+0	1	partial release cannot revoke a diagnostic loan
+
+0	1	partial release cannot revoke a live complete authority
+
+0	1	partial stop is insufficient
+
+0	1	per-CPU element by integer index still needs the authority
+
+1	0	place of an indexed view has the tag's size
+
+1	0	place of an indexed view names one instance
+
+1	0	place/value lowering matrix verifies reads writes comparisons matches and calls
+
+4	6	place: what a stored field gives ends when it is taken
+
+0	1	place_borrow: a yielding arm cannot hand off the guard
+
+1	0	place_borrow: a yielding match lends the content too
+
+1	0	place_borrow: content borrowed twice, place left full
+
+0	1	place_borrow: the arm cannot return past the content
+
+0	1	place_borrow: the content cannot be consumed
+
+0	1	place_borrow: the guard cannot be given to another call
+
+1	0	place_is_full reads a guarded place by slot
+
+0	1	place_is_full rejects a guard for another lock
+
+1	0	place_put after a take under the same guard needs no Full arm
+
+0	1	place_take guard requires one addr identity
+
+0	1	place_take mutex and owner must share a container
+
+0	1	place_take rejects a guard for another mutex
+
+0	1	place_take requires a linear guard
+
+0	1	place_take result cannot be discarded
+
+0	1	place_take without a mutex needs a guarded_by field
+
+0	1	places: a permission does not fit another array
+
+0	1	places: a permission does not fit another element
+
+0	1	places: an element needs its index proved in range
+
+1	0	places: borrow, take and put an element
+
+0	1	plain struct element is not a raw pointer
+
+0	1	plain struct parameter is not an address
+
+1	0	plain variant storage nests through a struct field
+
+0	1	pointer alias retains stopped authority
+
+0	1	pointer as i32 is a type error
+
+0	1	pointer as u64 is a type error
+
+1	0	pointer as usize then i32 is ok
+
+1	0	pointer as usize type-checks
+
+1	0	pointer call result field address still codegens
+
+1	0	pointer call result field assignments still codegen
+
+0	1	poll table: a table left pending is rejected
+
+0	1	poll table: an early return with the table pending is rejected
+
+1	0	poll table: begin, add, remove and end compiles
+
+1	0	positive_other_record
+
+1	0	positive_owner_outside_guard
+
+1	0	positive_running_without_guard
+
+1	0	positive_scalar_copy_lower_remove
+
+1	0	positive_three_paths
+
+1	0	private field: a NON-private field of the same struct stays freely accessible cross-file
+
+0	1	private field: cross-file &s.f is a compile error
+
+0	1	private field: cross-file READ is a compile error
+
+0	1	private field: cross-file WRITE is a compile error
+
+1	0	private field: same-file access is fine
+
+1	0	private global: a same-named LOCAL LET in a different file shadows it rather than triggering the privacy check (issue #214)
+
+1	0	private global: a same-named PARAMETER in a different file shadows it rather than triggering the privacy check (issue #214)
+
+0	1	private global: a same-named parameter in the SAME file as the declaration does not mask a genuine cross-file violation elsewhere (issue #214 does not weaken the original check)
+
+0	1	private global: indexing it (arr[i]) from a DIFFERENT file is a compile error
+
+1	0	private global: read from a GENERIC function in its own declaring file is fine (regression, see commit 47a0f23)
+
+1	0	private global: read from the SAME file it was declared in is fine
+
+0	1	private global: reading it (Var) from a DIFFERENT file is a compile error
+
+0	1	private global: still rejected from a GENERIC function in a DIFFERENT file (negative control for the regression above)
+
+0	1	private global: taking its address (&x) from a DIFFERENT file is a compile error
+
+1	0	private global: write from the SAME file it was declared in is fine
+
+0	1	private global: writing it (Assign) from a DIFFERENT file is a compile error
+
+1	0	private type: NAMING it from another file stays legal (annotations/pass-through -- only construction is gated)
+
+0	1	private type: minting from ANOTHER file is a compile error
+
+1	0	private type: minting in the declaring file is fine
+
+0	1	production CPU_ON cannot reuse the reservation
+
+1	0	production CPU_ON consumes the reservation
+
+1	0	production complete release after scalar copy
+
+0	1	production complete release rejects live loan
+
+1	0	production full release after the last use of a loan
+
+0	1	production full release rejects a loan that is used later
+
+1	0	production full stop admits scalar inspection
+
+1	0	production full stop admits scoped loan
+
+1	0	production full stop permits IRQ enable after release
+
+0	1	production full stop rejects a held ranked guard
+
+0	1	production full stop rejects owner IRQ enable
+
+1	0	production holding probe admits a held ranked guard
+
+0	1	production partial release rejects complete authority
+
+0	1	production partial release rejects retained full stop
+
+1	0	production partial release without complete authority
+
+0	1	production partial stop rejects owner IRQ enable
+
+1	0	production peer window, hold and resume compile without traps
+
+1	0	production process record inspection ends before resume
+
+0	1	production raw resume rejects retained start
+
+0	1	production reclamation rejects retained ProcessRecord inspection
+
+0	1	production resume rejects a loan after token consumption
+
+0	1	production resume rejects native AddressSpaceBacking inspection
+
+0	1	production resume rejects native FdBlock inspection
+
+0	1	production resume rejects native ProcessFdContext inspection
+
+0	1	production resume rejects native ProcessImageRecord inspection
+
+0	1	production resume rejects native ProcessRecord inspection
+
+0	1	production start rejects retained full stop
+
+1	0	production start requires reservation and finishes
+
+0	1	production start reservation rejects owner IRQ enable
+
+0	1	production subset stop cannot inspect machine
+
+0	1	protocol counter rejects wider shadow comparison
+
+0	1	proven-empty place_put after a second put is rejected
+
+0	1	proven-empty place_put after a take on one branch only is rejected
+
+0	1	proven-empty place_put after the guard was handed on is rejected
+
+0	1	proven-empty place_put inside a loop is rejected
+
+0	1	proven-empty place_put without a take is rejected
+
+0	1	public transfer rejected
+
+1	0	publication: the token, its stores, the copy
+
+0	1	publish copy: failure result does not initialize the record
+
+0	1	publish copy: ignoring the result gives no output guarantee
+
+1	0	publish copy: only nonzero result initializes the record
+
+0	1	publish_begin
+
+1	3	publish_begin zeroes the payload (#2345)
+
+0	1	publish_copy's destination
+
+1	0	range propagation folds a const quotient used as an array stride
+
+0	1	raw pointer is not a source loan
+
+0	1	raw widened record array slice retains authority
+
+1	0	readonly global reads borrows copies and local shadow codegen
+
+0	1	reclamation rejects a stopped diagnostic loan
+
+1	0	record array field borrowed while live codegens
+
+0	1	record array field slice retains indexed authority
+
+0	1	record array subslice retains indexed authority
+
+1	0	record checking preserves checked indexing and the runtime ABI
+
+1	0	record value copy survives authority release
+
+0	1	reference return cannot erase authority in callback
+
+1	0	reference transfer follows destination authority
+
+1	0	reference widening codegen retains address representation
+
+0	1	reference widening retains consumed owner
+
+1	0	refined index on global array compiles
+
+1	0	refined pair write (i and i+1) compiles
+
+1	0	refined-to-wider-refined cast (across a base change too) is a provable subtype coercion: zero trap sites, stays legal under the trap-site rejection
+
+1	0	refined-typed index records zero trap sites (bounds check elided by the type, so the program is trap-free)
+
+0	1	refinement is enforced
+
+0	1	region call: a borrow parameter implementation cannot retain its value
+
+1	0	region call: a borrow slice parameter is a verified non-retaining boundary
+
+0	1	region call: a tied slice cannot enter a retaining parameter
+
+1	0	region call: indexed owner transition may retain under returned authority
+
+1	0	region claim: generic expansion does not lower twice
+
+0	1	region pointer: address-of cannot launder the authority tie
+
+1	0	region pointer: cast and arithmetic before release remain accepted
+
+0	1	region pointer: pointer arithmetic retains the authority tie
+
+0	1	region pointer: pointer-integer-pointer roundtrip retains the tie
+
+1	0	region pool: a frame parked in a Place round-trips
+
+1	0	region slice: a late loop-body loan ends with its last use (for)
+
+0	1	region slice: a late loop-body loan reaches the next iteration (while)
+
+1	0	region slice: a local binder may have the name of a live authority
+
+0	1	region slice: a subslice carries the taint
+
+0	1	region slice: a tied slice cannot be laundered through a struct literal
+
+0	1	region slice: a tied slice cannot be laundered through a tuple
+
+0	1	region slice: an array-to-slice cast cannot escape through a retaining call
+
+0	1	region slice: an authority cannot be rebound while a derived slice is live
+
+1	0	region slice: an ended derived scope permits authority reuse
+
+0	1	region slice: an immutable alias carries the taint
+
+0	1	region slice: an owner-derived slice cannot be returned
+
+0	1	region slice: an owner-derived slice cannot be stored into a global
+
+0	1	region slice: casting to a raw pointer retains the authority tie
+
+1	0	region slice: clearing a loop-carried loan before release is accepted
+
+1	0	region slice: clearing the derived binding permits authority reuse
+
+0	1	region slice: reading the slice after the owner is released is rejected
+
+1	0	region slice: reassigning the binding clears its taint
+
+0	1	region slice: release on only one branch still kills later use
+
+0	1	region slice: the annotation cannot be a static integer
+
+0	1	region slice: the annotation must name a borrow owner's static index
+
+1	0	region slice: use-then-release lifecycle is accepted
+
+0	1	region slice: writing through the slice after release is rejected
+
+0	1	region_bytes_typed: an index the count does not bound is refused
+
+1	0	region_bytes_typed: typed region indexed under a count check
+
+0	1	requires init (#2259) through a local is refused
+
+1	0	requires init (#2259): the right direct call is accepted
+
+0	1	requires init (#2259): the wrong direct call is refused
+
+1	0	resume after the last use of a loan
+
+0	1	resume callback cannot escape its summary
+
+0	1	resume helper rejects a live diagnostic loan
+
+0	1	resume peer cannot be changed
+
+0	1	resume rejects a live diagnostic loan
+
+0	1	resume ticket cannot be default minted
+
+0	1	resume ticket cannot be fabricated
+
+0	1	root exemption does not outlive the store
+
+0	1	run guard: a take after the unlock is rejected
+
+1	0	run guard: a take under the lock is accepted
+
+0	1	run guard: a take with no lock held is rejected
+
+0	1	runtime callback cannot erase transfer contract
+
+1	0	same-file defaults remain trusted
+
+0	1	same-type local authority shadow rejected
+
+0	1	same_slot_borrow_mut
+
+1	0	scalar bool enum nested array stores codegen without traps
+
+1	0	scope_end_allows_free
+
+0	1	scoped callback retains record mutation footprint
+
+0	1	scoped callback: authority must be passed to actual acquire
+
+0	1	scoped callback: borrowing target cannot consume authority
+
+0	1	scoped callback: callback parameter cannot be aliased
+
+0	1	scoped callback: callback parameter cannot be captured by another entry
+
+0	1	scoped callback: cannot run under a held lock guard
+
+1	0	scoped callback: closed named target is valid under held guard
+
+0	1	scoped callback: closed target preserves single-instance rejection
+
+0	1	scoped callback: consuming target cannot impersonate borrow
+
+0	1	scoped callback: effect-unknown callback contract is rejected
+
+0	1	scoped callback: effects cannot be erased
+
+1	0	scoped callback: named borrowed owner reaches guard acquisition
+
+0	1	scoped callback: shadow cannot change borrowed call mode
+
+0	1	scoped callback: target union preserves IRQ restore rejection
+
+0	1	scoped callback: target union preserves lock inversion rejection
+
+0	1	scratch selector written in a for body: read at the body top
+
+0	1	scratch selector written in a while body: read after the loop
+
+0	1	scratch tx: no write after an unconfirmed send
+
+0	1	scratch tx: no write while the device owns the payload
+
+1	0	scratch tx: the accepted shape compiles
+
+0	1	sealed owners: a hook cannot reach the region either
+
+0	1	sealed owners: a state is consumed by its transition
+
+0	1	sealed owners: a witness cannot be minted outside
+
+0	1	sealed owners: a witness is consumed once
+
+0	1	sealed owners: an in-flight region is unreachable
+
+0	1	sealed owners: another request's witness
+
+0	1	sealed owners: no state is constructed outside
+
+1	0	sealed owners: the declared graph is accepted
+
+0	1	shadowed source is not original proof
+
+0	1	shared indexed reference cannot write
+
+0	1	shared record borrow: &mut of a tied record stays refused (#1651)
+
+1	0	shared record borrow: &x of a tied record enters a borrow &T call (#1651)
+
+0	1	shared record borrow: a later sibling cannot end the lent authority (#1651)
+
+0	1	shared record borrow: a lendable record has no resource part (#1651)
+
+0	1	shared record borrow: a let binding is not a call argument (#1651)
+
+0	1	shared record borrow: a retaining &T parameter stays refused (#1651)
+
+0	1	shared record borrow: an earlier sibling cannot end the lent authority (#1651)
+
+1	0	shared record borrow: fields and borrow parameters forward (#1651)
+
+0	1	shared record borrow: the callee cannot return the lent slice (#1651)
+
+0	1	shared record borrow: the lent record cannot outlive its authority (#1651)
+
+1	0	short-circuit OR RHS receives the false-left index proof
+
+1	0	short-circuit RHS receives the guard's index proof
+
+1	0	sink parameter is not required to be forwarded further
+
+0	1	sink source rejected
+
+0	1	slice copy: mutable globals are not singleton length proofs
+
+1	0	slice field len loads the fat value from nested places
+
+0	1	slice field retains indexed reference authority
+
+0	1	slice leaf forbidden
+
+0	1	slice traversal forbidden
+
+0	1	slice_copy builtin: returns usize, total (zero trap sites); arity and element-type mismatches are compile errors
+
+1	0	slot facts: both branches write
+
+0	1	slot facts: different live owners stay distinct
+
+1	0	slot facts: loop that keeps the owner index keeps the proof
+
+0	1	slot facts: loop trial cannot invent an entry fact
+
+1	0	slot facts: new slot explicitly initialized
+
+0	1	slot facts: only one branch writes
+
+0	1	slot facts: owner index written in a while body loses old proof
+
+0	1	slot facts: reinitialized owner loses old proof
+
+1	0	slot facts: same owner crosses helper calls
+
+0	1	slot facts: writing owner index loses old proof
+
+1	0	snapshot: aarch64 reads the declared field first
+
+0	1	snapshot: an unreleased entry is rejected
+
+0	1	snapshot: no plain read of the element
+
+0	2	snapshot: no plain read through the memory
+
+1	0	snapshot: one element invalidated, copied, released
+
+0	1	snapshot: released against another region
+
+1	0	snapshot: riscv32 reads the declared field first
+
+1	0	snapshot: unordered copies once
+
+0	1	some fields and then the whole slot is refused
+
+1	0	source proof can end before transferred loan
+
+1	0	stable owner exchange lowers to one typed load and store under an erased guard
+
+1	0	stable owner slot array: each element is independently exchangeable by runtime index
+
+0	1	stable owner slot array: mismatched runtime indices are not the same container
+
+0	1	stable owner slot array: reassigning the index invalidates the cached place identity
+
+1	0	stable owner slot exchanges one existential linear owner under a guard
+
+0	1	stable owner slot: displaced page run cannot be dropped on an early return
+
+0	1	stable_replace is not a source operation
+
+1	0	stale device-semantics entries are rejected
+
+0	1	state access: a device state has no access
+
+1	0	state access: a writable state writes within its count
+
+0	1	state access: an index at the count
+
+0	1	state access: an unfixed count proves nothing
+
+0	1	state fields: a setter is refused from another file
+
+0	1	state fields: private outside the generated code
+
+1	0	state fields: the declaring file writes, any file reads
+
+0	1	static global addresses respect declaring-file privacy
+
+0	1	stop cannot be released twice
+
+0	1	stop does not grant a nested lock
+
+0	1	stop does not grant private field access
+
+1	0	stopped_read and owned_by name their authority
+
+0	1	stopped_read copies a scalar, not the element
+
+0	1	stopped_read is not a place to write
+
+0	1	stopped_read needs a per_cpu root
+
+1	0	stopped_read reads any CPU's element under a borrowed stop
+
+0	1	stopped_read rejects a local shadowing the authority
+
+0	1	stopped_read rejects a non-authority variable
+
+0	1	stopped_read rejects an owned stop authority
+
+0	1	store result cannot be addressed
+
+0	1	store result cannot return a pointer
+
+0	1	store result is not a writable place
+
+1	0	stored proof accessor returns the holder loan
+
+0	1	stored proof loan dies with the whole holder
+
+0	1	struct cast diagnostic locates the source expression
+
+1	0	struct layout does not depend on declaration order
+
+1	0	struct pointers references arrays slices and enums still codegen
+
+0	1	symbolic_different_unknown
+
+0	1	temporary destination cannot lose the returned dependency
+
+0	1	temporary source must have an explicit lifetime
+
+1	0	the SAME loop body WITHOUT the unsafe block still records both trap sites
+
+1	0	the SAME single-element array load WITHOUT unsafe still records the one trap site it always did
+
+1	0	the SAME single-element array store WITHOUT unsafe still records the one trap site it always did
+
+1	0	the SAME two ops WITHOUT the unsafe block still record both trap sites (opt-in, not a default-mode change)
+
+0	1	the address in a local first
+
+1	0	the address of a global named in a loop is accepted
+
+0	1	the counter of the iteration before is refused
+
+1	0	the default sections put each function and data object in its own section
+
+0	1	the element of the iteration before is refused
+
+0	1	the field by name while a result is used
+
+0	1	the flags beside an address are four bits
+
+1	0	the global's own spelling and a renamed parameter both pass
+
+0	1	the guard is not linear
+
+1	0	the guard names a global struct
+
+0	1	the guard of another struct, at the call
+
+0	1	the guard of another struct, inside the accessor
+
+0	1	the guard of the other lock of the struct
+
+1	0	the intersect also applies to a MUT variable narrowed by a nested if on top of an outer if's narrowing (llvm_gen's narrowing_ctx must intersect with its own prior entry, not overwrite it)
+
+0	1	the mark ends with the block
+
+1	0	the names stay legal where no function value is called
+
+1	0	the program: declarations, initial values, entries
+
+0	1	the result after its guard
+
+1	0	the right lock through a result is accepted
+
+0	1	the same in a struct literal is refused
+
+0	1	the same in a while loop is refused
+
+0	1	the same in an interrupt function is refused
+
+0	1	the same inside unsafe is refused
+
+0	1	the same lock again
+
+0	1	the same with a guard that has no name
+
+0	1	the same with the value first is refused
+
+1	0	the same: a guard (#2015)
+
+1	0	the same: while (#2015)
+
+1	0	the step from &T and &mut T to *T, and reads, stay free
+
+0	1	the store of a fresh lock over a live one is refused
+
+0	1	the struct behind a raw pointer
+
+1	0	the value reaches the image and the function does not
+
+1	0	the whole array cleared is accepted
+
+1	0	the writes in unsafe
+
+0	1	the wrong lock through two results (#2305) is refused
+
+0	1	third parameter rejected
+
+1	0	through_ref with &mut T
+
+0	1	through_ref: a shared reference to .rodata
+
+0	1	transfer cannot retain source pointer
+
+0	1	tuple join-kind: a discarded tuple literal consumes nothing that flows past it -- an unconsumed component is still caught at the LOCAL that captured it
+
+0	1	tuple join-kind: a tuple containing a linear component IS linear -- never consuming it is a compile error
+
+0	1	tuple join-kind: consuming the tuple on only ONE branch is a compile error (inherits linear's all-paths rule)
+
+1	0	tuple: (data, linear-obligation) pair returned, destructured, and the obligation consumed -- the motivating shape for this issue
+
+0	1	tuple: a global of tuple type is a compile error
+
+1	0	two DIFFERENTLY-named globals are unaffected by the duplicate-global check (negative control)
+
+0	1	two addr indices
+
+1	1	two arguments that do not belong together (#2087)
+
+0	1	two calls with two values is refused
+
+0	1	two hidden identities returned as one is refused
+
+1	0	two instantiations of a generic struct (different T AND N) whose init function calls ANOTHER generic function each call their OWN matching nested instantiation, not each other's (regression test for a real miscompilation found via the freelist redesign)
+
+1	0	two instantiations of the same generic struct with different N values register two distinct mangled-name struct types, each with the right array field length (const generics)
+
+1	0	two parameters with hidden parts and one identity is accepted
+
+0	1	two parameters with hidden parts and two identities is refused
+
+0	1	two results in one call
+
+1	0	two root words that nothing breaks is accepted
+
+1	0	two structs, two guards
+
+1	0	type-position sizeof folds agree with the LLVM layout
+
+1	0	type-position sizeof folds export size-value obligations
+
+0	1	unknown callback with diagnostic loan is conservative
+
+0	1	unknown indirect hidden by annotated helper
+
+1	0	unknown reachable inferred initial row stays unknown in ordinary code
+
+0	1	unknown_indirect
+
+
+0	1	unproven i32 array index is a compile error: array/slice indices must be usize now (see require_usize_index), not just any integer type
+
+1	0	unproven usize array index records exactly one trap site (the residual bounds check the trap-site rejection would reject)
+
+0	1	unrelated return identity
+
+0	1	unsafe does not turn AtomicWord into an address
+
+1	0	unsafe keeps dynamic destination bounds
+
+1	0	unsafe { stmt* } does not leak past its closing brace: a sibling statement right after the block still gets its trap check
+
+0	1	use after release
+
+0	1	user range shape: a range cannot be kept in a global
+
+1	0	usize annotation type-checks
+
+1	0	usize arithmetic type-checks
+
+0	1	usize as pointer requires unsafe
+
+1	0	variant storage nests before its declaration
+
+0	1	virtio chain typestate: a chain left unpublished is refused
+
+0	1	virtio chain typestate: a header without its data is refused
+
+1	0	virtio chain typestate: header, data, status, notify
+
+0	1	virtio chain typestate: notify before the status is refused
+
+0	1	wait queue: a registration left pending is rejected
+
+0	1	wait queue: a registration minted outside the library is rejected
+
+0	1	wait queue: a registration removed from another head is rejected
+
+1	0	wait queue: an add matched by a remove compiles
+
+0	1	wall budget cannot bound a peer window
+
+0	1	where (#2236) through a field is refused
+
+0	1	where (#2236) through a global is refused
+
+0	1	where (#2236) through a local is refused
+
+0	1	where (#2236) through an argument is refused
+
+1	0	where (#2236): the right direct call is accepted
+
+0	1	where (#2236): the wrong direct call is refused
+
+1	13	whole copies of protected storage (#2357)
+
+0	1	whole nested array forbidden
+
+0	1	whole record forbidden
+
+1	0	whole with &mut T
+
+0	1	whole: a shared reference as a raw local
+
+0	1	window cannot be default minted
+
+3	16	wire-order integers (#2358)
+
+0	1	wrapped destination release ends the returned loan
+
+1	0	wrapped pool proof transfers through a different domain index
+
+0	1	wrapped proof cannot cross lock domains
+
+0	1	wrapped source aliases do not acquire the destination lifetime
+
+0	1	wrapper cannot return unrelated local proof loan
+
+1	0	writes under a lock of the same struct, through `&`
+
+0	1	wrong generation cannot enter the allocation boundary
+
+0	1	wrong global root rejected
+
+0	1	wrong pool cannot supply the source payload
+
+1	0	x & k (non-negative literal mask) propagates to {0..<k+1} regardless of x's own sign or range -- proves an index with no prior narrowing at all (zero trap sites)
+
+1	0	zero_fill of a local, a &mut T and a slice
+
+0	1	zero_fill of a part of a pointee
+
+0	1	zero_fill of a pointee
+
+0	1	zero_fill of an array field of a pointee
+
+12	4	zeroed global
+
+1	0	{0..<8 as i32}%8 can index [u8;8] without bounds check
+

@@ -1099,6 +1099,9 @@ condition below applies, and reports the land afterwards.
   /proc/takibi/security lists `random-key`. [active] #2368
 - 2026-12-25 #2138 reach of the global protection rule: it holds for every
   program that the `takibi` command compiles, without a flag, linux_user
-  included. The compiler's unit tests that call the type checker directly do
-  not meet it for now; whether to convert them is open with the maintainer.
-  [active] #2138
+  included. The compiler's unit tests meet it by default as well (maintainer).
+  The tests that did not meet it that day stand in
+  test/plain_global_tests.tsv, a list that can only shrink; they are converted
+  together with the syntax edition and not in bulk before it, and a listed
+  test that is changed for another reason is converted with it.
+  [active] #2138 #2551 #1009

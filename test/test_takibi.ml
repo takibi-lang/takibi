@@ -26,6 +26,56 @@ let () =
             errors)))
     | _ -> None)
 
+(* GitHub issue #2138: a program that a case gives to the type checker meets
+   the global protection rule, like one that the `takibi` command compiles.
+   The modules below stand in front of the compiler's own, so every helper
+   applies the rule and none has a switch for it. A program that the type
+   checker refuses is held to the rule too: its case asks for another error.
+   [unprotected] holds the programs of the running case that break the rule:
+   the source, whether the type checker accepted it, and the rule's message.
+   [Plain_globals], near the end of this file, judges them. *)
+let unprotected : (Ast.toplevel list * bool * string) list ref = ref []
+
+(* The rule reads the source program, and Publish_record.run is the first
+   pass that rewrites it. *)
+let source_program = ref None
+
+module Compilation_state = struct
+  include Compilation_state
+  let reset () = source_program := None; reset ()
+end
+
+module Publish_record = struct
+  include Publish_record
+  let run prog = source_program := Some prog; run prog
+end
+
+let hold_to_global_rule infer prog =
+  let source = Option.value !source_program ~default:prog in
+  source_program := None;
+  let note accepted =
+    if List.exists (function Ast.LetDef (_, _, _, _, true, _, _) -> true | _ -> false) source
+       && not (List.exists (fun (p, a, _) -> a = accepted && p = source) !unprotected) then
+      match Global_protection.errors source with
+      | [] -> ()
+      | (_, message) :: _ -> unprotected := (source, accepted, message) :: !unprotected in
+  match infer prog with
+  | types -> note true; types
+  | exception refusal ->
+      let trace = Printexc.get_raw_backtrace () in
+      note false;
+      Printexc.raise_with_backtrace refusal trace
+
+module Type_inf = struct
+  include Type_inf
+  let infer_program prog = hold_to_global_rule infer_program prog
+end
+
+module Ir_check = struct
+  include Ir_check
+  let infer_program prog = hold_to_global_rule infer_program prog
+end
+
 (* -- Helpers --------------------------------------------------------------- *)
 
 (* GitHub issue #995: the region planner reads Ast_strings instead of the
@@ -11246,9 +11296,9 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
     `Quick
     (expect_unnecessary_unsafe 1
        "affine opaque struct Token;
-        let mut unnecessary_unsafe_storage: u8;
-        fn make_from_address() -> *Token !{unsafe} {
-          return unsafe { &unnecessary_unsafe_storage as *Token };
+        fn make_from_address() !{unsafe} {
+          let mut storage: u8 = 0;
+          let token: *Token = unsafe { &storage as *Token };
         }");
 
   Alcotest.test_case "a non-literal cast to *io inside unsafe remains accepted" `Quick
@@ -29034,9 +29084,8 @@ fn check() {
      an unsafe { } scope is flagged even though sibling statements in the \
      same scope genuinely need it" `Quick
     (expect_unnecessary_unsafe 1
-       "let mut funsafe315_lint_a: [u8; 4];
-        let mut funsafe315_lint_b: [u8; 4];
-        fn funsafe315_lint_nested(s: []u8, n: usize, proven: {0..<4 as usize}) !{unsafe} {
+       "fn funsafe315_lint_nested(s: []u8, n: usize, proven: {0..<4 as usize}) !{unsafe} {
+          let mut funsafe315_lint_a: [u8; 4] = {0, 0, 0, 0};
           unsafe {
             for i: usize in 0..<n {
               if (s[i] != 0) {
@@ -36391,7 +36440,7 @@ let raw_lend_tests =
     "fn f(p: *Out, r: &Out) -> u32 !{unsafe} {
       let q: *u32 = unsafe { &p.a };
       return *q + unsafe { r.a }; }";
-  Alcotest.test_case "the mark ends with the block" `Quick
+  Alcotest.test_case "the mark ends with the block, for a reference" `Quick
     (expect_type_error "making a reference through the raw pointer" (program
       "fn f(p: *Out) -> u32 !{unsafe} {
          unsafe { p.a = 1; }
@@ -45997,7 +46046,7 @@ let ir_interp_tests =
       (raw "let p: *u8 = buf; p[3] = 1; buf[3] = 2; p[3] = 3;");
     violates "a raw pointer to an element reaches past it" "outside what was borrowed"
       (raw "let p: *u8 = &buf[0]; p[3] = 1;");
-    exits "control: a raw pointer that is not used again" 2
+    exits "control: a raw pointer that is not used again, run" 2
       (raw "let p: *u8 = &buf[0]; *p = 1; buf[0] = 2;");
     exits "control: a raw pointer made from a raw pointer" 5
       ("struct P { a: u8; b: u8; }
@@ -50900,6 +50949,108 @@ let packed_alignment_tests =
        fn m(x: *io A) -> u32 { return x.w; }";
   ]
 
+
+(* GitHub issue #2138: test/plain_global_tests.tsv lists the cases that broke
+   the global protection rule when it became the default here, by name, each
+   with the number of its programs that the type checker accepts and refuses.
+   A case outside the list has no such program, and a listed one has exactly
+   the number in its row. scripts/check_plain_global_tests.py refuses a new
+   row and a larger number, so the list only shrinks; #2551 empties it. *)
+module Plain_globals = struct
+  module M = Map.Make (String)
+
+  let file = "test/plain_global_tests.tsv"
+
+  (* A case name on one line. *)
+  let name doc =
+    String.split_on_char ' ' (String.map (function '\n' | '\t' -> ' ' | c -> c) doc)
+    |> List.filter (( <> ) "") |> String.concat " "
+
+  let listed =
+    let path = Filename.concat (Filename.dirname Sys.executable_name)
+        (Filename.basename file) in
+    In_channel.with_open_bin path In_channel.input_all
+    |> String.split_on_char '\n'
+    |> List.filter (fun line -> line <> "" && line.[0] <> '#')
+    |> List.fold_left (fun rows line ->
+        match String.split_on_char '\t' line with
+        | [accepted; refused; case] ->
+            M.add case (int_of_string accepted, int_of_string refused) rows
+        | _ -> failwith (file ^ ": not three columns: " ^ line)) M.empty
+
+  (* What is wrong with the case [doc], which gave the programs [found]. *)
+  let verdict listed doc found =
+    let accepted, refused = List.partition (fun (_, accepted, _) -> accepted) found in
+    let have = (List.length accepted, List.length refused) in
+    match M.find_opt (name doc) listed, found with
+    | None, [] -> None
+    | None, (_, _, message) :: _ ->
+        Some (Printf.sprintf "%d program(s) of this test break the global \
+          protection rule. Protect the global or use a local; %s takes no new \
+          test. %s" (List.length found) file message)
+    | Some row, _ when row = have && found <> [] -> None
+    | Some (a, r), _ ->
+        Some (Printf.sprintf "%s says that %d accepted and %d refused programs \
+          of this test have an unprotected global, and it has %d and %d. Fewer: \
+          write the new numbers in the row, or delete the row when both are 0. \
+          More: protect the new global (#2138). The row: %s"
+          file a r (fst have) (snd have) (name doc))
+
+  (* The rows that do not name exactly one of the cases [docs]. *)
+  let misnamed listed docs =
+    let count = List.fold_left (fun m doc ->
+      M.update (name doc) (fun n -> Some (1 + Option.value n ~default:0)) m) M.empty docs in
+    M.bindings listed |> List.filter_map (fun (case, _) ->
+      match M.find_opt case count with
+      | Some 1 -> None
+      | None -> Some ("no test has this name, delete the row: " ^ case)
+      | Some n -> Some (Printf.sprintf "%d tests have this name: %s" n case))
+
+  (* [fn], then the verdict on the programs it gave to the type checker. *)
+  let run listed doc fn arg =
+    unprotected := [];
+    fn arg;
+    let found = !unprotected in
+    unprotected := [];
+    verdict listed doc found
+
+  (* The riscv32 rerun refuses other programs than the default run, so the
+     numbers hold for the default run only. *)
+  let hold doc fn arg =
+    match run listed doc fn arg with
+    | Some problem when not emit_default -> Alcotest.fail problem
+    | _ -> ()
+
+  let tests docs = [
+    Alcotest.test_case "each row of the list of tests with plain globals names one test" `Quick
+      (fun () -> Alcotest.(check (list string)) file [] (misnamed listed docs));
+
+    Alcotest.test_case "a new test with a plain global fails, and so does a stale row" `Quick
+      (fun () ->
+        let expect what want listed fn =
+          Alcotest.(check bool) what want (run listed "planted" fn () <> None) in
+        let row numbers = M.singleton "planted" numbers in
+        let plain = "let mut g: usize; fn f() { g = 1; }" in
+        let wrong = "let mut g: usize; fn f() { g = true; }" in
+        let clean = "fn f() -> usize { return 1; }" in
+        let ok src () = ignore (infer src) in
+        let error src () = match infer src with
+          | _ -> Alcotest.fail "the type checker accepted it"
+          | exception (Types.TypeError _ | Types.MultiTypeError _) -> () in
+        expect "new, accepted" true M.empty (ok plain);
+        expect "new, another error" true M.empty (error wrong);
+        expect "new, no global" false M.empty (ok clean);
+        expect "listed" false (row (1, 1)) (fun () -> ok plain (); error wrong ());
+        expect "listed, one program more" true (row (1, 0))
+          (fun () -> ok plain (); error wrong ());
+        expect "listed, accepted instead of refused" true (row (0, 1)) (ok plain);
+        expect "stale" true (row (1, 0)) (ok clean);
+        expect "stale, no number" true (row (0, 0)) (ok clean);
+        Alcotest.(check int) "a row without a test, and one with two" 2
+          (List.length (misnamed (M.add "twice" (1, 0) (row (1, 0))) ["twice"; "twice"])));
+  ]
+end
+
 let named_groups_unisolated = [
   "interface-decl", interface_decl_tests;
   "partial-fill", partial_fill_tests;
@@ -51032,14 +51183,16 @@ let named_groups_unisolated = [
    contracts, or lowering in a later case when SHUFFLE_TESTS changes their
    order. Target-specific cases select their own target after this reset. *)
 let named_groups =
+  let docs = List.concat_map (fun (_, cases) ->
+    List.map (fun (doc, _, _) -> doc) cases) named_groups_unisolated in
   List.map (fun (group, cases) ->
     (group, List.map (fun (doc, speed, fn) ->
        (doc, speed, fun arg ->
          Llvm_gen.reset_target ();
          inference_follows_default := true;
-         fn arg)
+         Plain_globals.hold doc fn arg)
      ) cases)
-  ) named_groups_unisolated
+  ) (("plain-globals", Plain_globals.tests docs) :: named_groups_unisolated)
 
 (* GitHub issue #329: proactively surfaces cross-test state-leak bugs like
    issue #326's un-reset Hashtables, which sat dormant until a new test

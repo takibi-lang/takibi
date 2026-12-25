@@ -1340,6 +1340,13 @@ The flag is gone, and the `takibi` command always applies the rule (#2138).
 The programs that were still compiled without it are converted: the samples
 0004 and 0010 of the defect catalog, a fixture of the pool control, and the
 API control of the ASID words, whose copy of the library now keeps the
-library's path, because `BootDefaultWord` is a class only there. The unit
-tests in test/test_takibi.ml stay outside: about 1900 of their 6100 programs
-have a global that the rule refuses.
+library's path, because `BootDefaultWord` is a class only there.
+
+The unit tests in test/test_takibi.ml give their programs to the type checker
+without the command. The type inference that they call applies the rule too,
+also to a program that the type checker refuses. test/plain_global_tests.tsv
+names the tests that break it, each with its number of accepted and refused
+programs. `make test` refuses a test outside the list and a row that does not
+fit its test; `check_plain_global_tests.py` refuses a new row and a larger
+number, and prints the totals. The listed tests are converted together with
+the syntax edition (#1009, #2551).

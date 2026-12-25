@@ -3080,8 +3080,9 @@ Any core and any interrupt can reach a `let mut` global, so its type or its
 declaration must state what protects it. Anything else is a compile error at
 the declaration, in every program that the `takibi` command compiles, and no
 flag turns it off (docs/GLOBAL_PROTECTION.md). The compiler's own unit tests
-(test/test_takibi.ml) call the type checker directly and do not meet the rule.
-An example elsewhere in this document may leave the protection out.
+(test/test_takibi.ml) meet the rule too, except those that
+test/plain_global_tests.tsv names. That list only shrinks, and it is emptied
+together with the syntax edition (#1009, #2551). An example elsewhere in this document may leave the protection out.
 
 ```takibi
 let mut ticks: usize;                         // error: nothing protects it
