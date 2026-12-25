@@ -955,10 +955,10 @@ private noinline fn kernel_test_httpd_images_probe() {
                 }
                 DynamicExecResolveResult::Resolved(mut images) => {
                     if (images.primary.plan.entry == HTTPD_BUSYBOX_ENTRY &&
-                        images.primary.plan.load_segments == HTTPD_BUSYBOX_LOADS &&
+                        images.primary.plan.load_segments as usize == HTTPD_BUSYBOX_LOADS &&
                         images.primary.plan.extent == HTTPD_BUSYBOX_EXTENT &&
                         images.interpreter.plan.entry == HTTPD_MUSL_ENTRY &&
-                        images.interpreter.plan.load_segments == HTTPD_MUSL_LOADS &&
+                        images.interpreter.plan.load_segments as usize == HTTPD_MUSL_LOADS &&
                         images.interpreter.plan.extent == HTTPD_MUSL_EXTENT) {
                         kernel_boot_log("httpd images: busybox-extras+musl valid\n");
                         match httpd_image_mapping_check(

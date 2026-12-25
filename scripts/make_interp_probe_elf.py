@@ -8,13 +8,13 @@ header validator: one PT_INTERP and one PT_LOAD covering the file. It is
 never run. A copy of a real musl binary would do the same job at sixty times
 the size, and the fixture image has no room for that.
 
-GitHub issue #1040: the same file, with `--et-exec` or `--span BYTES`, is the
-fixture for an ELF the validator refuses (an ET_EXEC image, or a PT_LOAD
-span over DISTRO_ELF_SPAN_MAX, 256 MiB since #1041). An empty interpreter path leaves the
+GitHub issue #1040: the same file, with `--span BYTES`, is the fixture for an
+ELF the validator refuses (a PT_LOAD span over DISTRO_ELF_SPAN_MAX, 256 MiB
+since #1041). An empty interpreter path leaves the
 PT_INTERP out. execve must answer such a file with ENOEXEC; it used to run
 BusyBox in its place.
 
-Usage: make_interp_probe_elf.py [--et-exec] [--span BYTES] <interpreter-path> <output>
+Usage: make_interp_probe_elf.py [--span BYTES] <interpreter-path> <output>
 """
 
 import struct
@@ -55,13 +55,10 @@ def build(interpreter: bytes, elf_type: int = ET_DYN, span: int = 0) -> bytes:
 
 def main() -> int:
     arguments = sys.argv[1:]
-    elf_type = ET_DYN
     span = 0
     while arguments and arguments[0].startswith("--"):
         option = arguments.pop(0)
-        if option == "--et-exec":
-            elf_type = ET_EXEC
-        elif option == "--span" and arguments:
+        if option == "--span" and arguments:
             span = int(arguments.pop(0), 0)
         else:
             arguments = []
@@ -70,7 +67,7 @@ def main() -> int:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
         return 2
     with open(arguments[1], "wb") as output:
-        output.write(build(arguments[0].encode("ascii"), elf_type, span))
+        output.write(build(arguments[0].encode("ascii"), ET_DYN, span))
     return 0
 
 

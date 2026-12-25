@@ -5,6 +5,9 @@
 
 use "kernel/fs/elf_plan.tkb";
 
+// USER_TEXT_VA of kernel/platform/soc_i9/mmu_layout.tkb.
+const USER_WINDOW: usize = 0x40000000;
+
 struct Image { bytes: [u8; 256]; }
 
 fn put_u16(image: borrow &mut Image, offset: usize, value: u16) !{unsafe} {
@@ -60,7 +63,7 @@ fn check(image: borrow &mut Image, label: *u8, expected_valid: bool, image_len: 
     uart_puts(label);
     let bytes = image.bytes as []u8;
     if (image_len > bytes.len) { uart_puts("FAIL\n"); return; }
-    match distro_elf_validate_with_length(bytes[0..<image_len], image_len) {
+    match distro_elf_validate_with_length(bytes[0..<image_len], image_len, USER_WINDOW) {
         DistroElfResult::Invalid => {
             if (expected_valid == false) { uart_puts("PASS\n"); }
             else { uart_puts("FAIL\n"); }
@@ -98,7 +101,7 @@ fn second_segment(image: borrow &mut Image, address: u32) {
 fn check_first_page(image: borrow &mut Image, label: *u8, page: usize) {
     uart_puts(label);
     let mut ok: bool = false;
-    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+    match distro_elf_validate_with_length(image.bytes as []u8, 256, USER_WINDOW) {
         DistroElfResult::Invalid => {}
         DistroElfResult::Valid(mut plan) => {
             match distro_elf_plan_segment(&plan, 0) {
@@ -117,7 +120,7 @@ fn check_first_page(image: borrow &mut Image, label: *u8, page: usize) {
 fn check_loader(image: borrow &mut Image, label: *u8, expected_valid: bool) {
     uart_puts(label);
     let mut valid: bool = false;
-    match distro_elf_validate_loader(image.bytes as []u8, 256) {
+    match distro_elf_validate_loader(image.bytes as []u8, 256, USER_WINDOW) {
         DistroElfResult::Invalid => {}
         DistroElfResult::Valid(plan) => { valid = true; }
     }
@@ -128,7 +131,7 @@ fn check_loader(image: borrow &mut Image, label: *u8, expected_valid: bool) {
 fn check_table(image: borrow &mut Image, label: *u8, expected: usize) {
     uart_puts(label);
     let mut place: usize = 1;
-    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+    match distro_elf_validate_with_length(image.bytes as []u8, 256, USER_WINDOW) {
         DistroElfResult::Invalid => {}
         DistroElfResult::Valid(mut plan) => {
             match distro_elf_plan_table(&plan) {
@@ -205,7 +208,7 @@ fn app_main() {
     // What the mapper takes from the plan: page 16 alone, read and execute;
     // and a second segment in that page is refused.
     valid_image_init(&image);
-    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+    match distro_elf_validate_with_length(image.bytes as []u8, 256, USER_WINDOW) {
         DistroElfResult::Invalid => { uart_puts("plan segment: FAIL\n"); }
         DistroElfResult::Valid(mut plan) => {
             let mut ok: bool = false;
@@ -233,7 +236,7 @@ fn app_main() {
     put_u32(&image, 92, 0x11080);
     put_u32(&image, 24, 0x10080);
     uart_puts("two segments in two pages: ");
-    match distro_elf_validate_with_length(image.bytes as []u8, 256) {
+    match distro_elf_validate_with_length(image.bytes as []u8, 256, USER_WINDOW) {
         DistroElfResult::Invalid => { uart_puts("FAIL\n"); }
         DistroElfResult::Valid(mut plan) => {
             if (plan.load_segments == 2) { uart_puts("PASS\n"); }

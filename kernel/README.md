@@ -2278,8 +2278,10 @@ per pointer; overflow returns `E2BIG`.
 
 The normal integration boot checks a five-level chain, alone and with seven
 arguments. A syscall probe runs on core 0 and a peer, checks refused chains
-and the 128 KiB limit, checks that an `ET_EXEC` ELF and one with a PT_LOAD
-span over 256 MiB are each `ENOEXEC` (#1040), then, through `sh -c`,
+and the 128 KiB limit, checks that a program at a fixed address of the user
+window runs where it was linked (#2495), and that one linked at a Linux
+linker's usual address and one with a PT_LOAD span over 256 MiB are each
+`ENOEXEC` (#1040), then, through `sh -c`,
 runs a generated static PIE whose PT_LOAD span is 3 MiB, past the 2 MiB
 bound before #1041, and execs echo to prove its child lifecycle survived.
 

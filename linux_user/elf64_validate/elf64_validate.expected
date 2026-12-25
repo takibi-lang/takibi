@@ -33,3 +33,22 @@ kernel disjoint pages: PASS
 kernel shared page: PASS
 kernel straddling shared page: PASS
 kernel plan segments: PASS
+kernel moving: PASS
+kernel fixed: PASS
+kernel fixed at the window's start: PASS
+kernel fixed, up to the last byte: PASS
+kernel fixed, one byte more: PASS
+kernel fixed at GNU ld's address: PASS
+kernel fixed at lld's address: PASS
+kernel fixed in the kernel: PASS
+kernel fixed in the mmap region: PASS
+kernel fixed on the stack: PASS
+kernel fixed past the window: PASS
+kernel fixed 4 GiB higher: PASS
+kernel fixed, end past 2^64: PASS
+kernel fixed, size past 2^64: PASS
+kernel fixed, entry below the window: PASS
+kernel fixed with an interpreter: PASS
+kernel the same without: PASS
+kernel longest interpreter name: PASS
+kernel interpreter name one byte longer: PASS

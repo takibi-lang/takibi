@@ -1046,7 +1046,7 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
 // GitHub issue #591: decide an ELF's interpreter at syscall time, where a
 // refusal can still be an errno. Past this point the exec is committed and
 // a failure to map fail-stops the caller.
-// GitHub issue #1040: an ELF this validator rejects (ET_EXEC on arm64, or a PT_LOAD
+// GitHub issue #1040: an ELF this validator rejects (one for another address, or a PT_LOAD
 // span over DISTRO_ELF_SPAN_MAX, 2 MiB before #1041) is ENOEXEC here. It used to be
 // passed on as Executable, and the mapping path, which runs the same
 // validator over the same 1 KiB window and could not tell "invalid" from
@@ -1064,7 +1064,7 @@ const SYSCALL_EXEC_INTERPRETER_MAX: usize = 64;
 // the string (Linux also requires the segment's last byte to be NUL, which
 // syscall_exec_elf_interpreter checks before it uses the answer).
 fn exec_interpreter_is_musl(plan: DistroElfLoadPlan) -> bool borrows(plan) {
-    if (plan.interpreter_length < EXEC_MUSL_INTERPRETER_LENGTH) {
+    if (plan.interpreter_length as usize < EXEC_MUSL_INTERPRETER_LENGTH) {
         return false;
     }
     let image: []const u8 = plan.image;
@@ -1113,7 +1113,7 @@ private fn syscall_exec_loader_check(mount: borrow &Ext2Mount, inode: usize,
         return SyscallExecLoaderResult::Unreadable;
     }
     let bounded: {0..<SYSCALL_EXEC_ELF_WINDOW_SIZE + 1 as usize} = length;
-    match distro_elf_validate_loader(window[0..<bounded], file_length) {
+    match distro_elf_validate_loader(window[0..<bounded], file_length, USER_TEXT_VA) {
         DistroElfResult::Invalid => {
             return SyscallExecLoaderResult::Invalid;
         }
@@ -1154,13 +1154,13 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
     let bounded: {0..<SYSCALL_EXEC_ELF_WINDOW_SIZE + 1 as usize} = length;
     let plan: DistroElfLoadPlan =
         match distro_elf_validate_with_length(window[0..<bounded],
-                                              file_length) {
+                                              file_length, USER_TEXT_VA) {
             DistroElfResult::Invalid => {
                 return SyscallExecFormatResult::NotExecutable;
             }
             DistroElfResult::Valid(valid) => { valid }
         };
-    let named: usize = plan.interpreter_length;
+    let named: usize = plan.interpreter_length as usize;
     if (named == 0) {
         let mut judged: SyscallExecInode = { inode };
         return SyscallExecFormatResult::Executable(judged);

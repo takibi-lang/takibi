@@ -22,7 +22,7 @@ use "kernel/init/init_process.tkb";
 fn kernel_init_program_start(init: ProcessHandle, file: []const u8, argv: borrow []const u8, argc: usize)
         -> KernelInitStartResult !{unsafe} {
     let mut plan: DistroElfLoadPlan =
-        match distro_elf_validate_with_length(file, file.len) {
+        match distro_elf_validate_with_length(file, file.len, USER_TEXT_VA) {
             DistroElfResult::Invalid => {
                 kernel_boot_log("init: the program is no ELF this kernel maps\n");
                 return KernelInitStartResult::NotStarted;
