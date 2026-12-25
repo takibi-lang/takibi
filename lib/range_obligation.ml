@@ -398,6 +398,11 @@ let deferred_aligns : (Lexing.position, string * int option) Hashtbl.t =
    and Skew1580Slice's slice length are lowered 64-bit. *)
 let fault_more_layouts = ref false
 
+(* GitHub issue #2075, a fault planted in code generation alone: variants and
+   tuples get LLVM's own layout, as before that issue, so
+   Type_layout.check_against_codegen must stop the build. *)
+let fault_aggregate_align = ref false
+
 (* What is recorded so far; the result puts it back. Type inference drops
    the claims of its first check with this when it checks a program again
    with the types that a later use settled (GitHub issue #2353). *)

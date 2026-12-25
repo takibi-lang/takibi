@@ -133,6 +133,7 @@ ref	linux_user/common/print.tkb	uart_putc	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/common/print.tkb	uart_putc	fn	linux_user/growable_pool/report_uart.tkb
 ref	linux_user/common/print.tkb	uart_puts	fn	linux_user/common_linux/uart.tkb
 ref	linux_user/common/print.tkb	uart_puts	fn	linux_user/growable_pool/report_uart.tkb
+ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/aggregate_align/aggregate_align.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/affine_escape_via_index/affine_escape_via_index.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/align/align.tkb
 ref	linux_user/common/runtime.tkb	app_main	fn	linux_user/align_ptr_proof/align_ptr_proof.tkb

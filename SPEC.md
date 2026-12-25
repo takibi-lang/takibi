@@ -951,7 +951,8 @@ skips it; they do not count as effects on every path.
   `sizeof(struct) % N == 0` (GitHub issue #362). The alignment
   PROPAGATES: a struct holding an N-aligned member is itself N-aligned,
   since otherwise placing IT at a smaller boundary would misalign that
-  member. Use for DMA descriptor rings, cache-line-separated data, SIMD
+  member. The same holds for a variant with an N-aligned payload and for a
+  tuple with an N-aligned component (GitHub issue #2075). Use for DMA descriptor rings, cache-line-separated data, SIMD
   types.
   - **N can only raise alignment** (GitHub issue #1581): on a non-`packed`
     struct, an N below the alignment its fields need (the largest field
@@ -2255,7 +2256,9 @@ The current Slice 3 ABI is explicit but provisional:
 - an `exists` binder is erased, but its indexed owner's ordinary runtime
   fields remain;
 - normal target alignment and padding apply, and `sizeof(VariantName)`
-  observes this layout.
+  observes this layout. A payload whose struct declares `align(N)` is placed
+  at a multiple of N, and the variant is itself N-aligned, as a struct that
+  holds such a member is (GitHub issue #2075).
 
 For example, `NetRxAcquire` retains the tag plus
 `NetRxCpuOwned`'s `{index, len}` runtime aggregate; `desc`, the singleton

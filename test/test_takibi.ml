@@ -21508,6 +21508,72 @@ let codegen_tests = [
                   contains_substring msg "requires 2" &&
                   contains_substring msg "by-value ABI")));
 
+  (* GitHub issue #2075: a declared align(N) reaches the payload of a variant
+     and the part of a tuple, on every target. *)
+  Alcotest.test_case
+    "#2075: an align(N) payload keeps its place in a variant and a tuple" `Quick
+    (fun () ->
+       List.iter (fun triple ->
+         let (_ : Llvm_target.TargetMachine.t) = Llvm_gen.setup_target ~triple () in
+         let ir = gen_codegen
+           "struct Al2075 align(16) { x: u32; }
+            struct Wide2075 align(64) { x: u32; y: u32; }
+            variant One2075 { N; S(Al2075); K(u8); T(Wide2075); }
+            variant In2075 { N; S(One2075); }
+            generic variant Opt2075(T: type) { N; S(T); }
+            struct Hold2075 { n: u8; v: One2075; last: u8; }
+            struct packed Half2075 align(2) { a: u16; }
+            fn sizes() {
+              static_assert(sizeof(One2075) == 128);
+              static_assert(alignof(One2075) == 64);
+              static_assert(sizeof(In2075) == 192);
+              static_assert(alignof(In2075) == 64);
+              static_assert(offsetof(Hold2075, v) == 64);
+              static_assert(offsetof(Hold2075, last) == 192);
+              static_assert(sizeof((u8, Al2075)) == 32);
+              static_assert(alignof((u8, Al2075)) == 16);
+            }
+            fn al() -> Al2075 { let mut a: Al2075 = { 1 }; return a; }
+            fn tuple() -> (u8, Al2075) { return (1, al()); }
+            fn low() -> (Half2075, u32) { let mut h: Half2075 = { 1 }; return (h, 2); }
+            fn one() -> One2075 { return One2075::S(al()); }
+            fn opt() -> Opt2075(Al2075) { return Opt2075::S(al()); }
+            fn folded() -> usize { let mut b: [u8; sizeof((u8, Al2075))]; zero_fill(&b);
+              let mut v: One2075 = one(); v = one(); return (b as []const u8).len; }
+            fn call() -> u8 { let (n, h) = pair(); return n; }
+            fn pair() -> (u8, One2075) { return (1, one()); }" in
+         Alcotest.(check bool) (triple ^ ": a variant's local is aligned") true
+           (contains_substring (Llvm.string_of_llmodule !Llvm_gen.the_module) "align 64");
+         ignore ir;
+         match Type_layout.check_against_codegen () with
+         | () -> ()
+         | exception Types.TypeError (_, msg) ->
+             Alcotest.failf "%s: layouts disagree: %s" triple msg)
+         ["x86_64-unknown-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
+
+  Alcotest.test_case
+    "#2075: a variant or tuple layout that differs stops the build" `Quick
+    (fun () ->
+       let (_ : Llvm_target.TargetMachine.t) =
+         Llvm_gen.setup_target ~triple:"aarch64-none-elf" () in
+       let refused what source =
+         Range_obligation.fault_aggregate_align := true;
+         Fun.protect ~finally:(fun () -> Range_obligation.fault_aggregate_align := false)
+           (fun () ->
+             ignore (gen_codegen source);
+             match Type_layout.check_against_codegen () with
+             | () -> Alcotest.failf "%s: the difference was not detected" what
+             | exception Types.TypeError (_, msg) ->
+                 Alcotest.(check bool) (what ^ ": " ^ msg) true
+                   (contains_substring msg what && contains_substring msg "#2075")) in
+       refused "variant 'Lost2075'"
+         "struct Pad2075 align(16) { x: u32; }
+          variant Lost2075 { N; S(Pad2075); }
+          fn mk() -> Lost2075 { let mut a: Pad2075 = { 1 }; return Lost2075::S(a); }";
+       refused "tuple (u8, Pad2075b)"
+         "struct Pad2075b align(16) { x: u32; }
+          fn mk() -> (u8, Pad2075b) { let mut a: Pad2075b = { 1 }; return (1, a); }");
+
   (* GitHub issue #77: sizeof(...)/offsetof(...) from a packed struct must
      prove a subslice bound with zero trap sites, whether used directly or
      threaded through a local `let` -- reproduces the exact shapes reported

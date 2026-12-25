@@ -22,7 +22,10 @@ constant struct-literal evaluator, the struct-layout reporter behind
 skips the mapping breaks struct literals long before anyone notices an
 offset. `alignof` reports the effective alignment rather than the ABI
 alignment, because LLVM has nowhere to record a declared `align(N)`, and
-alignment propagates outward from a member to its containing struct.
+alignment propagates outward from a member to its containing struct,
+variant or tuple. `explicit_members` lays out all three, `tuple_members` maps
+a tuple component to its LLVM member, and storage of any type takes its
+alignment from `storage_align` (#2075).
 
 Struct offsets are the ABI; the LLVM member list is not. A by-value argument
 is nevertheless lowered from the member list, so materializing padding as

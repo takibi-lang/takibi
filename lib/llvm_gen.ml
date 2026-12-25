@@ -141,6 +141,9 @@ let struct_lltypes : (string, lltype) Hashtbl.t = Hashtbl.create 8
 let struct_fields  : (string, (string * Ast.type_expr) list) Hashtbl.t = Hashtbl.create 8
 (* Struct type-level alignment registry: name -> N (set when struct has align(N)) *)
 let struct_alignments : (string, int) Hashtbl.t = Hashtbl.create 4
+(* GitHub issue #2075: every tuple type that was lowered, so that
+   Type_layout.check_against_codegen can compare its layout. *)
+let lowered_tuples : (Ast.type_expr list, unit) Hashtbl.t = Hashtbl.create 8
 (* GitHub issue #362: AST field position -> LLVM member position. They
    differ whenever inter-field alignment padding was emitted, so every
    GEP has to go through this rather than counting declared fields. *)
@@ -1748,6 +1751,75 @@ let emit_riscv_cache_range insn ptr len =
 let usize_bitwidth () = integer_bitwidth (usize_lltype ())
 let isize_bitwidth () = integer_bitwidth (isize_lltype ())
 
+(* The alignment that a declared `align(N)` gives a value of this type, its
+   own or that of a part (GitHub issues #362, #2075). LLVM has nowhere to
+   record it, so storage of the type must ask here. None: LLVM's natural
+   alignment is right. struct_alignments holds structs and variants. *)
+let rec declared_align = function
+  | TypeNamed n | TypeIndexed (n, _) -> Hashtbl.find_opt struct_alignments n
+  | TypeVariant (n, _, targs) ->
+      Hashtbl.find_opt struct_alignments (Generic_variant.instance_name n targs)
+  | TypeTuple ts -> List.fold_left (fun acc t -> max acc (declared_align t)) None ts
+  | TypeArray (t, _) | TypeIo t | TypeSingleton (t, _) | TypeExists (_, _, t)
+  | TypeRefined (_, _, t, _) | TypeMultiple (_, t) | TypeBorrow t | TypeSink t ->
+      declared_align t
+  | _ -> None
+
+let effective_align dl ty llty =
+  max (Option.value (declared_align ty) ~default:1)
+    (Llvm_target.DataLayout.abi_align llty dl)
+
+let align_up n a = if a <= 1 then n else ((n + a - 1) / a) * a
+
+(* The LLVM members of an unpacked aggregate with explicit padding, the
+   member that holds each part, and the alignment of the whole; None when
+   LLVM's own layout puts every part where it belongs. [plain] is that own
+   layout. Structs, variants and tuples are laid out here and nowhere else. *)
+let explicit_members dl plain (parts : (Ast.type_expr * lltype) list) align_opt =
+  let natural llty = Llvm_target.DataLayout.abi_align llty dl in
+  if not (List.exists (fun (ty, llty) ->
+            effective_align dl ty llty > natural llty) parts)
+     && Option.value align_opt ~default:1 <= natural plain
+  then None
+  else begin
+    let members = ref [] and count = ref 0 and offset = ref 0 in
+    let most = ref (Option.value align_opt ~default:1) in
+    let add llty = members := llty :: !members; incr count in
+    let index_of = List.map (fun (ty, llty) ->
+      let want = effective_align dl ty llty in
+      most := max !most want;
+      let at = align_up !offset want in
+      if at > !offset then add (array_type (i8_type context) (at - !offset));
+      let index = !count in
+      add llty;
+      offset := at + Int64.to_int (Llvm_target.DataLayout.abi_size llty dl);
+      index) parts in
+    Some (Array.of_list (List.rev !members), Array.of_list index_of, !most)
+  end
+
+(* Tail padding makes the size a multiple of the alignment, which keeps every
+   element of an ARRAY of the type aligned. *)
+let with_tail_padding dl mk members align =
+  let llty = mk members in
+  let size = Int64.to_int (Llvm_target.DataLayout.abi_size llty dl) in
+  if align_up size align = size then llty
+  else mk (Array.append members
+             [| array_type (i8_type context) (align_up size align - size) |])
+
+(* GitHub issue #2075: the layout of a variant (tag and payloads) or a tuple:
+   its LLVM type, the member of each part, and an alignment above LLVM's. *)
+let aggregate_layout (parts : (Ast.type_expr * lltype) list) =
+  let own = Array.of_list (List.map snd parts) in
+  let plain = struct_type context own in
+  let explicit = match !target_data with
+    | Some dl when not !Range_obligation.fault_aggregate_align ->
+        Option.map (fun part -> dl, part) (explicit_members dl plain parts None)
+    | _ -> None in
+  match explicit with
+  | None -> (plain, Array.init (Array.length own) Fun.id, None)
+  | Some (dl, (members, index_of, align)) ->
+      (with_tail_padding dl (struct_type context) members align, index_of, Some align)
+
 let rec ltype_of_ast_with_query_loc query_loc = function
   | TypeBool        -> i1_type  context
   | TypeI8  | TypeU8  -> i8_type  context
@@ -1819,8 +1891,10 @@ let rec ltype_of_ast_with_query_loc query_loc = function
          anonymous struct, passed/returned by value like TypeSlice's fat
          value just above -- LLVM's ABI lowering handles by-value
          aggregates on both targets. *)
-      struct_type context
-        (Array.of_list (List.map (ltype_of_ast_with_query_loc query_loc) ts))
+      Hashtbl.replace lowered_tuples ts ();
+      let (llty, _, _) = aggregate_layout
+          (List.map (fun t -> t, ltype_of_ast_with_query_loc query_loc t) ts) in
+      llty
   | TypeBorrow t | TypeSink t -> ltype_of_ast_with_query_loc query_loc t
   | TypeBorrowMut _ -> pointer_type context
   | TypeAlignedPtr _ -> pointer_type context
@@ -1852,6 +1926,22 @@ let rec ltype_of_ast_with_query_loc query_loc = function
          Monomorphize.run should have substituted it")
 
 let ltype_of_ast ty = ltype_of_ast_with_query_loc None ty
+
+(* The LLVM member that holds component i of a tuple: padding members make
+   the two numbers differ. *)
+let tuple_members ts =
+  let (_, index_of, _) = aggregate_layout (List.map (fun t -> t, ltype_of_ast t) ts) in
+  index_of
+
+(* What storage of this type must be given with set_alignment. The declared
+   alignment of a tuple's part may be below the natural one of the tuple, so
+   a tuple needs it only when its layout is explicit. *)
+let rec storage_align = function
+  | TypeExists (_, _, t) | TypeBorrow t | TypeSink t -> storage_align t
+  | TypeTuple ts ->
+      let (_, _, align) = aggregate_layout (List.map (fun t -> t, ltype_of_ast t) ts) in
+      align
+  | ty -> declared_align ty
 
 (* DWARF Attribute Type Encoding constants (DWARF5 spec section 7.8, table 7.11).
    Llvm_debuginfo has no named enum for these -- they're stable spec constants,
@@ -2456,12 +2546,7 @@ let to_abi_arg ty v slot_ty =
     let llty = type_of v in
     let tmp = entry_alloca llty "arg.copy" in
     Hashtbl.replace private_storage tmp ();
-    (match ty with
-     | TypeNamed sname | TypeIndexed (sname, _) ->
-         (match Hashtbl.find_opt struct_alignments sname with
-          | Some n -> set_alignment n tmp
-          | None -> ())
-     | _ -> ());
+    Option.iter (fun n -> set_alignment n tmp) (storage_align ty);
     (match classify_value v with
      | ValueKind.Instruction Opcode.Load when not (is_volatile v) ->
          let src = operand v 0 in
@@ -2514,12 +2599,7 @@ let sret_slot_for_call ft ret_ast =
   if not (fn_type_has_sret ft ret_ast) then None
   else begin
     let slot = entry_alloca (ltype_of_ast ret_ast) "ret.slot" in
-    (match ret_ast with
-     | TypeNamed sname | TypeIndexed (sname, _) ->
-         (match Hashtbl.find_opt struct_alignments sname with
-          | Some n -> set_alignment n slot
-          | None -> ())
-     | _ -> ());
+    Option.iter (fun n -> set_alignment n slot) (storage_align ret_ast);
     Hashtbl.replace result_slots slot ();
     Hashtbl.replace private_storage slot ();
     Some slot
@@ -3019,9 +3099,13 @@ let rec coerce ~(src : Ast.type_expr) v (dst : Ast.type_expr) =
       let src_at i t = match src with
         | TypeTuple us when List.length us = List.length ts -> List.nth us i
         | _ -> t in
+      let from = match src with
+        | TypeTuple us when List.length us = List.length ts -> tuple_members us
+        | _ -> tuple_members ts in
+      let into = tuple_members ts in
       let (agg, _) = List.fold_left (fun (agg, i) t ->
-        let cv = build_extractvalue v i "tupc" builder in
-        (build_insertvalue agg (coerce ~src:(src_at i t) cv t) i "tupc" builder, i + 1))
+        let cv = build_extractvalue v from.(i) "tupc" builder in
+        (build_insertvalue agg (coerce ~src:(src_at i t) cv t) into.(i) "tupc" builder, i + 1))
         (undef dst_ll, 0) ts in
       agg
   | TypePtr _ | TypeAlignedPtr _ | TypeRef _ | TypeRefMut _ ->
@@ -4577,17 +4661,7 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
          boundaries (GitHub issue #362). Arrays inherit their element's,
          which is what makes an array of aligned structs keep every
          element aligned. *)
-      let rec effective_align t =
-        match t with
-        | TypeNamed n | TypeIndexed (n, _) -> Hashtbl.find_opt struct_alignments n
-        | TypeArray (t', _) -> effective_align t'
-        | _ -> None
-      in
-      let natural = Llvm_target.DataLayout.abi_align elem_llty dl in
-      let al = match effective_align ty with
-        | Some declared -> max declared natural
-        | None -> natural
-      in
+      let al = effective_align dl ty elem_llty in
       check_deferred_align e al;
       (TypeUsize, const_int (ltype_of_ast TypeUsize) al)
 
@@ -5324,8 +5398,9 @@ let rec gen_expr ?expected_ty locals (e : Ast.expr) : Ast.type_expr * llvalue =
       let comp_tys = List.map fst comps in
       let tuple_ty = TypeTuple comp_tys in
       let agg_llty = ltype_of_ast tuple_ty in
+      let members = tuple_members comp_tys in
       let (agg, _) = List.fold_left (fun (agg, i) (_, cv) ->
-        (build_insertvalue agg cv i "tup" builder, i + 1)
+        (build_insertvalue agg cv members.(i) "tup" builder, i + 1)
       ) (undef agg_llty, 0) comps in
       (tuple_ty, agg)
 
@@ -7226,13 +7301,7 @@ let gen_func ?prog_types fdef =
 
   (* Apply struct type-level alignment to an alloca if the type has one registered. *)
   let apply_struct_align ast_ty ptr =
-    match ast_ty with
-    | TypeNamed sname | TypeArray (TypeNamed sname, _)
-    | TypeIndexed (sname, _) ->
-        (match Hashtbl.find_opt struct_alignments sname with
-         | Some n -> set_alignment n ptr
-         | None   -> ())
-    | _ -> ()
+    Option.iter (fun n -> set_alignment n ptr) (storage_align ast_ty)
   in
 
   let rec is_debug_aggregate_ty = function
@@ -7499,9 +7568,10 @@ let gen_func ?prog_types fdef =
         let tuple_ty = TypeTuple comp_tys in
         let (src, v) = gen_expr ~expected_ty:tuple_ty locals rhs in
         let v = coerce ~src v tuple_ty in
+        let members = tuple_members comp_tys in
         List.iteri (fun i n ->
           let cty = List.nth comp_tys i in
-          let cv = build_extractvalue v i ("tup_" ^ n) builder in
+          let cv = build_extractvalue v members.(i) ("tup_" ^ n) builder in
           let binding_id = stmt_binding_id s i in
           (match Hashtbl.find_opt debug_immutable_allocas binding_id with
            | Some (_, ptr) ->
@@ -8405,16 +8475,7 @@ let rec eval_const_int ?(in_static_assert = false) ?(check_global_sizeof = false
       in
       (* Same effective-vs-natural distinction as the expression case
          above (issue #362); static_assert must see the same number. *)
-      let rec effective_align t =
-        match t with
-        | TypeNamed n | TypeIndexed (n, _) -> Hashtbl.find_opt struct_alignments n
-        | TypeArray (t', _) -> effective_align t'
-        | _ -> None
-      in
-      let natural = Llvm_target.DataLayout.abi_align elem_llty dl in
-      let al = match effective_align ty with
-        | Some declared -> max declared natural
-        | None -> natural in
+      let al = effective_align dl ty elem_llty in
       check_deferred_align e al;
       Int64.of_int al
   | OffsetOf (ty, field) ->
@@ -8806,10 +8867,7 @@ let gen_global ?prog_types name ty_opt expr_opt align_opt is_mutable decl_loc =
   let gvar = define_global name init !the_module in
   let eff_align = match align_opt with
     | Some _ -> align_opt
-    | None   -> (match ast_ty with
-                 | TypeNamed sname -> Hashtbl.find_opt struct_alignments sname
-                 | TypeArray (TypeNamed sname, _) -> Hashtbl.find_opt struct_alignments sname
-                 | _ -> None)
+    | None   -> storage_align ast_ty
   in
   (match eff_align with Some n -> set_alignment n gvar | None -> ());
   if not is_mutable then set_global_constant true gvar;
@@ -9659,6 +9717,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   Hashtbl.reset struct_lltypes;
   Hashtbl.reset struct_fields;
   Hashtbl.reset struct_alignments;
+  Hashtbl.reset lowered_tuples;
   Hashtbl.reset struct_llvm_field_index;
   Hashtbl.reset struct_is_packed;
   Hashtbl.reset global_const_defs;
@@ -9699,6 +9758,7 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
   assert_codegen_table_empty "struct_lltypes" struct_lltypes;
   assert_codegen_table_empty "struct_fields" struct_fields;
   assert_codegen_table_empty "struct_alignments" struct_alignments;
+  assert_codegen_table_empty "lowered_tuples" lowered_tuples;
   assert_codegen_table_empty "struct_llvm_field_index" struct_llvm_field_index;
   assert_codegen_table_empty "struct_is_packed" struct_is_packed;
   assert_codegen_table_empty "global_const_defs" global_const_defs;
@@ -9800,39 +9860,17 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
        member. `struct_alignments` therefore records the effective
        alignment rather than only a declared one, which is what carries
        the property up through nesting. *)
-    let declared_align_of ty =
-      let rec go t = match t with
-        | Ast.TypeNamed n | Ast.TypeIndexed (n, _) ->
-            Hashtbl.find_opt struct_alignments n
-        | Ast.TypeArray (t', _) -> go t'
-        | _ -> None
-      in go ty
-    in
-    let align_up n a = if a <= 1 then n else ((n + a - 1) / a) * a in
     (* Does this struct's layout actually differ from the one LLVM would
        produce on its own? It does exactly when something asks for more
        alignment than its type naturally has: a member whose own type
        carries align(N) (directly or inherited), or this struct's declared
        align(N) exceeding what its members give it. Everywhere else the
        computed offsets and LLVM's agree field for field, and the explicit
-       members are pure ABI churn -- see the deferring branch below. *)
-    let needs_explicit_layout dl fields align_opt =
-      let member_wants_more =
-        List.exists (fun (_, ty) ->
-          match declared_align_of ty with
-          | None -> false
-          | Some n -> n > Llvm_target.DataLayout.abi_align (ltype_of_ast ty) dl)
-          fields
-      in
-      let struct_wants_more = match align_opt with
-        | None -> false
-        | Some n ->
-            n > Llvm_target.DataLayout.abi_align
-                  (mk_struct (Array.of_list
-                     (List.map (fun (_, ty) -> ltype_of_ast ty) fields))) dl
-      in
-      member_wants_more || struct_wants_more
-    in
+       members are pure ABI churn -- see the deferring branch below.
+       explicit_members decides it. *)
+    let explicit dl = explicit_members dl (mk_struct field_lltys)
+        (List.map2 (fun (_, ty) llty -> ty, llty) fields
+           (Array.to_list field_lltys)) align_opt in
     let (padded_lltys, llvm_index_of_field, effective_align) =
       match !target_data with
       | None | Some _ when is_packed ->
@@ -9842,7 +9880,9 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
       | None ->
           (field_lltys, Array.init (Array.length field_lltys) (fun i -> i),
            Option.value align_opt ~default:1)
-      | Some dl when not (needs_explicit_layout dl fields align_opt) ->
+      | Some dl -> match explicit dl with
+      | Some layout -> layout
+      | None ->
           (* Nothing here wants more alignment than LLVM already gives it,
              so LLVM's own implicit padding puts every field at exactly the
              offset this code would compute. Emitting that padding as
@@ -9857,45 +9897,10 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
           (field_lltys, Array.init (Array.length field_lltys) (fun i -> i),
            max (Option.value align_opt ~default:1)
                (Llvm_target.DataLayout.abi_align (mk_struct field_lltys) dl))
-      | Some dl ->
-          let members = ref [] in
-          let index_of = Array.make (List.length fields) 0 in
-          let offset = ref 0 in
-          let emitted = ref 0 in
-          let max_align = ref (Option.value align_opt ~default:1) in
-          List.iteri (fun i (_, ty) ->
-            let fllty = field_lltys.(i) in
-            let natural = Llvm_target.DataLayout.abi_align fllty dl in
-            let want = match declared_align_of ty with
-              | Some n -> max n natural
-              | None -> natural
-            in
-            if want > !max_align then max_align := want;
-            let at = align_up !offset want in
-            if at > !offset then begin
-              members := array_type (i8_type context) (at - !offset) :: !members;
-              incr emitted
-            end;
-            index_of.(i) <- !emitted;
-            members := fllty :: !members;
-            incr emitted;
-            offset := at + Int64.to_int (Llvm_target.DataLayout.abi_size fllty dl)
-          ) fields;
-          (Array.of_list (List.rev !members), index_of, !max_align)
     in
-    let llty = mk_struct padded_lltys in
-    (* Tail-pad so sizeof(struct) is a multiple of its alignment, which is
-       what makes an ARRAY of it keep every element aligned. *)
-    let llty =
-      if effective_align <= 1 then llty
-      else match !target_data with
-        | None -> llty
-        | Some dl ->
-            let sz = Int64.to_int (Llvm_target.DataLayout.abi_size llty dl) in
-            let pad = (effective_align - (sz mod effective_align)) mod effective_align in
-            if pad = 0 then llty
-            else mk_struct (Array.append padded_lltys
-                  [| array_type (i8_type context) pad |])
+    let llty = match !target_data with
+      | None -> mk_struct padded_lltys
+      | Some dl -> with_tail_padding dl mk_struct padded_lltys effective_align
     in
     Hashtbl.add struct_lltypes name llty;
     Hashtbl.add struct_fields name fields;
@@ -9910,7 +9915,6 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
      union before Takibi has a settled ABI.  Erased view payloads and
      existential binders add no field; the existential body still does. *)
   let register_variant name cases =
-    let next_field = ref 1 in
     let runtime_fields = ref [] in
     let layouts = List.mapi (fun tag (cname, payload) ->
       let payload_field = match payload with
@@ -9919,10 +9923,8 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
             let runtime_ty = runtime_payload_type schema in
             if is_erased_view_type runtime_ty then None
             else begin
-              let field = !next_field in
-              incr next_field;
-              runtime_fields := !runtime_fields @ [ltype_of_ast runtime_ty];
-              Some field
+              runtime_fields := !runtime_fields @ [runtime_ty, ltype_of_ast runtime_ty];
+              Some (List.length !runtime_fields)
             end
       in
       (cname, {
@@ -9938,9 +9940,15 @@ let gen_program ?prog_types ?diagnostic_event_file prog =
              || name = Generic_variant.instance_name "Skew1580Gen" [Ast.TypeU8]
              || name = Generic_variant.instance_name "Place" [Ast.TypeU16])
       then i64_type context else i32_type context in
-    let fields = tag_llty :: !runtime_fields |> Array.of_list in
-    Hashtbl.replace variant_lltypes name (struct_type context fields);
-    Hashtbl.replace variant_cases_tbl name layouts
+    (* GitHub issue #2075: a payload with a declared align(N) gets it. *)
+    let (llty, member_of, align) =
+      aggregate_layout ((TypeI32, tag_llty) :: !runtime_fields) in
+    Option.iter (Hashtbl.replace struct_alignments name) align;
+    Hashtbl.replace variant_lltypes name llty;
+    Hashtbl.replace variant_cases_tbl name (List.map (fun (cname, layout) ->
+      (cname, { layout with variant_payload_field =
+                  Option.map (Array.get member_of) layout.variant_payload_field }))
+      layouts)
   in
   (* Struct and variant layouts are registered in dependency order: a type
      is laid out after every type it holds by value, whatever order the
