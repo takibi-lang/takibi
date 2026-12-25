@@ -7981,8 +7981,8 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
            "%s expects the protocol's region" name)));
       (match rest with
        | [] when name <> Device_protocol_registry.span
-                 && name <> Device_protocol_registry.refresh_at -> TVoid
-       | [ index ] when name = Device_protocol_registry.refresh_at ->
+                 && not (List.mem name Device_protocol_registry.of_one_element) -> TVoid
+       | [ index ] when List.mem name Device_protocol_registry.of_one_element ->
            require_usize_index index.loc (infer_expr senv eenv tyenv fenv index);
            TVoid
        | [ first; count ] when name = Device_protocol_registry.span ->

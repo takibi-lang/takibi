@@ -6295,7 +6295,8 @@ position; `protocol` itself is the one contextual keyword.
 
 - `state Name[params] attrs;` -- `access write` grants the CPU authority over
   the retained span, `device` makes the span device-accessible once entered
-  from a non-device state (publication). A state may not have both.
+  from a non-device state (publication). Only a device protocol's `tx` state may
+  have both (below, GitHub issue #2550).
 - `state Name[params] attrs { f: T = k; ... }` (GitHub issue #1395) -- the
   state's owner also carries data fields: a scalar type each and an integer
   literal initial value. An edge into a state carries each field the input
@@ -6440,7 +6441,7 @@ Generated code rule (GitHub issue #786). Every function the compiler derives
    default, `.text.<name>` under `--no-frame-pointers`; `.rodata.`/`.data.`/`.bss.<name>` by kind), and
    the kernel links with `--gc-sections`.
 A generator that cannot meet all three is not accepted. Protocol code is
-internal; its element accessors (`_read`, `_write`), device spans (`_span`,
+internal; its element accessors (`_read`, `_write`, `_store`, `_push`), device spans (`_span`,
 `_span_at`), `_release`, witness `_spend` and snapshot `_value` are `inline`.
 `--generate protocol-source <dir>` writes each protocol's generated source as
 `<dir>/<Name>.tkb` and exits, so a diagnostic that points into `<protocol
@@ -6488,9 +6489,10 @@ that no other code can split:
   never reads a dirty `tx` cell, never writes an `rx` cell with a dirty
   line, and the CPU never reads a stale copy. A protocol without a `split`
   holds every cell from its initial state on. `make modelcheck` checks
-  `TxTransfer`, `RxTransfer` and `PacketBuffer` under
+  `TxTransfer`, `RxTransfer`, `PacketBuffer`, `LiveTable` and `LiveRing` under
   `kernel/models/protocols/`, and as fault controls their models emitted
-  with `--internal-tla-omit-cache publish` or `finish`, which leave that step
+  with `--internal-tla-omit-cache publish`, `finish` or `store` (the clean of
+  what the CPU writes in a `device access write` state), which leave that step
   out of the model only (the generator always emits it); a control that
   would leave nothing out is an error. A `snapshot` observation (GitHub
   issue #801) is one model step per held cell: the generated per-element
@@ -6506,7 +6508,8 @@ that no other code can split:
   `DmaDeviceSpan` of protected fixed DMA allocations: tied to the borrowed
   owner, it cannot be stored, passed to a retaining parameter, or used after
   the owner moves, and `unsafe { dma_span_address(span) }` remains the only
-  address export. No device state has a write function, and only an `access
+  address export. No device state has a plain write function: a `device access
+  write` state (below) has publishing operations instead. Only an `access
   read` tx state (below) has a read function. A
   CPU-access state has a span only when it is declared `access write
   addressed`: for a structure that holds its own address (an xHCI Link TRB)
@@ -6562,6 +6565,45 @@ that no other code can split:
   a direction, a direction on any other edge or in any other protocol, and
   a device state published both `tx` and `rx`.
   `linux_user/protocol_txrx` runs the packet shape.
+- `state Live[req] device access write;` (GitHub issue #2550) is memory that
+  the device reads while the CPU writes it: a descriptor table, a ring with a
+  moving index, an array of pointers. It is accepted only where the device
+  reads the region (a `tx` state), and never with `addressed`. The state has
+  the spans of every device state, so its address comes from the owner. The
+  CPU has no `_write` and no `_read` there, only operations that the compiler
+  gives their order. There are two kinds.
+  - A table, which is a state without the ring edge below. `P_S_store(s: borrow
+    P_S[...], i: usize @ k, value: T) where k < N` stores one whole element,
+    cleans its cache lines and executes the publication barriers, so the
+    element is visible to the device when the call returns: before any index,
+    doorbell or command that the CPU writes later.
+  - A ring, whose device reads entries up to an index that the CPU moves. Its
+    state has one edge that says so: `transition kick(Live[req]) first ring
+    last idx -> Live[fresh again];`. The region is one element, a struct that
+    is not packed. `ring` is its array of entries, with a power of two of them
+    and at most 32768, and `idx` is a `u16`, the free-running count of entries
+    (virtio's avail ring). `P_S_push(s: borrow mut P_S[...], value: E)` stores
+    the entry at the count modulo the length and adds one to the count, which
+    is a private field of the owner. It moves no index and cleans nothing. The
+    edge `P_kick` cleans the region, so every pushed entry is visible, then
+    stores the count into `idx`, then cleans again, and only then calls the
+    lowering, which may ring a doorbell. `P_S_pushed(s)` reads the count. The
+    publishing edge into the state writes zero to `idx` before its clean.
+
+    So the driver never supplies an index, and there is no operation that
+    moves one before its entries. Rejected: `first` without `last`; a kick
+    whose input is not a `device access write` state or whose result is another
+    state; a second pair of fields in one protocol; a `device access write`
+    state of such a protocol without a kick; and an edge into the ring from a
+    device state that does not count.
+
+  The compiler cannot see, and the declaring file must state: that no more
+  entries are pushed than the device has consumed plus the ring's length; that
+  an element which is stored again is not in use by the device; that `idx` is
+  the field the device reads first; and that a structure with an index is
+  declared as a ring and not as a table. `linux_user/protocol_live` runs both
+  kinds, and `kernel/models/litmus/VirtioAvail` is the check of the order
+  between an entry and the index.
 - `access read` grants element reads only (`P_S_read`, no `P_S_write`).
   It is never combined with `access write`, so a read-only state stays
   distinct from writable ones. On a `device` state it is accepted only when

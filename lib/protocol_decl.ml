@@ -44,6 +44,10 @@ type state = {
      a device state it is accepted only when the device reads the region
      (a tx state): kernel/models/DmaTxReadBorrow.tla. *)
   s_device : bool;
+  s_live : bool;
+  (* `device access write` (GitHub issue #2550): the device reads the region
+     while the CPU writes it. [s_write] is false, because there is no plain
+     write: only the publishing operations of [source_of]. *)
   s_addressed : bool;
   (* `access write addressed` (GitHub issue #720, decision of 2026-10-13):
      a writable state of a device protocol that also yields the span, for
@@ -83,6 +87,9 @@ type transition = {
   t_prepared : bool;
   t_edge : Device_protocol_registry.direction option;
   (* `tx` or `rx` after a publishing edge of a `txrx` region (#740). *)
+  t_order : (string * string) option;
+  (* `first <entries> last <index>` on an edge of a [s_live] state (#2550):
+     the element's fields, in the order that the device must see them. *)
 }
 
 type t = {
@@ -110,6 +117,13 @@ let finishes p input target =
   is_device_state p input && not (is_device_state p target)
 let is_publishing p t =
   List.exists (fun a -> publishes p t.t_input a.a_target) t.t_alts
+
+(* The entries and the index of a live state whose element is a ring (#2550);
+   None for a live table without an index. *)
+let ring_of p name =
+  if not (List.find (fun s -> s.s_name = name) p.states).s_live then None
+  else List.find_map (fun t -> if t.t_input = name then t.t_order else None)
+    p.transitions
 
 (* GitHub issue #778: the cache work a device protocol's edge carries, by
    the direction of the device state it publishes or finishes. The one
@@ -203,12 +217,13 @@ let state_directions loc (p : t) =
    with every identity in its old position, the old witness fits: the
    declaration is refused at the edge that published again. An edge between
    device states that consumes a finishing witness counts as such an edge,
-   because the request it completed is over. *)
+   because the request it completed is over. So does a `last` edge (#2550): it
+   gives the device new entries. *)
 let check_stale_witness (d : protocol_decl) states outcomes =
   let device n = (List.find (fun s -> s.s_name = n) states).s_device in
   let ends o = o.o_effect = `Completes || o.o_effect = `Quiesces in
   let edges = List.concat_map (function
-    | PTransition (n, (input : proto_ref), witness, _, alts, _, tloc) ->
+    | PTransition (n, (input : proto_ref), witness, _, alts, mods, tloc) ->
         let bound = List.map fst input.pr_args in
         let finished = match witness with
           | None -> false
@@ -220,7 +235,8 @@ let check_stale_witness (d : protocol_decl) states outcomes =
             if fresh then None else List.find_index (String.equal x) bound)
             target.pr_args in
           let again = device target.pr_name
-            && (finished || not (device input.pr_name)) in
+            && (finished || not (device input.pr_name)
+                || List.mem "last" mods) in
           (input.pr_name, target.pr_name, sources,
            if again then Some (n, tloc) else None)) alts
     | _ -> []) d.proto_items in
@@ -302,13 +318,20 @@ let validate (d : protocol_decl) : t =
         if ad && d.proto_direction = None then
           fail r.pr_loc "state '%s' is 'addressed', which only a device \
             protocol (a region with tx or rx) has" r.pr_name;
-        if w && dev then
-          fail r.pr_loc "state '%s' cannot be both 'access write' and 'device'"
-            r.pr_name;
+        (* GitHub issue #2550. *)
+        let live = w && dev in
+        if live && d.proto_direction = None then
+          fail r.pr_loc "state '%s' is both 'access write' and 'device', which \
+            only a device protocol (a region with tx) has" r.pr_name;
+        if live && ad then
+          fail r.pr_loc "state '%s' is 'addressed', but a device state already \
+            yields its span" r.pr_name;
+        let w = w && not dev in
         check_distinct r.pr_loc "state field" (List.map (fun (f, _, _) -> f) fields);
         List.iter (fun (f, t, _) ->
           if f = "memory" || (String.length f >= 4 && String.sub f 0 4 = "set_")
-             || List.mem f [ "write"; "read"; "bytes"; "span"; "span_at" ] then
+             || List.mem f [ "write"; "read"; "bytes"; "span"; "span_at";
+                             "store"; "push"; "pushed" ] then
             fail r.pr_loc "state '%s' field '%s' collides with a generated name"
               r.pr_name f;
           match t with
@@ -317,7 +340,7 @@ let validate (d : protocol_decl) : t =
           | _ -> fail r.pr_loc "state '%s' field '%s' must have a scalar type"
                    r.pr_name f) fields;
         Some ({ s_name = r.pr_name; s_params = params; s_write = w;
-                s_read = rd; s_device = dev; s_addressed = ad;
+                s_read = rd; s_device = dev; s_live = live; s_addressed = ad;
                 s_fields = fields }, r.pr_loc)
     | _ -> None) d.proto_items in
   check_distinct loc "state" (List.map (fun (s, _) -> s.s_name) states);
@@ -496,16 +519,37 @@ let validate (d : protocol_decl) : t =
           { a_label = a.pa_label; a_target = target.s_name }) alts in
         check_distinct tloc "result label"
           (List.filter_map (fun a -> a.a_label) alts);
-        let rec parse sp pr ed = function
-          | [] -> (sp, pr, ed)
-          | "split" :: rest when not sp -> parse true pr ed rest
-          | "requires" :: "prepared" :: rest when not pr -> parse sp true ed rest
+        let rec parse sp pr ed ord = function
+          | [] -> (sp, pr, ed, ord)
+          | "split" :: rest when not sp -> parse true pr ed ord rest
+          | "requires" :: "prepared" :: rest when not pr -> parse sp true ed ord rest
           | "tx" :: rest when ed = None ->
-              parse sp pr (Some Device_protocol_registry.Tx) rest
+              parse sp pr (Some Device_protocol_registry.Tx) ord rest
           | "rx" :: rest when ed = None ->
-              parse sp pr (Some Device_protocol_registry.Rx) rest
+              parse sp pr (Some Device_protocol_registry.Rx) ord rest
+          | "first" :: entries :: "last" :: index :: rest when ord = None ->
+              parse sp pr ed (Some (entries, index)) rest
+          | ("first" | "last") :: _ ->
+              fail tloc "transition '%s' must state both sides of its write \
+                order: 'first <entries> last <index>' names the array that the \
+                CPU fills and the field that tells the device of it" n
           | m :: _ -> fail tloc "unsupported transition modifier '%s'" m in
-        let split, prepared, edge = parse false false None mods in
+        let split, prepared, edge, order = parse false false None None mods in
+        (* GitHub issue #2550: what moves the index of a live ring. The device
+           has new entries after it, so an identity must be new, which
+           check_stale_witness asks for where a witness could be kept. *)
+        if order <> None then begin
+          if not s.s_live then
+            fail tloc "transition '%s' orders the writes of a ring, so its input \
+              '%s' must be a 'device access write' state" n s.s_name;
+          (match alts with
+           | [ { a_target; _ } ] when a_target = s.s_name -> ()
+           | _ -> fail tloc "transition '%s' moves the index of '%s', so its one \
+               result must be '%s' again" n s.s_name s.s_name);
+          if witness <> None || split || prepared || edge <> None then
+            fail tloc "transition '%s' orders the writes of a ring; it takes no \
+              witness and no other modifier" n
+        end;
         if edge <> None && d.proto_direction <> Some "txrx" then
           fail tloc "transition '%s' names a direction, which only a \
             publishing edge of a 'txrx' region does" n;
@@ -542,8 +586,32 @@ let validate (d : protocol_decl) : t =
             no write access" n s.s_name;
         Some { t_name = n; t_input = s.s_name; t_witness = witness;
                t_alts = alts; t_split = split; t_prepared = prepared;
-               t_edge = edge }
+               t_edge = edge; t_order = order }
     | _ -> None) d.proto_items in
+  (match List.sort_uniq compare (List.filter_map (fun t -> t.t_order) transitions) with
+   | [] | [ _ ] -> ()
+   | _ -> fail loc "the transitions of protocol '%s' name different entries or \
+            indexes after 'first' and 'last'; one ring has one of each"
+            d.proto_name);
+  (* GitHub issue #2550: the owner counts a ring's entries, and only the
+     publication that starts the count writes the index zero. So a posted state
+     outside the count neither writes the ring nor leads back into it. *)
+  let rings = List.filter_map (fun t ->
+    if t.t_order = None then None else Some t.t_input) transitions in
+  if rings <> [] then begin
+    List.iter (fun s ->
+      if s.s_live && not (List.mem s.s_name rings) then
+        fail loc "state '%s' may write the ring of protocol '%s', but no \
+          transition of it moves the index with 'first' and 'last'"
+          s.s_name d.proto_name) states;
+    List.iter (fun t ->
+      let s = List.find (fun s -> s.s_name = t.t_input) states in
+      if s.s_device && not s.s_live
+         && List.exists (fun a -> List.mem a.a_target rings) t.t_alts then
+        fail loc "transition '%s' enters '%s', which counts the entries of a \
+          ring, from '%s', which does not" t.t_name
+          (List.hd t.t_alts).a_target t.t_input) transitions
+  end;
   check_stale_witness d states outcomes;
   (* Only transitions produce states: an unreachable state would need an
      outside constructor, which the declaration does not have. *)
@@ -594,6 +662,11 @@ let validate (d : protocol_decl) : t =
        && List.assoc_opt s.s_name p.state_dirs <> Some Device_protocol_registry.Tx then
       fail loc "device state '%s' is 'access read', but the device writes it: \
         only a state the device reads (tx) may be read while it is posted"
+        s.s_name;
+    if s.s_live
+       && List.assoc_opt s.s_name p.state_dirs <> Some Device_protocol_registry.Tx then
+      fail loc "device state '%s' is 'access write', but the device writes it: \
+        only a state the device reads (tx) may be written while it is posted"
         s.s_name) states;
   List.iter (fun o ->
     if o.o_effect = `Snapshot
@@ -646,14 +719,16 @@ let action_name t a =
    model catches a missing one leaves it out of the model instead: every
    publishing step (`Omit_publish`) or every finishing step
    (`Omit_finish`), or (GitHub issue #801) every snapshot observation's
-   per-element invalidate (`Omit_refresh`). The module is renamed so the
+   per-element invalidate (`Omit_refresh`), or (GitHub issue #2550) the clean
+   of what the CPU writes into a live state (`Omit_store`). The module is renamed so the
    control and the fixed model can sit side by side. *)
-type omit = Omit_publish | Omit_finish | Omit_refresh
+type omit = Omit_publish | Omit_finish | Omit_refresh | Omit_store
 
 let omit_of_string = function
   | "publish" -> Some Omit_publish
   | "finish" -> Some Omit_finish
   | "refresh" -> Some Omit_refresh
+  | "store" -> Some Omit_store
   | _ -> None
 
 let module_name ?omit (p : t) =
@@ -662,6 +737,7 @@ let module_name ?omit (p : t) =
   | Some Omit_publish -> p.name ^ "_omitpublish"
   | Some Omit_finish -> p.name ^ "_omitfinish"
   | Some Omit_refresh -> p.name ^ "_omitrefresh"
+  | Some Omit_store -> p.name ^ "_omitstore"
 
 let to_tla ?omit (p : t) : string =
   let b = Buffer.create 4096 in
@@ -686,7 +762,8 @@ let to_tla ?omit (p : t) : string =
    | Some o ->
        line "(* FAULT CONTROL: the %s cache step is left out. *)"
          (match o with Omit_publish -> "publishing" | Omit_finish -> "finishing"
-                     | Omit_refresh -> "snapshot refresh"));
+                     | Omit_refresh -> "snapshot refresh"
+                     | Omit_store -> "live store"));
   line "EXTENDS Integers, FiniteSets, TLC";
   line "";
   line "Cells == 0..%d" (p.cells - 1);
@@ -761,7 +838,8 @@ let to_tla ?omit (p : t) : string =
            let skip = match step, omit with
              | (Clean | Prepare_rx), Some Omit_publish
              | Finish_rx, Some Omit_finish -> true
-             | _, (None | Some (Omit_publish | Omit_finish | Omit_refresh)) -> false in
+             | _, (None | Some (Omit_publish | Omit_finish | Omit_refresh
+                               | Omit_store)) -> false in
            if skip then begin
              incr omitted;
              line "    \\* FAULT CONTROL: %s left out" (cache_builtin step)
@@ -795,6 +873,23 @@ let to_tla ?omit (p : t) : string =
       if is_device a.a_target && not (is_device t.t_input) then begin
         line "    /\\ deviceActive' = %s" span_now;
         changed := "deviceActive" :: !changed
+      end;
+      (* GitHub issue #2550: the clean, then the index, which gives the device
+         the entries pushed since. That the device cannot see the index before
+         them is the litmus test VirtioAvail's. The identity is new, so no
+         earlier observation fits this one. *)
+      if t.t_order <> None then begin
+        if omit = Some Omit_store then begin
+          incr omitted;
+          line "    \\* FAULT CONTROL: %s left out" Device_protocol_registry.clean
+        end else begin
+          line "    \\* generated %s(s.memory)" Device_protocol_registry.clean;
+          line "    /\\ dirty' = dirty \\ held";
+          changed := "dirty" :: !changed
+        end;
+        line "    /\\ deviceActive' = held";
+        line "    /\\ event' = \"None\"";
+        changed := [ "deviceActive"; "event" ] @ !changed
       end;
       if t.t_witness <> None then begin
         line "    /\\ event' = \"None\"";
@@ -849,6 +944,41 @@ let to_tla ?omit (p : t) : string =
     line "    /\\ stale' = stale \\ {cell}";
     unchanged [ "cached"; "dirty"; "stale" ];
     line "";
+    (* GitHub issue #2550: a store into a live table is one step with its
+       clean, as a snapshot is with its invalidate: the device may read the
+       old entry meanwhile, and is told of the new one only after the call. A
+       push into a live ring is not cleaned: its entry is beyond the index, so
+       the device does not read it until the index moves. *)
+    let live f = names (fun s -> s.s_live && f (ring_of p s.s_name)) in
+    let tables = live Option.is_none and rings = live Option.is_some in
+    if tables <> [] then begin
+      line "\\* The CPU stores an entry of a table that the device is reading.";
+      line "Store(cell) ==";
+      line "    /\\ phase \\in %s" (set_of tables);
+      line "    /\\ cell \\in held";
+      line "    /\\ cached' = cached \\cup {cell}";
+      if omit = Some Omit_store then begin
+        incr omitted;
+        line "    \\* FAULT CONTROL: %s left out" Device_protocol_registry.clean_at;
+        line "    /\\ dirty' = dirty \\cup {cell}"
+      end else begin
+        line "    \\* generated %s(s.memory, i)" Device_protocol_registry.clean_at;
+        line "    /\\ dirty' = dirty \\ {cell}"
+      end;
+      unchanged [ "cached"; "dirty" ];
+      line ""
+    end;
+    if rings <> [] then begin
+      line "\\* The CPU stores an entry beyond the index of a live ring.";
+      line "Push(cell) ==";
+      line "    /\\ phase \\in %s" (set_of rings);
+      line "    /\\ cell \\in held";
+      line "    /\\ cached' = cached \\cup {cell}";
+      line "    /\\ dirty' = dirty \\cup {cell}";
+      line "    /\\ deviceActive' = deviceActive \\ {cell}";
+      unchanged [ "cached"; "dirty"; "deviceActive" ];
+      line ""
+    end;
     (* GitHub issue #802: a device step goes in only when the protocol has
        a state of its direction. DeviceWrite in a tx-only model was a
        disjunct no reachable state enabled, which make modelcheck's coverage
@@ -884,6 +1014,8 @@ let to_tla ?omit (p : t) : string =
     next := List.rev_append
         (List.map (fun a -> "\\E cell \\in Cells : " ^ a ^ "(cell)")
            ([ "CpuWrite"; "CpuRead"; "Fetch"; "Evict" ]
+            @ (if tables <> [] then [ "Store" ] else [])
+            @ (if rings <> [] then [ "Push" ] else [])
             @ (if tx then [ "DeviceFetch" ] else [])
             @ (if rx then [ "DeviceWrite" ] else [])))
         !next
@@ -1113,6 +1245,47 @@ let first_field_type (prog : toplevel list) loc elem f =
    | _ -> ());
   t
 
+(* GitHub issue #2550: the entry type and the length of the ring that a
+   `first <entries> last <index>` edge orders. The index is one free-running
+   u16 store, so its field is a u16 at its natural alignment, and the length
+   divides 2^16. *)
+let ring_layout (prog : toplevel list) (d : protocol_decl) (p : t) =
+  match List.find_map (fun t -> t.t_order) p.transitions with
+  | None -> None
+  | Some (entries, index) ->
+      let loc = d.proto_loc in
+      let _, elem, idx = d.proto_region in
+      let bad fmt = Printf.ksprintf (fun m ->
+        fail loc "'first %s last %s': %s" entries index m) fmt in
+      (match idx with
+       | [ _; n ] when Const_env.find n = Some 1 -> ()
+       | _ -> bad "the region must be one element, which holds the ring");
+      let fields, packed, privates = match elem with
+        | TypeNamed n ->
+            (match List.find_map (function
+               | StructDef (n', fields, packed, _, privates, _) when n' = n ->
+                   Some (fields, packed, privates)
+               | _ -> None) prog with
+             | Some s -> s
+             | None -> bad "'%s' is not a struct" n)
+        | _ -> bad "the region's element has no fields" in
+      if packed then
+        bad "the element's struct is packed, so one store need not write the index";
+      let field f =
+        if List.mem f privates then bad "field '%s' is private" f;
+        match List.assoc_opt f fields with
+        | Some t -> t | None -> bad "the element has no field '%s'" f in
+      if field index <> TypeU16 then
+        bad "the index must be a u16, a free-running count of the entries";
+      match field entries with
+      | TypeArray (entry, length)
+        when length > 0 && length <= 32768 && length land (length - 1) = 0 ->
+          Some (entry, length)
+      | TypeArray (_, length) ->
+          bad "the ring has %d entries; its length must be a power of two up to \
+            32768, because the index wraps at 65536" length
+      | _ -> bad "'%s' must be the array of entries" entries
+
 (* GitHub issue #1159: an action's value arguments (including sinks), appended to the
    generated wrapper's parameters and passed unchanged to its lowering. *)
 let value_params (d : protocol_decl) (vs : proto_arg list) =
@@ -1122,7 +1295,7 @@ let value_params (d : protocol_decl) (vs : proto_arg list) =
 let value_args (vs : proto_arg list) =
   String.concat "" (List.map (fun v -> ", " ^ v.pv_name) vs)
 
-let source_of ?bytes_field ?(record = true) (d : protocol_decl) (p : t) : string =
+let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : string =
   let _, elem, idx = d.proto_region in
   let b, n = match idx with [ b; n ] -> (b, n) | _ -> assert false in
   let elem = type_source d.proto_loc elem in
@@ -1161,6 +1334,7 @@ let source_of ?bytes_field ?(record = true) (d : protocol_decl) (p : t) : string
        them before the region moves out of the consumed owner. *)
     List.iter (fun (f, t, _) ->
       add "    private %s: %s;" f (type_source d.proto_loc t)) s.s_fields;
+    if ring_of p s.s_name <> None then add "    private pushed: usize;";
     add "    private memory: %s;" field_region;
     add "}") p.states;
   (* GitHub issue #1395: a state's data, read through a shared borrow and
@@ -1186,8 +1360,11 @@ let source_of ?bytes_field ?(record = true) (d : protocol_decl) (p : t) : string
     let fs = List.map (fun (f, t, v) ->
       if List.exists (fun (f', t', _) -> f' = f && equal_protocol_type t' t) src_fields
       then "s." ^ f else Int64.to_string v) st.s_fields in
+    let pushed = if ring_of p target = None then []
+      else [ match src with
+             | Some s when ring_of p s <> None -> "s.pushed" | _ -> "0" ] in
     Printf.sprintf "{ %s }" (String.concat ", "
-      (fs @ [ (match src with None -> "memory" | Some _ -> "s.memory") ])) in
+      (fs @ pushed @ [ (match src with None -> "memory" | Some _ -> "s.memory") ])) in
   (* CPU access exists only for `access write` states: element reads and
      writes through the retained region, the index proved below the count
      at each call (`where`), with no escaping pointer. *)
@@ -1246,6 +1423,39 @@ let source_of ?bytes_field ?(record = true) (d : protocol_decl) (p : t) : string
         add "    return %s(s.memory, i, 1);" Device_protocol_registry.span;
         add "}"
       end) p.states;
+  (* GitHub issue #2550: the only CPU writes to a region that the device is
+     reading. A table's store returns when the device can see the entry. A
+     ring's push does not: the entry is beyond the index, and only the edge
+     that says `last` moves the index, which this code derives from the pushes.
+     So no caller has an index to move too early. *)
+  List.iter (fun s ->
+    if s.s_live then begin
+      let owner = ty s.s_name s.s_params in
+      match ring_of p s.s_name, ring with
+      | None, _ ->
+          means (s.s_name ^ "_store") Element_write;
+          add "inline fn %s_%s_store(s: borrow %s, i: usize @ k, value: %s)%s where k < %s {"
+            pn s.s_name owner elem (if record then "" else " !{unsafe}") count;
+          add "    let element = region_at(s.memory, i);";
+          add "    %s" (if record then "*element = value;"
+                        else "unsafe { *element = value; }");
+          add "    %s(s.memory, i);" Device_protocol_registry.clean_at;
+          add "}"
+      | Some (entries, _), Some (entry, length) ->
+          means (s.s_name ^ "_push") Element_write;
+          means (s.s_name ^ "_pushed") (Field_read "pushed");
+          add "inline fn %s_%s_push(s: borrow mut %s, value: %s) {" pn s.s_name
+            owner (type_source d.proto_loc entry);
+          add "    let element = region_at(s.memory, 0);";
+          add "    let at: {0..<%d as usize} = s.pushed %% %d;" length length;
+          add "    element.%s[at] = value;" entries;
+          add "    s.pushed = (s.pushed + 1) & 0xFFFF;";
+          add "}";
+          add "inline fn %s_%s_pushed(s: borrow %s) -> usize {" pn s.s_name owner;
+          add "    return s.pushed;";
+          add "}"
+      | Some _, None -> assert false
+    end) p.states;
   means "init" Init;
   means "release" Release;
   add "fn %s_init(memory: %s) -> %s {" pn region (ty p.init []);
@@ -1426,6 +1636,24 @@ let source_of ?bytes_field ?(record = true) (d : protocol_decl) (p : t) : string
            | Some Finish_rx | None -> None)
       | _ -> None in
     match publishing with
+    | None when t.t_order <> None ->
+        (* GitHub issue #2550: the entries, then the index, then the lowering
+           (the doorbell), each visible to the device before the next. *)
+        let _, index = Option.get t.t_order in
+        let a = List.hd alts in
+        let fresh = fresh_of a <> [] in
+        let ret = if fresh then result_variant () else target_ty a ~packed:false in
+        add "fn %s_%s(%s) -> %s {" pn name params ret;
+        add "    %s(s.memory);" Device_protocol_registry.clean;
+        add "    let element = region_at(s.memory, 0);";
+        add "    element.%s = s.pushed as u16;" index;
+        add "    %s(s.memory);" Device_protocol_registry.clean;
+        add "    let mut next: %s = %s;" (target_ty a ~packed:true)
+          (lit ~src:input.pr_name a.pa_state.pr_name);
+        add "    %s(next%s);" name vargs;
+        if fresh then add "    return %s_%s_Result::%s(next);" pn name (label a)
+        else add "    return next;";
+        add "}"
     | Some (prepare, a) ->
         (* Publication: the cache work and the state change are one step,
            and the lowering (the doorbell) runs after both, on the
@@ -1435,6 +1663,11 @@ let source_of ?bytes_field ?(record = true) (d : protocol_decl) (p : t) : string
         let ret = if fresh then result_variant () else target_ty a ~packed:false in
         add "fn %s_%s(%s) -> %s {" pn name params ret;
         if spend <> "" then add "    %s" spend;
+        (* The owner counts a ring's entries from zero, so its index in memory
+           starts there, whatever the CPU left in it. *)
+        Option.iter (fun (_, index) ->
+          add "    let element = region_at(s.memory, 0);";
+          add "    element.%s = 0;" index) (ring_of p a.pa_state.pr_name);
         add "    %s(s.memory);" prepare;
         add "    let mut next: %s = %s;" (target_ty a ~packed:true)
           (lit ~src:input.pr_name a.pa_state.pr_name);
@@ -1486,6 +1719,8 @@ let parse_generated (name : string) (src : string) : toplevel list =
    name in the declaring file, taking exactly the borrowed state. *)
 let check_lowering (prog : toplevel list) (d : protocol_decl) (p : t) =
   let file = source_file_of_loc d.proto_loc in
+  let ordered n = List.exists (fun t -> t.t_name = n && t.t_order <> None)
+    p.transitions in
   let actions = List.filter_map (function
     | PTransition (n, input, _, vs, alts, _, l) ->
         let simple = match alts with
@@ -1496,7 +1731,8 @@ let check_lowering (prog : toplevel list) (d : protocol_decl) (p : t) =
            (validate gave it one result). *)
         let subject = match alts with
           | [ a ] when p.direction <> None
-                       && publishes p input.pr_name a.pa_state.pr_name ->
+                       && (publishes p input.pr_name a.pa_state.pr_name
+                           || ordered n) ->
               a.pa_state
           | _ -> input in
         Some (n, subject, vs, (if simple || subject != input then None
@@ -1734,7 +1970,8 @@ let lower (prog : toplevel list) : toplevel list =
         check_lowering prog d p;
         `Generated (seal_setters d p (parse_generated p.name
                       (source_of ?bytes_field:(element_bytes prog d)
-          ~record:(element_is_record prog d) d p)))
+          ~record:(element_is_record prog d)
+          ?ring:(ring_layout prog d p) d p)))
     | item -> `Item item) prog in
   let program = List.filter_map (function `Item i -> Some i | _ -> None) expanded in
   let generated = List.filter_map (function `Generated g -> Some g | _ -> None) expanded in
@@ -1754,5 +1991,6 @@ let generated_sources (prog : toplevel list) : (string * string) list =
     | ProtocolDef d ->
         let p = validate d in
         Some (p.name, source_of ?bytes_field:(element_bytes prog d)
-          ~record:(element_is_record prog d) d p)
+          ~record:(element_is_record prog d)
+          ?ring:(ring_layout prog d p) d p)
     | _ -> None) prog

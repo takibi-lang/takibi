@@ -160,6 +160,7 @@ let generator_builtins = [
   "__protocol_dma_clean"; "__protocol_dma_prepare_rx";
   "__protocol_dma_finish_rx"; "__protocol_dma_span";
   "__protocol_dma_own_lines"; "__protocol_dma_refresh_at";
+  "__protocol_dma_clean_at";
 ]
 
 (* GitHub issue #1003: type and function names the compiler supplies from

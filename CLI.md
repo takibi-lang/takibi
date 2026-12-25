@@ -58,7 +58,7 @@
 
 | Flag | Argument | Meaning |
 | --- | --- | --- |
-| `--internal-tla-omit-cache` | `publish\|finish\|refresh` | with --generate tla, leave one cache step out (fault control) |
+| `--internal-tla-omit-cache` | `publish\|finish\|refresh\|store` | with --generate tla, leave one cache step out (fault control) |
 | `--internal-trace-init-flow` | `<function>` | print a function's init state after each statement |
 | `--internal-region-table-last-generation` | `<n>` | retire a region table slot freed at generation n |
 | `--internal-range-obligation-fault-control` | - | plant known-unsound range rules (z3 check's failing control) |

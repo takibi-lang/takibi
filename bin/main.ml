@@ -198,12 +198,12 @@ let () =
       "print EFFECTS.md, WORDS.md or CLI.md, or write each protocol's TLA+ model or generated source into <dir>, and exit";
     (* GitHub issue #778: a model-check fault control only. *)
     flag "--internal-tla-omit-cache" Development
-      ~arg:("publish|finish|refresh", "'publish', 'finish' or 'refresh'")
+      ~arg:("publish|finish|refresh|store", "'publish', 'finish', 'refresh' or 'store'")
       (Arg (fun v ->
          match Protocol_decl.omit_of_string v with
          | Some o -> tla_omit := Some o
          | None ->
-             Printf.eprintf "Error: --internal-tla-omit-cache requires 'publish', 'finish' or 'refresh'\n";
+             Printf.eprintf "Error: --internal-tla-omit-cache requires 'publish', 'finish', 'refresh' or 'store'\n";
              exit 1))
       "with --generate tla, leave one cache step out (fault control)";
     (* GitHub issue #976 (docs/VERIFICATION_DESIGN.md). *)

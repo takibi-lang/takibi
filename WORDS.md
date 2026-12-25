@@ -231,6 +231,7 @@ No user source may call or define these.
 | `__protocol_dma_span` | generated-only (device protocol wrappers) |
 | `__protocol_dma_own_lines` | generated-only (device protocol wrappers) |
 | `__protocol_dma_refresh_at` | generated-only (device protocol wrappers) |
+| `__protocol_dma_clean_at` | generated-only (device protocol wrappers) |
 | `stable_replace` | removed (a use gets a diagnostic) |
 
 ## Compiler-owned types

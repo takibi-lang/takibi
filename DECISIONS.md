@@ -1123,6 +1123,16 @@ condition below applies, and reports the land afterwards.
 - 2026-12-25 #2560 an `nmi` function does not unmask interrupts either, and
   what the debug stop's interrupt enters is held to `nmi` by a build check on
   the call graph, because no function type says `nmi`. [active] #2560 #1937
+- 2026-12-25 #2550 memory that the device reads while the CPU writes it
+  (maintainer): a state kind of its own; its span has the device address, and
+  a CPU write goes only through publishing operations whose order the compiler
+  emits. `addressed` keeps its meaning. The spelling is an agent's choice and
+  adds no keyword: `state Live[req] device access write;` in a `tx` protocol,
+  `_store` for a table, and for a ring `_push` with one edge marked
+  `first <entries> last <index>`. The index is the owner's private count, so
+  no operation moves it before its entries. The notify register's write stays
+  in the driver, owed by a linear value that only the submission returns.
+  [active] #2550 #2494
 - 2026-12-24 #2481 byte views of padded structs (maintainer): refused through a
   raw pointer, of a slice element and of a global, as through a reference
   (#2416). `unsafe` does not lift it; views that are only written stay

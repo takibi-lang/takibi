@@ -468,8 +468,10 @@ done
 # declaration's model with one kind of step left out by the generator.
 # GitHub issue #801: RxTransfer:refresh leaves out a snapshot observation's
 # per-element invalidate.
+# GitHub issue #2550: LiveTable:store and LiveRing:store leave out the clean of
+# what the CPU writes while the device reads.
 for control in TxTransfer:publish RxTransfer:publish RxTransfer:finish \
-        RxTransfer:refresh; do
+        RxTransfer:refresh LiveTable:store LiveRing:store; do
     "$TAKIBI" "$MODELS/protocols/${control%%:*}.tkb" --generate tla "$GEN" \
         --internal-tla-omit-cache "${control##*:}" || {
         echo "FAIL modelcheck: takibi --internal-tla-omit-cache rejected $control"
@@ -490,6 +492,10 @@ check_model RxTransfer_omitpublish Safety 8 generated:CInit:Safety:violated
 check_model RxTransfer_omitfinish Safety 8 generated:CInit:Safety:violated
 check_model RxTransfer_omitrefresh Safety 8 generated:CInit:Safety:violated
 check_model PacketBuffer Safety 8 generated:CInit:pass:ok
+check_model LiveTable Safety 8 generated:CInit:pass:ok
+check_model LiveTable_omitstore Safety 8 generated:CInit:Safety:violated
+check_model LiveRing Safety 8 generated:CInit:pass:ok
+check_model LiveRing_omitstore Safety 8 generated:CInit:Safety:violated
 MDIR="$MODELS"
 
 # Run. A job's own exit status is not the verdict -- an unfixed variant is

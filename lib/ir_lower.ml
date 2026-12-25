@@ -1080,7 +1080,7 @@ and builtin st (e : expr) result_ty name args =
            | [first; count] -> result (actual st e)
                (Dma (Region_span { region; first; count }))
            | _ ->
-               let work = if name = clean then Ir.Clean
+               let work = if name = clean || name = clean_at then Ir.Clean
                  else if name = prepare_rx then Prepare_rx else Finish_rx in
                action (Dma (Region_cache { work; region;
                  element = List.nth_opt rest 0 })))
