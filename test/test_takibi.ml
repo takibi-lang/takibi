@@ -11174,7 +11174,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
 
   Alcotest.test_case "a cast reinterpreting an existing pointer as *io Struct records zero unnecessary-unsafe sites" `Quick
     (expect_unnecessary_unsafe 0
-       "struct packed Used { idx: u16; }
+       "struct packed Used align(2) { idx: u16; }
         fn used_idx_get(queue_mem: *u8) -> u16 !{unsafe} {
             let used: *io Used = unsafe { (queue_mem + 4096) as *io Used };
             return used.idx;
