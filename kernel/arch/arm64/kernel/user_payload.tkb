@@ -23,16 +23,43 @@ use "kernel/lib/private_syscall.tkb";
 extern fn scheduler_probe_run(asid_va: borrow *u8, asid_marker: usize,
                                simd_pattern: usize, busy_count: usize)
     -> usize;
-extern fn busy_spin(count: usize);
+extern fn busy_spin_asm(count: usize);
+// Safe for every value: it counts down in one register.
+inline fn busy_spin(count: usize) !{unsafe} {
+    unsafe { busy_spin_asm(count); }
+}
 extern fn user_payload_readv_invalid_tail(fd: usize, output: borrow *u8,
         capacity: usize) -> usize;
+// `record` is the address of the words that the handlers write from now on, so
+// it must outlive the last signal that they can take.
 extern fn sigchld_probe_arm(record: usize);
-extern fn sigchld_probe_handler_address() -> usize;
-extern fn sigchld_probe_restorer_address() -> usize;
-extern fn altstack_probe_handler_address() -> usize;
-extern fn shared_probe_mmap(length: usize, prot: usize, flags: usize) -> usize;
-extern fn file_probe_mmap(address: usize, length: usize, prot: usize, flags: usize,
-                          fd: usize, offset: usize) -> usize;
+extern fn sigchld_probe_handler_address_asm() -> usize;
+// Safe, with the next two: each gives the address of a label.
+inline fn sigchld_probe_handler_address() -> usize !{unsafe} {
+    return unsafe { sigchld_probe_handler_address_asm() };
+}
+extern fn sigchld_probe_restorer_address_asm() -> usize;
+inline fn sigchld_probe_restorer_address() -> usize !{unsafe} {
+    return unsafe { sigchld_probe_restorer_address_asm() };
+}
+extern fn altstack_probe_handler_address_asm() -> usize;
+inline fn altstack_probe_handler_address() -> usize !{unsafe} {
+    return unsafe { altstack_probe_handler_address_asm() };
+}
+extern fn shared_probe_mmap_asm(length: usize, prot: usize, flags: usize) -> usize;
+extern fn file_probe_mmap_asm(address: usize, length: usize, prot: usize, flags: usize,
+                              fd: usize, offset: usize) -> usize;
+// Safe for every argument without MAP_FIXED: a new mapping never replaces one
+// that the program has. A caller that wants MAP_FIXED says `unsafe` itself.
+inline fn shared_probe_mmap(length: usize, prot: usize, flags: usize) -> usize !{unsafe} {
+    if ((flags & MAP_FIXED_FLAG) != 0) { return EINVAL_RC; }
+    return unsafe { shared_probe_mmap_asm(length, prot, flags) };
+}
+inline fn file_probe_mmap(address: usize, length: usize, prot: usize, flags: usize,
+                          fd: usize, offset: usize) -> usize !{unsafe} {
+    if ((flags & MAP_FIXED_FLAG) != 0) { return EINVAL_RC; }
+    return unsafe { file_probe_mmap_asm(address, length, prot, flags, fd, offset) };
+}
 extern fn file_probe_call(address: usize) -> usize;
 extern fn xfail_probe_touch(address: usize);
 // GitHub issue #1373: each takes its fault and never returns.
@@ -1446,7 +1473,7 @@ fn sigchld_siginfo_probe() !{unsafe} {
     let mut record: [u8; 40];
     for index: usize in 0..<40 { record[index] = 0; }
     let record_base: *u8 = record as *u8;
-    sigchld_probe_arm(ptr_of(record_base, 0));
+    unsafe { sigchld_probe_arm(ptr_of(record_base, 0)); }
     let mut action: [u8; 32];
     payload_put_u64(action[0..<8], sigchld_probe_handler_address());
     payload_put_u64(action[8..<16], SA_SIGINFO | SA_RESTORER);
@@ -1574,7 +1601,7 @@ fn sigaltstack_probe(check_reserved: bool) !{unsafe} {
     let mut record: [u8; 104];
     for index: usize in 0..<104 { record[index] = 0; }
     let record_base: *u8 = record as *u8;
-    sigchld_probe_arm(ptr_of(record_base, 0));
+    unsafe { sigchld_probe_arm(ptr_of(record_base, 0)); }
     let mut stack: [u8; 24];
     // The change the handler tries: the stack as installed below, so it is
     // refused on that stack (EPERM) and a no-op off it.
@@ -1711,7 +1738,7 @@ fn sigaltstack_autodisarm_probe() !{unsafe} {
     let mut record: [u8; 104];
     for index: usize in 0..<104 { record[index] = 0; }
     let record_base: *u8 = record as *u8;
-    sigchld_probe_arm(ptr_of(record_base, 0));
+    unsafe { sigchld_probe_arm(ptr_of(record_base, 0)); }
     let mut stack: [u8; 24];
     altstack_probe_set(record_base, 80, alt_base, 0, ALTSTACK_PROBE_SIZE);
     payload_altstack_build(stack as []u8, alt_base, SS_AUTODISARM, ALTSTACK_PROBE_SIZE);
@@ -2158,8 +2185,9 @@ fn file_mmap_probe() !{unsafe} {
     // page 2 of the file, writable; and the first page again, executable.
     let own: usize = file_probe_mmap(0, 16384, PROT_READ_ONLY, MAP_PRIVATE_FILE, made, 0);
     fail_if(src_loc(), own >= 0xFFFFFFFFFFFFF000 || own % 4096 != 0);
-    fail_if(src_loc(), file_probe_mmap(own + 4096, 4096, PROT_READ_WRITE,
-                                       MAP_PRIVATE_FILE | MAP_FIXED_FLAG, made, 8192)
+    // The replaced page is inside `own`, which nothing refers to yet.
+    fail_if(src_loc(), unsafe { file_probe_mmap_asm(own + 4096, 4096, PROT_READ_WRITE,
+                                                    MAP_PRIVATE_FILE | MAP_FIXED_FLAG, made, 8192) }
                        != own + 4096);
     let code: usize = file_probe_mmap(0, 4096, PROT_READ_EXEC, MAP_PRIVATE_FILE, made, 0);
     fail_if(src_loc(), code >= 0xFFFFFFFFFFFFF000);
@@ -2175,7 +2203,8 @@ fn file_mmap_probe() !{unsafe} {
         fail_if(src_loc(), payload_read_u64(own_base, 4096 + at) != tail);
         fail_if(src_loc(), payload_read_u64(own_base, 8192 + at) != tail);
     }
-    fail_if(src_loc(), file_probe_call(code) != 0x2371);
+    // The mapping holds the two instructions written above and is executable.
+    fail_if(src_loc(), unsafe { file_probe_call(code) } != 0x2371);
     fail_if(src_loc(), svc5(64, 1, own + 12288, 1, 0, 0) != EFAULT_RC);
     fail_if(src_loc(), svc5(64, 1, beyond, 1, 0, 0) != EFAULT_RC);
 
@@ -2203,9 +2232,10 @@ fn file_mmap_probe() !{unsafe} {
     fail_if(src_loc(), svc5(35, FILE_MMAP_CWD, path, 0, 0, 0) != 0);
 
     // The loader's last steps: bss over the end, RELRO made read-only.
-    fail_if(src_loc(), file_probe_mmap(own + 8192, 8192, PROT_READ_WRITE,
-                                       MAP_PRIVATE_ANONYMOUS | MAP_FIXED_FLAG,
-                                       0xFFFFFFFFFFFFFFFF, 0) != own + 8192);
+    // The replaced pages are the last two of `own`.
+    fail_if(src_loc(), unsafe { file_probe_mmap_asm(own + 8192, 8192, PROT_READ_WRITE,
+                                                    MAP_PRIVATE_ANONYMOUS | MAP_FIXED_FLAG,
+                                                    0xFFFFFFFFFFFFFFFF, 0) } != own + 8192);
     fail_if(src_loc(), payload_read_u64(own_base, 8192) != 0);
     payload_write_u64(own_base, 12288, 0x2371C);
     fail_if(src_loc(), svc5(MPROTECT_SYSCALL, own + 4096, 4096, PROT_READ_ONLY, 0, 0) != 0);
@@ -3566,11 +3596,12 @@ fn signal_conformance_status(pid: usize) -> usize !{unsafe} {
 fn signal_conformance_fault_child(kind: usize) -> usize !{unsafe} {
     let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
-        if (kind == 0) { fault_probe_load_low(); }
-        if (kind == 1) { fault_probe_jump_low(); }
-        if (kind == 2) { fault_probe_undefined(); }
-        if (kind == 3) { fault_probe_pc_alignment(); }
-        if (kind == 4) { fault_probe_breakpoint(); }
+        // Each takes a fault in this child, which it does not outlive.
+        if (kind == 0) { unsafe { fault_probe_load_low(); } }
+        if (kind == 1) { unsafe { fault_probe_jump_low(); } }
+        if (kind == 2) { unsafe { fault_probe_undefined(); } }
+        if (kind == 3) { unsafe { fault_probe_pc_alignment(); } }
+        if (kind == 4) { unsafe { fault_probe_breakpoint(); } }
         svc5(93, 97, 0, 0, 0, 0);
     }
     fail_if(src_loc(), child >= 0x8000000000000000);
@@ -3581,7 +3612,7 @@ fn signal_conformance_probe() !{unsafe} {
     let mut record: [u8; 40];
     for index: usize in 0..<40 { record[index] = 0; }
     let record_base: *u8 = record as *u8;
-    sigchld_probe_arm(ptr_of(record_base, 0));
+    unsafe { sigchld_probe_arm(ptr_of(record_base, 0)); }
 
     // #882: a child killed by SIGTERM has status SIGTERM, no 128 offset and
     // no core bit.
@@ -3712,7 +3743,7 @@ fn signal_xfail_fault_handled() -> bool !{unsafe} {
     let record_base: *u8 = unsafe { shared as *u8 };
     let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
-        sigchld_probe_arm(shared);
+        unsafe { sigchld_probe_arm(shared); }
         let mut action: [u8; 32];
         payload_put_u64(action[0..<8], sigchld_probe_handler_address());
         payload_put_u64(action[8..<16], SA_SIGINFO | SA_RESTORER | SA_RESETHAND);
@@ -3720,7 +3751,8 @@ fn signal_xfail_fault_handled() -> bool !{unsafe} {
         payload_put_u64(action[24..<32], 0);
         let action_base: *u8 = action as *u8;
         if (svc5(134, SIGSEGV, ptr_of(action_base, 0), 0, 8, 0) == 0) {
-            xfail_probe_touch(XFAIL_FAULT_ADDRESS);
+            // The fault is the point: the address is unmapped.
+            unsafe { xfail_probe_touch(XFAIL_FAULT_ADDRESS); }
         }
         svc5(93, 97, 0, 0, 0, 0);
     }
@@ -3994,9 +4026,10 @@ fn payload_readv_probe(loc: SrcLoc, output: borrow uninit [u8; 16..]) !{unsafe}
     for index: usize in 8..<16 {
         fail_if(src_loc(), output[index] != 0xA5);
     }
-    // Only the negative ABI fixture can construct the invalid null tail.
+    // Only the negative ABI fixture can construct the invalid null tail. Its
+    // valid span is the 16 bytes of `output`.
     let raw: *u8 = unsafe { output as *u8 };
-    if (user_payload_readv_invalid_tail(6, raw, 16) != 8) { fail_halt_at(loc); }
+    if (unsafe { user_payload_readv_invalid_tail(6, raw, 16) } != 8) { fail_halt_at(loc); }
     for index: usize in 8..<16 {
         fail_if(src_loc(), output[index] != 0xA5);
     }
@@ -4009,7 +4042,7 @@ fn payload_scheduler_probe(output: borrow uninit [u8; 1..], marker: usize,
         pattern: usize, count: usize) -> usize !{unsafe}
         ensures init(output[0..<1]) {
     let raw: *u8 = unsafe { output as *u8 };
-    let answer: usize = scheduler_probe_run(raw, marker, pattern, count);
+    let answer: usize = unsafe { scheduler_probe_run(raw, marker, pattern, count) };
     unsafe { assume_init(output[0..<1]); }
     return answer;
 }

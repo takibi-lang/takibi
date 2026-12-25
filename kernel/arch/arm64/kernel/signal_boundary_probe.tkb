@@ -6,6 +6,9 @@ use "kernel/arch/arm64/kernel/el0_affinity.tkb";
  * signal case runs in a child; the parent checks the exact wait4 status.
  * No writable globals: all state belongs to the calling process's stack.
  */
+// Each of these runs one signal case in assembly. Its registers and stack are
+// its own; an address that it takes must name a live word of the caller, and
+// a `bad_sp` run never returns.
 extern fn signal_boundary_run(mode: usize) -> usize;
 extern symbol signal_boundary_handler;
 extern symbol signal_boundary_restorer;
@@ -89,7 +92,7 @@ fn signal_boundary_probe() !{unsafe} {
     for mode: usize in 0..<6 {
         let child: usize = svc5(220, 17, 0, 0, 0, 0);
         if (child == 0) {
-            let result: usize = signal_boundary_run(mode);
+            let result: usize = unsafe { signal_boundary_run(mode) };
             svc5(93, result, 0, 0, 0, 0);
             return;
         }
@@ -366,7 +369,7 @@ private fn boundary_spin() !{unsafe} {
     let me: usize = svc5(172, 0, 0, 0, 0, 0);
     // GitHub issue #950: the handler, run at a syscall return outside the
     // spin, leaves the caller's x21 alone.
-    if (signal_spin_stray(me, 10) != 0) {
+    if (unsafe { signal_spin_stray(me, 10) } != 0) {
         boundary_fail(bs"boundary: FAIL spin handler bumped x21 outside the spin\n");
         return;
     }
@@ -380,7 +383,7 @@ private fn boundary_spin() !{unsafe} {
             boundary_fail(bs"boundary: FAIL spin pin\n");
             return;
         }
-        let spun: usize = signal_spin_run();
+        let spun: usize = unsafe { signal_spin_run() };
         if (spun == 1) {
             boundary_fail(bs"boundary: FAIL spinning process never ran its handler\n");
             return;
@@ -449,7 +452,7 @@ private fn boundary_spin_end() !{unsafe} {
     let spinner: usize = svc5(220, 17, 0, 0, 0, 0);
     if (spinner == 0) {
         if (spin_pin(1) == false) { svc5(93, 1, 0, 0, 0, 0); }
-        signal_spin_forever(term_set as *usize as usize, 0);
+        unsafe { signal_spin_forever(term_set as *usize as usize, 0); }
         svc5(93, 1, 0, 0, 0, 0);
         return;
     }
@@ -482,7 +485,7 @@ private fn boundary_spin_end() !{unsafe} {
                     spin_pin(1) == false) {
                     svc5(93, 1, 0, 0, 0, 0);
                 }
-                signal_spin_forever(0, 1);
+                unsafe { signal_spin_forever(0, 1); }
                 svc5(93, 1, 0, 0, 0, 0);
                 return;
             }
@@ -559,7 +562,7 @@ private fn boundary_wait_named() !{unsafe} {
         for index: usize in 0..<2 {
             let child: usize = svc5(220, 17, 0, 0, 0, 0);
             if (child == 0) {
-                signal_spin_forever(0, 0);
+                unsafe { signal_spin_forever(0, 0); }
                 svc5(93, 1, 0, 0, 0, 0);
                 return;
             }
@@ -674,7 +677,7 @@ private fn interrupt_svc_output(number: usize, a0: usize, a1: usize, a2: usize,
         a3: usize, ran: borrow uninit [usize; 1..]) -> usize !{unsafe}
         ensures init(ran[0..<1]) {
     let raw: *usize = unsafe { ran as *usize };
-    let result: usize = signal_interrupt_svc(number, a0, a1, a2, a3, raw);
+    let result: usize = unsafe { signal_interrupt_svc(number, a0, a1, a2, a3, raw) };
     unsafe { assume_init(ran[0..<1]); }
     return result;
 }
