@@ -552,6 +552,45 @@ kernel's ext2 image. Explicit paths such as `/bin/sleep` name host programs.
 Read `SYSCALLS.md` when comparing results: the maintained kernel implements a
 deliberate subset, so a difference is not automatically a defect.
 
+### CPython canary
+
+`make cpython-canary-qemu` runs Alpine's unmodified CPython on the production
+QEMU kernel and says what it still lacks (#2367, part of #1711):
+
+```bash
+make cpython-canary-qemu
+```
+
+It builds `_build/cpython-canary/ext2.img` from pinned packages, types
+`python3 -B -c 'print(42)'` and `python3 -B -m pip --version` into the shell,
+and ends with a PASS or FAIL line and the missing syscalls, also when CPython
+fails. The report also lists each `EINVAL` and `ENOSYS` the kernel answered and
+the last syscalls of a failed command. It distinguishes a command that is hung
+(no new syscall and no output for 300 s) from one that is slow (still active
+at its limit of 1800 s). The files are in `_build/cpython-canary-qemu/`;
+`syscalls.txt` there holds every call of the boot.
+
+- `make cpython-canary-host` runs the same commands under `qemu-aarch64` user
+  mode in the unpacked tree, without a kernel. A failure there is a fault of
+  the image. A failed guest run does this by itself.
+- `CPYTHON_CANARY_FLAGS="--run 'python3 -B -m json.tool --help'"` runs another
+  command instead; `scripts/run_cpython_canary.py --help` lists the limits.
+- `CPYTHON_CANARY_KERNEL=ELF` boots a kernel built elsewhere.
+
+The downloaded packages are kept outside the tree
+(`~/.takibi-sessions/cache/cpython-canary`, or `~/.cache/takibi/cpython-canary`;
+`TAKIBI_CPYTHON_CANARY_CACHE` overrides both), so neither `make clean` nor a
+version that Alpine removes stops a later build. Symbolic links are hard links
+in this image, because the ext2 path lookup does not follow symbolic links.
+
+The pins are in `scripts/cpython_canary_packages.mk`, and `scripts/fetch_pinned.sh`
+fetches them as it does the Makefile's own (#1533). The project's release does not
+hold these packages yet, musl excepted, so they come from Alpine.
+
+The syscall answers are read from QEMU's log by `scripts/qemu_syscall_log.py`,
+which works for any program and needs no change to the kernel. The target is in
+no aggregate.
+
 ### Publish a page from interactive ash
 
 Both shell targets boot an init-managed BusyBox HTTPd automatically.

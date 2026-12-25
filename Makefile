@@ -3485,6 +3485,29 @@ load-qemu: kernelbuild-production
 _load-qemu:
 	@$(KERNEL_LOAD_ELF_ENV) KERNEL_QEMU_SHELL_SMP=4 python3 scripts/run_kernel_load.py --platform qemu --seconds $(LOAD_SECONDS) --jobs $(LOAD_JOBS) --loops $(LOAD_LOOPS) --record $(if $(LOAD_PHASES),--phases $(LOAD_PHASES))
 
+## cpython-canary-qemu / cpython-canary-image / cpython-canary-host: Alpine's
+## CPython on the production QEMU kernel (#2367): run the two L1 commands of
+## #1711 and report the syscalls the kernel lacks, also when CPython fails.
+## A finder, deliberately in no aggregate, so it slows no land. The -host
+## target runs the same commands under qemu-aarch64 user mode, which says
+## whether the image itself works. The packages are cached outside the tree.
+## CPYTHON_CANARY_KERNEL=ELF boots another kernel; CPYTHON_CANARY_FLAGS goes to
+## scripts/run_cpython_canary.py (for example --run 'python3 -B -m json.tool').
+CPYTHON_CANARY_DIR := _build/cpython-canary
+CPYTHON_CANARY_IMAGE := $(CPYTHON_CANARY_DIR)/ext2.img
+CPYTHON_CANARY_KERNEL ?=
+CPYTHON_CANARY_FLAGS ?=
+$(CPYTHON_CANARY_IMAGE): scripts/cpython_canary_image.py scripts/cpython_canary_packages.mk $(KERNEL_BUSYBOX_STATIC)
+	python3 scripts/cpython_canary_image.py --busybox $(KERNEL_BUSYBOX_STATIC) --out $@ --stage $(CPYTHON_CANARY_DIR)/stage
+.PHONY: cpython-canary-image cpython-canary-host cpython-canary-qemu
+cpython-canary-image:
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(CPYTHON_CANARY_IMAGE)
+cpython-canary-host: cpython-canary-image
+	@python3 scripts/run_cpython_canary.py --host-only --stage $(CPYTHON_CANARY_DIR)/stage $(CPYTHON_CANARY_FLAGS)
+cpython-canary-qemu: build cpython-canary-image
+	@$(if $(CPYTHON_CANARY_KERNEL),:,$(KERNEL_BUILD_LOCK_RUN) $(MAKE) $(KERNEL_QEMU_PRODUCTION_ELF))
+	@python3 scripts/run_cpython_canary.py --kernel $(or $(CPYTHON_CANARY_KERNEL),$(KERNEL_QEMU_PRODUCTION_ELF)) --image $(CPYTHON_CANARY_IMAGE) --stage $(CPYTHON_CANARY_DIR)/stage $(CPYTHON_CANARY_FLAGS)
+
 ## linux-reference-qemu / linux-reference-rpi5 / rpi5-sdcard: the Linux
 ## reference environment, reproducible from make (#1158, maintainer decision
 ## D51: no full-device backup). Each builds or fetches pinned, SHA-256-checked
