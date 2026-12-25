@@ -835,6 +835,11 @@ def check_process_stack_cache_dispatch(insns):
     return trace(take + 16, True) + trace(miss, False)
 
 
+# How a debug build stores x0 to its local: the slot's address is relative to
+# sp or to the frame pointer, whichever reaches it (#2567).
+SPILL_X0 = re.compile(r"str x0, \[(?:sp|x29)(?:, #0x[0-9a-f]+)?\]")
+
+
 def check_process_stack_retirement(insns):
     """Check invalidation before mapped-alias reuse, using linked direct edges.
 
@@ -891,14 +896,15 @@ def check_process_stack_retirement(insns):
         if not required.issubset(sites.values()):
             return [f"process stack retirement: {name} lacks a required linked call"]
         # Only an x0 zero test fed by a known lookup can leave before
-        # removal. The debug build spills x0 once without changing it.
+        # removal. The debug build spills x0 once without changing it, to a
+        # slot that it addresses from sp or from the frame pointer.
         spills = set()
         for lookup in zero_results:
             calls = linked_calls(body, lookup)
             if len(calls) != 1:
                 return [f"process stack retirement: expected one call to {lookup}"]
             test = calls[0] + 4
-            if re.fullmatch(r"str x0, \[sp(?:, #0x[0-9a-f]+)?\]", body.get(test, "")):
+            if SPILL_X0.fullmatch(body.get(test, "")):
                 spills.add(test)
                 test += 4
             if not body.get(test, "").startswith("cbz x0, "):
@@ -1909,7 +1915,7 @@ def check_owned_user_l3_retirement(insns, release):
         return ["user L3 retirement: missing scoped ASID read or invalidate"]
     test = read[0] + 4
     # DWARF records the observed ASID in a stack slot without changing x0.
-    if re.fullmatch(r"str x0, \[sp(?:, #0x[0-9a-f]+)?\]", flush.get(test, "")):
+    if SPILL_X0.fullmatch(flush.get(test, "")):
         test += 4
     test_text = flush.get(test, "")
     try:

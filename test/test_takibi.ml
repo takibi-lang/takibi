@@ -29808,6 +29808,64 @@ fn check() {
          true (contains_substring ir "!DIDerivedType(tag: DW_TAG_member, name: \"len\"")));
 
   Alcotest.test_case
+    "#2567: -g marks the life of a block's local on every way out, and none whose address may leave"
+    `Quick
+    (fun () ->
+       let source = {|
+         struct Pair { a: usize; b: usize; }
+         noinline fn fill(p: &mut Pair) { p.a = 1; }
+         noinline fn total(bytes: []const u8) -> usize { return bytes.len; }
+         fn lives(arm: usize, n: usize) -> usize {
+           match arm {
+             1 => { let first: usize = n; return first; }
+             2 => { let second: usize = n; if (second == 7) { let inner: usize = second; } }
+             _ => { let mut lent: Pair = { 0, 0 }; fill(&lent); }
+           }
+           let mut sum: usize = 0;
+           for turn: usize in 0..<8 {
+             let twice: usize = turn * 2;
+             if (twice == 4) { continue; }
+             if (twice == 8) { break; }
+             let mut own: Pair = { twice, twice };
+             let mut buffer: [u8; 16];
+             buffer[0] = 1; buffer[1] = 2;
+             sum = own.b + total(buffer[0..<2]);
+           }
+           return sum;
+         }|} in
+       let machine = ensure_default_target () in
+       let marks debug =
+         (* The IR as it is generated; the passes remove what became a value. *)
+         let prog = Declared_type_resolver.run (Monomorphize.run (parse source)) in
+         let prog_types = Ir_check.infer_program prog in
+         if debug then Llvm_gen.enable_debug_info "test.tkb"
+         else Llvm_gen.disable_debug_info ();
+         ignore (Llvm_gen.gen_program ~prog_types prog);
+         let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
+         emit_default_object machine;
+         let lines = List.filter (fun line ->
+           contains_substring line "call void @llvm.lifetime.") (String.split_on_char '\n' ir) in
+         fun name ->
+           let count edge = List.length (List.filter (fun line ->
+             contains_substring line ("lifetime." ^ edge ^ ".")
+             && contains_substring line ("ptr %" ^ name ^ ")")) lines) in
+           (count "start", count "end") in
+       let debug = Fun.protect ~finally:Llvm_gen.disable_debug_info (fun () -> marks true) in
+       List.iter (fun (what, name, expected) ->
+         Alcotest.(check (pair int int)) what expected (debug name))
+         [ "a return needs no end", "first.dbg", (1, 0);
+           "the end of an arm", "second.dbg", (1, 1);
+           "the end of a nested block", "inner.dbg", (1, 1);
+           "continue, break and the end of the body", "twice.dbg", (1, 3);
+           "a local below the early exits", "own", (1, 1);
+           "an address that a callee gets", "lent", (0, 0);
+           "an address that a slice holds", "buffer", (0, 0) ];
+       let release = marks false in
+       List.iter (fun name ->
+         Alcotest.(check (pair int int)) "no mark without -g" (0, 0) (release name))
+         [ "own"; "lent"; "buffer"; "sum" ]);
+
+  Alcotest.test_case
     "#893: the release pipeline splits aggregate selects and phis, so a variant match branches on the condition and no payload is selected against undef"
     `Quick
     (fun () ->

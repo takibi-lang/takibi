@@ -105,6 +105,8 @@ HELPER_KEYS = {
 # that checks them instead.
 OTHER_ELF = {
     "stall_probe.gdb": "the race-window ELF rule (--only stall_probe.gdb)",
+    "debug_local_scopes.gdb": "scripts/run_kernel_debug_return_abi_qemutest.sh "
+                              "(--only debug_local_scopes.gdb on its fixture)",
     "debug_return_abi.gdb": "scripts/run_kernel_debug_return_abi_qemutest.sh "
                             "(--only debug_return_abi.gdb on its fixture)",
 }
@@ -123,6 +125,11 @@ TAKIBI_COMMANDS = {"takibi-enum", "takibi-constant", "takibi-variant-layout",
 # it is bound through a literal tuple loop or a constant, or listed here;
 # an entry no call matches any more fails too.
 DYNAMIC = {
+    "debug_local_scopes.gdb": [
+        (r"parse_and_eval\((\"&\" \+ )?name\)",
+         "the locals of debug_abi_scopes in its fixture, which are no symbols; "
+         "the helper compares each value, so a local that is gone fails its lane"),
+    ],
     "kernel_alloc_rollback.gdb": [
         (r'^tail_return = gdb\.Breakpoint\("\*%#x" % tail\.older\(\)\.pc\(\), internal=True\)$',
          "the caller resume PC from the verified backing allocator tail; it names no kernel symbol"),

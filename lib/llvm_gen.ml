@@ -2519,6 +2519,43 @@ let local_alloca ast_ty name =
         max_local_bytes))) !target_data;
   build_alloca llty name builder
 
+(* GitHub issue #2567: in a -g build each local keeps its storage, so that the
+   debugger finds it, and LLVM lets two locals share a stack slot only when
+   their lives are marked. [Life] marks the storage of a block's locals: from
+   the declaration to every way out of the block. *)
+let lifetime_mark edge ptr =
+  let size = match !target_data with
+    | Some dl -> Llvm_target.DataLayout.abi_size (Llvm_ext.allocated_type ptr) dl
+    | None -> -1L in
+  let fty = function_type (void_type context) [| i64_type context; pointer_type context |] in
+  let name = "llvm.lifetime." ^ edge ^ ".p0" in
+  let fn = match lookup_function name !the_module with
+    | Some fn -> fn
+    | None -> declare_function name fty !the_module in
+  ignore (build_call fty fn [| const_of_int64 (i64_type context) size true; ptr |] "" builder)
+
+let called_name i = value_name (operand i (num_operands i - 1))
+
+let is_lifetime_mark i =
+  instr_opcode i = Opcode.Call
+  && String.starts_with ~prefix:"llvm.lifetime." (called_name i)
+
+(* Whether every use of the address [p] reads or writes the storage right
+   there. An address that is stored, passed, returned, compared or made part
+   of a slice may outlive the block, so its local gets no mark. *)
+let rec address_stays p =
+  fold_left_uses (fun stays u ->
+    stays &&
+    let i = user u in
+    match classify_value i with
+    | ValueKind.Instruction Opcode.Load -> true
+    | ValueKind.Instruction Opcode.Store -> operand i 0 != p
+    | ValueKind.Instruction Opcode.GetElementPtr -> operand i 0 == p && address_stays i
+    | ValueKind.Instruction Opcode.Call ->
+        is_lifetime_mark i
+        || String.starts_with ~prefix:"llvm.memcpy." (called_name i)
+    | _ -> false) true p
+
 let entry_alloca llty name =
   let f = block_parent (insertion_block builder) in
   let entry = entry_block f in
@@ -2691,6 +2728,7 @@ let shorten_copies_into_locals dl f =
             else if operand i 1 == p && operand i 0 != p then
               (read off len; true)
             else false
+        | Opcode.Call -> is_lifetime_mark i
         | _ -> false) true p in
     if walk a 0L then
       List.iter (fun (call, o, n) ->
@@ -7268,7 +7306,9 @@ let gen_func ?prog_types fdef =
       Some (dib, file, sp)
     end else None
   in
-  let di_subprogram = Option.map (fun (_, _, sp) -> sp) di_ctx in
+  (* The innermost block with locals of its own, or the function. The debugger
+     looks a name up by the block that the program counter is in (#2567). *)
+  let di_scope = ref (Option.map (fun (_, _, sp) -> sp) di_ctx) in
 
   (* Emit an llvm.dbg.declare for an alloca-backed parameter/local so it shows
      up with a real value in gdb. Llvm_debuginfo exposes dbg.declare insertion
@@ -7276,9 +7316,9 @@ let gen_func ?prog_types fdef =
      without those, gdb would have no stable location to inspect. *)
   let declare_var ~is_param ~argno ~name ~ast_ty ~line ~ptr =
     let name = Binding_name.source_name name in
-    match di_ctx with
-    | None -> ()
-    | Some (dib, file, sp) ->
+    match di_ctx, !di_scope with
+    | None, _ | _, None -> ()
+    | Some (dib, file, _), Some scope ->
         (match ditype_for_local dib file ast_ty with
          | None -> ()
          | Some ty ->
@@ -7286,11 +7326,11 @@ let gen_func ?prog_types fdef =
              let var_di =
                if is_param
                then Llvm_debuginfo.dibuild_create_parameter_variable dib
-                      ~scope:sp ~name ~argno ~file ~line ~ty ~always_preserve:true flags
+                      ~scope ~name ~argno ~file ~line ~ty ~always_preserve:true flags
                else Llvm_debuginfo.dibuild_create_auto_variable dib
-                      ~scope:sp ~name ~file ~line ~ty ~always_preserve:true flags ~align_in_bits:0
+                      ~scope ~name ~file ~line ~ty ~always_preserve:true flags ~align_in_bits:0
              in
-             let loc = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column:1 ~scope:sp in
+             let loc = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column:1 ~scope in
              ignore (Llvm_debuginfo.dibuild_insert_declare_at_end dib
                        ~storage:ptr ~var_info:var_di ~expr:(Llvm_debuginfo.dibuild_expression dib [||])
                        ~location:loc ~block:entry_bb))
@@ -7384,6 +7424,10 @@ let gen_func ?prog_types fdef =
     end
   ) (List.combine fdef.params binding_resolution.param_ids) param_abi_types;
 
+  (* The declaration of each local for the debugger, made when its `let` is
+     generated, since it belongs to the block that is open then. *)
+  let undeclared : (int, unit -> unit) Hashtbl.t = Hashtbl.create 16 in
+
   (* Pre-alloca every mutable Let declared in the body *)
   List.iter (fun (binding_id, (name, ty_opt, let_loc, align_opt)) ->
     let ast_ty = res_binding binding_id name ty_opt in
@@ -7398,8 +7442,9 @@ let gen_func ?prog_types fdef =
       Hashtbl.add mutable_let_allocas binding_id (ast_ty, ptr);
       Hashtbl.replace locals.values binding_id (Mut (ast_ty, ptr));
       if not (is_for_counter name) then
-        declare_var ~is_param:false ~argno:0 ~name ~ast_ty
-          ~line:let_loc.Lexing.pos_lnum ~ptr
+        Hashtbl.replace undeclared binding_id (fun () ->
+          declare_var ~is_param:false ~argno:0 ~name ~ast_ty
+            ~line:let_loc.Lexing.pos_lnum ~ptr)
     end
   ) mutable_let_decls;
 
@@ -7423,8 +7468,9 @@ let gen_func ?prog_types fdef =
             let ptr = local_alloca ast_ty (name ^ ".dbg") in
             apply_struct_align ast_ty ptr;
             Hashtbl.add debug_immutable_allocas binding_id (ast_ty, ptr);
-            declare_var ~is_param:false ~argno:0 ~name ~ast_ty
-              ~line:let_loc.Lexing.pos_lnum ~ptr
+            Hashtbl.replace undeclared binding_id (fun () ->
+              declare_var ~is_param:false ~argno:0 ~name ~ast_ty
+                ~line:let_loc.Lexing.pos_lnum ~ptr)
       end
     ) immutable_let_decls;
 
@@ -7474,6 +7520,42 @@ let gen_func ?prog_types fdef =
      lowered on every exit, not only at the closing brace. *)
   let region_stack : (Ast.stmt * int) list ref = ref [] in
 
+  (* GitHub issue #2567: the storage declared so far in each block that the
+     statement is inside, innermost first, with the loop depth at the block's
+     entry. As with the regions above, a `break` or `continue` ends the lives
+     of the blocks that it leaves; a `return` ends the function's frame. *)
+  let life_stack : (llvalue list ref * int) list ref = ref [] in
+  let begin_life ptr =
+    if !debug_info_enabled then
+      match !life_stack with
+      | (started, _) :: _ -> lifetime_mark "start" ptr; started := ptr :: !started
+      | [] -> () in
+  let begin_local binding_id ptr =
+    begin_life ptr;
+    Option.iter (fun declare -> declare ()) (Hashtbl.find_opt undeclared binding_id);
+    Hashtbl.remove undeclared binding_id in
+  let end_lives started = List.iter (lifetime_mark "end") !started in
+  let leave_lives depth =
+    List.iter (fun (started, entry_depth) ->
+      if entry_depth >= depth then end_lives started) !life_stack in
+  let in_debug_block stmts body =
+    let local (s : Ast.stmt) = match s.desc with
+      | Let _ | LetTuple _ | LetMatch _ -> true
+      | Block _ | UnsafeBlock _ | If _ | While _ | For _ | ForEach _ | Match _
+      | Return _ | Expr _ | Yield _ | Break | Continue | StaticAssert _ -> false in
+    match di_ctx, !di_scope, List.find_opt local stmts with
+    | Some (dib, file, _), (Some scope as outer), Some first ->
+        di_scope := Some (Llvm_debuginfo.dibuild_create_lexical_block dib ~scope ~file
+          ~line:first.loc.Lexing.pos_lnum
+          ~column:(first.loc.Lexing.pos_cnum - first.loc.Lexing.pos_bol + 1));
+        Fun.protect ~finally:(fun () -> di_scope := outer) body
+    | None, _, _ | _, None, _ | _, _, None -> body () in
+  let with_lives body =
+    let started = ref [] in
+    life_stack := (started, Stack.length loop_stack) :: !life_stack;
+    Fun.protect ~finally:(fun () -> life_stack := List.tl !life_stack) body;
+    if block_terminator (insertion_block builder) = None then end_lives started in
+
   (* -- Statement codegen (defined here to access `res` for immutable lets) -- *)
   let rec leave_regions left =
     List.iter (fun (exit, entry_depth) ->
@@ -7484,11 +7566,11 @@ let gen_func ?prog_types fdef =
        this location, until the next call changes it -- so one call per statement
        here is enough to tag the whole statement, including nested If/While/For/
        Block bodies (they recurse back into gen_stmt with their own s.loc). *)
-    (match di_subprogram with
-     | Some sp ->
+    (match !di_scope with
+     | Some scope ->
          let line   = s.loc.Lexing.pos_lnum in
          let column = s.loc.Lexing.pos_cnum - s.loc.Lexing.pos_bol + 1 in
-         let loc    = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column ~scope:sp in
+         let loc    = Llvm_debuginfo.dibuild_create_debug_location context ~line ~column ~scope in
          set_current_debug_location builder (metadata_as_value context loc)
      | None -> ());
     (* Skip dead code after a terminator *)
@@ -7548,6 +7630,7 @@ let gen_func ?prog_types fdef =
          | None -> raise (Error (Printf.sprintf "BUG: no alloca for %s" name))
          | Some (alloca_ty, ptr) ->
              local_bind locals name binding_id (Mut (alloca_ty, ptr));
+             begin_local binding_id ptr;
              let preserve_for_debug = !debug_info_enabled && is_debug_aggregate_ty ast_ty in
              Option.iter (init_memory ~preserve_for_debug ptr ast_ty) expr_opt
         )
@@ -7560,12 +7643,14 @@ let gen_func ?prog_types fdef =
          | Some e ->
              let binding_id = stmt_binding_id s 0 in
              let ast_ty = res_binding binding_id name ty_opt in
+             let debug_storage = Hashtbl.find_opt debug_immutable_allocas binding_id in
+             Option.iter (fun (_, ptr) -> begin_local binding_id ptr) debug_storage;
              let (src, v) = gen_expr ~expected_ty:ast_ty locals e in
              if is_erased_view_type ast_ty then
                local_bind locals name binding_id (Imm (ast_ty, erased_view_value ()))
              else begin
                let coerced = coerce ~src v ast_ty in
-               (match Hashtbl.find_opt debug_immutable_allocas binding_id with
+               (match debug_storage with
                 | Some (_, ptr) ->
                     let inst = build_store coerced ptr builder in
                     set_volatile true inst
@@ -7582,6 +7667,10 @@ let gen_func ?prog_types fdef =
         let comp_tys = List.mapi (fun slot n ->
           res_binding (stmt_binding_id s slot) n None) names in
         let tuple_ty = TypeTuple comp_tys in
+        List.iteri (fun slot _ ->
+          let binding_id = stmt_binding_id s slot in
+          Option.iter (fun (_, ptr) -> begin_local binding_id ptr)
+            (Hashtbl.find_opt debug_immutable_allocas binding_id)) names;
         let (src, v) = gen_expr ~expected_ty:tuple_ty locals rhs in
         let v = coerce ~src v tuple_ty in
         let members = tuple_members comp_tys in
@@ -7716,12 +7805,14 @@ let gen_func ?prog_types fdef =
         let (break_bb, _) = Stack.top loop_stack in
         let depth = Stack.length loop_stack in
         leave_regions (fun entry_depth -> entry_depth >= depth);
+        leave_lives depth;
         ignore (build_br break_bb builder)
 
     | Continue ->
         let (_, continue_bb) = Stack.top loop_stack in
         let depth = Stack.length loop_stack in
         leave_regions (fun entry_depth -> entry_depth >= depth);
+        leave_lives depth;
         ignore (build_br continue_bb builder)
 
     | While (cond, body) ->
@@ -8156,17 +8247,19 @@ let gen_func ?prog_types fdef =
                       | None -> raise (Error (Printf.sprintf
                           "BUG: no binding identity for variant binder '%s'" name))
                     in
+                    with_lives (fun () ->
                     if is_mutable && not (is_erased_view_type payload_ty) then begin
                       let (_, ptr) = match Hashtbl.find_opt mutable_pattern_allocas binding_id with
                         | Some entry -> entry
                         | None -> raise (Error (Printf.sprintf
                             "BUG: mutable variant binder '%s' was not pre-allocated" name))
                       in
+                      begin_life ptr;
                       ignore (build_store (coerce ~src:payload_ty payload_v payload_ty) ptr builder);
                       local_bind locals name binding_id (Mut (payload_ty, ptr))
                     end else
                       local_bind locals name binding_id (Imm (payload_ty, payload_v));
-                    run_scoped_stmts body;
+                    run_scoped_stmts body);
                     (match old_id with
                      | Some prior -> Hashtbl.replace locals.visible name prior
                      | None -> local_remove locals name)
@@ -8224,7 +8317,9 @@ let gen_func ?prog_types fdef =
           local_bind locals name binding_id (Imm (ast_ty, erased_view_value ()))
         else
           (match Hashtbl.find_opt locals.values binding_id with
-           | Some binding -> local_bind locals name binding_id binding
+           | Some binding ->
+               local_bind locals name binding_id binding;
+               (match binding with Mut (_, ptr) -> begin_local binding_id ptr | Imm _ -> ())
            | None -> raise (Error (Printf.sprintf
                "BUG: no storage for let-match binding '%s'" name)));
         let arms = rewrite_letmatch_arm_bodies name arms in
@@ -8255,7 +8350,9 @@ let gen_func ?prog_types fdef =
       ~finally:(fun () ->
         Hashtbl.reset locals.visible;
         Hashtbl.iter (Hashtbl.add locals.visible) saved)
-      (fun () -> run_stmts_with_future_writes ~before_stmt stmts)
+      (fun () ->
+        in_debug_block stmts (fun () ->
+          with_lives (fun () -> run_stmts_with_future_writes ~before_stmt stmts)))
 
   and run_stmts_with_future_writes ?(before_stmt = fun (_ : Ast.stmt) -> ())
       (stmts : Ast.stmt list) : unit =
@@ -8301,7 +8398,7 @@ let gen_func ?prog_types fdef =
     pending_fallthrough_slice_endpoints := saved_pending_endpoints
   in
 
-  run_stmts_with_future_writes fdef.body;
+  with_lives (fun () -> run_stmts_with_future_writes fdef.body);
 
   (* Ensure the exit block has a terminator *)
   if block_terminator (insertion_block builder) = None then begin
@@ -8324,6 +8421,16 @@ let gen_func ?prog_types fdef =
      failure. *)
   refresh_arg_copies ();
   lower_array_holding_stores f;
+  if !debug_info_enabled then begin
+    let locals = ref [] in
+    iter_instrs (fun i ->
+      if instr_opcode i = Opcode.Alloca then locals := i :: !locals) (entry_block f);
+    List.iter (fun ptr ->
+      if not (address_stays ptr) then
+        List.iter delete_instruction
+          (List.filter is_lifetime_mark (fold_left_uses (fun l u -> user u :: l) [] ptr)))
+      !locals
+  end;
   if not (Llvm_analysis.verify_function f) then begin
     (* verify_function answers yes/no and nothing else, which leaves the
        reader to spot the defect in a dumped function by eye. verify_module

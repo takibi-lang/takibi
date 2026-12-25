@@ -218,6 +218,18 @@ def check_stack_retirement_controls():
     code.append((0x71c, "ret", "page_stack_backing_free"))
     CASES.note()
     assert not checker.check_process_stack_retirement(code)
+    # The debug build's spill between the lookup and its test (#2567). A store
+    # to another object, or one that moves its base, is no such spill.
+    for spill, reasons in (
+            ("str x0, [sp, #0x118]", []),
+            ("str x0, [x29, #0x18]", []),
+            ("str x0, [x29, #0x18]!", ["lacks its immediate zero test"]),
+            ("str x0, [x19, #0x18]", ["lacks its immediate zero test"])):
+        CASES.note()
+        spilled = [(0xfc, code[0][1], release), (0x100, spill, release), *code[1:]]
+        found = checker.check_process_stack_retirement(spilled)
+        assert len(found) == len(reasons), found
+        assert all(reason in text for reason, text in zip(reasons, found)), found
     for site, change, reason in (
             (0x710, "nop", "expected seven straight-line"),
             (0x110, "bl 0x900 <page_free>", "bypasses bundle cleanup"),

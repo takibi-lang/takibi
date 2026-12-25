@@ -36,18 +36,20 @@ from pass_line import report_pass
 # and after #1651 stage 2 lent the resolved exec images to reserve/commit,
 # plus a margin, keyed by the object's build-directory path: (depth, margin).
 # Re-measured 2026-12-25 (#2561) after the used ring's copy, the
-# dispatcher's arms and the landing's root read got smaller. The debug images
-# have the larger margin, since each named local costs them a slot: two
-# branches that each fit used up 256 together. Lower a budget when its path
+# dispatcher's arms and the landing's root read got smaller, and again with
+# the frames of generic instances (#2446) and with one slot for locals of
+# disjoint blocks (#2567). The debug images have the larger margin, since a
+# named local costs them storage: two branches that each fit used up 256
+# together. Lower a budget when its path
 # shrinks: one more than twice its margin above the measured depth is refused
 # as stale. Every pass prints what is left.
 MARGIN = 256
 DEBUG_MARGIN = 512
 BUDGET = {
     "qemu/main.o": (7008, MARGIN),
-    "qemu/main.debug.o": (9600, DEBUG_MARGIN),
+    "qemu/main.debug.o": (8704, DEBUG_MARGIN),
     "rpi5/main.o": (6912, MARGIN),
-    "rpi5/main.debug.o": (9568, DEBUG_MARGIN),
+    "rpi5/main.debug.o": (8720, DEBUG_MARGIN),
 }
 
 

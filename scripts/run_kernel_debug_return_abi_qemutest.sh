@@ -13,6 +13,8 @@
 # eight leaves, nine leaves), using only the sidecar. The caller reports
 # what it observed over the UART; the verdict is that report.
 #
+# The debug flavor also reads locals by name (#2567, debug_local_scopes.gdb).
+#
 # DEBUG_RETURN_ABI_FLAVOR selects production lowering (the kernel's flags,
 # no DWARF) or the existing debug lowering (-g). DEBUG_RETURN_ABI_METADATA
 # substitutes a sidecar, which is how the counterfactual controls feed a
@@ -30,8 +32,12 @@ if [ -n "${DEBUG_RETURN_ABI_COUNTERFACTUAL:-}" ]; then
 fi
 FLAVOR="${DEBUG_RETURN_ABI_FLAVOR:-production}"
 case "$FLAVOR" in
-    production) FLAGS=(--no-function-sections --internal-allow-unused) ;;
-    debug) FLAGS=(--no-function-sections --internal-allow-unused -g) ;;
+    production)
+        FLAGS=(--no-function-sections --internal-allow-unused)
+        LOCALS=() ;;
+    debug)
+        FLAGS=(--no-function-sections --internal-allow-unused -g)
+        LOCALS=(-x "$REPO_ROOT/scripts/debug_local_scopes.gdb") ;;
     *) echo "error: DEBUG_RETURN_ABI_FLAVOR must be production or debug" >&2; exit 2 ;;
 esac
 LABEL="kernel/qemu debug-return-abi ($FLAVOR${DEBUG_RETURN_ABI_LABEL:+, $DEBUG_RETURN_ABI_LABEL})"
@@ -67,6 +73,11 @@ ld.lld-20 -T "$FIXTURE/link.ld" "$RUN_DIR/entry.o" \
 python3 "$REPO_ROOT/scripts/buildcheck_gdb_helper_names.py" \
     "$RUN_DIR/fixture.elf" --only debug_return_abi.gdb \
     --metadata "$RUN_DIR/metadata.json"
+if [ ${#LOCALS[@]} -ne 0 ]; then
+    python3 "$REPO_ROOT/scripts/buildcheck_gdb_helper_names.py" \
+        "$RUN_DIR/fixture.elf" --only debug_local_scopes.gdb \
+        --metadata "$RUN_DIR/metadata.json"
+fi
 METADATA="${DEBUG_RETURN_ABI_METADATA:-$RUN_DIR/metadata.json}"
 
 . "$REPO_ROOT/scripts/qemu_session_ports.sh"
@@ -115,6 +126,7 @@ for _ in $(seq 1 50); do
         -ex "target remote 127.0.0.1:$GDB_PORT" \
         -ex "source $REPO_ROOT/scripts/kernel_debug_metadata.gdb" \
         -ex "takibi-debug-metadata $METADATA" \
+        ${LOCALS[@]+"${LOCALS[@]}"} \
         -x "$REPO_ROOT/scripts/debug_return_abi.gdb" >"$gdb_log" 2>&1 || true
     if grep -q 'could not connect\|Connection refused' "$gdb_log"; then
         sleep 0.1
@@ -141,6 +153,10 @@ fail() {
 [ "$qemu_status" -eq 0 ] || fail "QEMU exited with status $qemu_status before the fixture's semihosting exit"
 grep -qx 'debug-return-abi: done' "$RUN_DIR/uart.log" ||
     fail "the fixture never reported done"
+grep -qx 'debug-return-abi: scopes intact' "$RUN_DIR/uart.log" ||
+    fail "the blocks of debug_abi_scopes computed a wrong result"
+[ ${#LOCALS[@]} -eq 0 ] || grep -qx 'debug-locals-gdb: five stops read' "$gdb_log" ||
+    fail "GDB did not read the locals of a block by name"
 for probe in direct eight nine shared payload array; do
     grep -qx "debug-return-abi: $probe control observed=normal" "$RUN_DIR/uart.log" ||
         fail "$probe control round did not observe an intact normal result"
@@ -158,4 +174,4 @@ for expected in 'DebugAbiDirect::Forced via registers' \
     grep -qF "takibi-force-variant-return: $expected" "$gdb_log" ||
         fail "GDB did not report '$expected'"
 done
-echo "PASS $LABEL: forced results arrived through the real return convention at four, eight and nine leaves, a shared payload forced with and without one, and an array-holding result through x8"
+echo "PASS $LABEL: forced results arrived through the real return convention at four, eight and nine leaves, a shared payload forced with and without one, and an array-holding result through x8${LOCALS[0]:+; locals of blocks that share a slot are read by name}"

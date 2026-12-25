@@ -34,7 +34,12 @@ evaluated whether or not it is called, so being compiled is its whole use.
 `-g` emits full DWARF debug information for source-level debugging. The
 current implementation prioritizes practical GDB value inspection, so it
 may preserve extra debug-only storage compared with an optimized build
-without `-g`.
+without `-g`. A block that declares locals is a scope of its own for the
+debugger, which finds a local by name while the program is inside its block.
+Locals of blocks that do not overlap may share stack storage, so a value is
+gone when its block ends; a local whose address is passed on, stored or made a
+slice keeps storage of its own (GitHub issue #2567). Where the compiler merged
+the equal ends of two blocks into one piece of code, neither block is open.
 
 For AArch64, the backend preserves each source access's scalar alignment but
 does not promise that a combined pair/vector instruction is aligned to its
