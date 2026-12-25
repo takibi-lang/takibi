@@ -80,13 +80,13 @@ COMMAND = b"/bin/affinity\n"
 # spinner that pins itself to CPU 1. It is how a kill(2) belonging to the
 # cross-core arrangement is told from the same-core one that precedes it.
 PEER_ARRANGEMENT = b"affinity: the napping spinner took the SIGTERM"
-# kill(2)'s delivery. Taken on core 0 after the line above, this is the
+# kill(2) itself (#2151). Taken on core 0 after the line above, this is the
 # probe signalling the child it is about to wait4 -- and the moment to
 # freeze CPU1, so that the child is certainly still alive when core 0
 # reaches the walk below. Without that freeze the child usually exits
 # first, the first walk answers "already a zombie", and the interleaving
 # this exists to hold open never occurs.
-KILL = "kernel_process_signal_send"
+KILL = "kernel_process_kill"
 # The wait4 arm's first walk, and its only production caller. Stopping on its
 # RETURN parks CPU0 between the two walks.
 FIRST_WALK = "kernel_process_child_waitable_pid"
@@ -300,7 +300,7 @@ def run() -> None:
     kill.delete()
     # Park CPU1 somewhere it holds no lock BEFORE freezing it, by freezing
     # CPU0 first and letting only CPU1 run. CPU0 is stopped at the entry of
-    # kernel_process_signal_send and holds nothing itself, so nothing of
+    # kernel_process_kill and holds nothing itself, so nothing of
     # CPU1's can be waiting on it.
     gdb.execute(f"thread {CPU1_THREAD}", to_string=True)
     gdb.execute("set scheduler-locking on")
