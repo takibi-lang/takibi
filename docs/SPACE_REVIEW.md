@@ -3646,3 +3646,10 @@ These are the figures that the branches measured alone: region_pool_grow's
 checks on arm64, and on riscv32 those (832) less the generation word (544) and
 the SIE instructions (148). The allocator starts at the same address in each
 arm64 image. The deepest static paths are the same as before the join. Adopted.
+
+## #2568, #2452: rules of extern functions and declarations (reuse)
+
+Compiler checks, their documents and tests. The generated frame code changes
+only for an order of the fields that no kernel uses. `main.o` and
+`main-production.o` of both arm64 kernels are byte for byte those of 471ee89fb,
+so the measurement of the join above stands.
