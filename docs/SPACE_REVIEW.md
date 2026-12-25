@@ -3380,3 +3380,20 @@ In the release objects two more functions differ, `address_space_backing_read_ch
 and `address_space_diagnostic_snapshot`: the same instructions with other
 registers and the same size. So no path but the boot does more work. No storage,
 pool or lifetime is added. Adopted.
+
+## stack-kernel-9: the DMA address types, #2158 and #2138 with main (linked images)
+
+`scripts/space_delta.py` against `b4ae88652`. The join holds the three compiler
+branches of stack-kernel-8, #2494 with #1171, step 1 of #2158, and #2138.
+
+| | QEMU | RPi5 |
+|---|---:|---:|
+| text, `kernel.elf` | +388 | +360 |
+| text, production | +396 | +416 |
+| loaded bytes, production | +112 | +96 |
+| data, bss and `usable_ram_start` | 0 | 0 |
+
+No data, bss or read-only symbol changes its size. The parts are those of the
+sections above: the two copies of `AsidState`, the setup functions of the DMA
+queues and root 0's record. The marks of #2158 add nothing. No storage, pool or
+lifetime is added. Adopted.
