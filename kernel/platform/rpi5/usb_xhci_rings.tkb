@@ -91,6 +91,9 @@ private let mut xhci_reset_state: XhciResetState;
 fn xhci_rings_set_quiesced(device: borrow BlockDeviceGuard[&block_device_lock], quiesced: bool) {
     guarded_ref(device, xhci_reset_state.quiesced) = quiesced;
 }
+fn xhci_rings_quiesced(device: borrow BlockDeviceGuard[&block_device_lock]) -> bool {
+    return guarded_ref(device, xhci_reset_state.quiesced);
+}
 
 // The doorbell: runs after the clean and the state change.
 fn xhci_ring_publish(s: borrow XhciRing_InFlight[b, o, 16, r],

@@ -31,8 +31,8 @@ def main():
                   {"gem_rx_ring"}) != [], "a misaligned base fails"),
         (problems(GOOD, {"absent"}) != [], "an empty scan fails"),
         (problems({}, {"gem_rx_ring"}) != [], "an image without the arena fails"),
-        (declared_objects([SOURCE]) >= {"gem_rx_ring", "buf_one", "xhci_dcbaa"},
-         "regions, dma_fixed globals and the raw object are all found"),
+        (declared_objects([SOURCE]) >= {"gem_rx_ring", "buf_one"},
+         "regions and dma_fixed globals are both found"),
     ]
     failed = [name for ok, name in cases if not ok]
     for name in failed:

@@ -1025,16 +1025,11 @@ ref	kernel/platform/rpi5/usb_provision.tkb	DiskIoResult	type	kernel/platform/rpi
 ref	kernel/platform/rpi5/usb_provision.tkb	disk_read_sectors	fn	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_provision.tkb	disk_write	fn	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_provision.tkb	disk_write_sectors	fn	kernel/platform/rpi5/usb_xhci.tkb
-ref	kernel/platform/rpi5/usb_xhci.tkb	BlockDeviceGuard	type	kernel/drivers/block/device_lock.tkb
-ref	kernel/platform/rpi5/usb_xhci.tkb	block_device_lock	global	kernel/drivers/block/device_lock.tkb
 ref	kernel/platform/rpi5/usb_xhci.tkb	counter_read	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/platform/rpi5/usb_xhci.tkb	delay_us	fn	kernel/platform/rpi5/pcie.tkb
 ref	kernel/platform/rpi5/usb_xhci.tkb	pcie2_dma_inbound_setup	fn	kernel/platform/rpi5/pcie.tkb
 ref	kernel/platform/rpi5/usb_xhci.tkb	timer_tick_period	fn	kernel/arch/arm64/kernel/timer.tkb
 ref	kernel/platform/rpi5/usb_xhci.tkb	workload_profile_interrupt_wait	fn	kernel/kernel/workload_profile.tkb
-ref	kernel/platform/rpi5/usb_xhci_bus.tkb	BlockDeviceGuard	type	kernel/drivers/block/device_lock.tkb
-ref	kernel/platform/rpi5/usb_xhci_bus.tkb	block_device_lock	global	kernel/drivers/block/device_lock.tkb
-ref	kernel/platform/rpi5/usb_xhci_bus.tkb	rp1_xhci_op	global	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_xhci_dma.tkb	BlockDeviceGuard	type	kernel/drivers/block/device_lock.tkb
 ref	kernel/platform/rpi5/usb_xhci_dma.tkb	MSC_MAX_TRANSFER_SECTORS	const	kernel/platform/rpi5/usb_xhci.tkb
 ref	kernel/platform/rpi5/usb_xhci_dma.tkb	MSC_SECTOR_SIZE	const	kernel/platform/rpi5/usb_xhci.tkb

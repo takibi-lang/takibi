@@ -19,6 +19,7 @@
 use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/spin_lock_class.tkb";
 use "kernel/drivers/virtio_used.tkb";
+use "kernel/drivers/virtio_queue.tkb";
 use "kernel/lib/set_once.tkb";
 use "kernel/drivers/dma_fixed.tkb";
 module dma;  // #1008: the fixed-DMA claim files, listed by kernel/drivers/dma_fixed.tkb
@@ -50,6 +51,22 @@ fn virtio_blk_used_claim() -> bool {
             return true;
         }
     }
+}
+
+// The descriptor table and avail ring (virtio_queue.tkb, GitHub issue #2550).
+private region let mut virtio_blk_desc_table: [VirtqDesc; 8] align(64);
+private region let mut virtio_blk_avail_ring: [VirtqAvail; 1] align(64);
+
+// The block queue, parked Idle. A later call finds its memory gone and changes
+// nothing.
+fn virtio_queue_claim_block(guard: borrow BlockDeviceGuard[&block_device_lock]) {
+    let RegionOf(VirtqDesc)::Taken(table) = region_of(virtio_blk_desc_table) else {
+        RegionOf(VirtqDesc)::Gone => { return; }
+    };
+    let RegionOf(VirtqAvail)::Taken(ring) = region_of(virtio_blk_avail_ring) else {
+        RegionOf(VirtqAvail)::Gone => { region_release(table); return; }
+    };
+    virtio_queue_claim(guard, VIRTIO_USED_BLK, table, ring);
 }
 
 // The descriptor still exposes one status byte at offset 1024.
@@ -145,7 +162,7 @@ private fn virtio_blk_request_fail_cpu(stale: sink *VirtioBlkRequestTransmitCpu)
     kernel_invariant_stop();
 }
 
-fn virtio_blk_request_fail_device(stale: sink *VirtioBlkRequestTransmitDevice) {
+fn virtio_blk_request_fail_device(stale: sink *VirtioBlkRequestTransmitDevice) !{noreturn} {
     kernel_invariant_stop();
 }
 
@@ -261,14 +278,17 @@ fn virtio_blk_reset(guard: borrow BlockDeviceGuard[&block_device_lock])
     while (counter_read() - reset_start < reset_ticks &&
            virtio_blk_regs.status != 0) {
     }
+    // The used ring, then the descriptor table and avail ring, come back only
+    // on that readback; without it the queue stays with the device.
     match virtio_used_reclaim_block_after_reset(guard) {
-        VirtioUsedResetOutcome::Unconfirmed => {
-            status.disabled = true;
-            virtio_blk_status_store(guard, status);
-            return false;
+        VirtioUsedResetOutcome::Unconfirmed => {}
+        VirtioUsedResetOutcome::Confirmed(reset) => {
+            if (virtio_queue_reclaim_block(guard, reset)) { return true; }
         }
-        VirtioUsedResetOutcome::Confirmed => { return true; }
     }
+    status.disabled = true;
+    virtio_blk_status_store(guard, status);
+    return false;
 }
 
 must_use variant VirtioBlkReceiveUsed {

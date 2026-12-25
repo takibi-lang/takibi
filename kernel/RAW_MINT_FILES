@@ -57,10 +57,9 @@ kernel/platform/rpi5/device_map.tkb
 # kernel/kernel/process.tkb was split (2026-10-13): its raw stack bytes
 # are kernel/kernel/stack_poison.tkb, listed under K.
 # kernel/platform/rpi5/usb_xhci.tkb was split (2026-10-13, #720): its rings,
-# tables and contexts are device-protocol owners in usb_xhci_rings.tkb, and
-# its one remaining raw step, the bus-address export of a device span, is
-# kernel/platform/rpi5/usb_xhci_bus.tkb.
-kernel/platform/rpi5/usb_xhci_bus.tkb
+# tables and contexts are device-protocol owners in usb_xhci_rings.tkb.
+# kernel/platform/rpi5/usb_xhci_bus.tkb left (2026-12-25, #2550): the DCBAA is
+# a device-protocol owner too.
 
 # R: to be rewritten to authority-derived access, then removed
 # kernel/init/test_driver.tkb left (2026-10-24, #981; the exec half is

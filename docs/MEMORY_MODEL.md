@@ -360,6 +360,15 @@ and the packet buffer behind each one has its own owner that follows D2 and D3.
 live table is written with one indivisible store. It is not reused until the
 translation has been invalidated on every core that may hold it.
 
+**D7. Some memory belongs to both sides for a whole session**: the device
+reads it while the CPU writes it (a virtqueue's descriptor table and avail
+ring, xHCI's table of device contexts). Its state is `device access write`
+(GitHub issue #2550). The CPU has no plain read or write there. It stores a
+whole element, or pushes an entry and then lets a transition move the index.
+The compiler emits the order: the entry is visible, then the index, and the
+index is visible before the doorbell. The element that is written must not be
+in use by the device; that is trusted.
+
 **Why these points.** They are what the kernel's drivers already do. The fixed
 buffers of xHCI and virtio-blk use the built-ins (8 `dma_begin_*` sites). The
 rings and packets of virtio-net, GEM and xHCI use protocols. The
@@ -523,6 +532,7 @@ and "goal" is the rule.
 | `P_init`, `P_release` | the whole region, exclusively; the initial state's owner | facts and borrows from the consumed authority | no |
 | `P_S_f`, `P_S_set_f`: data that a state's owner carries | the owner; shared or exclusive | `P_S_set_f`: facts about the field | no |
 | `dma_cpu_slice`, `P_S_read`, `P_S_write`, `P_S_bytes` | the CPU-side token; shared or exclusive | facts about what is written | no |
+| `P_S_store`, `P_S_push`, and the transition with `first`/`last` | the device token; writes elements the device is not using (D7) | facts about what is written | no; that the element is not in use is trusted |
 | `dma_device_span`, `P_S_span`, `P_S_span_at`, `dma_span_length` | the device token; no access to the bytes | nothing | no |
 | `dma_span_address` | the address leaves the checker | nothing | now yes, goal yes |
 | observation (`P_O`) | the device token; no access to the bytes, except for a snapshot (D4) | nothing | no; the function that asks the device is trusted |
@@ -559,7 +569,7 @@ Counts are from text searches at 27230cc5 and are approximate.
 | Page tables, 2 raw accesses in `mmu.tkb` | legal inside `unsafe`. The entry write is a plain 8-byte store and must become an indivisible one (D6) |
 | User memory, 7 raw accesses in `user_memory.tkb` | legal inside `unsafe`. User bytes can change at any time, so they are copied once and give no facts |
 | Pools and slot reuse, about 26 allocation sites | legal. `region_slot_zero` covers the production records; the others fill the slot or are tests. The compiler checks each (#2139) |
-| DMA buffers and rings | legal; section 7 describes them. #2047 reports two virtio stores in the wrong order for D2 |
+| DMA buffers and rings | legal; section 7 describes them. The compiler orders the writes of the tables and rings that the device reads meanwhile (D7) |
 | Atomics, about 1,900 calls | legal. An operation on a cell takes `&` |
 | Interrupt handlers | shared cells are legal. Plain per-CPU fields fall under P4. Since #2182 the flags that a tick shares with the code it takes, such as `reschedule_pending`, are cells with relaxed access |
 | `slice_copy` within one buffer, about 14 | legal: all have constant ranges that do not overlap |
@@ -625,7 +635,7 @@ still let some programs through; they are in the issue tracker, not here.
 | P1, P2 per-CPU by value | enforced: a borrow of a plain field is rejected, in every form and inside `unsafe`; a cell is lent with `&` and not after its block. What a guard gives is not looked at (P3) | `lib/ir_per_cpu.ml`, `lib/ir_borrow.ml`; Alcotest group `per-cpu-borrow` |
 | P4 fields shared with a handler | enforced: an access that is not known to be masked is refused when an interrupt function reaches another access of the field and one of the two writes. What is behind the proof `PreemptCountZero` is not counted. Both kernels have 338 accesses to plain fields and none is refused (`--facts percpu.tsv`). Section 6 lists what is trusted | `lib/ir_per_cpu.ml`; Alcotest group `per-cpu-interrupt` |
 | D1 `io` only for registers | an `io` type protects nothing, so S1 refuses the global where S1 is enforced | #2138 |
-| D2 to D5 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Order of ring writes in hand-written drivers is not checked. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted; #2047, #2494 |
+| D2 to D5 and D7 hand-over | enforced for `dma_fixed` records and device protocols. Whether a completion is real is trusted. Writes: a table or ring in a `device access write` state has no plain write, and the compiler emits the order; that the element is not in use by the device is trusted. Reads: a snapshot without a declared order does not compile, and the compiler emits the order; that the declared field is the one written last, and that `unordered` is true, is trusted | trusted |
 | D6 page-table entries | trusted code | trusted |
 | F1, F2 facts and writes | enforced for ranges, nonzero divisors, slice minimum lengths, `i < s.len` facts, lock identities of an indexed place and scratch selectors: a name whose address the function takes, or a mutable global, keeps none of them. The rule is per function and by name, not by the borrow | #2136 |
 | F3 facts under a guard | range facts about a guarded field are not kept at all today. Other facts are not tied to the acquisition | #2140 |

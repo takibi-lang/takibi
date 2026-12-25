@@ -957,7 +957,9 @@ fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]
         XhciTables::Failed => { return false; }
     };
 
-    xhci_dcbaa_store(guard, 0, tables.scratch_array);
+    let XhciBusAddress::Known(dcbaa_dma) = xhci_dcbaa_start(guard, tables.scratch_array) else {
+        XhciBusAddress::Busy => { return false; }
+    };
 
     let XhciBusAddress::Known(cmd_ring_dma) = xhci_ring_dma(XHCI_RING_CMD, 0) else {
         XhciBusAddress::Busy => { return false; }
@@ -988,7 +990,8 @@ fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]
     // real interrupt rather than a 1ms polling step.
     rp1_xhci_rt.imod = 0;
     rp1_xhci_rt.iman = rp1_xhci_rt.iman | (1 << 1);
-    xhci_dcbaa_program(guard);
+    rp1_xhci_op.dcbaap_lo = rp1_dma_low(dcbaa_dma);
+    rp1_xhci_op.dcbaap_hi = rp1_dma_high(dcbaa_dma);
     rp1_xhci_op.crcr_lo = rp1_dma_low_flags(cmd_ring_dma, 1); // RCS
     rp1_xhci_op.crcr_hi = rp1_dma_high(cmd_ring_dma);
     rp1_xhci_op.config = 1; // MaxSlotsEn=1
@@ -1010,6 +1013,10 @@ fn xhci_setup_rings_and_start(guard: borrow BlockDeviceGuard[&block_device_lock]
 
 private linear view XhciDcbaaEnabled[slot: usize, generation: usize];
 private linear view XhciDcbaaPublished[slot: usize, generation: usize];
+must_use variant XhciDcbaaPublish[slot: usize, generation: usize] {
+    NotLive;
+    Published(XhciDcbaaPublished[slot, generation]);
+}
 
 // The only caller checks the matching completion and borrows the same
 // device guard from submission through the lifetime of this witness.
@@ -1049,11 +1056,13 @@ private fn xhci_enable_slot(guard: borrow BlockDeviceGuard[&block_device_lock])
 private fn xhci_dcbaa_publish(guard: borrow BlockDeviceGuard[&block_device_lock],
         slot: {1..<65 as usize} @ s,
         generation: usize @ g, enabled: sink XhciDcbaaEnabled[s, g],
-        address: Rp1DmaAddress) -> XhciDcbaaPublished[s, g] !{unsafe} {
+        address: Rp1DmaAddress) -> XhciDcbaaPublish[s, g] {
     // Keep the slot identity at the API and use its plain range for indexing.
     let index: {1..<65 as usize} = slot;
-    xhci_dcbaa_store(guard, index, address);
-    return view XhciDcbaaPublished[s, g];
+    if (xhci_dcbaa_store(guard, index, address) == false) {
+        return XhciDcbaaPublish::NotLive;
+    }
+    return XhciDcbaaPublish::Published(view XhciDcbaaPublished[s, g]);
 }
 
 // Leaving before submission does not retire the controller's output context.
@@ -1154,7 +1163,10 @@ private fn xhci_address_device(guard: borrow BlockDeviceGuard[&block_device_lock
             return XhciAddressOutcome::Completion(0);
         }
     };
-    let published = xhci_dcbaa_publish(guard, slot, generation, enabled, device_ctx_dma);
+    let XhciDcbaaPublish::Published(published) =
+        xhci_dcbaa_publish(guard, slot, generation, enabled, device_ctx_dma) else {
+        XhciDcbaaPublish::NotLive => { return XhciAddressOutcome::Completion(0); }
+    };
 
     let XhciBusAddress::Known(ep0_ring_dma) = xhci_ring_dma(XHCI_RING_EP0, 0) else {
         XhciBusAddress::Busy => {

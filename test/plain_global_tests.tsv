@@ -1163,11 +1163,11 @@
 
 0	1	a field of an element of an array field
 
-0	46	a field refuses a number
+0	44	a field refuses a number
 
-0	116	a field refuses every other bus and the other half
+0	111	a field refuses every other bus and the other half
 
-22	0	a field takes the word its maker gives
+21	0	a field takes the word its maker gives
 
 1	0	a field that both paths write is accepted
 

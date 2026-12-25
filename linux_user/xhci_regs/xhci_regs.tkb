@@ -109,21 +109,29 @@ const TEST_BUF: usize = 64;
 
 protocol TestBuf[inst: usize] retains region(u8)[b, TEST_BUF] tx {
     state Free access write;
+    state Held[req] device;
     state Posted[req] device;
     init Free;
-    transition post(Free) -> Posted[fresh req];
+    transition hold(Free) -> Held[fresh req];
+    transition post(Held[req]) -> Posted[req];
     property disjoint;
     model cells 2;
 }
 private region let mut test_buffer: [u8; 64] align(64);
-private let mut test_offset: AtomicWord;
+private let mut test_cpu: AtomicWord;
 private let mut test_firmware: AtomicWord;
 
-fn post(s: borrow TestBuf_Posted[b, o, 64, r]) !{unsafe} {
-    let mut span: DmaDeviceSpan = TestBuf_Posted_span(s);
+// Where the buffer lies, which the test's bus offset is chosen from.
+fn hold(s: borrow TestBuf_Held[b, o, 64, r]) !{unsafe} {
+    let mut span: DmaDeviceSpan = TestBuf_Held_span(s);
+    atomic_word_store(&test_cpu, unsafe { dma_span_address(span) });
+}
+
+fn post(s: borrow TestBuf_Held[b, o, 64, r]) !{unsafe} {
+    let mut span: DmaDeviceSpan = TestBuf_Held_span(s);
     let cpu: usize = unsafe { dma_span_address(span) };
     let mut bus: Rp1DmaAddress = rp1_span_bus_address(span);
-    atomic_word_store(&test_offset, rp1_dma_number(bus) - cpu);
+    address_words(bus);
     // The mailbox word: refused above 4 GiB, else the address and channel.
     match firmware_span_address(span, 8) {
         FirmwareSpanAddress::OutOfReach => {
@@ -145,10 +153,16 @@ fn span_words() -> i32 !{unsafe} {
         RegionOf(u8)::Gone => { return 1; }
     };
     let free = TestBuf_init(memory);
-    match TestBuf_post(free) {
-        TestBuf_post_Result::Posted(posted) => {
-            pair("span offset  ", (atomic_word_load(&test_offset) & 0xFFFFFFFF) as u32,
-                 (atomic_word_load(&test_offset) >> 32) as u32);
+    match TestBuf_hold(free) {
+        TestBuf_hold_Result::Held(held) => {
+            // The inbound offset that gives the buffer a bus address with two
+            // known, different halves.
+            let mut phase = boot_phase_mint();
+            boot_once_set(&rp1_dma_pci_offset, phase,
+                          0x1212345640 - atomic_word_load(&test_cpu));
+            attach_runtime(phase);
+            boot_phase_end(phase);
+            let posted = TestBuf_post(held);
             pair("mailbox word ", atomic_word_load(&test_firmware) as u32, 0);
             linux_exit(0);
             stuck(posted);
@@ -157,13 +171,8 @@ fn span_words() -> i32 !{unsafe} {
     return 0;
 }
 
-fn address_words() !{unsafe} {
-    let mut phase = boot_phase_mint();
-    boot_once_set(&rp1_dma_pci_offset, phase, 0x1000000000);
-    attach_runtime(phase);
-    boot_phase_end(phase);
-
-    let mut table: Rp1DmaAddress = rp1_table_address(0x212345640);
+fn address_words(bus: Rp1DmaAddress) !{unsafe} {
+    let mut table: Rp1DmaAddress = bus;
     fake_xhci_rt.erstba_lo = rp1_dma_low(table);
     fake_xhci_rt.erstba_hi = rp1_dma_high(table);
     pair("erstba      ", fake_xhci_words.words[12], fake_xhci_words.words[13]);
@@ -212,6 +221,5 @@ fn app_main() !{unsafe} {
     params("csz set     ", 0x02000140, 0x0240FE6D);
     params("csz clear   ", 0x04000140, 0x0240FE69);
 
-    address_words();
     span_words();
 }

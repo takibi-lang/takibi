@@ -18,7 +18,7 @@ lz4_image.py	the embedded image's bytes, host encoder and decoder	permanent (hos
 measure_trusted_base.py	the raw dereference ratchet and the inventory	permanent (ledger infrastructure)
 run_litmus_checks.py	the herd7 tie of orderings to emitted instructions	permanent (ledger infrastructure)
 check_execution_state_publication.py	closed placement setters and guarded PID/live publication	#955 or a typed transition binding can express coupled publication; #638 retains the actual trace regression
-check_virtio_queue_mints.py	block queue container and integer addresses confined to guarded setup MMIO sinks	typed DMA-address publication could replace this closed source policy; no general integer noninterference is claimed
+check_virtio_net_queue_lock.py	virtio-net tries the device lock before any mutation and releases it before it waits	the compiler holds the queues' memory and addresses (#2550) but has no rule for the order of a try and the driver's own state
 check_exception_cpu_snapshots.py	exact exception publisher/reader adapters, terminal flag and nested-array alias closure	#1159 stronger scoped exception authority and compiler writer/reader association
 buildcheck_global_protection.py	one global may exist only inside unsafe, root 0's record: its file text, uses, callers, layout and publication assembly are fixed on both platforms	#1159 a language form for a record written on both sides of MMU activation whose address assembly takes
 check_root_held_entries.py	RootHeld constructor/adapter source association and explicit image-target propagation	#1472 indexed root-owner entry APIs replace this bounded source policy; no general lifetime proof

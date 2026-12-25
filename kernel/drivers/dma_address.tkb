@@ -27,10 +27,6 @@
 // Trusted, not checked:
 //   - that a register or descriptor field that takes an address is declared
 //     with one of these types: the compiler does not know which are addresses;
-//   - the two `_table_address` functions, which take a number. They are for
-//     the three tables that the CPU writes while the device reads them (the
-//     virtio queues and the xHCI DCBAA), which have no device span;
-//     scripts/allowed_callers.tsv fixes their callers;
 //   - that a device given an address touches only the span's bytes. The PCIe
 //     inbound window (#1032, pcie2_dma_inbound_setup) bounds this for RP1's
 //     devices to the one RP1 DMA arena, in hardware. QEMU's virtio-mmio
@@ -45,12 +41,6 @@ struct VirtioDmaHigh { private word: u32; }
 // A device span's address, for a queue register or a descriptor.
 fn virtio_span_address(span: borrow DmaDeviceSpan) -> VirtioDmaAddress !{unsafe} {
     let mut made: VirtioDmaAddress = { unsafe { dma_span_address(span) } };
-    return made;
-}
-
-// A queue's descriptor table or avail ring, by its CPU address.
-fn virtio_table_address(table: usize) -> VirtioDmaAddress {
-    let mut made: VirtioDmaAddress = { table };
     return made;
 }
 
@@ -80,12 +70,6 @@ struct Rp1DmaHigh { private word: u32; }
 fn rp1_span_bus_address(span: borrow DmaDeviceSpan) -> Rp1DmaAddress !{unsafe} {
     let mut made: Rp1DmaAddress = {
         unsafe { dma_span_address(span) } + boot_once_get(&rp1_dma_pci_offset) };
-    return made;
-}
-
-// The device context base address array, by its CPU address.
-fn rp1_table_address(table: usize) -> Rp1DmaAddress {
-    let mut made: Rp1DmaAddress = { table + boot_once_get(&rp1_dma_pci_offset) };
     return made;
 }
 

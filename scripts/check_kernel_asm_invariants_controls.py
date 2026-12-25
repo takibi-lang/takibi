@@ -28,13 +28,16 @@ def verdict(insns):
     return checker.check_sctlr_allows_normal_memory_unaligned_access(insns)
 
 
-def virtqueue_order_controls():
-    """GitHub issue #2047: each planted order must be refused."""
+def live_write_order_controls():
+    """GitHub issues #2047 and #2550: each planted order must be refused."""
+    clean = ["mrs x9, CTR_EL0", "dc cvac, x13", "dsb ish", "mov x19, x2", "dsb sy"]
+    index = "strh w21, [x0, #0x2]"
+    entry = ["str x19, [x0]", "str w24, [x0, #0x8]", "strh w23, [x0, #0xc]"]
     good = {
-        "memory_barrier_full": ["dsb ish", "ret"],
-        checker.AVAIL_INDEX: ["mov x29, sp", "dsb ish", "ret"],
-        "avail_publish": ["add x19, x8, x1, lsl #8", f"bl 0x1 <{checker.AVAIL_INDEX}>",
-                          "str x0, [sp, #0x18]", "strh w0, [x19, #0x82]", "dsb sy", "ret"],
+        checker.LIVE_KICK: ["stp x29, x30, [sp, #-0x30]!", *clean,
+                            "bl 0x1 <VirtioAvail_virtio_avail_kick_element>", index,
+                            *clean, "ret"],
+        "virtio_queue_describe": ["str x24, [sp, #0x10]", *entry, *clean, "ret"],
     }
 
     def problems(changes):
@@ -44,24 +47,32 @@ def virtqueue_order_controls():
             for text in texts:
                 insns.append((pc, text, name))
                 pc += 4
-        return checker.check_virtio_avail_order(insns)
+        return checker.check_live_write_order(insns, ("virtio_queue_describe",))
 
     assert problems({}) == [], problems({})
-    # A debug kernel calls the barrier instead of inlining it.
-    called = {checker.AVAIL_INDEX: ["bl 0x1 <memory_barrier_full>", "ret"]}
-    assert problems(called) == []
-    for changes, diagnostic in (
-            ({checker.AVAIL_INDEX: ["mov x29, sp", "nop", "ret"]}, "has no barrier"),
-            ({checker.AVAIL_INDEX: ["dsb ishld", "ret"]}, "has no barrier"),
-            (dict(called, memory_barrier_full=["nop", "ret"]), "has no barrier"),
-            ({checker.AVAIL_INDEX: []}, "is not in this image"),
-            ({"avail_publish": ["strh w0, [x19, #0x82]", "ret"]}, "nothing calls"),
-            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "strh w3, [x8, #0x84]",
-                                "strh w0, [x19, #0x82]", "ret"]}, "must be avail.idx"),
-            ({"avail_publish": [f"bl 0x1 <{checker.AVAIL_INDEX}>", "bl 0x1 <avail_ring_set>",
-                                "strh w0, [x19, #0x82]", "ret"]}, "must be avail.idx")):
-        found = problems(changes)
-        assert len(found) == 1 and diagnostic in found[0], (changes, found)
+    # A debug kernel's frame, reached through a register that is set from sp.
+    framed = {"virtio_queue_describe": ["add x20, sp, #0xd0", "str x0, [x20, #0x8]",
+                                        *entry, *clean, "str x0, [x20]", "ret"]}
+    assert problems(framed) == [], problems(framed)
+    for name, texts, diagnostic in (
+            (checker.LIVE_KICK, [], "is not in this image"),
+            (checker.LIVE_KICK, [index, *clean, "ret"], "the device must see"),
+            (checker.LIVE_KICK, [*clean, index, "dsb sy", "ret"], "the device must see"),
+            (checker.LIVE_KICK, ["dsb sy", index, *clean, "ret"], "the device must see"),
+            (checker.LIVE_KICK, ["dc cvac, x13", "dsb ish", index, *clean, "ret"],
+             "the device must see"),
+            (checker.LIVE_KICK, [*clean, index, *clean, "strh w3, [x8, #0x4]", "ret"],
+             "the device must see"),
+            (checker.LIVE_KICK, [*clean, "strh w21, [x0, #0x4]", *clean, "ret"],
+             "must be avail.idx"),
+            ("virtio_queue_describe", [], "is not in this image"),
+            ("virtio_queue_describe", [*clean, *entry, "ret"], "the device must see"),
+            ("virtio_queue_describe", [*entry, "dc cvac, x13", "dsb ish", "ret"],
+             "the device must see"),
+            ("virtio_queue_describe", [entry[0], *clean, entry[1], "ret"],
+             "the device must see")):
+        found = problems({name: texts})
+        assert len(found) == 1 and diagnostic in found[0], (name, texts, found)
 
 
 def first_field_order_controls():
@@ -767,7 +778,7 @@ def main():
         CASES.note()
         assert checker.check_invariant_stop_capture(mutated), replacement
 
-    virtqueue_order_controls()
+    live_write_order_controls()
     first_field_order_controls()
     check_ext2_reader_drop_controls()
     check_stack_cache_dispatch_controls()

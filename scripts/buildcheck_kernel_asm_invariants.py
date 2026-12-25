@@ -1520,48 +1520,51 @@ def check_firmware_request_cleaned(insns, elf_path):
     return failures + firmware_request_clean_problems(body)
 
 
-# GitHub issue #2047: the order of a virtqueue's stores, which QEMU's TCG
-# cannot show on an x86-64 host. The type makes the barrier part of the only
-# way to the value (virtio_ring.tkb); that the linked code still has it, and
-# that nothing moved across it, is checked here.
-AVAIL_INDEX = "virtio_avail_index_after_entries"
-STORE_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ish|st|ishst)")
-# A store through a register other than the stack and frame pointers.
-SHARED_STORE_RE = re.compile(r"st\w+ .*\[x(?!29\b)\d+")
-AVAIL_IDX_STORE_RE = re.compile(r"strh w0, \[x\d+, #0x82\]")
+# GitHub issues #2047 and #2550: memory that a device reads while the CPU
+# writes it. QEMU's TCG cannot show the order of these stores on an x86-64
+# host. The compiler emits it (test_takibi.ml, protocol-live-states); here it
+# is read in the linked kernel, after every later optimization. A run of equal
+# steps counts once, and the function has no other store outside its frame.
+LIVE_KICK = "VirtioAvail_virtio_avail_kick"
+LIVE_KICK_STEPS = ["clean", "barrier", "store", "clean", "barrier"]
+AVAIL_IDX_STORE_RE = re.compile(r"strh w\d+, \[x\d+, #0x2\]")
+LIVE_STORE_STEPS = ["store", "clean", "barrier"]
+LIVE_STORES = ("virtio_queue_describe",)
+RPI5_LIVE_STORES = ("xhci_dcbaa_store",)
 
 
-def linked_body_with_barrier_calls(insns, name):
-    """The body's texts, with a call of memory_barrier_full (which a debug
-    kernel does not inline) replaced by that function's own code."""
-    helper = list(linked_function_body(insns, "memory_barrier_full").values())
-    texts = []
-    for text in linked_function_body(insns, name).values():
-        texts += helper if text.endswith("<memory_barrier_full>") else [text]
-    return texts
+def live_write_steps(body):
+    """The stores outside the frame, the cleans to memory and the barriers
+    that a device outside the inner shareable domain sees, in order."""
+    stores = set(shared_accesses(body, "st"))
+    steps = []
+    for i, text in enumerate(body):
+        step = ("store" if i in stores else
+                "clean" if text.startswith("dc cvac,") else
+                "barrier" if text == "dsb sy" else None)
+        if step and steps[-1:] != [step]:
+            steps.append(step)
+    return steps
 
 
-def check_virtio_avail_order(insns):
-    """#2047: a barrier, then avail.idx, with no store of an entry between."""
-    made = linked_body_with_barrier_calls(insns, AVAIL_INDEX)
-    if not made:
-        return [f"{AVAIL_INDEX} is not in this image: the avail.idx order (#2047) is unverified"]
+def check_live_write_order(insns, stores=LIVE_STORES + RPI5_LIVE_STORES):
+    """An entry is visible before the index, and both before what follows."""
     failures = []
-    if not any(STORE_BARRIER_RE.fullmatch(text) for text in made):
-        failures.append(f"{AVAIL_INDEX} has no barrier: the device may see avail.idx "
-                        "before the ring entry or the descriptor (#2047)")
-    callers = sorted({fn for _, text, fn in insns if text.endswith(f"<{AVAIL_INDEX}>")})
-    if not callers:
-        failures.append(f"nothing calls {AVAIL_INDEX}: the avail.idx order (#2047) is unverified")
-    for caller in callers:
-        body = linked_function_body(insns, caller)
-        for call in linked_calls(body, AVAIL_INDEX):
-            after = next((text for pc, text in sorted(body.items())
-                          if pc > call and (SHARED_STORE_RE.match(text)
-                                            or linked_transfer(text))), "nothing")
-            if not AVAIL_IDX_STORE_RE.fullmatch(after):
-                failures.append(f"{caller}: the first store after {AVAIL_INDEX} must be "
-                                f"avail.idx, found `{after}` (#2047)")
+    for name, wanted in [(LIVE_KICK, LIVE_KICK_STEPS)] + [
+            (name, LIVE_STORE_STEPS) for name in stores]:
+        body = list(linked_function_body(insns, name).values())
+        if not body:
+            failures.append(f"{name} is not in this image: the order of its writes to "
+                            "a live DMA table is unverified (#2550)")
+            continue
+        steps = live_write_steps(body)
+        if steps != wanted:
+            failures.append(f"{name}: the device must see {', '.join(wanted)}, "
+                            f"found {', '.join(steps) or 'nothing'} (#2550)")
+    kick = list(linked_function_body(insns, LIVE_KICK).values())
+    if kick and not any(AVAIL_IDX_STORE_RE.fullmatch(kick[i])
+                        for i in shared_accesses(kick, "st")):
+        failures.append(f"{LIVE_KICK}: the store must be avail.idx (#2047)")
     return failures
 
 
@@ -1582,13 +1585,14 @@ FIRST_FIELD_LOAD_RE = re.compile(r"ldrh? w\d+, \[x\d+(?:, #(0x[0-9a-f]+))?\]")
 DEVICE_LOAD_BARRIER_RE = re.compile(r"(?:dsb|dmb) (?:sy|ld)")
 
 
-def element_loads(body):
-    """The indices of the loads that do not read the frame. A debug kernel
-    also reaches its frame through a register set from sp."""
+def shared_accesses(body, kind):
+    """The indices of the loads ("ld") or stores ("st") that do not touch the
+    frame. A debug kernel also reaches its frame through a register set from
+    sp."""
     frame, found = {"sp", "x29"}, []
     for i, text in enumerate(body):
-        load = re.match(r"ld\w+ .*\[(\w+)", text)
-        if load and load[1] not in frame:
+        access = re.match(kind + r"\w+ .*\[(\w+)", text)
+        if access and access[1] not in frame:
             found.append(i)
         target = re.match(r"(?!st|cmp|cb|tb)\w+ (x\d+), ?(\w*)", text)
         if target and target[1] != "x29":
@@ -1605,7 +1609,7 @@ def check_first_field_order(insns, snapshots):
     failures = []
     for name, offset in snapshots.items():
         body = list(linked_function_body(insns, name).values())
-        loads = element_loads(body)
+        loads = shared_accesses(body, "ld")
         if not loads:
             failures.append(f"{name} loads nothing or is not in this image: its read "
                             "order (#2493) is unverified")
@@ -3016,7 +3020,8 @@ def main():
         + check_tlb_invalidate_all_is_broadcast(insns)
         + check_timer_tick_sends_no_sev(insns)
         + check_firmware_request_cleaned(insns, elf_path)
-        + check_virtio_avail_order(insns)
+        + check_live_write_order(
+            insns, LIVE_STORES + (RPI5_LIVE_STORES if "rpi5" in elf_path else ()))
         + check_first_field_order(insns, FIRST_FIELD_SNAPSHOTS)
         + (check_first_field_order(insns, RPI5_FIRST_FIELD_SNAPSHOTS) if "rpi5" in elf_path else [])
         + check_process_stack_cache_dispatch(insns)

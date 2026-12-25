@@ -6,7 +6,7 @@ rp1_dma_arena_start..rp1_dma_arena_end only, and link.ld places objects there
 by name. An object added to a driver and not to that list would link fine and
 fail only as a device error on the board, so the list is checked here against
 the drivers' own declarations: every `region let mut` and dma_fixed global in
-RP1's driver files, plus the raw xhci_dcbaa.
+RP1's driver files.
 """
 
 import re
@@ -18,12 +18,11 @@ from pass_line import report_pass
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DRIVER_GLOBS = ("kernel/drivers/net/rp1_gem*.tkb", "kernel/platform/rpi5/usb_xhci*.tkb")
-RAW_OBJECTS = ("xhci_dcbaa",)
 ARENA_BYTES = 0x40000
 
 
 def declared_objects(texts):
-    names = set(RAW_OBJECTS)
+    names = set()
     for text in texts:
         names.update(re.findall(r"^\s*(?:private\s+)?region\s+let\s+mut\s+(\w+)\s*:", text, re.M))
         for record in re.findall(r"^\s*struct\s+dma_fixed\s+(\w+)", text, re.M):

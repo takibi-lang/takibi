@@ -1,11 +1,12 @@
 // QEMU virtio-blk on the modern (Version 2) virtio-mmio transport. The
 // transport base is selected from the boot DTB before this driver runs. The
-// descriptor table and avail ring share virtio_blk_queue; the used ring is
-// its own region, read only through snapshots (kernel/drivers/virtio_used.tkb,
-// GitHub issue #740).
+// descriptor table and avail ring are live tables of virtio_queue.tkb, written
+// only through its publishing operations (GitHub issue #2550); the used ring is
+// a region read only through snapshots (kernel/drivers/virtio_used.tkb, #740).
 
 use "kernel/lib/set_once.tkb";
 use "kernel/drivers/virtio_ring.tkb";
+use "kernel/drivers/virtio_queue.tkb";
 use "kernel/drivers/dma_address.tkb";
 use "kernel/lib/mutex.tkb";
 use "kernel/lib/atomic_word.tkb";
@@ -34,27 +35,6 @@ const VIRTIO_BLK_REQUEST_SECONDS: u64 = 20;
 // STATUS write, so its readback needs no host-thread allowance.
 const VIRTIO_BLK_COMPLETION_SECONDS: u64 = 1;
 
-struct packed VirtioBlkDesc {
-    addr: VirtioDmaAddress;
-    len: u32;
-    flags: u16;
-    next: u16;
-}
-struct packed VirtioBlkAvail {
-    flags: u16;
-    idx: VirtioAvailIndex;
-    ring: [u16; VIRTIO_QNUM];
-}
-// Descriptor table (8 x 16 B) and avail ring (20 B), padded to 256 B and
-// written through checked indexes (#1161: no pointer arithmetic).
-// align(16) is what virtio asks of the table; it also proves the alignment of
-// every field below, so avail.idx, which the device reads, is stored whole
-// (GitHub issue #2160).
-struct packed VirtioBlkQueue align(16) {
-    desc: [VirtioBlkDesc; VIRTIO_QNUM];
-    avail: VirtioBlkAvail;
-    reserved: [u8; 108];
-}
 struct packed VirtioBlkRequest {
     request_type: u32;
     reserved: u32;
@@ -79,13 +59,6 @@ fn virtio_blk_base_get() -> i32 {
 // The transport's registers, attached by the platform device map when it
 // finds the block device; virtio_blk_base stays its discovery record.
 let mut virtio_blk_regs: IoHandle(VirtioMmioRegs);
-// The CPU view is serialized by the existing device lock. Only setup
-// exports its fixed container address to the device; the source policy
-// closes that trusted mint to the reviewed MMIO stores.
-struct VirtioBlkQueueStorage {
-    private queue: VirtioBlkQueue guarded_by(block_device_lock);
-}
-private let mut virtio_blk_queue: VirtioBlkQueueStorage align(64);
 // The request header, TX data, and RX data with its one-byte status are
 // protected allocations in virtio_blk_dma.tkb (#716, #717). The block-device TaskMutex
 // serializes whole commands; the slot's Mutex protects only token exchange.
@@ -109,13 +82,11 @@ linear struct VirtioBlkState[unit: usize] {
     ready: bool;
     disabled: bool;
     used_seen: VirtioRingIndex;
-    avail_next: VirtioRingIndex;
 }
 struct VirtioBlkStatus {
     ready: bool;
     disabled: bool;
     used_seen: VirtioRingIndex;
-    avail_next: VirtioRingIndex;
 }
 struct VirtioBlkStateStore {
     private state: Place(VirtioBlkState[0]) guarded_by(block_device_lock);
@@ -127,15 +98,13 @@ private fn virtio_blk_state_retire(state: sink VirtioBlkState[0]) {}
 // A copy of the record; Empty (never stored) reads as the boot state.
 fn virtio_blk_status(guard: borrow BlockDeviceGuard[&block_device_lock])
         -> VirtioBlkStatus {
-    let mut status: VirtioBlkStatus = { false, false, virtio_ring_index_zero(),
-                                     virtio_ring_index_zero() };
+    let mut status: VirtioBlkStatus = { false, false, virtio_ring_index_zero() };
     match place_take(guard, virtio_blk_store.state) {
         Place::Empty => {}
         Place::Full(state) => {
             status.ready = state.ready;
             status.disabled = state.disabled;
             status.used_seen = state.used_seen;
-            status.avail_next = state.avail_next;
             let Place::Empty = place_put(guard, virtio_blk_store.state, state);
         }
     }
@@ -145,7 +114,7 @@ fn virtio_blk_status(guard: borrow BlockDeviceGuard[&block_device_lock])
 fn virtio_blk_status_store(guard: borrow BlockDeviceGuard[&block_device_lock],
                            status: VirtioBlkStatus) {
     let mut state: VirtioBlkState[0] = {
-        status.ready, status.disabled, status.used_seen, status.avail_next };
+        status.ready, status.disabled, status.used_seen };
     match place_put(guard, virtio_blk_store.state, state) {
         Place::Empty => {}
         Place::Full(previous) => { virtio_blk_state_retire(previous); }
@@ -249,7 +218,7 @@ fn virtio_blk_used_length_probe() -> bool {
 }
 
 // Queue 0 at its three addresses; false when the device offers fewer than
-// VIRTIO_QNUM entries or the used ring is not Ready.
+// VIRTIO_QNUM entries or a ring is not free.
 private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_lock]) -> bool !{unsafe} {
     virtio_blk_regs.queue_sel = 0;
     if (virtio_blk_regs.queue_num_max < VIRTIO_QNUM as u32) { return false; }
@@ -257,24 +226,13 @@ private fn virtio_blk_setup_queue(guard: borrow BlockDeviceGuard[&block_device_l
     let VirtioUsedStart::Live(used) = virtio_used_go(VIRTIO_USED_BLK) else {
         VirtioUsedStart::NotReady => { return false; }
     };
-    static_assert(offsetof(VirtioBlkQueueStorage, queue) == 0,
-                  "queue payload must retain its device address");
-    static_assert(sizeof(VirtioBlkQueueStorage) == 256,
-                  "queue storage must retain its fixed device extent");
-    static_assert(sizeof(VirtioBlkQueue) == 256,
-                  "queue layout must retain its fixed device extent");
-    static_assert(offsetof(VirtioBlkQueue, desc) == 0,
-                  "descriptor table must start at the queue base");
-    static_assert(offsetof(VirtioBlkQueue, avail) == 128,
-                  "avail ring must follow eight descriptors");
-    let mut desc: VirtioDmaAddress = virtio_table_address(
-        (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, desc));
-    let mut avail: VirtioDmaAddress = virtio_table_address(
-        (&virtio_blk_queue as usize) + offsetof(VirtioBlkQueue, avail));
-    virtio_blk_regs.queue_desc_low = virtio_dma_low(desc);
-    virtio_blk_regs.queue_desc_high = virtio_dma_high(desc);
-    virtio_blk_regs.queue_driver_low = virtio_dma_low(avail);
-    virtio_blk_regs.queue_driver_high = virtio_dma_high(avail);
+    let VirtioQueueStart::Live(queue) = virtio_queue_go(guard, VIRTIO_USED_BLK) else {
+        VirtioQueueStart::NotIdle => { return false; }
+    };
+    virtio_blk_regs.queue_desc_low = virtio_dma_low(queue.desc);
+    virtio_blk_regs.queue_desc_high = virtio_dma_high(queue.desc);
+    virtio_blk_regs.queue_driver_low = virtio_dma_low(queue.avail);
+    virtio_blk_regs.queue_driver_high = virtio_dma_high(queue.avail);
     virtio_blk_regs.queue_device_low = virtio_dma_low(used.device);
     virtio_blk_regs.queue_device_high = virtio_dma_high(used.device);
     virtio_blk_regs.queue_ready = 1;
@@ -290,17 +248,8 @@ fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
     if (virtio_blk_regs.version != VIRTIO_MMIO_VERSION_MODERN) { return false; }
     if (virtio_blk_reset(guard) == false) { return false; }
     if (virtio_blk_used_claim() == false) { return false; }
-    // A previous timed-out request may have left ring indices and descriptors
-    // behind. Reset returns queue ownership before the next initialization.
-    for i: usize in 0..<8 {
-        guarded_ref(guard, virtio_blk_queue.queue).desc[i].addr = virtio_dma_none();
-        guarded_ref(guard, virtio_blk_queue.queue).desc[i].len = 0;
-        virtio_blk_desc_link(guard, i, 0, 0);
-        guarded_ref(guard, virtio_blk_queue.queue).avail.ring[i] = 0;
-    }
-    guarded_ref(guard, virtio_blk_queue.queue).avail.flags = 0;
-    guarded_ref(guard, virtio_blk_queue.queue).avail.idx =
-        virtio_avail_index_after_entries(virtio_ring_index_zero());
+    // A queue taken back by that reset is emptied when it starts again.
+    virtio_queue_claim_block(guard);
     let base_status: i32 = VIRTIO_STATUS_ACKNOWLEDGE | VIRTIO_STATUS_DRIVER;
     virtio_blk_regs.status = VIRTIO_STATUS_ACKNOWLEDGE;
     virtio_blk_regs.status = base_status;
@@ -318,41 +267,35 @@ fn virtio_blk_init(guard: borrow BlockDeviceGuard[&block_device_lock])
                              VIRTIO_STATUS_DRIVER_OK;
     status = virtio_blk_status(guard);
     status.used_seen = virtio_ring_index_zero();
-    status.avail_next = virtio_ring_index_zero();
     status.ready = true;
     virtio_blk_status_store(guard, status);
     return true;
 }
 
-// The only writer of a descriptor's address and length: both
-// come from one span, which dma_device_span proved inside its
-// allocation (GitHub issue #623).
-private fn virtio_blk_desc_span(guard: borrow BlockDeviceGuard[&block_device_lock], index: {0..<8 as usize},
-                                   span: borrow DmaDeviceSpan) !{unsafe} {
-    guarded_ref(guard, virtio_blk_queue.queue).desc[index].addr = virtio_span_address(span);
-    guarded_ref(guard, virtio_blk_queue.queue).desc[index].len = dma_span_length(span) as u32;
-}
-
-private fn virtio_blk_desc_link(guard: borrow BlockDeviceGuard[&block_device_lock], index: {0..<8 as usize}, flags: i32,
-                                next: u16) {
-    guarded_ref(guard, virtio_blk_queue.queue).desc[index].flags = flags as u16;
-    guarded_ref(guard, virtio_blk_queue.queue).desc[index].next = next;
+// The only writer of a descriptor: its address and length come from one span,
+// which dma_device_span proved inside its allocation (GitHub issue #623).
+private fn virtio_blk_describe(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
+                               index: {0..<8 as usize}, span: borrow DmaDeviceSpan,
+                               flags: i32, next: u16) -> VirtqHead !{unsafe} {
+    let mut desc: VirtqDesc = {
+        virtio_span_address(span), dma_span_length(span) as u32, flags as u16, next };
+    return virtio_queue_describe(queue, index, desc);
 }
 
 // A request's descriptor chain is built in order (GitHub issue #752): the
 // header (descriptor 0), then the data (descriptor 1), then the status
-// (descriptor 2) with the links between them, and only then is it made
-// available and the device notified. Each stage hands the next a linear
-// token, so the device cannot be notified of a chain with an unwritten
-// descriptor, a stage cannot be repeated, and a started chain cannot be
-// abandoned unpublished.
-private linear struct VirtioBlkChainHead[unit: usize] { private stage: usize; }
-private linear struct VirtioBlkChainBody[unit: usize] { private stage: usize; }
-private linear struct VirtioBlkChainReady[unit: usize] { private stage: usize; }
+// (descriptor 2), and only then is its head offered and the device notified.
+// Each stage hands the next a linear token, so the device cannot be notified of
+// a chain with an unwritten descriptor, a stage cannot be repeated, and a
+// started chain cannot be abandoned unpublished.
+private linear struct VirtioBlkChainHead[unit: usize] { private head: VirtqHead; }
+private linear struct VirtioBlkChainBody[unit: usize] { private head: VirtqHead; }
+private linear struct VirtioBlkChainReady[unit: usize] { private head: VirtqHead; }
 
 // The header's three little-endian fields (virtio 1.x, 5.2.6). The device
 // token stays in the owner slot until the request settles.
-private fn virtio_blk_submit_header(guard: borrow BlockDeviceGuard[&block_device_lock], request_type: u32,
+private fn virtio_blk_submit_header(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
+                                    request_type: u32,
                                     sector: u32) -> VirtioBlkChainHead[0] !{unsafe} {
     match virtio_blk_request_take() {
         VirtioBlkRequestTransmitAuthority::Cpu(cpu) => {
@@ -367,20 +310,20 @@ private fn virtio_blk_submit_header(guard: borrow BlockDeviceGuard[&block_device
             let device = dma_begin_tx(cpu, VirtioBlkRequestTransmit);
             let mut span = dma_device_span(device, VirtioBlkRequestTransmit,
                                            0, 16);
-            virtio_blk_desc_span(guard, 0, span);
-            virtio_blk_desc_link(guard, 0, VIRTIO_BLK_DESC_F_NEXT, 1);
+            let mut head: VirtioBlkChainHead[0] = {
+                virtio_blk_describe(queue, 0, span, VIRTIO_BLK_DESC_F_NEXT, 1) };
             virtio_blk_request_put(
                 VirtioBlkRequestTransmitAuthority::Device(device));
+            return head;
         }
         VirtioBlkRequestTransmitAuthority::Device(stale) => {
             virtio_blk_request_fail_device(stale);
         }
     }
-    let mut head: VirtioBlkChainHead[0] = { 0 };
-    return head;
 }
 
-private fn virtio_blk_submit_write_data(guard: borrow BlockDeviceGuard[&block_device_lock], head: sink VirtioBlkChainHead[0],
+private fn virtio_blk_submit_write_data(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
+                                        head: sink VirtioBlkChainHead[0],
                                         source: borrow [u8; 1024..])
         -> VirtioBlkChainBody[0] !{unsafe} {
     match virtio_blk_data_take() {
@@ -390,59 +333,53 @@ private fn virtio_blk_submit_write_data(guard: borrow BlockDeviceGuard[&block_de
             let device = dma_begin_tx(cpu, VirtioBlkDataTransmit);
             let mut span = dma_device_span(device, VirtioBlkDataTransmit,
                                            0, VIRTIO_BLK_TRANSFER_BYTES);
-            virtio_blk_desc_span(guard, 1, span);
+            virtio_blk_describe(queue, 1, span, VIRTIO_BLK_DESC_F_NEXT, 2);
             virtio_blk_data_put(VirtioBlkDataTransmitAuthority::Device(device));
         }
         VirtioBlkDataTransmitAuthority::Device(stale) => {
             virtio_blk_data_fail_device(stale);
         }
     }
-    let mut body: VirtioBlkChainBody[0] = { head.stage + 1 };
+    let mut body: VirtioBlkChainBody[0] = { head.head };
     return body;
 }
 
 // A read's data descriptor: the receive range the device writes.
-private inline fn virtio_blk_submit_read_data(guard: borrow BlockDeviceGuard[&block_device_lock], head: sink VirtioBlkChainHead[0],
+private inline fn virtio_blk_submit_read_data(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
+                                       head: sink VirtioBlkChainHead[0],
                                        data_span: borrow DmaDeviceSpan)
         -> VirtioBlkChainBody[0] {
-    virtio_blk_desc_span(guard, 1, data_span);
-    let mut body: VirtioBlkChainBody[0] = { head.stage + 1 };
+    virtio_blk_describe(queue, 1, data_span,
+                        VIRTIO_BLK_DESC_F_WRITE | VIRTIO_BLK_DESC_F_NEXT, 2);
+    let mut body: VirtioBlkChainBody[0] = { head.head };
     return body;
 }
 
-private inline fn virtio_blk_submit_data(guard: borrow BlockDeviceGuard[&block_device_lock], head: sink VirtioBlkChainHead[0], write: bool,
+private inline fn virtio_blk_submit_data(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
+                                  head: sink VirtioBlkChainHead[0], write: bool,
                                   source: borrow [u8; 1024..],
                                   data_span: borrow DmaDeviceSpan)
         -> VirtioBlkChainBody[0] !{unsafe} {
-    if (write) { return virtio_blk_submit_write_data(guard, head, source); }
-    return virtio_blk_submit_read_data(guard, head, data_span);
+    if (write) { return virtio_blk_submit_write_data(queue, head, source); }
+    return virtio_blk_submit_read_data(queue, head, data_span);
 }
 
-// The data descriptor's link and the status descriptor end the chain.
-private inline fn virtio_blk_submit_status(guard: borrow BlockDeviceGuard[&block_device_lock], body: sink VirtioBlkChainBody[0],
-                                    data_flags: i32,
+// The status descriptor ends the chain.
+private inline fn virtio_blk_submit_status(queue: borrow VirtioQueueLive[db, dof, dr, ab, aof, ar],
+                                    body: sink VirtioBlkChainBody[0],
                                     status_span: borrow DmaDeviceSpan)
         -> VirtioBlkChainReady[0] {
-    virtio_blk_desc_link(guard, 1, data_flags | VIRTIO_BLK_DESC_F_NEXT, 2);
-    virtio_blk_desc_span(guard, 2, status_span);
-    virtio_blk_desc_link(guard, 2, VIRTIO_BLK_DESC_F_WRITE, 0);
-    let mut ready: VirtioBlkChainReady[0] = { body.stage + 1 };
+    virtio_blk_describe(queue, 2, status_span, VIRTIO_BLK_DESC_F_WRITE, 0);
+    let mut ready: VirtioBlkChainReady[0] = { body.head };
     return ready;
 }
 
-// The whole chain is written: make it available, publish, and notify.
-private inline fn virtio_blk_submit_notify(guard: borrow BlockDeviceGuard[&block_device_lock], ready: sink VirtioBlkChainReady[0]) {
-    let stage: usize = ready.stage;
-    let mut status: VirtioBlkStatus = virtio_blk_status(guard);
-    let slot: {0..<8 as usize} = ((status.avail_next as u16) as usize) % 8;
-    guarded_ref(guard, virtio_blk_queue.queue).avail.ring[slot] = 0;
-    status.avail_next = virtio_ring_index_next(status.avail_next);
-    virtio_blk_status_store(guard, status);
-    guarded_ref(guard, virtio_blk_queue.queue).avail.idx =
-        virtio_avail_index_after_entries(status.avail_next);
-    // idx before the notify register.
-    dma_publish();
-    virtio_blk_regs.queue_notify = 0;
+// The whole chain is written: make it available and notify.
+private inline fn virtio_blk_submit_notify(guard: borrow BlockDeviceGuard[&block_device_lock],
+                                    queue: VirtioQueueLive[db, dof, dr, ab, aof, ar],
+                                    ready: sink VirtioBlkChainReady[0]) {
+    virtio_blk_regs.queue_notify = virtio_queue_bell_number(
+        virtio_queue_submit(guard, virtio_queue_offer(queue, ready.head)));
 }
 
 private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_lock],
@@ -456,10 +393,15 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
     let sector_buffer = buffer[0..<1024];
     let receive_view = dma_cpu_slice(receive_cpu, VirtioBlkReceive);
     receive_view[1024] = 0xff;
-    let mut data_flags: i32 = 0;
-    if (write == false) { data_flags = VIRTIO_BLK_DESC_F_WRITE; }
+    // virtio_blk_init answered true under this guard, so the queue is live.
+    let VirtioQueueTake::Live(queue) = virtio_queue_take(guard, VIRTIO_USED_BLK) else {
+        VirtioQueueTake::NotLive => {
+            virtio_blk_receive_put(VirtioBlkReceiveAuthority::Cpu(receive_cpu));
+            return false;
+        }
+    };
 
-    let head: VirtioBlkChainHead[0] = virtio_blk_submit_header(guard, request_type, sector);
+    let head: VirtioBlkChainHead[0] = virtio_blk_submit_header(queue, request_type, sector);
 
     let receive_device = dma_begin_rx(receive_cpu, VirtioBlkReceive);
     let mut data_span = dma_device_span(receive_device, VirtioBlkReceive,
@@ -467,10 +409,10 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
     let mut status_span = dma_device_span(receive_device, VirtioBlkReceive,
                                           VIRTIO_BLK_TRANSFER_BYTES, 1);
     let body: VirtioBlkChainBody[0] =
-        virtio_blk_submit_data(guard, head, write, sector_buffer, data_span);
+        virtio_blk_submit_data(queue, head, write, sector_buffer, data_span);
     let ready: VirtioBlkChainReady[0] =
-        virtio_blk_submit_status(guard, body, data_flags, status_span);
-    virtio_blk_submit_notify(guard, ready);
+        virtio_blk_submit_status(queue, body, status_span);
+    virtio_blk_submit_notify(guard, queue, ready);
 
     let completion_start: u64 = counter_read();
     let completion_ticks: u64 =
@@ -486,7 +428,7 @@ private fn virtio_blk_submit_owned(guard: borrow BlockDeviceGuard[&block_device_
             // No used entry was observed. Only a completed reset, not the
             // timeout, returns the receive range to the CPU.
             let mut snapshot: VirtioBlkTimeoutSnapshot = {
-                (virtio_blk_status(guard).avail_next as u16) as usize,
+                virtio_queue_offered(guard, VIRTIO_USED_BLK),
                 virtio_blk_used_index(),
                 (virtio_blk_status(guard).used_seen as u16) as usize,
                 virtio_blk_regs.status as usize,

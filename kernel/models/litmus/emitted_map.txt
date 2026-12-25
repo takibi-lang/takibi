@@ -80,10 +80,10 @@ callorder LogRingClaim P1 kernel_log_retain_line kernel_log_reserve kernel_log_w
 # user_access_open, whose exact words the check pins in every linked kernel.
 elsewhere UserWindow scripts/buildcheck_kernel_asm_invariants.py:PAN_LEAF_WORDS an assembly leaf, not a compiled access
 
-# VirtioAvail (#2047): the driver's thread is spread over functions that take
-# the ring's address as a value, and the RPi5 object has the block driver only.
-# The check reads every linked kernel.
+# VirtioAvail (#2047) stands for every generated write into memory that the
+# device reads meanwhile (#2550): the virtqueues' avail rings and descriptor
+# tables, and the xHCI device context base address array.
 # VirtioUsed (#2484) stands for every `snapshot first` observation (#2493): the
 # used ring, the xHCI event ring (#2492) and the two GEM rings.
-elsewhere VirtioAvail scripts/buildcheck_kernel_asm_invariants.py:check_virtio_avail_order the barrier and the idx store are in two functions, and rows do not see a barrier
+elsewhere VirtioAvail scripts/buildcheck_kernel_asm_invariants.py:check_live_write_order the ring is reached through its owner, not by a global's name
 elsewhere VirtioUsed scripts/buildcheck_kernel_asm_invariants.py:check_first_field_order the ring is reached through its owner, not by a global's name

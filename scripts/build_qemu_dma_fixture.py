@@ -6,7 +6,7 @@ import shutil
 import sys
 
 from layout_text import AnchorCountError, layout_replace_once
-from build_virtio_net_native_fixture import SHADOW_READERS
+from build_virtio_net_native_fixture import SHADOW_READERS, note_avail
 
 
 def replace_once(path, before, after):
@@ -48,15 +48,17 @@ def main():
                     '\n#[test_only]\nfn main() !{unsafe} { dma_fixture_run(); }\n',
                     encoding="ascii")
     driver = kernel / "drivers/block/virtio_blk.tkb"
-    replace_once(driver, "    virtio_blk_regs.queue_notify = 0;",
-                 "    virtio_blk_regs.queue_notify = 0;\n"
+    submit = ("    virtio_blk_regs.queue_notify = virtio_queue_bell_number(\n"
+              "        virtio_queue_submit(guard, virtio_queue_offer(queue, ready.head)));")
+    replace_once(driver, submit, submit + "\n"
                  "    dma_fixture_notify();")
     # The mock device never completes in the timeout modes; keep the
     # production dead-device allowance (#1642) out of this fixture's runtime.
     replace_once(driver, "const VIRTIO_BLK_REQUEST_SECONDS: u64 = 20;",
                  "const VIRTIO_BLK_REQUEST_SECONDS: u64 = 1;")
     net = kernel / "drivers/net/virtio_net.tkb"
-    net.write_text(net.read_text(encoding="ascii") + SHADOW_READERS, encoding="ascii")
+    net.write_text(note_avail(net.read_text(encoding="ascii")) + SHADOW_READERS,
+                   encoding="ascii")
     mint = kernel / "drivers/block/virtio_blk_dma.tkb"
     replace_once(mint, "    virtio_blk_regs.status = 0;",
                  "    if (atomic_word_load(&dma_fixture_mode) != 2) {\n"

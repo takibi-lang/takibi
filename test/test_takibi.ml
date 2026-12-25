@@ -43164,6 +43164,195 @@ let check_snapshot_order ~triple ~features isa () =
       "nothing is read", without is_load, "the element is not read";
       "the record is read first", without ((=) first), "the first load is at 0x0" ]
 
+(* GitHub issue #2550: memory that the device reads while the CPU writes, a
+   table and a ring. *)
+let live_table_protocol = {|const SLOTS: usize = 8;
+struct Slot { address: usize; }
+protocol Tab[inst: usize] retains region(Slot)[b, SLOTS] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition tab_go(Ready) -> Live[fresh req];
+    observe tab_reset(Live[req]) -> Quiet[req] quiesces | Busy;
+    transition tab_reclaim(Live[req], Quiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+fn tab_go(s: borrow Tab_Live[b, o, 8, r]) {}
+fn tab_reset(s: borrow Tab_Live[b, o, 8, r]) -> Tab_tab_reset_Raw { return Tab_tab_reset_Raw::Quiet; }
+fn tab_reclaim(s: borrow Tab_Live[b, o, 8, r]) {}
+|}
+
+let live_table_use = {|
+fn put(live: borrow Tab_Live[b, o, 8, r], i: {0..<8 as usize}, at: usize) {
+    let mut slot: Slot = { at };
+    Tab_Live_store(live, i, slot);
+}
+|}
+
+let live_ring_protocol = {|const ONE: usize = 1;
+struct Ring { flags: u16; index: u16; jobs: [u16; 8]; tail: [u8; 44]; }
+protocol Rng[inst: usize] retains region(Ring)[b, ONE] tx {
+    state Ready access write;
+    state Live[req] device access write;
+    init Ready;
+    transition rng_go(Ready) -> Live[fresh req];
+    transition rng_kick(Live[req]) first jobs last index -> Live[fresh again];
+    observe rng_reset(Live[req]) -> Quiet[req] quiesces | Busy;
+    transition rng_reclaim(Live[req], Quiet[req]) -> Ready;
+    property disjoint;
+    model cells 2;
+}
+fn rng_go(s: borrow Rng_Live[b, o, 1, r]) {}
+fn rng_kick(s: borrow Rng_Live[b, o, 1, r]) {}
+fn rng_reset(s: borrow Rng_Live[b, o, 1, r]) -> Rng_rng_reset_Raw { return Rng_rng_reset_Raw::Quiet; }
+fn rng_reclaim(s: borrow Rng_Live[b, o, 1, r]) {}
+|}
+
+let live_ring_use = {|
+fn offer(live: Rng_Live[b, o, 1, r], job: u16) -> Rng_rng_kick_Result[b, o, r] {
+    let mut ring = live;
+    Rng_Live_push(ring, job);
+    return Rng_rng_kick(ring);
+}
+fn start(ready: Rng_Ready[b, o, 1]) -> Rng_rng_go_Result[b, o] { return Rng_rng_go(ready); }
+|}
+
+let expect_live_error ~proto ~use ?(in_proto = true) ~sub ~by fragment () =
+  let proto, use =
+    if in_proto then replace_once ~sub ~by proto, use
+    else proto, replace_once ~sub ~by use in
+  let check msg =
+    if not (contains_substring msg fragment)
+    then Alcotest.failf "error %S does not contain %S" msg fragment in
+  match compile_device ~proto ~use () with
+  | _ -> Alcotest.failf "expected an error containing %S" fragment
+  | exception Types.TypeError (_, msg) -> check msg
+  | exception Llvm_gen.Error msg -> check msg
+  | exception Types.MultiTypeError errors ->
+      if not (List.exists (fun (_, msg) -> contains_substring msg fragment) errors)
+      then Alcotest.failf "no entry contains %S: %s" fragment
+          (String.concat " | " (List.map snd errors))
+
+let table_error = expect_live_error ~proto:live_table_protocol ~use:live_table_use
+let ring_error = expect_live_error ~proto:live_ring_protocol ~use:live_ring_use
+let table_use_error = table_error ~in_proto:false
+let ring_use_error = ring_error ~in_proto:false
+
+(* The steps of a generated writer that its order is judged by. A store that
+   goes through the stack or frame pointer is not one. *)
+let live_steps ~stored ~clean ~barriers code =
+  List.filter_map (fun x ->
+    if stored x then Some "store"
+    else if String.starts_with ~prefix:clean x then Some "clean"
+    else if List.mem x barriers then Some "barrier"
+    else None) code
+
+(* A run of one step counts once. *)
+let rec one_of_each = function
+  | a :: (b :: _ as rest) when a = b -> one_of_each rest
+  | a :: rest -> a :: one_of_each rest
+  | [] -> []
+
+let check_live_order ~triple ~features ~stored ~clean ~barriers () =
+  let steps ~proto ~use name =
+    one_of_each (live_steps ~stored ~clean ~barriers
+      (function_instructions
+        (compile_device_to (disassemble_module ~features) ~triple ~features
+           ~proto ~use ()) name)) in
+  Alcotest.(check (list string)) "a table entry is visible on return"
+    [ "store"; "clean"; "barrier" ]
+    (steps ~proto:live_table_protocol ~use:live_table_use "Tab_Live_store");
+  Alcotest.(check (list string)) "the entries, then the index"
+    [ "clean"; "barrier"; "store"; "clean"; "barrier" ]
+    (steps ~proto:live_ring_protocol ~use:live_ring_use "Rng_rng_kick");
+  Alcotest.(check (list string)) "the ring starts at index zero"
+    [ "store"; "clean"; "barrier" ]
+    (steps ~proto:live_ring_protocol ~use:live_ring_use "Rng_rng_go")
+
+let live_state_tests = [
+  Alcotest.test_case "a table store cleans its entry, a push cleans nothing" `Quick
+    (fun () ->
+      let put = function_ir (compile_device ~proto:live_table_protocol
+                               ~use:live_table_use ()) "Tab_Live_store" in
+      Alcotest.(check bool) "clean" true (contains_substring put "dc cvac");
+      let push = function_ir (compile_device ~proto:live_ring_protocol
+                                ~use:live_ring_use ()) "Rng_Live_push" in
+      Alcotest.(check bool) "no clean" false (contains_substring push "dc cvac"));
+  Alcotest.test_case "aarch64: entry, clean, barrier; then the index" `Quick
+    (check_live_order ~triple:"aarch64-none-elf" ~features:""
+       ~stored:(fun x -> String.starts_with ~prefix:"st" x
+                 && not (contains_substring x "[sp") && not (contains_substring x "[x29"))
+       ~clean:"dc cvac" ~barriers:[ "dsb sy" ]);
+  Alcotest.test_case "model: a store and a push, and the fault controls" `Quick
+    (fun () ->
+      let has tla frag =
+        if not (contains_substring tla frag) then
+          Alcotest.failf "generated TLA+ lacks %S:\n%s" frag tla in
+      let model proto = List.hd (snd (Protocol_decl.extract (parse proto))) in
+      let table = model live_table_protocol and ring = model live_ring_protocol in
+      List.iter (has (Protocol_decl.to_tla table))
+        [ "Store(cell) =="; "generated __protocol_dma_clean_at(s.memory, i)";
+          "/\\ dirty' = dirty \\ {cell}"; "\\E cell \\in Cells : Store(cell)" ];
+      List.iter (has (Protocol_decl.to_tla ring))
+        [ "Push(cell) =="; "/\\ deviceActive' = deviceActive \\ {cell}";
+          "rng_kick =="; "/\\ deviceActive' = held" ];
+      List.iter (fun p ->
+        has (Protocol_decl.to_tla ~omit:Protocol_decl.Omit_store p) "FAULT CONTROL")
+        [ table; ring ]);
+  Alcotest.test_case "a posted state has no plain write" `Quick
+    (table_use_error ~sub:"Tab_Live_store" ~by:"Tab_Live_write" "Tab_Live_write");
+  Alcotest.test_case "a ring has no store" `Quick
+    (ring_use_error ~sub:"Rng_Live_push(ring, job)"
+       ~by:"Rng_Live_store(ring, 0, job)" "Rng_Live_store");
+  Alcotest.test_case "the count of a ring is not the driver's to set" `Quick
+    (ring_use_error ~sub:"Rng_Live_push(ring, job)" ~by:"ring.pushed = 4"
+       "is private");
+  Alcotest.test_case "only of a region the device reads" `Quick
+    (table_error ~sub:"region(Slot)[b, SLOTS] tx" ~by:"region(Slot)[b, SLOTS] rx"
+       "but the device writes it");
+  Alcotest.test_case "not without a device protocol" `Quick
+    (table_error ~sub:"region(Slot)[b, SLOTS] tx" ~by:"region(Slot)[b, SLOTS]"
+       "which only a device protocol");
+  Alcotest.test_case "not 'addressed' too" `Quick
+    (table_error ~sub:"device access write;" ~by:"device access write addressed;"
+       "already yields its span");
+  Alcotest.test_case "an index without its entries" `Quick
+    (ring_error ~sub:"first jobs last index" ~by:"last index" "both sides");
+  Alcotest.test_case "the edge starts at a state the CPU writes" `Quick
+    (ring_error ~sub:"state Live[req] device access write" ~by:"state Live[req] device"
+       "must be a 'device access write' state");
+  Alcotest.test_case "the edge ends where it starts" `Quick
+    (ring_error ~sub:"first jobs last index -> Live[fresh again];"
+       ~by:"first jobs last index -> Ready;" "result must be 'Live' again");
+  Alcotest.test_case "one ring has one index" `Quick
+    (ring_error ~sub:"    observe rng_reset"
+       ~by:"    transition rng_other(Live[req]) first jobs last flags -> Live[fresh again];\n    observe rng_reset"
+       "one ring has one of each");
+  Alcotest.test_case "every posted writer of a ring is counted" `Quick
+    (ring_error ~sub:"    init Ready;\n"
+       ~by:"    state Side[req] device access write;\n    init Ready;\n    transition rng_side(Live[req]) -> Side[req];\n"
+       "no transition of it moves the index");
+  Alcotest.test_case "a ring is not entered from outside the count" `Quick
+    (ring_error ~sub:"    init Ready;\n"
+       ~by:"    state Side[req] device;\n    init Ready;\n    transition rng_side(Live[req]) -> Side[req];\n    transition rng_in(Side[req]) -> Live[req];\n"
+       "from 'Side', which does not");
+  Alcotest.test_case "a ring is one element" `Quick
+    (ring_error ~sub:"const ONE: usize = 1;" ~by:"const ONE: usize = 2;"
+       "the region must be one element");
+  Alcotest.test_case "the index is a u16" `Quick
+    (ring_error ~sub:"flags: u16; index: u16;" ~by:"index: u32;"
+       "the index must be a u16");
+  Alcotest.test_case "the entries are an array" `Quick
+    (ring_error ~sub:"first jobs last" ~by:"first flags last"
+       "must be the array of entries");
+  Alcotest.test_case "the ring's length divides 65536" `Quick
+    (ring_error ~sub:"jobs: [u16; 8]; tail: [u8; 44];" ~by:"jobs: [u16; 6]; tail: [u8; 48];"
+       "power of two");
+  Alcotest.test_case "a field the element has" `Quick
+    (ring_error ~sub:"last index" ~by:"last head" "has no field 'head'");
+]
+
 let snapshot_tests = [
   Alcotest.test_case "snapshot: emitted model reads after the generated refresh" `Quick
     (fun () ->
@@ -44093,7 +44282,7 @@ let init_link_tests = [
    are left out; the native test linux_user/xhci_regs runs the makers. *)
 let dma_address_files = [
   "kernel/drivers/dma_address.tkb"; "kernel/drivers/virtio_ring.tkb";
-  "kernel/drivers/block/virtio_blk.tkb"; "kernel/drivers/net/virtio_net.tkb";
+  "kernel/drivers/virtio_queue.tkb";
   "kernel/drivers/net/rp1_gem_desc.tkb"; "kernel/drivers/net/rp1_gem.tkb";
   "kernel/drivers/usb/xhci_regs.tkb"; "kernel/drivers/usb/xhci_trb.tkb";
   "kernel/platform/rpi5/usb_xhci_rings.tkb";
@@ -44101,12 +44290,12 @@ let dma_address_files = [
 
 (* Each word type and an expression that makes one. *)
 let dma_word_makers = [
-  "VirtioDmaAddress", "virtio_table_address(4096)";
-  "VirtioDmaLow", "virtio_dma_low(virtio_table_address(4096))";
-  "VirtioDmaHigh", "virtio_dma_high(virtio_table_address(4096))";
-  "Rp1DmaLow", "rp1_dma_low(rp1_table_address(4096))";
-  "Rp1DmaHigh", "rp1_dma_high(rp1_table_address(4096))";
-  "Rp1DmaAddress", "rp1_table_address(4096)";
+  "VirtioDmaAddress", "virtio_dma_none()";
+  "VirtioDmaLow", "virtio_dma_low(virtio_dma_none())";
+  "VirtioDmaHigh", "virtio_dma_high(virtio_dma_none())";
+  "Rp1DmaLow", "rp1_dma_low(rp1_dma_none())";
+  "Rp1DmaHigh", "rp1_dma_high(rp1_dma_none())";
+  "Rp1DmaAddress", "rp1_dma_none()";
   "FirmwareMailboxWord", "" ]
 
 (* Every field of the kernel that has such a type; `private` ones are written
@@ -44118,7 +44307,6 @@ let dma_address_fields = [
   "VirtioMmioRegs", "queue_driver_high", "VirtioDmaHigh";
   "VirtioMmioRegs", "queue_device_low", "VirtioDmaLow";
   "VirtioMmioRegs", "queue_device_high", "VirtioDmaHigh";
-  "VirtioBlkDesc", "addr", "VirtioDmaAddress";
   "VirtqDesc", "addr", "VirtioDmaAddress";
   "Rp1GemRegs", "rbqp", "Rp1DmaLow"; "Rp1GemRegs", "tbqp", "Rp1DmaLow";
   "Rp1GemRegs", "tbqph", "Rp1DmaHigh"; "Rp1GemRegs", "rbqph", "Rp1DmaHigh";
@@ -44147,7 +44335,7 @@ let parse_dma_address_files () =
       (dma_address_fields @ dma_address_private_fields) in
   let is_maker (f : Ast.func) =
     List.exists (fun prefix -> String.starts_with ~prefix f.name)
-      ["virtio_table"; "virtio_dma_"; "rp1_table"; "rp1_dma_"; "xhci_trb_"; "xhci_ptr"] in
+      ["virtio_dma_"; "rp1_dma_"; "xhci_trb_"; "xhci_ptr"] in
   (* The firmware file declares a dma_fixed record of module `dma`, which a
      compile set must have whole: only its register block is read. *)
   let declaration_only file source =
@@ -44244,16 +44432,16 @@ let production_dma_address_tests =
         dma_address_private_fields);
     case "a TRB takes an address or a packet, not a number for an address" (fun () ->
       ignore (infer_dma_address
-        "fn probe() -> Trb { return xhci_trb_address(rp1_table_address(4096), 1, 8, 9); }");
+        "fn probe() -> Trb { return xhci_trb_address(rp1_dma_none(), 1, 8, 9); }");
       refuse_dma_address "private" "fn probe() { let mut trb: Trb = { 1, 2, 3, 4 }; }";
       refuse_dma_address "private" "fn probe(trb: *Trb) { trb.dw0 = 4096; }";
       refuse_dma_address "cannot use integer literal 4096"
         "fn probe() -> Trb { return xhci_trb_address(4096, 0, 8, 9); }";
       refuse_dma_address "mismatch"
-        "fn probe() -> Trb { return xhci_trb_address(virtio_table_address(4096), 0, 8, 9); }");
+        "fn probe() -> Trb { return xhci_trb_address(virtio_dma_none(), 0, 8, 9); }");
     case "the flags beside an address are four bits" (fun () ->
       refuse_dma_address "16"
-        "fn probe() -> Rp1DmaLow { return rp1_dma_low_flags(rp1_table_address(4096), 16); }");
+        "fn probe() -> Rp1DmaLow { return rp1_dma_low_flags(rp1_dma_none(), 16); }");
   ]
 
 (* The rule of the language under it: what a register's type may be. *)
@@ -51705,6 +51893,7 @@ let named_groups_unisolated = [
   "protocol-declarations", protocol_tests;
   "device-protocols", device_protocol_tests;
   "protocol-snapshots", snapshot_tests;
+  "protocol-live-states", live_state_tests;
   "protocol-sealed-owners", sealed_protocol_tests;
   "protocol-action-values", protocol_value_tests;
   "net-capability", net_capability_tests;

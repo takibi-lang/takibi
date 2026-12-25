@@ -15,5 +15,4 @@ none        low=0 high=0
 trb pointer low=305419841 high=18
 trb packet  low=16778880 high=1179648
 trb setup   low=8 high=198721
-span offset  low=0 high=16
 mailbox word low=1 high=0

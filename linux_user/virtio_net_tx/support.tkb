@@ -26,6 +26,18 @@ fn fake_registers_claim() -> usize {
     }
     return atomic_word_load(&fake_regs_address);
 }
+// The avail ring that queue_driver_low/high (0x90, 0x94) name.
+let mut virtio_fixture_avail: [AtomicWord; 2];
+fn virtio_fixture_note_avail(queue: {0..<2 as usize}) !{unsafe} {
+    let registers: *FakeRegisters = fake_registers();
+    let low: u32 = unsafe { registers.words[36] } as u32;
+    let high: u32 = unsafe { registers.words[37] } as u32;
+    atomic_word_store(&virtio_fixture_avail[queue], (((high as u64) << 32) | (low as u64)) as usize);
+}
+fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex !{unsafe} {
+    let ring: *VirtqAvail = unsafe { atomic_word_load(&virtio_fixture_avail[queue]) as *VirtqAvail };
+    return unsafe { ring.idx } as VirtioRingIndex;
+}
 let mut fake_now: AtomicWord;
 let mut done_at: AtomicWord;
 let mut wake_ticks: AtomicWord;
