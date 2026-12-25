@@ -300,13 +300,13 @@ fn virtio_notify(bell: sink VirtioQueueBell[0]) {
 }
 
 // The used ring of queue `used_queue` (VIRTIO_USED_NET_RX or _TX) from
-// one snapshot; None while it is not live.
-variant VirtioNetUsed { None; Seen(VirtqUsedRing); }
+// one snapshot at the shadow `seen`; None while it is not live.
+variant VirtioNetUsed { None; Seen(VirtioUsedView); }
 
-fn virtio_net_used(used_queue: usize) -> VirtioNetUsed {
-    match virtio_used_snapshot(used_queue) {
+fn virtio_net_used(used_queue: usize, seen: VirtioRingIndex) -> VirtioNetUsed {
+    match virtio_used_snapshot(used_queue, seen) {
         VirtioUsedSeen::Unavailable => { return VirtioNetUsed::None; }
-        VirtioUsedSeen::Seen(ring) => { return VirtioNetUsed::Seen(ring); }
+        VirtioUsedSeen::Seen(used) => { return VirtioNetUsed::Seen(used); }
     }
 }
 
@@ -433,18 +433,17 @@ private fn virtio_net_rx_acquire_locked(guard: borrow BlockDeviceGuard[&block_de
         return NetRxAcquire::None(r);
     }
     atomic_word_store(&virtio_rx_irq_flag, 0);
-    let VirtioNetUsed::Seen(ring) = virtio_net_used(VIRTIO_USED_NET_RX) else {
+    let VirtioNetUsed::Seen(used) = virtio_net_used(VIRTIO_USED_NET_RX, r.rx_used_seen) else {
         VirtioNetUsed::None => { return NetRxAcquire::None(r); }
     };
-    if (r.rx_used_seen == ring.idx) {
+    if (r.rx_used_seen == used.idx) {
         virtio_net_rx_refill_locked(guard, r);
         return NetRxAcquire::None(r);
     }
     atomic_word_store(&virtio_rx_irq_flag, 1); // drain coalesced used-ring entries
-    let slot: {0..<8 as usize} = ((r.rx_used_seen as u16) as usize) % 8;
-    let index: {0..<8 as usize} = min(ring.ring[slot].id, 7) as usize;
+    let index: {0..<8 as usize} = min(used.entry.id, 7) as usize;
     let frame_total_len: {0..<2147483648 as i64} =
-        min(ring.ring[slot].len, 0x7FFFFFFF) as i64;
+        min(used.entry.len, 0x7FFFFFFF) as i64;
     // The used entry names descriptor `index`: its buffer comes back Filled.
     let pool_slot: usize = r.rx_desc_pkt.slot[index] as usize;
     r.rx_desc_pkt.slot[index] = VIRTIO_PKT_NONE as u8;
@@ -461,7 +460,7 @@ private fn virtio_net_rx_acquire_locked(guard: borrow BlockDeviceGuard[&block_de
         VirtioPktHeld::Kept(p) => { virtio_pkt_lost(VirtioPktHeld::Kept(p)); return NetRxAcquire::None(r); }
     };
     let posted = held_posted;
-    match VirtioPkt_virtio_pkt_received(posted, ring.idx as u16, r.rx_used_seen as u16) {
+    match VirtioPkt_virtio_pkt_received(posted, used.idx as u16, r.rx_used_seen as u16) {
         VirtioPkt_virtio_pkt_received_Outcome::PktEmpty => {
             virtio_pkt_park(pool_slot, VirtioPktHeld::RxPosted(posted));
             kernel_invariant_stop();
@@ -823,10 +822,10 @@ private fn virtio_net_tx_finish(r: borrow mut NetRxCanAcquire[net], slot: usize,
 // No snapshot (the ring is not live) counts as pending against the
 // capability's TX used shadow, passed by the caller.
 fn virtio_net_tx_used_pending(seen: VirtioRingIndex) -> bool {
-    let VirtioNetUsed::Seen(ring) = virtio_net_used(VIRTIO_USED_NET_TX) else {
+    let VirtioNetUsed::Seen(used) = virtio_net_used(VIRTIO_USED_NET_TX, seen) else {
         VirtioNetUsed::None => { return true; }
     };
-    return seen == ring.idx;
+    return seen == used.idx;
 }
 
 private fn net_tx_complete(in_flight: sink NetTxInFlight[pb, po, net])

@@ -248,19 +248,18 @@ private fn virtio_blk_data_settle() {
 // No snapshot (the ring is not live) counts as pending.
 fn virtio_blk_used_pending(guard: borrow BlockDeviceGuard[&block_device_lock])
         -> bool {
-    match virtio_used_snapshot(VIRTIO_USED_BLK) {
+    let seen: VirtioRingIndex = virtio_blk_status(guard).used_seen;
+    match virtio_used_snapshot(VIRTIO_USED_BLK, seen) {
         VirtioUsedSeen::Unavailable => { return true; }
-        VirtioUsedSeen::Seen(ring) => {
-            return virtio_blk_status(guard).used_seen == ring.idx;
-        }
+        VirtioUsedSeen::Seen(used) => { return seen == used.idx; }
     }
 }
 
 // The used ring's idx from one snapshot, for the timeout record.
 fn virtio_blk_used_index() -> usize {
-    match virtio_used_snapshot(VIRTIO_USED_BLK) {
+    match virtio_used_snapshot(VIRTIO_USED_BLK, virtio_ring_index_zero()) {
         VirtioUsedSeen::Unavailable => { return 0; }
-        VirtioUsedSeen::Seen(ring) => { return (ring.idx as u16) as usize; }
+        VirtioUsedSeen::Seen(used) => { return (used.idx as u16) as usize; }
     }
 }
 
@@ -301,15 +300,14 @@ must_use variant VirtioBlkReceiveUsed {
 fn virtio_blk_receive_settle_used(guard: borrow BlockDeviceGuard[&block_device_lock],
                                   device: sink *VirtioBlkReceiveDevice)
         -> VirtioBlkReceiveUsed !{unsafe} {
-    let VirtioUsedSeen::Seen(ring) = virtio_used_snapshot(VIRTIO_USED_BLK) else {
+    let mut status: VirtioBlkStatus = virtio_blk_status(guard);
+    let VirtioUsedSeen::Seen(used) = virtio_used_snapshot(VIRTIO_USED_BLK, status.used_seen) else {
         VirtioUsedSeen::Unavailable => { return VirtioBlkReceiveUsed::Pending(device); }
     };
-    let mut status: VirtioBlkStatus = virtio_blk_status(guard);
-    if (status.used_seen == ring.idx) {
+    if (status.used_seen == used.idx) {
         return VirtioBlkReceiveUsed::Pending(device);
     }
-    let slot: {0..<8 as usize} = ((status.used_seen as u16) as usize) % 8;
-    let written: u32 = ring.ring[slot].len;
+    let written: u32 = used.entry.len;
     dma_consume();
     status.used_seen = virtio_ring_index_next(status.used_seen);
     virtio_blk_status_store(guard, status);

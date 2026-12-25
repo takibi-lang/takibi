@@ -5,8 +5,8 @@
 // its own, declared by the driver that owns the queue, and nothing reads it
 // except through a snapshot observation (decision E1): the generated peek
 // reads idx first and then copies the ring whole (GitHub issue #2493). The
-// driver compares the copy's idx with its shadow and reads the entries from
-// the copy.
+// driver gets the copy's idx and its entry at the driver's shadow, and
+// compares the two indexes.
 //
 // This is a device-semantics file (kernel/DEVICE_SEMANTICS_FILES); what it
 // trusts:
@@ -49,13 +49,16 @@ struct VirtqUsedElem {
 }
 
 // The used ring of an 8-entry queue (virtio 1.x, 2.7.8), padded to two
-// whole cache lines so the region owns every line it touches.
+// whole cache lines so the region owns every line it touches. The padding is
+// in words: a debug build loads each member of it by itself, and a byte array
+// made that 58 loads and as many stack slots (GitHub issue #2561).
 struct VirtqUsedRing {
     flags: u16;
     idx: VirtioRingIndex;
     ring: [VirtqUsedElem; 8];
     avail_event: u16;
-    reserved: [u8; 58];
+    reserved: u16;
+    reserved_words: [u64; 7];
 }
 
 protocol VirtioUsed[inst: usize] retains region(VirtqUsedRing)[b, VIRTIO_USED_ONE] rx {
@@ -193,12 +196,21 @@ fn virtio_used_go(i: usize) -> VirtioUsedStart !{unsafe} {
 
 must_use variant VirtioUsedSeen {
     Unavailable;
-    Seen(VirtqUsedRing);
+    Seen(VirtioUsedView);
 }
 
-// Queue `i`'s live used ring: idx, and entries at least as new as idx.
-// The device writes an entry and then idx (GitHub issue #2484).
-fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
+// What one copy of a used ring says to a driver: idx, and the entry at the
+// driver's own shadow of it. The entry is the device's only when idx is past
+// the shadow, which the driver checks.
+struct VirtioUsedView {
+    idx: VirtioRingIndex;
+    entry: VirtqUsedElem;
+}
+
+// Queue `i`'s live used ring at the shadow `seen`: idx, and an entry at least
+// as new as idx. The device writes an entry and then idx (GitHub issue #2484).
+// The ring's copy stays in this frame (GitHub issue #2561).
+fn virtio_used_snapshot(i: usize, seen: VirtioRingIndex) -> VirtioUsedSeen {
     let Place::Full(held) = virtio_used_take(i) else {
         Place::Empty => { return VirtioUsedSeen::Unavailable; }
     };
@@ -211,9 +223,11 @@ fn virtio_used_snapshot(i: usize) -> VirtioUsedSeen {
     match VirtioUsed_virtio_used_peek(live, 0) {
         VirtioUsed_virtio_used_peek_Outcome::UsedCopy(entry) => {
             let mut copy: VirtqUsedRing = VirtioUsed_UsedCopy_value(entry);
+            let slot: {0..<8 as usize} = ((seen as u16) as usize) % 8;
+            let mut shown: VirtioUsedView = { copy.idx, copy.ring[slot] };
             VirtioUsed_UsedCopy_release(live, entry);
             virtio_used_park(i, VirtioUsedHeld::Live(live));
-            return VirtioUsedSeen::Seen(copy);
+            return VirtioUsedSeen::Seen(shown);
         }
         VirtioUsed_virtio_used_peek_Outcome::UsedUnread => {
             virtio_used_park(i, VirtioUsedHeld::Live(live));

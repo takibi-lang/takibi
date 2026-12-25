@@ -619,11 +619,29 @@ inline fn address_space_root_generation(root: AddressSpaceRoot) -> usize {
     return root.backing.generation;
 }
 
+// Reads its one word under the pin and does not copy the backing: every
+// landing of a sleeping task asks for it, at the bottom of the deepest paths
+// (GitHub issue #2561). A missing backing is counted as the copying read does.
 fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
     if (address_space_root_key_valid(root.slot) == false) { return 0; }
-    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
-    if (backing.live == false) { return 0; }
-    return backing.l1_physical;
+    if (root.slot == 0) {
+        let mut boot: BootRootBacking = boot_root_backing();
+        if (boot.live == false) { return 0; }
+        return boot.l1_physical;
+    }
+    match address_space_backing_pin(&address_space_backing_pool, root) {
+        RegionPinned(AddressSpaceBacking)::Stale => {
+            address_space_backing_missing_note();
+            return 0;
+        }
+        RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
+            let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+            let mut physical: usize = 0;
+            if (backing.live) { physical = backing.l1_physical; }
+            address_space_backing_unpin(pin);
+            return physical;
+        }
+    }
 }
 
 #[test_only]
