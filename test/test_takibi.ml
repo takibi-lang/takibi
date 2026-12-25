@@ -5138,8 +5138,89 @@ let pool_slot_word_tests =
         String.split_on_char '\n' source |> List.iter (fun line ->
           let names name = contains_substring line name in
           if (names "pool_slot_word(" || names "pool_word_of(") && names "as *" then
-            Alcotest.failf "plain access to a slot word: %s" line))
+            Alcotest.failf "plain access to a slot word: %s" line;
+          (* #2421: with 64-bit words the word after a slot's is the next
+             slot's, so only a 32-bit branch may name the generation word. *)
+          if names "pool_generation_word(" && not (names "private inline fn")
+             && not (names "if (sizeof(usize) == 4)") then
+            Alcotest.failf "the generation word on every target: %s" line))
         [ Region_builtin.template; Region_builtin.common_source ]);
+    (* GitHub issue #2421: the functions that kernel/models/README.md lists
+       for PoolGeneration.tla. A new one needs the lock, a pin or a stopped
+       machine, and a look at the model. *)
+    Alcotest.test_case "pool words: the generation's readers and writers" `Quick (fun () ->
+      let rec head = function
+        | ("private" | "inline") :: rest -> head rest
+        | "fn" :: name :: _ ->
+            Some (List.hd (String.split_on_char '@'
+              (List.hd (String.split_on_char '(' name))))
+        | _ -> None in
+      let _, users = List.fold_left (fun (current, users) line ->
+        let named = head (String.split_on_char ' ' line) in
+        if named <> None then (Option.get named, users)
+        else if String.starts_with ~prefix:"//" (String.trim line) then (current, users)
+        else if List.exists (contains_substring line)
+            ["@POOLGENOF@"; "pool_generation__@T@("; "pool_generation_store("; "pool_generation_word("]
+        then (current, current :: users) else (current, users))
+        ("", [])
+        (String.split_on_char '\n'
+           (Region_builtin.template ^ "\n" ^ Region_builtin.common_source)) in
+      Alcotest.(check (list string)) "users of a generation"
+        ["pool_generation__"; "pool_generation_store"; "region_alloc"; "region_give";
+         "region_handle_current"; "region_held_at"; "region_hold"; "region_pin";
+         "region_pin_generation"; "region_pool_generation_unproven__";
+         "region_pool_grow"; "region_pool_inspect_unproven__"; "region_pool_next";
+         "region_probe_held"; "region_take"; "region_take_held"]
+        (List.sort_uniq String.compare users));
+    (* GitHub issue #2421: the orders of kernel/models/litmus/
+       PoolGeneration.litmus, in the code of a pool compiled for riscv32. They
+       alone keep the generation word and the state word together. *)
+    Alcotest.test_case "pool words: riscv32 lock order" `Quick (fun () ->
+      let text = Fun.protect ~finally:Llvm_gen.reset_target (fun () ->
+        let features = "+m,+a" in
+        let machine = Llvm_gen.setup_target
+          ~triple:"riscv32-unknown-none-elf" ~features () in
+        let prog = Declared_type_resolver.run (Region_builtin.lower
+          (Monomorphize.run (Dma_fixed_record.run (Publish_record.run
+          (Region_builtin.run ~enabled:true (parse {|
+          struct Node { value: usize; }
+          let mut pool: RegionPool(Node);
+          fn use_pool(address: usize) -> bool !{unsafe} {
+            let g = region_pool_lock(&pool);
+            let held: bool = region_pool_holds(g, address);
+            region_pool_unlock(g);
+            return held;
+          }
+        |})))))) in
+        let prog_types = Ir_check.infer_program prog in
+        ignore (Llvm_gen.gen_program ~prog_types prog);
+        disassemble_module ~features machine) in
+      let body name =
+        let rec find = function
+          | [] -> Alcotest.failf "no function %s" name
+          | line :: rest when contains_substring line ("<_TK_" ^ name ^ "__")
+              && String.ends_with ~suffix:">:" line -> take rest
+          | _ :: rest -> find rest
+        and take = function
+          | line :: rest when String.trim line <> "" ->
+              String.concat " " (List.filter (( <> ) "")
+                (String.split_on_char ' ' (String.map (function '\t' -> ' ' | c -> c)
+                  (List.nth (String.split_on_char ':' line) 1)))) :: take rest
+          | _ -> [] in
+        find (String.split_on_char '\n' text) in
+      let in_order name wanted =
+        let rec go wanted lines = match wanted, lines with
+          | [], _ -> ()
+          | (first, _) :: _, [] ->
+              Alcotest.failf "%s has no %s in its place:\n%s" name first
+                (String.concat "\n" (body name))
+          | (first, operand) :: more, line :: rest ->
+              if String.starts_with ~prefix:first line
+                 && contains_substring line operand
+              then go more rest else go wanted rest in
+        go wanted (body name) in
+      in_order "region_pool_lock_saving" ["lr.w.aq ", ""; "sc.w ", ""];
+      in_order "region_pool_unlock_saved" ["fence rw, w", ""; "sw ", " 0x0("]);
   ]
 
 let region_inspection_tests =

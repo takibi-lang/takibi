@@ -5875,17 +5875,19 @@ A pool is `no_copy`: copying or replacing its whole value is a compile error,
 so its lock, membership and generation counter cannot be duplicated or rewound
 through ordinary value operations.
 
-On the supported 64-bit pool targets, the pool body is three words (24 bytes):
+The pool body is three words (24 bytes on a 64-bit target, 12 on a 32-bit one):
 lock, chunk-list head, and last-issued allocation generation. Successful
-allocation issues a fresh stamp from 1 through `2^46 - 1` under the pool guard;
+allocation issues a fresh stamp under the pool guard, from 1 through `2^46 - 1`
+on a 64-bit target and `2^32 - 1` on a 32-bit one (GitHub issue #2421);
 `Full` does not consume one. The counter survives shrinking every chunk and
 regrowing at the same address, and never wraps. Exhaustion is permanent for
 that pool's lifetime, including after shrink/grow. Existing live handles can
 still be taken, pinned, retired and freed. This is a pool-wide allocation
 budget, rather than a per-slot reuse budget.
 
-Per slot the pool keeps one word: state in bits 0-1, pin count in bits 2-17,
-and generation in bits 18-63. Freeing clears the state word; the next
+Per slot the pool keeps 8 bytes. The first word has the state in bits 0-1 and
+the pin count in bits 2-17. The generation is in bits 18-63 of a 64-bit word;
+with 32-bit words it is the second word. Freeing clears the state word; the next
 allocation supplies a fresh generation. Chunk layout, handle size and pin
 size are unchanged. Freshness is maintained by the trusted builtin; indexed
 linear ownership checks pool identity and consumes permissions, but does not
@@ -5941,9 +5943,8 @@ match region_unpin(p) {                          // no pool lock needed
   permission. `region_slot_abandon` also accepts it, retaining the memory.
 - `region_unpin` and `region_retire` are a compare-exchange on the slot's
   word with acquire-release ordering (`atomic_compare_exchange_acq_rel`):
-  the last holder sees every other holder's accesses. A slot's word keeps
-  its state in bits 0-1, its pin count in bits 2-17 and its generation
-  above; a slot at the pin limit refuses a new pin as `Stale`.
+  the last holder sees every other holder's accesses. A slot at the pin limit
+  (65535 pins) refuses a new pin as `Stale`.
 - A kernel table that keeps an object's identity as two numbers names it
   with `region_handle_from(guard, address, generation)` (a wrong pair is
   only ever `Stale` at the pin), reads them back from a pin with

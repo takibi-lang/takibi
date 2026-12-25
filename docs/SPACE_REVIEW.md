@@ -3602,3 +3602,13 @@ changes its size, and the allocator starts at the same address. The riscv32
 core object grows by 832 bytes. The growth is the address test, the second size
 test and the callers' new arm in the functions that grow a pool. Every chunk
 holds as many records as before, at the same addresses. Adopted.
+
+## #2421, a generation word for each pool slot on 32-bit words
+
+Against 27ff41090. arm64: every function of the QEMU and RPi5 kernel objects,
+self-test and production, has the same instructions as before, so no image
+changes. riscv32: the core object loses 544 bytes of text, because an
+allocation and a hold no longer shift the generation into the slot's word; its
+data and BSS are the same. A chunk already counted 8 bytes a slot, of which
+riscv32 used 4, so every chunk holds as many records as before; the records
+start 4 bytes a slot later in the chunk, rounded to 16. Adopted.

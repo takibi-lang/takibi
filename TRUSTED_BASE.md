@@ -190,7 +190,11 @@ definitions the compiler generates -- among them the permanent table's
 generation rule (#709): a slot freed in its last generation is retired, never
 handed out again, so a generation is never issued twice; `region_free` and
 `region_alloc` in lib/region_builtin.ml, checked at the boundary by
-linux_user/region_table_retire through a test-only flag, not proved; and references the name-based check
+linux_user/region_table_retire through a test-only flag, not proved; that a
+region pool's generation word on a 32-bit target is read only under the pool's
+lock, under a pin or with the machine stopped (#2421), which
+kernel/models/PoolGeneration.tla takes from reading lib/region_builtin.ml;
+and references the name-based check
 cannot see -- symbol names inside inline assembly strings and linker-script
 symbol references -- which the check does not inspect.
 

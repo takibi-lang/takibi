@@ -7,6 +7,15 @@ allocations, `RegionPoolAlloc(T)::Exhausted` permanently refuses allocation.
 `Full` consumes no stamp. All existing handles and release operations remain
 usable at the limit. This budget is pool-wide, not per slot.
 
+With 32-bit words the last generation is `2^32 - 1`: the generation has a word
+of its own beside the state word (GitHub issue #2421). It had 14 bits of a
+shared word before, so a pool refused after 16383 allocations. A chunk counts
+8 bytes a slot on every target, so the second word costs no slot. Only
+`region_alloc` writes a generation, under the pool's guard and to a Free slot.
+Every reader holds the guard or a pin, or has stopped the machine, so the two
+words agree although a compare-exchange covers only the first
+(`kernel/models/PoolGeneration.tla`). A 64-bit target keeps its one word.
+
 Retirement changes Live to Dying/Out without incrementing the generation.
 The last holder gets indexed linear `RegionReleaseSlot(T)`, which can only
 be adopted for release, freed, or abandoned with memory retained. It cannot
