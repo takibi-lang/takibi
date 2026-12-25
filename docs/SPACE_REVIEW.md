@@ -3786,3 +3786,15 @@ starts its usable RAM where it did. riscv32: the core objects lose 728 bytes of
 text, with the same data and BSS. The load plan is no larger, and the debug
 kernels stay in their stack budgets. The user address layout, the pools and the
 lifetimes are the same. Adopted.
+
+## #1841, #1844 and #1563, the shared tick and idle loop and the production root on riscv32 (linked images)
+
+arm64 against 961621193, whose kernel sources are those of 2bfb1e7a0: llvm-size
+text is QEMU +4 bytes in the test image and -12 in production, RPi5 +68 and +20.
+Data, BSS and every data symbol keep their sizes, and usable RAM starts at the
+same address; the loaded bytes differ, because functions moved between files.
+riscv32 against 2bfb1e7a0: the core image has 4172 bytes more text and 784 more
+BSS, the slides image 4160 and 784, for the tick, the full idle loop and the
+platform's boot file. The new image of the production root has 1291485 bytes of
+text, 16 of data and 1299944 of BSS, with its ext2 image inside. No pool, stack,
+allocation class or lifetime changes. Adopted.
