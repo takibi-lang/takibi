@@ -3353,3 +3353,12 @@ block changes its size. The virtio and GEM descriptor writes compile to the
 same instructions as before. The text is mostly the out-of-line copies of small
 inline functions, which the link may drop; the setup functions of the virtio
 queues grow by 32 and 40 bytes. Nothing is allocated. Adopted.
+
+## Issue #2158, step 1: a write through a raw pointer needs `unsafe` (compiled objects)
+
+The kernel objects against those of the base, 0dcf863bf (`llvm-size` and the
+disassembly, before linking): every QEMU and RPi5 production object has the same
+size and the same instructions, except two line-number constants in the RPi5
+user payload. The RPi5 debug object, built without optimization, loses 88 bytes
+of text where a pointer variable was folded into its one use. No data, table or
+allocation changes. Adopted.
