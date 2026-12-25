@@ -22,7 +22,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2778 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 455 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 564 |
-| kernel | 722 |
+| kernel | 723 |
 | linux_user | 25 |
 | model | 53 |
 | test | 540 |
@@ -99,7 +99,7 @@ every total and trend below leaves them out.
 | compiler-lint | 27 |
 | runtime-check | 11 |
 | test | 808 |
-| qemu | 55 |
+| qemu | 56 |
 | hardware | 60 |
 | review | 1632 |
 | design | 11 |
@@ -112,7 +112,7 @@ every total and trend below leaves them out.
 | compiler lint | 30 |
 | model check | 69 |
 | build check | 806 |
-| test | 642 |
+| test | 643 |
 | none | 634 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 311 | 173 | 7 | 10 | 139 | 249 | 27 | 5 | 9 | 0 | 0 | 930 |
+| 2026-12 | 311 | 174 | 7 | 10 | 139 | 249 | 27 | 5 | 9 | 0 | 0 | 931 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 11 | 2 | 195 | 10 | 24 | 677 | 1 | 930 |
+| 2026-12 | 10 | 11 | 2 | 195 | 11 | 24 | 677 | 1 | 931 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 230 | 19 | 12 | 256 | 263 | 150 | 930 |
+| 2026-12 | 230 | 19 | 12 | 256 | 264 | 150 | 931 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -831,3 +831,4 @@ every total and trend below leaves them out.
 | D4291 | 2026-12-25 | kernel | execve and execveat did not read envp, so every new program started with an empty environment and a bad pointer was no error | test | #2091 |
 | D4292 | 2026-12-25 | kernel | path lookups that create nothing refused a run of slashes and a slash after a directory's name, while mkdirat and openat with O_CREAT took them | test | #2094 |
 | D4293 | 2026-12-25 | kernel | clone refused every child stack but 0, so musl's posix_spawn, system and popen started nothing | test | #2258 |
+| D4294 | 2026-12-25 | kernel | fchmod and fchmodat were not dispatched, so chmod answered ENOSYS and Python's copy functions stopped | test | #2433 |
