@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-24",
+  "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "2da020bfd2b6069b951a80a6d3aa5e9f640f5b11b0aed9f11dfca5eb5eeab7b1",
-  "workload": "Pull requests #2505, #2506 and #2507 joined: ext2 volumes with several block groups, stat times and getrandom. The linked QEMU and RPi5 kernels against those of 8997e99bc.",
+  "source_sha256": "ddebb4acfe3b26a5b5c49cf0a005220e979fc7b3ab545f010a8f15a41513efad",
+  "workload": "Pull requests #2532, #2533 and #2534 joined: private file mappings in a 64 MiB region, the stack of a dynamic program and the CPython canary. The linked QEMU and RPi5 kernels against those of 808e9e595, and the pool line of the QEMU boot log.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. Text grows by 9 to 15 KiB in each image, data by 48 bytes and the ext2 mutation state by 600 bytes; usable_ram_start does not change. No pool or per-process record changes, so the pool measurement of the previous review is reused.",
+  "assessment": "Accepted. Text grows by 2.3 KiB on QEMU; data, BSS and usable_ram_start do not change. The mmap record of a process grows from 512 to 4096 bytes, three to a 16 KiB chunk, and a file mapping copies each page; #2370 and #1406 replace both.",
   "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
