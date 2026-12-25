@@ -25,6 +25,7 @@ REFUSED = {
     "fdt": "limit of instructions",         # runs with --long
     "generic_variant": "a published record",
     "io_span": "external function 'linux_syscall'",
+    "protocol_live": "device memory",
     "protocol_snapshot": "device memory",
     "protocol_tx": "device memory",
     "protocol_txrx": "device memory",
