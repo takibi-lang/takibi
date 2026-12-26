@@ -103,7 +103,7 @@ jobs:
       # GitHub drops a cache that no run restored for 7 days.
       - id: fixture-pins
         name: Fixture cache key
-        run: echo "key=fixture-apks-$(grep -E '^[A-Z0-9_]+_SHA256 *:=' Makefile | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
+        run: echo "key=fixture-apks-$(grep -hE '^[A-Z0-9_]+_SHA256 *:=' Makefile scripts/cpython_canary_packages.mk | sha256sum | cut -c1-32)" >> "$GITHUB_OUTPUT"
 
       - id: fixture-cache
         name: Fixture cache

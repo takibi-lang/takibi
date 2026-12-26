@@ -3,16 +3,21 @@
 """Run CPython on the QEMU kernel once and say what it still lacks (GitHub issue #2367).
 
 `make cpython-canary-qemu` boots the production kernel on the image of
-scripts/cpython_canary_image.py, types the two L1 commands of #1711 into its
-shell, and ends with a verdict:
+scripts/cpython_canary_image.py, types the two L1 commands of #1711 and the
+checks of kernel/tests/cpython/checks.py into its shell, and ends with a
+verdict:
 
     python3 -B -c 'print(42)'
     python3 -B -m pip --version
+    python3 -B /canary/checks.py
 
 A command passes when it exits 0 and prints what it should. Passing or not,
 the report names every syscall number the kernel does not implement and every
-EINVAL and ENOSYS it answered. It is a FINDER, in no aggregate: it adds
-nothing to a land.
+EINVAL and ENOSYS it answered.
+
+`--gate` is the same run without those lists, for kernelcheck-dma-qemu, so
+every land and CI run has it. Without QEMU's log the commands take about a
+quarter of the time.
 
 Where the answers come from. The numbers without an implementation come from
 the kernel's own table, read with the DDB `unimpl` command. The EINVAL and
@@ -48,6 +53,7 @@ import subprocess
 import sys
 import time
 
+from cpython_canary_image import CHECKS_PATH
 import qemu_syscall_log
 import run_kernel_churn as churn
 from lease_wait import timed_out_waiting
@@ -64,6 +70,9 @@ L1_COMMANDS = (
     ("print", ["python3", "-B", "-c", "print(42)"], r"42"),
     ("pip", ["python3", "-B", "-m", "pip", "--version"],
      r"pip 26\.1\.2 from /usr/lib/python3\.14/site-packages/pip \(python 3\.14\)"),
+)
+COMMANDS = L1_COMMANDS + (
+    ("checks", ["python3", "-B", f"/{CHECKS_PATH}"], r"checks: ([0-9]+) of \1 ok"),
 )
 LAST_CALLS = 12
 
@@ -153,8 +162,9 @@ def follow(session, log, index, command, args, table):
         if answer:
             status = int(answer.group(1))
             # This command's prompt, so that the next resync cannot take it
-            # for the answer to its empty line.
-            session.wait_for(lambda text: churn.has_prompt(text[answer.end():]), 10)
+            # for the answer to its empty line. The marker's own newline
+            # starts the prompt's line.
+            session.wait_for(lambda text: churn.has_prompt(text[answer.end() - 1:]), 10)
             result = outcome("PASS", "exit status 0")
             result.output = result.output.split(f"\n{marker}")[0]
             problem = command.problem(status, result.output)
@@ -247,6 +257,7 @@ def spawn_guest(args, artifacts, log_path):
     shutil.copyfile(args.kernel, kernel)
     probe = qemu_syscall_log.probe_addresses(kernel)
     log_path.unlink(missing_ok=True)
+    log_options = [] if args.gate else qemu_syscall_log.qemu_options(probe, log_path)
     port = os.environ.get("KERNEL_QEMU_SHELL_SERIAL_PORT") or free_serial_port()
     pid, terminal = pty.fork()
     if pid == 0:
@@ -258,8 +269,7 @@ def spawn_guest(args, artifacts, log_path):
             "KERNEL_SHELL_EXT2_IMAGE": str(args.image),
             "KERNEL_QEMU_SHELL_SERIAL_PORT": str(port),
             "KERNEL_QEMU_SHELL_SKIP_NETWORK": "1",
-            "KERNEL_QEMU_SHELL_LOG_OPTIONS":
-                " ".join(qemu_syscall_log.qemu_options(probe, log_path))})
+            "KERNEL_QEMU_SHELL_LOG_OPTIONS": " ".join(log_options)})
         os.execvp("bash", ["bash", "scripts/run_kernel_shell_qemu.sh"])
     return Session(pid, terminal, label=LABEL), qemu_syscall_log.SyscallLog(log_path, probe)
 
@@ -308,7 +318,7 @@ def run_guest(args, commands, artifacts, table):
                 say(f"{command.name}: {last.verdict} after {last.seconds:.0f} s: {last.detail}")
                 if last.verdict not in ("PASS", "FAIL"):
                     break
-            if last.verdict != "STOPPED":
+            if last.verdict != "STOPPED" and not args.gate:
                 unimplemented = read_unimplemented(session, last.verdict == "HUNG")
         close_guest(session)
         if session.status not in (0, None):
@@ -321,8 +331,10 @@ def run_guest(args, commands, artifacts, table):
         (artifacts / "transcript.log").write_bytes(bytes(session.transcript))
     log.poll()
     # The readable list replaces QEMU's register dumps, about 1.4 KiB a call.
-    (artifacts / "syscalls.txt").write_text(
-        qemu_syscall_log.listing(log.calls, table), encoding="ascii")
+    listing = artifacts / "syscalls.txt"
+    listing.unlink(missing_ok=True)
+    if not args.gate:
+        listing.write_text(qemu_syscall_log.listing(log.calls, table), encoding="ascii")
     log_path.unlink(missing_ok=True)
     if problem:
         text = session.normalized().decode("ascii", "replace").splitlines()
@@ -360,41 +372,14 @@ def run_host(args, command, artifacts):
                    time.monotonic() - started, output=result.stdout)
 
 
-def output_tail(text, count=8):
+def output_tail(text, count=12):
     text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", text)
     return ["    | " + line for line in text.splitlines() if line.strip()][-count:]
 
 
-def report(commands, outcomes, unimplemented, problem, log, host, table):
-    """(lines, whether everything passed)."""
+def syscall_lists(outcomes, unimplemented, log, table):
+    """What the kernel does not implement, and what it refused."""
     lines = []
-    failed = []
-    if problem:
-        failed.append(problem.split(";")[0])
-        lines.append(f"guest: {problem}")
-    for command in commands:
-        outcome = outcomes.get(command.name)
-        if outcome is None:
-            failed.append(f"{command.name} not reached")
-            lines.append(f"{command.name}: NOT REACHED: {command.line}")
-        else:
-            lines.append(f"{command.name}: {outcome.verdict}: {command.line}")
-            lines.append(f"  {outcome.detail}, {outcome.seconds:.0f} s, "
-                         f"{len(outcome.calls)} syscalls")
-            lines += output_tail(outcome.output)
-            if outcome.verdict != "PASS":
-                failed.append(f"{command.name} {outcome.verdict} ({outcome.detail})")
-                lines.append(f"  its last {LAST_CALLS} syscalls:")
-                lines += [f"    {call.describe(table)} = {call.answer()}"
-                          for call in outcome.calls[-LAST_CALLS:]]
-        reference = host.get(command.name)
-        if reference is not None:
-            blame = ("so the fault is not in the image"
-                     if reference.verdict == "PASS" else "so the fault is in the IMAGE")
-            lines.append(f"  the same command on host Linux: {reference.verdict} "
-                         f"({reference.detail}), {blame}")
-            if reference.verdict != "PASS":
-                lines += output_tail(reference.output)
     missing = {number for number, _ in unimplemented or ()}
     if unimplemented is None:
         lines.append("DDB gave no `unimpl` reading; the lists below are QEMU's log alone")
@@ -421,6 +406,44 @@ def report(commands, outcomes, unimplemented, problem, log, host, table):
     else:
         lines.append(f"missing syscalls: {names(missing)}")
         lines.append(f"syscalls with a missing part: {names(partial)}")
+    return lines
+
+
+def report(commands, outcomes, unimplemented, problem, log, host, table, gate=False):
+    """(lines, whether everything passed). Without a syscall log a gate lists no syscall."""
+    lines = []
+    failed = []
+    if problem:
+        failed.append(problem.split(";")[0])
+        lines.append(f"guest: {problem}")
+    for command in commands:
+        outcome = outcomes.get(command.name)
+        if outcome is None:
+            failed.append(f"{command.name} not reached")
+            lines.append(f"{command.name}: NOT REACHED: {command.line}")
+        else:
+            lines.append(f"{command.name}: {outcome.verdict}: {command.line}")
+            lines.append(f"  {outcome.detail}, {outcome.seconds:.0f} s"
+                         + ("" if gate else f", {len(outcome.calls)} syscalls"))
+            lines += output_tail(outcome.output)
+            if outcome.verdict != "PASS":
+                failed.append(f"{command.name} {outcome.verdict} ({outcome.detail})")
+            if outcome.verdict != "PASS" and not gate:
+                lines.append(f"  its last {LAST_CALLS} syscalls:")
+                lines += [f"    {call.describe(table)} = {call.answer()}"
+                          for call in outcome.calls[-LAST_CALLS:]]
+        reference = host.get(command.name)
+        if reference is not None:
+            blame = ("so the fault is not in the image"
+                     if reference.verdict == "PASS" else "so the fault is in the IMAGE")
+            lines.append(f"  the same command on host Linux: {reference.verdict} "
+                         f"({reference.detail}), {blame}")
+            if reference.verdict != "PASS":
+                lines += output_tail(reference.output)
+    if not gate:
+        lines += syscall_lists(outcomes, unimplemented, log, table)
+    elif failed:
+        lines.append("`make cpython-canary-qemu` gives the syscalls of these commands")
     passed = not failed
     lines.append(f"{'PASS' if passed else 'FAIL'} {LABEL}: "
                  + (f"{len(commands)} of {len(commands)} commands" if passed
@@ -438,10 +461,12 @@ def main():
                         default=REPO_ROOT / "_build/cpython-canary/stage",
                         help="the unpacked tree the host reference runs in")
     parser.add_argument("--run", action="append", metavar="COMMAND", default=[],
-                        help="run this instead of the L1 commands; repeatable. "
+                        help="run this instead of the usual commands; repeatable. "
                              "One program and its arguments, judged by its exit status")
     parser.add_argument("--host-only", action="store_true",
                         help="only the host reference: does the image's content work?")
+    parser.add_argument("--gate", action="store_true",
+                        help="the commands' verdicts alone, without QEMU's syscall log and DDB")
     parser.add_argument("--no-host", action="store_true",
                         help="no host reference after a failure")
     parser.add_argument("--boot-seconds", type=int, default=180,
@@ -458,7 +483,7 @@ def main():
         parser.error("every limit must be positive")
     commands = ([Command(f"run{index}", shlex.split(line))
                  for index, line in enumerate(args.run, 1)] or
-                [Command(*command) for command in L1_COMMANDS])
+                [Command(*command) for command in COMMANDS])
     if not all(command.argv and command.line.isascii() for command in commands):
         parser.error("--run takes an ASCII command")
 
@@ -492,11 +517,13 @@ def main():
             if outcome is None or outcome.verdict != "PASS":
                 say(f"{command.name}: running it on host Linux for reference")
                 host[command.name] = run_host(args, command, artifacts)
-    lines, passed = report(commands, outcomes, unimplemented, problem, log, host, table)
+    lines, passed = report(commands, outcomes, unimplemented, problem, log, host, table,
+                           args.gate)
     (artifacts / "report.txt").write_text("\n".join(lines) + "\n", encoding="ascii",
                                           errors="replace")
     print("\n".join(lines))
-    print(f"transcript, syscall list and report: {os.path.relpath(artifacts, REPO_ROOT)}/")
+    kept = "transcript and report" if args.gate else "transcript, syscall list and report"
+    print(f"{kept}: {os.path.relpath(artifacts, REPO_ROOT)}/")
     return 0 if passed else 1
 
 

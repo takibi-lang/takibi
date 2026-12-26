@@ -6,6 +6,7 @@ compiled files, pip, and every shared library they link against, beside the
 BusyBox the other images carry for /bin/sh.
 
     cpython_canary_image.py --busybox FILE --out IMAGE --stage DIR
+    cpython_canary_image.py --fetch-only
 
 The steps:
 
@@ -15,7 +16,8 @@ The steps:
    removes a package version when it publishes the next one (#1355, #1357):
    `make clean` or such a removal must not stop the work. The sha256 is checked
    on every use, not only on download.
-2. Stage. The packages are unpacked into DIR. The host reference of
+2. Stage. The packages are unpacked into DIR, with the checks of
+   kernel/tests/cpython/ in /canary. The host reference of
    scripts/run_cpython_canary.py runs from that tree.
 3. Image. debugfs writes the staged tree in sorted order, with owner 0:0 and
    the packages' own modes and mtimes.
@@ -53,6 +55,9 @@ SCRIPTS = Path(__file__).resolve().parent
 # X_URL and X_SHA256 lines, the form that scripts/fixture_sources.py reads.
 PINS = SCRIPTS / "cpython_canary_packages.mk"
 FETCH = SCRIPTS / "fetch_pinned.sh"
+
+CHECKS = SCRIPTS.parent / "kernel/tests/cpython/checks.py"
+CHECKS_PATH = "canary/checks.py"
 
 # The kernel starts /bin/busybox.static as PID 1, and init starts /bin/sh.
 BUSYBOX = "bin/busybox.static"
@@ -211,6 +216,7 @@ def read_packages(paths, busybox: bytes) -> Tree:
     tree.file(BUSYBOX, busybox, 0o755)
     for applet in APPLETS:
         tree.links[f"bin/{applet}"] = BUSYBOX
+    tree.file(CHECKS_PATH, CHECKS.read_bytes())
     for path, text in ETC.items():
         tree.file(path, text.encode("ascii"))
     for path in EMPTY_DIRECTORIES:
@@ -377,9 +383,13 @@ def verify_image(tree: Tree, image: Path) -> None:
                 raise ImageError(f"/{path}: the image holds other bytes than the package")
 
 
-def build(args) -> None:
+def fetch_packages() -> list[Path]:
     caches = cache_directories()
-    packages = [fetch(url, digest, caches) for url, digest in sorted(read_pins(PINS.read_text()))]
+    return [fetch(url, digest, caches) for url, digest in sorted(read_pins(PINS.read_text()))]
+
+
+def build(args) -> None:
+    packages = fetch_packages()
     tree = read_packages(packages, args.busybox.read_bytes())
     counts, problems = pyc_problems(tree)
     if problems or not any(counts.values()):
@@ -409,15 +419,22 @@ def build(args) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--busybox", type=Path, required=True,
+    parser.add_argument("--fetch-only", action="store_true",
+                        help="only put the packages in the cache")
+    parser.add_argument("--busybox", type=Path,
                         help="the pinned static aarch64 BusyBox (make's KERNEL_BUSYBOX_STATIC)")
-    parser.add_argument("--out", type=Path, required=True, help="the image to write")
-    parser.add_argument("--stage", type=Path, required=True,
+    parser.add_argument("--out", type=Path, help="the image to write")
+    parser.add_argument("--stage", type=Path,
                         help="the unpacked tree; an existing one is replaced")
     parser.add_argument("--size-mib", type=int, default=DEFAULT_SIZE_MIB)
     args = parser.parse_args()
+    if not args.fetch_only and None in (args.busybox, args.out, args.stage):
+        parser.error("--busybox, --out and --stage are needed")
     try:
-        build(args)
+        if args.fetch_only:
+            print(f"cpython canary image: {len(fetch_packages())} packages are in the cache")
+        else:
+            build(args)
     except (ImageError, OSError, tarfile.TarError) as error:
         print(f"FAIL cpython canary image: {error}", file=sys.stderr)
         return 1

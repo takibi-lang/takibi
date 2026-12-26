@@ -89,7 +89,7 @@ APT_ORDER = ("key: apt-debs-newest", "sudo apt-get update",
 FIXTURE_CACHE_ENV = "      TAKIBI_PINNED_CACHE: /home/runner/fixture-apks\n"
 FIXTURE_CACHE_ORDER = (
     "      - id: fixture-pins\n",
-    """key=fixture-apks-$(grep -E '^[A-Z0-9_]+_SHA256 *:=' Makefile | sha256sum | cut -c1-32)""",
+    """key=fixture-apks-$(grep -hE '^[A-Z0-9_]+_SHA256 *:=' Makefile scripts/cpython_canary_packages.mk | sha256sum | cut -c1-32)""",
     "      - id: fixture-cache\n",
     "        uses: actions/cache/restore@v4\n        with:\n"
     "          path: /home/runner/fixture-apks\n"

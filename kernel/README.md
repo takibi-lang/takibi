@@ -604,8 +604,8 @@ make cpython-canary-qemu
 ```
 
 It builds `_build/cpython-canary/ext2.img` from pinned packages, types
-`python3 -B -c 'print(42)'` and `python3 -B -m pip --version` into the shell,
-and ends with a PASS or FAIL line and the missing syscalls, also when CPython
+`python3 -B -c 'print(42)'`, `python3 -B -m pip --version` and
+`python3 -B /canary/checks.py` into the shell, and ends with a PASS or FAIL line and the missing syscalls, also when CPython
 fails. The report also lists each `EINVAL` and `ENOSYS` the kernel answered and
 the last syscalls of a failed command. It distinguishes a command that is hung
 (no new syscall and no output for 300 s) from one that is slow (still active
@@ -633,9 +633,14 @@ The pins are in `scripts/cpython_canary_packages.mk`, and `scripts/fetch_pinned.
 fetches them as it does the Makefile's own (#1533). The project's release does not
 hold these packages yet, musl excepted, so they come from Alpine.
 
+`kernel/tests/cpython/checks.py` holds the checks of what CPython can do today:
+files, a file mapping, child processes, threads, signals and SQLite. A change that
+makes more of CPython work adds a check there. `kernelcheck-dma-qemu` runs the
+three commands with `--gate`, which leaves out the syscall lists, so they run in
+every land and CI run.
+
 The syscall answers are read from QEMU's log by `scripts/qemu_syscall_log.py`,
-which works for any program and needs no change to the kernel. The target is in
-no aggregate.
+which works for any program and needs no change to the kernel.
 
 ### Publish a page from interactive ash
 
