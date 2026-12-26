@@ -33,4 +33,4 @@ let small (f : func) =
 
 let mark = function
   | FuncDef f when small f && not f.is_noinline -> FuncDef { f with is_inline = true }
-  | item -> item
+  | item [@catch_all "only a function has a body to inline"] -> item
