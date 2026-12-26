@@ -590,7 +590,9 @@ struct IntrusiveOwnerParts {
     generation: usize;
 }
 
-private linear struct IntrusiveOwner[pool_id: addr, allocation: usize] {
+// An allocated slot leaves the free list under the pool's lock, and only this owner
+// gives it back, so the owner outlives that lock's guard (#2140).
+private linear struct IntrusiveOwner[pool_id: addr, allocation: usize] outlives_guard {
     private slot: IntrusiveSlotAddress;
     private generation: usize @ allocation;
 }

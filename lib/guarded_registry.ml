@@ -29,7 +29,13 @@ let templates : (string, string) Hashtbl.t = Hashtbl.create 16
 type clause = { of_struct : string; lock_field : string; written : Ast.loc }
 let clauses : (string, clause) Hashtbl.t = Hashtbl.create 8
 
+(* The owner and witness types whose declaration says `outlives_guard` (GitHub
+   issue #2140): a value of one is good after the guard that it was made under.
+   Without the word it ends with that hold of the lock. *)
+let outlivers : (string, unit) Hashtbl.t = Hashtbl.create 32
+
 let reset () =
+  Hashtbl.reset outlivers;
   Hashtbl.reset fields;
   Hashtbl.reset records;
   Hashtbl.reset templates;
@@ -67,6 +73,8 @@ let lock_name = function Global l | Own_field l -> l
 let record_of name = Hashtbl.find_opt records name
 let clause_of guard = Hashtbl.find_opt clauses guard
 let declare_guard name clause = Hashtbl.replace clauses name clause
+let mark_outlives name = Hashtbl.replace outlivers name ()
+let outlives_guard name = Hashtbl.mem outlivers name
 
 (* The clause of guard type [guard], if it is about [sname] or about the
    template that [sname] is an instance of. *)

@@ -171,7 +171,9 @@ const POLL_TABLE_WORDS: usize = POLL_TABLE_ENTRIES * POLL_TABLE_ENTRY_WORDS;
 
 // Indexed by the waiter tag every entry carries, so a table's adds name the
 // one waiter it began for.
-linear struct PollTable[waiter: usize] {
+// The table is the caller's own array and its count. The heads that it names are
+// checked again under their own locks, so it outlives each of those (#2140).
+linear struct PollTable[waiter: usize] outlives_guard {
     private tag: usize @ waiter;
     private count: usize;
     private live: usize;

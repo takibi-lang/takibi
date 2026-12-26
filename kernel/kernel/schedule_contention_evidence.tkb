@@ -157,7 +157,7 @@ private fn schedule_probe_claim(guard: borrow ProcessRunGuard[lock], handle: Pro
             }
             let (owner, ready) = resources;
             let back = scheduled_process_probe_start_and_yield(guard, owner, ready);
-            scheduled_process_release(owner, back);
+            scheduled_process_release_locked(owner, back);
             atomic_word_store(schedule_probe_held_address(), 0);
         }
     }

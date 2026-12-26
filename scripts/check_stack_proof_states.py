@@ -223,9 +223,10 @@ def check(text: str) -> tuple[list[str], int]:
             failures.append(f"{mint} mints a token without reading "
                             "stack_owner_cpu")
     for state, ctor in LITERALS.items():
-        literal = f"ScheduledProcessState[process, ProcessState::{state}] ="
+        literal = re.compile(r"\bScheduledProcess(?:Locked)?State\[process, "
+                             rf"ProcessState::{state}\] =")
         for name, (_, body) in table.items():
-            if literal in body and name != ctor:
+            if literal.search(body) and name != ctor:
                 failures.append(f"{name} writes a {state} token as a "
                                 f"literal instead of calling {ctor}")
     examined = len(table)

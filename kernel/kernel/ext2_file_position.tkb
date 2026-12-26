@@ -191,7 +191,9 @@ private fn ext2_position_free(
     }
 }
 
-linear struct Ext2PositionOperation[records: addr, key: usize] {
+// It is one of the `operations` that the record counts, and the record is freed
+// only at a count of zero, so it outlives the pool's guard (#2140).
+linear struct Ext2PositionOperation[records: addr, key: usize] outlives_guard {
     private reference: RegionHeldView(Ext2FilePosition)[records, key];
 }
 

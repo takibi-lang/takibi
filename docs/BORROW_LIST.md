@@ -57,7 +57,9 @@ One borrow often gives several rows. Count distinct pairs of `function` and
   consumed or gets another value, or its scope ends, and a slice, a pointer or a
   number made from it is used on some path after that, also in the next turn of a
   loop. These are the rows with something in the column `later`; the error is at
-  that use. A row counts here also when its overlap is `unproven`.
+  that use. A row counts here also when its overlap is `unproven`. An owner or
+  witness that a call returns while it is lent the guard of a lock counts as made
+  from that guard, unless its type is declared `outlives_guard` (#2140).
 - **A call can end the record, or change the witness, that a value was made from**,
   and the value is used again: the forms "callee ends the record" and "callee
   changes the witness". The error is at the call.

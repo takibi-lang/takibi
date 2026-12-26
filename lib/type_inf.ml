@@ -886,7 +886,9 @@ let scoped_callback_signature = function
       Some (args, ret, effects)
   | _ -> None
 
-type region_return_kind = RegionSlice | RegionPointer | RegionGuard
+(* [RegionFact]: a variant whose payload is a witness or an owner (GitHub
+   issue #2140). The common IR alone follows it. *)
+type region_return_kind = RegionSlice | RegionPointer | RegionGuard | RegionFact
 
 let region_return_annotation = function
   | Ast.TypeSingleton (((Ast.TypeSlice _) as base), arg) ->
@@ -896,12 +898,15 @@ let region_return_annotation = function
       Some (base, arg, RegionPointer)
   | Ast.TypeSingleton (((Ast.TypeIndexed _ | Ast.TypeView _) as base), arg) ->
       Some (base, arg, RegionGuard)
+  | Ast.TypeSingleton ((Ast.TypeVariant _ as base), arg)
+      [@catch_all "the tie holds whatever the variant carries"] -> Some (base, arg, RegionFact)
   | _ -> None
 
 let region_kind_word = function
   | RegionSlice -> "slice"
   | RegionPointer -> "pointer"
   | RegionGuard -> "guard"
+  | RegionFact -> "variant"
 
 (* An authority-derived annotation on a slice, pointer or linear guard return
    (`-> [u8; 1514..] @ desc` / `-> *Shared @ lock` / `-> Guard[l] @ phase`)
@@ -6693,7 +6698,12 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
                 generated code (#2021). *)
              | _ -> tgt
            end else
-           (match repr src_ty with
+           (* A reference with an identity, `&mut T @ id`, is cast as one without. *)
+           (match (match strip_singleton src_ty with
+                   | ((TRef _ | TRefMut _) as reference)
+                       [@catch_all "the arm below asks for the referent"] -> reference
+                   | _ [@catch_all "the identity of another type is cast as it was"] ->
+                       repr src_ty) with
             | TRef inner | TRefMut inner ->
                 (match tgt with
                  | TUsize -> tgt
@@ -14244,16 +14254,16 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   "authority-derived guard returns require a linear indexed owner or view"))
               | _ -> ());
              (match arg with
-              | Ast.StaticGlobal (name, _) when kind = RegionPointer ->
+              | Ast.StaticGlobal (name, _) when kind = RegionPointer || kind = RegionFact ->
                   check_static_arg f.def_loc (Ast.TypeNamed "addr") arg;
                   (match region_return_authority_indices arg f.params with
                    | [_] -> ()
                    | [] -> raise (TypeError (f.def_loc, Printf.sprintf
-                       "pointer return annotation '@ &%s' requires a matching borrowed linear indexed authority"
-                       name))
+                       "%s return annotation '@ &%s' requires a matching borrowed linear indexed authority"
+                       value_kind name))
                    | _ -> raise (TypeError (f.def_loc, Printf.sprintf
-                       "pointer return annotation '@ &%s' is ambiguous between borrowed linear indexed authorities"
-                       name)));
+                       "%s return annotation '@ &%s' is ambiguous between borrowed linear indexed authorities"
+                       value_kind name)));
                   validate_nonparam_type ~allow_ref:true f.def_loc base
               | Ast.StaticGlobal _ ->
                   raise (TypeError (f.def_loc,
@@ -14276,7 +14286,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                   if region_return_authority_indices arg f.params = [] then begin
                     let authority_desc = match kind with
                       | RegionSlice -> "indexed-owner parameter"
-                      | RegionPointer | RegionGuard -> "indexed-owner or indexed-view parameter"
+                      | RegionPointer | RegionGuard | RegionFact -> "indexed-owner or indexed-view parameter"
                     in
                     raise (TypeError (f.def_loc, Printf.sprintf
                       "%s return annotation '@ %s': '%s' does not name a \
@@ -14308,7 +14318,7 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
             | Some (_, Ast.StaticGlobal _, RegionPointer) ->
                 raise (TypeError (eloc,
                   "concrete-global pointer return annotations require a Takibi function body"))
-            | Some (_, _, RegionGuard) -> true | _ -> false)
+            | Some (_, _, (RegionGuard | RegionFact)) -> true | _ -> false)
            || List.exists (fun (_, ty) -> Option.bind ty scoped_callback_signature <> None) params then
           raise (TypeError (eloc,
             "authority-derived guards and scoped callback entrances require a Takibi function body"));
@@ -16352,7 +16362,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
         (match f.ret_type with
          | Some ret ->
              (match region_return_annotation ret with
-              | Some (_, ((Ast.StaticName _ | Ast.StaticGlobal _) as arg), kind) ->
+              | Some (_, ((Ast.StaticName _ | Ast.StaticGlobal _) as arg), kind)
+                when kind <> RegionFact ->
                   let indices = match StringMap.find_opt
                       (overload_key f.name f.params) loan_transfers with
                     | Some _ -> [1]
@@ -16371,7 +16382,8 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
   List.iter (function
     | Ast.FuncDef f ->
         let key = overload_key f.name f.params in
-        if StringMap.mem key region_return_info
+        if (StringMap.mem key region_return_info
+            || Option.bind f.ret_type region_return_annotation <> None)
            && StringMap.exists (fun _ target -> target = key)
                 !resolved_function_values then
           raise (TypeError (f.def_loc,
@@ -16567,7 +16579,11 @@ let infer_program_once (prog : Ast.toplevel list) : program_types =
                      | Some (Ast.TypeSingleton (_, id)), Some (_, id', _) when id = id' -> Some i
                      | _ -> None) in
                  From { authorities; data = same }
-             | None, [] -> Unknown)
+             | None, [] ->
+                 match Option.bind f.ret_type region_return_annotation with
+                 | Some (_, arg, RegionFact) -> From { authorities = [];
+                     data = region_return_authority_indices arg f.params }
+                 | _ -> Unknown)
       | Ast.ExternFuncDef (name, _, ret, _, _) ->
           let borrows = Option.fold ~none:false ~some:type_contains_region_alias ret in
           Hashtbl.replace Expr_types.result_sources name

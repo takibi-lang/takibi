@@ -205,6 +205,8 @@ let declaration_qualifiers = [
   "io struct", "io_struct_registry.ml";
   "private f: T guarded_by(lock)", "guarded_registry.ml";
   "linear struct G[c: addr] guards(S.lock)", "guarded_registry.ml";
+  "linear struct W[i: usize] outlives_guard, affine view, opaque struct",
+  "guarded_registry.ml";
   "let mut g: T owned_by(Token.f, S)", "owned_by_registry.ml";
   "scratch let mut", "init_state.ml";
   "region let mut", "region_backing.ml";

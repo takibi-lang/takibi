@@ -31,7 +31,7 @@ let template = {|
 // not), its offset within that identity, and its count. A program writes two,
 // `region(T)[b + k, n]`, and the parser reads b as the identity and
 // `b__off + k` as the offset (Parser.region_indices).
-linear struct @R@[id: addr, offset: usize, count: usize] {
+linear struct @R@[id: addr, offset: usize, count: usize] outlives_guard {
     private address: usize;
     private length: usize;
 }
@@ -118,7 +118,7 @@ fn region_count(r: borrow @R@[b, o, n]) -> usize {
 // content of element k is the sub-region [b, o + k, 1], derived from the
 // array, so only a tag is stored per element (1 = Full, 0 = Empty). The tag
 // store belongs to the built-in; only take and put reach it.
-linear struct @PL@[id: addr, offset: usize, count: usize] {
+linear struct @PL@[id: addr, offset: usize, count: usize] outlives_guard {
     private address: usize;
     private length: usize;
     private tags: usize;
@@ -355,7 +355,7 @@ fn region_release(r: sink @R@[b, o, n]) { region_discharge(r); }
 // out again, so no generation is issued twice and every handle to it
 // stays Stale. The free still succeeds and the region is still given up;
 // a table that retires every slot answers Full.
-linear struct @TBL@[base: addr, count: usize] {
+linear struct @TBL@[base: addr, count: usize] outlives_guard {
     private address: usize;
     private length: usize;
     private meta: usize;
@@ -368,7 +368,7 @@ linear struct @TBL@[base: addr, count: usize] {
 // the slot index. It is its own type rather than a region of the array, so
 // a slot of another table has another b and nothing solves one for the
 // other -- the static arithmetic would, given region[b + k, 1].
-linear struct @SL@[table: addr, slot: usize] {
+linear struct @SL@[table: addr, slot: usize] outlives_guard {
     private address: usize;
 }
 
@@ -527,7 +527,7 @@ struct no_copy @P@ {
 
 // A retired slot can only be released, never published again. This uses
 // the existing indexed linear ownership rules and has no extra runtime word.
-linear struct @RS@[pool: addr, slot: usize] {
+linear struct @RS@[pool: addr, slot: usize] outlives_guard {
     private address: usize;
 }
 private fn region_release_slot_discharge(s: sink @RS@[b, k]) {}
@@ -780,7 +780,7 @@ private inline fn pool_generation_bits__@T@(generation: usize) -> usize {
     return generation << @T@__POOL_GEN_SHIFT;
 }
 
-linear struct @PN@[pool: addr, slot: usize] {
+linear struct @PN@[pool: addr, slot: usize] outlives_guard {
     private address: usize;
     private word: usize;
 }
@@ -863,7 +863,7 @@ fn region_handle_current(g: borrow @PG@[b], address: usize) -> @H@ !{unsafe} {
 // must hold every mutator stopped and mask its own IRQs. Refuse a held pool
 // lock before traversing metadata: a stopped lock holder may be mid-update.
 // This does not pin, acquire a lock, or promise physical quiescence.
-linear struct @IV@[pool: addr, scope: addr] {
+linear struct @IV@[pool: addr, scope: addr] outlives_guard {
     private address: usize;
 }
 
@@ -1762,7 +1762,7 @@ struct SlotsCell__@P@ {
 
 private linear view SlotsCellGuard__@P@[lock: addr];
 
-linear struct slots__@P@[id: addr, offset: usize, count: usize] {
+linear struct slots__@P@[id: addr, offset: usize, count: usize] outlives_guard {
     private address: usize;
     private length: usize;
 }

@@ -4703,6 +4703,55 @@ and a view stays erased. The constructor's claim that its returned guard
 represents the borrowed authority remains a reviewed API contract, not a
 proof of the physical resource or scheduler state.
 
+### Witnesses made under a guard
+
+What a function finds out while it is lent the guard of a lock is known for that
+hold of the lock (GitHub issue #2140). When a call is lent a guard, by `borrow`
+or `borrow mut`, and its result is or contains a linear or affine value, the
+result is tied to that guard. A use of it after the guard is consumed is a
+compile error, also when the lock is taken again, or on one path only:
+
+```
+affine view InUse[slot: usize];
+fn check(g: borrow PoolGuard[l], slot: usize @ s) -> Maybe(InUse[s]) { ... }
+
+let mut g = pool_take();
+let Maybe::Some(w) = check(g, slot) else { ... };
+pool_give(g);
+g = pool_take();
+use_slot(g, w, slot);      // error: 'w' is of the earlier hold; check again
+```
+
+A type whose values stay good without the lock says so after its static
+parameters:
+
+```
+linear struct Operation[pool: addr, key: usize] outlives_guard { ... }
+private linear view Current[process: usize] outlives_guard;
+```
+
+`outlives_guard` is a claim that the reviewer checks: something other than the
+lock keeps the value true, such as an owner that is the only one, a count in the
+record, or a state that was written into the record under the lock. It may stand
+on a linear or affine struct, view or opaque struct, and is an ordinary
+identifier elsewhere. The types that the compiler makes for regions, slots,
+tables and pins have it; `RegionHeldView` does not.
+
+- A guard is the result of a `lock_guard_*` function, a type declared with
+  `guards(S.lock)`, or a type that some access of guarded storage is made with.
+  A guard is not itself such a result.
+- An owner taken out of a tuple, struct or variant is judged by its own type. A
+  number beside a witness is a copy and free.
+- A function that takes a tied value and returns a linear or affine value whose
+  type has no `outlives_guard` passes the tie on.
+- A call may take the witness together with the guard that it is tied to:
+  `finish(g, w)`. In what order the function uses the two is not checked, nor
+  whether a function that is lent a guard gives the lock up and takes it again.
+- A variant result may be tied by hand, `-> Maybe(InUse[s]) @ l`, with the
+  `@ name` of a guard-derived pointer. That tie holds also for a type that is
+  declared `outlives_guard`. An `extern fn` cannot have it, and a function with
+  it is no function value.
+
 ### Guard-derived pointers
 
 ```
@@ -6021,7 +6070,8 @@ that hold of the lock (GitHub issue #2140): neither the view nor a reference
 from it can be used after the guard is released, also when the lock is taken
 again; the caller probes again. An owner that keeps the slot Held by other
 means, such as a count that every `region_take_held` checks, is made by a
-function that takes the view by `sink` and returns a type of its own.
+function that takes the view by `sink` and returns a type of its own, declared
+`outlives_guard` ("Witnesses made under a guard").
 `region_take_held(guard, held)` gives the permission back out as an Out
 slot (`RegionTake(T)::Taken`), once: a second take is `Stale`.
 `region_held_none__T()` is a reference no slot answers to;

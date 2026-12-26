@@ -25,11 +25,15 @@ use "kernel/net/netconfig.tkb";
 // Only its address is used, as the static index of the capability.
 let net_absent: usize = 0;
 
-private linear struct NetRxCanAcquire[net: addr] {
+// It outlives any lock's guard (#2140): it is the one owner of the device's ring
+// state, and moves from holder to holder.
+private linear struct NetRxCanAcquire[net: addr] outlives_guard {
     private unused: usize;
 }
 
-private linear struct NetPacket[pb: addr, po: usize, net: addr] {
+// The receive took the buffer out of the ring, so the packet is its one owner and
+// outlives any lock's guard (#2140).
+private linear struct NetPacket[pb: addr, po: usize, net: addr] outlives_guard {
     private unused: usize;
 }
 

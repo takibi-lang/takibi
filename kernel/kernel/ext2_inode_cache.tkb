@@ -479,7 +479,8 @@ private fn ext2_inode_guard_end(guard: sink Ext2InodeGuard[records, key]) {}
 // The count under the registry guard keeps this Held view valid. A view
 // itself does not delay region_take_held; every retirement must check the
 // count while holding the same registry guard.
-linear struct Ext2InodeOperation[records: addr, key: usize] {
+// The count outlives that guard, so the operation does too (#2140).
+linear struct Ext2InodeOperation[records: addr, key: usize] outlives_guard {
     private held_record: RegionHeldView(Ext2InodeLifetime)[records, key];
 }
 
@@ -832,7 +833,10 @@ private fn ext2_inode_retirement_install(
     }
 }
 
-linear struct Ext2InodeReclaim[records: addr, key: usize, inode: usize, generation: usize] {
+// The claim wrote `reclaiming` into the record under the registry guard. No one
+// else can claim or free the record until the reclaim ends, so it outlives that
+// guard (#2140).
+linear struct Ext2InodeReclaim[records: addr, key: usize, inode: usize, generation: usize] outlives_guard {
     private record: RegionHeldView(Ext2InodeLifetime)[records, key];
     private permit: Ext2RetirementIo[inode, generation];
 }

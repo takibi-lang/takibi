@@ -45,10 +45,10 @@ def main() -> int:
             source,
             "private fn scheduled_process_start_on(\n"
             "        owner: borrow ScheduledProcessOwner[process],\n"
-            "        state: sink ScheduledProcessState[process, ProcessState::Startable],",
+            "        state: sink ScheduledProcessLockedState[process, ProcessState::Startable],",
             "private fn scheduled_process_start_on(\n"
             "        owner: borrow ScheduledProcessOwner[process],\n"
-            "        state: sink ScheduledProcessState[process, ProcessState::Ready],"),
+            "        state: sink ScheduledProcessLockedState[process, ProcessState::Ready],"),
         "scheduled_process_start_on must take a ProcessState::Startable")
     failures += case(
         "reap teardown takes an Exited token again",
@@ -56,14 +56,14 @@ def main() -> int:
             source,
             "        reaping: sink ScheduledProcessState[process, ProcessState::Reapable])\n"
             "        -> ProcessRunGuard[&scheduled_process_run_lock]\n",
-            "        reaping: sink ScheduledProcessState[process, ProcessState::Exited])\n"
+            "        reaping: sink ScheduledProcessLockedState[process, ProcessState::Exited])\n"
             "        -> ProcessRunGuard[&scheduled_process_run_lock]\n"),
         "scheduled_process_reap_teardown must take a ProcessState::Reapable")
     failures += case(
         "a function that is not a mint builds a Startable token",
         source + "\nfn scheduled_process_forge(\n"
         "        owner: borrow ScheduledProcessOwner[process])\n"
-        "        -> ScheduledProcessState[process, ProcessState::Startable] {\n"
+        "        -> ScheduledProcessLockedState[process, ProcessState::Startable] {\n"
         "    return scheduled_process_startable_state(owner);\n}\n",
         "scheduled_process_forge mints a stack-free token")
     failures += case(

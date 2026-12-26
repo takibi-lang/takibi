@@ -206,13 +206,13 @@ WINDOWS = {
                   "            PROCESS_STACK_UNOWNED) {\n"
                   "        return ScheduledProcessStartCheck::Standing(state);\n"
                   "    }\n"
-                  "    scheduled_process_state_drop(state);\n"
+                  "    scheduled_process_locked_state_drop(state);\n"
                   "    return ScheduledProcessStartCheck::Startable(\n"
                   "        scheduled_process_startable_state(owner));\n"
                   "}\n"
                   "\n"
                   "// The same for a process this CPU itself stands on:",
-                  "    scheduled_process_state_drop(state);\n"
+                  "    scheduled_process_locked_state_drop(state);\n"
                   "    return ScheduledProcessStartCheck::Startable(\n"
                   "        scheduled_process_startable_state(owner));\n"
                   "}\n"
@@ -568,7 +568,7 @@ RACE_1211_BLOCK = (
     "        owner: borrow ScheduledProcessOwner[process],\n"
     "        state: sink ScheduledProcessState[process, ProcessState::Running],\n"
     "        reason: ProcessWaitReason)\n"
-    "        -> ScheduledProcessState[process, ProcessState::Blocked] "
+    "        -> ScheduledProcessLockedState[process, ProcessState::Blocked] "
     "!{changes_witness_ProcessCurrent, changes_witness_CowMappingLoan} {\n")
 WINDOWS["1211"] = {
     "spin": None,

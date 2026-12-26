@@ -186,6 +186,9 @@ let writes = function Write | Lend | Give | End -> true
 
 (* What was made from an authority that ends, and where it is used after that. *)
 type later = {
+  fact : string option;
+      (* The type of a witness that was made under a lent guard and does not say
+         that it outlives it. *)
   derived : string;
   what : string;               (* slice, pointer, value *)
   owner : string;              (* or the kind of a witness *)
@@ -235,6 +238,9 @@ type program = {
   externs : (string, Ast.type_expr option list) Hashtbl.t;
   kinds : string list;          (* every KIND of record_mutates_KIND *)
   pins : string list;           (* the types of the pins of the region pools *)
+  guards : (string, unit) Hashtbl.t;      (* the types of the guards of locks *)
+  facts : (Ast.type_expr, string option) Hashtbl.t;  (* [fact_in], remembered *)
+  lends_guard : (Ast.type_expr, bool) Hashtbl.t;     (* [has_guard], the same *)
   changes : (string * (string, unit) Hashtbl.t Lazy.t) list;
       (* for a KIND of changes_witness_KIND, the functions that reach one *)
 }
@@ -324,6 +330,80 @@ let contains p kind t =
           | Some fields, _ -> fields | None, Some (_, payloads) -> payloads
           | None, None -> []) in
   visit [] t
+
+(* ---- What is known only under a guard ------------------------------------ *)
+
+(* The types of the guards of locks: what a `lock_guard_*` function returns,
+   what is declared with `guards(S.lock)`, and what some access of guarded
+   storage is made with. *)
+let lock_guard_types (program : Ir.program) =
+  let found = Hashtbl.create 32 in
+  let add name = Hashtbl.replace found name () in
+  Hashtbl.iter (fun name _ ->
+    if not (Hashtbl.mem Expr_types.guard_holders name) then add name) Expr_types.lock_guards;
+  Hashtbl.iter (fun name _ -> add name) Guarded_registry.clauses;
+  let holder (place : Ir.place) = Option.iter add (match Ir_lower.shape place.place_ty with
+    | TypeIndexed (name, _) | TypeNamed name | TypeView (name, _) -> Some name
+    | _ [@catch_all "a guard has a type with a name"] -> None) in
+  List.iter (fun (f : func) -> List.iter (fun b -> List.iter (fun (i : instr) ->
+    List.iter (fun (place : Ir.place) -> List.iter (function
+      | Under (Guard { holder = guard; _ }) -> holder guard
+      | Under (Cpu _ | Stopped _ | Slot_token _) | Field _ | Index _ | Case _ | View_as _ -> ())
+      place.path) (op_places i.op)) b.instrs) f.blocks) program.functions;
+  found
+
+let rec lent = function
+  | Ast.TypeBorrow t | TypeBorrowMut t | TypeSink t | TypeRef t | TypeRefMut t -> lent t
+  | t -> t
+
+(* Whether a value of the type is the guard of a lock, or stores one. *)
+let has_guard p t =
+  let t = lent t in
+  match Hashtbl.find_opt p.lends_guard t with
+  | Some known -> known
+  | None ->
+      let rec visit seen t = match Ir_lower.shape t with
+        | TypeView (name, _) -> Hashtbl.mem p.guards name
+        | TypeNamed name | TypeIndexed (name, _) ->
+            Hashtbl.mem p.guards name
+            || not (List.mem name seen) && List.exists (visit (name :: seen))
+                 (Option.value (Hashtbl.find_opt p.structs name) ~default:[])
+        | TypeTuple ts -> List.exists (visit seen) ts
+        | _ [@catch_all "a guard is lent as itself, in a struct or in a tuple"] -> false in
+      let known = visit [] t in
+      Hashtbl.replace p.lends_guard t known; known
+
+(* The owner or witness in a value of the type that says nothing about
+   outliving a guard (GitHub issue #2140). A guard is none. *)
+let fact_in p t = match Hashtbl.find_opt p.facts t with
+  | Some known -> known
+  | None ->
+      let rec visit seen t = match Ir_lower.shape t with
+        | TypeTuple ts -> List.find_map (visit seen) ts
+        | TypeArray (t, _) -> visit seen t
+        | TypeVariant (name, _, args) | TypeGenericInst (name, args) ->
+            if List.mem name seen then None
+            else
+              let payloads = match Hashtbl.find_opt p.variants name with
+                | Some (types, payloads) when List.compare_lengths types args = 0 ->
+                    List.map (Generic_variant.substitute (List.combine types args)) payloads
+                | Some (_, payloads) -> payloads
+                | None -> args in
+              List.find_map (visit (name :: seen)) payloads
+        | TypePtr t | TypeAlignedPtr (_, t) as pointer ->
+            (match Ir_lower.shape t with
+             | TypeNamed name when Ir_lower.is_owning pointer
+                 && not (Guarded_registry.outlives_guard name) -> Some name
+             | _ [@catch_all "only a pointer to an opaque struct is an owner"] -> None)
+        | TypeNamed name | TypeIndexed (name, _) | TypeView (name, _) as t ->
+            if Hashtbl.mem p.guards name || Guarded_registry.outlives_guard name then None
+            else if Ir_lower.is_owning t then Some name
+            else if List.mem name seen then None
+            else List.find_map (visit (name :: seen))
+                (Option.value (Hashtbl.find_opt p.structs name) ~default:[])
+        | _ [@catch_all "a scalar, a borrow or a slice owns nothing"] -> None in
+      let known = if lent t == t then visit [] t else None in
+      Hashtbl.replace p.facts t known; known
 
 let is_pointer t = match Ir_lower.shape t with
   | TypePtr _ | TypeAlignedPtr _ | TypeRef _ | TypeRefMut _ | TypeSlice _ -> true
@@ -650,12 +730,52 @@ let analyse p (f : func) ~ended ~report =
     | Pool { spec = { while_locked = true; _ }; arguments = guard :: _; _ }, Some t
       when not (holds p t) -> [guard]
     | _ -> [] in
+  (* The same for a witness or an owner that a function gives while it is lent
+     a guard, unless its type says that it outlives the guard. *)
+  let fact_of (i : instr) = match i.op, i.ty with
+    | (Call _ | Protocol _), Some t -> fact_in p t
+    | _ [@catch_all "only a function makes a witness"] -> None in
+  let guards_lent (i : instr) =
+    if fact_of i = None then []
+    else match i.op with
+      | Call { arguments; _ } | Protocol { arguments; _ } ->
+          let rec is_lent = function
+            | Const _ -> false
+            | Value id -> match Hashtbl.find_opt defs id with
+                | Some { op = Borrow ((Shared | Exclusive), _, place); _ } ->
+                    has_guard p place.place_ty
+                | Some { op = Load (_, _, (Copy | Reborrow _)); ty = Some t; _ } ->
+                    lent t != t && has_guard p t
+                | Some { op = Convert { operand; _ }; _ } -> is_lent operand
+                | _ [@catch_all "an operand that is no borrow lends nothing"] -> false in
+          List.filter is_lent arguments
+      | _ [@catch_all "only a call is lent a guard"] -> [] in
+  let spelled_tie = tied_result in
+  let tied_result i = match guards_lent i with
+    | [] -> tied_result i
+    | guards -> guards @ List.filter (fun o -> not (List.mem o guards)) (tied_result i) in
   let tied = Hashtbl.create 4 and tied_locals = Hashtbl.create 4 in
+  let tied_to = Hashtbl.create 4 in   (* the arguments that such a result is tied to *)
+  (* The loans that stand for a witness made under a guard, and its type. *)
+  let facts = Hashtbl.create 4 in
+  (* Those of them that only the type of the witness ties. An owner that is moved
+     out of the result is judged by its own type. *)
+  let by_type = Hashtbl.create 4 in
+  let sheds (i : instr) = Hashtbl.length by_type > 0 && match i.op, i.ty with
+    | (Load _ | Component _), Some t ->
+        Ir_lower.is_owning t && not (holds p t) && fact_in p t = None
+    | _ [@catch_all "nothing else takes a part of a value"] -> false in
   let each_instr f' = List.iter (fun b -> List.iter f' b.instrs) f.blocks in
   each_instr (fun i ->
     if to_number i then Hashtbl.replace numbers i.id ()
-    else if tied_result i <> [] then begin
-      Hashtbl.replace numbers i.id (); Hashtbl.replace tied i.id () end);
+    else match tied_result i with
+      | [] -> ()
+      | arguments -> Hashtbl.replace numbers i.id (); Hashtbl.replace tied i.id ();
+          Hashtbl.replace tied_to i.id arguments;
+          if guards_lent i <> [] then
+            Option.iter (fun name ->
+              Hashtbl.replace facts i.id name;
+              if spelled_tie i = [] then Hashtbl.replace by_type i.id ()) (fact_of i));
   let more = ref (Hashtbl.length numbers > 0) in
   while !more do
     more := false;
@@ -668,11 +788,25 @@ let analyse p (f : func) ~ended ~report =
            | Value v when Hashtbl.mem tied v -> add tied_locals id | _ -> ())
       | Load ({ root = Local id; path; _ }, _, _) when Hashtbl.mem number_locals id ->
           let whole = Hashtbl.mem tied_locals id in
-          (* An owner in the payload of a tied variant is tied as the variant is. *)
-          let all = path = [] || (match path, i.ty with
-            | Case _ :: _, Some t -> Ir_lower.is_owning t | _ -> false) in
+          (* An owner in a part of a tied value is tied as the whole is. *)
+          let all = path = [] || Option.fold ~none:false ~some:Ir_lower.is_owning i.ty in
           if all || not whole then add numbers i.id;
           if all && whole then add tied i.id
+      (* A plain part of a tied value is a copy, as one that is loaded is. *)
+      | Component (Value v, _) when Hashtbl.mem tied v ->
+          if Option.fold ~none:false ~some:Ir_lower.is_owning i.ty then begin
+            add numbers i.id; add tied i.id end
+      (* A function that takes such a witness and gives one back gives it on. *)
+      | Call { arguments; _ } | Protocol { arguments; _ }
+        when not (Hashtbl.mem tied i.id) && fact_of i <> None ->
+          (match List.filter (function
+             | Value v -> Hashtbl.mem tied v | Const _ -> false) arguments with
+           | [] -> ()
+           | given ->
+               add numbers i.id; add tied i.id;
+               Hashtbl.replace tied_to i.id given;
+               Option.iter (fun name -> Hashtbl.replace facts i.id name;
+                 Hashtbl.replace by_type i.id ()) (fact_of i))
       | (Binary _ | Bitnot _ | Compute _ | Convert _ | Aggregate _ | Component _) as op
         when i.ty <> Some Ast.TypeBool && List.exists is_number (op_operands op) ->
           add numbers i.id
@@ -1005,7 +1139,21 @@ let analyse p (f : func) ~ended ~report =
       | TypeSlice _ -> "slice"
       | TypeNamed name | TypeIndexed (name, _) when List.mem name io_spans -> "guard"
       | _ when is_pointer ty -> "pointer" | _ -> "value" in
-    { derived = name; what; owner; ending; used } in
+    { fact = Hashtbl.find_opt facts id; derived = name; what; owner; ending; used } in
+
+  (* The arguments of the call that takes a value. *)
+  let taken_by = lazy (
+    let calls = Hashtbl.create 16 in
+    each_instr (fun i -> match i.op with
+      | Call { arguments; _ } | Pool { arguments; _ } | Protocol { arguments; _ } ->
+          List.iter (function
+            | Value v -> Hashtbl.replace calls v arguments | Const _ -> ()) arguments
+      | _ [@catch_all "no other instruction takes a guard and a witness"] -> ()); calls) in
+  let given_with (instr : instr) (l : loan) =
+    match Hashtbl.find_opt (Lazy.force taken_by) instr.id with
+    | Some arguments ->
+        List.exists (fun o -> Refs.exists (fun r -> r.loan = Some l.id) (refs o)) arguments
+    | None -> false in
 
   let check ~by_callee ~(instr : instr) ~state ~live ~call access places =
     if report <> None && !settled then begin
@@ -1028,6 +1176,10 @@ let analyse p (f : func) ~ended ~report =
           let l = Hashtbl.find loans id in
           let is_reserved = Ints.mem id state.reserved in
           let hostile = match access with
+            (* A witness goes into a call with the guard that it was made under: the
+               function that ends the hold takes what is owed before that. How it
+               uses the two stays with the reviewer. *)
+            | Give when Hashtbl.mem facts id && given_with instr l && call l -> false
             | Give when l.number -> true
             | _ when l.view -> false
             | Read | Share -> l.exclusive && not is_reserved
@@ -1341,7 +1493,7 @@ let analyse p (f : func) ~ended ~report =
                   else plain_name (Hashtbl.find locals (key / 2)).name in
                 let owner = plain_name lent.name in
                 outlives ~loc:instr.loc ~rule:"B9" ~form:ends_record ~certain:false End ""
-                  ~later:{ derived = name; what = "value"; owner; used;
+                  ~later:{ fact = None; derived = name; what = "value"; owner; used;
                            ending = Printf.sprintf "record mutation '%s'"
                              (Ir_ownership.source_name callee) }
                   { loan = None; target = { base = Of_param lent.local_id; exact = true;
@@ -1425,7 +1577,8 @@ let analyse p (f : func) ~ended ~report =
        | Some l -> l.targets <- Refs.union l.targets targets
        | None -> Hashtbl.replace loans i.id { id = i.id; exclusive = false; targets; at = i.loc;
            range = false; authority = true; view = true; raw = true; number = true; others = [];
-           owners = List.map authority_type arguments });
+           (* The end of a record says nothing about a witness. *)
+           owners = if Hashtbl.mem facts i.id then [] else List.map authority_type arguments });
       Refs.union (number_from i rs)
         (Refs.map (fun r -> { r with loan = Some i.id }) given)
     end in
@@ -1544,7 +1697,11 @@ let analyse p (f : func) ~ended ~report =
     let now = lazy (Ints.union (uses_of i.op) live_after) in
     let access ?(by_callee = false) ?(live = live_after) kind places =
       check ~by_callee ~instr:i ~state ~live ~call:(next_call i.id) kind places in
-    let set rs = Hashtbl.replace values i.id
+    let set rs =
+      let rs = if not (sheds i) then rs
+        else Refs.filter (fun r -> match r.loan with
+          | Some id -> not (Hashtbl.mem by_type id) | None -> true) rs in
+      Hashtbl.replace values i.id
         (limit (Refs.union rs
            (Option.value (Hashtbl.find_opt values i.id) ~default:Refs.empty))) in
     let update id rs contents = Int_map.add id rs contents in
@@ -1590,7 +1747,8 @@ let analyse p (f : func) ~ended ~report =
           if reserve then { state with reserved = Ints.add i.id state.reserved }
           else state in
     let call ?pool ?selects key arguments sources =
-      if tied_result i <> [] then set (tied_from i (tied_result i));
+      Option.iter (fun arguments -> set (tied_from i arguments))
+        (Hashtbl.find_opt tied_to i.id);
       let rs, is_loan = call_result ~state ?pool ?selects i key arguments sources in
       let lent = if is_loan then (Hashtbl.find loans i.id).targets else Refs.empty in
       (* What the callee only lends to its caller is checked as a borrow here. *)
@@ -1962,6 +2120,7 @@ let findings ~changes (program : Ir.program) =
   let p = { functions = table 1024; structs = table 256; variants = table 64;
             holding = table 256; summaries = table 1024; externs = table 64;
             kinds = List.sort_uniq compare (List.concat_map ends_directly program.functions);
+            guards = lock_guard_types program; facts = table 64; lends_guard = table 64;
             changes; pins = pins program } in
   List.iter (function
     | External_function { name; params; _ } -> Hashtbl.replace p.externs name params
@@ -2033,9 +2192,16 @@ let later_error x (l : later) =
       l.ending l.derived l.owner (seen x.loc l.used))
   else
     (l.used, Printf.sprintf
-      "%s '%s' is derived from %s'%s' and cannot be used after %s at %s" l.what l.derived
+      "%s '%s' is derived from %s'%s' and cannot be used after %s at %s%s" l.what l.derived
       (if x.access = Give then x.moved ^ " value " else "") l.owner l.ending
-      (seen l.used x.loc))
+      (seen l.used x.loc) (match l.fact with
+       | None -> ""
+       | Some name -> Printf.sprintf
+           ". It holds a '%s' of this hold of the lock, so what it says is known \
+            only while the guard is held: make a new one after taking the lock again. If \
+            a value of the type '%s' stays good without the lock (an owner, a pin, a \
+            count), its declaration says so with `outlives_guard`"
+           name name))
 
 (* The two places of a conflict as the program spells them. *)
 let error_text x =

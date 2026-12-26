@@ -15997,7 +15997,7 @@ fn use745(held: RegionHeld(Rec745)) -> usize !{unsafe} {
 ] @ (let program ?(release = "region_pool_unlock(g); g = region_pool_lock(&pool2140);") body =
   {|struct Rec2140 { value: usize; count: usize; }
 private let mut pool2140: RegionPool(Rec2140);
-linear struct Counted2140[b: addr, k: usize] {
+linear struct Counted2140[b: addr, k: usize] outlives_guard {
     private seen: RegionHeldView(Rec2140)[b, k];
 }
 fn count2140(v: sink RegionHeldView(Rec2140)[b, k]) -> Counted2140[b, k] {
@@ -16111,6 +16111,134 @@ fn enter2140(r: RegionHeld(Rec2140), h: RegionHandle(Rec2140)) -> usize !{unsafe
         }
     }|} ]) @ [
 
+  (* What a function makes under a lent guard is good for that hold of the lock
+     only, unless its type says `outlives_guard` (F3, #2140). *)
+] @ (let program ?(decl = "affine view W2140[slot: usize];")
+         ?(make = {|fn check2140(g: borrow G2140[l], slot: usize @ s) -> Maybe2140(W2140[s]) {
+    if (slot == 3) { return Maybe2140::Some(view W2140[s]); }
+    return Maybe2140::None;
+}|}) ?(use = {|fn use2140(g: borrow G2140[&lock2140], w: borrow W2140[s], slot: usize @ s) {
+    guarded_ref(g, state2140.n) = slot;
+}|}) body =
+  {|generic variant Maybe2140(T: type) { Some(T); None; }
+struct no_copy AtomicWord { private value: usize; }
+struct Lock2140 { private word: AtomicWord; }
+private let mut lock2140: Lock2140;
+struct State2140 { private n: usize guarded_by(lock2140); }
+private let mut state2140: State2140;
+linear struct G2140[l: addr] { private cpu: usize; }
+fn take2140() -> G2140[&lock2140] { let mut g: G2140[&lock2140] = { 0 }; return g; }
+fn give2140(g: sink G2140[&lock2140]) { guarded_ref(g, state2140.n) = 0; }
+|} ^ decl ^ "\n" ^ make ^ "\n" ^ use ^ {|
+fn f2140(slot: usize @ s, flag: bool) {
+    let mut g = take2140();
+|} ^ body ^ {|
+    give2140(g);
+}|} in
+  let again = "give2140(g); g = take2140();" in
+  let own = {|linear struct W2140[slot: usize] { private n: usize @ slot; }
+linear struct Kept2140[slot: usize] outlives_guard { private n: usize @ slot; }
+fn drop2140(w: sink W2140[s]) {}
+fn drop_kept2140(k: sink Kept2140[s]) {}|}
+  and bare = {|fn check2140(g: borrow G2140[l], slot: usize @ s) -> W2140[s] {
+    return view W2140[s];
+}|}
+  and pair = {|fn check2140(g: borrow G2140[l], slot: usize @ s) -> (Kept2140[s], W2140[s]) {
+    let mut k: Kept2140[s] = { slot };
+    let mut w: W2140[s] = { slot };
+    return (k, w);
+}|}
+  and kept tie = Printf.sprintf {|fn check2140(g: borrow G2140[l], slot: usize @ s) -> Maybe2140(Kept2140[s])%s {
+    if (slot == 3) { let mut k: Kept2140[s] = { slot }; return Maybe2140::Some(k); }
+    return Maybe2140::None;
+}|} tie
+  and in_match between = Printf.sprintf {|
+    match check2140(g, slot) {
+        Maybe2140::Some(w) => { %s use2140(g, w, slot); }
+        Maybe2140::None => {}
+    }|} between
+  and kept_match between = Printf.sprintf {|
+    match check2140(g, slot) {
+        Maybe2140::Some(k) => { %s drop_kept2140(k); }
+        Maybe2140::None => {}
+    }|} between in
+  let ok name source = Alcotest.test_case ("(#2140) accepted: " ^ name) `Quick
+      (fun () -> ignore (infer_regions source))
+  and bad ?(fragment = "cannot be used after 'g' is consumed") name source =
+    Alcotest.test_case ("(#2140) refused: " ^ name) `Quick
+      (expect_region_error fragment source) in
+  let marked = "affine view W2140[slot: usize] outlives_guard;" in
+  [ ok "a witness under the hold that made it" (program (in_match ""));
+    bad "a witness after the lock was given up and taken again" (program (in_match again));
+    bad "a witness after one path gave the lock up"
+      (program (in_match ("if (flag) { " ^ again ^ " }")));
+    ok "a new check after the lock is taken again"
+      (program (in_match "" ^ again ^ in_match ""));
+    bad ~fragment:"its declaration says so with `outlives_guard`"
+      "the message names the word" (program (in_match again));
+    bad ~fragment:"make a new one after taking the lock again"
+      "the message names the new check" (program (in_match again));
+    ok "a type that outlives the guard" (program ~decl:marked (in_match again));
+    bad "a witness that is no payload"
+      (program ~make:bare ("let w = check2140(g, slot); " ^ again ^ " use2140(g, w, slot);"));
+    bad "a witness that is kept over the turns of a loop"
+      (program ~make:bare ("let w = check2140(g, slot); for i: usize in 0..<3 { \
+                            use2140(g, w, slot); " ^ again ^ " }"));
+    ok "a new witness in each turn of a loop"
+      (program ~make:bare ("for i: usize in 0..<3 { let w = check2140(g, slot); \
+                            use2140(g, w, slot); " ^ again ^ " }"));
+    bad "a witness that went through a function without the guard"
+      (program ~make:(bare ^ "\nfn pass2140(w: W2140[s]) -> W2140[s] { return w; }")
+         ("let w = pass2140(check2140(g, slot)); " ^ again ^ " use2140(g, w, slot);"));
+    bad "a witness from a function that asks another one"
+      (program ~make:(bare ^ {|
+fn outer2140(g: borrow G2140[l], slot: usize @ s) -> W2140[s] { return check2140(g, slot); }|})
+         ("let w = outer2140(g, slot); " ^ again ^ " use2140(g, w, slot);"));
+    bad "a witness that a call takes with the new guard"
+      (program ~make:bare ~use:{|fn use2140(g: borrow G2140[&lock2140], w: sink W2140[s], slot: usize @ s) {
+    guarded_ref(g, state2140.n) = slot;
+}|} ("let w = check2140(g, slot); " ^ again ^ " use2140(g, w, slot);"));
+    ok "a witness and its guard go into the call that ends the hold"
+      (program ~make:(bare ^ {|
+fn finish2140(g: sink G2140[&lock2140], w: sink W2140[s]) { give2140(g); }|}) ~use:""
+         "let w = check2140(g, slot); finish2140(g, w); g = take2140();");
+    bad "a guard that is lent for writing"
+      (program ~make:{|fn check2140(g: borrow mut G2140[l], slot: usize @ s) -> W2140[s] {
+    return view W2140[s];
+}|} ("let w = check2140(g, slot); " ^ again ^ " use2140(g, w, slot);"));
+    ok "in a tuple, the owner whose type outlives the guard"
+      (program ~decl:own ~make:pair ~use:""
+         ("let (k, w) = check2140(g, slot); drop2140(w); " ^ again ^ " drop_kept2140(k);"));
+    bad "in a tuple, the owner whose type does not"
+      (program ~decl:own ~make:pair ~use:""
+         ("let (k, w) = check2140(g, slot); " ^ again ^ " drop_kept2140(k); drop2140(w);"));
+    ok "a number beside a witness"
+      (program ~decl:own ~use:"" ~make:{|fn check2140(g: borrow G2140[l], slot: usize @ s) -> (usize, W2140[s]) {
+    let mut w: W2140[s] = { slot };
+    return (slot, w);
+}|} ("let (n, w) = check2140(g, slot); drop2140(w); " ^ again
+     ^ " guarded_ref(g, state2140.n) = n;"));
+    (* The tie that is spelled by hand holds also for a type that outlives. *)
+    ok "a tie by hand, same hold"
+      (program ~decl:own ~use:"" ~make:(kept " @ l") (kept_match ""));
+    bad "a tie by hand, on a type that outlives the guard"
+      (program ~decl:own ~use:"" ~make:(kept " @ l") (kept_match again));
+    ok "the same without the tie"
+      (program ~decl:own ~use:"" ~make:(kept "") (kept_match again));
+    bad ~fragment:"expected 'outlives_guard' or ';' here, found 'outlives'"
+      "another word on a view" (program ~decl:"affine view W2140[slot: usize] outlives;" "");
+    bad ~fragment:"expected 'guards(Struct.lock)', 'outlives_guard' or '{' here, found 'outlives'"
+      "another word on a struct"
+      (program ~decl:"linear struct W2140[slot: usize] outlives { private n: usize; }" "") ]) @ [
+
+  (* A reference with an identity is cast as one without (#2140 follow-up). *)
+  Alcotest.test_case "cast of &mut T @ id to *T needs no unsafe" `Quick (fun () ->
+    ignore (infer "struct InId { n: usize; }
+      fn f(r: &mut InId @ id) -> usize { let p: *InId = r as *InId; return p as usize; }"));
+  Alcotest.test_case "cast of &mut T @ id to another pointee" `Quick
+    (expect_type_error "cannot cast reference"
+      "struct InId { n: usize; } struct OutId { n: usize; }
+       fn f(r: &mut InId @ id) -> usize { let p: *OutId = r as *OutId; return p as usize; }");
   (* Checked owner-relative initialization at publication. *)
   Alcotest.test_case "owner publication: inferred success follows the moved owner" `Quick
     (fun () -> ignore (infer_regions (owner_publication_1513 {|
@@ -45534,7 +45662,7 @@ let guards_clause_tests =
       "linear struct GC2509[c: addr] guards(Two2509.lc)";
     clause "a field that guards nothing" "no field of 'Two2509' is declared guarded_by(x)"
       "linear struct GC2509[c: addr] guards(Two2509.x)";
-    clause "another word" "expected 'guards(Struct.lock)' or '{' here, found 'holds'"
+    clause "another word" "expected 'guards(Struct.lock)', 'outlives_guard' or '{' here, found 'holds'"
       "linear struct GC2509[c: addr] holds(Two2509.la)";
     Alcotest.test_case "a private lock of another file" `Quick
       (expect_type_error_files "field 'LockedCell.lock' is private to"

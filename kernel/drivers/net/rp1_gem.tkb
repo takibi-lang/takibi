@@ -102,7 +102,9 @@ let mut rp1_gpio_pads: IoHandle(Rp1GpioPadsRegs);
 // net_rx_acquire rearms RX with another Free buffer before it returns, so
 // holding a packet does not hold the ring. The frame's bytes are derived
 // from it in place; releasing recycles it, replying sends it back out.
-private linear struct NetPacket[pb: addr, po: usize, net: addr] {
+// The receive took the buffer out of the ring, so the packet is its one owner and
+// outlives any lock's guard (#2140).
+private linear struct NetPacket[pb: addr, po: usize, net: addr] outlives_guard {
     private held: NetRxRetained[pb, po];
     private ready: NetRxCanAcquire[net];
 }
@@ -123,7 +125,9 @@ private linear struct NetTxInFlight[pb: addr, po: usize, net: addr] {
 // GitHub issue #1416 (decision A, slice 2): the one RX capability of this
 // device (index &net_init_once) owns GEM's ring shadows: the pool slot
 // posted for receive (GEM_PKTS when none is) and the next TX descriptor.
-private linear struct NetRxCanAcquire[net: addr] {
+// It outlives any lock's guard (#2140): it is the one owner of the device's ring
+// state, and moves from holder to holder.
+private linear struct NetRxCanAcquire[net: addr] outlives_guard {
     private rx_pkt: u8;
     private tx_next: u8;
 }

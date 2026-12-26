@@ -648,15 +648,18 @@ item:
         name (List.map fst field_list);
       GenericStructDef (name, tps, field_list, false, None, private_fields,
                          $symbolstartpos) }
-  | p = private_flag k = owned_kind VIEW name = IDENT ps = view_static_params SEMI
+  | p = private_flag k = owned_kind VIEW name = IDENT ps = view_static_params outlives = outlives_opt SEMI
     { Type_layout.register_view name;
+      if outlives then Guarded_registry.mark_outlives name;
       ViewDef (name, k, ps, p, $symbolstartpos) }
   | p = private_flag OPAQUE STRUCT IDENT SEMI
     { OpaqueStructDef ($4, KindPlain, p, $symbolstartpos) }
-  | p = private_flag AFFINE OPAQUE STRUCT IDENT SEMI
-    { OpaqueStructDef ($5, KindAffine, p, $symbolstartpos) }
-  | p = private_flag LINEAR OPAQUE STRUCT IDENT SEMI
-    { OpaqueStructDef ($5, KindLinear, p, $symbolstartpos) }
+  | p = private_flag AFFINE OPAQUE STRUCT IDENT outlives = outlives_opt SEMI
+    { if outlives then Guarded_registry.mark_outlives $5;
+      OpaqueStructDef ($5, KindAffine, p, $symbolstartpos) }
+  | p = private_flag LINEAR OPAQUE STRUCT IDENT outlives = outlives_opt SEMI
+    { if outlives then Guarded_registry.mark_outlives $5;
+      OpaqueStructDef ($5, KindLinear, p, $symbolstartpos) }
   | ENUM IDENT COLON base_type_expr LBRACE enum_variants RBRACE
     { let (vs, ne, case_locs) = $6 in
       Type_layout.register_enum $2 $4;
@@ -739,9 +742,12 @@ struct_intro:
 
 owned_struct_intro:
   | p = private_flag k = owned_kind STRUCT name = IDENT ps = static_params
-    clause = guards_clause
+    clause = owned_clause
     { Type_layout.begin_struct name;
-      Option.iter (Guarded_registry.declare_guard name) clause;
+      (match clause with
+       | Some `Outlives -> Guarded_registry.mark_outlives name
+       | Some (`Guards lock) -> Guarded_registry.declare_guard name lock
+       | None -> ());
       (name, k, ps, p) }
   (* GitHub issue #368: an ORDINARY struct carrying static parameters.
      `static_params` is a non-empty bracketed list, so `struct Foo` and
@@ -764,16 +770,31 @@ owned_struct_intro:
     { Type_layout.begin_struct name;
       (name, Ast.KindPlain, ps, p) }
 
-(* GitHub issue #2509: the lock that a guard of this type holds. `guards` is
-   a word only here, as the words of `protocol` are. *)
-guards_clause:
+(* What the type of an owner says about a lock. GitHub issue #2509: the lock
+   that a guard of this type holds. GitHub issue #2140: that a value made
+   under a guard is good after it. Both are words only here, as the words of
+   `protocol` are, and a guard is not one that outlives itself. *)
+owned_clause:
   | /* empty */ { None }
+  | word = IDENT
+    { if word <> "outlives_guard" then
+        raise (Types.TypeError ($symbolstartpos, Printf.sprintf
+          "expected 'guards(Struct.lock)', 'outlives_guard' or '{' here, found '%s'" word));
+      Some `Outlives }
   | word = IDENT LPAREN of_struct = IDENT DOT lock_field = IDENT RPAREN
     { let written = $symbolstartpos in
       if word <> "guards" then
         raise (Types.TypeError (written, Printf.sprintf
-          "expected 'guards(Struct.lock)' or '{' here, found '%s'" word));
-      Some { Guarded_registry.of_struct; lock_field; written } }
+          "expected 'guards(Struct.lock)', 'outlives_guard' or '{' here, found '%s'" word));
+      Some (`Guards { Guarded_registry.of_struct; lock_field; written }) }
+
+outlives_opt:
+  | /* empty */ { false }
+  | word = IDENT
+    { if word <> "outlives_guard" then
+        raise (Types.TypeError ($symbolstartpos, Printf.sprintf
+          "expected 'outlives_guard' or ';' here, found '%s'" word));
+      true }
 
 generic_struct_intro:
   | GENERIC STRUCT name = IDENT LPAREN tps = generic_params RPAREN

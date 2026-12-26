@@ -36,7 +36,7 @@ private fn current_phase_control(
         frame: borrow FrameRef[frame_process, ExceptionLevel::El0]) -> usize {{
     let next = {transition}({lead}owner, state{extra});
     let pid: usize = process_fixed_pid(&scheduled_process_record_current(current).fixed);
-    scheduled_process_state_drop(next);
+    {'scheduled_process_state_drop' if transition == 'scheduled_process_finish_clone' else 'scheduled_process_locked_state_drop'}(next);
     return pid;
 }}
 ''', False))
@@ -57,7 +57,7 @@ private fn current_phase_control(
     let pid: usize = process_fixed_pid(&scheduled_process_record_current(current).fixed);
     process_current_end(current);
     let next = scheduled_process_yield(guard, owner, state);
-    scheduled_process_state_drop(next);
+    scheduled_process_locked_state_drop(next);
     return pid;
 }
 ''', True))
@@ -200,7 +200,7 @@ private fn root_entry_control(
         AddressSpaceActivationPrepareResult::Prepared(prepared) => {
             let guard = process_run_lock();
             let exited = scheduled_process_exit(owner, running);
-            scheduled_process_release(owner, exited);
+            scheduled_process_release_locked(owner, exited);
             match scheduled_process_exited_take(guard, handle) {
                 ScheduledProcessExitedTakeResult::Missing => {
                     process_run_unlock(guard);

@@ -21,6 +21,17 @@
   conversion of an authority needs no mark. `unsafe fn` imposes a condition
   on the caller, and `!{unsafe}` is removed. This widens the 2026-10-16 #794
   entry, whose rule for byte views stays. [active] #2137
+- 2026-12-26 #2131 closes without the initialization analysis on the common IR
+  (maintainer, option A): #2592 moves it, right after #2131 closes and before
+  #1009. Until then a change of an initialization rule is made in
+  lib/init_flow.ml and on the IR, and the same tests check both. Narrowing, the
+  form rules of check_affine_func and the walk for masked interrupts stay in
+  #2136. Reason: the claim of #2131 does not need the move. Rejected: keeping
+  it as a closing condition, which holds up #2360. [active] #2131 #2136 #2592
+- 2026-12-26 #2131 closes without #2141 (maintainer, option A): #2141 stays
+  open in the milestone and goes on beside other work, StackOwnership and
+  LogRing first. Reason: the claim of #2131 does not need it. Rejected: keeping
+  it as a closing condition, which holds up #2360. [active] #2131 #2141
 - 2026-12-22 #2132 settled in the model as its issue recommended: plain
   per-CPU fields are accessed by value and only cells are borrowed; arguments
   are evaluated left to right and a lent argument may still be read, not
@@ -1169,6 +1180,19 @@ condition below applies, and reports the land afterwards.
   here covers 2026-74591 (a copied index), 2025-39964 (a state left half
   written over a wait), 2026-98981, 2026-63952 and 2025-39977 (an order of
   steps). [active] #2140 #1712
+- 2026-12-25 #2140 (maintainer, option B): an owner or witness that a function
+  makes under a lent guard is tied to that hold of the lock unless its type says
+  that it outlives the guard; a forgotten mark is an error at the use after the
+  release. A tie on a variant result can be spelled by hand,
+  `-> Maybe(InUse[s]) @ l`. A function that gives up a lock it was only lent
+  stays with the reviewer. [active] #2140
+- 2026-12-26 #2140 the spelling of that mark, **proposed**, for the maintainer to
+  confirm: the contextual word `outlives_guard` after the static parameters,
+  `linear struct Operation[k: usize] outlives_guard { ... }` and
+  `linear view Current[p: usize] outlives_guard;`, where `guards(S.lock)` stands
+  too. It is no keyword. Alternative: an attribute before the item,
+  `#[outlives_guard]`, as `#[test_only]`; it stands apart from the type and reads
+  as a note to the build. [proposed] #2140
 - 2026-12-24 #2481 byte views of padded structs (maintainer): refused through a
   raw pointer, of a slice element and of a global, as through a reference
   (#2416). `unsafe` does not lift it; views that are only written stay

@@ -69,7 +69,9 @@ const QNUM: isize = 8; // virtqueue depth for both the RX and TX queues
 // shadows, and every holder carries the device's index `net`, so a packet
 // goes back only to the capability of the device it came from and a
 // shadow advances only through a `borrow mut` of that device's token.
-private linear struct NetPacket[pb: addr, po: usize, net: addr] {
+// The receive took the buffer out of the ring, so the packet is its one owner and
+// outlives any lock's guard (#2140).
+private linear struct NetPacket[pb: addr, po: usize, net: addr] outlives_guard {
     private held: NetRxRetained[pb, po];
     private ready: NetRxCanAcquire[net];
 }
@@ -87,7 +89,9 @@ private linear struct NetTxInFlight[pb: addr, po: usize, net: addr] {
 // guest's shadows of both used indices and the pool slot each RX
 // descriptor holds, private to this file and reached only by its holder.
 // The avail indices are the queues' own counts (virtio_queue.tkb).
-private linear struct NetRxCanAcquire[net: addr] {
+// It outlives any lock's guard (#2140): it is the one owner of the device's ring
+// state, and moves from holder to holder.
+private linear struct NetRxCanAcquire[net: addr] outlives_guard {
     private rx_used_seen: VirtioRingIndex;
     private tx_used_seen: VirtioRingIndex;
     private rx_desc_pkt: VirtioRxDescSlots;
