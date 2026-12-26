@@ -45,7 +45,7 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 # hackbench's, a program of the test disk that the rollover lane runs.
 NOT_KERNEL_OUTPUT = ("HTTP/", "Content-Length:", "Host:", "httpd bridge:",
                      "first: ", "moving: ", "family: ", "files: ", "exec: ",
-                     "Time: ")
+                     "Time: ", "calls: ")
 
 # A kernel literal shorter than this cannot establish that an expectation
 # names a real line; see this file's header.

@@ -39,6 +39,8 @@ run_riscv32_core_qemutest.py [--compile-only | [--soc] [--controls]] <takibi> <b
     mounted read only. A sixth has program/exec.tkb: a child that it forks runs
     program/second.tkb of that image by path, which checks what it was left, and
     each file that execve must refuse is refused to PID 1, which goes on. A seventh
+    has program/calls.tkb (#2578): the system calls that rv32 answers since then,
+    each with the answers and the record layout of Linux's rv32. An eighth
     is of production_boot.tkb, the boot of arm64's production image
     (kernel/init/production.tkb): it starts PID 1 from the ext2 image.
     Requires the boot line
@@ -70,7 +72,8 @@ mapping whose every page is the buffer's last one, which only the comparison of
 the pixels can see; with the faults in fork, waitid, signals, the tick and pselect6
 (FAMILY_PLANTS), each of which must stop program/family.tkb at the step that
 looks for it; with a root that files open for writing on and a disk that is a
-block off (FILES_PLANTS); with three faults in execve (EXEC_PLANTS); with a slide file in the viewer that has one pixel changed
+block off (FILES_PLANTS); with three faults in execve (EXEC_PLANTS); with records in the
+64-bit layout or cut to 32 bits (CALLS_PLANTS); with a slide file in the viewer that has one pixel changed
 which the viewer's sum does not cover, with two slides exchanged, with a wrong
 magic number and with slides of another shape; and with the first program linked at LOW_BASE, where a
 linker puts it when nobody says otherwise, below the user window, and with a
@@ -340,6 +343,44 @@ EXEC_PLANTS = [
          "if (syscall_inode_mode_allows(mode, 1) == false) {", "if (false) {")},
      b"exec: refusals leave the caller failed at 3\n"),
 ]
+# The same for program/calls.tkb (#2578, #2573).
+CALLS_LINES = [b"calls: %s\n" % part for part in (
+    b"descriptor flags", b"a file system's status", b"user and group ids",
+    b"sessions", b"time that was used", b"time since the boot", b"harts",
+    b"advice about memory", b"the kernel's log", b"a program by a directory",
+    b"waits for a signal", b"calls that are not there")]
+USER_ABI_LAYOUT = "kernel/lib/user_abi_layout.tkb"
+CALLS_PLANTS = [
+    ("wide-statfs", "a struct statfs64 whose first two fields have 64 bits",
+     {USER_ABI_LAYOUT: ("    return 2 * user_abi_word_bytes(abi);\n}\n\n"
+                        "inline fn user_abi_statfs_name_offset",
+                        "    return 16;\n}\n\ninline fn user_abi_statfs_name_offset")},
+     b"calls: a file system's status failed at "),
+    ("short-fsid", "a file system's id cut to 32 bits",
+     {"kernel/fs/ext2/ext2.tkb": (
+         "fsid = fsid ^ (low | (high << 32));",
+         "fsid = fsid ^ (((low | (high << 32)) as usize) as u64);")},
+     b"calls: a file system's status failed at 5\n"),
+    ("wide-usage", "a struct rusage whose microseconds are 8 bytes from the seconds",
+     {"kernel/kernel/syscall.tkb": (
+         "        offset + user_abi_word_bytes(user_abi_current()), micros));",
+         "        offset + 8, micros));")},
+     b"calls: time that was used failed at 3\n"),
+    ("wide-mask", "an affinity mask of 64 bits",
+     {"kernel/kernel/syscall.tkb": (
+         "    if (number == AARCH64_NR_SCHED_GETAFFINITY) {\n"
+         "        let mask_bytes: usize = user_abi_word_bytes(user_abi_current());",
+         "    if (number == AARCH64_NR_SCHED_GETAFFINITY) {\n"
+         "        let mask_bytes: usize = 8;")},
+     b"calls: harts failed at 3\n"),
+    ("wide-nsec", "a tv_nsec whose padding is read",
+     {USER_ABI_LAYOUT: (
+         "inline fn user_abi_timespec_nanoseconds_bytes(abi: UserAbi) -> usize {\n"
+         "    return user_abi_word_bytes(abi);",
+         "inline fn user_abi_timespec_nanoseconds_bytes(abi: UserAbi) -> usize {\n"
+         "    return 8;")},
+     b"calls: waits for a signal failed at 2\n"),
+]
 # The neutral production boot (#1841): its own lines, then those of exec.tkb. A
 # hart that no one starts is reported by kernel/init/secondary_boot.tkb.
 PRODUCTION_LINES = [
@@ -464,9 +505,9 @@ def program_build(takibi, out):
     file system with slides_deck(), "root". The kernel's roots embed the first,
     the viewer and the root file system."""
     os.makedirs(out, exist_ok=True)
-    first, viewer, family, files, runs, second = [
+    first, viewer, family, files, runs, second, calls = [
         program_object(takibi, name, out)
-        for name in ("first", "viewer", "family", "files", "exec", "second")]
+        for name in ("first", "viewer", "family", "files", "exec", "second", "calls")]
     start, moving, handler = [os.path.join(out, name + ".s.o")
                               for name in ("start", "moving", "family")]
     for name, obj in (("start", start), ("moving", moving), ("family", handler)):
@@ -481,6 +522,7 @@ def program_build(takibi, out):
     programs["family"] = fixed(family, "family", PROGRAM_BASE, handler)
     programs["files"] = fixed(files, "files", PROGRAM_BASE)
     programs["exec"] = fixed(runs, "exec", PROGRAM_BASE)
+    programs["calls"] = fixed(calls, "calls", PROGRAM_BASE, handler)
     programs["second"] = fixed(second, "second", PROGRAM_BASE)
     programs["second-low"] = fixed(second, "second-low", LOW_BASE)
     programs[None] = program_link([moving], os.path.join(out, "moving.elf"),
@@ -812,7 +854,7 @@ def compile_only(takibi, out):
         list(pool.map(lambda root: compile_core(
             takibi, os.path.join(out, root[0]), root[1]), roots.items()))
     report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
-                "of its roots, and so do its programs", compiles=len(roots) + 6)
+                "of its roots, and so do its programs", compiles=len(roots) + 7)
     return 0
 
 
@@ -1143,8 +1185,7 @@ def boot_lines(rom, elf, dtb, end=VIEWER_END):
 
 
 def lines_fault(text, lines, status):
-    """What is wrong with a run of family.tkb, files.tkb or exec.tkb, or None. lines:
-    one for each part; status: what the program ends with."""
+    """What is wrong with a run of a program in OTHERS, or None. lines: one for each part; status: what the program ends with."""
     for line in (MODE, *lines, VIEWER_END + b"%d" % status):
         if line not in text:
             return "no %r" % line
@@ -1163,6 +1204,10 @@ def exec_fault(text):
     return lines_fault(text, EXEC_LINES, 62)
 
 
+def calls_fault(text):
+    return lines_fault(text, CALLS_LINES, 63)
+
+
 def production_fault(text):
     return lines_fault(text, PRODUCTION_LINES, 62)
 
@@ -1175,7 +1220,7 @@ def line_controls():
 
 # Programs that take the viewer's place: name, plants, judge.
 OTHERS = [("family", FAMILY_PLANTS, family_fault), ("files", FILES_PLANTS, files_fault),
-          ("exec", EXEC_PLANTS, exec_fault)]
+          ("exec", EXEC_PLANTS, exec_fault), ("calls", CALLS_PLANTS, calls_fault)]
 # Plants in a file that is only assembled: (name, the core it links, files).
 ASM_PLANTS = [("no-preempt-word", "kernel", {ENTRY: (PREEMPT_CLEAR, "")}),
               ("kept-tp", "slides", {KERNEL_TRAP: (SPLIT, KEPT_TP)})]
@@ -1310,13 +1355,10 @@ def build_images(takibi, out, controls):
     images["kernel"] = build(takibi, os.path.join(out, "kernel"))
     images["slides"] = build(takibi, os.path.join(out, "slides"),
                              main=SLIDES_QEMU_MAIN)
-    # family.tkb in the viewer's place: one more boot and no more compile.
-    images["family"] = other_program_image(
-        images["slides"], "family", programs["viewer"], programs["family"])
-    images["files"] = other_program_image(
-        images["slides"], "files", programs["viewer"], programs["files"])
-    images["exec"] = other_program_image(
-        images["slides"], "exec", programs["viewer"], programs["exec"])
+    # Another program in the viewer's place: one more boot and no more compile.
+    for name, _, _ in OTHERS:
+        images[name] = other_program_image(
+            images["slides"], name, programs["viewer"], programs[name])
     images["production"] = build(takibi, os.path.join(out, "production"),
                                  main=PRODUCTION_MAIN)
     images["soc.dtb"] = write_dtb(out, "soc.dtb", 1)
@@ -1408,24 +1450,15 @@ def main(argv):
         sys.stdout.write(text.decode(errors="replace"))
         print("FAIL %s: the slide viewer: %s" % (LANE, fault), file=sys.stderr)
         return 1
-    text, family_seconds = boot_lines(rom, images["family"], good)
-    fault = family_fault(text)
-    if fault:
-        sys.stdout.write(text.decode(errors="replace"))
-        print("FAIL %s: the program that forks: %s" % (LANE, fault), file=sys.stderr)
-        return 1
-    text, files_seconds = boot_lines(rom, images["files"], good)
-    fault = files_fault(text)
-    if fault:
-        sys.stdout.write(text.decode(errors="replace"))
-        print("FAIL %s: the program that uses files: %s" % (LANE, fault), file=sys.stderr)
-        return 1
-    text, exec_seconds = boot_lines(rom, images["exec"], good)
-    fault = exec_fault(text)
-    if fault:
-        sys.stdout.write(text.decode(errors="replace"))
-        print("FAIL %s: the program that runs others: %s" % (LANE, fault), file=sys.stderr)
-        return 1
+    other_seconds = []
+    for name, _, judge in OTHERS:
+        text, seconds_of_one = boot_lines(rom, images[name], good)
+        other_seconds.append(seconds_of_one)
+        fault = judge(text)
+        if fault:
+            sys.stdout.write(text.decode(errors="replace"))
+            print("FAIL %s: program/%s.tkb: %s" % (LANE, name, fault), file=sys.stderr)
+            return 1
     text, production_seconds = boot_lines(rom, images["production"], good)
     fault = production_fault(text)
     if fault:
@@ -1454,13 +1487,14 @@ def main(argv):
                     "%.2fs; the slide viewer in U showed %d slides on keys, "
                     "each to the pixel; a program forked and waited in %.2fs; "
                     "one read files from an ext2 image in memory in %.2fs and one ran others from there in %.2fs; "
+                    "one had Linux's answers from more system calls in %.2fs; "
                     "the neutral production boot started PID 1 from that image in %.2fs; "
                     "one of the other ELF type ran too; "
                     "%d stack overflows were reported from their guard pages"
-                    % (seconds, len(screens), family_seconds, files_seconds, exec_seconds,
+                    % (seconds, len(screens), *other_seconds,
                        production_seconds,
                        len(OVERFLOWS)),
-                    boots=7 + len(OVERFLOWS))
+                    boots=8 + len(OVERFLOWS))
         return 0
     for name, what, _, _, reason, broken in PLANTS:
         text, _, _ = boot(rom, images[name], good)
@@ -1545,7 +1579,7 @@ def main(argv):
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                    + len(line_controls()) + len(wrong_decks()) + 6),
-                boots=12 + len(line_controls()) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
+                boots=13 + len(line_controls()) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
                 + len(wrong_decks()))
     return 0
 

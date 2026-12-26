@@ -1901,7 +1901,7 @@ private fn syscall_madvise_held(held: borrow AddressSpaceMapsHeld,
 }
 
 // GitHub issue #1147: getrusage(2). This kernel accounts no faults, I/O or
-// context switches per process, so every field of the 144-byte struct rusage
+// context switches per process, so every field of struct rusage
 // but the first two is 0, as Linux reports a field it does not keep; `who` is
 // checked as Linux checks it. ru_utime and ru_stime are the sampled CPU time
 // (GitHub issue #1309).
@@ -1912,7 +1912,8 @@ fn syscall_getrusage(current_authority: borrow ProcessCurrent[current_process, P
     if (who_word != 0 && who_word != 1 && who_word != 0xFFFFFFFF) {
         return LINUX_EINVAL;
     }
-    match user_range_check_write(current_authority, usage, 144) {
+    match user_range_check_write(current_authority, usage,
+                                 user_abi_rusage_bytes(user_abi_current())) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
             let mut whose: CpuTimeOf = CpuTimeOf::Process;
@@ -1921,7 +1922,8 @@ fn syscall_getrusage(current_authority: borrow ProcessCurrent[current_process, P
             let mut time: ProcessCpuTime = kernel_process_current_cpu_time(current_authority, whose);
             let mut written = user_zero_fill(current_authority, range);
             written = user_write_join(written, getrusage_write_timeval(current_authority, range, 0, time.user_ticks));
-            written = user_write_join(written, getrusage_write_timeval(current_authority, range, 16, time.system_ticks));
+            written = user_write_join(written, getrusage_write_timeval(current_authority, range,
+                user_abi_timeval_bytes(user_abi_current()), time.system_ticks));
             match written {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => { return 0; }
@@ -1935,12 +1937,14 @@ private fn getrusage_write_timeval(current_authority: borrow ProcessCurrent[proc
                                    ticks: usize) -> UserWriteResult !{unsafe} {
     let seconds: usize = ticks / PROCESS_CPU_TICKS_PER_SECOND;
     let micros: usize = (ticks % PROCESS_CPU_TICKS_PER_SECOND) * (MICROS_PER_SECOND as usize / PROCESS_CPU_TICKS_PER_SECOND);
-    let written = user_write_u64(current_authority, range, offset, seconds as u64);
-    return user_write_join(written, user_write_u64(current_authority, range, offset + 8, micros as u64));
+    let written = user_write_word(current_authority, range, offset, seconds);
+    return user_write_join(written, user_write_word(current_authority, range,
+        offset + user_abi_word_bytes(user_abi_current()), micros));
 }
 
-// GitHub issue #1147: statfs(2), struct statfs as arm64's generic 64-bit
-// layout (120 bytes). A path on the ext2 root reports that filesystem as
+// GitHub issue #1147: statfs(2), with the record as the user ABI lays it out
+// (kernel/lib/user_abi_layout.tkb); rv32 has statfs64 there, which passes the
+// record's size too. A path on the ext2 root reports that filesystem as
 // Linux's ext2_statfs does; one under /proc reports procfs's magic and
 // block size with no counts, as Linux's simple_statfs.
 const LINUX_EXT2_SUPER_MAGIC: usize = 0xEF53;
@@ -1948,7 +1952,11 @@ const LINUX_PROC_SUPER_MAGIC: usize = 0x9FA0;
 const LINUX_ST_VALID: usize = 0x20;
 
 fn syscall_statfs(reader: borrow &SyscallExt2Reader, current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-                  path: usize, buffer: usize) -> usize !{unsafe} {
+                  path: usize, x1: usize, x2: usize) -> usize !{unsafe} {
+    let buffer: usize = match user_abi_statfs_buffer(user_abi_current(), x1, x2) {
+        UserAbiStatfsBuffer::WrongSize => { return LINUX_EINVAL; }
+        UserAbiStatfsBuffer::At(address) => { address }
+    };
     let slot: SyscallSlot[0] = syscall_slot_acquire();
     let answer: usize = syscall_statfs_with(reader, slot, current_authority, path, buffer);
     syscall_slot_release(slot);
@@ -1987,28 +1995,32 @@ private fn syscall_statfs_with(reader: borrow &SyscallExt2Reader, slot: borrow S
             Ext2StatfsResult::Counts(found) => { counts = found; }
         }
     }
-    match user_range_check_write(current_authority, buffer, 120) {
+    let abi: UserAbi = user_abi_current();
+    let word: usize = user_abi_word_bytes(abi);
+    let count_at: usize = user_abi_statfs_counts_offset(abi);
+    let name_at: usize = user_abi_statfs_name_offset(abi);
+    let mut magic: usize = LINUX_EXT2_SUPER_MAGIC;
+    let mut block_size: usize = KERNEL_BLOCK_SIZE;
+    if (procfs) {
+        magic = LINUX_PROC_SUPER_MAGIC;
+        block_size = PAGE_SIZE;
+    }
+    match user_range_check_write(current_authority, buffer, user_abi_statfs_bytes(abi)) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
             let mut written = user_zero_fill(current_authority, range);
-            if (procfs) {
-                written = user_write_join(written, user_write_u64(current_authority, range, 0, LINUX_PROC_SUPER_MAGIC as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 8, PAGE_SIZE as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 64, 255));
-                written = user_write_join(written, user_write_u64(current_authority, range, 72, PAGE_SIZE as u64));
-            } else {
-                written = user_write_join(written, user_write_u64(current_authority, range, 0, LINUX_EXT2_SUPER_MAGIC as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 8, KERNEL_BLOCK_SIZE as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 16, counts.blocks as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 24, counts.free_blocks as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 32, counts.available_blocks as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 40, counts.inodes as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 48, counts.free_inodes as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 56, counts.fsid as u64));
-                written = user_write_join(written, user_write_u64(current_authority, range, 64, 255));
-                written = user_write_join(written, user_write_u64(current_authority, range, 72, KERNEL_BLOCK_SIZE as u64));
-            }
-            written = user_write_join(written, user_write_u64(current_authority, range, 80, LINUX_ST_VALID as u64));
+            written = user_write_join(written, user_write_word(current_authority, range, 0, magic));
+            written = user_write_join(written, user_write_word(current_authority, range, word, block_size));
+            // All 0 for procfs.
+            written = user_write_join(written, user_write_u64(current_authority, range, count_at, counts.blocks as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, count_at + 8, counts.free_blocks as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, count_at + 16, counts.available_blocks as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, count_at + 24, counts.inodes as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, count_at + 32, counts.free_inodes as u64));
+            written = user_write_join(written, user_write_u64(current_authority, range, count_at + 40, counts.fsid));
+            written = user_write_join(written, user_write_word(current_authority, range, name_at, 255));
+            written = user_write_join(written, user_write_word(current_authority, range, name_at + word, block_size));
+            written = user_write_join(written, user_write_word(current_authority, range, name_at + 2 * word, LINUX_ST_VALID));
             match written {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => { return 0; }
@@ -2107,11 +2119,11 @@ fn syscall_id_call(current_authority: borrow ProcessCurrent[current_process, Pro
         return 0;
     }
     if (number == AARCH64_NR_SETGROUPS) {
-        // Linux checks the size, then CAP_SETGID, then reads the list.
+        // Linux checks CAP_SETGID, then the size, then reads the list.
         // The list is read for EFAULT and not kept (getgroups stays empty).
         let size: usize = x0 & 0xFFFFFFFF;
-        if (size > LINUX_NGROUPS_MAX) { return LINUX_EINVAL; }
         if (privileged == false) { return LINUX_EPERM; }
+        if (size > LINUX_NGROUPS_MAX) { return LINUX_EINVAL; }
         if (size == 0) { return 0; }
         match user_range_check_read(current_authority, x1, size * 4) {
             UserReadRangeResult::Fault => { return LINUX_EFAULT; }
@@ -7590,13 +7602,17 @@ private fn syscall_syslog_with(slot: borrow SyscallSlot[0],
     if (action == LINUX_SYSLOG_ACTION_SIZE_BUFFER) {
         return SyscallAction::Resume(kernel_log_snapshot_capacity());
     }
-    if (action != LINUX_SYSLOG_ACTION_READ_ALL || requested == 0) {
+    // As Linux's do_syslog: the length is an int, and none is no error.
+    if (action != LINUX_SYSLOG_ACTION_READ_ALL || address == 0 ||
+        (requested & 0x80000000) != 0) {
         return SyscallAction::Resume(LINUX_EINVAL);
     }
+    let length: usize = requested & 0xFFFFFFFF;
+    if (length == 0) { return SyscallAction::Resume(0); }
     // One snapshot, so the guard stays from the build to the last copy.
     let snapshot = kernel_log_snapshot_take();
     let result: SyscallAction = syscall_syslog_copy(slot, current_authority, snapshot,
-                                                    address, requested);
+                                                    address, length);
     kernel_log_snapshot_give(snapshot);
     return result;
 }
@@ -13367,9 +13383,10 @@ private noinline fn syscall_clock_gettime(current_authority: borrow ProcessCurre
 
 private noinline fn syscall_sysinfo(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         info: usize) -> usize !{unsafe} {
-    // Linux aarch64 struct sysinfo. BusyBox ps consumes uptime; keep the
+    // struct sysinfo per user ABI. BusyBox ps consumes uptime; keep the
     // rest zero until a concrete consumer needs accounted values.
-    match user_range_check_write(current_authority, info, 112) {
+    match user_range_check_write(current_authority, info,
+                                 user_abi_sysinfo_bytes(user_abi_current())) {
         UserWriteRangeResult::Fault => {
             return LINUX_EFAULT;
         }
@@ -13380,7 +13397,7 @@ private noinline fn syscall_sysinfo(current_authority: borrow ProcessCurrent[pro
                 uptime = (counter_read() / frequency) as usize;
             }
             match user_write_join(user_zero_fill(current_authority, range),
-                                  user_write_u64(current_authority, range, 0, uptime as u64)) {
+                                  user_write_word(current_authority, range, 0, uptime)) {
                 UserWriteResult::Fault => { return LINUX_EFAULT; }
                 UserWriteResult::Written => {}
             }
@@ -13436,18 +13453,19 @@ fn syscall_sigprocmask(current_authority: borrow ProcessCurrent[current_process,
 
 private noinline fn syscall_sched_setaffinity(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         pid: usize, len: usize, user_mask_ptr: usize) -> usize !{unsafe} {
-    if (len < 8) { return LINUX_EINVAL; }
+    let mask_bytes: usize = user_abi_word_bytes(user_abi_current());
+    if (len < mask_bytes) { return LINUX_EINVAL; }
     let mut requested: usize = 0;
-    match user_range_check_read(current_authority, user_mask_ptr, 8) {
+    match user_range_check_read(current_authority, user_mask_ptr, mask_bytes) {
         UserReadRangeResult::Fault => {
             return LINUX_EFAULT;
         }
         UserReadRangeResult::Ok(mask_range) => {
-            let (mask_ok, mask_raw) = user_read_u64(mask_range, 0);
+            let (mask_ok, mask_raw) = user_read_word(mask_range, 0);
             if (mask_ok == false) {
                 return LINUX_EFAULT;
             }
-            requested = mask_raw as usize;
+            requested = mask_raw;
         }
     }
     let mut caller: ProcessCredentials = kernel_process_current_credentials();
@@ -14506,7 +14524,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     }
     if (number == AARCH64_NR_STATFS) {
         return syscall_finish_ext2_reader(ext2_reader, frame,
-            SyscallAction::Resume(syscall_statfs(ext2_reader, current_authority, x0, x1)),
+            SyscallAction::Resume(syscall_statfs(ext2_reader, current_authority, x0, x1, x2)),
             current_authority);
     }
     if (number == AARCH64_NR_SYSINFO) {
@@ -14679,11 +14697,13 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
     }
 
-    // GitHub issue #9: the affinity ABI. The kernel's mask is one 64-bit
-    // word, so cpusetsize is measured against 8 bytes, as Linux measures it
-    // against cpumask_size(). Bits past the first word name no CPU here.
+    // GitHub issue #9: the affinity ABI. The kernel's mask is one unsigned
+    // long of the user ABI, so cpusetsize is measured against that, as Linux
+    // measures it against cpumask_size(), which has one there for up to 64 CPUs
+    // (32 on rv32). Bits past the first word name no CPU here.
     if (number == AARCH64_NR_SCHED_GETAFFINITY) {
-        if (x1 < 8 || (x1 & 7) != 0) {
+        let mask_bytes: usize = user_abi_word_bytes(user_abi_current());
+        if (x1 < mask_bytes || x1 % mask_bytes != 0) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
         }
         match kernel_process_affinity_get(x0) {
@@ -14694,12 +14714,12 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
             }
             ProcessAffinityResult::Mask(mask) => {
-                match user_range_check_write(current_authority, x2, 8) {
+                match user_range_check_write(current_authority, x2, mask_bytes) {
                     UserWriteRangeResult::Fault => {
                         return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                     }
                     UserWriteRangeResult::Ok(mask_range) => {
-                        match user_write_u64(current_authority, mask_range, 0, mask as u64) {
+                        match user_write_word(current_authority, mask_range, 0, mask) {
                             UserWriteResult::Fault => {
                                 return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EFAULT), current_authority);
                             }
@@ -14707,7 +14727,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
                         }
                     }
                 }
-                return syscall_finish_current(frame, SyscallAction::Resume(8), current_authority);
+                return syscall_finish_current(frame, SyscallAction::Resume(mask_bytes), current_authority);
             }
         }
     }
