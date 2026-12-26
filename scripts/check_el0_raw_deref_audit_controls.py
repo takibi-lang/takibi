@@ -30,11 +30,13 @@ check(text.replace(EL0_CALL,
 check(text.replace("--facts $@.facts -o", "-o"), "must contain --facts")
 check(text.replace("--check-raw-deref el0 $@.facts/rawderef.tsv $@.facts/deps.d", "--verbose"), "must contain python3")
 check(text.replace("$(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) |", "$(TAKIBI) |"), "must depend")
+check(text.replace("-include $(KERNEL_RPI5_USER_PAYLOAD_TKB_O).facts/deps.d\n", ""),
+      "KERNEL_RPI5_USER_PAYLOAD_TKB_O must include its deps.d")
 check(text.replace("Makefile scripts/measure_trusted_base.py scripts/raw_deref_budget.tsv",
                    "Makefile scripts/measure_trusted_base.py"), "must contain scripts/raw_deref_budget.tsv")
 check(text.replace("$(LLD) -pie", "$(LLD)"), "no standalone EL0")
 
 report_pass("el0-raw-deref-audit controls",
             "the real recipes pass; bypassed compilation, missing audit, "
-            "gate, depfile or rebuild dependency, and empty coverage are refused",
+            "gate, depfile, its include or rebuild dependency, and empty coverage are refused",
             cases=CASES.ran)

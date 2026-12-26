@@ -2044,6 +2044,8 @@ endef
 $(KERNEL_RPI5_USER_PAYLOAD_TKB_O): $(KERNEL_RPI5_USER_PAYLOAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
 	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone maps_probe_alone thread_probe_alone thread_probe_run thread_signal_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone file_attribute_probe_alone descriptor_flags_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
 
+-include $(KERNEL_RPI5_USER_PAYLOAD_TKB_O).facts/deps.d
+
 $(KERNEL_RPI5_USER_PAYLOAD_ASM_O): $(KERNEL_RPI5_USER_PAYLOAD_ASM_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
 	$(record_inputs)
