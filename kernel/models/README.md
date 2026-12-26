@@ -1420,9 +1420,9 @@ found) and `Counted` (as many waiters answer 0 as the waker has taken off).
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `Enqueue`, `Read` | `syscall_futex_sleep`, `futex_queue`, `futex_unqueue` | on the queue first, then the word, and off again when it is another | the key: by address, or by physical address for a shared page -- irrelevant to `NoLostWake`: one word has one key while it is mapped; a fault of the read -- irrelevant to `Counted`: it leaves the queue as another word does | `5f74460b0c78` |
+| `Enqueue`, `Read` | `syscall_futex_sleep`, `futex_queue`, `futex_unqueue` | on the queue first, then the word, and off again when it is another | the key: by address, or by physical address for a shared page -- irrelevant to `NoLostWake`: one word has one key while it is mapped; a fault of the read -- irrelevant to `Counted`: it leaves the queue as another word does | `fac28e9c1191` |
 | `Sleep` | `kernel_process_futex_park`, `kernel_process_block_would_miss`, `futex_wait_woken` | the look at the queue is in the hold that publishes the sleep | the choice of the next process -- irrelevant to `NoLostWake`: it comes after | `daacddcc26b5` |
-| `Timeout`, `Answer` | `syscall_futex_sleep`, `futex_unqueue` | one hold takes the thread off and says whether it was on | a signal, which ends the wait as the deadline does -- irrelevant to `Counted`: the same hold decides | `2e38ed5309f0` |
+| `Timeout`, `Answer` | `syscall_futex_sleep`, `futex_unqueue` | one hold takes the thread off and says whether it was on | a signal, which ends the wait as the deadline does -- irrelevant to `Counted`: the same hold decides; the record's deadline, cleared there -- irrelevant to `Counted`: the thread runs, and only a Blocked one's deadline is read | `66d008c0d2b4` |
 | `Wake` | `futex_wake`, `futex_first`, `kernel_process_futex_wake` | the one that has waited longest is taken off and made to run in one hold | the bitset and the number to wake -- irrelevant to `NoLostWake`: a call with a number is that many wakes; requeue -- irrelevant to `Counted`: the thread stays on a queue and is taken off once | `b6bdf086a54e` |
 
 ## WorldStopRetry.tla -- the Busy/Partial retry, any initiator (#641)

@@ -5665,6 +5665,19 @@ private fn syscall_sigaction_write(
 // wait or arm the current process against the architectural generic counter.
 fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], timespec_address: usize, absolute: bool)
         -> SyscallDeadlineResult {
+    // A rerun, after a wake or a caught signal, goes on with the wait that is
+    // armed. It does not read the timespec again: another thread may have
+    // unmapped or changed it, and a refusal here would leave the armed
+    // deadline to the next wait.
+    let now: u64 = counter_read();
+    if (kernel_process_current_pending_block_reason(current_authority) ==
+            ProcessWaitReason::Deadline) {
+        if (now >= kernel_process_current_deadline_ticks(current_authority)) {
+            kernel_process_current_clear_deadline(current_authority);
+            return SyscallDeadlineResult::Ready;
+        }
+        return SyscallDeadlineResult::Block;
+    }
     if (timespec_address == 0) { return SyscallDeadlineResult::Invalid; }
     let mut seconds: u64 = 0;
     let mut nanoseconds: u64 = 0;
@@ -5685,15 +5698,6 @@ fn syscall_deadline_wait(current_authority: borrow ProcessCurrent[current_proces
     }
     if (nanoseconds >= 1000000000) {
         return SyscallDeadlineResult::Invalid;
-    }
-    let now: u64 = counter_read();
-    if (kernel_process_current_pending_block_reason(current_authority) ==
-            ProcessWaitReason::Deadline) {
-        if (now >= kernel_process_current_deadline_ticks(current_authority)) {
-            kernel_process_current_clear_deadline(current_authority);
-            return SyscallDeadlineResult::Ready;
-        }
-        return SyscallDeadlineResult::Block;
     }
     let frequency: u64 = counter_frequency();
     let whole_ticks: u64 = match u64_checked_mul(seconds, frequency) {
@@ -6671,6 +6675,12 @@ private fn syscall_ppoll_rewound(reader: borrow &mut SyscallExt2Reader, frame: M
             return syscall_finish_current(frame, SyscallAction::Unreachable, current_authority);
         }
         SyscallAction::Resume(value) => {
+            // A rerun that ends in an error (another thread has unmapped the
+            // array) has left the deadline that it armed before.
+            if (kernel_process_current_pending_block_reason(current_authority) ==
+                    ProcessWaitReason::Deadline) {
+                kernel_process_current_clear_deadline(current_authority);
+            }
             return syscall_finish_current(frame, SyscallAction::Resume(value), current_authority);
         }
         SyscallAction::Exit(status) => {
@@ -15537,7 +15547,9 @@ private fn syscall_futex_wait(current: sink ProcessCurrent[process, ProcessState
         match kernel_process_current_signal_interrupt(current) {
             ProcessSignalInterrupt::Missing => {}
             ProcessSignalInterrupt::Interrupt(interruption) => {
-                return syscall_signal_resume(current, entry, SignalEntry::Interrupted(interruption));
+                // futex_unqueue has dropped the wait's deadline.
+                let mut ended: SignalInterruption = { interruption.signum, interruption.flags, deadline };
+                return syscall_signal_resume(current, entry, SignalEntry::Interrupted(ended));
             }
         }
     }

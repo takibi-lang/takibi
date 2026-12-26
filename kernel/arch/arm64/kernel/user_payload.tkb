@@ -2411,6 +2411,7 @@ const ECHILD_RC: usize = 0xFFFFFFFFFFFFFFF6;
 const THREAD_NAME: usize = 6;
 const SI_TKILL: usize = 0xFFFFFFFA;
 const THREAD_BROKEN_PIPE: usize = 8;
+const THREAD_SIGNAL_WAITS: usize = 9;
 const SIGPIPE: usize = 13;
 
 private inline fn thread_word(address: usize) -> usize !{unsafe} {
@@ -2474,6 +2475,23 @@ fn thread_probe_run(block: usize) -> usize !{unsafe} {
         svc5(135, 0, set_at, 0, 8, 0);
         thread_put(block, THREAD_RESULT, svc5(64, thread_get(block, 72), block, 1, 0, 0));
         thread_put(block, 80, svc5(137, set_at, 0, ptr_of(now as *u8, 0), 8, 0));
+    } else if (operation == THREAD_SIGNAL_WAITS) {
+        // Each wait for a signal has no end of its own, and follows a futex
+        // wait that had one.
+        let mut set: [u8; 8];
+        payload_put_u64(set[0..<8], 1 << (SIGUSR1 - 1));
+        let set_at: usize = ptr_of(set as *u8, 0);
+        let mut time: [u8; 16];
+        payload_put_u64(time[0..<8], 0);
+        payload_put_u64(time[8..<16], 5000000);
+        let short: usize = ptr_of(time as *u8, 0);
+        let other: usize = shared + THREAD_WORD + 8;
+        svc5(135, 0, set_at, 0, 8, 0);
+        thread_put(block, 72, svc5(FUTEX_SYSCALL, other, FUTEX_WAIT_PRIVATE, 0, short, 0));
+        thread_put(block, THREAD_RESULT, svc5(137, set_at, 0, 0, 8, 0));
+        svc5(FUTEX_SYSCALL, other, FUTEX_WAIT_PRIVATE, 0, short, 0);
+        payload_put_u64(set[0..<8], 0);
+        thread_put(block, 80, svc5(133, set_at, 8, 0, 0, 0));
     } else if (operation == THREAD_NAME) {
         thread_put(block, THREAD_RESULT, svc5(167, 16, block + 80, 0, 0, 0));
         thread_put(block, 104, svc5(167, 15, block + 72, 0, 0, 0));
@@ -2679,6 +2697,18 @@ fn thread_signal_probe() !{unsafe} {
     fail_if(src_loc(), thread_get(shared, 0) != 0 || thread_get(shared + THREAD_BLOCK, 0) != 1);
     fail_if(src_loc(), thread_get(shared + THREAD_BLOCK, 16) != SI_TKILL ||
                        thread_get(shared + THREAD_BLOCK, 24) != my_pid);
+    // The end of a timed futex wait is not that of the next wait.
+    thread_put(shared, THREAD_RESULT, THREAD_COUNT);
+    let waiter: usize = thread_probe_start(shared, 0, THREAD_SIGNAL_WAITS);
+    thread_nap(60);
+    fail_if(src_loc(), svc5(131, my_pid, waiter, SIGUSR1, 0, 0) != 0);
+    while (thread_get(shared, THREAD_RESULT) == THREAD_COUNT) { thread_nap(1); }
+    thread_nap(60);
+    fail_if(src_loc(), svc5(131, my_pid, waiter, SIGUSR1, 0, 0) != 0);
+    thread_probe_join(shared, 0);
+    fail_if(src_loc(), thread_get(shared, 72) != ETIMEDOUT_RC);
+    fail_if(src_loc(), thread_get(shared, THREAD_RESULT) != SIGUSR1);
+    fail_if(src_loc(), thread_get(shared, 80) != EINTR_RC || thread_get(shared, 0) != 1);
     fail_if(src_loc(), svc5(130, first, SIGUSR1, 0, 0, 0) != ESRCH_RC);
     fail_if(src_loc(), svc5(131, my_pid + 1, my_pid, 0, 0, 0) != ESRCH_RC);
     fail_if(src_loc(), svc5(130, 0, 0, 0, 0, 0) != EINVAL_RC);
@@ -2718,7 +2748,7 @@ fn thread_signal_probe() !{unsafe} {
     fail_if(src_loc(), svc5(283, 3, 0, 0, 0, 0) != EINVAL_RC);
     fail_if(src_loc(), svc5(MUNMAP_SYSCALL, shared, THREAD_AREA, 0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace thread signals: tgkill ends one thread's wait with SI_TKILL, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, membarrier ok\n";
+        bs"userspace thread signals: tgkill ends one thread's wait with SI_TKILL, a timed futex wait leaves no deadline, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, membarrier ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

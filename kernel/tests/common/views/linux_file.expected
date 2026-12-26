@@ -16,7 +16,7 @@ userspace mmap region: 2 MiB MAP_SHARED shared across fork, 8 MiB MAP_PRIVATE ze
 userspace file mmap: private pages hold the file after close, zeros end its last page, a fixed mapping replaces a page, writes stay private, code runs, past the end EFAULT, refusals ok
 userspace maps: mprotect NONE, R and RW on parts, bytes kept, copies stay private and shared pages shared, a hole ENOMEM, hints and fixed shared mappings, a syscall grows the stack ok
 userspace threads: memory, descriptors and umask shared, tid, TLS and mask own, futex waits, times out, moves and wakes, a signal finds its thread, two wait for one child, exit_group ends all, the first thread may end first ok
-userspace thread signals: tgkill ends one thread's wait with SI_TKILL, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, membarrier ok
+userspace thread signals: tgkill ends one thread's wait with SI_TKILL, a timed futex wait leaves no deadline, SIGPIPE goes to the thread that wrote, tkill ESRCH and EINVAL, names of 15 bytes for each thread, membarrier ok
 userspace thread exit: the last thread ends the process, with the first one's status ok
 userspace mmap region limits: madvise unknown and MADV_REMOVE EINVAL, unmapped ENOMEM, over 224 MiB ENOMEM, shared and writable-executable file EINVAL ok
 userspace clocks: CLOCK_REALTIME and CLOCK_MONOTONIC advance across a 20 ms nanosleep, unknown clock EINVAL ok

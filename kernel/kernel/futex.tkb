@@ -72,13 +72,16 @@ fn futex_is_queued(current: borrow ProcessCurrent[process, ProcessState::Running
     return queued;
 }
 
-// The thread waits no more; answers what futex_is_queued would have.
+// The thread waits no more; answers what futex_is_queued would have. Every
+// futex_queue ends here, and the deadline that it set goes with it: a wait
+// for a signal takes the record's deadline as its own.
 fn futex_unqueue(current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool !{unsafe} {
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(
         guard, kernel_process_handle_of_current(current));
     let queued: bool = record.futex.queued;
     record.futex.queued = false;
+    record.deadline_ticks = 0;
     process_run_unlock(guard);
     return queued;
 }
