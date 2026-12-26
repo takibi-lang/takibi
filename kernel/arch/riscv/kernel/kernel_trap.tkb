@@ -51,7 +51,6 @@ use "kernel/kernel/syscall.tkb";
 use "kernel/kernel/tick.tkb";
 use "kernel/kernel/workload_profile.tkb";
 use "kernel/kernel/cpu_authority.tkb";
-use "kernel/printk/log.tkb";
 
 exception_entry riscv_trap_entry {
     frame: TrapFrame;
@@ -59,16 +58,6 @@ exception_entry riscv_trap_entry {
     stack_guard_shift: KERNEL_STACK_SHIFT;
     stack_guard_stack: overflow_stack_top;
     stack_guard_handler: riscv_stack_overflow;
-}
-
-// exception_evidence.tkb's hook: this hart stops for good, so it takes the
-// console as arm64's crash console does. The lock is only tried: the trap may
-// have come from inside it. If it is held, what is queued stays unsent.
-fn riscv_evidence_console() !{unsafe} {
-    match kernel_log_tx_stand_down_stopped(KERNEL_CONSOLE_PRIORITY_PANIC) {
-        KernelLogTxStandDown::Took(found) => {}
-        KernelLogTxStandDown::Outranked => {}
-    }
 }
 
 // The entry's stack guard calls this on this hart's overflow stack, with

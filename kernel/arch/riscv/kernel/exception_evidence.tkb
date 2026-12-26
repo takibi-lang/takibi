@@ -18,7 +18,7 @@
 // Each first calls riscv_evidence_console, which the image supplies: it ends
 // the queued log transmission (GitHub issue #2581), so that what was queued
 // goes out before the report and every later byte waits for the UART itself. The
-// kernel's is in kernel_trap.tkb; the harnesses, which have no log, have an
+// kernel's is in console.tkb; the harnesses, which have no log, have an
 // empty one.
 //
 // Current limitations (2026-12-26):
