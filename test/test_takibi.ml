@@ -37705,6 +37705,10 @@ let mint_tests =
       (fun mark -> "private linear view PreemptCountZero;
         fn end2137(p: sink PreemptCountZero) {}
         fn f() !{unsafe} { end2137(" ^ mark "view PreemptCountZero" ^ "); }");
+    "a token of an owned_by field", "'Slot'", "a slot of an `owned_by` field",
+      (fun mark -> owned_by_fixture ^ "fn take2137() -> Slot[0] !{unsafe} {
+          let mut s: Slot[0] = " ^ mark "{ 1 }" ^ "; return s; }
+        fn f() {}");
     "a token that lends a record", "'Current2137'", "'record2137' lends memory",
       (fun mark -> "struct Record2137 { value: AtomicWord; }
         let mut record_2137: Record2137;
@@ -43121,6 +43125,13 @@ let token_consumer =
 let protocol_value_tests = [
   Alcotest.test_case "action token: private linear confirmation is consumed" `Quick
     (fun () -> ignore (infer_sealed ~codegen:true ~proto:token_protocol ~use:token_consumer ()));
+  Alcotest.test_case "action token: making one needs unsafe (#2137)" `Quick
+    (valued_refused ~proto:(replace_once ~sub:"unsafe { { 1 } }" ~by:"{ 1 }" token_protocol
+          |> replace_once ~sub:"let mut space: usize = 1;" ~by:"let mut space: AtomicWord;"
+          |> replace_once ~sub:"if (space > 0)" ~by:"if (atomic_word_load(&space) > 0)"
+          |> fun proto -> atomic_word_fixture ^ proto)
+       ~use:token_consumer
+       "making a 'ResetConfirmation' from nothing needs `unsafe`: it is an authority, because protocol 'Ring' takes it as evidence");
   Alcotest.test_case "action token: a second consumption is refused" `Quick
     (valued_refused ~proto:token_protocol
        ~use:(replace_once ~sub:"let h = Ring_halt(u, c);"
