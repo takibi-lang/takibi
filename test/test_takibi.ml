@@ -6774,7 +6774,7 @@ fn ordinary() -> usize {
   Alcotest.test_case "raw deref audit lists *io and aligned pointers by kind" `Quick
     (fun () ->
       ignore (infer
-        "fn device(register: *io u32) -> u32 { return *register; }
+        "fn device(register: *io u32) -> u32 !{unsafe} { return unsafe { *register }; }
          fn aligned(word: *align(8) u64) -> u64 !{unsafe} { return unsafe { *word }; }");
       let summary = List.map (fun site ->
         (site.Type_inf.raw_function, site.Type_inf.raw_pointer))
@@ -10903,7 +10903,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
   (* -- Type inference for io-qualified types -------------------------------------------- *)
 
   Alcotest.test_case "deref *io i32 param yields i32" `Quick (fun () ->
-    let pt = infer "fn f(p: *io i32) i32 { return *p; }" in
+    let pt = infer "fn f(p: *io i32) -> i32 !{unsafe} { return unsafe { *p }; }" in
     let fi = Types.StringMap.find "f" pt.Types.functions in
     Alcotest.check type_t "return type is i32" Ast.TypeI32 fi.Types.ret_type
   );
@@ -11479,7 +11479,7 @@ fn entry() !{locks, unsafe} { run(safe); run(conflict); }|});
        "struct packed Used align(2) { idx: u16; }
         fn used_idx_get(queue_mem: *u8) -> u16 !{unsafe} {
             let used: *io Used = unsafe { (queue_mem + 4096) as *io Used };
-            return used.idx;
+            return unsafe { used.idx };
         }");
 
   (* GitHub issue #328: check_kinded_ptr_cast_needs_unsafe (affine/linear
@@ -19641,11 +19641,11 @@ linear struct Owner746b[page: usize] {
     (fun () ->
       ignore (gen_codegen
         "io struct GicDist7s { ctlr: u32 at 0x0; isenabler: [u32; 32] at 0x100; }
-         fn read7s(r: *GicDist7s, i: {0..<32 as usize}) -> u32 {
-           return r.isenabler[i];
+         fn read7s(r: *GicDist7s, i: {0..<32 as usize}) -> u32 !{unsafe} {
+           return unsafe { r.isenabler[i] };
          }
-         fn write7s(r: *GicDist7s, i: {0..<32 as usize}, v: u32) {
-           r.isenabler[i] = v;
+         fn write7s(r: *GicDist7s, i: {0..<32 as usize}, v: u32) !{unsafe} {
+           unsafe { r.isenabler[i] = v; }
          }
          fn main() -> i32 { return 0; }");
       let ir = Llvm.string_of_llmodule !Llvm_gen.the_module in
@@ -22256,8 +22256,8 @@ let codegen_tests = [
     (fun () ->
        let _ = gen_codegen
          "struct CodegenIoReg { value: u32; }
-          fn codegen_io_indexed_store(p: *io CodegenIoReg, i: isize) {
-            p[i].value = 1 as u32;
+          fn codegen_io_indexed_store(p: *io CodegenIoReg, i: isize) !{unsafe} {
+            unsafe { p[i].value = 1 as u32; }
           }"
        in
        match Hashtbl.find_opt Llvm_gen.functions "codegen_io_indexed_store" with
@@ -32724,8 +32724,8 @@ fn check() {
             noinline fn wr(p: *align(16) {1..<9 as u8}) !{unsafe} { unsafe { *p = 3; } }
             noinline fn wsum(p: *align(16) u8, v: u8) !{unsafe} { unsafe { *(p + 16) = v; } }
             noinline fn wat(p: *u8 @ l, v: u8) !{unsafe} { unsafe { *p = v; } }
-            noinline fn wio(p: *align(16) io u32) { *p = 1; *p = 2; *p = 3; }
-            noinline fn wio8(p: *align(16) io u8, v: u8) { *p = v; }"
+            noinline fn wio(p: *align(16) io u32) !{unsafe} { unsafe { *p = 1; *p = 2; *p = 3; } }
+            noinline fn wio8(p: *align(16) io u8, v: u8) !{unsafe} { unsafe { *p = v; } }"
            ["wu8", ["store i8 %trunc"]; "wi8", ["store i8 %trunc"];
             "wu16", ["store i16 %trunc"]; "wbe", ["store i16 "];
             "wr", ["store i8 3,"]; "wsum", ["store i8 %trunc"];
@@ -32737,7 +32737,7 @@ fn check() {
            "noinline fn ru8(p: *align(16) u8) -> u8 !{unsafe} { return unsafe { *p }; }
             noinline fn ri16(p: *align(16) i16) -> i16 !{unsafe} { return unsafe { *p }; }
             noinline fn rat(p: *i16 @ l) -> i16 !{unsafe} { return unsafe { *p }; }
-            noinline fn rio(p: *align(16) io u32) -> bool { return *p == 3; }"
+            noinline fn rio(p: *align(16) io u32) -> bool !{unsafe} { return unsafe { *p } == 3; }"
            ["ru8", ["load i8,"; "zext i8"]; "ri16", ["load i16,"; "sext i16"];
             "rat", ["load i16,"; "sext i16"]; "rio", ["load volatile i32,"]])
          ["x86_64-pc-linux-gnu"; "aarch64-none-elf"; "riscv32-unknown-none-elf"]);
@@ -34336,7 +34336,7 @@ fn location_read_16(p: *LocationCell(u16)) -> u8 { return location_read(p); }
     "generic inference through a *io T (TypeIo) parameter (issue #322)"
     `Quick
     (expect_codegen_ok
-       "fn inner322io(T: type, p: *io T) -> T { return *p; }
+       "fn inner322io(T: type, p: *io T) -> T !{unsafe} { return unsafe { *p }; }
         fn outer322io(p: *io u32) -> u32 {
           return inner322io(p);
         }");
@@ -37395,8 +37395,13 @@ let raw_read_tests =
       m.a = r.a + m.inn.x;
       if (s.len > 0 && s[0] == 1) { return r.rows[1].x; }
       return (*r).a + s.len; }";
-  accepted "read: a register has rules of its own" "fn f(p: *io u32, r: *Regs, d: *Dev) -> u32 {
-      return *p + p[1] + r.ctrl + d.status; }";
+  accepted "read: a register in unsafe" "fn f(p: *io u32, r: *Regs, d: *Dev) -> u32 !{unsafe} {
+      return unsafe { *p } + unsafe { p[1] } + unsafe { r.ctrl } + unsafe { d.status }; }";
+  refused "read: a register behind *io" "fn f(p: *io u32) -> u32 { return *p; }";
+  refused "read: a register at an index" "fn f(p: *io u32) -> u32 { return p[1]; }";
+  refused "read: a register of an io struct" "fn f(r: *Regs) -> u32 { return r.ctrl; }";
+  refused "read: an io field of a plain struct" "fn f(d: *Dev) -> u32 { return d.status; }";
+  accepted "read: the address of a register" "fn f(r: *Regs) -> usize { return &r.ctrl as usize; }";
   accepted "read: an atomic operation" "fn f(p: *Word) -> usize { return atomic_word_load(&p.count); }";
   accepted "read: the caller of a marked reader"
     "fn get(p: *usize) -> usize !{unsafe} { return unsafe { *p }; }
@@ -37477,8 +37482,17 @@ let raw_write_tests =
       let mut v: S; zero_fill(&v); zero_fill(r); zero_fill(&r.inn); zero_fill(b);
       let mut a: [u8; 4]; zero_fill(a); zero_fill(r.arr); }";
   refused "zero_fill of an array field of a pointee" "fn f(p: *S) { zero_fill(p.arr); }";
-  accepted "a register has rules of its own" "fn f(p: *io u32, r: *Regs) {
-      *p = 1; p[1] = 2; r.ctrl = 1; r.ctrl |= 2; }";
+  accepted "a register has rules of its own" "fn f(p: *io u32, r: *Regs) !{unsafe} {
+      unsafe { *p = 1; p[1] = 2; r.ctrl = 1; r.ctrl |= 2; } }";
+  Alcotest.test_case "a register behind a raw pointer needs the mark" `Quick (fun () ->
+    List.iter (fun (what, f) ->
+      expect_type_error what ("io struct Regs { ctrl: u32 at 0; } " ^ f) ())
+      [ "writing a register through the raw pointer type *io u32 needs `unsafe`",
+        "fn f(p: *io u32) { *p = 1; }";
+        "writing a register through the raw pointer type *io u32",
+        "fn f(p: *io u32) { p[1] = 1; }";
+        message, "fn f(r: *Regs) { r.ctrl = 1; }";
+        message, "fn f(r: *Regs) { r.ctrl |= 1; }" ]);
   Alcotest.test_case "each mark is needed" `Quick (fun () ->
     ignore (gen_codegen (program "fn f(p: *S) !{unsafe} {
       unsafe { p.inn.x = 5; zero_fill(p); } unsafe { p.arr[0] = 1; } }"));
@@ -45722,16 +45736,16 @@ let register_word_tests =
       let regs = word ^ "struct Other { private bits: u32; }
           io struct Regs { w: Word at 0x0; } " in
       expect_type_error "cannot use integer literal 5"
-        (regs ^ "fn f(r: *Regs) { r.w = 5; }") ();
+        (regs ^ "fn f(r: *Regs) !{unsafe} { unsafe { r.w = 5; } }") ();
       expect_type_error "mismatch"
-        (regs ^ "fn f(r: *Regs, o: Other) { r.w = o; }") ());
+        (regs ^ "fn f(r: *Regs, o: Other) !{unsafe} { unsafe { r.w = o; } }") ());
     case "a register word is volatile in LLVM: no store and no load is dropped" (fun () ->
       List.iter (fun triple -> with_codegen_target triple (fun () ->
         expect_codegen_ok (word ^
           "io struct Regs { a: u32 at 0x0; w: Word at 0x4; }
-           noinline fn twice(r: *Regs, w: Word) { r.w = w; r.w = w; }
-           noinline fn drop_one(r: *Regs) -> Word {
-             let mut first: Word = r.w; let mut second: Word = r.w; return second; }") ();
+           noinline fn twice(r: *Regs, w: Word) !{unsafe} { unsafe { r.w = w; r.w = w; } }
+           noinline fn drop_one(r: *Regs) -> Word !{unsafe} {
+             let mut first: Word = unsafe { r.w }; let mut second: Word = unsafe { r.w }; return second; }") ();
         let count name access =
           match Llvm.lookup_function name !Llvm_gen.the_module with
           | None -> Alcotest.failf "no function %s" name
@@ -49617,7 +49631,7 @@ struct Held { s: io Sub; k: u32; }
       volatile "#2525: a branded struct" 4
         "fn f(p: *io Branded[n]) !{unsafe} { unsafe { p.x = 1; p.x = 2; p.s.a = 1; p.s.a = 2; } }";
       volatile "#2525: a pointer with a place" 2
-        "fn f(p: *io G @ l) { p.dr = 1; p.s.a = 2; }";
+        "fn f(p: *io G @ l) !{unsafe} { unsafe { p.dr = 1; p.s.a = 2; } }";
       volatile "#2525: a struct element is copied out" 1
         "fn f(p: *io G) -> u32 !{unsafe} { let mut z: Sub = unsafe { p.subs[1] }; return z.a; }";
       volatile "#2525: an enum element" 1
@@ -53159,9 +53173,9 @@ let packed_alignment_tests =
     refused "an io field that align(N) does not cover" "at offset 2 needs 4-byte"
       "struct packed R align(4) { t: u16; w: io u32; }";
     refused "a field through *io" "a volatile (`io`) access needs 4-byte"
-      "fn f(r: *io H) -> u32 { return r.w; }";
+      "fn f(r: *io H) -> u32 !{unsafe} { return unsafe { r.w }; }";
     refused "a store through *io" "a volatile (`io`) access needs 4-byte"
-      "fn f(r: *io H) { r.w = 1; }";
+      "fn f(r: *io H) !{unsafe} { unsafe { r.w = 1; } }";
     refused "an io field of a plain struct in a packed one"
       "a volatile (`io`) access needs 4-byte"
       "struct Reg { v: io u32; }\nstruct packed R { t: u8; reg: Reg; }\n\
@@ -53177,7 +53191,7 @@ let packed_alignment_tests =
       "struct packed R align(4) { w: io u32; t: io u8; }\n\
        fn f(r: &mut R) -> u32 { r.t = 1; return r.w; }\n\
        struct packed B { a: u8; b: io u8; }\nfn k(b: &B) -> u8 { return b.b; }\n\
-       fn m(x: *io A) -> u32 { return x.w; }";
+       fn m(x: *io A) -> u32 !{unsafe} { return unsafe { x.w }; }";
   ]
 
 

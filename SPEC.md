@@ -5216,6 +5216,7 @@ project's usual practice.
 - `io T` is a volatile-qualified *value* type (same LLVM representation
   as `T`). `*io T` (`= TypePtr(TypeIo T)`) is a volatile pointer.
 - `*p` where `p: *io T` is a volatile load; `*p = v` is a volatile store.
+  Each needs `unsafe` ("unsafe { ... }" below).
   The same holds for `p: *align(N) io T` and for `p: *io T @ place`.
 - `*p` where `p: *T` (regular pointer) is non-volatile (LLVM may
   optimize/reorder/eliminate it).
@@ -7492,9 +7493,9 @@ Currently gates these categories:
   reached through a `&mut T`, a slice or a variable, for `zero_fill(&v)` of
   such a place, nor for `guarded_ref(g, p.f) = v`, where the guard is the
   evidence. An `AtomicWord` keeps its operations without a mark: it is the
-  type for a word that changes while shared. Registers (`*io T`, `io struct`)
-  keep the rules below. Like any `unsafe`, the mark also covers an index
-  inside it whose bounds are not proved, so keep such an index out of it.
+  type for a word that changes while shared. Like any `unsafe`, the
+  mark also covers an index inside it whose bounds are not proved, so keep
+  such an index out of it.
 - A read through a raw pointer `*T` or `*align(N) T` (GitHub issue #2137):
   `*p`, `p.f`, `p[i]`, a part at any depth such as `p.rows[i].f`, the length of
   a slice behind `p`, a `match` on such a place, and the source of
@@ -7502,9 +7503,8 @@ Currently gates these categories:
   live, initialized storage. The rule holds in inline functions, in each
   instance of a generic function and for a pointer with an identity
   (`*T @ i`). An address reads nothing and needs no mark: `&p.f` or an array
-  field as a raw pointer. Neither does `guarded_ref(g, p.f)`, an operation of
-  an `AtomicWord` behind `p`, or a register (`*io T`, an `io` field, an
-  `io struct`). The function that holds the mark declares `!{unsafe}`; its
+  field as a raw pointer. Neither does `guarded_ref(g, p.f)` or an
+  operation of an `AtomicWord` behind `p`. The function that holds the mark declares `!{unsafe}`; its
   callers do not. The mark covers the place it names, so
   `(unsafe { *p }).f` is one read inside it. As for a write, an unproved index
   inside the mark loses its check. Take a `&T`, a value or a slice instead
@@ -7516,6 +7516,11 @@ Currently gates these categories:
       return unsafe { *(address as *u32) };
   }
   ```
+- A read or a write of a register through a raw pointer, `*io T`, an `io` field
+  or an `io struct` behind a `*T` (GitHub issue #2137). The pointer does not
+  show that its number is the address of that register, and an access can
+  change the device. A register behind an `IoHandle` needs no mark, and an
+  `io` variable needs none when it is named and not reached by a pointer.
 - Making an authority from nothing (GitHub issue #2137); see "Making an
   authority" below.
 - A cast of a shared reference to a raw pointer, `r as *T` for `r: &T` (GitHub
@@ -7596,12 +7601,7 @@ An integer, a `bool` or a pointer cannot be cast to a function pointer, a
 variant, an array or a struct at all, inside `unsafe` either (GitHub issue
 #2038). A function pointer comes from a function's name.
 
-The compiler does **not** yet ask for `unsafe` on an access through an `*io T`.
-It still carries the obligations of
-[docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and #2137 makes
-`unsafe` required there. Until then `unsafe` around such an access is accepted
-and never reported as unnecessary, so code can be marked before the rule.
-Pointer arithmetic alone needs none and will not.
+Pointer arithmetic alone needs no mark and will not.
 
 `unsafe` is also not extended to an exhaustive enum's runtime variant check
 (the latter is deliberately left checked: skipping it risks LLVM

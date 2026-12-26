@@ -1193,6 +1193,11 @@ condition below applies, and reports the land afterwards.
   too. It is no keyword. Rejected: an attribute before the item,
   `#[outlives_guard]`, as `#[test_only]`; it stands apart from the type and reads
   as a note to the build. [active] #2140
+- 2026-12-26 #2137 (maintainer, option A): an access through `*io T` needs
+  `unsafe`, reads and writes together, as an access through `*T` does. The
+  number in the pointer is a claim that no type checks, and a read can change
+  the device too. An `IoHandle` stays the way without a mark. Rejected: a mark
+  on writes only, and no mark. [active] #2137
 - 2026-12-24 #2481 byte views of padded structs (maintainer): refused through a
   raw pointer, of a slice element and of a global, as through a reference
   (#2416). `unsafe` does not lift it; views that are only written stay

@@ -43,7 +43,8 @@ const DEBUG_ABI_KEY_STEP: u64 = 0x100000000;
 
 fn debug_abi_putc(c: u8) !{unsafe} {
     let data: *io u32 = unsafe { DEBUG_ABI_UART as *io u32 };
-    *data = c as u32;
+    // The data register of the test board's UART.
+    unsafe { *data = c as u32; }
 }
 
 // String literals are NUL-terminated byte pointers.
@@ -58,7 +59,8 @@ fn debug_abi_puts(text: *u8) !{unsafe} {
 // Bit 31 of UARTFR is reserved and reads as zero; the compiler cannot know.
 fn debug_abi_seed() -> u64 !{unsafe} {
     let flags: *io u32 = unsafe { (DEBUG_ABI_UART + 0x18) as *io u32 };
-    return (*flags >> 31) as u64;
+    // The flag register of the same UART.
+    return (unsafe { *flags } >> 31) as u64;
 }
 
 noinline fn debug_abi_direct(key: u64) -> DebugAbiDirect {

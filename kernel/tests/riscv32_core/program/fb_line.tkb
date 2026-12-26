@@ -20,24 +20,32 @@ fn line_copy(to: usize, line: borrow []const u8) !{unsafe} {
     if (to % 4 == 0 && words as usize % 4 == 0) {
         while (bytes - at >= 16) {
             let k: isize = (at / 4) as isize;
-            let a: u32 = words[k];
-            let b: u32 = words[k + 1];
-            let c: u32 = words[k + 2];
-            let d: u32 = words[k + 3];
+            // Four words of `line`: 16 bytes of it are left.
+            let a: u32 = unsafe { words[k] };
+            let b: u32 = unsafe { words[k + 1] };
+            let c: u32 = unsafe { words[k + 2] };
+            let d: u32 = unsafe { words[k + 3] };
             let target: *io u32 = word_ref(to + at);
-            target[0] = a;
-            target[1] = b;
-            target[2] = c;
-            target[3] = d;
+            // The caller's screen is as long as the line.
+            unsafe {
+                target[0] = a;
+                target[1] = b;
+                target[2] = c;
+                target[3] = d;
+            }
             at = at + 16;
         }
         while (bytes - at >= 4) {
-            *word_ref(to + at) = words[(at / 4) as isize];
+            // As above, one word.
+            let word: u32 = unsafe { words[(at / 4) as isize] };
+            unsafe { *word_ref(to + at) = word; }
             at = at + 4;
         }
     }
     while (at < bytes) {
-        *byte_ref(to + at) = line[at];
+        let byte: u8 = line[at];
+        // The caller's screen is as long as the line.
+        unsafe { *byte_ref(to + at) = byte; }
         at = at + 1;
     }
 }
@@ -49,7 +57,8 @@ fn line_sum(from: usize, bytes: usize, sum: u32) -> u32 !{unsafe} {
     let mut at: usize = 0;
     if (from % 4 == 0) {
         while (bytes - at >= 4) {
-            let word: u32 = *word_ref(from + at);
+            // The caller names bytes of the screen that hold a line.
+            let word: u32 = unsafe { *word_ref(from + at) };
             total = total * 31 + (word & 0xFF) + 1;
             total = total * 31 + ((word >> 8) & 0xFF) + 1;
             total = total * 31 + ((word >> 16) & 0xFF) + 1;
@@ -58,7 +67,9 @@ fn line_sum(from: usize, bytes: usize, sum: u32) -> u32 !{unsafe} {
         }
     }
     while (at < bytes) {
-        total = total * 31 + (*byte_ref(from + at) as u32) + 1;
+        // The same bytes.
+        let byte: u8 = unsafe { *byte_ref(from + at) };
+        total = total * 31 + (byte as u32) + 1;
         at = at + 1;
     }
     return total;

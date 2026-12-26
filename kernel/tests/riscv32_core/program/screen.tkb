@@ -50,18 +50,36 @@ private fn fb0_screen(fd: usize) -> ScreenOpen !{unsafe} {
     return ScreenOpen::Opened(screen);
 }
 
+// What the device says of itself.
+struct FbRegsSeen {
+    id: u32;
+    format: u32;
+    base: u32;
+    width: u32;
+    height: u32;
+    stride: u32;
+    size: u32;
+}
+
 private fn mem_screen(fd: usize) -> ScreenOpen !{unsafe} {
     let registers: usize = fb_map(fd, PAGE_BYTES, PROT_READ_WRITE, FB_REGS_BASE / PAGE_BYTES);
     if (registers % PAGE_BYTES != 0) { return ScreenOpen::NotMapped; }
     let device: *io FbRegs = registers_at(registers);
-    if (device.id != FB_ID || device.format != FB_FORMAT_INDEXED4_LE ||
-        device.base as usize != FB_MEM_BASE) {
+    // The page that /dev/mem mapped just above. It is in the mapping whatever
+    // device is there, and these registers have no side effect; the id says
+    // whether it is the contract's.
+    let mut seen: FbRegsSeen = unsafe { {
+        device.id, device.format, device.base,
+        device.width, device.height, device.stride, device.size
+    } };
+    if (seen.id != FB_ID || seen.format != FB_FORMAT_INDEXED4_LE ||
+        seen.base as usize != FB_MEM_BASE) {
         return ScreenOpen::Unknown;
     }
-    let width: usize = device.width as usize;
-    let height: usize = device.height as usize;
-    let line: usize = device.stride as usize;
-    let bytes: usize = device.size as usize;
+    let width: usize = seen.width as usize;
+    let height: usize = seen.height as usize;
+    let line: usize = seen.stride as usize;
+    let bytes: usize = seen.size as usize;
     let depth: usize = 4;
     // With these bounds no product here or in the viewer can wrap.
     if (width == 0 || width > 4096 || height == 0 || height > 4096 || line > 2048 ||
@@ -88,13 +106,16 @@ fn screen_open() -> ScreenOpen !{unsafe} {
 fn screen_colours_set(screen: Screen, colours: borrow [const u32; 16..]) -> bool !{unsafe} {
     if (screen.registers == 0) { return fb_colours_set(screen.fd, colours); }
     let device: *io FbRegs = registers_at(screen.registers);
+    // mem_screen mapped the contract's registers there and read their id, and the
+    // mapping stays. The palette and the control register take
+    // a write at any time.
     let mut same: bool = true;
     for k: usize in 0..<FB_PALETTE_ENTRIES {
         let rgb: u32 = colours[k];
-        device.palette[k] = rgb;
-        if (device.palette[k] != rgb) { same = false; }
+        unsafe { device.palette[k] = rgb; }
+        if (unsafe { device.palette[k] } != rgb) { same = false; }
     }
     // The device starts with its output off, and nobody else turns it on.
-    device.ctrl = FB_CTRL_ENABLE_MASK;
+    unsafe { device.ctrl = FB_CTRL_ENABLE_MASK; }
     return same;
 }

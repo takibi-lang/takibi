@@ -98,8 +98,10 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
                 let device: *io u32 = unsafe {
                     (transport.base + 0x08) as *io u32
                 };
-                if (*magic == 0x74726976) {
-                    if (*device == 1) {
+                // Two identity registers of the window that the device tree names;
+                // reading one changes nothing in the device.
+                if (unsafe { *magic } == 0x74726976) {
+                    if (unsafe { *device } == 1) {
                         if (net_found) {
                             return QemuVirtioDtbResult::Invalid;
                         }
@@ -115,7 +117,7 @@ fn qemu_virtio_apply_boot_dtb(phase: borrow BootPhase[boot], dtb: usize)
                         boot_once_set(&virtio_net_gic_intid, phase,
                                       transport.interrupt.intid as i32);
                         net_found = true;
-                    } else if (*device == 2) {
+                    } else if (unsafe { *device } == 2) {
                         if (block_found) {
                             return QemuVirtioDtbResult::Invalid;
                         }

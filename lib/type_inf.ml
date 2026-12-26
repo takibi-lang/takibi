@@ -9680,39 +9680,22 @@ and check_raw_write_needs_unsafe loc (raw : ty option) =
   match raw with
   | None -> ()
   | Some _ when !unsafe_depth > 0 -> note_type_checker_unsafe_use ()
+  | Some ty when is_io_pointer_ty (strip_singleton ty) ->
+      raise (TypeError (loc, Printf.sprintf
+        "writing a register through the raw pointer type %s needs `unsafe`: \
+         nothing shows that it is the address of that register, or that the \
+         device may take the write now. Instead, go through an IoHandle, or \
+         write `unsafe { ... }` and say why (GitHub issue #2137)" (to_string ty)))
   | Some ty -> raise (TypeError (loc, Printf.sprintf
       "writing through the raw pointer type %s asserts live storage that the \
        program may change, with no evidence; write `unsafe { ... }` to mark the write, or reach the place \
        through a `&mut T` or a slice (GitHub issue #2158)"
       (to_string ty)))
 
-(* The same for the place [e]. A register has rules of its own: `*io T` is
-   made in `unsafe` only. *)
+(* The same for the place [e], a register too: what is behind a `*io T` is the
+   device's, and its author says that the address is one of its registers. *)
 and check_place_write_needs_unsafe senv eenv tyenv fenv loc (e : Ast.expr) =
-  match raw_pointer_behind_place senv eenv tyenv fenv e with
-  | None -> ()
-  | Some _ as raw ->
-      let is_io ty = match repr ty with TIo _ -> true | _ -> false in
-      (* The type of [e] from its base: to infer [e] would record a read. *)
-      let holds_register () = match e.desc with
-        | FieldGet (base, field) ->
-            (match struct_instance (infer_expr senv eenv tyenv fenv base) with
-             | Some (name, _) ->
-                 (match StringMap.find_opt name senv with
-                  | Some (fields, _, _) ->
-                      (match List.assoc_opt field fields with
-                       | Some (Ast.TypeIo _) -> true
-                       | _ -> false)
-                  | None -> false)
-             | None -> false)
-        | Index (base, _) ->
-            (match repr (place_undecayed_type senv eenv tyenv fenv base) with
-             | TArray (t, _) | TPtr t | TAlignedPtr (_, t) -> is_io t
-             | _ -> false)
-        | _ -> false in
-      let register = io_behind_place senv eenv tyenv fenv e <> None
-                     || holds_register () in
-      if not register then check_raw_write_needs_unsafe loc raw
+  check_raw_write_needs_unsafe loc (raw_pointer_behind_place senv eenv tyenv fenv e)
 
 (* The same for a built-in that writes what its argument [arg] points to.
    `&place` and an array as the argument are raw pointers only by their type,
@@ -9726,7 +9709,7 @@ and check_pointee_write_needs_unsafe senv eenv tyenv fenv (arg : Ast.expr) ty =
       check_place_write_needs_unsafe senv eenv tyenv fenv arg.loc place
   | (Var _ | FieldGet _), _ when is_array () ->
       check_place_write_needs_unsafe senv eenv tyenv fenv arg.loc arg
-  | _, (TPtr _ | TAlignedPtr _) when not (is_io_pointer_ty (strip_singleton ty)) ->
+  | _, (TPtr _ | TAlignedPtr _) ->
       check_raw_write_needs_unsafe arg.loc (Some ty)
   | _ when shared_referent ty <> None ->
       raise (TypeError (arg.loc, Printf.sprintf

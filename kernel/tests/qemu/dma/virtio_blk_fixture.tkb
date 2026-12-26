@@ -55,7 +55,8 @@ fn dma_fixture_ring(address: usize) -> *io VirtqUsedRing !{unsafe} {
     return unsafe { address as *io VirtqUsedRing };
 }
 fn dma_fixture_ring_idx(address: usize) -> VirtioRingIndex !{unsafe} {
-    return dma_fixture_ring(address).idx;
+    // The driver wrote this address to its queue registers.
+    return unsafe { dma_fixture_ring(address).idx };
 }
 let mut dma_fixture_net_avail: [AtomicWord; 2];
 fn virtio_fixture_note_avail(queue: {0..<2 as usize}) {
@@ -69,10 +70,11 @@ fn virtio_fixture_avail_idx(queue: {0..<2 as usize}) -> VirtioRingIndex !{unsafe
 fn dma_fixture_publish_used(used: *io VirtqUsedRing, index: VirtioRingIndex,
                             written: u32) !{unsafe} {
     let slot: {0..<8 as usize} = ((index as u16) as usize) % 8;
-    used.ring[slot].id = 0;
-    used.ring[slot].len = written;
+    // The used ring of a queue that the driver set up; the device side writes it.
+    unsafe { used.ring[slot].id = 0; }
+    unsafe { used.ring[slot].len = written; }
     dma_publish();
-    used.idx = virtio_ring_index_next(index);
+    unsafe { used.idx = virtio_ring_index_next(index); }
 }
 
 // This simulates the device side only, including status publication before
@@ -88,7 +90,8 @@ fn dma_fixture_notify() !{unsafe} {
         let status: *io u8 = unsafe { descs[2].addr as *io u8 };
         let mut response: u8 = 0;
         if (mode == 0) { response = 1; }
-        *status = response;
+        // The status byte of the request, which the device writes.
+        unsafe { *status = response; }
         let used_address: usize = dma_fixture_register_address(
             dma_fixture_registers.queue_device_low, dma_fixture_registers.queue_device_high);
         let used: *io VirtqUsedRing = dma_fixture_ring(used_address);
