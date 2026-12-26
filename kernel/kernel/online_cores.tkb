@@ -14,6 +14,7 @@
 // - riscv32 has no secondary bring-up yet (#1841 plan slice 8), so on that
 //   target the prefix stays at its reset value.
 
+use "kernel/arch/@/kernel/barrier.tkb";
 use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 
@@ -91,6 +92,14 @@ fn kernel_tick_count_of(core: {0..<KERNEL_MAX_CORES as usize}) -> usize
 
 // GitHub issue #932: count one tick for `core`. kernel_tick_note (the
 // arch file, which knows this core's id) is the only caller.
-fn kernel_tick_note_core(core: {0..<KERNEL_MAX_CORES as usize}) {
+//
+// The barriers are membarrier's (syscall_membarrier; models/litmus/README.md):
+// an exception entry orders no memory access, on Arm or on RISC-V. The first
+// one puts what the core did before the tick before the count, the second one
+// what it does afterwards behind it. Cost: two DSB ISH for each tick of each
+// core, 64 times a second.
+noinline fn kernel_tick_note_core(core: {0..<KERNEL_MAX_CORES as usize}) {
+    memory_barrier_full();
     let previous: usize = atomic_word_fetch_add(&secondary_tick_count[core], 1);
+    memory_barrier_full();
 }

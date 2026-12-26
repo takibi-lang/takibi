@@ -13558,9 +13558,11 @@ private noinline fn syscall_prctl(current: borrow ProcessCurrent[process, Proces
     }
 }
 
-// membarrier(2), GitHub issue #2375. Every other CPU has gone through an
-// exception, which orders its memory accesses, once its tick has been counted
-// again; so the caller sleeps until each has, a tick or two.
+// membarrier(2), GitHub issue #2375. A tick has a full barrier on each side of
+// its count (kernel_tick_note_core), so every other CPU has gone through one
+// once its tick has been counted again; the caller sleeps until each has, a
+// tick or two. Its own barriers stand before the first look at the counts and
+// after the last one.
 //
 // Current limitations: Linux sends an interrupt to the CPUs that run the
 // process and answers in microseconds. The registration, which Linux demands

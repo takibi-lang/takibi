@@ -28,3 +28,8 @@ VirtioAvail Never
 VirtioAvail+unfixed-driver Sometimes
 VirtioUsed Never
 VirtioUsed+unfixed-driver Sometimes
+# GitHub issue #2375: the ticks that membarrier waits for.
+MembarrierBefore Never
+MembarrierBefore+unfixed-entry Sometimes
+MembarrierAfter Never
+MembarrierAfter+unfixed-exit Sometimes

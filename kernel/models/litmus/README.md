@@ -114,3 +114,17 @@ outcome is the lock taken after P0 gave it back, with the old generation.
 `+unfixed-unlock` has no fence and `+unfixed-lock` no acquire; both are
 allowed. This is the one order that kernel/models/PoolGeneration.tla needs.
 The compiler test "pool words: riscv32 lock order" ties it to the emitted code.
+
+## The ticks that membarrier waits for (GitHub issue #2375)
+
+P1 calls membarrier between a store to x and a load of z: it executes DMB ISH,
+reads the tick count of P0's core, waits until that has moved, and executes DMB
+ISH again. P0 is a thread that stores z and loads x with nothing between them
+but program order, as a program that uses membarrier does, and its core counts
+a tick. The forbidden outcome is that neither sees the other's store.
+
+In MembarrierBefore the tick comes after the thread's accesses, and the barrier
+before the count orders them. In MembarrierAfter it comes before them, and the
+barrier after the count does. Each control drops that barrier and is allowed.
+An exception entry or return is no barrier in the model or in the architecture.
+A tick between the two accesses has both barriers between them.

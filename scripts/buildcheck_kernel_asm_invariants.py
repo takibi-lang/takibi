@@ -1641,6 +1641,29 @@ def check_first_field_order(insns, snapshots):
     return failures
 
 
+# membarrier (GitHub issue #2375) counts on the ticks of the other CPUs. An
+# exception entry is no barrier, and QEMU's TCG cannot show the reordering, so
+# the two barriers are read here. The litmus tests MembarrierBefore and
+# MembarrierAfter say what each one is for.
+TICK_COUNT = "kernel_tick_note_core"
+
+
+def check_tick_count_barriers(insns):
+    """A full barrier, the count, a full barrier, and no other access."""
+    steps = []
+    for text in linked_function_body(insns, TICK_COUNT).values():
+        # The debug kernel calls the barrier.
+        step = ("barrier" if re.fullmatch(
+                    r"d[ms]b ish|bl 0x[0-9a-f]+ <memory_barrier_full>", text) else
+                "count" if re.match(r"(?:ld|st)(?:add|ax?r|l?xr)", text) else None)
+        if step and steps[-1:] != [step]:
+            steps.append(step)
+    if steps != ["barrier", "count", "barrier"]:
+        return [f"{TICK_COUNT}: a tick's count must stand between two full barriers "
+                f"(#2375), found {', '.join(steps) or 'nothing'}"]
+    return []
+
+
 def linked_function_body(insns, name):
     return {pc: " ".join(text.split("//", 1)[0].split())
             for pc, text, fn in insns if fn == name}
@@ -3036,6 +3059,7 @@ def main():
         + check_live_write_order(
             insns, LIVE_STORES | (RPI5_LIVE_STORES if "rpi5" in elf_path else {}))
         + check_first_field_order(insns, FIRST_FIELD_SNAPSHOTS)
+        + check_tick_count_barriers(insns)
         + (check_first_field_order(insns, RPI5_FIRST_FIELD_SNAPSHOTS) if "rpi5" in elf_path else [])
         + check_process_stack_cache_dispatch(insns)
         + check_process_stack_retirement(insns)
@@ -3069,7 +3093,7 @@ def main():
           "masking, SCTLR_EL1.A clear, WXN set and SPAN clear, PSTATE.PAN written only by the user-access leaves, the user window opening with an ISB (#2106), the spinlock's "
           "target-selected compare-exchange, mutex_acquire masking "
           "before it takes, the whole-TLB invalidate broadcasting "
-          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047), the declared first field of a device snapshot read before a barrier, an invalidate and the rest (#2493), mapped stack retirement "
+          "while MMU activation stays local, no timer tick sending SEV (#1675), the RPi5 firmware request cleaned before its buffer is invalidated (#2322), a barrier between a virtqueue's entries and its avail.idx (#2047), the declared first field of a device snapshot read before a barrier, an invalidate and the rest (#2493), a tick's count between two full barriers (#2375), mapped stack retirement "
           "ordering before backing or table return, bulk L3 return behind its ASID guard, "
           "the exact crash snapshot output extent, and every exception entry "
           "switching to a stack of its own core, with every EL0 process "

@@ -91,3 +91,8 @@ elsewhere PoolGeneration test/test_takibi.ml:pool_slot_word_tests riscv32 code, 
 # used ring, the xHCI event ring (#2492) and the two GEM rings.
 elsewhere VirtioAvail scripts/buildcheck_kernel_asm_invariants.py:check_live_write_order the ring is reached through its owner, not by a global's name
 elsewhere VirtioUsed scripts/buildcheck_kernel_asm_invariants.py:check_first_field_order the ring is reached through its owner, not by a global's name
+
+# MembarrierBefore and MembarrierAfter (#2375): the count is the tick handler's,
+# and the other accesses are user code's.
+elsewhere MembarrierBefore scripts/buildcheck_kernel_asm_invariants.py:check_tick_count_barriers the two barriers around the count are read in the linked kernel
+elsewhere MembarrierAfter scripts/buildcheck_kernel_asm_invariants.py:check_tick_count_barriers the two barriers around the count are read in the linked kernel

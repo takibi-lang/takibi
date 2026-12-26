@@ -81,6 +81,27 @@ def live_write_order_controls():
         assert len(found) == 1 and diagnostic in found[0], (name, texts, found)
 
 
+def tick_count_controls():
+    """Each barrier around a tick's count is asked for, in both forms of it."""
+    lse = ["dmb ish", "ldadd x8, x8, [x9]", "dmb ish", "ret"]
+    exclusive = ["dmb ish", "ldxr x8, [x9]", "add x8, x8, #0x1",
+                 "stxr w10, x8, [x9]", "cbnz w10, 0x10", "dmb ish", "ret"]
+
+    def failures(body):
+        CASES.note()
+        return checker.check_tick_count_barriers(
+            [(index * 4, text, checker.TICK_COUNT) for index, text in enumerate(body)])
+
+    called = [text.replace("dmb ish", "bl 0x1000 <memory_barrier_full>") for text in lse]
+    for body in (lse, exclusive, called):
+        assert not failures(body), body
+        first = 0
+        last = len(body) - 2
+        for dropped in (first, last):
+            assert failures(body[:dropped] + body[dropped + 1:]), (body, dropped)
+    assert failures([])
+
+
 def first_field_order_controls():
     """GitHub issue #2493: each planted order must be refused."""
     name = "XhciEvents_xhci_evt_poll"
@@ -798,6 +819,7 @@ def main():
 
     live_write_order_controls()
     first_field_order_controls()
+    tick_count_controls()
     check_ext2_reader_drop_controls()
     check_stack_cache_dispatch_controls()
     check_stack_retirement_controls()
