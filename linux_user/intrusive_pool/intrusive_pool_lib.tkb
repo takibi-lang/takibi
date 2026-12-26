@@ -2195,16 +2195,13 @@ fn intrusive_pool_next_slot(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                             slot_address: usize) -> usize !{unsafe} {
     if (intrusive_pool_slot_is_valid(pool, slot_address) == false) { return 0; }
     let base: usize = intrusive_chunk_base_of(pool, slot_address);
-    // The chunk is this pool's, which its caller serializes.
-    let header: &IntrusiveChunkHeader =
-        unsafe { intrusive_chunk_header_at(pool, base) as &IntrusiveChunkHeader };
     let index: usize =
         (slot_address - base) / sizeof(IntrusiveSlot(T));
     if (index + 1 < intrusive_pool_slots_per_chunk(pool)) {
         return slot_address + sizeof(IntrusiveSlot(T));
     }
-    if (header.next_chunk == 0) { return 0; }
-    return header.next_chunk;
+    // The chunk is this pool's, which its caller serializes. 0 when it is the last.
+    return unsafe { intrusive_chunk_header_at(pool, base).next_chunk };
 }
 
 // 0 means "this slot is free". Safe on an address of unknown provenance.
@@ -2351,18 +2348,21 @@ fn intrusive_pool_probe(T: type, pool: &mut IntrusivePool(T) @ pool_id) -> bool 
         chunks_seen = chunks_seen + 1;
         live_seen = live_seen + header.live_count;
         if (header.live_count > slots) { ok = false; }
+        // Read before the walk below, which reaches the chunk's page again.
+        let live: usize = header.live_count;
         let quarantined: bool = header.corrupt_free_chain_count != 0;
+        let has_free: bool = header.free_head != 0;
+        let listed: bool = header.on_partial != 0;
+        let next: usize = header.next_chunk;
         let chain_len: usize = intrusive_chunk_free_chain_length(pool, cursor);
         if (quarantined == false) {
             // A chain that did not terminate cleanly reports slots + 1,
             // which cannot equal slots - live_count for any live_count.
-            if (chain_len + header.live_count != slots) { ok = false; }
-            let has_free: bool = header.free_head != 0;
-            let listed: bool = header.on_partial != 0;
+            if (chain_len + live != slots) { ok = false; }
             if (has_free && listed == false) { ok = false; }
             if (has_free == false && listed) { ok = false; }
         }
-        cursor = header.next_chunk;
+        cursor = next;
         }
     }
     if (chunks_seen != atomic_word_load(&pool.chunk_count)) { ok = false; }
