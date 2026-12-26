@@ -266,7 +266,8 @@ images of `kernel/tests/riscv32_core/` that run a program: `core_boot.tkb` and
 `slides_boot.tkb` for `riscv32-core-qemu`, whose device is made of memory, and
 `soc_i9_program.tkb` and `soc_i9_slides.tkb` on the takibi-hardware SoC, for
 `riscv32-core-soc-slides`. The two with `slides` in their names start the slide
-viewer, `program/viewer.tkb` (#1628). arm64 links
+viewer, `program/viewer.tkb` (#1628), which also runs on Linux, where it
+draws through `/dev/mem` (#2588, `docs/FPGA_I9.md`). arm64 links
 `kernel/drivers/video/framebuffer_absent.tkb` (`kernel/arch/@/kernel/framebuffer.tkb`
 chooses) and has no such name.
 

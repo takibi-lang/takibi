@@ -30,8 +30,8 @@
 // maximum resizes this file with no edit here (GitHub issue #9): a
 // syscall that reaches the filesystem may run on either core. What one core
 // writes reaches the others through write epochs, one per bucket of block
-// numbers: a bucket's epoch is the sum of every core's write count for that
-// bucket, each count added to atomically by its slot. A slot records its
+// numbers: a bucket's epoch is the count of the writes to it, by every core,
+// each added atomically. A slot records its
 // block's bucket epoch and is valid only while that is still the epoch, so a
 // write retires every core's copies of the blocks in its bucket and leaves
 // the rest (GitHub issue #553: one machine-wide epoch made each of a boot's
@@ -45,7 +45,7 @@
 // let a peer's write that replaced the block during the read be counted as
 // already reflected in the bytes.
 //
-// Each count is PUBLISHED with release ordering and summed with acquire
+// Each count is PUBLISHED with release ordering and read with acquire
 // loads (GitHub issue #533). A compiler fence used to stand here, which
 // orders only what one core's compiler emits: it left the store of a block's
 // bytes free to become visible to another core AFTER the count that retires
@@ -53,12 +53,11 @@
 // a write it could not yet see. Release/acquire is what makes the count the
 // later half of that pair on the hardware as well.
 //
-// Current limitations (2026-11-07):
-// - The write counts and hit counts are AtomicWord rows indexed by the
-//   slot's number (block_slot_number), not owned_by, because every core's
-//   epoch sum reads them. Both are added to by atomic read-modify-writes
-//   (the write count by an acq_rel compare-swap loop), so neither depends
-//   on having one writer.
+// Current limitations (2026-12-26):
+// - The write counts are shared by every core and the hit counts are a row
+//   indexed by the slot's number, not owned_by. Both are added to by atomic
+//   read-modify-writes (the write counts by an acq_rel compare-swap loop), so
+//   neither depends on having one writer.
 //
 // Kept free of device access and logging, so linux_user/block_cache can
 // compile this file itself and drive two real slots against it.
@@ -74,7 +73,7 @@ const BLOCK_CACHE_BUCKETS: usize = 64;
 must_use variant BlockCacheReadResult { Hit; Miss; }
 
 // A bucket epoch taken for one block. Only block_cache_epoch_of makes one,
-// so a fill cannot be handed the read-ahead run's machine-wide sum or a
+// so a fill cannot be handed the read-ahead run's machine-wide count or a
 // bare count instead.
 struct BlockCacheEpoch { private value: usize; }
 
@@ -99,48 +98,36 @@ private let mut block_cache_used: [usize; KERNEL_MAX_CORES * BLOCK_CACHE_SLOTS]
 private let mut block_cache_tick: [usize; KERNEL_MAX_CORES]
     owned_by(BlockSlot.index, 1);
 private let mut block_cache_hits: [AtomicWord; KERNEL_MAX_CORES];
-private let mut block_cache_writes:
-    [AtomicWord; KERNEL_MAX_CORES * BLOCK_CACHE_BUCKETS];
+// The writes counted for each bucket, by every slot, and for all of them.
+private let mut block_cache_writes: [AtomicWord; BLOCK_CACHE_BUCKETS];
+private let mut block_cache_writes_all: AtomicWord;
 
 private fn block_cache_bucket(block: usize) -> {0..<BLOCK_CACHE_BUCKETS as usize} {
     return block % BLOCK_CACHE_BUCKETS;
 }
 
 private fn block_cache_bucket_epoch(bucket: {0..<BLOCK_CACHE_BUCKETS as usize})
-        -> usize !{unsafe} {
-    let mut epoch: usize = 0;
-    for core: usize in 0..<KERNEL_MAX_CORES {
-        epoch = epoch + atomic_word_load(
-            &block_cache_writes[core * BLOCK_CACHE_BUCKETS + bucket]);
-    }
-    return epoch;
+        -> usize {
+    return atomic_word_load(&block_cache_writes[bucket]);
 }
 
-private fn block_cache_write_epoch() -> usize !{unsafe} {
-    let mut epoch: usize = 0;
-    for index: usize in 0..<KERNEL_MAX_CORES * BLOCK_CACHE_BUCKETS {
-        epoch = epoch + atomic_word_load(&block_cache_writes[index]);
-    }
-    return epoch;
-}
-
-private fn block_cache_count_write(slot: borrow BlockSlot[0],
-                                   bucket: {0..<BLOCK_CACHE_BUCKETS as usize})
-        !{unsafe} {
-    let index: {0..<KERNEL_MAX_CORES * BLOCK_CACHE_BUCKETS as usize} =
-        block_slot_number(slot) * BLOCK_CACHE_BUCKETS + bucket;
-    // A compare-swap loop, not a load and a store: the count stays right
-    // whoever else adds to the same row, and acq_rel keeps the release that
-    // publishes this core's copy before the count that retires it (#533).
-    let mut expected: usize = atomic_word_load(&block_cache_writes[index]);
+// A compare-swap loop, not atomic_word_fetch_add, whose order is relaxed:
+// acq_rel keeps the release that publishes this slot's copy before the count
+// that retires the others' (#533).
+private fn block_cache_count_add(count: *AtomicWord) {
+    let mut expected: usize = atomic_word_load(count);
     let mut counted: bool = false;
     while (counted == false) {
-        match atomic_word_compare_swap_acq_rel(&block_cache_writes[index],
-                                               expected, expected + 1) {
+        match atomic_word_compare_swap_acq_rel(count, expected, expected + 1) {
             CasResult::Swapped => { counted = true; }
             CasResult::Observed(seen) => { expected = seen; }
         }
     }
+}
+
+private fn block_cache_count_write(bucket: {0..<BLOCK_CACHE_BUCKETS as usize}) {
+    block_cache_count_add(&block_cache_writes[bucket]);
+    block_cache_count_add(&block_cache_writes_all);
 }
 
 private fn block_cache_touch(slot: borrow BlockSlot[0],
@@ -257,7 +244,7 @@ fn block_cache_note_write(slot: borrow BlockSlot[0], backend: u8, block: usize,
                           source: borrow [u8; BLOCK_CACHE_BYTES..],
                           written: bool, epoch_before: BlockCacheEpoch)
         !{unsafe} {
-    block_cache_count_write(slot, block_cache_bucket(block));
+    block_cache_count_write(block_cache_bucket(block));
     if (written) {
         block_cache_store(slot, backend, block, source,
                           epoch_before.value + 1);
@@ -266,17 +253,18 @@ fn block_cache_note_write(slot: borrow BlockSlot[0], backend: u8, block: usize,
 
 // A write that went around block_write -- usb_provision_rootfs's batched
 // USB path -- names no block, so it retires every bucket.
-fn block_cache_forget_all(slot: borrow BlockSlot[0]) !{unsafe} {
+fn block_cache_forget_all() {
     for bucket: usize in 0..<BLOCK_CACHE_BUCKETS {
-        block_cache_count_write(slot, bucket);
+        block_cache_count_write(bucket);
     }
 }
 
-// The sum of every bucket's epoch, for a copy kept outside this file --
-// memory.tkb's read-ahead run (GitHub issue #545) -- to be retired by any
-// write at all, as before per-block retirement.
+// The count of every write, for a copy kept outside this file -- memory.tkb's
+// read-ahead run (GitHub issue #545) -- to be retired by any write at all, as
+// before per-block retirement. It is asked for once per block read, so it is a
+// word of its own and not a sum over the buckets (GitHub issue #2591).
 fn block_cache_epoch_now() -> usize {
-    return block_cache_write_epoch();
+    return atomic_word_load(&block_cache_writes_all);
 }
 
 #[test_only]

@@ -3,6 +3,7 @@
 // (GitHub issues #1841, #1628). Interrupts are still masked when it returns:
 // the idle loop opens them.
 use "kernel/kernel/process.tkb";
+use "kernel/kernel/profile_session.tkb";
 use "kernel/arch/@/kernel/kernel_trap.tkb";
 use "kernel/arch/@/kernel/idle.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
@@ -20,6 +21,8 @@ fn core_start(phase: borrow BootPhase[boot], dtb: usize) !{logs, unsafe} {
     }
     kernel_mmu_init();
     kernel_boot_prologue(phase);
+    // No riscv32 root prints the boot report that reads the sampler.
+    irqsoff_standing_stop();
     kernel_boot_memory_apply();
     if (platform_irq_init(phase, dtb) == false) {
         kernel_boot_log("FAIL riscv32 core: no PLIC or UART source in the DTB\n");

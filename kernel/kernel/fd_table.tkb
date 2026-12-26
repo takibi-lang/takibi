@@ -405,7 +405,9 @@ fn unified_fd_table_identity(process: usize) -> usize !{unsafe} {
 }
 
 // The pooled context for a process slot, or 0 if that slot has none.
-// Every entry point below tests this instead of the `process <
+// A caller that pins the context itself does not ask here first: a stale pin
+// is the same answer, and asking took and gave back the pin twice (GitHub
+// issue #2591). An entry point tests one of the two instead of the `process <
 // KERNEL_PROCESS_MAX` bound it used to test -- the question was never
 // really "is this index in range", it was "does this process have an fd
 // table", and only one of those survives the array going away.
@@ -549,8 +551,9 @@ private fn fd_block_free(address: usize, generation: usize) !{unsafe} {
 }
 
 // The block holding `fd` and the generation naming its occupant, or (0, 0)
-// when the chain does not reach that far. Both halves are returned from
-// the one walk, so a caller never has to make the same walk twice to ask
+// when the chain does not reach that far. The pair is a name and not a pin:
+// the caller pins it, and a stale one is an absent one there. Both halves are
+// returned from the one walk, so a caller never has to make the same walk twice to ask
 // the second question (the shape issue #371 argued for).
 private fn fd_context_head_copy(ctx: borrow &mut ProcessFdContext) -> (usize, usize) {
     return (ctx.block_head, ctx.block_head_generation);
@@ -563,7 +566,7 @@ private fn fd_block_lookup(ctx: borrow &mut ProcessFdContext, fd: usize)
     let mut address: usize = head;
     let mut generation: usize = stamp;
     let mut index: usize = 0;
-    while (fd_block_matches(address, generation)) {
+    while (address != 0) {
         if (index == target) { return (address, generation); }
         match fd_block_pin(&fd_block_pool, address, generation) {
             RegionPinned(FdBlock)::Stale => { return (0, 0); }
