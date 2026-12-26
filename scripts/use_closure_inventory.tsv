@@ -401,7 +401,6 @@ ref	kernel/kernel/process.tkb	process_image_reap_teardown	fn	kernel/mm/process_i
 ref	kernel/kernel/process.tkb	process_image_record_ensure	fn	kernel/mm/process_image.tkb
 ref	kernel/kernel/process.tkb	process_image_record_live_count	fn	kernel/mm/process_image.tkb
 ref	kernel/kernel/process.tkb	process_image_record_release	fn	kernel/mm/process_image.tkb
-ref	kernel/kernel/process.tkb	process_image_record_release_owned	fn	kernel/mm/process_image.tkb
 ref	kernel/kernel/process.tkb	reverted_control_1194_no_pan	fn	kernel/kernel/reverted_control.tkb
 ref	kernel/kernel/process.tkb	unified_fd_context_ensure	fn	kernel/kernel/fd_table.tkb
 ref	kernel/kernel/process.tkb	unified_fd_context_release	fn	kernel/kernel/fd_table.tkb

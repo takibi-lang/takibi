@@ -47,7 +47,7 @@ fn scheduled_process_address_space_root_owned(
     // The boot thread runs on the kernel's own root (#831).
     if (process_fixed_kernel_thread(&record.fixed)) { return address_space_boot_root(); }
     let mut words: ProcessPoolHandleWords = record.backing_own.words;
-    return address_space_root_mint(scheduled_process_owner_slot(owner), words);
+    return address_space_root_mint(words);
 }
 
 // A caller already holding the run guard derives the root from that guard.
@@ -61,13 +61,13 @@ fn scheduled_process_address_space_root_locked(
     let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
         ProcessRecordLookup::Absent => {
             let mut none: ProcessPoolHandleWords = { 0, 0 };
-            return address_space_root_mint(slot, none);
+            return address_space_root_mint(none);
         }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
     if (process_fixed_kernel_thread(&record.fixed)) { return address_space_boot_root(); }
     let mut words: ProcessPoolHandleWords = record.backing_shared.words;
-    return address_space_root_mint(slot, words);
+    return address_space_root_mint(words);
 }
 
 // For scheduled_process_address_space_root_current, which stays in
@@ -94,7 +94,7 @@ fn scheduled_process_set_address_space_backing_owned(
     let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
     record.backing_shared.words = backing;
     record.backing_own.words = backing;
-    let mut root = address_space_root_mint(scheduled_process_owner_slot(owner), backing);
+    let mut root = address_space_root_mint(backing);
     process_run_unlock(guard);
     return root;
 }

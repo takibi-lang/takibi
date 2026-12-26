@@ -2842,7 +2842,7 @@ private fn kernel_ddb_enter_stopped(
     guarded_ref(stopped_world, ddb_state.snapshot).wait_reason = current_record.wait_reason;
     guarded_ref(stopped_world, ddb_state.snapshot).root_slot = process_slot_address(kernel_process_stopped_current_slot(exception_cpu_here()));
     let mut vm: AddressSpaceDiagnosticSnapshot =
-        ddb_vm_snapshot_stopped(stopped_world, scheduled_process_address_space_root_stopped(stopped_world, root_slot_of_key(guarded_ref(stopped_world, ddb_state.snapshot).root_slot)), guarded_ref(stopped_world, ddb_state.snapshot).process_pid);
+        ddb_vm_snapshot_stopped(stopped_world, scheduled_process_address_space_root_stopped(stopped_world, guarded_ref(stopped_world, ddb_state.snapshot).root_slot), guarded_ref(stopped_world, ddb_state.snapshot).process_pid);
     guarded_ref(stopped_world, ddb_state.snapshot).root_live = 0;
     if (vm.live) { guarded_ref(stopped_world, ddb_state.snapshot).root_live = 1; }
     guarded_ref(stopped_world, ddb_state.snapshot).root_l1 = vm.l1_physical;
@@ -2891,7 +2891,7 @@ private fn kernel_ddb_enter_stopped(
         if (index < guarded_ref(stopped_world, ddb_state.snapshot).process_count) {
             let mut process_vm: AddressSpaceDiagnosticSnapshot =
                 ddb_vm_snapshot_stopped(stopped_world,
-                    scheduled_process_address_space_root_stopped(stopped_world, root_slot_of_key(guarded_ref(stopped_world, ddb_state.snapshot).processes[index].root_slot)),
+                    scheduled_process_address_space_root_stopped(stopped_world, guarded_ref(stopped_world, ddb_state.snapshot).processes[index].root_slot),
                     guarded_ref(stopped_world, ddb_state.snapshot).processes[index].pid);
             if (process_vm.live) {
                 guarded_ref(stopped_world, ddb_state.snapshot).process_l2[index] = process_vm.branch_table_physical;
@@ -3847,7 +3847,7 @@ private fn crash_snapshot_shared_stopped(cpu: CpuHere,
     crash_snapshot_per_core[cpu].capture.image_kind = image;
     let (diagnostic, far_physical, elr_physical) =
         address_space_diagnostic_snapshot_translate(stopped,
-            scheduled_process_address_space_root_stopped(stopped, root_slot_of_key(crash_snapshot_per_core[cpu].capture.root_slot)),
+            scheduled_process_address_space_root_stopped(stopped, crash_snapshot_per_core[cpu].capture.root_slot),
             crash_snapshot_per_core[cpu].capture.far_el1,
             crash_snapshot_per_core[cpu].capture.elr_el1);
     match diagnostic {

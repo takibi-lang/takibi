@@ -635,7 +635,6 @@ private fn user_range_reprotect(root: AddressSpaceRoot, first_leaf_table: usize,
     let new_flags: usize = user_protection_pte_flags(protection);
     let mut index: usize = first_leaf_table;
     while (index <= last_leaf_table) {
-        let root_slot: usize = root_slot_word(address_space_root_slot(root));
         let write_result = address_space_reprotect_leaf(root, index, new_flags);
         match write_result {
             AddressSpacePteWriteResult::Invalid => { return; }

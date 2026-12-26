@@ -74,9 +74,9 @@ ROOT_CALLERS = {'address_space_activate_held': frozenset({'kernel/mm/address_spa
                                                     'kernel/kernel/fd_table_evidence.tkb:unified_object_ref_ceiling_probe',
                                                     'kernel/kernel/process.tkb:kernel_stack_guard_probe',
                                                     'kernel/kernel/process.tkb:scheduled_process_probe_root_release',
+                                                    'kernel/kernel/process.tkb:scheduled_process_probe_slot_release_word',
                                                     'kernel/kernel/syscall.tkb:kernel_syscall_cow_read_probe',
                                                     'kernel/mm/address_space.tkb:address_space_probe_root_acquire',
-                                                    'kernel/mm/address_space.tkb:address_space_probe_root_release',
                                                     'kernel/mm/user_memory.tkb:user_memory_root_isolation_probe'}),
  'scheduled_process_running_state': frozenset({'kernel/kernel/process.tkb:scheduled_process_finish_clone',
                                                'kernel/kernel/process.tkb:scheduled_process_running_take'})}

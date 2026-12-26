@@ -1,4 +1,4 @@
-// The handles of a process's fd context and image record, kept in its
+// The handle of a process's fd context, kept in its
 // ProcessRecord (GitHub issue #2135; process_signal_state.tkb has the rule).
 // The run lock protects them: another CPU reads them by the process's slot,
 // for /proc, a fault or a descriptor. So each function below takes the
@@ -13,11 +13,9 @@ use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/address_space.tkb";
 
-// Which of the two handles. fd_table.tkb and process_image.tkb own the pools
-// that the handles name.
+// Which handle. fd_table.tkb owns the pool that it names.
 const PROCESS_HANDLE_FD_CONTEXT: usize = 0;
-const PROCESS_HANDLE_IMAGE: usize = 1;
-const PROCESS_HANDLES: usize = 2;
+const PROCESS_HANDLES: usize = 1;
 
 // Each one: the pool address (0: none) and generation (#672).
 struct ProcessHandleCell {

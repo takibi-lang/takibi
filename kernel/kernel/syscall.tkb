@@ -1505,25 +1505,6 @@ fn kernel_syscall_fd_limit_soft() -> usize !{unsafe} {
     }
 }
 
-fn kernel_syscall_heap_break() -> usize {
-    match unified_process_heap_break(kernel_syscall_process_key()) {
-        UnifiedOffsetResult::Missing => { return 0; }
-        UnifiedOffsetResult::Found(value) => { return value; }
-    }
-}
-
-fn kernel_syscall_heap_set(value: usize) -> bool {
-    let process: usize = kernel_syscall_process_key();
-    let evidence = match unified_fd_context_lookup(process) {
-        ProcessFdContextReady::Missing => { return false; }
-        ProcessFdContextReady::Ready(ready) => { ready }
-    };
-    match unified_process_heap_configure(process, evidence, value) {
-        UnifiedFdResult::Invalid => { return false; }
-        UnifiedFdResult::Ok => { return true; }
-    }
-}
-
 // GitHub issue #1151: munmap of `length` bytes at `address`. The mmap
 // region's pages lose their PTE and their map; a page outside the
 // region (the image, the brk heap, the stack) stays mapped, as it did
@@ -1572,17 +1553,17 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
     // musl uses MAP_FIXED to turn the first page of its brk arena into
     // a guard page. The arena's pages are mapped eagerly, so the
     // requested address is kept as it is.
-    if (hint != 0 && shared == false &&
-        hint >= kernel_syscall_heap_start() &&
-        hint <= kernel_syscall_heap_limit() &&
-        rounded <= kernel_syscall_heap_limit() - hint) {
-        return SyscallAction::Resume(hint);
+    let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
+    if (hint != 0 && shared == false) {
+        let mut heap: ProcessImageHeap = process_image_heap(root_space);
+        if (hint >= heap.start && hint <= heap.limit && rounded <= heap.limit - hint) {
+            return SyscallAction::Resume(hint);
+        }
     }
     if (fixed && hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
     let mut source: VmaSource = VmaSource::Zero;
     if (shared) { source = VmaSource::Shared; }
-    match syscall_mmap_take(kernel_process_current_root(current_authority), hint, fixed, rounded,
-                            protection, source) {
+    match syscall_mmap_take(root_space, hint, fixed, rounded, protection, source) {
         MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         MmapRegionTake::Taken(first) => {
             let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
@@ -1792,24 +1773,23 @@ fn syscall_madvise_known(advice: usize) -> bool {
 // region, the brk heap, the stack. Image pages are file-backed, and
 // MADV_DONTNEED on them would re-read the file on Linux, which this kernel
 // cannot; it leaves them.
-fn syscall_madvise_anonymous(root: usize, index: usize) -> bool !{unsafe} {
+fn syscall_madvise_anonymous(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
     if (mmap_region_contains(index)) {
         match mmap_region_find(root, index) {
             VmaFound::Free => { return false; }
             VmaFound::Map(map) => { return map.source == VmaSource::Zero; }
         }
     }
-    let heap_start: usize = kernel_syscall_heap_start();
-    let heap_limit: usize = kernel_syscall_heap_limit();
-    if (heap_start >= USER_TEXT_VA && heap_limit > heap_start &&
-        index >= (heap_start - USER_TEXT_VA) / PAGE_SIZE &&
-        index < (heap_limit - USER_TEXT_VA) / PAGE_SIZE) {
+    let mut heap: ProcessImageHeap = process_image_heap(root);
+    if (heap.start >= USER_TEXT_VA && heap.limit > heap.start &&
+        index >= (heap.start - USER_TEXT_VA) / PAGE_SIZE &&
+        index < (heap.limit - USER_TEXT_VA) / PAGE_SIZE) {
         return true;
     }
     match process_image_record_ensure(root) {
         ProcessImageRecordReady::Missing => { return false; }
         ProcessImageRecordReady::Ready(evidence) => {
-            return index >= process_image_record_read(root, evidence).stack_low_page &&
+            return index >= process_image_record_read(evidence).stack_low_page &&
                    index <= process_stack_top_page();
         }
     }
@@ -1844,7 +1824,6 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
     } else {
         root_space = kernel_process_current_root(current_authority);
     }
-    let root: usize = root_slot_word(address_space_root_slot(root_space));
     let dontneed: bool = advice == LINUX_MADV_DONTNEED ||
                          advice == LINUX_MADV_DONTNEED_LOCKED;
     let mut unmapped: bool = false;
@@ -1852,12 +1831,12 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
     while (index <= last) {
         let pte: usize = address_space_pte_read(root_space, index);
         if (pte == 0) {
-            match mmap_region_find(root, index) {
+            match mmap_region_find(root_space, index) {
                 VmaFound::Free => { unmapped = true; }
                 VmaFound::Map(_) => {}
             }
         } else if (dontneed && address_space_pte_is_shared(pte) == false &&
-                   syscall_madvise_anonymous(root, index)) {
+                   syscall_madvise_anonymous(root_space, index)) {
             // A shared page keeps its bytes: on Linux the next touch finds
             // them again in the shared object.
             if (mmap_region_contains(index)) {
@@ -2171,35 +2150,12 @@ fn syscall_umasked(current_authority: borrow ProcessCurrent[current_process, Pro
     return mode & keep & ~kernel_process_current_umask(current_authority);
 }
 
-fn kernel_syscall_heap_start() -> usize {
-    match unified_process_heap_start(kernel_syscall_process_key()) {
-        UnifiedOffsetResult::Missing => { return 0; }
-        UnifiedOffsetResult::Found(value) => { return value; }
-    }
-}
-
-fn kernel_syscall_heap_limit() -> usize {
-    match unified_process_heap_limit(kernel_syscall_process_key()) {
-        UnifiedOffsetResult::Missing => { return 0; }
-        UnifiedOffsetResult::Found(value) => { return value; }
-    }
-}
-
-// Exec replaces only the calling process's image. Its brk/mmap arena must
-// therefore be replaced in the same FD-context slot without resetting the
-// parent shell's descriptors or global TCP state.
+// An exec's new brk arena, for the calling process.
 fn kernel_syscall_process_configure_current(
-        heap_start: usize, heap_limit: usize) {
-    let process: usize = kernel_syscall_process_key();
-    let evidence = match unified_fd_context_lookup(process) {
-        ProcessFdContextReady::Missing => { return; }
-        ProcessFdContextReady::Ready(ready) => { ready }
-    };
-    match unified_process_heap_range_configure(
-            process, evidence, heap_start, heap_limit) {
-        UnifiedFdResult::Invalid => {}
-        UnifiedFdResult::Ok => {}
-    }
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        heap_start: usize, heap_limit: usize) !{unsafe} {
+    let mut heap: ProcessImageHeap = { heap_start, heap_limit, heap_start };
+    process_image_set_heap(kernel_process_current_root(current), heap);
 }
 
 // The fd context, root image record, terminal stdio and heap range of a
@@ -2220,9 +2176,7 @@ fn kernel_syscall_process_configure(slot: ProcessSlot, heap_start: usize,
                 "physical page allocator", page_allocator_total_count());
         }
     }
-    let image_root: usize = root_slot_word(address_space_root_slot(
-        scheduled_process_address_space_root_lookup(slot)));
-    match process_image_record_ensure(image_root) {
+    match process_image_record_ensure(scheduled_process_address_space_root_lookup(slot)) {
         ProcessImageRecordReady::Ready(evidence) => {}
         ProcessImageRecordReady::Missing => {
             kernel_boot_log_resource_exhausted(
@@ -2237,16 +2191,8 @@ fn kernel_syscall_process_configure(slot: ProcessSlot, heap_start: usize,
         }
         UnifiedOpenResult::Ok => {}
     }
-    let configured: usize = process;
-    match unified_fd_context_lookup(configured) {
-        ProcessFdContextReady::Missing => {}
-        ProcessFdContextReady::Ready(evidence) => {
-            match unified_process_heap_range_configure(configured, evidence, heap_start, heap_limit) {
-                UnifiedFdResult::Invalid => {}
-                UnifiedFdResult::Ok => {}
-            }
-        }
-    }
+    let mut heap: ProcessImageHeap = { heap_start, heap_limit, heap_start };
+    process_image_set_heap(scheduled_process_address_space_root_lookup(slot), heap);
     syscall_test_evidence_reset_read_uart_waits();
     syscall_test_lifecycle_persistent_shell_clear();
     scheduled_process_reset_syscall_state_everywhere();
@@ -14575,17 +14521,16 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             current_authority);
     }
     if (number == 214) {
-        if (x0 == 0) { return syscall_finish_current(frame, SyscallAction::Resume(kernel_syscall_heap_break()), current_authority); }
         // GitHub issue #1151: no mapping lives in the heap arena any more
         // (the mmap region is apart from it), so any break inside it is
         // granted; one outside is refused and the old break returned.
-        if (x0 >= kernel_syscall_heap_start() &&
-            x0 <= kernel_syscall_heap_limit()) {
-            if (kernel_syscall_heap_set(x0) == false) {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
-            }
+        let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
+        let mut heap: ProcessImageHeap = process_image_heap(root_space);
+        if (x0 != 0 && x0 >= heap.start && x0 <= heap.limit) {
+            heap.current = x0;
+            process_image_set_heap(root_space, heap);
         }
-        return syscall_finish_current(frame, SyscallAction::Resume(kernel_syscall_heap_break()), current_authority);
+        return syscall_finish_current(frame, SyscallAction::Resume(heap.current), current_authority);
     }
     if (number == AARCH64_NR_MMAP) {
         let addr: usize = x0;

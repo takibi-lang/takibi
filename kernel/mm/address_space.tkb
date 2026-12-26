@@ -43,40 +43,36 @@ struct ProcessPoolHandleWords {
     generation: usize;
 }
 
-// Capability naming one live address-space root. Its slot is private so
+// Capability naming one live address-space root. Its handle is private so
 // users of the PTE and UserRange APIs cannot substitute a bare integer
 // (especially the bootstrap root 0) for the calling process's root.
 //
-// GitHub issue #693 step 5: it also carries the handle of the root's
-// backing, read once where the root was made, so the slot and its handle
-// cannot be paired wrongly and no access below reads the process record
+// GitHub issue #693 step 5: it is the handle of the root's backing, read once
+// where the root was made, so no access below reads the process record
 // again. Made by address_space_root_mint from an authority over the record
 // (kernel/kernel/process.tkb: the run lock, an owner, the running evidence,
 // or the diagnostic peek), by the backing's publisher, or by
 // address_space_boot_root for root 0, whose backing is a static.
+//
+// GitHub issue #2372: the backing is the address space's own record, so it
+// names the address space. Nothing here names a process, because several may
+// use one address space. Address 0 is root 0, the kernel's own; a process
+// without a backing has ADDRESS_SPACE_NONE, which no pool answers to. It must
+// never read as root 0 (#1308).
 struct AddressSpaceRoot {
-    private slot: usize;
     private backing: ProcessPoolHandleWords;
 }
 
-// GitHub issue #858: a root slot is its own type, distinct from ProcessSlot.
-// Root 0 is the kernel's own address space and names no process; every
-// other root is a process's, named by its record's slot. #831 met a root
-// slot read back as 0 and looked up as a process record; with the types
-// apart, a root slot reaches a process only through
-// scheduled_process_slot_of_root, whose Kernel case the caller must answer.
-// Made from a root (address_space_root_slot), or from a root word a table or snapshot kept
-// (root_slot_of_key).
+// Not an address of a record: those are aligned.
+const ADDRESS_SPACE_NONE: usize = 1;
+
+// GitHub issue #858: a root's word is its own type, distinct from ProcessSlot.
+// Root 0 is the kernel's own address space; every other root is named by the
+// address of its backing (#2372). #831 met a root word read back as 0 and
+// looked up as a process record; there is no step from this type to a process.
+// Made from a root (address_space_root_slot).
 struct RootSlot {
     private word: usize;
-}
-
-// A root word read back from a table or a snapshot. Any word names a root
-// (0 is the kernel's), so this mint is public; what the type keeps closed is
-// the step from a root to a process (scheduled_process_slot_of_root).
-inline fn root_slot_of_key(word: usize) -> RootSlot {
-    let mut typed: RootSlot = { word };
-    return typed;
 }
 
 // The numeric identity, for the per-root tables keyed by it and evidence.
@@ -84,7 +80,13 @@ inline fn root_slot_word(slot: RootSlot) -> usize {
     return slot.word;
 }
 
-struct AddressSpaceBacking {
+inline fn root_slot_is_kernel(slot: RootSlot) -> bool {
+    return slot.word == 0;
+}
+
+// What an activation or a walk needs of a backing: the part that is read and
+// written as a value.
+struct AddressSpaceTables {
     live: bool;
     l1_physical: usize;
     branch_table_physical: usize;
@@ -95,8 +97,17 @@ struct AddressSpaceBacking {
     // root that has never been activated and therefore never needed one.
     asid: usize;
     asid_generation: usize;
+}
+
+struct AddressSpaceBacking {
+    private tables: AddressSpaceTables;
     private leaf_table_head_address: usize;
     private leaf_table_head_generation: usize;
+    // GitHub issue #2372: the handle of the image record (process_image.tkb
+    // owns its pool), 0 for none. Both words are read and written in one hold
+    // of the pool's lock, because /proc reads them from another CPU.
+    private image_address: usize;
+    private image_generation: usize;
 }
 
 // GitHub issue #392: pooled, not an array keyed by process slot. The
@@ -163,7 +174,7 @@ private fn address_space_active_slot_here() -> usize {
 // sees. No other core activates this root meanwhile: it is one process's, and
 // the caller holds that process as Running.
 private fn address_space_install_here(evidence: borrow AddressSpaceBackingExists[slot]) {
-    let mut backing: AddressSpaceBacking = evidence.value;
+    let mut backing: AddressSpaceTables = evidence.value;
     preempt_off (cpu) {
         let mut fresh: bool = false;
         if (evidence.slot == 0) {
@@ -221,10 +232,7 @@ fn address_space_probe_root_acquire() -> usize !{unsafe} {
 
 #[test_only]
 fn address_space_probe_root_release(word: usize) !{unsafe} {
-    match scheduled_process_probe_slot_of_word(word) {
-        RootOwner::Kernel => {}
-        RootOwner::Process(slot) => { scheduled_process_probe_slot_release(slot); }
-    }
+    scheduled_process_probe_slot_release_word(word);
 }
 
 #[test_only]
@@ -319,11 +327,7 @@ private fn address_space_backing_pin(
 fn address_space_backing_release(owner: borrow ScheduledProcessOwner[process],
                                  root: AddressSpaceRoot)
         !{unsafe, changes_witness_CowMappingLoan} {
-    match scheduled_process_slot_of_root(address_space_root_slot(root)) {
-        RootOwner::Kernel => { return; }
-        RootOwner::Process(named) => {}
-    }
-    if (root.backing.address == 0) { return; }
+    if (root.backing.address == 0 || root.backing.address == ADDRESS_SPACE_NONE) { return; }
     let pinned = address_space_backing_pin(&address_space_backing_pool, root);
     scheduled_process_clear_address_space_backing(owner, root.backing);
     address_space_backing_retire_pinned(pinned);
@@ -331,14 +335,9 @@ fn address_space_backing_release(owner: borrow ScheduledProcessOwner[process],
 
 // The same where the process has no owner: a whole-world reset, the boot
 // thread's end, and a probe's slot. The caller removes the record next.
-fn address_space_backing_release_unowned(root: AddressSpaceRoot)
+fn address_space_backing_release_unowned(process: ProcessSlot, root: AddressSpaceRoot)
         !{unsafe, changes_witness_CowMappingLoan} {
-    let mut process: ProcessSlot = match scheduled_process_slot_of_root(
-            address_space_root_slot(root)) {
-        RootOwner::Kernel => { return; }
-        RootOwner::Process(named) => { named }
-    };
-    if (root.backing.address == 0) { return; }
+    if (root.backing.address == 0 || root.backing.address == ADDRESS_SPACE_NONE) { return; }
     let pinned = address_space_backing_pin(&address_space_backing_pool, root);
     scheduled_process_clear_address_space_backing_unowned(process, root.backing);
     address_space_backing_retire_pinned(pinned);
@@ -373,7 +372,7 @@ private fn address_space_backing_retire_pinned(
 affine struct AddressSpaceBackingExists[slot: usize] {
     private slot: usize @ slot;
     private target: AddressSpaceRoot;
-    private value: AddressSpaceBacking;
+    private value: AddressSpaceTables;
 }
 
 must_use variant AddressSpaceBackingReady {
@@ -382,7 +381,7 @@ must_use variant AddressSpaceBackingReady {
 }
 
 private fn address_space_backing_evidence(slot: usize @ identity,
-        root: AddressSpaceRoot, value: AddressSpaceBacking)
+        root: AddressSpaceRoot, value: AddressSpaceTables)
         -> AddressSpaceBackingExists[identity] {
     let mut evidence: AddressSpaceBackingExists[identity] = { slot, root, value };
     return evidence;
@@ -390,7 +389,7 @@ private fn address_space_backing_evidence(slot: usize @ identity,
 
 private fn address_space_backing_exists(slot: usize @ identity,
                                         root: AddressSpaceRoot,
-                                        value: AddressSpaceBacking)
+                                        value: AddressSpaceTables)
         -> AddressSpaceBackingReady {
     return AddressSpaceBackingReady::Ready(address_space_backing_evidence(slot, root, value));
 }
@@ -449,8 +448,8 @@ private fn address_space_backing_publish_owned(
 }
 
 private fn address_space_backing_empty(root: AddressSpaceRoot) -> AddressSpaceBackingReady {
-    let mut empty: AddressSpaceBacking = { false, 0, 0, 0, 0, 0, 0 };
-    return address_space_backing_exists(root.slot, root, empty);
+    let mut empty: AddressSpaceTables = { false, 0, 0, 0, 0 };
+    return address_space_backing_exists(root.backing.address, root, empty);
 }
 
 private fn address_space_backing_grow(
@@ -487,7 +486,7 @@ private fn address_space_backing_grow(
 // to the record while the caller's root kept naming none, and the next
 // access would allocate another (#693 step 5). Allocation is
 // address_space_ensure_root's, explicitly.
-private fn address_space_backing_read(root: AddressSpaceRoot) -> AddressSpaceBacking !{unsafe} {
+private fn address_space_backing_read(root: AddressSpaceRoot) -> AddressSpaceTables !{unsafe} {
     return address_space_backing_read_existing(root);
 }
 
@@ -496,11 +495,11 @@ private fn address_space_backing_read(root: AddressSpaceRoot) -> AddressSpaceBac
 // context-switch paths, which must not grow the pool. It reads as not live
 // and is counted.
 private fn address_space_backing_read_existing(root: AddressSpaceRoot)
-        -> AddressSpaceBacking !{unsafe} {
+        -> AddressSpaceTables !{unsafe} {
     match address_space_backing_read_checked(root) {
         AddressSpaceBackingReady::Missing => {
             address_space_backing_missing_note();
-            let mut empty: AddressSpaceBacking = { false, 0, 0, 0, 0, 0, 0 };
+            let mut empty: AddressSpaceTables = { false, 0, 0, 0, 0 };
             return empty;
         }
         AddressSpaceBackingReady::Ready(evidence) => { return evidence.value; }
@@ -510,9 +509,8 @@ private fn address_space_backing_read_existing(root: AddressSpaceRoot)
 // Shared value copy while either the pin or the stopped inspection is
 // borrowed. No payload pointer or live authority escapes this function.
 private fn address_space_backing_copy(backing: borrow &mut AddressSpaceBacking)
-        -> AddressSpaceBacking {
-    let mut value: AddressSpaceBacking = { backing.live, backing.l1_physical,
-        backing.branch_table_physical, backing.asid, backing.asid_generation, 0, 0 };
+        -> AddressSpaceTables {
+    let mut value: AddressSpaceTables = backing.tables;
     return value;
 }
 
@@ -520,8 +518,8 @@ private fn address_space_backing_copy(backing: borrow &mut AddressSpaceBacking)
 // and release use this path, so a missing backing cannot grow in IRQ context.
 private fn address_space_backing_read_checked(root: AddressSpaceRoot)
         -> AddressSpaceBackingReady !{unsafe} {
-    let slot: usize = root.slot;
-    let mut value: AddressSpaceBacking = { false, 0, 0, 0, 0, 0, 0 };
+    let slot: usize = root.backing.address;
+    let mut value: AddressSpaceTables = { false, 0, 0, 0, 0 };
     if (slot == 0) {
         let mut boot: BootRootBacking = boot_root_backing();
         value.live = boot.live;
@@ -550,7 +548,7 @@ private fn address_space_backing_read_checked(root: AddressSpaceRoot)
 // written was validated by a checked read or published by ensure first.
 // The whole-record write can replace the tables within the same pool handle.
 private fn address_space_backing_write(
-        evidence: borrow AddressSpaceBackingExists[slot], value: AddressSpaceBacking)
+        evidence: borrow AddressSpaceBackingExists[slot], value: AddressSpaceTables)
         !{unsafe, changes_witness_CowMappingLoan} {
     let mut root: AddressSpaceRoot = evidence.target;
     match address_space_backing_pin(&address_space_backing_pool, root) {
@@ -559,54 +557,127 @@ private fn address_space_backing_write(
         }
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
             let backing: &mut AddressSpaceBacking = region_pin_record(pin);
-            backing.live = value.live;
-            backing.l1_physical = value.l1_physical;
-            backing.branch_table_physical = value.branch_table_physical;
-            backing.asid = value.asid;
-            backing.asid_generation = value.asid_generation;
+            backing.tables = value;
             address_space_backing_unpin(pin);
         }
     }
 }
 
-// GitHub issue #831: whether a root slot names a root. Root 0 is the
-// kernel's own address space: it exists before any process (kernel_mmu_init
+// GitHub issue #831: whether a root names an address space that exists. Root 0
+// is the kernel's own: it exists before any process (kernel_mmu_init
 // builds it with the MMU off), outlives them all, and is what the boot
-// thread and every idle CPU run on, as Linux's init_mm is. Every other root
-// is a live process's, named by its record's slot.
-fn address_space_root_slot_valid(slot: RootSlot) -> bool !{unsafe} {
-    match scheduled_process_slot_of_root(slot) {
-        RootOwner::Kernel => { return true; }
-        RootOwner::Process(process) => {
-            return scheduled_process_slot_valid(process);
+// thread and every idle CPU run on, as Linux's init_mm is.
+fn address_space_root_valid(root: AddressSpaceRoot) -> bool !{unsafe} {
+    if (root.backing.address == 0) { return true; }
+    match address_space_backing_pin(&address_space_backing_pool, root) {
+        RegionPinned(AddressSpaceBacking)::Stale => { return false; }
+        RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
+            address_space_backing_unpin(pin);
+            return true;
         }
     }
 }
 
-// GitHub issue #858: the image-record table (kernel/mm/process_image.tkb)
-// keys its evidence by the root WORD, because an indexed view needs a usize
-// identity; these two serve that key. The word 0 is root 0 here, never a
-// process.
-inline fn address_space_root_key_valid(word: usize) -> bool !{unsafe} {
-    return address_space_root_slot_valid(root_slot_of_key(word));
+fn address_space_is_live(root: AddressSpaceRoot) -> bool {
+    match address_space_backing_read_checked(root) {
+        AddressSpaceBackingReady::Missing => { return false; }
+        AddressSpaceBackingReady::Ready(evidence) => { return evidence.value.live; }
+    }
 }
 
-fn address_space_is_live(root: AddressSpaceRoot) -> bool {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot)) {
-        let checked: usize = slot;
-        return address_space_backing_read(root).live;
+inline fn address_space_root_same(a: AddressSpaceRoot, b: AddressSpaceRoot) -> bool {
+    return a.backing.address == b.backing.address &&
+           a.backing.generation == b.backing.generation;
+}
+
+// The image record's handle, or {0, 0}: none, or no such address space.
+fn address_space_image_words(root: AddressSpaceRoot) -> ProcessPoolHandleWords !{unsafe} {
+    return address_space_image_words_exchange(root, false);
+}
+
+// The same, and it is taken out: whoever asks afterwards finds none.
+fn address_space_take_image_words(root: AddressSpaceRoot) -> ProcessPoolHandleWords !{unsafe} {
+    return address_space_image_words_exchange(root, true);
+}
+
+private fn address_space_image_words_exchange(root: AddressSpaceRoot, take: bool)
+        -> ProcessPoolHandleWords !{unsafe} {
+    let mut words: ProcessPoolHandleWords = { 0, 0 };
+    let guard = address_space_backing_pool_lock(&address_space_backing_pool);
+    let mut handle: RegionHandle(AddressSpaceBacking) =
+        region_handle_from(guard, root.backing.address, root.backing.generation);
+    let RegionPinned(AddressSpaceBacking)::Pinned(pin) = region_pin(guard, handle) else {
+        RegionPinned(AddressSpaceBacking)::Stale => {
+            address_space_backing_pool_unlock(guard);
+            return words;
+        }
+    };
+    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+    words.address = backing.image_address;
+    words.generation = backing.image_generation;
+    if (take) {
+        backing.image_address = 0;
+        backing.image_generation = 0;
     }
-    return false;
+    address_space_backing_pool_unlock(guard);
+    address_space_backing_unpin(pin);
+    return words;
+}
+
+// False when there is no such address space any more: the publisher then has
+// the only reference to what it allocated (#1312).
+fn address_space_set_image_words(root: AddressSpaceRoot, words: ProcessPoolHandleWords)
+        -> bool !{unsafe} {
+    let guard = address_space_backing_pool_lock(&address_space_backing_pool);
+    let mut handle: RegionHandle(AddressSpaceBacking) =
+        region_handle_from(guard, root.backing.address, root.backing.generation);
+    let RegionPinned(AddressSpaceBacking)::Pinned(pin) = region_pin(guard, handle) else {
+        RegionPinned(AddressSpaceBacking)::Stale => {
+            address_space_backing_pool_unlock(guard);
+            return false;
+        }
+    };
+    let backing: &mut AddressSpaceBacking = region_pin_record(pin);
+    backing.image_address = words.address;
+    backing.image_generation = words.generation;
+    address_space_backing_pool_unlock(guard);
+    address_space_backing_unpin(pin);
+    return true;
+}
+
+must_use variant AddressSpaceImageStopped {
+    Busy;
+    Stale;
+    Words(ProcessPoolHandleWords);
+}
+
+// For the monitor, which takes no lock.
+fn address_space_image_words_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
+        root: AddressSpaceRoot) -> AddressSpaceImageStopped !{unsafe} {
+    let mut words: ProcessPoolHandleWords = { 0, 0 };
+    if (root.backing.address == 0 || root.backing.address == ADDRESS_SPACE_NONE) {
+        return AddressSpaceImageStopped::Words(words);
+    }
+    match address_space_inspect_stopped(stopped, &address_space_backing_pool, root) {
+        RegionInspectionProbe(AddressSpaceBacking)::Busy => { return AddressSpaceImageStopped::Busy; }
+        RegionInspectionProbe(AddressSpaceBacking)::Stale => { return AddressSpaceImageStopped::Stale; }
+        RegionInspectionProbe(AddressSpaceBacking)::Inspected(inspected) => {
+            let backing = region_inspection_record(inspected);
+            words.address = backing.image_address;
+            words.generation = backing.image_generation;
+            region_inspection_drop(inspected);
+            return AddressSpaceImageStopped::Words(words);
+        }
+    }
 }
 
 // Process lifecycle code obtains this after selecting a scheduled process.
 // Boot-only probes use address_space_boot_root() explicitly instead.
-// The mint: a root from a slot and the backing handle read for it under an
-// authority. Its callers are listed in scripts/allowed_callers.tsv.
-fn address_space_root_mint(slot: ProcessSlot, backing: ProcessPoolHandleWords)
-        -> AddressSpaceRoot {
-    let mut root: AddressSpaceRoot = { process_slot_address(slot), backing };
+// The mint: a root from the backing handle that a process's record has, read
+// under an authority. Its callers are listed in scripts/allowed_callers.tsv.
+fn address_space_root_mint(backing: ProcessPoolHandleWords) -> AddressSpaceRoot {
+    let mut root: AddressSpaceRoot = { backing };
+    if (backing.address == 0) { root.backing.address = ADDRESS_SPACE_NONE; }
     return root;
 }
 
@@ -614,12 +685,13 @@ fn address_space_root_mint(slot: ProcessSlot, backing: ProcessPoolHandleWords)
 // handle and no authority.
 fn address_space_boot_root() -> AddressSpaceRoot {
     let mut none: ProcessPoolHandleWords = { 0, 0 };
-    let mut root: AddressSpaceRoot = { 0, none };
+    let mut root: AddressSpaceRoot = { none };
     return root;
 }
 
 fn address_space_root_slot(root: AddressSpaceRoot) -> RootSlot {
-    return root_slot_of_key(root.slot);
+    let mut typed: RootSlot = { root.backing.address };
+    return typed;
 }
 
 inline fn address_space_root_generation(root: AddressSpaceRoot) -> usize {
@@ -630,8 +702,7 @@ inline fn address_space_root_generation(root: AddressSpaceRoot) -> usize {
 // landing of a sleeping task asks for it, at the bottom of the deepest paths
 // (GitHub issue #2561). A missing backing is counted as the copying read does.
 fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
-    if (address_space_root_key_valid(root.slot) == false) { return 0; }
-    if (root.slot == 0) {
+    if (root.backing.address == 0) {
         let mut boot: BootRootBacking = boot_root_backing();
         if (boot.live == false) { return 0; }
         return boot.l1_physical;
@@ -644,7 +715,7 @@ fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
             let backing: &mut AddressSpaceBacking = region_pin_record(pin);
             let mut physical: usize = 0;
-            if (backing.live) { physical = backing.l1_physical; }
+            if (backing.tables.live) { physical = backing.tables.l1_physical; }
             address_space_backing_unpin(pin);
             return physical;
         }
@@ -653,15 +724,13 @@ fn address_space_l1_physical(root: AddressSpaceRoot) -> usize {
 
 #[test_only]
 private fn address_space_branch_table_physical(root: AddressSpaceRoot) -> usize {
-    if (address_space_root_key_valid(root.slot) == false) { return 0; }
-    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    let mut backing: AddressSpaceTables = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
     return backing.branch_table_physical;
 }
 
 fn address_space_asid(root: AddressSpaceRoot) -> usize {
-    if (address_space_root_key_valid(root.slot) == false) { return 0; }
-    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    let mut backing: AddressSpaceTables = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
     return backing.asid;
 }
@@ -693,7 +762,7 @@ fn address_space_diagnostic_snapshot(
         stopped: borrow MachineStopped[&kernel_world_stop], root: AddressSpaceRoot)
         -> AddressSpaceDiagnosticResult !{unsafe} {
     let mut snapshot: AddressSpaceDiagnosticSnapshot = { false, 0, 0, 0 };
-    if (root.slot == 0) {
+    if (root.backing.address == 0) {
         let mut boot: BootRootBacking = boot_root_backing();
         snapshot.live = boot.live;
         snapshot.l1_physical = boot.l1_physical;
@@ -705,7 +774,7 @@ fn address_space_diagnostic_snapshot(
         RegionInspectionProbe(AddressSpaceBacking)::Busy => { return AddressSpaceDiagnosticResult::Busy; }
         RegionInspectionProbe(AddressSpaceBacking)::Stale => { return AddressSpaceDiagnosticResult::Stale; }
         RegionInspectionProbe(AddressSpaceBacking)::Inspected(inspected) => {
-            let mut backing: AddressSpaceBacking = address_space_backing_copy(region_inspection_record(inspected));
+            let mut backing: AddressSpaceTables = address_space_backing_copy(region_inspection_record(inspected));
             snapshot.live = backing.live;
             snapshot.l1_physical = backing.l1_physical;
             snapshot.branch_table_physical = backing.branch_table_physical;
@@ -784,7 +853,7 @@ private fn address_space_record_backing(
     // Build before dropping the run owner into this coarser record.
     // mmu_init_root has no allocation or fallible operation.
     mmu_init_root(run);
-    let mut recorded: AddressSpaceBacking = { true, l1_physical, branch_table_physical, 0, 0, 0, 0 };
+    let mut recorded: AddressSpaceTables = { true, l1_physical, branch_table_physical, 0, 0 };
     address_space_backing_write(evidence, recorded);
     page_run_owner_transfer(run);
 }
@@ -978,16 +1047,11 @@ private fn address_space_activation_prepared_new(held: borrow RootHeld[source],
 
 private fn address_space_prepare_held(held: borrow RootHeld[source], root: AddressSpaceRoot)
         -> AddressSpaceActivationPrepareResult[source] {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot) == false) {
-        return AddressSpaceActivationPrepareResult::Invalid;
-    }
-    let checked: usize = slot;
     if (address_space_backing_read_existing(root).live == false) {
         return AddressSpaceActivationPrepareResult::Invalid;
     }
     return AddressSpaceActivationPrepareResult::Prepared(
-        address_space_activation_prepared_new(held, checked, root));
+        address_space_activation_prepared_new(held, root.backing.address, root));
 }
 
 // Invalid is a root that is not live. A number that a rollover made void is no
@@ -1003,12 +1067,7 @@ private fn address_space_commit_held(held: borrow RootHeld[source],
         -> AddressSpaceActivationCommitResult {
     let slot: usize = prepared.root;
     let mut root: AddressSpaceRoot = prepared.target;
-    if (target.slot != slot ||
-        target.backing.address != root.backing.address ||
-        target.backing.generation != root.backing.generation) {
-        return AddressSpaceActivationCommitResult::Invalid;
-    }
-    if (address_space_root_key_valid(slot) == false) {
+    if (address_space_root_same(target, root) == false) {
         return AddressSpaceActivationCommitResult::Invalid;
     }
     match address_space_backing_read_checked(root) {
@@ -1030,7 +1089,7 @@ fn address_space_cancel_activation(
         prepared: sink AddressSpaceActivationPrepared[root, source]) {}
 
 private fn address_space_activate_held(held: borrow RootHeld[source], root: AddressSpaceRoot) {
-    if (address_space_root_key_valid(root.slot)) {
+    if (address_space_root_valid(root)) {
         match address_space_backing_read_checked(root) {
             AddressSpaceBackingReady::Missing => { address_space_backing_missing_note(); }
             AddressSpaceBackingReady::Ready(evidence) => {
@@ -1120,15 +1179,14 @@ must_use variant AddressSpacePteWriteResult {
 
 private fn address_space_leaf_table_physical_for_branch(root: AddressSpaceRoot,
         branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> usize {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot) == false) { return 0; }
-    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    let slot: usize = root.backing.address;
+    let mut backing: AddressSpaceTables = address_space_backing_read(root);
     if (backing.live == false) { return 0; }
     return mmu_user_leaf_physical(backing.branch_table_physical, branch);
 }
 
 private fn address_space_leaf_table_physical_for_index(root: AddressSpaceRoot, index: usize) -> usize {
-    let slot: usize = root.slot;
+    let slot: usize = root.backing.address;
     if (index >= USER_SPACE_PAGE_COUNT) { return 0; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return 0; }
@@ -1373,7 +1431,7 @@ private fn address_space_leaf_table_slot_for_publication(
 
 // The current/constructing/reaping owner serializes each root's list.
 private fn address_space_leaf_table_head(root: AddressSpaceRoot) -> ProcessPoolHandleWords {
-    if (root.slot == 0) {
+    if (root.backing.address == 0) {
         let guard = locked_cell_take(&address_space_leaf_table_root0_head);
         let mut words: ProcessPoolHandleWords =
             locked_cell_load(guard, &address_space_leaf_table_root0_head);
@@ -1396,7 +1454,7 @@ private fn address_space_leaf_table_head(root: AddressSpaceRoot) -> ProcessPoolH
 }
 
 private fn address_space_leaf_table_set_head(root: AddressSpaceRoot, words: ProcessPoolHandleWords) {
-    if (root.slot == 0) {
+    if (root.backing.address == 0) {
         let guard = locked_cell_take(&address_space_leaf_table_root0_head);
         locked_cell_store(guard, &address_space_leaf_table_root0_head, words);
         locked_cell_give(&address_space_leaf_table_root0_head, guard);
@@ -1476,13 +1534,11 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
         reservation: borrow PageReservation[mode],
         slots: borrow mut AddressSpaceLeafTableExecSlots[process])
         -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
-    let mut root: AddressSpaceRoot = { (*root_ref).slot, (*root_ref).backing };
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot) == false || index >= USER_SPACE_PAGE_COUNT) {
+    let mut root: AddressSpaceRoot = { (*root_ref).backing };
+    if (index >= USER_SPACE_PAGE_COUNT) {
         return AddressSpacePteWriteResult::Invalid;
     }
-    let checked: usize = slot;
-    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    let mut backing: AddressSpaceTables = address_space_backing_read(root);
     if (backing.live == false) { return AddressSpacePteWriteResult::Invalid; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
@@ -1544,7 +1600,7 @@ private fn address_space_pte_write(root_ref: borrow &AddressSpaceRoot @ root_sto
 // Clearing does not allocate. Kept separate from address_space_pte_write so
 // teardown never needs to ignore an allocation-result variant.
 fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witness_CowMappingLoan} {
-    let slot: usize = root.slot;
+    let slot: usize = root.backing.address;
     let leaf_table_physical: usize = address_space_leaf_table_physical_for_index(root, index);
     if (leaf_table_physical != 0) {
         let entry: usize = index % USER_LEAF_ENTRY_COUNT;
@@ -1559,7 +1615,7 @@ fn address_space_pte_clear(root: AddressSpaceRoot, index: usize) !{changes_witne
 }
 
 fn address_space_pte_read(root: AddressSpaceRoot, index: usize) -> usize {
-    let slot: usize = root.slot;
+    let slot: usize = root.backing.address;
     let leaf_table_physical: usize = address_space_leaf_table_physical_for_index(root, index);
     if (leaf_table_physical != 0) {
         return mmu_pte_read(leaf_table_physical, index % USER_LEAF_ENTRY_COUNT);
@@ -1583,10 +1639,9 @@ struct AddressSpaceWalk {
 }
 
 fn address_space_walk_of(root: AddressSpaceRoot) -> AddressSpaceWalk {
-    let slot: usize = root.slot;
+    let slot: usize = root.backing.address;
     let mut walk: AddressSpaceWalk = { 0 };
-    if (address_space_root_key_valid(slot) == false) { return walk; }
-    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    let mut backing: AddressSpaceTables = address_space_backing_read(root);
     if (backing.live) { walk.branch_table_physical = backing.branch_table_physical; }
     return walk;
 }
@@ -1643,7 +1698,7 @@ inline fn address_space_map_page(root: AddressSpaceRoot, index: usize,
                           flags: usize, reservation: borrow PageReservation[mode],
                           slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> AddressSpacePteWriteResult
         requires init(page_bytes(page)[0..<PAGE_SIZE]) {
-    let slot: usize = root.slot;
+    let slot: usize = root.backing.address;
     let physical: usize = page_physical_address(page);
     let address: usize = root.backing.address;
     let generation: usize = root.backing.generation;
@@ -1685,11 +1740,7 @@ fn address_space_resolve_current_cow(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
     let mut active: AddressSpaceRoot = kernel_process_current_root(current);
-    if (active.slot != root.slot ||
-        active.backing.address != root.backing.address ||
-        active.backing.generation != root.backing.generation) {
-        return false;
-    }
+    if (address_space_root_same(active, root) == false) { return false; }
     return address_space_resolve_cow(active, index);
 }
 
@@ -1711,7 +1762,7 @@ fn address_space_resolve_boot_cow(index: usize) -> bool !{unsafe} {
 // completely installed before the old reference is released, preserving the
 // source bytes and making an allocation failure leave the shared PTE intact.
 private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
-    let slot: usize = root.slot;
+    let slot: usize = root.backing.address;
     let table: usize = address_space_leaf_table_physical_for_index(root, index);
     if (table == 0) { return false; }
     let old_pte: usize = mmu_pte_read(table, index % USER_LEAF_ENTRY_COUNT);
@@ -1766,10 +1817,10 @@ private fn address_space_resolve_cow(root: AddressSpaceRoot, index: usize) -> bo
 // supplied by the caller cannot substitute a different physical address.
 fn address_space_reprotect_leaf(root: AddressSpaceRoot, index: usize,
         flags: usize) -> AddressSpacePteWriteResult !{changes_witness_CowMappingLoan} {
-    if (address_space_root_key_valid(root.slot) == false || index >= USER_SPACE_PAGE_COUNT) {
+    if (index >= USER_SPACE_PAGE_COUNT) {
         return AddressSpacePteWriteResult::Invalid;
     }
-    let mut backing: AddressSpaceBacking = address_space_backing_read(root);
+    let mut backing: AddressSpaceTables = address_space_backing_read(root);
     if (backing.live == false) { return AddressSpacePteWriteResult::Invalid; }
     let branch: usize = index / USER_LEAF_ENTRY_COUNT;
     if (branch >= USER_LEAF_TABLE_COUNT) { return AddressSpacePteWriteResult::Invalid; }
@@ -2034,9 +2085,6 @@ private fn address_space_leaf_table_complete_batch(
 }
 
 fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness_CowMappingLoan} {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot) == false) { return; }
-    let checked: usize = slot;
     if (address_space_backing_read(root).live == false) { return; }
     let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
     let mut head: ProcessPoolHandleWords = address_space_leaf_table_head(root);
@@ -2104,7 +2152,7 @@ fn address_space_release_user_mappings(root: AddressSpaceRoot) !{changes_witness
 }
 
 fn address_space_clear_root(root: AddressSpaceRoot) {
-    let slot: usize = root.slot;
+    let slot: usize = root.backing.address;
     address_space_release_user_mappings(root);
 }
 
@@ -2122,8 +2170,7 @@ fn address_space_clear_root(root: AddressSpaceRoot) {
 // not one. The scan was always this wasteful; pooling only made it
 // visible.
 fn address_space_user_window_is_clear(root: AddressSpaceRoot) -> bool !{unsafe} {
-    let slot: usize = root.slot;
-    if (address_space_root_key_valid(slot) == false) { return true; }
+    let slot: usize = root.backing.address;
     if (address_space_backing_read(root).live == false) { return true; }
     let branch_table_physical: usize = address_space_backing_read(root).branch_table_physical;
     for branch: usize in 0..<USER_LEAF_TABLE_COUNT {
@@ -2147,7 +2194,7 @@ fn address_space_leaf_table_branch_present(root: AddressSpaceRoot,
 // handle, and the existing transferred-page ownership contract.
 linear struct OrdinaryRootReady[process: usize] {
     private root: AddressSpaceRoot;
-    private snapshot: AddressSpaceBacking;
+    private snapshot: AddressSpaceTables;
 }
 
 linear struct OrdinaryRootTablesGone[process: usize] {
@@ -2168,8 +2215,7 @@ fn address_space_release_reapable_root(
         reaping: sink ScheduledProcessState[process, ProcessState::Reapable])
         -> OrdinaryRootTeardown[process] !{unsafe} {
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
-    let slot: usize = root.slot;
-    if (slot == 0 || address_space_root_key_valid(slot) == false) {
+    if (root.backing.address == 0 || address_space_root_valid(root) == false) {
         return OrdinaryRootTeardown::Legacy(reaping);
     }
     match address_space_backing_read_checked(root) {
@@ -2195,7 +2241,7 @@ private fn address_space_retire_reapable_tables(ready: sink OrdinaryRootReady[pr
     let mut root: AddressSpaceRoot = ready.root;
     // Reuse the checked snapshot under the existing exclusive Reaping
     // premise. The helper uses that evidence for table retirement.
-    let backing = address_space_backing_evidence(root.slot, root, ready.snapshot);
+    let backing = address_space_backing_evidence(root.backing.address, root, ready.snapshot);
     address_space_release_root_tables(backing);
     let mut retired: OrdinaryRootTablesGone[process] = { root };
     address_space_end_ready_root(ready);
@@ -2242,9 +2288,7 @@ inline fn address_space_release_allocating_root(
 }
 
 fn address_space_release_root(root: AddressSpaceRoot) {
-    let slot: usize = root.slot;
-    if (slot == 0 || address_space_root_key_valid(slot) == false) { return; }
-    let checked: usize = slot;
+    if (root.backing.address == 0 || address_space_root_valid(root) == false) { return; }
     let evidence = match address_space_backing_read_checked(root) {
         AddressSpaceBackingReady::Missing => {
             address_space_backing_missing_note();
@@ -2258,15 +2302,15 @@ fn address_space_release_root(root: AddressSpaceRoot) {
 
 private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackingExists[slot]) {
     let mut root: AddressSpaceRoot = evidence.target;
-    let checked: usize = root.slot;
+    let checked: usize = root.backing.address;
     if (address_space_active_slot_here() == checked) {
         address_space_activate_boot_root();
     }
     let l1_physical: usize = evidence.value.l1_physical;
     let branch_table_physical: usize = evidence.value.branch_table_physical;
     address_space_release_user_mappings(root);
-    let mut cleared: AddressSpaceBacking = { false, 0, 0, 0,
-        evidence.value.asid_generation, 0, 0 };
+    let mut cleared: AddressSpaceTables = { false, 0, 0, 0,
+        evidence.value.asid_generation };
     address_space_backing_write(evidence, cleared);
     // GitHub issue #1610: the root's tables are one run of
     // MMU_ROOT_PAGE_COUNT pages starting at l1_physical.
@@ -2646,6 +2690,7 @@ fn address_space_asid_rollover_probe() -> bool {
     if (generation_after == generation_before) { ok = false; }
 
     let active_before: usize = address_space_active_slot_here();
+    let mut active_root: AddressSpaceRoot = address_space_boot_root();
     match process_running_here() {
         ProcessRunningHere::Idle => {
             match address_space_prepare_boot_activation() {
@@ -2661,6 +2706,7 @@ fn address_space_asid_rollover_probe() -> bool {
             }
         }
         ProcessRunningHere::Running(current) => {
+            active_root = kernel_process_current_root(current);
             match address_space_prepare_current_activation(current) {
                 AddressSpaceActivationPrepareResult::Invalid => { ok = false; }
                 AddressSpaceActivationPrepareResult::Prepared(prepared) => {
@@ -2676,12 +2722,13 @@ fn address_space_asid_rollover_probe() -> bool {
         }
     }
     let active: usize = address_space_active_slot_here();
-    let mut running: AddressSpaceBacking = address_space_backing_read_existing(scheduled_process_address_space_root_of(root_slot_of_key(active)));
+    if (active != active_root.backing.address) { ok = false; }
+    let mut running: AddressSpaceTables = address_space_backing_read_existing(active_root);
     if (active != 0 && running.asid_generation != generation_after) {
         ok = false;
     }
     if (running.asid == 0 || running.asid > last) { ok = false; }
-    let mut bootstrap: AddressSpaceBacking = address_space_backing_read_existing(address_space_boot_root());
+    let mut bootstrap: AddressSpaceTables = address_space_backing_read_existing(address_space_boot_root());
     if (bootstrap.asid != 1 || bootstrap.asid_generation != 1) { ok = false; }
     return ok;
 }

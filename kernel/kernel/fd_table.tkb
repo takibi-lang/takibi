@@ -287,9 +287,6 @@ private let mut fd_slot_total: FdSlotCount;
 struct ProcessFdContext {
     block_head: usize;
     block_head_generation: usize;
-    heap_break: usize;
-    heap_start: usize;
-    heap_limit: usize;
     // RLIMIT_NOFILE for this process. Zero in a freshly zeroed context,
     // which is why unified_fd_context_ensure writes the defaults rather
     // than relying on the zeroing -- a soft limit of 0 would refuse every
@@ -312,8 +309,8 @@ struct ProcessFdContext {
 // not a live process.
 //
 // insert_zeroed, not insert: UnifiedFdKind::Empty is declaration-order tag
-// zero and heap_break/_start/_limit all start at 0, so a zeroed payload IS
-// the empty table this file's init loop used to write by hand.
+// zero, so a zeroed payload IS the empty table this file's init loop used
+// to write by hand.
 private let mut fd_context_pool: RegionPool(ProcessFdContext);
 
 // GitHub issue #672 layer 3: the context pool is the built-in region_pool.
@@ -1583,9 +1580,6 @@ fn unified_fd_table_init() !{unsafe} {
                         // entries are allocated rather than always there.
                         // The limits go back to the defaults with them.
                         fd_blocks_release(live);
-                        live.heap_break = 0;
-                        live.heap_start = 0;
-                        live.heap_limit = 0;
                         live.fd_limit_soft = PROCESS_FD_LIMIT_DEFAULT_SOFT;
                         live.fd_limit_hard = PROCESS_FD_LIMIT_DEFAULT_HARD;
                         fd_context_unpin(pin);
@@ -1606,79 +1600,6 @@ fn unified_fd_table_init() !{unsafe} {
 // kept for its callers.
 
 fn unified_fd_context_pool_init() {}
-
-fn unified_process_heap_range_configure(
-        process: usize @ identity,
-        evidence: borrow ProcessFdContextExists[identity], start: usize, limit: usize) -> UnifiedFdResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address != 0 && start <= limit) {
-        let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
-                fd_context_pin(&fd_context_pool, process) else {
-            RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdResult::Invalid; }
-        };
-        let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
-        ctx.heap_start = start;
-        ctx.heap_limit = limit;
-        ctx.heap_break = start;
-        { let __ctx_result: UnifiedFdResult = UnifiedFdResult::Ok; fd_context_unpin(ctx_pin); return __ctx_result; }
-    }
-    return UnifiedFdResult::Invalid;
-}
-
-fn unified_process_heap_configure(process: usize @ identity,
-        evidence: borrow ProcessFdContextExists[identity], value: usize)
-        -> UnifiedFdResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address != 0) {
-        let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
-                fd_context_pin(&fd_context_pool, process) else {
-            RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdResult::Invalid; }
-        };
-        let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
-        ctx.heap_break = value;
-        { let __ctx_result: UnifiedFdResult = UnifiedFdResult::Ok; fd_context_unpin(ctx_pin); return __ctx_result; }
-    }
-    return UnifiedFdResult::Invalid;
-}
-
-fn unified_process_heap_break(process: usize) -> UnifiedOffsetResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address != 0) {
-        let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
-                fd_context_pin(&fd_context_pool, process) else {
-            RegionPinned(ProcessFdContext)::Stale => { return UnifiedOffsetResult::Missing; }
-        };
-        let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
-        { let __ctx_result: UnifiedOffsetResult = UnifiedOffsetResult::Found(ctx.heap_break); fd_context_unpin(ctx_pin); return __ctx_result; }
-    }
-    return UnifiedOffsetResult::Missing;
-}
-
-fn unified_process_heap_start(process: usize) -> UnifiedOffsetResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address != 0) {
-        let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
-                fd_context_pin(&fd_context_pool, process) else {
-            RegionPinned(ProcessFdContext)::Stale => { return UnifiedOffsetResult::Missing; }
-        };
-        let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
-        { let __ctx_result: UnifiedOffsetResult = UnifiedOffsetResult::Found(ctx.heap_start); fd_context_unpin(ctx_pin); return __ctx_result; }
-    }
-    return UnifiedOffsetResult::Missing;
-}
-
-fn unified_process_heap_limit(process: usize) -> UnifiedOffsetResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address != 0) {
-        let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
-                fd_context_pin(&fd_context_pool, process) else {
-            RegionPinned(ProcessFdContext)::Stale => { return UnifiedOffsetResult::Missing; }
-        };
-        let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
-        { let __ctx_result: UnifiedOffsetResult = UnifiedOffsetResult::Found(ctx.heap_limit); fd_context_unpin(ctx_pin); return __ctx_result; }
-    }
-    return UnifiedOffsetResult::Missing;
-}
 
 must_use variant UnifiedExt2OpenResult { Invalid; NoMemory; Full; Ok; }
 
@@ -3645,9 +3566,6 @@ private fn unified_fd_clone_run(parent: usize, child: usize,
             }
         }
     }
-    child_ctx.heap_break = parent_ctx.heap_break;
-    child_ctx.heap_start = parent_ctx.heap_start;
-    child_ctx.heap_limit = parent_ctx.heap_limit;
     // GitHub issue #393: fork inherits RLIMIT_NOFILE, which is Linux's
     // behaviour and the reason the limit is per-process rather than
     // per-open-table -- a child that inherited descriptors but not the
@@ -3930,8 +3848,7 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
     // process, read here rather than through syscall.tkb (#1841).
     let process: usize = process_slot_address(kernel_process_current_slot());
     unified_fd_table_init();
-    // GitHub issue #392: process 0's context has to exist before its heap
-    // break can be set -- which is the probe standing in for what
+    // GitHub issue #392: the probe stands in for what
     // scheduled_process_alloc does for a real process.
     // Released first, so this is a fresh zeroed table rather than
     // whatever an earlier probe stage left in the slot.
@@ -3950,13 +3867,13 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
     let child: usize = process_slot_address(child_slot);
     if (child == 0) { return false; }
     unified_fd_context_release(child);
-    let child_context = match unified_fd_context_ensure(child) {
-        ProcessFdContextReady::Ready(evidence) => { evidence }
+    match unified_fd_context_ensure(child) {
+        ProcessFdContextReady::Ready(evidence) => {}
         ProcessFdContextReady::Missing => {
             scheduled_process_probe_slot_release(child_slot);
             return false;
         }
-    };
+    }
     let probe_address: usize = fd_context_address(process);
     if (probe_address == 0) { scheduled_process_probe_slot_release(child_slot);
  return false; }
@@ -3965,7 +3882,6 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
         RegionPinned(ProcessFdContext)::Stale => { return false; }
     };
     let ctx: &mut ProcessFdContext = region_pin_record(ctx_pin);
-    ctx.heap_break = 0x50000000;
     match unified_terminal_stdio_open(process) {
         UnifiedOpenResult::Invalid => { scheduled_process_probe_slot_release(child_slot);
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
@@ -4073,11 +3989,6 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
         UnifiedFdCloneResult::Ok => {}
     }
-    match unified_process_heap_configure(child, child_context, 0x50001000) {
-        UnifiedFdResult::Invalid => { scheduled_process_probe_slot_release(child_slot);
- { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
-        UnifiedFdResult::Ok => {}
-    }
     match unified_fd_set_offset(child, 3, 9) {
         UnifiedFdResult::Invalid => { scheduled_process_probe_slot_release(child_slot);
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
@@ -4129,15 +4040,8 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
         scheduled_process_probe_slot_release(child_slot);
         { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; }
     }
-    let mut heap_independent: bool = false;
-    match unified_process_heap_break(process) {
-        UnifiedOffsetResult::Missing => {}
-        UnifiedOffsetResult::Found(value) => {
-            if (value == 0x50000000) { heap_independent = true; }
-        }
-    }
     scheduled_process_probe_slot_release(child_slot);
-    { let __ctx_result: bool = shared && heap_independent; fd_context_unpin(ctx_pin); return __ctx_result; }
+    { let __ctx_result: bool = shared; fd_context_unpin(ctx_pin); return __ctx_result; }
 }
 
 struct FdDiagnosticEntry {
