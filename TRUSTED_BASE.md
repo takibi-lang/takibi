@@ -890,7 +890,11 @@ rules globally.
   `unsafe { assume_init(...) }` states that bytes were written by means the
   checker cannot see. Maintained `assume_init` sites are listed here,
   each named `path:function` (`scripts/check_assume_init_sites.py` refuses
-  an unlisted site and a stale entry, GitHub issue #764). The native pool site is
+  an unlisted site and a stale entry, GitHub issue #764).
+  `kernel/mm/user_memory.tkb:copy_from_user` trusts the assembly leaf
+  `user_copy` to have stored every byte of the destination when it answers 0
+  (#2372); any other answer makes the call return false, which promises
+  nothing about the destination. The native pool site is
   `linux_user/intrusive_pool/intrusive_pool_lib.tkb:intrusive_pool_init_retaining`:
   the preceding raw zero_fill writes exactly sizeof(Mutex) bytes at the
   inline lock's address. The caller supplies unpublished storage with no
@@ -1137,22 +1141,28 @@ set on every core at boot (`kernel_pan_require`, which halts a core
 without FEAT_PAN) and on every exception entry (SCTLR_EL1.SPAN clear), so an
 EL1 load or store to an EL0-accessible page faults. The only way to clear it
 is the linear `UserAccessWindow` (`kernel/mm/user_access.tkb`), opened and
-closed by the `kernel/mm/user_memory.tkb` accessors around one access each;
+closed there around the one leaf that touches user memory, `user_copy`;
 the compiler requires every opened window to be closed, and a range's base
 has the refined type `{USER_TEXT_VA..<USER_RANGE_END as usize}`, so a
 window dereferences only an address proven inside the user window. The
 QEMU oops lane's `el1_read_user` mode is the negative control. Trusted: the
-three assembly leaves in `user_entry.S` (`scripts/buildcheck_kernel_asm_invariants.py`
+assembly leaves in `user_entry.S` (`scripts/buildcheck_kernel_asm_invariants.py`
 refuses a PAN write anywhere else and an SCTLR write that leaves SPAN set),
 and their callers (`scripts/allowed_callers.tsv`).
 
 The range constructors use `user_range_span_ok` to check the requested
 address span and its page permissions at runtime. Scalar and bulk-copy
 accessors separately check their width or copy length against the admitted
-range. Write access resolves copy-on-write before opening the PAN window.
-These checks return ordinary fault results. For bulk copy-out, the
-source initialization requirement is checked at compile time. The raw
-destination view and the PAN assembly remain trusted boundaries.
+range. These checks return ordinary fault results. They do not make the
+pages stay: another thread may unmap one, and a write may find one still
+copy-on-write. So a data abort of `user_copy` on an address of the user window
+ends the copy early (`kernel_ddb_sync_dispatch`), and the accessor handles it
+as an EL0 fault or reports a fault (#2372). Trusted: that the leaf counts only
+bytes it has stored, and that no register it uses is live at
+`user_copy_fault` but the count. An EL1 data abort anywhere else still stops
+the kernel. For bulk copy-out, the source initialization requirement is
+checked at compile time. The raw destination view and the PAN assembly remain
+trusted boundaries.
 Hardware PAN prevents a raw kernel dereference outside a window from
 accessing EL0 pages. Kernel addresses are not one interval on RPi5
 (#1184).

@@ -1,5 +1,6 @@
 use "kernel/mm/device_window.tkb";
 use "kernel/mm/page.tkb";
+use "kernel/lib/task_mutex.tkb";
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/mm/memory_map.tkb";
 use "kernel/lib/execution_model.tkb";
@@ -108,6 +109,7 @@ struct AddressSpaceBacking {
     // of the pool's lock, because /proc reads them from another CPU.
     private image_address: usize;
     private image_generation: usize;
+    private maps: TaskMutex;
 }
 
 // GitHub issue #392: pooled, not an array keyed by process slot. The
@@ -667,6 +669,67 @@ fn address_space_image_words_stopped(stopped: borrow MachineStopped[&kernel_worl
             words.generation = backing.image_generation;
             region_inspection_drop(inspected);
             return AddressSpaceImageStopped::Words(words);
+        }
+    }
+}
+
+// GitHub issue #2372: the lock over what an address space maps: its table of
+// maps and its user PTEs, as Linux's mmap_lock with its page-table locks. Who
+// changes them after the address space may have a second user, or decides by
+// them and then acts, holds it: mmap, munmap, mprotect, madvise, a fault, a
+// copy-on-write, and fork for its source. An exec and the last user's exit
+// have the address space alone, and need none.
+//
+// The hold is short: preemption is off, and nothing in it waits. So no disk
+// read is in it, and a user copy that faults may take it whatever lock its
+// caller has, below the pools (kernel/CONCURRENCY.md, "Lock order").
+//
+// Current limitations, which nothing here enforces: a function that changes
+// a PTE takes no proof of the hold, because exec, exit and the boot probes
+// call the same ones. Those of the table of maps take one.
+private linear struct AddressSpaceMaps[pool: addr, space: usize] {
+    private pin: RegionPin(AddressSpaceBacking)[pool, space];
+    private span: PreemptOff[0];
+}
+
+// Free: root 0, whose user window only the boot probes use, one at a time.
+// Gone: no such address space; what the caller does next finds that out.
+must_use variant AddressSpaceMapsHeld {
+    Free;
+    Gone;
+    Held(exists pool: addr. exists space: usize. AddressSpaceMaps[pool, space]);
+}
+
+private fn address_space_maps_new(pin: sink RegionPin(AddressSpaceBacking)[p, k],
+                                  span: sink PreemptOff[0]) -> AddressSpaceMaps[p, k]
+        !{lock_guard_30_address_space_maps} {
+    let mut maps: AddressSpaceMaps[p, k] = { pin, span };
+    return maps;
+}
+
+fn address_space_hold(root: AddressSpaceRoot) -> AddressSpaceMapsHeld
+        !{unsafe, no_handler_lock, acquires_lock_30_address_space_maps} {
+    if (root.backing.address == 0) { return AddressSpaceMapsHeld::Free; }
+    match address_space_backing_pin(&address_space_backing_pool, root) {
+        RegionPinned(AddressSpaceBacking)::Stale => { return AddressSpaceMapsHeld::Gone; }
+        RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
+            let span = preempt_span_begin();
+            task_mutex_acquire_short(&region_pin_record(pin).maps);
+            return AddressSpaceMapsHeld::Held(address_space_maps_new(pin, span));
+        }
+    }
+}
+
+fn address_space_hold_end(held: sink AddressSpaceMapsHeld) !{unsafe} {
+    match held {
+        AddressSpaceMapsHeld::Free => {}
+        AddressSpaceMapsHeld::Gone => {}
+        AddressSpaceMapsHeld::Held(maps) => {
+            let pin = field_take(maps.pin);
+            let span = field_take(maps.span);
+            task_mutex_release(&region_pin_record(pin).maps);
+            address_space_backing_unpin(pin);
+            preempt_span_end(span);
         }
     }
 }
@@ -1741,7 +1804,18 @@ fn address_space_resolve_current_cow(
         root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
     let mut active: AddressSpaceRoot = kernel_process_current_root(current);
     if (address_space_root_same(active, root) == false) { return false; }
-    return address_space_resolve_cow(active, index);
+    let hold = address_space_hold(active);
+    let writable: bool = address_space_make_writable(hold, active, index);
+    address_space_hold_end(hold);
+    return writable;
+}
+
+// Whether the page takes a write now. GitHub issue #2372: another thread may
+// have resolved it since the caller saw it, so one that is writable is done.
+fn address_space_make_writable(held: borrow AddressSpaceMapsHeld, root: AddressSpaceRoot,
+                               index: usize) -> bool !{unsafe} {
+    return address_space_pte_is_writable(address_space_pte_read(root, index)) ||
+           address_space_resolve_cow(root, index);
 }
 
 // The boot probes keep the reserved process's record and Running state.

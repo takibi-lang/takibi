@@ -7,9 +7,14 @@
 // window is linear: opening one is the only way to clear PAN, and every
 // path out of the function that opened it must close it, so PAN cannot be
 // left clear by an early return. The window holds no lock and must not
-// span a block; kernel/mm/user_memory.tkb opens one around each single
-// copy or field access, after the range has been validated and any COW
-// page resolved, so nothing inside it can sleep.
+// span a block; kernel/mm/user_memory.tkb opens one around each copy, after
+// the range has been validated, and nothing but the copy is inside it.
+//
+// GitHub issue #2372: the copy is user_copy, one assembly leaf, and no other
+// code dereferences a user address. A page of the range can be taken away by
+// another thread after the validation, or be copy-on-write, so a fault inside
+// the leaf ends it early and the caller sees how far it came. A fault of
+// EL1 anywhere else is still the end of the kernel.
 //
 // The type is portable; the two leaves it calls are per architecture
 // (AArch64: MSR PAN in kernel/arch/arm64/kernel/user_entry.S; x86-64 would
@@ -39,4 +44,15 @@ fn user_access_window_open() -> UserAccessWindow[0] !{unsafe} {
 fn user_access_window_close(window: sink UserAccessWindow[0]) !{unsafe} {
     // The window is consumed: no copy of it is left to access through.
     unsafe { user_access_close(); }
+}
+
+// How many bytes at the end are not known to be copied; 0 when all are.
+fn user_access_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize
+        !{unsafe} {
+    let window: UserAccessWindow[0] = user_access_window_open();
+    // The two calls in user_memory.tkb pass one address of a checked user
+    // range and one of the kernel's own bytes; a fault at the first ends it.
+    let left: usize = unsafe { user_copy(destination, source, length) };
+    user_access_window_close(window);
+    return left;
 }

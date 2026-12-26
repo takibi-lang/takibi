@@ -1135,7 +1135,12 @@ inline fn process_image_clone_vm_begin_constructing(
             let slot: usize = root_slot_word(address_space_root_slot(source));
             let generation: usize = address_space_root_generation(source);
             let walk = clone_parent_walk(source, slot, generation, span);
+            // #2372: another thread of the parent may fault, map or unmap
+            // while the fork reads. The child's address space is not
+            // reachable yet and needs no hold of its own.
+            let held = address_space_hold(source);
             let result = process_image_clone_vm_begin(walk, kernel_process_current_root(child));
+            address_space_hold_end(held);
             clone_parent_walk_end(walk);
             return result;
         }
@@ -2297,6 +2302,25 @@ fn process_image_handle_current_data_abort(
     return address_space_resolve_current_cow(current, target, index);
 }
 
+private fn process_image_page_readable(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
+    return user_pte_protection(process_image_pte_read(root, index)) != UserPteProtection::Invalid;
+}
+
+// GitHub issue #2372: a copy between the kernel and page `index` of the user
+// window faulted. True when the page allows the access now, so that the copy
+// may go on: it was not touched yet, it was copy-on-write, or another thread
+// changed it meanwhile.
+fn process_image_user_copy_fault(root: AddressSpaceRoot, index: usize, write: bool)
+        -> bool !{unsafe} {
+    let held = address_space_hold(root);
+    let mut allowed: bool = process_image_page_readable(root, index) ||
+        process_image_translation_abort_held(held, root, UserFaultKind::MissingLeaf,
+                                             USER_TEXT_VA + index * PAGE_SIZE);
+    if (allowed && write) { allowed = address_space_make_writable(held, root, index); }
+    address_space_hold_end(held);
+    return allowed;
+}
+
 // The signal-frame writer requests translation growth with a known
 // fault kind while interrupts are masked.
 inline fn process_image_handle_current_translation_abort(
@@ -2310,7 +2334,15 @@ inline fn process_image_handle_current_translation_abort(
 // path. Stack growth maps the gap through the fault address, leaving the
 // guard page below the reservation unmapped.
 private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind: UserFaultKind,
-                                                  fault_address: usize) -> bool {
+                                                  fault_address: usize) -> bool !{unsafe} {
+    let held = address_space_hold(target);
+    let handled: bool = process_image_translation_abort_held(held, target, kind, fault_address);
+    address_space_hold_end(held);
+    return handled;
+}
+
+private fn process_image_translation_abort_held(held: borrow AddressSpaceMapsHeld,
+        target: AddressSpaceRoot, kind: UserFaultKind, fault_address: usize) -> bool !{unsafe} {
     // GitHub issue #516: refuse the fault when no target is chosen, rather
     // than resolving it against root 0. kernel/kernel/process.tkb's reaper
     // comment is what this is: a reaper that returned to EL0 with the COW
@@ -2329,11 +2361,19 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind
         UserFaultKind::WriteProtect => { false }
         UserFaultKind::Other => { false }
     };
+    // GitHub issue #2372: another thread may have mapped the page first, and
+    // every change of a descriptor makes it empty for a moment
+    // (mmu_pte_replace). A page that is there now takes the access again.
+    if (missing && fault_address >= USER_TEXT_VA &&
+        fault_address < USER_TEXT_VA + USER_SPACE_PAGE_COUNT * PAGE_SIZE &&
+        process_image_page_readable(target, (fault_address - USER_TEXT_VA) / PAGE_SIZE)) {
+        return true;
+    }
     // GitHub issue #1151: the first touch of a page an mmap holds maps it.
     if (missing &&
         fault_address >= USER_TEXT_VA &&
         mmap_region_contains((fault_address - USER_TEXT_VA) / PAGE_SIZE)) {
-        return mmap_region_fault_in(
+        return mmap_region_fault_in(held,
             target, (fault_address - USER_TEXT_VA) / PAGE_SIZE);
     }
     // A missing PTE inside an existing leaf table is MissingLeaf. A stack
@@ -3325,7 +3365,8 @@ private fn mmap_region_pte_flags(map: Vma) -> usize {
 
 // Takes the PTEs of pages [first, end) away (each one's reference to the
 // physical page with it, so a shared page is freed by its last holder).
-private fn mmap_region_clear_pages(target: AddressSpaceRoot, first: usize, end: usize) !{unsafe} {
+private fn mmap_region_clear_pages(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+                                   first: usize, end: usize) !{unsafe} {
     let mut walk: AddressSpaceWalk = address_space_walk_of(target);
     for page: usize in first..<end {
         if (address_space_walk_pte(walk, page) != 0) { address_space_pte_clear(target, page); }
@@ -3344,6 +3385,15 @@ must_use variant MmapRegionTake {
 // enough or the table is full.
 fn mmap_region_take(target: AddressSpaceRoot, at: usize, fixed: bool, pages: usize,
                     protection: VmaProtection, source: VmaSource) -> MmapRegionTake !{unsafe} {
+    let held = address_space_hold(target);
+    let taken = mmap_region_take_held(held, target, at, fixed, pages, protection, source);
+    address_space_hold_end(held);
+    return taken;
+}
+
+private fn mmap_region_take_held(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+        at: usize, fixed: bool, pages: usize,
+        protection: VmaProtection, source: VmaSource) -> MmapRegionTake !{unsafe} {
     let region_end: usize = MMAP_REGION_FIRST_PAGE + MMAP_REGION_PAGES;
     if (pages == 0 || pages > MMAP_REGION_PAGES) { return MmapRegionTake::Full; }
     let inside: bool = mmap_region_contains(at) && pages <= region_end - at;
@@ -3370,11 +3420,12 @@ fn mmap_region_take(target: AddressSpaceRoot, at: usize, fixed: bool, pages: usi
     let taken: bool = found && vma_insert(table, first, first + pages, protection, source);
     mmap_region_unpin(pin);
     if (taken == false) { return MmapRegionTake::Full; }
-    if (fixed) { mmap_region_clear_pages(target, first, first + pages); }
+    if (fixed) { mmap_region_clear_pages(held, target, first, first + pages); }
     return MmapRegionTake::Taken(first);
 }
 
-fn mmap_region_find(target: AddressSpaceRoot, page: usize) -> VmaFound !{unsafe} {
+fn mmap_region_find(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+                    page: usize) -> VmaFound !{unsafe} {
     if (mmap_region_contains(page) == false) { return VmaFound::Free; }
     let mut words: ProcessPoolHandleWords = mmap_region_words_of(target);
     if (words.address == 0) { return VmaFound::Free; }
@@ -3400,6 +3451,14 @@ private fn mmap_region_overlap(first: usize, last: usize) -> (usize, usize) {
 // is full and a map would be cut in two. A page outside the region is not
 // this function's.
 fn mmap_region_unmap(target: AddressSpaceRoot, first: usize, last: usize) -> bool !{unsafe} {
+    let held = address_space_hold(target);
+    let removed: bool = mmap_region_unmap_held(held, target, first, last);
+    address_space_hold_end(held);
+    return removed;
+}
+
+private fn mmap_region_unmap_held(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+                                  first: usize, last: usize) -> bool !{unsafe} {
     let mut words: ProcessPoolHandleWords = mmap_region_words_of(target);
     if (words.address == 0) { return true; }
     let RegionPinned(VmaTable)::Pinned(pin) =
@@ -3410,7 +3469,7 @@ fn mmap_region_unmap(target: AddressSpaceRoot, first: usize, last: usize) -> boo
     let (from, to) = mmap_region_overlap(first, last);
     let removed: bool = from >= to || vma_remove(table, from, to);
     mmap_region_unpin(pin);
-    if (removed) { mmap_region_clear_pages(target, from, to); }
+    if (removed) { mmap_region_clear_pages(held, target, from, to); }
     return removed;
 }
 
@@ -3428,6 +3487,14 @@ must_use variant MmapRegionProtect {
 // none: its first touch goes by the map.
 fn mmap_region_protect(target: AddressSpaceRoot, first: usize, end: usize,
                        protection: VmaProtection) -> MmapRegionProtect !{unsafe} {
+    let held = address_space_hold(target);
+    let protected = mmap_region_protect_held(held, target, first, end, protection);
+    address_space_hold_end(held);
+    return protected;
+}
+
+private fn mmap_region_protect_held(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+        first: usize, end: usize, protection: VmaProtection) -> MmapRegionProtect !{unsafe} {
     let mut words: ProcessPoolHandleWords = mmap_region_words_of(target);
     if (words.address == 0) { return MmapRegionProtect::Unmapped; }
     let RegionPinned(VmaTable)::Pinned(pin) =
@@ -3532,7 +3599,8 @@ fn mmap_region_clone(source: borrow ProcessImageRecordExists[0],
 
 // Maps a zeroed page at region page `page`, whose map it is and which has no
 // PTE. False when the map gives no page or there is none to be had.
-private fn mmap_region_page_in(target: AddressSpaceRoot, map: Vma, page: usize) -> bool {
+private fn mmap_region_page_in(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+                               map: Vma, page: usize) -> bool {
     match map.source {
         VmaSource::File => { return false; }
         VmaSource::Device => { return false; }
@@ -3556,6 +3624,9 @@ must_use variant MmapFileFill { Filled; PastEnd; NoMemory; Unreadable; }
 // PTE, a copy of the file's bytes from `offset`, zeros after its end. This is
 // the one place a file's page comes from: a page cache (#1406) replaces it.
 // An executable page is made coherent before it is published.
+//
+// The read waits for the disk, so it is before the hold, and only a page that
+// the mapping still has, empty, takes the copy (#2372).
 fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
         mount: borrow &Ext2Mount, inode: usize, offset: usize,
         protection: VmaProtection) -> MmapFileFill !{unsafe} {
@@ -3595,11 +3666,25 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
                 return MmapFileFill::PastEnd;
             }
             if (protection == VmaProtection::Rx) { user_code_sync_page(fresh); }
-            let mut map: Vma = { page as u32, page as u32, protection, VmaSource::File };
-            if (process_image_install_page_ordinary(target, fresh, page,
-                    mmap_region_pte_flags(map))) {
+            let held = address_space_hold(target);
+            let mut wanted: bool = false;
+            let mut flags: usize = 0;
+            match mmap_region_find(held, target, page) {
+                VmaFound::Free => {}
+                VmaFound::Map(map) => {
+                    wanted = map.source == VmaSource::File &&
+                             process_image_pte_read(target, page) == 0;
+                    flags = mmap_region_pte_flags(map);
+                }
+            }
+            if (wanted == false) {
+                address_space_hold_end(held);
+                page_free(fresh);
                 return MmapFileFill::Filled;
             }
+            let installed: bool = process_image_install_page_ordinary(target, fresh, page, flags);
+            address_space_hold_end(held);
+            if (installed) { return MmapFileFill::Filled; }
             return MmapFileFill::NoMemory;
         }
     }
@@ -3607,12 +3692,24 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
 
 // The EL0 translation fault of region page `page`. False (a SIGSEGV for
 // the caller to deliver) when no map allows the access.
-private fn mmap_region_fault_in(target: AddressSpaceRoot, page: usize) -> bool !{unsafe} {
+private fn mmap_region_fault_in(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+                                page: usize) -> bool !{unsafe} {
     if (process_image_pte_read(target, page) != 0) { return false; }
-    match mmap_region_find(target, page) {
+    match mmap_region_find(held, target, page) {
         VmaFound::Free => { return false; }
-        VmaFound::Map(map) => { return mmap_region_page_in(target, map, page); }
+        VmaFound::Map(map) => { return mmap_region_page_in(held, target, map, page); }
     }
+}
+
+// One page to a hold, so that a long range does not keep the others out.
+private fn mmap_region_page_touch(target: AddressSpaceRoot, page: usize) -> bool !{unsafe} {
+    let held = address_space_hold(target);
+    let mut touched: bool = true;
+    if (process_image_pte_read(target, page) == 0) {
+        touched = mmap_region_fault_in(held, target, page);
+    }
+    address_space_hold_end(held);
+    return touched;
 }
 
 // Maps every untouched page of the user range [address, address + length)
@@ -3631,20 +3728,10 @@ private fn mmap_region_populate(target: AddressSpaceRoot, address: usize,
         return true;
     }
     let (from, to) = mmap_region_overlap(first, last);
-    let mut page: usize = from;
-    while (page < to) {
-        let mut map: Vma;
-        match mmap_region_find(target, page) {
-            VmaFound::Free => { return false; }
-            VmaFound::Map(found) => { map = found; }
-        }
-        let end: usize = min(map.end as usize, to);
-        while (page < end) {
-            if (process_image_pte_read(target, page) == 0 &&
-                mmap_region_page_in(target, map, page) == false) {
-                return false;
-            }
-            page = page + 1;
+    for page: usize in from..<to {
+        if (process_image_pte_read(target, page) == 0 &&
+            mmap_region_page_touch(target, page) == false) {
+            return false;
         }
     }
     return true;

@@ -925,3 +925,57 @@ user_access_close:
     .inst   0xd500419f
     ret
     .size user_access_close, . - user_access_close
+
+/* GitHub issue #2372: user_copy(destination, source, length) -> how many
+ * bytes at the end are not known to be copied, 0 when all are. One side is
+ * user memory, inside an open window, and another thread may take it away at
+ * any instruction here. kernel_ddb_sync_dispatch resumes a data abort on a
+ * user address between user_copy_start and user_copy_fault at user_copy_fault, as
+ * Linux's exception table does. x2 falls only after the bytes it stops
+ * counting are stored; a block of 64 counts whole. A leaf: x30 is intact.
+ * An aligned length of 4 or 8 is one load and one store. */
+    .global user_copy
+    .type user_copy, %function
+    .global user_copy_start
+user_copy:
+user_copy_start:
+    cmp     x2, #64
+    b.lo    2f
+1:  ldp     x3, x4, [x1]
+    ldp     x5, x6, [x1, #16]
+    ldp     x7, x8, [x1, #32]
+    ldp     x9, x10, [x1, #48]
+    stp     x3, x4, [x0]
+    stp     x5, x6, [x0, #16]
+    stp     x7, x8, [x0, #32]
+    stp     x9, x10, [x0, #48]
+    add     x1, x1, #64
+    add     x0, x0, #64
+    sub     x2, x2, #64
+    cmp     x2, #64
+    b.hs    1b
+2:  cmp     x2, #8
+    b.lo    3f
+    ldr     x3, [x1]
+    str     x3, [x0]
+    add     x1, x1, #8
+    add     x0, x0, #8
+    sub     x2, x2, #8
+    b       2b
+3:  cmp     x2, #4
+    b.lo    4f
+    ldr     w3, [x1]
+    str     w3, [x0]
+    add     x1, x1, #4
+    add     x0, x0, #4
+    sub     x2, x2, #4
+4:  cbz     x2, 5f
+    ldrb    w3, [x1], #1
+    strb    w3, [x0], #1
+    sub     x2, x2, #1
+    b       4b
+    .global user_copy_fault
+user_copy_fault:
+5:  mov     x0, x2
+    ret
+    .size user_copy, . - user_copy

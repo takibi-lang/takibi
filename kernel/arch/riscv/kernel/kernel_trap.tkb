@@ -23,8 +23,9 @@
 // Current limitations (2026-12-24):
 // - No tick: the timer interrupt only disarms the timer.
 // - No world stop: one hart runs, so a stop reason stops the kernel.
-// - A trap from S that is not an interrupt is fatal and is reported from the
-//   stack it was taken on, unless sp is below that stack (#2501).
+// - A trap from S that is neither an interrupt nor a user copy's page fault is
+//   fatal and is reported from the stack it was taken on, unless sp is below
+//   that stack (#2501).
 // - A frame larger than a stack's reserved half (16 KiB) can step over the
 //   guard page into the next run, where the stack test sees a good sp. Before
 //   Sv32 is on, only the test stands, and only once something traps.
@@ -62,15 +63,31 @@ const SCAUSE_S_SOFTWARE_INTERRUPT: usize = 0x80000001;
 const SCAUSE_S_TIMER_INTERRUPT: usize = 0x80000005;
 const SCAUSE_S_EXTERNAL_INTERRUPT: usize = 0x80000009;
 
-// A synchronous trap. From S it is a kernel fault; from U the frame that
-// comes back is a page fault's, resolved.
+const SCAUSE_LOAD_PAGE_FAULT: usize = 13;
+const SCAUSE_STORE_PAGE_FAULT: usize = 15;
+
+// GitHub issue #2372: a page fault of user_copy on a user address, as on
+// AArch64 (exception_evidence.tkb). Any other address in it is a kernel defect.
+private fn user_copy_fault_is_ours(cause: usize, address: usize, at: usize) -> bool {
+    return (cause == SCAUSE_LOAD_PAGE_FAULT || cause == SCAUSE_STORE_PAGE_FAULT) &&
+           at >= user_copy_start && at < user_copy_fault &&
+           address >= USER_TEXT_VA && address < USER_RANGE_END;
+}
+
+// A synchronous trap. From S it is a kernel fault, but for a user copy's;
+// from U the frame that comes back is a page fault's, resolved.
 fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     let mut next: usize = frame_sp;
     match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
         LeveledFrame::El0(frame) => { next = riscv_user_sync(frame_sp); }
         LeveledFrame::El1(frame) => {
-            riscv_exception_evidence(frame_scause(frame), frame_sepc(frame),
-                                     frame_stval(frame));
+            let cause: usize = frame_scause(frame);
+            let at: usize = frame_sepc(frame);
+            if (user_copy_fault_is_ours(cause, frame_stval(frame), at)) {
+                frame_user_copy_give_up(frame, user_copy_fault);
+            } else {
+                riscv_exception_evidence(cause, at, frame_stval(frame));
+            }
         }
     }
     riscv_event_trap_return();

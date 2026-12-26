@@ -3,6 +3,8 @@ use "kernel/lib/execution_model.tkb";
 use "kernel/lib/claim_cell.tkb";
 use "kernel/kernel/fd_table.tkb";
 use "kernel/arch/arm64/kernel/user_entry_extern.tkb";
+use "kernel/arch/arm64/kernel/user_access_extern.tkb";
+use "kernel/mm/user_memory.tkb";
 use "kernel/lib/occupancy.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
 use "kernel/kernel/irq_counts.tkb";
@@ -3184,28 +3186,44 @@ fn kernel_ddb_enter(frame_sp: usize, entry_kind: usize, entry_source: usize)
     }
 }
 
+// GitHub issue #2372: a data abort of user_copy on a user address. The user
+// page is not there or does not allow the access, which the copy reports to
+// its caller; any other address in it is a kernel defect. The faults are
+// translation, access flag and permission, at any level (DFSC 0b00xxxx less
+// the address size ones).
+private fn user_copy_fault_is_ours(esr: usize, far: usize, elr: usize) -> bool {
+    let status: usize = esr & 0x3F;
+    return ((esr >> 26) & 0x3F) == 0x25 && status >= 4 && status < 16 &&
+           elr >= user_copy_start && elr < user_copy_fault &&
+           far >= USER_TEXT_VA && far < USER_RANGE_END;
+}
+
 // EC=0x3c is AArch64 BRK. Only Takibi's reserved immediate is resumable;
 // every other Current-EL synchronous exception retains fail-stop semantics.
 fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
     let esr: usize = mrs_esr_el1();
+    let far: usize = mrs_far_el1();
+    let frame: *ExceptionFrame = unsafe { frame_sp as *ExceptionFrame };
+    let elr: usize = frame.elr_el1;
+    let mut resume_at: usize = 0;
     // This core's own arming, and no other's: a peer's real data abort must
     // not be answered by whatever DDB is reading somewhere else.
     let mut cpu: CpuHere = exception_cpu_here();
-    if (ddb_guarded_fault_is_ours(kernel_ddb_memory_access[cpu].active, kernel_ddb_memory_access[cpu].address, esr,
-                                  mrs_far_el1())) {
+    if (ddb_guarded_fault_is_ours(kernel_ddb_memory_access[cpu].active,
+                                  kernel_ddb_memory_access[cpu].address, esr, far)) {
         kernel_ddb_memory_access[cpu].active = false;
         kernel_ddb_memory_access[cpu].faulted = true;
+        resume_at = kernel_ddb_memory_fault_return;
+    } else if (user_copy_fault_is_ours(esr, far, elr)) {
+        resume_at = user_copy_fault;
+    } else if (((esr >> 26) & 0x3F) == 0x3C && (esr & 0xFFFF) == 0x544B) {
+        kernel_ddb_enter(frame_sp, 2, 0x544B);
+        resume_at = elr + 4;
+    }
+    if (resume_at != 0) {
         // entry.S passes the address of the frame that it saved, and returns
         // through it: nothing else uses the frame meanwhile.
-        unsafe {
-            (frame_sp as *ExceptionFrame).elr_el1 = kernel_ddb_memory_fault_return;
-        }
-        return frame_sp;
-    }
-    if (((esr >> 26) & 0x3F) == 0x3C && (esr & 0xFFFF) == 0x544B) {
-        kernel_ddb_enter(frame_sp, 2, 0x544B);
-        // The same frame as above; the debugger has given it back.
-        unsafe { (frame_sp as *ExceptionFrame).elr_el1 += 4; }
+        unsafe { frame.elr_el1 = resume_at; }
         return frame_sp;
     }
     kernel_current_sync_fail_stop_leveled(
