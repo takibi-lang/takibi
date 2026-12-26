@@ -73,6 +73,10 @@ lines are the same; before the first slide it says
 `slides: the screen is mapped through /dev/mem`, and the board check requires
 that line, so that no other kernel's image passes for this one.
 
+On 2026-12-26 both targets ran on the Colorlight i9 with the images of
+e9d92e8d7 and the three test slides, and passed. The HDMI captures of each
+slide are the same bytes on Linux and on Takibi.
+
 `scripts/run_riscv32_linux_slides.py` builds the image with the pinned
 checkout's `sw/linux/build-kernel.sh`: Linux 6.18.59, the checkout's
 configuration and the options in `kernel/tests/riscv32_linux/kernel.config`,
