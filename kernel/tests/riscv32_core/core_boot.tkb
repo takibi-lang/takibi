@@ -207,7 +207,8 @@ fn stack_round(name: *u8, end: RoundEnd, settled: bool) -> bool !{unsafe} {
     uart_puts(" of "); uart_put_udec(open);
     uart_puts("\n");
     kernel_log_end_fragment();
-    let mut ok: bool = stack_expect(made != 0 && full_taken == made,
+    // The process that is refused may have got its stack before the pages ran out.
+    let mut ok: bool = stack_expect(made != 0 && (full_taken == made || full_taken == made + 1),
         "a process has no stack slot of its own");
     ok = stack_expect(full_records == made + 1 && after_records == 1,
         "the table's walk missed a process") && ok;

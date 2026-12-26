@@ -69,12 +69,12 @@ use "kernel/arch/@/kernel/debug_uart.tkb";
 //   match its pool's documented contract exactly (`LINUX_EMFILE` for
 //   per-process fd exhaustion, `LINUX_ENFILE` for the global shared-
 //   object pool, etc.).
-// - execve's argv and envp are bounded to 128 KiB together (EXEC_ARGS_BYTES_MAX),
-//   and the interpreters, their arguments and the script names of a nested
-//   shebang chain to 512 bytes. Up to five script levels are resolved; the
-//   sixth returns ELOOP.
+// - execve's argv and envp are bounded to 128 KiB together (EXEC_ARGS_BYTES_MAX).
+//   Up to five script levels are resolved; the sixth returns ELOOP.
+// - /proc/self/exe keeps an executable's path up to 255 bytes and is
+//   ENAMETOOLONG for a longer one (ProcessIdentityPart).
 // - execveat refuses AT_EMPTY_PATH, and a relative exec path is staged as an
-//   absolute one of at most 255 bytes. A script's interpreter opens that
+//   absolute one of at most 4095 bytes. A script's interpreter opens that
 //   path by name after the exec, so a rename in between shows it ENOENT or
 //   the file that has the path then (GitHub issue #2007).
 //
@@ -404,9 +404,21 @@ const SYSCALL_SCRIPT_LINE_MAX: usize = 256;
 // files; a change to one size is a change to both.
 const SYSCALL_EXEC_ELF_WINDOW_SIZE: usize = 1024;
 
+// Linux's PATH_MAX, the NUL included, and NAME_MAX (GitHub issue #2120).
+const SYSCALL_PATH_MAX: usize = 4096;
+const SYSCALL_NAME_MAX: usize = 255;
+// Room for the longest chain: the first script's path, and an interpreter
+// with one argument for each of five levels.
+const SYSCALL_SCRIPT_PREFIX_MAX: usize = 8192;
+
 struct SyscallScratch {
     file_buffer: [u8; KERNEL_BLOCK_SIZE];
-    path_buffer: [u8; 256];
+    // GitHub issue #2120: a path a syscall takes, and the absolute path execve
+    // makes of it. Here and not on the kernel stack, whose size they have.
+    path_buffer: [u8; SYSCALL_PATH_MAX];
+    exec_path_buffer: [u8; SYSCALL_PATH_MAX];
+    // What a chain of `#!` scripts puts in front of the caller's arguments.
+    script_buffer: [u8; SYSCALL_SCRIPT_PREFIX_MAX];
     sockaddr_buffer: [u8; 28];
     // Headroom over sizeof(Utsname) (390 bytes), since array declarations
     // cannot use sizeof directly.
@@ -582,8 +594,10 @@ private fn syscall_rlimit_narrow(value: u64) -> usize {
 // buffer -- a file with no trailing newline then ends at a NUL, which the
 // scan below treats as the end of the directive.
 
-struct SyscallPathSpan { start: {0..<2 as usize}; limit: {1..<256 as usize}; }
-must_use variant SyscallPathResult { Fault; Invalid; Name(SyscallPathSpan); }
+struct SyscallPathSpan { start: {0..<2 as usize}; limit: {1..<SYSCALL_PATH_MAX as usize}; }
+// Errno: the path cannot be read (EFAULT), or it or one name in it is longer
+// than PATH_MAX or NAME_MAX allow (ENAMETOOLONG, GitHub issue #2120).
+must_use variant SyscallPathResult { Errno(usize); Empty; Name(SyscallPathSpan); }
 
 fn kernel_syscall_exec_pending() -> bool {
     let mut slot: ProcessSlot = kernel_syscall_process_slot();
@@ -752,9 +766,8 @@ private fn syscall_exec_target(mount: borrow &Ext2Mount, name: []u8) -> SyscallE
 must_use variant SyscallArgvAppendResult { Full; Appended(usize); }
 
 // Append one NUL-terminated entry to the pending execve argv buffer and
-// return the offset the next entry starts at. The buffer, the stored path and
-// the staged line are parts of one file_buffer; the caller splits it.
-private fn syscall_exec_argv_append(argv_view: borrow [u8; 512..], offset: usize, source: borrow []u8)
+// return the offset the next entry starts at.
+private fn syscall_exec_argv_append(argv_view: borrow [u8; SYSCALL_SCRIPT_PREFIX_MAX..], offset: usize, source: borrow []u8)
         -> SyscallArgvAppendResult {
     if (offset > argv_view.len) { return SyscallArgvAppendResult::Full; }
     let tail = argv_view[offset..<argv_view.len];
@@ -765,8 +778,8 @@ private fn syscall_exec_argv_append(argv_view: borrow [u8; 512..], offset: usize
         return SyscallArgvAppendResult::Full;
     }
     let end: usize = offset + length;
-    if (end < 512) {
-        let terminator: {0..<512 as usize} = end;
+    if (end < SYSCALL_SCRIPT_PREFIX_MAX) {
+        let terminator: {0..<SYSCALL_SCRIPT_PREFIX_MAX as usize} = end;
         argv_view[terminator] = 0;
     } else {
         return SyscallArgvAppendResult::Full;
@@ -779,7 +792,7 @@ private fn syscall_exec_argv_append(argv_view: borrow [u8; 512..], offset: usize
 // directive parser produced needs no relational proof between its two ends:
 // every index is bounded by the array, and the range is a filter over that
 // walk instead of a slice construction.
-private fn syscall_exec_argv_append_line(argv_view: borrow [u8; 512..],
+private fn syscall_exec_argv_append_line(argv_view: borrow [u8; SYSCALL_SCRIPT_PREFIX_MAX..],
                                          line: borrow [u8; SYSCALL_SCRIPT_LINE_MAX..],
                                          offset: usize, from: usize, to: usize)
         -> SyscallArgvAppendResult {
@@ -787,8 +800,8 @@ private fn syscall_exec_argv_append_line(argv_view: borrow [u8; 512..],
     for position: usize in 0..<SYSCALL_SCRIPT_LINE_MAX {
         if (position >= from && position < to) {
             let value: u8 = line[position];
-            if (cursor < 512) {
-                let position: {0..<512 as usize} = cursor;
+            if (cursor < SYSCALL_SCRIPT_PREFIX_MAX) {
+                let position: {0..<SYSCALL_SCRIPT_PREFIX_MAX as usize} = cursor;
                 argv_view[position] = value;
             } else {
                 return SyscallArgvAppendResult::Full;
@@ -796,8 +809,8 @@ private fn syscall_exec_argv_append_line(argv_view: borrow [u8; 512..],
             cursor = cursor + 1;
         }
     }
-    if (cursor < 512) {
-        let position: {0..<512 as usize} = cursor;
+    if (cursor < SYSCALL_SCRIPT_PREFIX_MAX) {
+        let position: {0..<SYSCALL_SCRIPT_PREFIX_MAX as usize} = cursor;
         argv_view[position] = 0;
     } else {
         return SyscallArgvAppendResult::Full;
@@ -812,10 +825,12 @@ private fn syscall_exec_argv_append_line(argv_view: borrow [u8; 512..],
 private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: usize, previous_argc: usize,
                                       previous_length: usize)
         -> SyscallExecFormatResult
-        requires init(syscall_scratch[slot.index].file_buffer) {
+        requires init(syscall_scratch[slot.index].file_buffer)
+        requires init(syscall_scratch[slot.index].exec_path_buffer)
+        requires init(syscall_scratch[slot.index].script_buffer) {
     let buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let argv: [u8; 512..] = buffer[0..<512];
-    let stored_path: []u8 = buffer[512..<768];
+    let argv = syscall_scratch[slot.index].script_buffer as [u8; SYSCALL_SCRIPT_PREFIX_MAX..];
+    let stored_path = syscall_scratch[slot.index].exec_path_buffer as [u8; SYSCALL_PATH_MAX..];
     let line: [u8; SYSCALL_SCRIPT_LINE_MAX..] = buffer[768..<1024];
     let mut end: usize = 0;
     let mut line_terminated: bool = false;
@@ -902,19 +917,25 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
     if (interpreter_absolute == false) {
         return SyscallExecFormatResult::Absent;
     }
-    // Each new interpreter replaces the previous argv[0]. Preserve the
-    // remainder before writing its prefix, so deeper levels precede earlier
-    // directive arguments and script names without recursive stack growth.
-    let mut previous: [u8; 512];
-    let mut tail_start: usize = 0;
-    let mut first_ended: bool = previous_argc == 0;
-    if (previous_length > 512) { return SyscallExecFormatResult::TooBig; }
-    for position: usize in 0..<512 {
-        previous[position] = argv[position];
-        if (first_ended == false && position < previous_length &&
-            argv[position] == 0) {
-            tail_start = position + 1;
-            first_ended = true;
+    // Each new interpreter replaces the previous argv[0]. What follows that
+    // one waits at the buffer's end while the new prefix is written, so
+    // deeper levels precede earlier directive arguments and script names.
+    if (previous_length > SYSCALL_SCRIPT_PREFIX_MAX) { return SyscallExecFormatResult::TooBig; }
+    let mut waiting: usize = 0;
+    for position: usize in 0..<SYSCALL_SCRIPT_PREFIX_MAX {
+        if (previous_argc == 0 || position >= previous_length) { break; }
+        if (argv[position] == 0) {
+            waiting = previous_length - position - 1;
+            break;
+        }
+    }
+    let mut parked: usize = SYSCALL_SCRIPT_PREFIX_MAX - waiting;
+    for step: usize in 1..<SYSCALL_SCRIPT_PREFIX_MAX {
+        if (step > waiting) { break; }
+        let from: usize = previous_length - step;
+        let to: usize = SYSCALL_SCRIPT_PREFIX_MAX - step;
+        if (from < SYSCALL_SCRIPT_PREFIX_MAX && to < SYSCALL_SCRIPT_PREFIX_MAX) {
+            argv[to] = argv[from];
         }
     }
     let mut offset: usize = 0;
@@ -950,14 +971,13 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
         SyscallArgvAppendResult::Appended(next) => { offset = next; }
     }
     argc = argc + 1;
+    // The prefix reached what waits.
+    if (offset > parked) { return SyscallExecFormatResult::TooBig; }
     if (previous_argc != 0) {
-        for position: usize in 0..<512 {
-            if (position >= tail_start && position < previous_length) {
-                let cursor: usize = offset;
-                if (cursor >= 512) { return SyscallExecFormatResult::TooBig; }
-                argv[cursor] = previous[position];
-                offset = offset + 1;
-            }
+        while (parked < SYSCALL_SCRIPT_PREFIX_MAX && offset < SYSCALL_SCRIPT_PREFIX_MAX) {
+            argv[offset] = argv[parked];
+            offset = offset + 1;
+            parked = parked + 1;
         }
         argc = argc + previous_argc - 1;
     }
@@ -965,13 +985,13 @@ private fn syscall_exec_script_prefix(slot: borrow SyscallSlot[0], path_length: 
     // This level's script pathname is in the replacement argv now,
     // so the stored path can become what it has to name from here on: the
     // image that will actually be loaded.
-    for path_index: usize in 0..<256 { stored_path[path_index] = 0; }
+    zero_fill(stored_path as []u8);
     let mut path_cursor: usize = 0;
     for position: usize in 0..<SYSCALL_SCRIPT_LINE_MAX {
         if (position >= interpreter_from && position < interpreter_to) {
             let value: u8 = line[position];
-            if (path_cursor < 256) {
-                let bounded: {0..<256 as usize} = path_cursor;
+            if (path_cursor < SYSCALL_PATH_MAX) {
+                let bounded: {0..<SYSCALL_PATH_MAX as usize} = path_cursor;
                 stored_path[bounded] = value;
             } else {
                 return SyscallExecFormatResult::Invalid;
@@ -1197,7 +1217,9 @@ private fn syscall_exec_elf_interpreter(slot: borrow SyscallSlot[0], mount: borr
 
 private fn syscall_exec_format(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0], path_length: usize)
         -> SyscallExecFormatResult !{unsafe}
-        requires init(syscall_scratch[slot.index].file_buffer) {
+        requires init(syscall_scratch[slot.index].file_buffer)
+        requires init(syscall_scratch[slot.index].exec_path_buffer)
+        requires init(syscall_scratch[slot.index].script_buffer) {
     let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
         SyscallFilesystemReady::Unconfigured => { return SyscallExecFormatResult::NotMounted; }
         SyscallFilesystemReady::Configured(found) => { found }
@@ -1206,8 +1228,7 @@ private fn syscall_exec_format(reader: borrow &SyscallExt2Reader, slot: borrow S
     let mut argc: usize = 0;
     let mut prefix_length: usize = 0;
     for depth: usize in 0..<6 {
-        let path_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-        let path: []u8 = path_buffer[512..<768];
+        let path: []u8 = syscall_scratch[slot.index].exec_path_buffer as []u8;
         let pathname_length: usize = current_length;
         if (pathname_length < 2 || pathname_length > path.len) {
             return SyscallExecFormatResult::Absent;
@@ -1290,15 +1311,11 @@ private fn syscall_exec_format(reader: borrow &SyscallExt2Reader, slot: borrow S
                             SyscallExecFormatResult::TooDeep => { return SyscallExecFormatResult::TooDeep; }
                             SyscallExecFormatResult::Executable(value) => { return SyscallExecFormatResult::Executable(value); }
                         }
-                        let next_path_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-                        let next_path: []u8 = next_path_buffer[512..<768];
+                        let next_path = syscall_scratch[slot.index].exec_path_buffer as [u8; SYSCALL_PATH_MAX..];
                         current_length = 0;
-                        let mut ended: bool = false;
-                        for index: usize in 0..<256 {
-                            if (ended == false) {
-                                if (next_path[index] == 0) { ended = true; }
-                                else { current_length = current_length + 1; }
-                            }
+                        for index: usize in 0..<SYSCALL_PATH_MAX {
+                            if (next_path[index] == 0) { break; }
+                            current_length = index + 1;
                         }
                     }
                 }
@@ -1917,11 +1934,11 @@ private fn syscall_statfs_with(reader: borrow &SyscallExt2Reader, slot: borrow S
         SyscallFilesystemReady::Configured(found) => { found }
     };
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, path) {
-        SyscallPathResult::Fault => { return LINUX_EFAULT; }
-        SyscallPathResult::Invalid => { return LINUX_ENOENT; }
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
         SyscallPathResult::Name(name) => { name }
     };
-    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     let mut procfs: bool = false;
     match procfs_lookup(path_name) {
@@ -3272,6 +3289,8 @@ fn kernel_syscall_filesystem_unconfigured_probe() -> bool !{unsafe} {
     // syscall_exec_format requires the staging buffer initialized, as
     // syscall_execve_current leaves it; this probe stages it the same way.
     zero_fill(syscall_scratch[slot.index].file_buffer as []u8);
+    zero_fill(syscall_scratch[slot.index].exec_path_buffer as []u8);
+    zero_fill(syscall_scratch[slot.index].script_buffer as []u8);
     let mut reader: SyscallExt2Reader = { false };
     let refused: bool = match syscall_exec_format(&reader, slot, 0) {
         SyscallExecFormatResult::NotMounted => { true }
@@ -3376,13 +3395,13 @@ fn kernel_syscall_socket_evidence() -> bool !{unsafe} {
 fn kernel_syscall_path_name(slot: borrow SyscallSlot[0], current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize) -> SyscallPathResult
         ensures init(syscall_scratch[slot.index].path_buffer) {
     zero_fill(syscall_scratch[slot.index].path_buffer as []u8);
-    return syscall_copy_path_name(current_authority, address, syscall_scratch[slot.index].path_buffer as [u8; 256..]);
+    return syscall_copy_path_name(current_authority, address, syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..]);
 }
 
 must_use variant SyscallUserStringResult {
     Fault;
     Unterminated;
-    Terminated({0..<255 as usize});
+    Terminated({0..<SYSCALL_PATH_MAX as usize});
 }
 
 // Copy through the first NUL without interpreting any string byte.
@@ -3394,20 +3413,20 @@ must_use variant SyscallUserStringResult {
 // the kernel's locking in a start of CPython.
 private fn syscall_copy_user_string(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, buffer: borrow [u8; 256..]) -> SyscallUserStringResult {
+        address: usize, buffer: borrow [u8; SYSCALL_PATH_MAX..]) -> SyscallUserStringResult {
     let mut copied: usize = 0;
-    while (copied < 255) {
+    while (copied < SYSCALL_PATH_MAX) {
         let current: usize = match checked_add_usize(address, copied) {
             CheckedUsize::Overflow => { return SyscallUserStringResult::Fault; }
             CheckedUsize::Value(v) => { v }
         };
-        let length: usize = min(PAGE_SIZE - current % PAGE_SIZE, 255 - copied);
+        let length: usize = min(PAGE_SIZE - current % PAGE_SIZE, SYSCALL_PATH_MAX - copied);
         match user_range_check_read(current_authority, current, length) {
             UserReadRangeResult::Fault => { return SyscallUserStringResult::Fault; }
             UserReadRangeResult::Ok(range) => {
-                for offset: usize in 0..<255 {
+                for offset: usize in 0..<length {
                     let index: usize = copied + offset;
-                    if (offset < length && index < 255) {
+                    if (index < SYSCALL_PATH_MAX) {
                         let value: u8 = user_read_byte(range, offset);
                         buffer[index] = value;
                         if (value == 0) { return SyscallUserStringResult::Terminated(index); }
@@ -3422,13 +3441,14 @@ private fn syscall_copy_user_string(
 
 // Each run of slashes in a path becomes one (GitHub issue #2094), and the
 // bytes this frees become 0. Returns the new length.
-private fn syscall_path_join_slashes(path: borrow [u8; 256..], length: usize) -> usize {
+private fn syscall_path_join_slashes(path: borrow [u8; SYSCALL_PATH_MAX..], length: usize) -> usize {
     let mut kept: usize = 0;
     let mut slash: bool = false;
-    for index: usize in 0..<256 {
+    for index: usize in 0..<SYSCALL_PATH_MAX {
+        if (index >= length) { break; }
         let byte: u8 = path[index];
         path[index] = 0;
-        if (index >= length || (slash && byte == 0x2F)) { continue; }
+        if (slash && byte == 0x2F) { continue; }
         slash = byte == 0x2F;
         if (kept <= index) { path[kept] = byte; }
         kept = kept + 1;
@@ -3436,24 +3456,40 @@ private fn syscall_path_join_slashes(path: borrow [u8; 256..], length: usize) ->
     return kept;
 }
 
+// Whether no name in the path is longer than NAME_MAX. Linux finds that when
+// it looks the name up, so there an earlier name that is missing comes first.
+private fn syscall_path_names_fit(path: borrow [u8; SYSCALL_PATH_MAX..], length: usize) -> bool {
+    let mut name: usize = 0;
+    for index: usize in 0..<SYSCALL_PATH_MAX {
+        if (index >= length) { break; }
+        name = name + 1;
+        if (path[index] == 0x2F) { name = 0; }
+        if (name > SYSCALL_NAME_MAX) { return false; }
+    }
+    return true;
+}
+
 private fn syscall_copy_path_name(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, path_view: borrow [u8; 256..]) -> SyscallPathResult {
+        address: usize, path_view: borrow [u8; SYSCALL_PATH_MAX..]) -> SyscallPathResult {
     let copied: usize = match syscall_copy_user_string(current_authority, address, path_view) {
-        SyscallUserStringResult::Fault => { return SyscallPathResult::Fault; }
-        SyscallUserStringResult::Unterminated => { return SyscallPathResult::Invalid; }
+        SyscallUserStringResult::Fault => { return SyscallPathResult::Errno(LINUX_EFAULT); }
+        SyscallUserStringResult::Unterminated => { return SyscallPathResult::Errno(LINUX_ENAMETOOLONG); }
         SyscallUserStringResult::Terminated(count) => { count }
     };
     let length: usize = syscall_path_join_slashes(path_view, copied);
-    if (length < 1 || length > 255) {
-        return SyscallPathResult::Invalid;
+    if (length < 1 || length >= SYSCALL_PATH_MAX) {
+        return SyscallPathResult::Empty;
+    }
+    if (syscall_path_names_fit(path_view, length) == false) {
+        return SyscallPathResult::Errno(LINUX_ENAMETOOLONG);
     }
     if (length == 1 && path_view[0] == 0x2F) {
         path_view[0] = 0x2E;
     }
     if (path_view[0] == 0x2F) {
         if (length < 2) {
-            return SyscallPathResult::Invalid;
+            return SyscallPathResult::Empty;
         }
         let mut span: SyscallPathSpan = { 1, length };
         return SyscallPathResult::Name(span);
@@ -3462,16 +3498,6 @@ private fn syscall_copy_path_name(
     return SyscallPathResult::Name(span);
 }
 
-struct SyscallPathSnapshot { bytes: [u8; 256]; }
-
-// The caller owns the array on its private kernel stack across any wait.
-private fn syscall_path_snapshot_capture(
-        current: borrow ProcessCurrent[current_process, ProcessState::Running],
-        address: usize, snapshot: borrow uninit [u8; 256..])
-        -> SyscallPathResult ensures init(snapshot[0..<256]) {
-    zero_fill(snapshot[0..<256]);
-    return syscall_copy_path_name(current, address, snapshot[0..<256]);
-}
 
 // The inode a path walk starts from, as Linux's path_init (fs/namei.c)
 // decides it before it looks at any component: the root for an absolute
@@ -3501,34 +3527,46 @@ private fn syscall_readlinkat_executable(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         dirfd: usize, path_address: usize, destination: usize, buffer_size: usize)
         -> SyscallAction !{unsafe} {
+    let slot: SyscallSlot[0] = syscall_slot_acquire();
+    let answer: usize = syscall_readlinkat_executable_with(
+        slot, current, dirfd, path_address, destination, buffer_size);
+    syscall_slot_release(slot);
+    return SyscallAction::Resume(answer);
+}
+
+private fn syscall_readlinkat_executable_with(slot: borrow SyscallSlot[0],
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        dirfd: usize, path_address: usize, destination: usize, buffer_size: usize)
+        -> usize !{unsafe} {
     let size: usize = (buffer_size as u32) as usize;
     if (size == 0 || size > 0x7fffffff) {
-        return SyscallAction::Resume(LINUX_EINVAL);
+        return LINUX_EINVAL;
     }
-    let mut bytes: [u8; 256];
-    let span: SyscallPathSpan = match syscall_path_snapshot_capture(
-            current, path_address, bytes as [u8; 256..]) {
-        SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
+    let span: SyscallPathSpan = match kernel_syscall_path_name(slot, current, path_address) {
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
         SyscallPathResult::Name(found) => { found }
     };
     match kernel_syscall_path_start(dirfd, span.start == 1) {
-        SyscallPathStart::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathStart::Errno(errno) => { return errno; }
         SyscallPathStart::Inode(inode) => {}
     }
+    let bytes = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     match bytes[0..<span.limit] {
         bs"/proc/self/exe" => {}
-        _ => { return SyscallAction::Resume(LINUX_ENOENT); }
+        _ => { return LINUX_ENOENT; }
     }
-    let length = scheduled_process_copy_executable_path(current, bytes as [u8; 256..]);
-    if (length == 0) { return SyscallAction::Resume(LINUX_ENOENT); }
+    let length = scheduled_process_copy_executable_path(current, bytes[0..<256]);
+    if (length == 0) { return LINUX_ENOENT; }
+    // The record keeps up to 255 bytes. Linux says this past a page.
+    if (length > 255) { return LINUX_ENAMETOOLONG; }
     let count: usize = min(length, size);
     match user_range_check_write(current, destination, count) {
-        UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
             match copy_to_user_span(current, range, bytes as []const u8, 0, count) {
-                UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-                UserWriteResult::Written => { return SyscallAction::Resume(count); }
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => { return count; }
             }
         }
     }
@@ -3550,19 +3588,14 @@ fn kernel_syscall_parent_of(mount: borrow &Ext2Mount, dirfd: usize, absolute: bo
         -> SyscallParentResult !{unsafe} {
     // Trailing slashes name the same directory entry (`mkdir a/` is `a`).
     let mut end: usize = path_name.len;
-    for step: usize in 0..<256 {
-        if (end > 1) {
-            let probe: usize = end - 1;
-            if (probe < path_name.len) {
-                if (path_name[probe] == 0x2F) { end = probe; }
-            }
-        }
+    while (end > 1) {
+        let probe: usize = end - 1;
+        if (probe >= path_name.len || path_name[probe] != 0x2F) { break; }
+        end = probe;
     }
     let mut leaf_start: usize = 0;
-    for position: usize in 0..<256 {
-        if (position < end && position < path_name.len) {
-            if (path_name[position] == 0x2F) { leaf_start = position + 1; }
-        }
+    for position: usize in 0..<path_name.len {
+        if (position < end && path_name[position] == 0x2F) { leaf_start = position + 1; }
     }
     let start_inode: usize = match kernel_syscall_path_start(dirfd, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallParentResult::Errno(errno); }
@@ -8334,11 +8367,11 @@ private fn syscall_mkdirat_under_with(slot: borrow SyscallSlot[0],
         SyscallFilesystemReady::Configured(found) => { found }
     };
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
-        SyscallPathResult::Fault => { return LINUX_EFAULT; }
-        SyscallPathResult::Invalid => { return LINUX_ENOENT; }
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
         SyscallPathResult::Name(path) => { path }
     };
-    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     let parent: SyscallParent = match kernel_syscall_parent_of(&mount,
@@ -8531,11 +8564,11 @@ private fn syscall_unlinkat_under_with(slot: borrow SyscallSlot[0],
         SyscallFilesystemReady::Configured(found) => { found }
     };
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
-        SyscallPathResult::Fault => { return LINUX_EFAULT; }
-        SyscallPathResult::Invalid => { return LINUX_ENOENT; }
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
         SyscallPathResult::Name(path) => { path }
     };
-    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     let parent: SyscallParent = match kernel_syscall_parent_of(&mount,
@@ -8589,11 +8622,11 @@ private fn syscall_renameat_under_with(slot: borrow SyscallSlot[0],
         SyscallFilesystemReady::Configured(found) => { found }
     };
     let old_path_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
-        SyscallPathResult::Fault => { return LINUX_EFAULT; }
-        SyscallPathResult::Invalid => { return LINUX_ENOENT; }
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
         SyscallPathResult::Name(path) => { path }
     };
-    let old_path_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let old_path_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let old_path: []u8 = old_path_buffer[old_path_span.start..<old_path_span.limit];
     let old_absolute: bool = old_path_span.start == 1;
     let old_parent: SyscallParent = match kernel_syscall_parent_of(&mount,
@@ -8621,11 +8654,11 @@ private fn syscall_renameat_under_with(slot: borrow SyscallSlot[0],
     let old_directory: usize = old_parent.inode;
 
     let new_path_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x3) {
-        SyscallPathResult::Fault => { return LINUX_EFAULT; }
-        SyscallPathResult::Invalid => { return LINUX_ENOENT; }
+        SyscallPathResult::Errno(errno) => { return errno; }
+        SyscallPathResult::Empty => { return LINUX_ENOENT; }
         SyscallPathResult::Name(path) => { path }
     };
-    let new_path_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let new_path_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let new_path: []u8 = new_path_buffer[new_path_span.start..<new_path_span.limit];
     let new_absolute: bool = new_path_span.start == 1;
     let new_parent: SyscallParent = match kernel_syscall_parent_of(&mount,
@@ -10891,11 +10924,11 @@ private fn syscall_openat_with(reader: borrow &SyscallExt2Reader, slot: borrow S
     // at the ext2 root; relative paths use an open directory fd (or
     // AT_FDCWD, whose unsigned value lies outside the descriptor namespace).
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
-        SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
+        SyscallPathResult::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathResult::Empty => { return SyscallAction::Resume(LINUX_ENOENT); }
         SyscallPathResult::Name(path) => { path }
     };
-    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     match syscall_device_name(path_name_span.start, path_name) {
@@ -10965,11 +10998,11 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     let exclusive: bool = create && (x2 & LINUX_O_EXCL) != 0;
     let truncate: bool = (x2 & LINUX_O_TRUNC) != 0;
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
-        SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
+        SyscallPathResult::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathResult::Empty => { return SyscallAction::Resume(LINUX_ENOENT); }
         SyscallPathResult::Name(path) => { path }
     };
-    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     // GitHub issue #1846: the shell's `>/dev/null` comes here, with
@@ -11037,12 +11070,18 @@ private fn syscall_openat_create_under_with(slot: borrow SyscallSlot[0],
     }
 }
 
+private fn syscall_ext2_page_path_lookup(mount: borrow &Ext2Mount, path: borrow PageOwner[page],
+        span: SyscallPathSpan) -> Ext2LookupResult !{unsafe} {
+    let bytes = page_bytes(path);
+    return ext2_lookup_path_from(mount, 2, bytes[span.start..<span.limit]);
+}
+
 // The first rank-20 observation only reserves the incarnation. Release it
 // before rank 19, then re-resolve the same kernel-owned path at rank 20.
 private fn syscall_ext2_truncate_snapshot(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         original: ProcessWaitIdentity, mount: borrow &Ext2Mount,
-        path: borrow &SyscallPathSnapshot, span: SyscallPathSpan, length: usize)
+        path: borrow PageOwner[page], span: SyscallPathSpan, length: usize)
         -> usize !{unsafe, may_block, requires_irq_unmasked} {
     while (true) {
         let Ext2MkdirMutationTake::Acquired(first) =
@@ -11050,7 +11089,7 @@ private fn syscall_ext2_truncate_snapshot(
             Ext2MkdirMutationTake::Refused => { return LINUX_EIO; }
         };
         let Ext2LookupResult::Found(observed) =
-                ext2_lookup_path_from(mount, 2, path.bytes[span.start..<span.limit]) else {
+                syscall_ext2_page_path_lookup(mount, path, span) else {
             Ext2LookupResult::Invalid => {
                 kernel_ext2_mutation_give(first);
                 return LINUX_EINVAL;
@@ -11085,8 +11124,9 @@ private fn syscall_ext2_truncate_snapshot(
             }
         };
         let inode_number: usize = ext2_inode_operation_number(operation);
+        let bytes = page_bytes(path);
         let same: bool = syscall_ext2_root_path_matches(
-            second, mount, path.bytes[span.start..<span.limit], inode_number);
+            second, mount, bytes[span.start..<span.limit], inode_number);
         let mut answer: usize = 0;
         if (same) {
             answer = syscall_ext2_truncate_inode(second, mount, inode_number, length);
@@ -11111,14 +11151,24 @@ private fn syscall_truncate_parked(entry: sink FrameRef[frame_process, Exception
         }
         SyscallFilesystemReady::Configured(found) => { found }
     };
-    let mut path: SyscallPathSnapshot;
-    let span: SyscallPathSpan = match
-        syscall_path_snapshot_capture(current_authority, x0, path.bytes[0..<256]) {
-        SyscallPathResult::Fault => {
+    // The path is looked up again after a wait, so it has its own page.
+    let page = match page_alloc(PageOwnerTag::PathName) {
+        PageAllocResult::OutOfMemory => {
             return syscall_finish_current(MaybeFrame::Frame(entry),
-                SyscallAction::Resume(LINUX_EFAULT), current_authority);
+                SyscallAction::Resume(LINUX_ENOMEM), current_authority);
         }
-        SyscallPathResult::Invalid => {
+        PageAllocResult::Allocated(fresh) => { fresh }
+    };
+    zero_fill(page_bytes(page) as []u8);
+    let span: SyscallPathSpan = match
+        syscall_copy_path_name(current_authority, x0, page_bytes(page)) {
+        SyscallPathResult::Errno(errno) => {
+            page_free(page);
+            return syscall_finish_current(MaybeFrame::Frame(entry),
+                SyscallAction::Resume(errno), current_authority);
+        }
+        SyscallPathResult::Empty => {
+            page_free(page);
             return syscall_finish_current(MaybeFrame::Frame(entry),
                 SyscallAction::Resume(LINUX_ENOENT), current_authority);
         }
@@ -11127,7 +11177,8 @@ private fn syscall_truncate_parked(entry: sink FrameRef[frame_process, Exception
     let mut original: ProcessWaitIdentity =
         kernel_process_ext2_wait_begin(current_authority);
     let answer: usize =
-        syscall_ext2_truncate_snapshot(entry, original, &mount, &path, span, x1);
+        syscall_ext2_truncate_snapshot(entry, original, &mount, page, span, x1);
+    page_free(page);
     match kernel_process_ext2_wait_complete(original) {
         ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
         ProcessRunningHere::Running(resumed) => {
@@ -11381,11 +11432,11 @@ private fn syscall_truncate_under_with(slot: borrow SyscallSlot[0],
     } else {
         let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot,
                 current_authority, x0) {
-            SyscallPathResult::Fault => { return LINUX_EFAULT; }
-            SyscallPathResult::Invalid => { return LINUX_ENOENT; }
+            SyscallPathResult::Errno(errno) => { return errno; }
+            SyscallPathResult::Empty => { return LINUX_ENOENT; }
             SyscallPathResult::Name(path) => { path }
         };
-        let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+        let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
         let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
         match ext2_lookup_path_from(&mount, 2, path_name) {
             Ext2LookupResult::Invalid => { return LINUX_EINVAL; }
@@ -11445,11 +11496,11 @@ private fn syscall_faccessat_with(reader: borrow &SyscallExt2Reader, slot: borro
         return SyscallAction::Resume(LINUX_EINVAL);
     }
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, path_address) {
-        SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
+        SyscallPathResult::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathResult::Empty => { return SyscallAction::Resume(LINUX_ENOENT); }
         SyscallPathResult::Name(path) => { path }
     };
-    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     let lookup_inode: usize = match kernel_syscall_path_start(dirfd, absolute) {
@@ -11494,11 +11545,11 @@ private fn syscall_newfstatat_with(reader: borrow &SyscallExt2Reader, slot: borr
     // file, directory, or applet-link shape after validating the complete
     // userspace result.
     let path_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, x1) {
-        SyscallPathResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => { return SyscallAction::Resume(LINUX_ENOENT); }
+        SyscallPathResult::Errno(errno) => { return SyscallAction::Resume(errno); }
+        SyscallPathResult::Empty => { return SyscallAction::Resume(LINUX_ENOENT); }
         SyscallPathResult::Name(path) => { path }
     };
-    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let absolute: bool = path_name_buffer[0] == 0x2F;
     let path_name: []u8 = path_name_buffer[path_name_span.start..<path_name_span.limit];
     let lookup_inode: usize = match kernel_syscall_path_start(x0, absolute) {
@@ -12046,11 +12097,11 @@ private fn syscall_attributes_path_target(slot: borrow SyscallSlot[0],
         mount: borrow &Ext2Mount, dirfd: usize, path_address: usize)
         -> SyscallAttributeTarget !{unsafe} {
     let span: SyscallPathSpan = match kernel_syscall_path_name(slot, current, path_address) {
-        SyscallPathResult::Fault => { return SyscallAttributeTarget::Errno(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
+        SyscallPathResult::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
+        SyscallPathResult::Empty => { return SyscallAttributeTarget::Errno(LINUX_ENOENT); }
         SyscallPathResult::Name(found) => { found }
     };
-    let buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let name: []u8 = buffer[span.start..<span.limit];
     let start: usize = match kernel_syscall_path_start(dirfd, buffer[0] == 0x2F) {
         SyscallPathStart::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
@@ -15727,22 +15778,23 @@ private fn syscall_exec_strings(
 must_use variant SyscallExecDirectory { Errno(usize); Prefix(usize); }
 
 // Stages the absolute path of the directory a relative exec path starts at,
-// slash included, at the front of file_buffer's path region, and answers its
-// length. The script line region, which is not in use yet, holds the path
+// slash included, at the front of exec_path_buffer, and answers its
+// length. The script buffer, which is not in use yet, holds the path
 // while it is built from its end. `name_length` is what must still fit after
 // it. The exec's ext2 reader count (syscall_ext2_read_mode) is held from
 // before this walk until the image is prepared, and a rename waits for it,
 // so the lookups that follow find the file this path named here.
 private fn syscall_exec_directory_path(reader: borrow &SyscallExt2Reader, slot: borrow SyscallSlot[0], dirfd: usize,
         name_length: usize) -> SyscallExecDirectory !{unsafe}
-        requires init(syscall_scratch[slot.index].file_buffer) {
+        requires init(syscall_scratch[slot.index].exec_path_buffer)
+        requires init(syscall_scratch[slot.index].script_buffer) {
     let inode: usize = match kernel_syscall_path_start(dirfd, false) {
         SyscallPathStart::Errno(errno) => { return SyscallExecDirectory::Errno(errno); }
         SyscallPathStart::Inode(found) => { found }
     };
-    let buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let staged: []u8 = buffer[512..<768];
-    let built: []u8 = buffer[768..<1024];
+    let staged: []u8 = syscall_scratch[slot.index].exec_path_buffer as []u8;
+    let build_room = syscall_scratch[slot.index].script_buffer as [u8; SYSCALL_SCRIPT_PREFIX_MAX..];
+    let built = build_room[0..<SYSCALL_PATH_MAX];
     let mut length: usize = 0;
     if (inode != EXT2_ROOT_INODE) {
         let mut mount: Ext2Mount = match syscall_filesystem_reading(reader) {
@@ -15761,10 +15813,10 @@ private fn syscall_exec_directory_path(reader: borrow &SyscallExt2Reader, slot: 
             Ext2DirectoryPathResult::Path(count) => { length = count; }
         }
     }
-    if (length >= 255 || name_length >= 255 - length) {
+    if (length >= SYSCALL_PATH_MAX - 1 || name_length >= SYSCALL_PATH_MAX - 1 - length) {
         return SyscallExecDirectory::Errno(LINUX_ENAMETOOLONG);
     }
-    let built_start: usize = 256 - length;
+    let built_start: usize = SYSCALL_PATH_MAX - length;
     if (built_start > built.len || length >= staged.len) {
         return SyscallExecDirectory::Errno(LINUX_ENAMETOOLONG);
     }
@@ -15863,8 +15915,8 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
         flags = x4 & 0xFFFFFFFF;
     }
     let exec_lookup_name_span: SyscallPathSpan = match kernel_syscall_path_name(slot, current_authority, path_address) {
-        SyscallPathResult::Fault => { return SyscallExecveResult::Refused(LINUX_EFAULT); }
-        SyscallPathResult::Invalid => {
+        SyscallPathResult::Errno(errno) => { return SyscallExecveResult::Refused(errno); }
+        SyscallPathResult::Empty => {
             // Not Linux's answer, which runs the file dirfd names: a file's
             // inode does not lead back to a path (kernel/SYSCALLS.md).
             if ((flags & LINUX_AT_EMPTY_PATH) != 0) {
@@ -15877,21 +15929,22 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
     if ((flags & ~LINUX_AT_SYMLINK_NOFOLLOW) != 0) {
         return SyscallExecveResult::Refused(LINUX_EINVAL);
     }
-    let exec_lookup_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let exec_lookup_name_buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     let exec_lookup_name: []u8 = exec_lookup_name_buffer[exec_lookup_name_span.start..<exec_lookup_name_span.limit];
     let mut path_length: usize = exec_lookup_name.len;
-    let path_view: [u8; 256..] = syscall_scratch[slot.index].path_buffer as [u8; 256..];
+    let path_view: [u8; SYSCALL_PATH_MAX..] = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
     if (path_view[0] == 0x2F) { path_length = path_length + 1; }
     if (path_length == 0 || argv_address == 0) { return SyscallExecveResult::Refused(LINUX_EINVAL); }
     let exec_path_absolute: bool = path_view[0] == 0x2F;
-    if (path_length > 255) { return SyscallExecveResult::Refused(LINUX_EINVAL); }
+    if (path_length >= SYSCALL_PATH_MAX) { return SyscallExecveResult::Refused(LINUX_ENAMETOOLONG); }
     // GitHub issue #974: the staging helpers and every function between
     // here and them require file_buffer initialized; this fill is what
     // shows it, checked at each call.
     zero_fill(syscall_scratch[slot.index].file_buffer as []u8);
-    let exec_path_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let exec_path: []u8 = exec_path_buffer[512..<768];
-    for path_index: usize in 0..<256 { exec_path[path_index] = 0; }
+    zero_fill(syscall_scratch[slot.index].exec_path_buffer as []u8);
+    zero_fill(syscall_scratch[slot.index].script_buffer as []u8);
+    let exec_path_buffer = syscall_scratch[slot.index].exec_path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let exec_path: []u8 = exec_path_buffer as []u8;
     let mut directory_length: usize = 0;
     if (exec_path_absolute == false) {
         // GitHub issue #2007: a relative path becomes the absolute path of
@@ -15905,7 +15958,7 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
         }
     }
     let staged_length: usize = directory_length + path_length;
-    if (directory_length > staged_length || staged_length > 255) {
+    if (directory_length > staged_length || staged_length >= SYSCALL_PATH_MAX) {
         return SyscallExecveResult::Refused(LINUX_ENAMETOOLONG);
     }
     let name_offset: usize = directory_length;
@@ -15983,7 +16036,7 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
     // them, before anything below records the exec as pending. They leave
     // in the result (#1080), or were given back with the errno.
     let staged_buffer = syscall_scratch[slot.index].file_buffer as [u8; KERNEL_BLOCK_SIZE..];
-    let staged_script: []u8 = staged_buffer[0..<512];
+    let staged_script: []u8 = syscall_scratch[slot.index].script_buffer as []u8;
     if (script_offset > staged_script.len) {
         return SyscallExecveResult::Refused(LINUX_E2BIG);
     }
@@ -15993,8 +16046,9 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
         SyscallExecStrings::Copied(copied) => { copied }
     };
     // The path slot now holds the final ELF name, including after a shebang
-    // chain. Carry it past the syscall scratch lifetime with the strings.
-    let selected_path = staged_buffer[512..<768];
+    // chain. Carry it past the syscall scratch lifetime with the strings. One
+    // of 256 bytes and more fills its room there, with no NUL.
+    let selected_path = exec_path_buffer[0..<256];
     let has_executable: bool = syscall_exec_inode_number(exec_inode) != 0;
     syscall_stage_exec_path(exec_args_path(args), selected_path, has_executable);
     // The command line that ps and procfs show.

@@ -3320,6 +3320,43 @@ private fn path_slash_is(path: *u8, file_type: usize) -> bool !{unsafe} {
     return answer == 0 && (payload_read_u64(bytes, 16) & 0xF000) == file_type;
 }
 
+const PATH_LONG_ENAMETOOLONG: usize = 0xFFFFFFFFFFFFFFDC;
+
+// GitHub issue #2120: NAME_MAX and PATH_MAX, and one more of each.
+private fn path_long_probe() !{unsafe} {
+    let mut text: [u8; 4097];
+    for index: usize in 0..<4097 { text[index] = 0; }
+    let path: *u8 = text as *u8;
+    let at: usize = path as usize;
+    for index: usize in 0..<256 { text[index] = 0x6E; }
+    fail_if(src_loc(), svc5(56, 0xFFFFFFFFFFFFFF9C, at, 0x42, 0x180, 0) != PATH_LONG_ENAMETOOLONG);
+    text[255] = 0;
+    fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C, at, 0x1ED, 0, 0) != 0);
+    // The same name again in that directory: 511 bytes, and a name of 256.
+    text[255] = 0x2F;
+    for index: usize in 256..<512 { text[index] = 0x6E; }
+    fail_if(src_loc(), svc5(56, 0xFFFFFFFFFFFFFF9C, at, 0x42, 0x180, 0) != PATH_LONG_ENAMETOOLONG);
+    text[511] = 0;
+    fail_if(src_loc(), path_slash_open(path, 0x42) == false);
+    fail_if(src_loc(), path_slash_is(path, 0x8000) == false);
+    fail_if(src_loc(), svc5(48, 0xFFFFFFFFFFFFFF9C, at, 4, 0, 0) != 0);
+    fail_if(src_loc(), svc5(45, at, 0, 0, 0, 0) != 0);
+    let other: *u8 = "long-probe";
+    let other_at: usize = other as usize;
+    fail_if(src_loc(), svc5(38, 0xFFFFFFFFFFFFFF9C, at, 0xFFFFFFFFFFFFFF9C, other_at, 0) != 0);
+    fail_if(src_loc(), svc5(38, 0xFFFFFFFFFFFFFF9C, other_at, 0xFFFFFFFFFFFFFF9C, at, 0) != 0);
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, at, 0, 0, 0) != 0);
+    text[255] = 0;
+    fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, at, 0x200, 0, 0) != 0);
+    for index: usize in 0..<4096 {
+        text[index] = 0x2E;
+        if (index % 2 == 1) { text[index] = 0x2F; }
+    }
+    fail_if(src_loc(), svc5(56, 0xFFFFFFFFFFFFFF9C, at, 0x4000, 0, 0) != PATH_LONG_ENAMETOOLONG);
+    text[4095] = 0;
+    fail_if(src_loc(), path_slash_is(path, 0x4000) == false);
+}
+
 fn path_slash_probe() !{unsafe} {
     let directory: *u8 = "slash-probe";
     fail_if(src_loc(), svc5(34, 0xFFFFFFFFFFFFFF9C, directory as usize, 0x1ED, 0, 0) != 0);
@@ -3340,8 +3377,9 @@ fn path_slash_probe() !{unsafe} {
     fail_if(src_loc(), svc5(45, file as usize, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, file as usize, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, directory as usize, 0x200, 0, 0) != 0);
+    path_long_probe();
     let message: []const u8 =
-        bs"userspace path slashes: runs of slashes and one after a directory open, stat, access and truncate as one slash; one after a file fails ok\n";
+        bs"userspace path slashes: runs of slashes and one after a directory open, stat, access and truncate as one slash; one after a file fails; names of 255 bytes and paths of 4095 work, one byte more is ENAMETOOLONG ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

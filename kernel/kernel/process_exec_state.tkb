@@ -48,7 +48,8 @@ struct ProcessExecCell {
 
 struct ProcessIdentityPart {
     // Snapshot of the selected executable name. Zero length means no name
-    // has been published for this process.
+    // has been published for this process; 256 is a name that is longer
+    // than 255 bytes, of which /proc/self/exe is ENAMETOOLONG.
     private executable_path: [u8; 256];
     private executable_path_length: {0..<257 as usize};
     // GitHub issue #1138: sigaltstack(2)'s stack.
