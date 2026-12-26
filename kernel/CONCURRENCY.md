@@ -1042,7 +1042,13 @@ handle is stale and the call ends with `EBADF`, where Linux, which holds the
 file for the length of the call, finishes it. An object is released after the
 hold that took its entry out, because the last release of a file or of a pipe's
 end may wait. Not enforced: fork's child and the exit of the last user go
-without the lock, because nobody else has the table then.
+without the lock, because nobody else has the table then. `dup3` puts the copy
+in and takes the old entry out in one hold (#2601).
+
+fork copies the parent's table in one hold of it. Every step of the walk
+starts at the first block, 16 descriptors to a block, so the hold grows with
+the square of the number of open descriptors; preemption is off for it, and
+the threads of the parent that open, close or look up a descriptor wait.
 
 Ranks catch a nesting only through resolved direct calls; the order between
 unranked convention layers above is still held by how the functions happen to

@@ -2615,47 +2615,29 @@ fn kernel_listener_set_port(fd: usize, port: u16) -> bool {
     }
 }
 
-// A new reference to whatever old_fd names, sockets included; new_fd is free.
-fn kernel_fd_duplicate(old_fd: usize, new_fd: usize) -> bool !{unsafe} {
-    match unified_fd_duplicate(
-            unified_fd_place(kernel_syscall_process_key(), new_fd), old_fd) {
-        UnifiedFdInstallResult::Invalid => { return false; }
-        UnifiedFdInstallResult::RefOverflow => { return false; }
-        UnifiedFdInstallResult::NoMemory => { return false; }
-        UnifiedFdInstallResult::Ok => { return true; }
+// dup3's copy: `new_fd`, or the errno. A connection whose last reference is
+// new_fd has a close of its own, which the caller makes first (#1986).
+fn kernel_fd_replace(old_fd: usize, new_fd: usize) -> usize !{unsafe} {
+    match unified_fd_replace(kernel_syscall_process_key(), old_fd, new_fd) {
+        UnifiedFdReplaced::BadDescriptor => { return LINUX_EBADF; }
+        UnifiedFdReplaced::Busy => { return LINUX_EBUSY; }
+        UnifiedFdReplaced::NoMemory => { return syscall_fd_refused(UnifiedFdRefusal::Memory); }
+        UnifiedFdReplaced::RefOverflow => { return LINUX_EMFILE; }
+        UnifiedFdReplaced::Ok => { return new_fd; }
     }
 }
 
-// GitHub issue #1986: what dup3 does with the descriptor it replaces, one
-// arm per kind, so a kind added later says how it closes. A connected
-// socket's close may wait for the connection's owner, so the caller does it.
-must_use variant KernelDupTarget { Free; Connected; Failed; }
-
-private fn kernel_dup_target_close(new_fd: usize) -> KernelDupTarget !{unsafe} {
-    match unified_fd_kind(kernel_syscall_process_key(), new_fd) {
-        UnifiedFdKind::Empty => { return KernelDupTarget::Free; }
-        UnifiedFdKind::Connection => { return KernelDupTarget::Connected; }
-        UnifiedFdKind::Listener => {
-            let closed: KernelDupTarget = kernel_dup_target_drop(new_fd);
-            // As close(2): the last reference resets the queue at once.
-            listener_orphans_reap();
-            return closed;
+// The errno of a descriptor that could not be had, after its report.
+private fn syscall_fd_refused(why: UnifiedFdRefusal) -> usize {
+    match why {
+        UnifiedFdRefusal::Limit => {
+            kernel_boot_log_resource_exhausted("process fd table", kernel_syscall_fd_limit_soft());
+            return LINUX_EMFILE;
         }
-        UnifiedFdKind::Terminal => { return kernel_dup_target_drop(new_fd); }
-        UnifiedFdKind::OpenFile => { return kernel_dup_target_drop(new_fd); }
-        UnifiedFdKind::Directory => { return kernel_dup_target_drop(new_fd); }
-        UnifiedFdKind::PipeRead => { return kernel_dup_target_drop(new_fd); }
-        UnifiedFdKind::PipeWrite => { return kernel_dup_target_drop(new_fd); }
-        UnifiedFdKind::ZeroDevice => { return kernel_dup_target_drop(new_fd); }
-        UnifiedFdKind::NullDevice => { return kernel_dup_target_drop(new_fd); }
-        UnifiedFdKind::Framebuffer => { return kernel_dup_target_drop(new_fd); }
-    }
-}
-
-private fn kernel_dup_target_drop(new_fd: usize) -> KernelDupTarget !{unsafe} {
-    match unified_fd_close(kernel_syscall_process_key(), new_fd) {
-        UnifiedFdResult::Invalid => { return KernelDupTarget::Failed; }
-        UnifiedFdResult::Ok => { return KernelDupTarget::Free; }
+        UnifiedFdRefusal::Memory => {
+            kernel_boot_log_resource_exhausted("descriptor block (out of pages)", 0);
+            return LINUX_ENOMEM;
+        }
     }
 }
 
@@ -2971,10 +2953,8 @@ private fn syscall_connected_release_frame(
     };
     if (closed) {
         if (mode == SyscallConnectedRelease::Replace) {
-            let mut result: usize = LINUX_EINVAL;
-            if (kernel_fd_duplicate(source_fd, fd)) { result = fd; }
             return syscall_finish_current(MaybeFrame::Frame(entry),
-                SyscallAction::Resume(result), resumed);
+                SyscallAction::Resume(kernel_fd_replace(source_fd, fd)), resumed);
         }
         syscall_test_evidence_record_connected_close();
         return syscall_finish_current(MaybeFrame::Frame(entry),
@@ -3945,12 +3925,10 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
     let close_on_exec: bool = (flags & LINUX_O_CLOEXEC) != 0;
     let UnifiedFdAllocResult::Allocated(read_place) =
             unified_fd_alloc(process, 0, close_on_exec) else {
-        UnifiedFdAllocResult::Full => {
+        UnifiedFdAllocResult::Refused(why) => {
             pipe_end_close(pipe_address, pipe_generation, true);
             pipe_end_close(pipe_address, pipe_generation, false);
-            kernel_boot_log_resource_exhausted("process fd table",
-                                               kernel_syscall_fd_limit_soft());
-            return SyscallAction::Resume(LINUX_EMFILE);
+            return SyscallAction::Resume(syscall_fd_refused(why));
         }
     };
     let read_fd: usize = unified_fd_place_number(read_place);
@@ -3973,12 +3951,10 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
     // closes the end (unified_object_release).
     let UnifiedFdAllocResult::Allocated(write_place) =
             unified_fd_alloc(process, 0, close_on_exec) else {
-        UnifiedFdAllocResult::Full => {
+        UnifiedFdAllocResult::Refused(why) => {
             syscall_pipe2_close(process, read_fd);
             pipe_end_close(pipe_address, pipe_generation, false);
-            kernel_boot_log_resource_exhausted("process fd table",
-                                               kernel_syscall_fd_limit_soft());
-            return SyscallAction::Resume(LINUX_EMFILE);
+            return SyscallAction::Resume(syscall_fd_refused(why));
         }
     };
     let write_fd: usize = unified_fd_place_number(write_place);
@@ -9177,10 +9153,9 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
             // kernel_connected_close_exec_descriptors.
             let connected_place =
                 match unified_fd_alloc(kernel_syscall_process_key(), 5, number == 242 && x3 != 0) {
-                    UnifiedFdAllocResult::Full => {
-                        kernel_boot_log_resource_exhausted(
-                            "process fd table",
-                            kernel_syscall_fd_limit_soft());
+                    UnifiedFdAllocResult::Refused(why) => {
+                        // EAGAIN whichever it is (#2164).
+                        let reported: usize = syscall_fd_refused(why);
                         // #838: the capability went back above.
                         kernel_connection_free_capped(owner);
                         return SyscallAction::Resume(LINUX_EAGAIN);
@@ -9353,11 +9328,7 @@ private fn syscall_fd_duplicate_from(fd: usize, first: usize, close_on_exec: boo
         return LINUX_EBADF;
     }
     match unified_fd_alloc(kernel_syscall_process_key(), first, close_on_exec) {
-        UnifiedFdAllocResult::Full => {
-            kernel_boot_log_resource_exhausted("process fd table",
-                                               kernel_syscall_fd_limit_soft());
-            return LINUX_EMFILE;
-        }
+        UnifiedFdAllocResult::Refused(why) => { return syscall_fd_refused(why); }
         UnifiedFdAllocResult::Allocated(place) => {
             let new_fd: usize = unified_fd_place_number(place);
             match unified_fd_duplicate(place, fd) {
@@ -10856,7 +10827,7 @@ private fn syscall_openat_procfs(node: ProcfsNode, flags: usize)
     }
     let UnifiedFdAllocResult::Allocated(place) = unified_fd_alloc(
             kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
-        UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
+        UnifiedFdAllocResult::Refused(why) => { return SyscallAction::Resume(syscall_fd_refused(why)); }
     };
     return kernel_syscall_procfs_open(node, place, access_mode as u32);
 }
@@ -10879,12 +10850,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
     }
     match unified_fd_alloc(kernel_syscall_process_key(), 0,
                            (flags & LINUX_O_CLOEXEC) != 0) {
-        UnifiedFdAllocResult::Full => {
-            kernel_boot_log_resource_exhausted(
-                "process fd table",
-                kernel_syscall_fd_limit_soft());
-            return SyscallAction::Resume(LINUX_EMFILE);
-        }
+        UnifiedFdAllocResult::Refused(why) => { return SyscallAction::Resume(syscall_fd_refused(why)); }
         UnifiedFdAllocResult::Allocated(place) => {
             let fd: usize = unified_fd_place_number(place);
             let inode_mode: usize = ext2_inode_mode(
@@ -10946,7 +10912,7 @@ private fn syscall_open_device(kind: UnifiedFdKind, flags: usize)
     if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
     let UnifiedFdAllocResult::Allocated(place) = unified_fd_alloc(
             kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
-        UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
+        UnifiedFdAllocResult::Refused(why) => { return SyscallAction::Resume(syscall_fd_refused(why)); }
     };
     let fd: usize = unified_fd_place_number(place);
     match unified_device_open(place, kind, access_mode as u32) {
@@ -13273,9 +13239,9 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
         return LINUX_EINVAL;
     }
     match unified_fd_alloc(kernel_syscall_process_key(), 4, type_ != 1) {
-      UnifiedFdAllocResult::Full => {
-        kernel_boot_log_resource_exhausted(
-            "process fd table", kernel_syscall_fd_limit_soft());
+      UnifiedFdAllocResult::Refused(why) => {
+        // EAGAIN whichever it is (#2164).
+        let reported: usize = syscall_fd_refused(why);
         return LINUX_EAGAIN;
       }
       UnifiedFdAllocResult::Allocated(place) => {
@@ -14173,37 +14139,27 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             newfd >= kernel_syscall_fd_limit_soft()) {
             return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
         }
-        match kernel_dup_target_close(newfd) {
-            KernelDupTarget::Failed => {
-                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-            }
-            KernelDupTarget::Free => {}
-            KernelDupTarget::Connected => {
-                match frame {
-                    MaybeFrame::Frame(entry) => {
-                        if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
-                        return syscall_connected_release_frame(entry, current_authority,
-                            newfd, SyscallConnectedRelease::Replace, oldfd);
-                    }
-                    MaybeFrame::NoFrame => {
-                        if (kernel_connected_descriptor_close(newfd) == false) {
-                            return syscall_finish_current(MaybeFrame::NoFrame,
-                                SyscallAction::Resume(LINUX_EAGAIN), current_authority);
-                        }
-                        if (kernel_fd_duplicate(oldfd, newfd) == false) {
-                            return syscall_finish_current(MaybeFrame::NoFrame,
-                                SyscallAction::Resume(LINUX_EINVAL), current_authority);
-                        }
+        if (unified_fd_kind(kernel_syscall_process_key(), newfd) == UnifiedFdKind::Connection) {
+            match frame {
+                MaybeFrame::Frame(entry) => {
+                    if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                    return syscall_connected_release_frame(entry, current_authority,
+                        newfd, SyscallConnectedRelease::Replace, oldfd);
+                }
+                MaybeFrame::NoFrame => {
+                    if (kernel_connected_descriptor_close(newfd) == false) {
                         return syscall_finish_current(MaybeFrame::NoFrame,
-                            SyscallAction::Resume(newfd), current_authority);
+                            SyscallAction::Resume(LINUX_EAGAIN), current_authority);
                     }
+                    return syscall_finish_current(MaybeFrame::NoFrame,
+                        SyscallAction::Resume(kernel_fd_replace(oldfd, newfd)), current_authority);
                 }
             }
         }
-        if (kernel_fd_duplicate(oldfd, newfd) == false) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EBADF), current_authority);
-        }
-        return syscall_finish_current(frame, SyscallAction::Resume(newfd), current_authority);
+        let replaced: usize = kernel_fd_replace(oldfd, newfd);
+        // As close(2): a listener's last reference resets its queue at once.
+        listener_orphans_reap();
+        return syscall_finish_current(frame, SyscallAction::Resume(replaced), current_authority);
     }
 
     if (number == 57) {
@@ -15081,7 +15037,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
         ProcessFdContextReady::Missing => { ok = false; }
         ProcessFdContextReady::Ready(evidence) => {
             match unified_fd_alloc(process, 3, false) {
-                UnifiedFdAllocResult::Full => { ok = false; }
+                UnifiedFdAllocResult::Refused(_) => { ok = false; }
                 UnifiedFdAllocResult::Allocated(place) => {
                     fd = unified_fd_place_number(place);
                     unified_fd_place_cancel(place);

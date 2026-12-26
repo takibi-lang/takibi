@@ -1611,13 +1611,11 @@ must_use variant UnifiedSocketResult {
     Missing;
     Found(UnifiedObjectHandle);
 }
-// GitHub issue #393: a plain usize. A descriptor number is bounded by
-// this process's own RLIMIT_NOFILE, which is a runtime value, so there is
-// no compile-time range for a refinement to state. Full means that limit
-// was reached -- which is Linux's EMFILE, and is what the syscall handlers
-// already map it to.
+
 // A descriptor number for an object to come. `reserved`: unified_fd_alloc
-// took it in the table, so nobody else gets it.
+// took it in the table, so nobody else gets it. GitHub issue #393: a plain
+// usize, since the process's own RLIMIT_NOFILE, which bounds it, is a runtime
+// value.
 linear struct FdPlace[number: usize] {
     private process: usize;
     private fd: usize;
@@ -1625,8 +1623,12 @@ linear struct FdPlace[number: usize] {
     private close_on_exec: bool;
 }
 
+// Why there is no number: the limit is reached, Linux's EMFILE, or the block
+// that would hold it has no page, ENOMEM.
+enum UnifiedFdRefusal { Limit; Memory; }
+
 must_use variant UnifiedFdAllocResult {
-    Full;
+    Refused(UnifiedFdRefusal);
     Allocated(exists number: usize. FdPlace[number]);
 }
 
@@ -2216,18 +2218,20 @@ private fn object_pool_grow(guard: borrow RegionPoolGuard(SharedObject)[objects]
 fn unified_fd_alloc(process: usize, first: usize, close_on_exec: bool)
         -> UnifiedFdAllocResult !{unsafe} {
     match fd_table_hold(process) {
-        FdTableHeld::Missing => { return UnifiedFdAllocResult::Full; }
+        FdTableHeld::Missing => { return UnifiedFdAllocResult::Refused(UnifiedFdRefusal::Limit); }
         FdTableHeld::Held(table) => {
             let ctx: &mut ProcessFdContext = region_pin_record(table.pin);
             let fd: usize = fd_lowest_free_in(ctx, first);
             let mut entry: FdEntry = { UnifiedFdKind::Empty, false, true, 0, 0 };
             let mut taken: bool = false;
+            let mut refusal: UnifiedFdRefusal = UnifiedFdRefusal::Limit;
             if (fd < ctx.fd_limit_soft) {
+                refusal = UnifiedFdRefusal::Memory;
                 let (block, block_generation) = fd_block_ensure(ctx, fd);
                 if (block != 0) { taken = fd_entry_put(ctx, fd, entry); }
             }
             fd_table_hold_end(table);
-            if (taken == false) { return UnifiedFdAllocResult::Full; }
+            if (taken == false) { return UnifiedFdAllocResult::Refused(refusal); }
             return UnifiedFdAllocResult::Allocated(
                 fd_place_new(process, fd, true, close_on_exec));
         }
@@ -2269,8 +2273,8 @@ private inline fn fd_place_new(process: usize, fd: usize @ number, reserved: boo
     return place;
 }
 
-// The number `fd`, which the caller names itself (dup3's new one, standard
-// input): whether it is free is asked when the object is installed.
+// The number `fd`, which the caller names itself (standard input): whether it
+// is free is asked when the object is installed.
 inline fn unified_fd_place(process: usize, fd: usize @ number) -> FdPlace[number] {
     return fd_place_new(process, fd, false, false);
 }
@@ -2523,6 +2527,85 @@ fn unified_fd_duplicate(place: sink FdPlace[number], old_fd: usize)
         -> UnifiedFdInstallResult !{unsafe} {
     // The old descriptor is read, and the new reference made, in one hold.
     return fd_install(place, FdSource::Descriptor(old_fd));
+}
+
+// The answers of dup3: Busy for a number that another thread's open has taken
+// and not filled yet.
+enum UnifiedFdReplaced { BadDescriptor; Busy; NoMemory; RefOverflow; Ok; }
+
+// dup3 (GitHub issue #2601): `new_fd` names the object of `old_fd` from one
+// hold on, whatever it named before, so another thread never finds the number
+// free, as with Linux's do_dup2. What it named goes after the hold, as in a
+// close. On anything but Ok nothing has changed.
+fn unified_fd_replace(process: usize, old_fd: usize, new_fd: usize)
+        -> UnifiedFdReplaced !{unsafe} {
+    let mut was: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
+    let mut owner: usize = 0;
+    let mut done: UnifiedFdReplaced = UnifiedFdReplaced::BadDescriptor;
+    match fd_table_hold(process) {
+        FdTableHeld::Missing => {}
+        FdTableHeld::Held(table) => {
+            let ctx: &mut ProcessFdContext = region_pin_record(table.pin);
+            owner = region_pin_address(table.pin);
+            was = fd_entry_of(ctx, new_fd);
+            done = fd_replace_in(ctx, old_fd, new_fd, was);
+            fd_table_hold_end(table);
+        }
+    }
+    // A connection's reference went in the hold.
+    if (done != UnifiedFdReplaced::Ok || was.kind == UnifiedFdKind::Empty ||
+        was.kind == UnifiedFdKind::Connection) {
+        return done;
+    }
+    let mut cleanup = ext2_inode_cleanup_begin(process);
+    match fd_entry_release(cleanup, owner, was) {
+        UnifiedFdResult::Invalid => {}
+        UnifiedFdResult::Ok => {}
+    }
+    ext2_inode_cleanup_defer(cleanup);
+    return done;
+}
+
+private fn fd_replace_in(ctx: borrow &mut ProcessFdContext, old_fd: usize, new_fd: usize,
+                         was: FdEntry) -> UnifiedFdReplaced !{unsafe} {
+    let mut entry: FdEntry = fd_entry_of(ctx, old_fd);
+    if (entry.kind == UnifiedFdKind::Empty || new_fd >= ctx.fd_limit_soft) {
+        return UnifiedFdReplaced::BadDescriptor;
+    }
+    if (was.reserved) { return UnifiedFdReplaced::Busy; }
+    let (block, block_generation) = fd_block_ensure(ctx, new_fd);
+    if (block == 0) { return UnifiedFdReplaced::NoMemory; }
+    let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
+    match unified_object_retain(handle) {
+        UnifiedObjectRetainResult::Invalid => { return UnifiedFdReplaced::BadDescriptor; }
+        UnifiedObjectRetainResult::Overflow => {
+            unified_object_ref_bound_break(handle.slot);
+            return UnifiedFdReplaced::RefOverflow;
+        }
+        UnifiedObjectRetainResult::Ok => {}
+    }
+    if (was.kind == UnifiedFdKind::Connection) {
+        // The caller has closed a connection whose last reference was here.
+        // One that came since then stays, and the new reference goes again.
+        let mut left: UnifiedObjectHandle = { was.object, was.generation };
+        let mut stays: bool = false;
+        match unified_object_release_copy(left) {
+            UnifiedObjectReleaseResult::Invalid => { stays = true; }
+            UnifiedObjectReleaseResult::StillHeld => {}
+            UnifiedObjectReleaseResult::Freed => {}
+        }
+        if (stays) {
+            match unified_object_release_copy(handle) {
+                UnifiedObjectReleaseResult::Invalid => {}
+                UnifiedObjectReleaseResult::StillHeld => {}
+                UnifiedObjectReleaseResult::Freed => {}
+            }
+            return UnifiedFdReplaced::Busy;
+        }
+    }
+    entry.close_on_exec = false;
+    let stored: bool = fd_entry_put(ctx, new_fd, entry);
+    return UnifiedFdReplaced::Ok;
 }
 
 // Snapshot the open file description after validating the descriptor's
@@ -3274,7 +3357,7 @@ private fn fd_install_in(ctx: borrow &mut ProcessFdContext, fd: usize, reserved:
     // GitHub issue #393: a descriptor number above this process's own soft
     // RLIMIT_NOFILE is refused as a bad argument, which is what Linux's
     // dup2/dup3 do with one (EBADF). The openat path never reaches this,
-    // because unified_fd_alloc has already reported Full -> EMFILE.
+    // because unified_fd_alloc has already refused it.
     if (reserved == false && (fd >= ctx.fd_limit_soft || entry.reserved)) {
         return UnifiedFdInstallResult::Invalid;
     }
@@ -3378,13 +3461,20 @@ private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
             if (refused) { return UnifiedFdResult::Invalid; }
         }
     }
+    if (released) { return UnifiedFdResult::Ok; }
+    return fd_entry_release(cleanup, owner, entry);
+}
+
+// The reference of an entry that is no longer in the table of `owner`.
+private fn fd_entry_release(cleanup: borrow mut Ext2InodeCleanup[scope], owner: usize,
+                            entry: FdEntry) -> UnifiedFdResult !{unsafe} {
+    let mut handle: UnifiedObjectHandle = { entry.object, entry.generation };
     // GitHub issue #2377: closing any descriptor of a file drops the
     // process's record locks on it, also when a copy stays open (POSIX).
     // The reference still holds the inode, so its number is no other's.
     if (entry.kind == UnifiedFdKind::OpenFile) {
         file_lock_drop(owner, unified_file_inode(handle));
     }
-    if (released) { return UnifiedFdResult::Ok; }
     match unified_object_release_in(cleanup, handle) {
         UnifiedObjectReleaseResult::Invalid => { return UnifiedFdResult::Invalid; }
         UnifiedObjectReleaseResult::StillHeld => { return UnifiedFdResult::Ok; }
@@ -3856,7 +3946,7 @@ fn unified_fd_table_probe() -> bool !{unsafe} {
         UnifiedFdResult::Ok => {}
     }
     match unified_fd_alloc(process, 0, false) {
-        UnifiedFdAllocResult::Full => { scheduled_process_probe_slot_release(child_slot);
+        UnifiedFdAllocResult::Refused(_) => { scheduled_process_probe_slot_release(child_slot);
  { let __ctx_result: bool = false; fd_context_unpin(ctx_pin); return __ctx_result; } }
         UnifiedFdAllocResult::Allocated(place) => {
             let fd: usize = unified_fd_place_number(place);

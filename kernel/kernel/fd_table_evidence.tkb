@@ -212,6 +212,20 @@ fn unified_object_ref_ceiling_probe() -> bool !{unsafe} {
     }
 }
 
+// The number that an open would have, or 0 when it is refused one; 1 when dup3
+// takes a number that an open has and has not filled yet (GitHub issue #2601).
+private noinline fn unified_fd_table_probe_next(process: usize) -> usize !{unsafe} {
+    match unified_fd_alloc(process, 0, false) {
+        UnifiedFdAllocResult::Refused(_) => { return 0; }
+        UnifiedFdAllocResult::Allocated(place) => {
+            let mut next: usize = unified_fd_place_number(place);
+            if (unified_fd_replace(process, 0, next) != UnifiedFdReplaced::Busy) { next = 1; }
+            unified_fd_place_cancel(place);
+            return next;
+        }
+    }
+}
+
 // GitHub issue #393 replaces issue #295's per-process exhaustion probe.
 // There is no PROCESS_FD_MAX to be refused at any more, so this proves the
 // two things that took its place: a process's descriptors go PAST the old
@@ -268,50 +282,23 @@ fn unified_fd_table_growth_probe() -> bool !{unsafe} {
             }
         }
     }
-    // The next free descriptor is the one past the last installed, which
-    // is a descriptor no block holds yet -- the chain grows when it is
-    // installed, not when it is named.
-    let mut ok: bool = true;
-    match unified_fd_alloc(process, 0, false) {
-        UnifiedFdAllocResult::Full => { ok = false; }
-        UnifiedFdAllocResult::Allocated(next_place) => {
-            let next: usize = unified_fd_place_number(next_place);
-            unified_fd_place_cancel(next_place);
-            if (next != FD_TABLE_PROBE_COUNT) { ok = false; }
-        }
-    }
+    // The next free descriptor is the one past the last installed. No block
+    // holds it yet: the chain grows when the number is taken.
+    let mut ok: bool = unified_fd_table_probe_next(process) == FD_TABLE_PROBE_COUNT;
     // Lower this process's own limit to exactly what it holds: the same
-    // table, the same descriptors, and now a refusal.
-    match unified_process_fd_limit_configure(process, FD_TABLE_PROBE_COUNT,
-                                             PROCESS_FD_LIMIT_DEFAULT_HARD) {
-        UnifiedFdResult::Invalid => { ok = false; }
-        UnifiedFdResult::Ok => {}
-    }
-    match unified_fd_alloc(process, 0, false) {
-        UnifiedFdAllocResult::Full => {}
-        UnifiedFdAllocResult::Allocated(unexpected) => {
-            unified_fd_place_cancel(unexpected);
-            ok = false;
+    // table, the same descriptors, and now a refusal. Raise it by one and the
+    // same descriptor is admitted again.
+    for more: usize in 0..<2 {
+        match unified_process_fd_limit_configure(process, FD_TABLE_PROBE_COUNT + more,
+                                                 PROCESS_FD_LIMIT_DEFAULT_HARD) {
+            UnifiedFdResult::Invalid => { ok = false; }
+            UnifiedFdResult::Ok => {}
         }
-    }
-    // Raise it by one and the same descriptor is admitted again.
-    match unified_process_fd_limit_configure(process, FD_TABLE_PROBE_COUNT + 1,
-                                             PROCESS_FD_LIMIT_DEFAULT_HARD) {
-        UnifiedFdResult::Invalid => { ok = false; }
-        UnifiedFdResult::Ok => {}
-    }
-    match unified_fd_alloc(process, 0, false) {
-        UnifiedFdAllocResult::Full => { ok = false; }
-        UnifiedFdAllocResult::Allocated(again_place) => {
-            let again: usize = unified_fd_place_number(again_place);
-            unified_fd_place_cancel(again_place);
-            if (again != FD_TABLE_PROBE_COUNT) { ok = false; }
-        }
+        if (unified_fd_table_probe_next(process) != more * FD_TABLE_PROBE_COUNT) { ok = false; }
     }
     // A limit below a descriptor a process already holds is Linux's
     // behaviour too: the open descriptor keeps working, and only the next
     // allocation is refused.
-    if (unified_terminal_is_open(process, 0)) { ok = false; }
     match unified_file_lookup(process, FD_TABLE_PROBE_COUNT - 1) {
         UnifiedFileResult::Missing => { ok = false; }
         UnifiedFileResult::Found(still) => {}

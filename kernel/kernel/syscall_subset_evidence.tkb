@@ -85,7 +85,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
         }
     }
     let saved_fd: usize = match unified_fd_alloc(process, 3, false) {
-        UnifiedFdAllocResult::Full => { return false; }
+        UnifiedFdAllocResult::Refused(_) => { return false; }
         UnifiedFdAllocResult::Allocated(place) => {
             let fd: usize = unified_fd_place_number(place);
             unified_fd_place_cancel(place);
@@ -93,7 +93,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
         }
     };
     let had_stdout: bool = kernel_syscall_terminal_is_open(1);
-    if (had_stdout && kernel_fd_duplicate(1, saved_fd) == false) {
+    if (had_stdout && kernel_fd_replace(1, saved_fd) != saved_fd) {
         return false;
     }
     let owner = match tcp_connection_alloc() {
@@ -183,7 +183,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
         TcpConnectionTakeResult::Ready(after) => { kernel_connection_free_capped(after); }
     }
     kernel_connected_fd_clear(1);
-    if (had_stdout && kernel_fd_duplicate(saved_fd, 1) == false) {
+    if (had_stdout && kernel_fd_replace(saved_fd, 1) != 1) {
         ok = false;
     }
     kernel_connected_fd_clear(saved_fd);
@@ -309,7 +309,7 @@ fn syscall_ext2_reader_gate_probe() -> bool !{unsafe} {
         ProcessFdContextReady::Ready(evidence) => {}
     }
     let UnifiedFdAllocResult::Allocated(file_place) = unified_fd_alloc(process, 3, false) else {
-        UnifiedFdAllocResult::Full => { return false; }
+        UnifiedFdAllocResult::Refused(_) => { return false; }
     };
     let file: usize = unified_fd_place_number(file_place);
     match unified_file_open(file_place, EXT2_ROOT_INODE, true, false) {
@@ -318,7 +318,7 @@ fn syscall_ext2_reader_gate_probe() -> bool !{unsafe} {
         UnifiedOpenResult::Ok => {}
     }
     let UnifiedFdAllocResult::Allocated(directory_place) = unified_fd_alloc(process, 3, false) else {
-        UnifiedFdAllocResult::Full => { return false; }
+        UnifiedFdAllocResult::Refused(_) => { return false; }
     };
     let directory: usize = unified_fd_place_number(directory_place);
     match unified_directory_open(directory_place, EXT2_ROOT_INODE) {
