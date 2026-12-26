@@ -22,7 +22,7 @@ Each row records where it came from. The periods are not equally complete:
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
 | `audit` | 2967 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
-| `issue+commit` | 460 | 2026-08-27 .. 2026-12-26 | reconstructed from a closed issue's Found-by and its closing commit only |
+| `issue+commit` | 474 | 2026-08-27 .. 2026-12-26 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
 
@@ -80,7 +80,7 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 642 |
-| kernel | 757 |
+| kernel | 771 |
 | linux_user | 25 |
 | model | 53 |
 | test | 545 |
@@ -101,7 +101,7 @@ every total and trend below leaves them out.
 | test | 835 |
 | qemu | 60 |
 | hardware | 63 |
-| review | 1731 |
+| review | 1745 |
 | design | 11 |
 
 ### Prevention rung
@@ -110,10 +110,10 @@ every total and trend below leaves them out.
 | --- | --- |
 | type system | 544 |
 | compiler lint | 32 |
-| model check | 69 |
-| build check | 836 |
-| test | 699 |
-| none | 640 |
+| model check | 70 |
+| build check | 837 |
+| test | 704 |
+| none | 647 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 389 | 208 | 7 | 10 | 144 | 272 | 28 | 6 | 9 | 0 | 0 | 1073 |
+| 2026-12 | 389 | 222 | 7 | 10 | 144 | 272 | 28 | 6 | 9 | 0 | 0 | 1087 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 11 | 19 | 2 | 222 | 15 | 27 | 776 | 1 | 1073 |
+| 2026-12 | 11 | 19 | 2 | 222 | 15 | 27 | 790 | 1 | 1087 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 278 | 21 | 12 | 286 | 320 | 156 | 1073 |
+| 2026-12 | 278 | 21 | 13 | 287 | 325 | 163 | 1087 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1025,3 +1025,17 @@ every total and trend below leaves them out.
 | D5081 | 2026-12-26 | kernel | a syscall whose buffer lay on a stack page not touched yet answered EFAULT where Linux grows the stack, so the getcwd of ash's first prompt failed | test | #1170 |
 | D5082 | 2026-12-26 | kernel | every path and execve argument was copied through a buffer of 256 bytes, and a longer one was ENOENT or E2BIG though the file was there | test | #2120 |
 | D5083 | 2026-12-26 | kernel | openat heeded O_CLOEXEC for devices alone, so a file or a directory opened with it stayed open across execve | test | #1728 |
+| D5084 | 2026-12-26 | kernel | wait4 for a pid that was reaped slept when the caller had another live child: the pid counted as known because it was the last one reaped, and the block asked for any live child | test | #1730 |
+| D5085 | 2026-12-26 | kernel | wait4 for a pid that is no child was EINVAL where Linux says ECHILD; WNOHANG without any child is still 0, and pid 0 and __WALL are still refused, so the issue stays open | test | #2150 |
+| D5086 | 2026-12-26 | kernel | the check before a block saw only signals with a handler, so a thread went to sleep on a pending signal that ends the process | none | #1736 |
+| D5087 | 2026-12-26 | kernel | after an ASID rollover the core that ran a thread kept the old number while another core gave the same address space a new one, so a TLBI by the recorded number missed the first core's entries | model check | #2373 |
+| D5088 | 2026-12-26 | kernel | the deadline of a timed futex wait stayed in the record, and the thread's next wait for a signal without a timeout ended with it | test | #2374 |
+| D5089 | 2026-12-26 | kernel | a tick counted for membarrier with a relaxed add, and nothing ordered the interrupted thread's stores before it: exception entry is no barrier on Arm | build check | #2375 |
+| D5090 | 2026-12-26 | kernel | the check of a syscall's buffer and mprotect outside the mmap region read a descriptor that another thread's copy-on-write had emptied for a moment, and answered EFAULT or EINVAL for a valid range | none | #2372 |
+| D5091 | 2026-12-26 | kernel | a store of a thread that met a write-protected page which another thread had dropped meanwhile was SIGSEGV, where Linux looks again | none | #2372 |
+| D5092 | 2026-12-26 | kernel | dup3 closed its target in one hold of the descriptor table and filled it in another, so another thread's open could take the number | test | #2601 |
+| D5093 | 2026-12-26 | kernel | a descriptor block without a page was reported as a full table, so dup and F_DUPFD answered EMFILE where Linux says ENOMEM | none | #2372 |
+| D5094 | 2026-12-26 | kernel | mmap of a file took any file map for its own when it looked again after the read, and mmap of the framebuffer changed descriptors with no hold of the maps | none | #2372 |
+| D5095 | 2026-12-26 | kernel | setting an action that ignores a signal cleared it from the process only, so one that tgkill had sent to a thread stayed pending | test | #2375 |
+| D5096 | 2026-12-26 | kernel | a thread kept the mark of a signal that another way had taken, and its next futex wait could answer EINTR with no handler run | none | #2375 |
+| D5097 | 2026-12-26 | kernel | execve kept the address that set_tid_address had named in the old image, and the exit wrote a zero there in the new one | none | #2373 |
