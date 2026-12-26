@@ -2,7 +2,8 @@
 // every architecture (GitHub issue #1841). It was arm64's, in
 // kernel/arch/arm64/kernel/secondary.tkb, and riscv32 had a copy of its own.
 //
-// What an architecture supplies: idle_wait (kernel/arch/@/kernel/idle_wait.tkb),
+// What an architecture supplies: idle_wait and idle_boot_end
+// (kernel/arch/@/kernel/idle_wait.tkb),
 // and in its user_entry.S the kernel_idle_*_enter leaves, which move sp to
 // this CPU's idle stack and come here.
 //
@@ -79,7 +80,8 @@ fn kernel_idle_loop(clean: sink IdleStackClean[0]) !{unsafe} {
 
 // GitHub issue #831: core 0's boot work is done and its boot context given
 // back; nothing is left to release.
-fn kernel_idle_boot_reenter() {
+fn kernel_idle_boot_reenter() !{unsafe} {
+    idle_boot_end();
     kernel_idle_loop(preempt_count_idle_reset());
 }
 

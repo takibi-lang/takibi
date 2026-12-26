@@ -5,3 +5,8 @@
 inline fn idle_wait() {
     wfi();
 }
+
+// What core 0 does once at the end of its boot, before the idle loop: nothing.
+// Its platforms have opened the interrupts and armed the console's queue
+// (kernel/platform/*/boot.tkb).
+inline fn idle_boot_end() {}

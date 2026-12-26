@@ -15,7 +15,13 @@
 //   stack, and where (#2501). The caller goes on to the report that names the
 //   stack, kernel/kernel/process.tkb's.
 //
-// Current limitations (2026-12-24):
+// Each first calls riscv_evidence_console, which the image supplies: it ends
+// the queued log transmission (GitHub issue #2581), so that what was queued
+// goes out before the report and every later byte waits for the UART itself. The
+// kernel's is in kernel_trap.tkb; the harnesses, which have no log, have an
+// empty one.
+//
+// Current limitations (2026-12-26):
 // - No snapshot, no DDB command loop, no world stop: the line is the whole
 //   report, and peers keep running.
 // - NOT SERIALIZED: two harts stopping at once interleave their bytes.
@@ -31,6 +37,7 @@ fn riscv_evidence_park() !{noreturn} {
 }
 
 fn riscv_exception_evidence(scause: usize, sepc: usize, stval: usize) !{noreturn, unsafe} {
+    riscv_evidence_console();
     ddb_write(bs"riscv exception: scause=");
     ddb_put_hex(scause);
     ddb_write(bs" sepc=");
@@ -43,6 +50,7 @@ fn riscv_exception_evidence(scause: usize, sepc: usize, stval: usize) !{noreturn
 
 fn riscv_stack_overflow_evidence(hart: usize, sp: usize, scause: usize,
                                  sepc: usize, stval: usize) !{unsafe} {
+    riscv_evidence_console();
     ddb_write(bs"riscv stack overflow: hart=");
     ddb_put_udec(hart);
     ddb_write(bs" sp=");
@@ -59,6 +67,7 @@ fn riscv_stack_overflow_evidence(hart: usize, sp: usize, scause: usize,
 // kernel_invariant_stop (cpu_stop.S) masks SIE and branches here with
 // origin 1, no frame, and its caller's return address, as on arm64.
 fn kernel_invariant_evidence(origin: usize, frame_sp: usize, caller_return_pc: usize) !{noreturn, unsafe} {
+    riscv_evidence_console();
     ddb_write(bs"riscv invariant stop: origin=");
     ddb_put_udec(origin);
     ddb_write(bs" frame=");

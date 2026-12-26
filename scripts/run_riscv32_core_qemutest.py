@@ -140,6 +140,11 @@ MODE = b"takibi kernel: S-mode\n"
 READY = b"core: boot thread ready"
 PASS = b"PASS riscv32 core: stacks run out and come back"
 PASS_KEY = b"PASS riscv32 core: a key wakes the sleeping hart"
+PASS_LOG = b"PASS riscv32 core: a log line does not wait for the UART"
+LOG_WAITED = b"a log line waited for the UART\n"
+# Queued before a stack overflow, and sent by the crash report (#2581).
+HELD = b"core: echo"
+HELD_LATE = "the queued output came after the report"
 PASS_DTB = b"PASS riscv32 core: the SoC's DTB is read from the flash window"
 MISREAD = b"the SoC's DTB is misread: source "
 SOC_DTB_ADDRESS = 0x20200000  # Soc_map's flash_base + flash_dtb_offset
@@ -469,6 +474,16 @@ ENTRY = "kernel/arch/riscv/boot/entry.S"
 PREEMPT_CLEAR = "    sw    zero, -16(t0)\n"
 PREEMPT_STOP = b"riscv invariant stop: origin=1 "
 NOT_NAMED = b"riscv exception: scause="
+# The queued log transmission (#2581): name, what, the kernel's files.
+LOG_PLANTS = [
+    ("no-log-queue", "a boot that does not arm the log's queue",
+     {"kernel/arch/riscv/kernel/idle_wait.tkb": (
+         "    kernel_log_tx_activate();\n", "")}),
+    ("held-output", "a crash report that leaves the queued output unsent",
+     {"kernel/arch/riscv/kernel/exception_evidence.tkb": (
+         '    riscv_evidence_console();\n    ddb_write(bs"riscv stack overflow: hart=");',
+         '    ddb_write(bs"riscv stack overflow: hart=");')}),
+]
 PLANTS = [
     # name, what, the text to replace, its replacement, the FAIL line's
     # reason (None: the kernel cannot say), the PASS line that must be gone
@@ -763,6 +778,7 @@ def core_plants():
         raise SystemExit("FAIL %s-controls: no riscv_stack_overflow in %s"
                          % (LANE, TRAP_DECLARATION))
     return [(name, files) for name, _, files, _, _ in FB_PLANTS] + [
+        (name, files) for name, _, files in LOG_PLANTS] + [
         ("no-guard", {STACK_SYMBOLS: ("return pa >= low &&", "return pa > high &&")}),
         ("no-stack-test", {TRAP_DECLARATION: [(STACK_GUARD, ""), (handler.group(), "")]})]
 
@@ -773,6 +789,7 @@ def all_plants():
     return ([(plant[0], {MAIN: (plant[2], plant[3])}) for plant in PLANTS]
             + core_plants()
             + [(plant[0], plant[2]) for _, plants, _ in OTHERS for plant in plants]
+            + [(name, files) for name, _, files, _ in PRODUCTION_PLANTS]
             + [(name, files) for name, _, files in ASM_PLANTS] + [("soc-deaf", DEAF)])
 
 
@@ -1253,11 +1270,13 @@ def boot_overflow(rom, elf, dtb, end):
 def overflow_fault(text, name):
     """What is wrong with a report of a stack overflow, or None. name: the
     stack's in the report."""
-    for line in (MODE, READY, OVERFLOW_FROM, OVERFLOW_REPORT, name):
+    for line in (MODE, READY, HELD, OVERFLOW_FROM, OVERFLOW_REPORT, name):
         if line not in text:
             return "no %r" % line
     if FAIL in text or text.count(OVERFLOW_REPORT) != 1:
         return "a FAIL line or a second report"
+    if text.index(HELD) > text.index(OVERFLOW_FROM):
+        return HELD_LATE
     # The guard page is the run's lowest: the sp that trapped lies in it.
     sp = int(text.split(OVERFLOW_FROM)[1].split()[0], 16)
     return None if sp % 0x8000 < 0x1000 else "sp %#x is in no guard page" % sp
@@ -1451,7 +1470,7 @@ def main(argv):
     sys.stdout.write(text.decode(errors="replace"))
     if FAIL in text or not all(
             line in text.replace(b"\r", b"")
-            for line in (MODE, READY, PASS_DTB, PASS, PASS_KEY, PROGRAM_UP, FB_LINE_SEEN)
+            for line in (MODE, READY, PASS_DTB, PASS, PASS_LOG, HELD, PASS_KEY, PROGRAM_UP, FB_LINE_SEEN)
             + PROGRAM_KEYS + (END,)):
         print("FAIL %s: a required line is missing or a FAIL line is there" % LANE,
               file=sys.stderr)
@@ -1574,6 +1593,19 @@ def main(argv):
                   % (LANE, what, text[-1500:]), file=sys.stderr)
             return 1
         print("control: %s: refused" % what)
+    # GitHub issue #2581.
+    text, _, _ = boot(rom, images["no-log-queue"], good)
+    held = boot_overflow(rom, images["held-output"], images["overflow1.dtb"],
+                         OVERFLOWS[0][2])
+    fault = overflow_fault(held, OVERFLOWS[0][2])
+    for (_, what, _), refused, text in (
+            (LOG_PLANTS[0], FAIL + LOG_WAITED in text.replace(b"\r", b"") and PASS_LOG not in text, text),
+            (LOG_PLANTS[1], OVERFLOW_FROM in held and fault == HELD_LATE, held)):
+        if not refused:
+            print("FAIL %s-controls: %s was not refused: %r"
+                  % (LANE, what, text[-1500:]), file=sys.stderr)
+            return 1
+        print("control: %s: refused" % what)
     # GitHub issue #2063: the kernel takes the program's tp for its hart id.
     text, _ = boot_lines(rom, images["kept-tp"], good, PREEMPT_STOP)
     if WRONG_HART not in text or PREEMPT_STOP not in text:
@@ -1597,9 +1629,9 @@ def main(argv):
         print("control: %s: refused" % what)
     report_pass(LANE + "-controls", "%d planted faults are refused"
                 % (len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                   + len(line_controls()) + len(wrong_decks()) + 6),
+                   + len(line_controls()) + len(wrong_decks()) + len(LOG_PLANTS) + 6),
                 boots=13 + len(line_controls()) + len(OVERFLOWS) + len(PLANTS) + len(FB_PLANTS) + len(PROGRAM_PLANTS)
-                + len(wrong_decks()))
+                + len(wrong_decks()) + len(LOG_PLANTS))
     return 0
 
 

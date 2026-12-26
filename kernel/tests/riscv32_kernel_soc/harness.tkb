@@ -153,6 +153,9 @@ fn no_console() !{noreturn} {
     while (true) {}
 }
 
+// exception_evidence.tkb's hook: no log here, so nothing is queued.
+fn riscv_evidence_console() {}
+
 // The trap path's fail-stop for a cause it does not handle: report and
 // park. The exception evidence (#1928, as #1844 slice 3 on QEMU) adds
 // scause, sepc and stval.

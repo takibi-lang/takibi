@@ -4,7 +4,9 @@
 // and the test roots of kernel/tests/riscv32_core/ use it.
 //
 // Interrupts are still masked when kernel_platform_boot_start returns: the idle
-// loop opens them.
+// loop opens them. So the boot's log bytes wait for the UART, and the queue that
+// its interrupt sends is armed just before that loop (idle_boot_end in
+// kernel/arch/riscv/kernel/idle_wait.tkb, #2581).
 //
 // Current limitations (2026-12-25):
 // - One hart boots, so every other one is reported as not present
@@ -12,7 +14,6 @@
 // - The root device is an ext2 image in the kernel image (block_memory.tkb). An
 //   image linked with block_absent.tkb has none.
 // - No power-off: the SoC has no such register, and QEMU's is not used.
-// - Log bytes are written by a wait on the UART, not by its interrupt.
 use "kernel/arch/@/boot/boot_extern.tkb";
 use "kernel/arch/@/boot/fdt_timebase.tkb";
 use "kernel/arch/@/kernel/secondary.tkb";
