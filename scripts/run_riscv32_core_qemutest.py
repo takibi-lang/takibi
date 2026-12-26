@@ -198,6 +198,7 @@ FAMILY_LINES = [b"family: %s\n" % part for part in (
     b"records at any address")]
 # Faults in the kernel's sources: name, what, {file: (text, replacement)}, and
 # what the transcript must hold.
+USER_ACCESS = "kernel/arch/riscv/kernel/user_access.S"
 FAMILY_PLANTS = [
     ("fork-shares", "a fork that leaves private pages writable in both",
      {"kernel/mm/process_image.tkb": (
@@ -237,8 +238,8 @@ FAMILY_PLANTS = [
      b"esr=0x000000000000000c far=0x000000007ffff000"),
     ("mask", "a blocked signal that does not wait",
      {"kernel/kernel/process.tkb": (
-         "let available: u64 = run.pending_signals[0] & ~run.signal_mask;",
-         "let available: u64 = run.pending_signals[0];")},
+         "let available: u64 = process_signals_pending(signals, run) & ~run.signal_mask;",
+         "let available: u64 = process_signals_pending(signals, run);")},
      b"family: blocked signals wait failed at 3\n"),
     ("no-default", "a SIGTERM whose default action does nothing",
      {"kernel/kernel/process.tkb": (
@@ -264,13 +265,11 @@ FAMILY_PLANTS = [
          "                value_us = min(value, 0xFFFFFFFF);")},
      b"family: a timer of a day failed at 4\n"),
     # QEMU itself refuses these two (#2531).
-    ("whole-u32", "a user word of 32 bits read and written whole",
-     {"kernel/mm/user_memory.tkb": (
-         "struct packed UserWord32 {", "struct UserWord32 {")},
+    ("whole-read", "a user word read whole at any address",
+     {USER_ACCESS: ("    or      t0, a0, a1\n", "    mv      t0, a0\n")},
      b"\n" + qemu_alignment.REFUSED),
-    ("whole-u64", "a user word of 64 bits read and written whole",
-     {"kernel/mm/user_memory.tkb": (
-         "struct packed UserWord64 {", "struct UserWord64 {")},
+    ("whole-write", "a user word written whole at any address",
+     {USER_ACCESS: ("    or      t0, a0, a1\n", "    mv      t0, a1\n")},
      b"\n" + qemu_alignment.REFUSED),
 ]
 # What program/files.tkb prints, and its faults in the same form.
@@ -298,8 +297,8 @@ EXEC_PLANTS = [
      b"exec: a program by its path failed at 115\n"),
     ("keep-handler", "an exec that keeps the old program's handlers",
      {"kernel/kernel/process.tkb": (
-         "            process_signal_actions_exec_reset(own,\n"
-         "                scheduled_process_run_live_locked(guard, current_task));\n", "")},
+         "            process_signal_actions_exec_reset(\n"
+         "                thread_group_signals_locked(guard, current_task));\n", "")},
      b"exec: a program by its path failed at 117\n"),
     ("no-mode", "an exec that does not look at the execute bits",
      {"kernel/kernel/syscall.tkb": (
@@ -642,6 +641,28 @@ def planted_texts(files):
     return texts
 
 
+def core_plants():
+    """[(name, files)] of the plants that need the core compiled again."""
+    # riscv_stack_overflow is then nobody's callee: the plant removes it too.
+    with open(os.path.join(ROOT, TRAP_DECLARATION)) as f:
+        handler = re.search(r"fn riscv_stack_overflow\(.*?\n}\n", f.read(), re.S)
+    if handler is None:
+        raise SystemExit("FAIL %s-controls: no riscv_stack_overflow in %s"
+                         % (LANE, TRAP_DECLARATION))
+    return [(name, files) for name, _, files, _, _ in FB_PLANTS] + [
+        ("no-guard", {STACK_SYMBOLS: ("return pa >= low &&", "return pa > high &&")}),
+        ("no-stack-test", {TRAP_DECLARATION: [(STACK_GUARD, ""), (handler.group(), "")]})]
+
+
+def all_plants():
+    """[(name, files)] of every fault that is planted in a tracked file:
+    check_riscv32_core_plants.py asks in langcheck that each still applies."""
+    return ([(plant[0], {MAIN: (plant[2], plant[3])}) for plant in PLANTS]
+            + core_plants()
+            + [(plant[0], plant[2]) for _, plants, _ in OTHERS for plant in plants]
+            + [(name, files) for name, _, files in ASM_PLANTS] + [("soc-deaf", DEAF)])
+
+
 def planted_tree(tmp, planted):
     """This checkout as symlinks, but the files of planted, {path: text}. tmp
     is outside the checkout: dune refuses a kernel/build that leads back to
@@ -896,7 +917,7 @@ def main_soc(takibi, out, controls):
         return 0
     with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
         deaf = slides_build(takibi, os.path.join(out, "deaf"), planted_tree(
-            tmp, planted_texts({SOC_RUN: ("    irq_uart_rx_unmask();\n", "")})))
+            tmp, planted_texts(DEAF)))
     first = want.split(b"\n", 1)[0] + b"\n"
     wrong = first[:-2] + (b"0" if first[-2:-1] != b"0" else b"1") + b"\n"
     for what, image, lines, stop, refusal in (
@@ -1088,6 +1109,10 @@ def exec_fault(text):
 # Programs that take the viewer's place: name, plants, judge.
 OTHERS = [("family", FAMILY_PLANTS, family_fault), ("files", FILES_PLANTS, files_fault),
           ("exec", EXEC_PLANTS, exec_fault)]
+# Plants in a file that is only assembled: (name, the core it links, files).
+ASM_PLANTS = [("no-preempt-word", "kernel", {ENTRY: (PREEMPT_CLEAR, "")}),
+              ("kept-tp", "slides", {KERNEL_TRAP: (SPLIT, KEPT_TP)})]
+DEAF = {SOC_RUN: ("    irq_uart_rx_unmask();\n", "")}
 
 
 def boot_overflow(rom, elf, dtb, end):
@@ -1244,21 +1269,10 @@ def build_images(takibi, out, controls):
     for name, _, other in PROGRAM_PLANTS:
         images[name] = other_program_image(
             images["kernel"], name, program, other(programs))
-    with open(os.path.join(ROOT, MAIN)) as f:
-        source = f.read()
     for name, _, needle, plant, _, _ in PLANTS:
-        if source.count(needle) != 1:
-            raise SystemExit("FAIL %s-controls: %r not once in %s"
-                             % (LANE, needle, MAIN))
         images[name] = build(takibi, os.path.join(out, name),
-                             source.replace(needle, plant))
-    guardless = {STACK_SYMBOLS: ("return pa >= low &&", "return pa > high &&")}
-    # riscv_stack_overflow is then nobody's callee: the plant removes it too.
-    with open(os.path.join(ROOT, TRAP_DECLARATION)) as f:
-        handler = re.search(r"fn riscv_stack_overflow\(.*?\n}\n", f.read(), re.S)
-    testless = {TRAP_DECLARATION: [(STACK_GUARD, ""), (handler.group(), "")]}
-    for name, files in [(name, files) for name, _, files, _, _ in FB_PLANTS] + [
-            ("no-guard", guardless), ("no-stack-test", testless)]:
+                             planted_texts({MAIN: (needle, plant)})[MAIN])
+    for name, files in core_plants():
         texts = planted_texts(files)
         with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
             images[name] = build(takibi, os.path.join(out, name),
@@ -1266,13 +1280,12 @@ def build_images(takibi, out, controls):
     for other, name, files in [(other, plant[0], plant[2]) for other, plants, _
                                in OTHERS for plant in plants]:
         with tempfile.TemporaryDirectory(prefix="riscv32-core-") as tmp:
+            texts = planted_texts(files)
             planted = build(takibi, os.path.join(out, name), main=SLIDES_QEMU_MAIN,
-                            cwd=planted_tree(tmp, planted_texts(files)))
+                            cwd=planted_tree(tmp, texts), asm=texts)
         images[name] = other_program_image(
             planted, other, programs["viewer"], programs[other])
-    for name, core, files in (
-            ("no-preempt-word", "kernel", {ENTRY: (PREEMPT_CLEAR, "")}),
-            ("kept-tp", "slides", {KERNEL_TRAP: (SPLIT, KEPT_TP)})):
+    for name, core, files in ASM_PLANTS:
         images[name] = build(takibi, os.path.join(out, name),
                              obj=os.path.join(out, core, "core.o"),
                              asm=planted_texts(files))
