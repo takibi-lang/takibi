@@ -3662,3 +3662,24 @@ kernels are byte for byte those of 471ee89fb, so the measurement of the join
 above stands. The debug kernels, which are no linked image of this review, have
 a smaller deepest direct call path: 8704 bytes on QEMU and 8720 on RPi5, against
 9744 and 9664 with the frames of generic instances counted. Adopted.
+
+## The whole stack on main f5e480966 (linked images)
+
+arm64 against f5e480966 (`scripts/space_delta.py`), riscv32 against the stack
+before this join:
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | +12492 | +88 | +8192 |
+| QEMU production | +11796 | +88 | +8192 |
+| RPi5 test | +11876 | +48 | -8192 |
+| RPi5 production | +11744 | +48 | -8192 |
+| riscv32 core | +16148 | 0 | +9856 |
+
+On arm64 this is what the branches of the stack brought and measured, with
+ext2_file_maps (4992 bytes, #2521) the largest object; the BSS figures are steps
+of page alignment. The first allocator page moves up by 8 pages on QEMU and not
+at all on the RPi5. On riscv32 it is what main brought: one set of block_store
+(8296 bytes) and file_lock_cell (1544). The deepest paths of the joined tree are
+7072 bytes (QEMU), 6976 (RPi5) and 8624 (RPi5 debug), each within its budget.
+The join adds no page pool, allocation class or lifetime. Adopted.

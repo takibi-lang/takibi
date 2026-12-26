@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2955 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2961 | 2026-10-12 .. 2026-12-26 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 378 |
+| class `worker-slip` (a slip in a worker's own procedure) | 380 |
 | class `not-a-defect` (the row records no defect) | 83 |
-| `duplicate_of` set (a later copy of an earlier row) | 167 |
+| `duplicate_of` set (a later copy of an earlier row) | 168 |
 
 ## Totals
 
@@ -80,10 +80,10 @@ every total and trend below leaves them out.
 | class | counted rows |
 | --- | --- |
 | compiler | 642 |
-| kernel | 749 |
+| kernel | 750 |
 | linux_user | 25 |
 | model | 53 |
-| test | 543 |
+| test | 545 |
 | tooling | 644 |
 | docs | 104 |
 | hardware | 13 |
@@ -98,8 +98,8 @@ every total and trend below leaves them out.
 | type-error | 73 |
 | compiler-lint | 35 |
 | runtime-check | 11 |
-| test | 833 |
-| qemu | 59 |
+| test | 835 |
+| qemu | 60 |
 | hardware | 63 |
 | review | 1722 |
 | design | 11 |
@@ -108,11 +108,11 @@ every total and trend below leaves them out.
 
 | rung | counted rows |
 | --- | --- |
-| type system | 543 |
+| type system | 544 |
 | compiler lint | 31 |
 | model check | 69 |
-| build check | 834 |
-| test | 692 |
+| build check | 835 |
+| test | 693 |
 | none | 638 |
 
 ## Trends by month (counted rows)
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 389 | 200 | 7 | 10 | 142 | 270 | 28 | 5 | 9 | 0 | 0 | 1060 |
+| 2026-12 | 389 | 201 | 7 | 10 | 144 | 270 | 28 | 5 | 9 | 0 | 0 | 1063 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 19 | 2 | 220 | 14 | 27 | 767 | 1 | 1060 |
+| 2026-12 | 10 | 19 | 2 | 222 | 15 | 27 | 767 | 1 | 1063 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 277 | 20 | 12 | 284 | 313 | 154 | 1060 |
+| 2026-12 | 278 | 20 | 12 | 285 | 314 | 154 | 1063 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -1009,3 +1009,9 @@ every total and trend below leaves them out.
 | D4805 | 2026-12-25 | worker-slip | a commit was made before its new unit test had run, and the test was red | none | #2446 |
 | D4806 | 2026-12-25 | worker-slip | an edit script stopped at its first step and the lanes ran on the old code | none | #2567 |
 | D4807 | 2026-12-25 | worker-slip | the records were committed although the ledger check had refused a row with found_by design; the commit was amended | build check | #2567 |
+| D4820 | 2026-12-26 | kernel | the joined riscv32 line and main made the deepest path of the RPi5 debug kernel 10336 bytes, 128 over its budget: both had lengthened exec's path, and the merged exec kept a ProcessImageSourceState in the caller's frame below it | build check | #1563,#2091 |
+| D4821 | 2026-12-26 | worker-slip | the join of the riscv32 line left /dev/fb0 out of main's three new matches over the kinds of a descriptor, and git reported no conflict | type system | #1563,#2376,#2433 |
+| D4822 | 2026-12-26 | test | the program that riscv32-core-qemu runs by its path expected an empty environment, and main's execve passes one | test | #2091,#1563 |
+| D4823 | 2026-12-26 | test | main's host program of the block store declares task_mutex_acquire with *TaskMutex, and the stack's lock takes &TaskMutex | type system | #2369,#2158 |
+| D4824 | 2026-12-26 | worker-slip | a conflict in the clock_gettime arm was resolved to the side that does not name the two arguments, which main's order check wants | build check | #2561 |
+| D4825 | 2026-12-26 | tooling | three ledger rows of the riscv32 line named other rows by ids from before two renumberings, so D3644, D3827 and D4042 were rows of other defects | none | #2566 |

@@ -1,12 +1,12 @@
 {
-  "date": "2026-12-25",
+  "date": "2026-12-26",
   "event": "incremental",
-  "decision": "reuse",
+  "decision": "measured",
   "source_sha256": "6488fd3e1f58f483faed9dcdfbfbb6514f0533757a52d6dea78754d4c57c6a21",
-  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 9f2f31a7: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). A match arm rule, the stack depth of generic instances and shared stack slots with -g (#2452, #2446, #2567): the main.o and main-production.o objects of both arm64 kernels against 471ee89fb.",
+  "workload": "The whole stack on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the stack before the join.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. All four optimized objects are byte-identical to the base, so the measurement of the join is reused. The debug kernels' deepest path falls to 8704 (QEMU) and 8720 (RPi5) bytes.",
-  "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. arm64: text +12492 bytes (QEMU) and +11876 (RPi5), ext2_file_maps (4992 bytes) the largest new object. riscv32 core image: text and read-only data +16148 bytes and BSS +9856, all of it main's: one set of block_store, and file_lock_cell. The join adds no page pool, allocation class or lifetime.",
+  "next_trigger": "A block device on the SoC's board, a second hart, the page cache of #2369, or another change that adds storage, an allocation class or a feature."
 }
