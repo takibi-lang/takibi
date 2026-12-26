@@ -3875,3 +3875,11 @@ token. Text grows by 160 bytes in the QEMU kernel and 152 in the RPi5 kernel,
 allocator starts at the same address. In the kernel objects every other function
 has the same instructions. No pool, allocation class or lifetime changes.
 Adopted.
+
+## #2137: a read through a raw pointer needs `unsafe` (linked images)
+
+Against 2b13450c6, image by image. The rule is one of the checker and emits no
+code. Every linked QEMU kernel is byte for byte the same. The RPi5 kernels
+differ in two bytes each, the line number 4028 instead of 4027 that one probe of
+the embedded user payload reports: a comment line was added above it. Text, data
+and BSS are unchanged, so the measurement of the stack stands. Adopted.
