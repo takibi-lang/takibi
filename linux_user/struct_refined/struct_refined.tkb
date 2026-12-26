@@ -36,8 +36,9 @@ fn write_at(buffer: borrow &mut Buffer, i: {0..<8 as usize}, c: u8) {
 
 // Reading a refined field through a pointer to the struct carries the
 // same proven range as a direct read.
-fn read_via_ptr(buffer: borrow &mut Buffer, s: *Slot) -> u8 {
-    return buffer.bytes[s.idx];
+fn read_via_ptr(buffer: borrow &mut Buffer, s: *Slot) -> u8 !{unsafe} {
+    // The caller's own record.
+    return buffer.bytes[unsafe { s.idx }];
 }
 
 fn test_struct_refined() {

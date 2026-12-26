@@ -49,8 +49,8 @@ fn debug_abi_putc(c: u8) !{unsafe} {
 // String literals are NUL-terminated byte pointers.
 fn debug_abi_puts(text: *u8) !{unsafe} {
     let mut i: isize = 0;
-    while (text[i] != 0) {
-        debug_abi_putc(text[i]);
+    while (unsafe { text[i] } != 0) {
+        debug_abi_putc(unsafe { text[i] });
         i = i + 1;
     }
 }

@@ -127,8 +127,9 @@ fn frame_any_address(any: sink AnyFrame) -> usize {
 }
 
 private fn frame_word(frame: borrow FrameRef[process, level], offset: usize) -> usize !{unsafe} {
-    let word: *usize = unsafe { (frame.sp + offset) as *usize };
-    return *word;
+    // A FrameRef is the right to its saved frame, whose words the callers'
+    // offsets name.
+    return unsafe { *((frame.sp + offset) as *usize) };
 }
 
 private fn frame_word_set(frame: borrow FrameRef[process, level], offset: usize, value: usize)
@@ -166,8 +167,8 @@ fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsaf
     if (address % sizeof(usize) != 0 || address < sp || address > top - sizeof(usize)) {
         return FrameStackWord::Outside;
     }
-    let word: *usize = unsafe { address as *usize };
-    return FrameStackWord::Word(*word);
+    // In the live part of the caller's own stack, as just checked.
+    return FrameStackWord::Word(unsafe { *(address as *usize) });
 }
 
 // Clone's copy of the whole frame. kernel_tp goes with it and is not used: the

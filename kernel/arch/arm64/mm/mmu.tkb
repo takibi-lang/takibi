@@ -35,8 +35,7 @@ private fn mmu_table_entry_write(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT 
 
 private fn mmu_table_entry_read(base: usize, index: {0..<MMU_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
     // See mmu_table_entry_write: this is a physical page-table trust root.
-    let entry: *usize = unsafe { (base + index * 8) as *usize };
-    return *entry;
+    return unsafe { *((base + index * 8) as *usize) };
 }
 
 // Platform mmu_layout.tkb files use this name to populate their selected

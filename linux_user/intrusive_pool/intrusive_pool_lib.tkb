@@ -1272,7 +1272,8 @@ fn intrusive_pool_owns_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id, bas
     // lets the header live inside the chunk again without reintroducing
     // the forged-header hazard.
     if (page_owner_tag_at(base) != PageOwnerTag::PoolChunk) { return false; }
-    return intrusive_chunk_header_at(pool, base).pool_tag == atomic_word_load(&pool.pool_tag);
+    // The page is some pool's chunk, so it has a header.
+    return unsafe { intrusive_chunk_header_at(pool, base).pool_tag } == atomic_word_load(&pool.pool_tag);
 }
 
 // Full validation of a raw slot address: it names a chunk on this pool's
@@ -1335,13 +1336,15 @@ fn intrusive_chunk_slot_in_range(T: type, pool: &mut IntrusivePool(T) @ pool_id,
 fn intrusive_pool_link_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                                base: usize) !{unsafe} {
     let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
-    if (header.on_partial != 0) { return; }
+    // Raw access (#2158, #2137), here and in the functions below: a header
+    // or slot address is one of this pool's, which its caller serializes.
+    if (unsafe { header.on_partial } != 0) { return; }
     // GitHub issue #352: a quarantined chunk never becomes an allocation
     // source again. This is the guard that makes the quarantine stick --
     // allocation only ever takes from the partial list, and every path
     // that would re-admit a chunk (notably intrusive_pool_remove freeing a
     // slot back into it) goes through here.
-    if (header.corrupt_free_chain_count != 0) { return; }
+    if (unsafe { header.corrupt_free_chain_count } != 0) { return; }
     // Raw writes (#2158): chunk headers and free slots belong to the pool,
     // which its caller serializes.
     unsafe {
@@ -1358,13 +1361,13 @@ fn intrusive_pool_link_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
 fn intrusive_pool_unlink_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                                  base: usize) !{unsafe} {
     let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
-    if (header.on_partial == 0) { return; }
-    if (header.prev_partial != 0) {
+    if (unsafe { header.on_partial } == 0) { return; }
+    if (unsafe { header.prev_partial } != 0) {
         unsafe { intrusive_chunk_header_at(pool, header.prev_partial).next_partial = header.next_partial; }
     } else {
-        atomic_word_store(&pool.partial_head, header.next_partial);
+        atomic_word_store(&pool.partial_head, unsafe { header.next_partial });
     }
-    if (header.next_partial != 0) {
+    if (unsafe { header.next_partial } != 0) {
         unsafe { intrusive_chunk_header_at(pool, header.next_partial).prev_partial = header.prev_partial; }
     }
     unsafe {
@@ -1377,12 +1380,12 @@ fn intrusive_pool_unlink_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
 fn intrusive_pool_unlink_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                                base: usize) !{unsafe} {
     let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
-    if (header.prev_chunk != 0) {
+    if (unsafe { header.prev_chunk } != 0) {
         unsafe { intrusive_chunk_header_at(pool, header.prev_chunk).next_chunk = header.next_chunk; }
     } else {
-        atomic_word_store(&pool.chunk_head, header.next_chunk);
+        atomic_word_store(&pool.chunk_head, unsafe { header.next_chunk });
     }
-    if (header.next_chunk != 0) {
+    if (unsafe { header.next_chunk } != 0) {
         unsafe { intrusive_chunk_header_at(pool, header.next_chunk).prev_chunk = header.prev_chunk; }
     }
     unsafe {
@@ -1604,7 +1607,8 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
         return IntrusivePoolInsertResult::OutOfMemory;
     }
     let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
-    let slot_address: usize = header.free_head;
+    // This pool's chunk, under the pool lock; so in every read below.
+    let slot_address: usize = unsafe { header.free_head };
     if (slot_address == 0) {
         // Also unreachable: partial-list membership IS "free_head != 0".
         return IntrusivePoolInsertResult::OutOfMemory;
@@ -1643,7 +1647,7 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
     // contradiction. Reading it is sound only because the range check
     // above already proved this address is one of this chunk's slots --
     // which is why the two checks are in this order and not the other.
-    if (slot.generation != 0) {
+    if (unsafe { slot.generation } != 0) {
         unsafe { header.corrupt_free_chain_count = header.corrupt_free_chain_count + 1; }
         intrusive_pool_unlink_partial(pool, base);
         return IntrusivePoolInsertResult::OutOfMemory;
@@ -1686,13 +1690,13 @@ private fn intrusive_pool_insert_unchecked(T: type, pool: &mut IntrusivePool(T) 
     // Read BEFORE the increment: allocating out of a chunk that was empty
     // spends one of the held-back reserve, and after `+ 1` there is no
     // way left to tell that it had been empty (GitHub issue #354).
-    if (header.live_count == 0 && atomic_word_load(&pool.empty_chunk_count) > 0) {
+    if (unsafe { header.live_count } == 0 && atomic_word_load(&pool.empty_chunk_count) > 0) {
         atomic_word_store(&pool.empty_chunk_count, atomic_word_load(&pool.empty_chunk_count) - 1);
     }
     unsafe { header.live_count = header.live_count + 1; }
     // Full now: it has nothing left to hand out, so it leaves the partial
     // list and rejoins on its next free.
-    if (header.free_head == 0) { intrusive_pool_unlink_partial(pool, base); }
+    if (unsafe { header.free_head } == 0) { intrusive_pool_unlink_partial(pool, base); }
     let mut address: IntrusiveSlotAddress = { slot_address };
     return IntrusivePoolInsertResult::Allocated(
         intrusive_owner_new(pool, address, generation));
@@ -1773,7 +1777,7 @@ fn intrusive_pool_remove(T: type, pool: &mut IntrusivePool(T) @ pool_id,
         return IntrusivePoolRemoveResult::ForeignAddress;
     }
     let slot: *IntrusiveSlot(T) = intrusive_slot_at(pool, slot_address);
-    if (slot.generation == 0 || slot.generation != generation) {
+    if (unsafe { slot.generation } == 0 || unsafe { slot.generation } != generation) {
         atomic_word_fetch_add(&pool.double_remove_count, 1);
         intrusive_owner_drop(owner);
         return IntrusivePoolRemoveResult::StaleHandle;
@@ -1793,7 +1797,7 @@ fn intrusive_pool_remove(T: type, pool: &mut IntrusivePool(T) @ pool_id,
     unsafe { header.live_count = header.live_count - 1; }
     // Was full, now has a free slot again.
     intrusive_pool_link_partial(pool, base);
-    if (header.live_count == 0 && header.corrupt_free_chain_count == 0) {
+    if (unsafe { header.live_count } == 0 && unsafe { header.corrupt_free_chain_count } == 0) {
         // GitHub issue #346's hysteresis, stated once, here: hold back
         // empty chunks up to this pool's configured reserve (issue #354),
         // give every later one straight back. See IntrusivePool's own
@@ -1840,7 +1844,8 @@ fn intrusive_pool_matches_untrusted(
     if (intrusive_pool_slot_is_valid(pool, slot_address) == false) {
         return false;
     }
-    let living: usize = intrusive_slot_at(pool, slot_address).generation;
+    // A slot of this pool, as just checked.
+    let living: usize = unsafe { intrusive_slot_at(pool, slot_address).generation };
     if (living == generation) { return true; }
     // GitHub issue #492: the RECYCLED case, counted apart from the others.
     // A false here has three causes and they are not the same size. A zero
@@ -2057,7 +2062,8 @@ fn intrusive_pool_probe_slot(T: type, pool: &mut IntrusivePool(T) @ pool_id,
         pool_lock_release(atomic_word_load(&pool.pool_tag), &(*pool).lock, flags);
         return IntrusiveSlotProbe::NoPayload;
     }
-    let generation: usize = intrusive_slot_at(pool, slot_address).generation;
+    // A slot of this pool, as just checked.
+    let generation: usize = unsafe { intrusive_slot_at(pool, slot_address).generation };
     if (generation == 0) {
         pool_lock_release(atomic_word_load(&pool.pool_tag), &(*pool).lock, flags);
         return IntrusiveSlotProbe::NoPayload;
@@ -2189,7 +2195,9 @@ fn intrusive_pool_next_slot(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                             slot_address: usize) -> usize !{unsafe} {
     if (intrusive_pool_slot_is_valid(pool, slot_address) == false) { return 0; }
     let base: usize = intrusive_chunk_base_of(pool, slot_address);
-    let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, base);
+    // The chunk is this pool's, which its caller serializes.
+    let header: &IntrusiveChunkHeader =
+        unsafe { intrusive_chunk_header_at(pool, base) as &IntrusiveChunkHeader };
     let index: usize =
         (slot_address - base) / sizeof(IntrusiveSlot(T));
     if (index + 1 < intrusive_pool_slots_per_chunk(pool)) {
@@ -2261,8 +2269,9 @@ fn intrusive_pool_corrupt_free_chain_count(T: type, pool: &mut IntrusivePool(T) 
         // same reason: this observer is read when something has already
         // gone wrong, so it must not assume the list survived.
         steps = steps + 1;
-        total = total + intrusive_chunk_header_at(pool, cursor).corrupt_free_chain_count;
-        cursor = intrusive_chunk_header_at(pool, cursor).next_chunk;
+        // The loop's condition shows that the chunk is this pool's.
+        total = total + unsafe { intrusive_chunk_header_at(pool, cursor).corrupt_free_chain_count };
+        cursor = unsafe { intrusive_chunk_header_at(pool, cursor).next_chunk };
     }
     return total;
 }
@@ -2336,7 +2345,9 @@ fn intrusive_pool_probe(T: type, pool: &mut IntrusivePool(T) @ pool_id) -> bool 
             cursor = 0;
         } else {
         steps = steps + 1;
-        let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, cursor);
+        // The chunk is this pool's, which its caller serializes.
+        let header: &IntrusiveChunkHeader =
+            unsafe { intrusive_chunk_header_at(pool, cursor) as &IntrusiveChunkHeader };
         chunks_seen = chunks_seen + 1;
         live_seen = live_seen + header.live_count;
         if (header.live_count > slots) { ok = false; }
@@ -2375,25 +2386,26 @@ fn intrusive_pool_first_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id) ->
 fn intrusive_pool_next_chunk(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                              base: usize) -> usize !{unsafe} {
     if (intrusive_pool_owns_chunk(pool, base) == false) { return 0; }
-    return intrusive_chunk_header_at(pool, base).next_chunk;
+    // This pool's chunk, as just checked; so in the four functions below.
+    return unsafe { intrusive_chunk_header_at(pool, base).next_chunk };
 }
 
 fn intrusive_chunk_live_count(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                               base: usize) -> usize !{unsafe} {
     if (intrusive_pool_owns_chunk(pool, base) == false) { return 0; }
-    return intrusive_chunk_header_at(pool, base).live_count;
+    return unsafe { intrusive_chunk_header_at(pool, base).live_count };
 }
 
 fn intrusive_chunk_on_partial(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                               base: usize) -> bool !{unsafe} {
     if (intrusive_pool_owns_chunk(pool, base) == false) { return false; }
-    return intrusive_chunk_header_at(pool, base).on_partial != 0;
+    return unsafe { intrusive_chunk_header_at(pool, base).on_partial } != 0;
 }
 
 fn intrusive_chunk_is_quarantined(T: type, pool: &mut IntrusivePool(T) @ pool_id,
                                   base: usize) -> bool !{unsafe} {
     if (intrusive_pool_owns_chunk(pool, base) == false) { return false; }
-    return intrusive_chunk_header_at(pool, base).corrupt_free_chain_count != 0;
+    return unsafe { intrusive_chunk_header_at(pool, base).corrupt_free_chain_count } != 0;
 }
 
 // How many slots this chunk's free chain actually holds. Bounded by the
@@ -2406,7 +2418,7 @@ fn intrusive_chunk_free_chain_length(T: type, pool: &mut IntrusivePool(T) @ pool
                                      base: usize) -> usize !{unsafe} {
     if (intrusive_pool_owns_chunk(pool, base) == false) { return 0; }
     let slots: usize = intrusive_pool_slots_per_chunk(pool);
-    let mut entry: usize = intrusive_chunk_header_at(pool, base).free_head;
+    let mut entry: usize = unsafe { intrusive_chunk_header_at(pool, base).free_head };
     let mut length: usize = 0;
     let mut walking: bool = true;
     while (walking) {
@@ -2419,7 +2431,7 @@ fn intrusive_chunk_free_chain_length(T: type, pool: &mut IntrusivePool(T) @ pool
             walking = false;
         } else {
             length = length + 1;
-            entry = *intrusive_slot_link_at(pool, entry);
+            entry = unsafe { *intrusive_slot_link_at(pool, entry) };
         }
     }
     return length;
@@ -2477,7 +2489,9 @@ fn intrusive_pool_reclaim(T: type, pool: &mut IntrusivePool(T) @ pool_id,
     while (cursor != 0 && intrusive_pool_owns_chunk(pool, cursor) &&
            steps <= atomic_word_load(&pool.chunk_count)) {
         steps = steps + 1;
-        let header: *IntrusiveChunkHeader = intrusive_chunk_header_at(pool, cursor);
+        // The chunk is this pool's, which its caller serializes.
+        let header: &IntrusiveChunkHeader =
+            unsafe { intrusive_chunk_header_at(pool, cursor) as &IntrusiveChunkHeader };
         let next: usize = header.next_chunk;
         if (header.live_count == 0 && header.corrupt_free_chain_count == 0) {
             intrusive_pool_release_chunk(pool, cursor);
@@ -2560,7 +2574,8 @@ fn intrusive_pool_boot_probe() -> bool !{unsafe} {
     let mut slot0: IntrusiveSlotAddress = intrusive_owner_slot(a0);
     let generation0: usize = intrusive_owner_generation(a0);
     let p0_again: *usize = intrusive_pool_ref(&pool, a0);
-    let stored_ok: bool = *p0_again == 0xFEEDFACE;
+    // a0 is live, so its payload is.
+    let stored_ok: bool = unsafe { *p0_again } == 0xFEEDFACE;
 
     let g1 = intrusive_pool_lock(&pool);
     let removed_ok: bool =

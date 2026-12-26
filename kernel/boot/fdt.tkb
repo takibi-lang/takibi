@@ -212,8 +212,8 @@ private(riscv_fdt) fn fdt_read_u8(base: usize, total: usize, offset: usize) -> u
         !{unsafe} {
     if (fdt_range_valid(total, offset, 1) == false ||
         base > ~(0 as usize) - offset) { return 0; }
-    let p: *u8 = unsafe { (base + offset) as *u8 };
-    return *p as usize;
+    // The blob has `total` bytes at `base`, and the offset is inside it.
+    return unsafe { *((base + offset) as *u8) } as usize;
 }
 
 private(riscv_fdt) fn fdt_read_be32(base: usize, total: usize, offset: usize) -> usize

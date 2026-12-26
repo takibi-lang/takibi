@@ -50,7 +50,8 @@ fn app_main() !{unsafe} {
     }
     let mut intact: bool = true;
     for i: isize in 0..<span {
-        if (bytes[i] != ((i % 251) & 0xFF) as u8) { intact = false; }
+        // Inside the run that this test holds.
+        if (unsafe { bytes[i] } != ((i % 251) & 0xFF) as u8) { intact = false; }
     }
     uart_puts("the whole run is one writable range across its page ");
     uart_puts("boundaries: ");

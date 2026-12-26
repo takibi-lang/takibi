@@ -500,13 +500,14 @@ fn run_initialized_case(ready: sink NetRxCanAcquire[net], reply_timeout: bool) !
     check(tx_used_shadow(ready) == used_before && rx_avail(ready) == rx_avail_expected,
           "unconfirmed completion neither consumes TX nor reposts RX");
     let tx_avail_before: VirtioRingIndex = tx_avail(ready);
-    let notify_before: i32 = fake_registers().words[20];
+    // The registers live as long as the program.
+    let notify_before: i32 = unsafe { fake_registers().words[20] };
     // The unconfirmed buffer is parked Unconfirmed, which has no write
     // access, so its payload is unchanged by construction (#740).
     packet.bytes[0] = 99;
     let ready = net_transmit_ready(ready, packet.bytes as []u8, 64);
     check(tx_avail(ready) == tx_avail_before &&
-          fake_registers().words[20] == notify_before && atomic_word_load(&timeout_logs) == 1,
+          unsafe { fake_registers().words[20] } == notify_before && atomic_word_load(&timeout_logs) == 1,
           "later standalone sends leave descriptor, payload and notification unchanged");
     // Even a late used entry and IRQ cannot revive the disabled queues.
     unsafe { (*tx_used()).idx = virtio_ring_index_next(tx_used_shadow(ready)); }

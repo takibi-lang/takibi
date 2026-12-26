@@ -93,8 +93,8 @@ fn trap_cause_decode(scause: usize) -> TrapCause {
 struct no_copy RiscvTrapFrameRef { private sp: usize; }
 
 private fn trap_frame_word(frame: &RiscvTrapFrameRef, offset: usize) -> usize !{unsafe} {
-    let word: *usize = unsafe { (frame.sp + offset) as *usize };
-    return *word;
+    // The trap frame of this hart, which its handler alone uses.
+    return unsafe { *((frame.sp + offset) as *usize) };
 }
 
 private fn trap_frame_word_set(frame: &RiscvTrapFrameRef, offset: usize, value: usize) !{unsafe} {

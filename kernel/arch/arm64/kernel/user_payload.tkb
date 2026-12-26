@@ -4660,10 +4660,11 @@ fn ptr_of(base: *u8, offset: usize) -> usize {
 
 /* struct rlimit64's little-endian u64s, byte at a time. See the
  * prlimit64 block above for why not a pointer cast. */
-fn payload_read_u64(base: borrow *u8, offset: usize) -> usize {
+fn payload_read_u64(base: borrow *u8, offset: usize) -> usize !{unsafe} {
     let mut value: usize = 0;
     for i: usize in 0..<8 {
-        value = value | ((base[(offset + i) as isize] as usize) << (i * 8));
+        // The callers name a buffer of their own that has eight bytes there.
+        value = value | ((unsafe { base[(offset + i) as isize] } as usize) << (i * 8));
     }
     return value;
 }

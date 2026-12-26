@@ -39,7 +39,7 @@ fn nested(m: Maybe(Maybe(u8))) -> usize {
     }
 }
 
-fn app_main() {
+fn app_main() !{unsafe} {
     uart_puts("instances of one variant (usize, nothing): ");
     uart_print(or_zero(just(41)) + 1);
     uart_puts(" ");
@@ -75,12 +75,13 @@ fn app_main() {
     uart_puts("snapshots of two record types (code, left + right): ");
     match copy_of(&event_slot, &event_copy) {
         Snapshot::Unpublished => { uart_print(0 as usize); }
-        Snapshot::Copied(e) => { uart_print(e.code); }
+        // Each payload is a local of this function.
+        Snapshot::Copied(e) => { uart_print(unsafe { e.code }); }
     }
     uart_puts(" ");
     match copy_of(&pair_slot, &pair_copy) {
         Snapshot::Unpublished => { uart_print(0 as usize); }
-        Snapshot::Copied(q) => { uart_print((q.left + q.right) as usize); }
+        Snapshot::Copied(q) => { uart_print((unsafe { q.left } + unsafe { q.right }) as usize); }
     }
     uart_puts("\n");
     uart_puts("done\n");

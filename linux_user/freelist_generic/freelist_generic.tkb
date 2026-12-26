@@ -260,9 +260,10 @@ fn app_main() !{unsafe} {
     uart_puts("\n");
 
     uart_puts("stale before reset (r1 sees b's old 20, r2 sees a's old 10): ");
-    uart_print(*freelist_ref(usize_pool, r1));
+    // A live owner keeps its slot allocated, here and below.
+    uart_print(unsafe { *freelist_ref(usize_pool, r1) });
     uart_puts(" ");
-    uart_print(*freelist_ref(usize_pool, r2));
+    uart_print(unsafe { *freelist_ref(usize_pool, r2) });
     uart_puts("\n");
 
     unsafe {
@@ -270,9 +271,9 @@ fn app_main() !{unsafe} {
         *freelist_ref(usize_pool, r2) = 200;
     }
     uart_puts("after reset: ");
-    uart_print(*freelist_ref(usize_pool, r1));
+    uart_print(unsafe { *freelist_ref(usize_pool, r1) });
     uart_puts(" ");
-    uart_print(*freelist_ref(usize_pool, r2));
+    uart_print(unsafe { *freelist_ref(usize_pool, r2) });
     uart_puts("\n");
 
     match freelist_insert(usize_pool) {
@@ -322,13 +323,13 @@ fn app_main() !{unsafe} {
     }
 
     uart_puts("points: ");
-    uart_print(freelist_ref(point_pool, p1).x);
+    uart_print(unsafe { freelist_ref(point_pool, p1).x });
     uart_puts(",");
-    uart_print(freelist_ref(point_pool, p1).y);
+    uart_print(unsafe { freelist_ref(point_pool, p1).y });
     uart_puts(" ");
-    uart_print(freelist_ref(point_pool, p2).x);
+    uart_print(unsafe { freelist_ref(point_pool, p2).x });
     uart_puts(",");
-    uart_print(freelist_ref(point_pool, p2).y);
+    uart_print(unsafe { freelist_ref(point_pool, p2).y });
     uart_puts("\n");
 
     match freelist_insert(point_pool) {

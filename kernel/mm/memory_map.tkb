@@ -105,7 +105,8 @@ fn memory_map_run_tail_probe(base: usize, count: usize) -> bool !{unsafe} {
         let tail: *u8 =
             unsafe { (base + (k + 1) * PAGE_SIZE - 8) as *u8 };
         for i: isize in 0..<8 {
-            if (tail[i] != 0xC3) { payload_only = false; }
+            // Inside the run that this probe holds.
+            if (unsafe { tail[i] } != 0xC3) { payload_only = false; }
         }
     }
     return payload_only;

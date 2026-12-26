@@ -108,9 +108,10 @@ fn growable_pool_exercise() !{unsafe} {
         *growable_pool_ref(&pool_a, a1) = 222;
         *growable_pool_ref(&pool_a, a2) = 333;
     }
-    let read_a0: usize = *growable_pool_ref(&pool_a, a0);
-    let read_a1: usize = *growable_pool_ref(&pool_a, a1);
-    let read_a2: usize = *growable_pool_ref(&pool_a, a2);
+    // A live owner keeps its slot allocated.
+    let read_a0: usize = unsafe { *growable_pool_ref(&pool_a, a0) };
+    let read_a1: usize = unsafe { *growable_pool_ref(&pool_a, a1) };
+    let read_a2: usize = unsafe { *growable_pool_ref(&pool_a, a2) };
     uart_puts("cross-chunk values distinct and unaliased: ");
     uart_print(read_a0 == 111 && read_a1 == 222 && read_a2 == 333);
     uart_puts("\n");
@@ -237,9 +238,10 @@ fn growable_pool_exercise() !{unsafe} {
         *growable_pool_ref_at(&pool_d, 0) = 111;
         *growable_pool_ref_at(&pool_d, 3) = 333;
     }
-    let pool_d_read0: usize = *growable_pool_ref_at(&pool_d, 0);
-    let pool_d_read2: usize = *growable_pool_ref_at(&pool_d, 2);
-    let pool_d_read3: usize = *growable_pool_ref_at(&pool_d, 3);
+    // growable_pool_ensure covered these indexes.
+    let pool_d_read0: usize = unsafe { *growable_pool_ref_at(&pool_d, 0) };
+    let pool_d_read2: usize = unsafe { *growable_pool_ref_at(&pool_d, 2) };
+    let pool_d_read3: usize = unsafe { *growable_pool_ref_at(&pool_d, 3) };
     uart_puts("pool_d cross-chunk values distinct, and slot 2 (never ");
     uart_puts("written, same fresh chunk as slot 3) reads back zeroed: ");
     uart_print(pool_d_read0 == 111 && pool_d_read2 == 0 && pool_d_read3 == 333);

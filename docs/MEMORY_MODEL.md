@@ -495,7 +495,7 @@ and "goal" is the rule.
 | computed integer to pointer | none | nothing | now yes, goal yes |
 | literal address to `*T` | none | nothing | now no, goal no |
 | any address to `*io T`; `*T` to a type with a stricter claim | none | nothing | now yes, goal yes |
-| `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | a write: now yes (#2158); a read: now no; goal yes |
+| `*p`, `p.f`, `p[i]` for `*T` | the pointee is live, in bounds; shared or exclusive | on a write, facts about everything it may overlap | now yes (#2158, #2137), goal yes |
 | `*p`, `p.f` for `*io T` | the address is a device register | nothing; F4 | now no, goal yes |
 | `p[a..<b]`, `raw as &T`, `raw as &mut T`; `&p.f`, `p.f as []T` or `p as []const u8` as a reference or a slice, for `p: *T` | the pointee is live and initialized, and the borrow rules hold | nothing | now yes, goal yes |
 | **Calls** | | | |
@@ -672,8 +672,9 @@ still let some programs through; they are in the issue tracker, not here.
 | uninitialized reads of locals | enforced, also through `&T` and a cast to `*T` | - |
 | `unsafe` for a reference or a slice made through a raw pointer | enforced | - |
 | `unsafe` for a write through `*T` | enforced; not for `*io T` | - |
+| `unsafe` for a read through `*T` | enforced; not for `*io T` | `lib/ir_raw_read.ml`; Alcotest group `raw-read` |
 | `unsafe` for a call of an `extern fn` | enforced | - |
-| `unsafe` for a raw read, any `*io T` access, mints, `unsafe fn` | not enforced | #2137 |
+| `unsafe` for any `*io T` access, mints, `unsafe fn` | not enforced | #2137 |
 | `unsafe` for built-ins that depend on their arguments | not enforced: `msr_ttbr0_el1(0)`, `dma_finish_rx` and `region_bytes_assume` compile. The kernel limits translation instructions to named files | no issue yet |
 
 The common IR (#2133) must be able to express every row of the operation

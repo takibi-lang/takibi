@@ -1182,7 +1182,8 @@ let element_bytes (prog : toplevel list) (d : protocol_decl) : int option =
   | _ -> None
 
 (* Whether region_at gives a reference to the element. A primitive element is
-   reached through a raw pointer, so a write to it needs `unsafe` (#2158). *)
+   reached through a raw pointer, so an access to it needs `unsafe` (#2158,
+   #2137). The owner in the signature shows that the element is there. *)
 let element_is_record (prog : toplevel list) (d : protocol_decl) : bool =
   let _, elem, _ = d.proto_region in
   match elem with
@@ -1288,6 +1289,9 @@ let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : 
   let _, elem, idx = d.proto_region in
   let b, n = match idx with [ b; n ] -> (b, n) | _ -> assert false in
   let elem = type_source d.proto_loc elem in
+  let raw_effect = if record then "" else " !{unsafe}" in
+  let read_element = if record then "*region_at(s.memory, i)"
+    else "unsafe { *region_at(s.memory, i) }" in
   let pn = p.name in
   let buf = Buffer.create 4096 in
   let add fmt = Printf.ksprintf (fun s -> Buffer.add_string buf s;
@@ -1364,7 +1368,7 @@ let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : 
       if s.s_write then begin
         means (s.s_name ^ "_write") Element_write;
         add "inline fn %s_%s_write(s: borrow %s, i: usize @ k, value: %s)%s where k < %s {"
-          pn s.s_name owner elem (if record then "" else " !{unsafe}") count;
+          pn s.s_name owner elem raw_effect count;
         add "    let element = region_at(s.memory, i);";
         add "    %s" (if record then "*element = value;"
                       else "unsafe { *element = value; }");
@@ -1384,9 +1388,9 @@ let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : 
         add "    let element = region_at(s.memory, i);";
         add "    return element.bytes[0..<%d];" m;
         add "}") bytes_field;
-      add "inline fn %s_%s_read(s: borrow %s, i: usize @ k) -> %s where k < %s {"
-        pn s.s_name owner elem count;
-      add "    return *region_at(s.memory, i);";
+      add "inline fn %s_%s_read(s: borrow %s, i: usize @ k) -> %s%s where k < %s {"
+        pn s.s_name owner elem raw_effect count;
+      add "    return %s;" read_element;
       add "}"
     end) p.states;
   (* GitHub issue #720 option a: a device state's owner yields the span the
@@ -1424,7 +1428,7 @@ let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : 
       | None, _ ->
           means (s.s_name ^ "_store") Element_write;
           add "inline fn %s_%s_store(s: borrow %s, i: usize @ k, value: %s)%s where k < %s {"
-            pn s.s_name owner elem (if record then "" else " !{unsafe}") count;
+            pn s.s_name owner elem raw_effect count;
           add "    let element = region_at(s.memory, i);";
           add "    %s" (if record then "*element = value;"
                         else "unsafe { *element = value; }");
@@ -1524,15 +1528,15 @@ let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : 
            vparams outcome_ty;
          add "    match %s(s%s) {" name vargs
      | Some _ ->
-         add "fn %s_%s(s: borrow %s, i: usize @ k) -> %s where k < %s {" pn name
-           (ty subj.pr_name args) outcome_ty count;
+         add "fn %s_%s(s: borrow %s, i: usize @ k) -> %s%s where k < %s {" pn name
+           (ty subj.pr_name args) outcome_ty raw_effect count;
          add "    %s(s.memory, i);" Device_protocol_registry.refresh_at;
          (match first with
           | Some f ->
               add "    let first = region_at(s.memory, i).%s;" f;
               add "    match %s(s, first) {" name
           | None ->
-              add "    let mut value: %s = *region_at(s.memory, i);" elem;
+              add "    let mut value: %s = %s;" elem read_element;
               add "    match %s(s, value) {" name));
     List.iter (fun o ->
       if o.o_effect = `Snapshot then begin
@@ -1544,7 +1548,7 @@ let source_of ?bytes_field ?ring ?(record = true) (d : protocol_decl) (p : t) : 
            the field as the outcome saw it, never a newer one. *)
         Option.iter (fun f ->
           add "            %s(s.memory, i);" Device_protocol_registry.refresh_at;
-          add "            let mut value: %s = *region_at(s.memory, i);" elem;
+          add "            let mut value: %s = %s;" elem read_element;
           add "            value.%s = first;" f) first;
         add "            let mut snap: %s_%s[%s] = { value, 0 };" pn o.o_name
           (String.concat ", " snap_idx);

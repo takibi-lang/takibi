@@ -110,8 +110,8 @@ private fn sv32_entry_write(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as u
 }
 
 private fn sv32_entry_read(base: usize, index: {0..<SV32_TABLE_ENTRY_COUNT as usize}) -> usize !{unsafe} {
-    let entry: *usize = unsafe { (base + index * 4) as *usize };
-    return *entry;
+    // See sv32_entry_write.
+    return unsafe { *((base + index * 4) as *usize) };
 }
 
 private fn sv32_user_root_index(branch: {0..<USER_LEAF_TABLE_COUNT as usize}) -> {0..<SV32_TABLE_ENTRY_COUNT as usize} {

@@ -19,6 +19,7 @@ Code: `lib/ir.ml` (types and printer), `lib/ir_lower.ml` (lowering),
 `lib/ir_saved_mask.ml` (which calls give back an interrupt mask that was saved in a plain integer),
 `lib/ir_init.ml` (which pool slots are initialized, [INIT_LIST.md](INIT_LIST.md)),
 `lib/ir_per_cpu.ml` (no borrow of a plain per-CPU field),
+`lib/ir_raw_read.ml` (a read through a `*T` outside `unsafe`),
 `lib/expr_types.ml` (what the checker records for it).
 
 ## 1. Shape
@@ -238,7 +239,9 @@ take `unknown` as "any argument".
 **Where an authority starts.** `Mint` makes one from nothing: a literal of a
 linear or affine struct, a view literal, or a literal of the CPU authority.
 Its operands are the parts, so an authority that is consumed to make another
-one is visible there. The unsafe scope is on the instruction, as everywhere.
+one is visible there. The unsafe scope is on the instruction, as everywhere. A
+load of a part of a place that `unsafe` names, `(unsafe { *p }).f`, is in that
+scope.
 
 **Where an authority ends.**
 

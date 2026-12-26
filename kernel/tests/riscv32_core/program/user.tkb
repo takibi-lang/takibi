@@ -105,7 +105,8 @@ fn address_of(text: *u8) -> usize { return text as usize; }
 // At most TEXT_MAX bytes of a string that ends in a NUL.
 fn put(text: *u8) !{unsafe} {
     let mut length: usize = 0;
-    while (length < TEXT_MAX && text[length as isize] != 0) { length = length + 1; }
+    // The callers pass strings that end in a NUL.
+    while (length < TEXT_MAX && unsafe { text[length as isize] } != 0) { length = length + 1; }
     // The kernel only reads.
     let written: usize = unsafe { user_syscall(SYS_WRITE, 1, text as usize, length) };
 }

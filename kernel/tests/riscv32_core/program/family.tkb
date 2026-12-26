@@ -197,12 +197,13 @@ private fn fork_shares_device() -> usize !{unsafe} {
     let pid: usize = fork();
     if (pid >= PID_LIMIT) { return 3; }
     if (pid == 0) {
-        if (first[0] != 0x21) { leave(31); }
+        // The page that this test mapped.
+        if (unsafe { first[0] } != 0x21) { leave(31); }
         unsafe { first[0] = 0x43; }
         leave(30);
     }
     if (wait_for(P_PID, pid, WEXITED) != 0 || ended(pid, 30) == false) { return 4; }
-    if (first[0] != 0x43) { return 5; }
+    if (unsafe { first[0] } != 0x43) { return 5; }
     if (fd_close(fd) != 0) { return 6; }
     return 0;
 }
@@ -260,7 +261,8 @@ private let mut other_stack: [AtomicWord; 1024] align(16);
 
 private fn area(word: usize) -> u32 !{unsafe} {
     let words: *u32 = words_at(signal_area);
-    return words[word as isize];
+    // A word of the area that this test mapped.
+    return unsafe { words[word as isize] };
 }
 private fn area_set(word: usize, value: u32) !{unsafe} {
     let words: *u32 = words_at(signal_area);

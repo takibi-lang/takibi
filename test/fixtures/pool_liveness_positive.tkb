@@ -12,7 +12,8 @@ fn read_under_the_proof(address: usize) -> usize !{unsafe} {
         IntrusiveSlotProbe::Live(slot_view) => {
             let payload: *usize =
                 intrusive_pool_payload_of(&control_pool, slot_view);
-            let value: usize = *payload;
+            // The view holds the payload.
+            let value: usize = unsafe { *payload };
             intrusive_view_release(slot_view);
             return value;
         }

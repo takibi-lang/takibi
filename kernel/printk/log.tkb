@@ -3214,9 +3214,10 @@ fn uart_put_hex(value: usize) {
 // and kernel/platform/rpi5/uart.tkb. That is the shape issue #470 was
 // made of -- two copies of platform-independent code in platform files,
 // free to drift, with only one of them read on any given boot.
-fn uart_puts(s: *u8) {
-    while (*s != 0) {
-        uart_putc(*s);
+fn uart_puts(s: *u8) !{unsafe} {
+    // The callers pass string literals, which end in a NUL.
+    while (unsafe { *s } != 0) {
+        uart_putc(unsafe { *s });
         s = s + 1;
     }
 }

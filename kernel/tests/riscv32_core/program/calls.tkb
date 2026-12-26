@@ -424,12 +424,16 @@ private fn advice() -> usize !{unsafe} {
                                   MAP_PRIVATE_ANONYMOUS, KEEP, 0);
     if (at % PAGE_BYTES != 0) { return 1; }
     let bytes: *u8 = bytes_at(at);
-    // In the first two of the three pages just mapped.
+    // This and each read below: in the first two of the three pages just mapped,
+    // which stay until the last call here.
     unsafe { bytes[0] = 0x21; }
     unsafe { bytes[4096] = 0x43; }
-    if (call(SYS_MADVISE, at, 2 * PAGE_BYTES, MADV_WILLNEED) != 0 || bytes[0] != 0x21) { return 2; }
+    if (call(SYS_MADVISE, at, 2 * PAGE_BYTES, MADV_WILLNEED) != 0 || unsafe { bytes[0] } != 0x21) { return 2; }
     // The first page is as new, the second keeps its byte.
-    if (call(SYS_MADVISE, at, 1, MADV_DONTNEED) != 0 || bytes[0] != 0 || bytes[4096] != 0x43) { return 3; }
+    if (call(SYS_MADVISE, at, 1, MADV_DONTNEED) != 0 || unsafe { bytes[0] } != 0 ||
+        unsafe { bytes[4096] } != 0x43) {
+        return 3;
+    }
     if (call(SYS_MADVISE, at + 1, PAGE_BYTES, MADV_DONTNEED) != EINVAL ||
         call(SYS_MADVISE, at, PAGE_BYTES, 77) != EINVAL ||
         call(SYS_MADVISE, at, 0xFFFFFFFF, MADV_DONTNEED) != EINVAL ||
@@ -438,7 +442,7 @@ private fn advice() -> usize !{unsafe} {
     }
     // Past a hole: the pages that are there take the advice.
     if (call(SYS_MUNMAP, at + 2 * PAGE_BYTES, PAGE_BYTES, 0) != 0 ||
-        call(SYS_MADVISE, at, 3 * PAGE_BYTES, MADV_DONTNEED) != ENOMEM || bytes[4096] != 0) {
+        call(SYS_MADVISE, at, 3 * PAGE_BYTES, MADV_DONTNEED) != ENOMEM || unsafe { bytes[4096] } != 0) {
         return 5;
     }
     if (call(SYS_MUNMAP, at, 2 * PAGE_BYTES, 0) != 0) { return 6; }
@@ -499,6 +503,15 @@ private fn programs() -> usize !{unsafe} {
 // family.S's handler, and the count of its runs.
 extern symbol signal_handler;
 extern symbol signal_area;
+// 1104 bytes there.
+const SIGNAL_AREA_WORDS: usize = 276;
+// The handler runs in this thread or before a join, so a call that sleeps
+// stands between its writes and this read.
+private fn signal_word(k: {0..<SIGNAL_AREA_WORDS as usize}) -> u32 !{unsafe} {
+    let area: *u32 = words_at(signal_area);
+    // family.S's storage of that many words.
+    return unsafe { area[k as isize] };
+}
 const SIGUSR1: usize = 10;
 const SIGUSR2: usize = 12;
 const SIG_SETMASK: usize = 2;
@@ -562,10 +575,9 @@ private fn signal_waits() -> usize !{unsafe} {
     rec_set(2, 0);
     rec_set(3, 0);
     if (call6(SYS_RT_SIGACTION, SIGUSR2, record_address(), 0, 8, 0, 0) != 0) { return 8; }
-    let area: *u32 = words_at(signal_area);
-    let runs: u32 = area[0];
+    let runs: u32 = signal_word(0);
     let third: usize = send_later(me(), SIGUSR2);
-    if (wait_for(USR1, 30, 0) != EINTR || area[0] != runs + 1 || child_status(third) != 0) { return 9; }
+    if (wait_for(USR1, 30, 0) != EINTR || signal_word(0) != runs + 1 || child_status(third) != 0) { return 9; }
     // No time, sets of another size, and no memory. Nothing is pending: with a
     // signal pending this kernel does not look at the timeout (#2255).
     if (wait_for(USR1, 0, 1000000000) != EINVAL || wait_for(USR1, 0xFFFFFFFF, 0) != EINVAL) { return 10; }
@@ -689,14 +701,13 @@ private fn sockets() -> usize !{unsafe} {
         return 11;
     }
     // No one connects: each accept sleeps until signal_waits' handler has run.
-    let area: *u32 = words_at(signal_area);
-    let runs: u32 = area[0];
+    let runs: u32 = signal_word(0);
     let first: usize = send_later(me(), SIGUSR2);
-    if (call(SYS_ACCEPT, socket, at, at + 16) != EINTR || area[0] != runs + 1 || child_status(first) != 0) {
+    if (call(SYS_ACCEPT, socket, at, at + 16) != EINTR || signal_word(0) != runs + 1 || child_status(first) != 0) {
         return 12;
     }
     let second: usize = send_later(me(), SIGUSR2);
-    if (call6(SYS_ACCEPT4, socket, 0, 0, SOCK_CLOEXEC, 0, 0) != EINTR || area[0] != runs + 2 ||
+    if (call6(SYS_ACCEPT4, socket, 0, 0, SOCK_CLOEXEC, 0, 0) != EINTR || signal_word(0) != runs + 2 ||
         child_status(second) != 0) {
         return 13;
     }
@@ -765,7 +776,7 @@ const FUTEX_WAKE_BITSET_PRIVATE: usize = 138;
 const SI_TKILL: u32 = 0xFFFFFFFA;
 // The word of signal_area where family.S leaves the handler's frame, which
 // begins with the siginfo.
-const SIGNAL_INFO: isize = 40;
+const SIGNAL_INFO: usize = 40;
 
 private let mut thread_stacks: AtomicWord;
 private let mut thread_operation: AtomicWord;
@@ -934,16 +945,15 @@ private fn thread_signals() -> usize !{unsafe} {
     // The handler of SIGUSR2 (signal_waits) runs in the thread that is meant and
     // ends its wait. Its siginfo has the number, no error, SI_TKILL and the
     // process that sent it.
-    let area: *u32 = words_at(signal_area);
-    let runs: u32 = area[0];
+    let runs: u32 = signal_word(0);
     let waiter: usize = thread_start(0, THREAD_WAIT);
     if (waiter >= 0x80000000) { return 10; }
     let slept: usize = sleep_for(5 * MILLISECOND);
     if (call(SYS_TGKILL, me(), waiter, SIGUSR2) != 0) { return 11; }
     thread_join(0);
-    if (noted(0) != EINTR || area[0] != runs + 1) { return 12; }
-    if (area[SIGNAL_INFO] != 12 || area[SIGNAL_INFO + 1] != 0 || area[SIGNAL_INFO + 2] != SI_TKILL ||
-        area[SIGNAL_INFO + 3] as usize != me()) {
+    if (noted(0) != EINTR || signal_word(0) != runs + 1) { return 12; }
+    if (signal_word(SIGNAL_INFO) != 12 || signal_word(SIGNAL_INFO + 1) != 0 ||
+        signal_word(SIGNAL_INFO + 2) != SI_TKILL || signal_word(SIGNAL_INFO + 3) as usize != me()) {
         return 13;
     }
     return 0;

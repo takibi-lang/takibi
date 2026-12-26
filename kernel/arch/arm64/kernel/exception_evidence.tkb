@@ -900,8 +900,8 @@ private fn ddb_render_user_memory(stopped: borrow MachineStopped[&kernel_world_s
 }
 
 private fn ddb_render_regs(stopped: borrow MachineStopped[&kernel_world_stop]) !{unsafe} {
-    let frame: *ExceptionFrame = unsafe {
-        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame
+    let frame: &ExceptionFrame = unsafe {
+        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame as &ExceptionFrame
     };
     ddb_puts("ddb: x0="); ddb_put_hex(frame.x0);
     ddb_puts(" x1="); ddb_put_hex(frame.x1);
@@ -1215,7 +1215,7 @@ private fn ddb_stopped_unwind_root(
     // GitHub issue #1929: the pid is looked up here, with the world
     // stopped, not by the peer in its nmi root (which took the pool lock).
     let pid: usize = kernel_process_stopped_frame_pid(stopped, bounded, frame_sp);
-    let frame: *ExceptionFrame = unsafe { frame_sp as *ExceptionFrame };
+    let frame: &ExceptionFrame = unsafe { frame_sp as *ExceptionFrame as &ExceptionFrame };
     let run_bottom: usize =
         (frame_sp / KERNEL_STACK_RUN_BYTES) * KERNEL_STACK_RUN_BYTES;
     let mut root: DdbUnwindRoot = {
@@ -1284,8 +1284,8 @@ fn kernel_ddb_stopped_roots_probe() -> bool !{unsafe} {
 }
 
 private fn ddb_current_unwind_root(stopped: borrow MachineStopped[&kernel_world_stop]) -> DdbUnwindRoot !{unsafe} {
-    let frame: *ExceptionFrame = unsafe {
-        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame
+    let frame: &ExceptionFrame = unsafe {
+        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame as &ExceptionFrame
     };
     let run_bottom: usize =
         (guarded_ref(stopped, ddb_state.snapshot).frame_sp / KERNEL_STACK_RUN_BYTES) *
@@ -1306,8 +1306,8 @@ private fn ddb_current_unwind_root(stopped: borrow MachineStopped[&kernel_world_
 }
 
 private fn ddb_render_backtrace_current(stopped: borrow MachineStopped[&kernel_world_stop]) !{unsafe} {
-    let frame: *ExceptionFrame = unsafe {
-        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame
+    let frame: &ExceptionFrame = unsafe {
+        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame as &ExceptionFrame
     };
     if ((frame.spsr_el1 & 0xF) == 0) {
         let mut root: DdbUnwindRoot = ddb_current_unwind_root(stopped);
@@ -1348,8 +1348,8 @@ private fn ddb_render_backtrace_cpu(stopped: borrow MachineStopped[&kernel_world
             ddb_puts(" root changed during capture\n");
         }
         DdbStoppedRootResult::Root(root) => {
-            let frame: *ExceptionFrame = unsafe {
-                (root.stack_floor - EXC_CONTEXT_SIZE) as *ExceptionFrame
+            let frame: &ExceptionFrame = unsafe {
+                (root.stack_floor - EXC_CONTEXT_SIZE) as *ExceptionFrame as &ExceptionFrame
             };
             if ((frame.spsr_el1 & 0xF) == 0) {
                 ddb_puts("ddb: bt source=stopped cpu="); ddb_put_udec(core);
@@ -1437,8 +1437,8 @@ private fn ddb_render_backtrace_process(stopped: borrow MachineStopped[&kernel_w
                 ddb_puts("ddb: bt pid has no valid saved context\n");
                 return;
             }
-            let frame: *ExceptionFrame = unsafe {
-                record.saved_sp as *ExceptionFrame
+            let frame: &ExceptionFrame = unsafe {
+                record.saved_sp as *ExceptionFrame as &ExceptionFrame
             };
             if ((frame.spsr_el1 & 0xF) == 0) {
                 ddb_puts("ddb: bt source=saved pid="); ddb_put_udec(pid);
@@ -1835,8 +1835,8 @@ private fn ddb_render_log_test() !{unsafe} {
 }
 
 private fn ddb_render_oops(stopped: borrow MachineStopped[&kernel_world_stop]) !{unsafe} {
-    let frame: *ExceptionFrame = unsafe {
-        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame
+    let frame: &ExceptionFrame = unsafe {
+        guarded_ref(stopped, ddb_state.snapshot).frame_sp as *ExceptionFrame as &ExceptionFrame
     };
     ddb_puts("ddb: break seq="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).sequence);
     ddb_puts(" cpu="); ddb_put_udec(guarded_ref(stopped, ddb_state.snapshot).cpu & 0xFF);
@@ -2822,7 +2822,7 @@ private fn kernel_ddb_enter_stopped(
     // session; QEMU happened not to expose the replay, while the RPi5 did.
     let outer_esr_el1: usize = mrs_esr_el1();
     let outer_far_el1: usize = mrs_far_el1();
-    let entry_frame: *ExceptionFrame = unsafe { frame_sp as *ExceptionFrame };
+    let entry_frame: &ExceptionFrame = unsafe { frame_sp as *ExceptionFrame as &ExceptionFrame };
     guarded_ref(stopped_world, ddb_state.snapshot).saved_daif = entry_frame.spsr_el1 & 0x3C0;
     guarded_ref(stopped_world, ddb_state.snapshot).esr_valid = 0;
     guarded_ref(stopped_world, ddb_state.snapshot).esr_el1 = 0;
@@ -3204,7 +3204,9 @@ private fn user_copy_fault_is_ours(esr: usize, far: usize, elr: usize) -> bool {
 fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
     let esr: usize = mrs_esr_el1();
     let far: usize = mrs_far_el1();
-    let frame: *ExceptionFrame = unsafe { frame_sp as *ExceptionFrame };
+    // entry.S passes the address of the frame that it saved, and returns
+    // through it: nothing else uses the frame meanwhile.
+    let frame: &mut ExceptionFrame = unsafe { frame_sp as *ExceptionFrame as &mut ExceptionFrame };
     let elr: usize = frame.elr_el1;
     let mut resume_at: usize = 0;
     // This core's own arming, and no other's: a peer's real data abort must
@@ -3222,9 +3224,7 @@ fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
         resume_at = elr + 4;
     }
     if (resume_at != 0) {
-        // entry.S passes the address of the frame that it saved, and returns
-        // through it: nothing else uses the frame meanwhile.
-        unsafe { frame.elr_el1 = resume_at; }
+        frame.elr_el1 = resume_at;
         return frame_sp;
     }
     kernel_current_sync_fail_stop_leveled(

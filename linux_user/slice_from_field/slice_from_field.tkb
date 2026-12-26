@@ -67,7 +67,7 @@ fn frame_byte(frame: *NetFrame, at: {0..<FRAME_MAX as usize}) -> usize {
     return bytes[at] as usize;
 }
 
-fn app_main() {
+fn app_main() !{unsafe} {
     uart_puts("slice_from_field\n");
 
     let mut frame_a: NetFrame;
@@ -93,7 +93,8 @@ fn app_main() {
     uart_puts(" ");
     uart_print(frame_byte(p0, 7));
     uart_puts(" ");
-    uart_print(p0.len);
+    // A local of this function.
+    uart_print(unsafe { p0.len });
     uart_puts("\n");
 
     // The second frame must be untouched by the first. A field slice that

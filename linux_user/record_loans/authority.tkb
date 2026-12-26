@@ -43,8 +43,9 @@ private fn loan_mint_owner(slot: {0..<2 as usize}, generation: usize @ g) -> Loa
 private fn loan_mint_running(slot: {0..<2 as usize} @ s, generation: usize) -> LoanRunning[s] {
     let mut running: LoanRunning[s] = { slot, generation }; return running;
 }
-fn loan_lookup(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> LoanOwnerLookup {
-    if (loan_records().slots[handle.slot].generation != handle.generation) { return LoanOwnerLookup::Stale; }
+fn loan_lookup(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> LoanOwnerLookup !{unsafe} {
+    // The table lives as long as the program.
+    if (unsafe { loan_records().slots[handle.slot].generation } != handle.generation) { return LoanOwnerLookup::Stale; }
     return LoanOwnerLookup::Found(loan_mint_owner(handle.slot, handle.generation));
 }
 fn loan_locked(guard: borrow LoanRunGuard[lock], handle: LoanHandle) -> &mut LoanRecord @ lock !{unsafe} {
@@ -186,7 +187,8 @@ fn loan_reference_field_index() -> usize !{unsafe} {
         let sum: usize = words[0] + words[1];
         let raw = record as *LoanRecord;
         unsafe { raw.value = sum; }
-        value = raw.value;
+        // The loan is still held.
+        value = unsafe { raw.value };
     }
     loan_owner_end(owner);
     return value;

@@ -559,9 +559,10 @@ fn growable_pool_probe() -> bool !{unsafe} {
         *growable_pool_ref(&pool, a1) = 222;
         *growable_pool_ref(&pool, a2) = 333;
     }
-    if (*growable_pool_ref(&pool, a0) != 111 ||
-        *growable_pool_ref(&pool, a1) != 222 ||
-        *growable_pool_ref(&pool, a2) != 333) {
+    // A live owner keeps its slot allocated.
+    if (unsafe { *growable_pool_ref(&pool, a0) } != 111 ||
+        unsafe { *growable_pool_ref(&pool, a1) } != 222 ||
+        unsafe { *growable_pool_ref(&pool, a2) } != 333) {
         growable_pool_remove(&pool, a0);
         growable_pool_remove(&pool, a1);
         growable_pool_remove(&pool, a2);
@@ -644,9 +645,10 @@ fn growable_pool_probe() -> bool !{unsafe} {
         *growable_pool_ref_at(&shadow_pool, 0) = 111;
         *growable_pool_ref_at(&shadow_pool, 3) = 333;
     }
-    if (*growable_pool_ref_at(&shadow_pool, 0) != 111 ||
-        *growable_pool_ref_at(&shadow_pool, 2) != 0 ||
-        *growable_pool_ref_at(&shadow_pool, 3) != 333) {
+    // growable_pool_ensure covered these indexes.
+    if (unsafe { *growable_pool_ref_at(&shadow_pool, 0) } != 111 ||
+        unsafe { *growable_pool_ref_at(&shadow_pool, 2) } != 0 ||
+        unsafe { *growable_pool_ref_at(&shadow_pool, 3) } != 333) {
         return false;
     }
 

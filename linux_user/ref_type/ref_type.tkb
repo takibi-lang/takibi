@@ -24,8 +24,9 @@ fn peek(p: &Pool) -> i32 {
 
 // A not-yet-migrated callee still declared *T: &T/&mut T must widen into
 // it with no `unsafe`, and no call-site change.
-fn legacy_peek(p: *Pool) -> i32 {
-    return p.count;
+fn legacy_peek(p: *Pool) -> i32 !{unsafe} {
+    // The caller's own Pool.
+    return unsafe { p.count };
 }
 
 // &mut T reborrows as &T through an ordinary call, not just at a fresh

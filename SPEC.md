@@ -4939,7 +4939,7 @@ field-race exclusion or that an arbitrary remote free honors the protocol.
 - An uninitialized global array/variable (`let mut heap: [u8; 256];`) is
   emitted as LLVM `undef`, relying on `startup.S`'s BSS zero-clear for a
   well-defined runtime value.
-- `p[i]`, `unsafe { p[i] = v }`, and `unsafe { p[lo..<hi] }` on a raw pointer `*T`
+- `unsafe { p[i] }`, `unsafe { p[i] = v }`, and `unsafe { p[lo..<hi] }` on a raw pointer `*T`
   are low-level signed-displacement operations, distinct from array/slice
   indexing: they require `isize` (or a refined integer whose own base is
   `isize`), carry no array-length guarantee, and get no runtime bounds
@@ -7494,6 +7494,27 @@ Currently gates these categories:
   type for a word that changes while shared. Registers (`*io T`, `io struct`)
   keep the rules below. Like any `unsafe`, the mark also covers an index
   inside it whose bounds are not proved, so keep such an index out of it.
+- A read through a raw pointer `*T` or `*align(N) T` (GitHub issue #2137):
+  `*p`, `p.f`, `p[i]`, a part at any depth such as `p.rows[i].f`, the length of
+  a slice behind `p`, a `match` on such a place, and the source of
+  `publish_copy`, in every position. The pointer does not show that it leads to
+  live, initialized storage. The rule holds in inline functions, in each
+  instance of a generic function and for a pointer with an identity
+  (`*T @ i`). An address reads nothing and needs no mark: `&p.f` or an array
+  field as a raw pointer. Neither does `guarded_ref(g, p.f)`, an operation of
+  an `AtomicWord` behind `p`, or a register (`*io T`, an `io` field, an
+  `io struct`). The function that holds the mark declares `!{unsafe}`; its
+  callers do not. The mark covers the place it names, so
+  `(unsafe { *p }).f` is one read inside it. As for a write, an unproved index
+  inside the mark loses its check. Take a `&T`, a value or a slice instead
+  where the caller can give one:
+  ```takibi
+  fn count_of(p: &Pool) -> usize { return p.count; }        // no mark
+  fn first_word(address: usize) -> u32 !{unsafe} {
+      // The caller maps the page at `address`.
+      return unsafe { *(address as *u32) };
+  }
+  ```
 - A cast of a shared reference to a raw pointer, `r as *T` for `r: &T` (GitHub
   issue #2158): the pointer may be written through and the storage may not.
   Without the cast the step is an error in `unsafe` too. `&mut T` becomes a
@@ -7572,11 +7593,10 @@ An integer, a `bool` or a pointer cannot be cast to a function pointer, a
 variant, an array or a struct at all, inside `unsafe` either (GitHub issue
 #2038). A function pointer comes from a function's name.
 
-The compiler does **not** yet ask for `unsafe` on a read through a raw
-pointer, on any access through an `*io T`, or on a literal that makes an
-authority. These still carry the
+The compiler does **not** yet ask for `unsafe` on an access through an `*io T`
+or on a literal that makes an authority. These still carry the
 obligations of [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 8, and
-#2137 makes `unsafe` required there. Until then `unsafe` around a raw access
+#2137 makes `unsafe` required there. Until then `unsafe` around such an access
 is accepted and never reported as unnecessary, so code can be marked before the
 rule. Pointer arithmetic alone needs none and
 will not.

@@ -13,7 +13,7 @@ struct Rect {
     h:  i32;
 }
 
-fn point_sum(p: *Point) -> i32 {
+fn point_sum(p: &Point) -> i32 {
     return p.x + p.y;
 }
 
@@ -23,7 +23,7 @@ fn point_swap(p: &mut Point) {
     p.y = tmp;
 }
 
-fn rect_area(r: *Rect) -> i32 {
+fn rect_area(r: &Rect) -> i32 {
     return r.w * r.h;
 }
 

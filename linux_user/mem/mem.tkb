@@ -18,9 +18,10 @@ fn my_memcpy(dst: borrow uninit [u8; 5..], src: borrow [const u8; 5..],
     }
 }
 
-fn print_buf(p: *u8, n: isize) {
+fn print_buf(p: *u8, n: isize) !{unsafe} {
     for i in 0..<n {
-        uart_putc(p[i]);
+        // The callers pass `n` bytes.
+        uart_putc(unsafe { p[i] });
     }
 }
 
@@ -28,10 +29,11 @@ fn print_buf(p: *u8, n: isize) {
 // also with a constant length.
 let mut compares: AtomicWord;
 
-noinline fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} {
+noinline fn memcmp(a: *u8, b: *u8, n: usize) -> {0..<2 as i32} !{unsafe} {
     atomic_word_fetch_add(&compares, 1);
     for i: usize in 0..<n {
-        if (a[i as isize] != b[i as isize]) {
+        // The callers pass `n` bytes on both sides.
+        if (unsafe { a[i as isize] } != unsafe { b[i as isize] }) {
             return 1;
         }
     }

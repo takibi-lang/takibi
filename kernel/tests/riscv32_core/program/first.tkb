@@ -120,7 +120,8 @@ private fn fb_picture(name: *u8) -> usize !{unsafe} {
     fb_draw(pixels, shape.width, shape.height, shape.line);
     // The program's own view, which says nothing about the device's.
     let last: *u8 = bytes_at(pixels + (shape.height - 1) * shape.line + (shape.width - 1) / 2);
-    if ((last[0] as usize) >> 4 != fb_colour(shape.width - 1, shape.height - 1)) { return 13; }
+    // The last byte of the mapping that was just drawn.
+    if ((unsafe { last[0] } as usize) >> 4 != fb_colour(shape.width - 1, shape.height - 1)) { return 13; }
     return 0;
 }
 
@@ -128,19 +129,20 @@ private fn fb_picture(name: *u8) -> usize !{unsafe} {
 // table's own: its first entry describes the table. `stack` holds argc, one
 // argument, two terminators and the auxiliary vector.
 private fn header_table_found(stack: *usize) -> bool !{unsafe} {
+    // The auxiliary vector and the header table that the kernel left.
     for pair: usize in 0..<16 {
-        if (stack[(4 + 2 * pair) as isize] == AT_PHDR) {
-            let table: usize = stack[(5 + 2 * pair) as isize];
+        if (unsafe { stack[(4 + 2 * pair) as isize] } == AT_PHDR) {
+            let table: usize = unsafe { stack[(5 + 2 * pair) as isize] };
             let entry: *u32 = words_at(table);
-            return entry[0] == PT_PHDR && entry[2] as usize == table;
+            return unsafe { entry[0] } == PT_PHDR && unsafe { entry[2] } as usize == table;
         }
     }
     return false;
 }
 
 fn program_main(stack: *usize) -> usize !{unsafe} {
-    if (stack[0] != 1 || header_table_found(stack) == false) { return 2; }
-    let name: *u8 = bytes_at(stack[1]);
+    if (unsafe { stack[0] } != 1 || header_table_found(stack) == false) { return 2; }
+    let name: *u8 = bytes_at(unsafe { stack[1] });
     if ( deep_stack() != DEEP_SUM || single_keys() == false) { return 1; }
     put(name);
     put(": up\n");

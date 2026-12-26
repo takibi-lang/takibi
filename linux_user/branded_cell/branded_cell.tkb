@@ -84,7 +84,8 @@ fn app_main() !{unsafe} {
                         CellLink::Held(recovered_owner) => {
                             let connection: *Connection = intrusive_pool_ref(&connections, recovered_owner);
                             uart_puts("recovered payload: ");
-                            uart_print(connection.value);
+                            // The owner keeps its payload live.
+                            uart_print(unsafe { connection.value });
                             uart_puts("\n");
                             let guard = intrusive_pool_lock(&connections);
                             let result = intrusive_pool_remove(&connections, guard, recovered_owner);

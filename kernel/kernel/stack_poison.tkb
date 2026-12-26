@@ -83,7 +83,9 @@ fn stack_poison_depth(base: usize, size: usize, poison: u8) -> usize !{unsafe} {
     let bytes: *u8 = unsafe { base as *u8 };
     let count: isize = size as isize;
     for i: isize in 0..<count {
-        if (bytes[i] != poison) { return size - (i as usize); }
+        // The callers name `size` bytes of mapped stack memory. Its owner may
+        // run on it: any value of the byte answers the question.
+        if (unsafe { bytes[i] } != poison) { return size - (i as usize); }
     }
     return 0;
 }

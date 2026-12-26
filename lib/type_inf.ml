@@ -123,12 +123,12 @@ let overflow_audit_sites () =
 let active_overflow_audit_sites : overflow_audit_site list ref = ref []
 
 (* GitHub issue #639 (#637 stage 0): every place a raw pointer is
-   dereferenced. `unsafe` gates only the moment a pointer is minted, so once
-   a `*T` exists `p.field`, `*p` and `p[i]` compile anywhere and nothing
-   counted them. This table is what `--facts rawderef.tsv` writes and
-   scripts/buildcheck_raw_deref_ratchet.py reads. A text scan cannot tell a
-   raw pointer from a slice, an array or a `&T` reference, and the type
-   checker can, which is why the record is made here.
+   dereferenced. A read and a write through a `*T` need `unsafe` (#2137,
+   #2158), but one block can hold several, and an access through a `*io T`
+   needs none, so the blocks do not count them. This table is what `--facts
+   rawderef.tsv` writes and scripts/buildcheck_raw_deref_ratchet.py reads. A
+   text scan cannot tell a raw pointer from a slice, an array or a `&T`
+   reference, and the type checker can, which is why the record is made here.
 
    A site is a dereference of a plain `*T`, an `*io T` (listed as "io") or an
    `*align(N) T` (listed as "aligned"), in one of six forms: a read (`deref`
@@ -1497,7 +1497,10 @@ let bindings_settled_late () =
 (* Record a dereference of [t] at [loc] if [t] is a raw pointer type; any
    other type is not one and is ignored. See raw_deref_site. *)
 let record_raw_deref (loc : Lexing.position) form t =
-  let pointer_kind = match repr t with
+  (* `*T @ i` is a raw pointer with an identity. An access through it needs
+     `unsafe` as any other; outside of it, only the address of a part is taken. *)
+  let pointer = if !unsafe_depth > 0 then strip_singleton t else repr t in
+  let pointer_kind = match pointer with
     | TPtr inner ->
         (match repr inner with TIo _ -> Some "io" | _ -> Some "plain")
     | TAlignedPtr _ -> Some "aligned"
@@ -7934,7 +7937,17 @@ and infer_expr_unrecorded senv eenv tyenv fenv (e : Ast.expr) : ty =
         let t = infer_record_arg arg wrap in
         let name = record_of_ty t arg what in
         if wrap = `RefMut then
-          check_pointee_write_needs_unsafe senv eenv tyenv fenv arg t;
+          check_pointee_write_needs_unsafe senv eenv tyenv fenv arg t
+        else (match strip_singleton (repr t) with
+          | TPtr _ | TAlignedPtr _ when !unsafe_depth > 0 ->
+              note_type_checker_unsafe_use ()
+          | TPtr _ | TAlignedPtr _ ->
+              raise (TypeError (arg.loc, Printf.sprintf
+                "publish_copy reads its source through the raw pointer type %s, \
+                 and nothing shows that it leads to live storage; pass a `&T` or \
+                 `&place` instead, or write `unsafe { ... }` around the source and \
+                 say why the pointer is valid (GitHub issue #2137)" (to_string t)))
+          | _ -> ());
         name
       in
       let check_copy_records src dst =

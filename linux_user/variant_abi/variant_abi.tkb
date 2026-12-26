@@ -40,10 +40,11 @@ noinline fn wide_code(w: Wide) -> u64 {
     }
 }
 
-noinline fn where_code(w: Where) -> usize {
+noinline fn where_code(w: Where) -> usize !{unsafe} {
     match w {
         Where::Nowhere => { return 0; }
-        Where::At(p) => { return *p as usize; }
+        // The address of the test's own storage.
+        Where::At(p) => { return unsafe { *p } as usize; }
         Where::Count(n) => { return n; }
     }
 }

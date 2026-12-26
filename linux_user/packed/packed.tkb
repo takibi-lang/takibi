@@ -4,7 +4,7 @@
 // Normal struct: u8 at offset 0, then 1-byte padding, u16 at offset 2
 // Packed struct: u8 at offset 0, u16 immediately at offset 1 (no padding)
 //
-// We write known values and read the raw bytes via a *u8 alias to confirm.
+// We write known values and read the raw bytes through a byte view to confirm.
 
 struct Normal {
     a: u8;
@@ -27,7 +27,8 @@ fn test_packed() {
     n.a = 0x11;
     n.b = 0x3344;
     // byte layout: [0x11] [pad] [0x44] [0x33]  (little-endian, 2-byte aligned)
-    let pn: *u8 = &n as *u8;
+    let pn: []const u8 = &n as []const u8;
+    if (pn.len != 4) { return; }
     uart_puts("normal: ");
     uart_print_hex(pn[0] as i32);  // 0x11
     uart_puts(" ");
@@ -41,7 +42,8 @@ fn test_packed() {
     p.a = 0x11;
     p.b = 0x3344;
     // byte layout: [0x11] [0x44] [0x33]  (no padding)
-    let pp: *u8 = &p as *u8;
+    let pp: []const u8 = &p as []const u8;
+    if (pp.len != 3) { return; }
     uart_puts("packed: ");
     uart_print_hex(pp[0] as i32);  // 0x11
     uart_puts(" ");

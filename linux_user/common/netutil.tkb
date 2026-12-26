@@ -137,9 +137,10 @@ fn tcp_initial_seq(idx: {0..<24 as usize}) -> u32 {
     return TCP_INITIAL_SEQ + (idx as u32) * TCP_ISN_SLOT_STRIDE;
 }
 
-fn bytes_eq(a: borrow *u8, b: borrow *u8, n: isize) -> bool {
+fn bytes_eq(a: borrow *u8, b: borrow *u8, n: isize) -> bool !{unsafe} {
     for i in 0..<n {
-        if (a[i] != b[i]) {
+        // The callers pass `n` bytes on both sides.
+        if (unsafe { a[i] } != unsafe { b[i] }) {
             return false;
         }
     }
@@ -182,13 +183,14 @@ fn http_request_path_to_name83(req: borrow *u8, len: isize,
     if (len < 6) {
         return false;
     }
-    if (req[0] != 'G' as u8 || req[1] != 'E' as u8 ||
-        req[2] != 'T' as u8 || req[3] != ' ' as u8 ||
-        req[4] != '/' as u8) {
+    // The request has `len` bytes, six at least from here on.
+    if (unsafe { req[0] } != 'G' as u8 || unsafe { req[1] } != 'E' as u8 ||
+        unsafe { req[2] } != 'T' as u8 || unsafe { req[3] } != ' ' as u8 ||
+        unsafe { req[4] } != '/' as u8) {
         return false;
     }
 
-    if (req[5] == ' ' as u8) {
+    if (unsafe { req[5] } == ' ' as u8) {
         http_name83_index(name83);
         return true;
     }
@@ -202,7 +204,7 @@ fn http_request_path_to_name83(req: borrow *u8, len: isize,
     let mut in_ext: bool = false;
     let mut saw_space: bool = false;
     for i: isize in 5..<len {
-        let c: u8 = req[i];
+        let c: u8 = unsafe { req[i] };
         if (c == ' ' as u8) {
             saw_space = true;
             break;
@@ -288,7 +290,8 @@ fn print_ip(p: borrow [u8; 4..]) {
 // of streaming to UART like uart_puts does.
 fn copy_str(dst: borrow *u8, src: borrow *u8) -> isize !{unsafe} {
     let mut n: isize = 0;
-    while (src[n] != 0) {
+    // The source ends in a NUL.
+    while (unsafe { src[n] } != 0) {
         unsafe { dst[n] = src[n]; }
         n = n + 1;
     }

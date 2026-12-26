@@ -174,6 +174,8 @@ type state = {
   mutable blocks : Ir.block list;     (* finished, newest first *)
   mutable scopes : Ir.scope list;     (* newest first *)
   mutable scope : int option;
+  named_in : (int, int) Hashtbl.t;
+      (* `unsafe { *p }.f`: the pointer, and the scope that names its place *)
   mutable frames : frame list;        (* innermost first *)
   mutable loops : loop list;
   mutable checked : bool;             (* `unsafe` does not waive a check here *)
@@ -213,7 +215,13 @@ let emit st loc ?ty op =
   let id = st.next_id in
   st.next_id <- id + 1;
   Option.iter (Hashtbl.replace st.value_types id) ty;
-  st.instrs <- { Ir.id; loc; scope = st.scope; ty; op; irq = None } :: st.instrs;
+  (* A place that `unsafe` names is read there, whatever part is taken. *)
+  let scope = match op with
+    | Ir.Load ({ root = Pointee (Value p); _ }, _, _)
+    | Discriminant { root = Pointee (Value p); _ } when Hashtbl.mem st.named_in p ->
+        Hashtbl.find_opt st.named_in p
+    | _ -> st.scope in
+  st.instrs <- { Ir.id; loc; scope; ty; op; irq = None } :: st.instrs;
   id
 
 let value_of st loc ty op = Ir.Value (emit st loc ~ty op)
@@ -499,7 +507,13 @@ let rec place_of st (e : expr) : Ir.place * Ir.access =
               (Index { index = index_v; bounds = Trusted }) elem,
             access false elem)
        | t -> unsupported e.loc "internal: index into '%s'" (Ir.type_text t))
-  | Unsafe inner -> in_unsafe st e.loc (fun () -> place_of st inner)
+  | Unsafe inner -> in_unsafe st e.loc (fun () ->
+      let place, access = place_of st inner in
+      (match place.root, st.scope with
+       | Pointee (Value p), Some scope when not (Hashtbl.mem st.named_in p) ->
+           Hashtbl.replace st.named_in p scope
+       | _ -> ());
+      (place, access))
   | _ -> spill st e
 
 (* `base.field`, with the guard and the mutex argument of an operation that
@@ -1475,7 +1489,8 @@ let lower_func ctx (f : func) : (Ir.func, unsupported list) result =
                  locals = Hashtbl.create 16;
                  value_types = Hashtbl.create 64; written = Hashtbl.create 8; next_local = first_free;
                  next_id = 0; next_block = 1; label = 0; instrs = []; blocks = [];
-                 scopes = []; scope = None; frames = [no_frame]; loops = [];
+                 scopes = []; scope = None;
+                 named_in = Hashtbl.create 4; frames = [no_frame]; loops = [];
                  stopped = None; checked = false; yield_to = None; unsupported = [] } in
       List.iter2 (fun id ((name, written), (_, ty)) ->
         let mode = match written with

@@ -343,7 +343,7 @@ linear opaque struct L;
 generic struct G(T: type) { a: T; }
 fn f(x: *G(*L)) {}
 === generic struct | Order | ok |  |
-fn f(s: *S(u32)) -> u32 { return s.a; }
+fn f(s: &S(u32)) -> u32 { return s.a; }
 generic struct S(T: type) { a: T; }
 === opaque struct | Twice | ok |  |
 linear opaque struct W;

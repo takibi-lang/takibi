@@ -549,10 +549,10 @@ noinline fn frame_record_inner(outer_fp: usize) -> bool !{unsafe} {
     if (sp == 0 || sp % 16 != 0 || sp > frame_record_previous_address(fp)) {
         return false;
     }
-    let previous: *usize = unsafe { frame_record_previous_address(fp) as *usize };
-    let ret: *usize = unsafe { frame_record_return_address(fp) as *usize };
-    let return_pc: usize = *ret;
-    return *previous == outer_fp && return_pc != 0 && return_pc % 4 == 0;
+    // `fp` is this function's own frame record, as just checked.
+    let previous: usize = unsafe { *(frame_record_previous_address(fp) as *usize) };
+    let return_pc: usize = unsafe { *(frame_record_return_address(fp) as *usize) };
+    return previous == outer_fp && return_pc != 0 && return_pc % 4 == 0;
 }
 
 noinline fn frame_record_outer() -> bool !{unsafe} {

@@ -36,8 +36,9 @@ private inline fn phase_child_mint(generation: usize @ g)
         -> CurrentPhase[g, CurrentPhaseState::Constructing] {
     return view CurrentPhase[g, CurrentPhaseState::Constructing];
 }
-fn phase_record(current: borrow CurrentPhase[g, state]) -> *PhaseRecord @ g {
-    return &phase_records().slots[atomic_word_load(&phase_slot) % 2];
+fn phase_record(current: borrow CurrentPhase[g, state]) -> &PhaseRecord @ g !{unsafe} {
+    // The claimed records of this single-threaded test.
+    return unsafe { &phase_records().slots[atomic_word_load(&phase_slot) % 2] };
 }
 inline fn phase_end(current: sink CurrentPhase[g, state]) {}
 fn phase_running_value(current: borrow CurrentPhase[g, CurrentPhaseState::Running]) -> usize {

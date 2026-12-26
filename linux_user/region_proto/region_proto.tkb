@@ -589,9 +589,10 @@ fn test_retained_region() !{unsafe} {
             unsafe { *region_at(back, 0) = 9; }
             let whole = region_merge(head, back);
             uart_puts("retained: prefix=");
-            uart_print(*region_at(whole, 0) as usize);
+            // `whole` owns the bytes.
+            uart_print(unsafe { *region_at(whole, 0) } as usize);
             uart_puts(" tail=");
-            uart_print(*region_at(whole, 3) as usize);
+            uart_print(unsafe { *region_at(whole, 3) } as usize);
             uart_puts(" count=");
             uart_print(region_count(whole));
             uart_puts("\n");

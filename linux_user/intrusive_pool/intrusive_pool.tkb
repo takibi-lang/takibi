@@ -184,7 +184,8 @@ fn check_allocation_transfer() -> AllocationTransferTest !{unsafe} {
             // Raw writes (#2158): a slot is written while this test has it
             // allocated.
             unsafe { *ptr = 321; }
-            checked = checked && *ptr == 321 && pool_lock_held_depth_now() == 0;
+            // A live owner or view keeps its payload allocated, in every read below.
+            checked = checked && unsafe { *ptr } == 321 && pool_lock_held_depth_now() == 0;
         }
     }
     match intrusive_pool_probe_allocation(&allocation_foreign_pool, slot, generation) {
@@ -208,7 +209,7 @@ fn check_allocation_transfer() -> AllocationTransferTest !{unsafe} {
             checked = checked && pool_lock_held_depth_now() == 1;
             transfer_live_drop(source);
             unsafe { *ptr = 654; }
-            checked = checked && *ptr == 654 && pool_lock_held_depth_now() == 0;
+            checked = checked && unsafe { *ptr } == 654 && pool_lock_held_depth_now() == 0;
         }
     }
     transfer_current_end(current);
@@ -432,8 +433,8 @@ fn app_main() !{unsafe} {
                     payload.tag = huge_placed + 1;
                     payload.tail = 0xC0FFEE + huge_placed;
                 }
-                if (intrusive_pool_ref(&pool_huge, h).tag != huge_placed + 1 ||
-                    intrusive_pool_ref(&pool_huge, h).tail != 0xC0FFEE + huge_placed) {
+                if (unsafe { intrusive_pool_ref(&pool_huge, h).tag } != huge_placed + 1 ||
+                    unsafe { intrusive_pool_ref(&pool_huge, h).tail } != 0xC0FFEE + huge_placed) {
                     huge_values_ok = false;
                 }
                 intrusive_owner_drop(h);
@@ -570,8 +571,8 @@ fn app_main() !{unsafe} {
         *intrusive_pool_ref(&pool_a, a1) = 222;
     }
     uart_puts("two live slots hold distinct values: ");
-    uart_print(*intrusive_pool_ref(&pool_a, a0) == 111 &&
-                    *intrusive_pool_ref(&pool_a, a1) == 222);
+    uart_print(unsafe { *intrusive_pool_ref(&pool_a, a0) } == 111 &&
+                    unsafe { *intrusive_pool_ref(&pool_a, a1) } == 222);
     uart_puts("\n");
     uart_puts("one page backs both (live, chunks, pages): ");
     uart_print(intrusive_pool_live_count(&pool_a));
@@ -689,7 +690,7 @@ fn app_main() !{unsafe} {
                     intrusive_pool_foreign_handle_count(&pool_b) == 1 &&
                     intrusive_pool_live_count(&pool_b) == 1 &&
                     intrusive_pool_matches(&pool_a, a0_slot, a0_generation) &&
-                    *intrusive_pool_ref(&pool_a, a0) == 111);
+                    unsafe { *intrusive_pool_ref(&pool_a, a0) } == 111);
     uart_puts("\n");
     let g9 = intrusive_pool_lock(&pool_a);
     let removed5: bool =
@@ -762,7 +763,7 @@ fn app_main() !{unsafe} {
                 // view now, so the view is released AFTER the read rather
                 // than consumed by it. The walk was already correct; it
                 // just had no way to say so, and the type now says it.
-                sum = sum + *intrusive_pool_payload_of(&pool_g, slot_view);
+                sum = sum + unsafe { *intrusive_pool_payload_of(&pool_g, slot_view) };
                 intrusive_view_release(slot_view);
             }
         }
@@ -1320,7 +1321,7 @@ fn app_main() !{unsafe} {
     // popped is the address of the second. Nothing else in the payload
     // was written by anyone -- deliberately, which is what the reuse case
     // below makes visible.
-    let first_a: usize = intrusive_pool_ref(&pool_u, u0).a;
+    let first_a: usize = unsafe { intrusive_pool_ref(&pool_u, u0).a };
     let u_slot0: usize = intrusive_pool_first_slot(&pool_u);
     let u_slot1: usize = intrusive_pool_next_slot(&pool_u, u_slot0);
     uart_puts("first use of a slot: the payload's first word is the chain ");
@@ -1357,9 +1358,9 @@ fn app_main() !{unsafe} {
     uart_puts("link word (same slot, b == 2, c == 3): ");
     uart_print(intrusive_slot_address_equal(intrusive_owner_slot(u1), u0_slot));
     uart_puts(" ");
-    uart_print(intrusive_pool_ref(&pool_u, u1).b == 2);
+    uart_print(unsafe { intrusive_pool_ref(&pool_u, u1).b } == 2);
     uart_puts(" ");
-    uart_print(intrusive_pool_ref(&pool_u, u1).c == 3);
+    uart_print(unsafe { intrusive_pool_ref(&pool_u, u1).c } == 3);
     uart_puts("\n");
     intrusive_owner_drop(u1);
 

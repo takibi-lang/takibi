@@ -28,8 +28,9 @@ fn touch_slot(p: *align(32) u8, v: u8) !{unsafe} {
     unsafe { p[0] = v; }
 }
 
-fn read_slot(p: *align(32) u8) -> u8 {
-    return p[0];
+fn read_slot(p: *align(32) u8) -> u8 !{unsafe} {
+    // The callers pass storage of their own.
+    return unsafe { p[0] };
 }
 
 // GitHub issue #2281: `*p = v` stores one element and leaves the next ones.
@@ -49,8 +50,9 @@ noinline fn put_at(p: *u8 @ place, v: u8) !{unsafe} {
     unsafe { *p = v; }
 }
 
-noinline fn get_i16(p: *align(32) i16) -> i16 {
-    return *p;
+noinline fn get_i16(p: *align(32) i16) -> i16 !{unsafe} {
+    // The callers pass storage of their own.
+    return unsafe { *p };
 }
 
 fn test_narrow_store() {

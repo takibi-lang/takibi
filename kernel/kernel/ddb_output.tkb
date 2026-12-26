@@ -34,8 +34,9 @@ fn ddb_write(text: []const u8) {
 }
 
 fn ddb_puts(text: *u8) !{unsafe} {
-    while (*text != 0) {
-        uart_debug_putc(*text);
+    // The callers pass string literals, which end in a NUL.
+    while (unsafe { *text } != 0) {
+        uart_debug_putc(unsafe { *text });
         text = text + 1;
     }
 }

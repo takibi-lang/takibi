@@ -27,10 +27,11 @@ fn uart_putc(c: u8) {
         }
     }
 }
-fn uart_puts(s: *u8) {
+fn uart_puts(s: *u8) !{unsafe} {
     let mut offset: usize = 0;
-    while (*(s + (offset as isize)) != 0) {
-        uart_putc(*(s + (offset as isize)));
+    // The callers pass text that ends in a NUL.
+    while (unsafe { *(s + (offset as isize)) } != 0) {
+        uart_putc(unsafe { *(s + (offset as isize)) });
         offset = offset + 1;
     }
 }
