@@ -73,7 +73,7 @@ fn frame_level(frame: sink FrameRef[process, level]) -> LeveledFrame[process] {
     return frame_leveled_retag(frame);
 }
 
-private fn frame_leveled_retag(frame: sink FrameRef[process, level])
+private inline fn frame_leveled_retag(frame: sink FrameRef[process, level])
         -> LeveledFrame[process] !{unsafe} {
     let sp: usize = frame.sp;
     // The level is read before a view of it leaves this function.

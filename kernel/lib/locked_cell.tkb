@@ -166,7 +166,7 @@ private linear struct LockedCellUnlocked[cell: addr] guards(LockedCell.lock) {
     private unit: usize;
 }
 
-fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
+inline fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellUnlocked[id] !{unsafe} {
     // The caller excludes every other user of the cell; see above.
     let mut g: LockedCellUnlocked[id] = unsafe { { 0 } };
