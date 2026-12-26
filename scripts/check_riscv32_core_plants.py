@@ -26,7 +26,8 @@ def main():
     errors = stale(plants)
     # Controls: a text that is gone, and one that is there more than once.
     cases = CaseCount()
-    for text in ("no such text in the kernel", "fn "):
+    for text in ("no such text in the kernel", "fn ",
+                 lane.call_of("no_such_function"), lane.call_of("uart_puts")):
         cases.note()
         if not stale([("control", {lane.MAIN: (text, "")})]):
             errors.append("control: %r was accepted" % text)

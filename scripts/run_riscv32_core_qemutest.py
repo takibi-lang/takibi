@@ -168,6 +168,14 @@ FB_LINE_SEEN = b"first: fb 640 480 4 320 153600\n"
 # key it read.
 END = b"init: PID 1 exited unexpectedly status=42"
 NOT_STARTED = b"the program was not started"
+
+
+def call_of(name):
+    """A plant's needle: a call of name, whatever its arguments and the line
+    around it (D5046)."""
+    return re.compile(r"\b%s\([^()]*\)" % name)
+
+
 # Faults in the kernel's sources: name, what, {file: (text, replacement)}, a
 # line that must be there, and what fb_fault must say (None: the program never
 # draws, and END must be missing).
@@ -283,8 +291,8 @@ FAMILY_PLANTS = [
      b"family: a timer of a day failed at 4\n"),
     ("no-switch", "a tick in U that keeps the process",
      {"kernel/kernel/tick.tkb": (
-         "            return kernel_process_timer_schedule(user_frame);",
-         "            return TimerSwitch::Resume(user_frame);")},
+         call_of("kernel_process_timer_schedule"),
+         "TimerSwitch::Resume(user_frame)")},
      b"family: the tick switches failed at "),
     ("no-timer", "a tick that ends no interval timer",
      {"kernel/kernel/tick.tkb": (
@@ -753,15 +761,21 @@ def frame_fault(frame):
 
 
 def planted_texts(files):
-    """{path: text} of a plant's files, {path: (text, replacement)}, or a
-    list of such pairs."""
+    """{path: text} of a plant's files, {path: (needle, replacement)}, or a
+    list of such pairs. A needle is a text, found whatever its layout, or a
+    pattern (call_of)."""
     texts = {}
     for path, changes in files.items():
         with open(os.path.join(ROOT, path)) as f:
             source = f.read()
         for needle, plant in changes if isinstance(changes, list) else [changes]:
             try:
-                source = layout_replace_once(source, needle, plant)
+                if isinstance(needle, re.Pattern):
+                    source, found = needle.subn(lambda _, plant=plant: plant, source)
+                    if found != 1:
+                        raise AnchorCountError(str(found))
+                else:
+                    source = layout_replace_once(source, needle, plant)
             except AnchorCountError as count:
                 raise SystemExit("FAIL %s-controls: %r not once but %s times in %s"
                                  % (LANE, needle, count, path)) from None
@@ -785,12 +799,22 @@ def core_plants():
 
 def all_plants():
     """[(name, files)] of every fault that is planted in a tracked file:
-    check_riscv32_core_plants.py asks in langcheck that each still applies."""
+    check_riscv32_core_plants.py asks in langcheck that each still applies, and
+    plants_fit before a build."""
     return ([(plant[0], {MAIN: (plant[2], plant[3])}) for plant in PLANTS]
             + core_plants()
             + [(plant[0], plant[2]) for _, plants, _ in OTHERS for plant in plants]
             + [(name, files) for name, _, files, _ in PRODUCTION_PLANTS]
             + [(name, files) for name, _, files in ASM_PLANTS] + [("soc-deaf", DEAF)])
+
+
+def plants_fit():
+    """Every plant finds its text once. It takes no build, so the compile-only
+    lane asks too: a moved line shows there and not in the controls (D5046)."""
+    plants = all_plants()
+    for _, files in plants:
+        planted_texts(files)
+    return len(plants)
 
 
 def planted_tree(tmp, planted):
@@ -879,6 +903,7 @@ def slides_deck():
 
 
 def compile_only(takibi, out):
+    plants = plants_fit()
     program_build(takibi, os.path.join(out, "program"))
     roots = {"kernel": MAIN, "slides-qemu": SLIDES_QEMU_MAIN,
              "slides": SLIDES_MAIN, "soc-program": SOC_PROGRAM_MAIN,
@@ -887,7 +912,8 @@ def compile_only(takibi, out):
         list(pool.map(lambda root: compile_core(
             takibi, os.path.join(out, root[0]), root[1]), roots.items()))
     report_pass("riscv32-core-compile", "the riscv32 core compiles with each "
-                "of its roots, and so do its programs", compiles=len(roots) + 7)
+                "of its roots, and so do its programs; %d planted faults find "
+                "their text" % plants, compiles=len(roots) + 7)
     return 0
 
 
@@ -1388,6 +1414,8 @@ def wrong_decks():
 
 def build_images(takibi, out, controls):
     """{name: path} of what main boots: with controls, the plants' too."""
+    if controls:
+        plants_fit()
     images = {"rom": harness.build_rom(os.path.join(out, "rom"))}
     programs = program_build(takibi, os.path.join(out, "program"))
     images["kernel"] = build(takibi, os.path.join(out, "kernel"))
