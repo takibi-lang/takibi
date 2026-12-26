@@ -3767,3 +3767,10 @@ stays at 12 bytes with its new mark, and the table of 1280 maps in its chunk of
 four pages. No pool or allocation class is new. The pools were not sampled while
 threads ran; the main lane finds the process records back at their baseline
 after the thread probes. Adopted.
+
+## Pull requests #2623 and #2624 (no new measurement)
+
+The Makefile changes: the CPython image is built for `kernelcheck-dma-qemu`,
+which runs three commands from it, and its packages come from a release of this
+repository. No kernel or compiler source changes, nor a rule or flag of a kernel
+image, so the figures of the section above stand. Adopted.
