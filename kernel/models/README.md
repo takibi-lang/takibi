@@ -1303,7 +1303,7 @@ gives the kernel up).
 - `fixed` holds `Safety` over three generations; `ends` holds it over two and
   `SwitchEnds`: every switch ends, with no other core taking a step for it.
 - `nokeep`: running cores' numbers are given out again, the kernel before
-  #1738; violates `OwnNumbers`.
+  #1738; violates `OwnNumbers`, and `OneNumber` before it.
 - `livekeep`: the record is read at each assignment and not copied; a core
   that left its number after the flush leaves its entries behind; violates
   `OwnTranslations`.

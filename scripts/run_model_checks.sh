@@ -443,12 +443,15 @@ check_model WorldStop NoUnstoppedRead 8 \
     ungatedstart:CInitUngatedStart:NoUnstoppedRead:violated:10
 
 # GitHub issues #2458 and #2373: ASIDs across a rollover with no core stopped,
-# and one address space on two cores. The
-# violations of nokeep, livekeep and twoholds lie deeper than this length.
+# and one address space on two cores. Apalache checks Safety on every variant.
+# nokeep breaks its OneNumber at 4 steps, and OwnNumbers, which TLC names,
+# only at 8. Safety falls deeper than this length for livekeep
+# (OwnTranslations, 8 steps) and twoholds (OneNumber, 5; the OwnTranslations
+# that TLC names, 11).
 check_model AsidRollover Safety 4 \
     fixed:CInitFixed:pass:ok \
     ends:CInitEnds:pass:ok \
-    nokeep:CInitNoKeep:OwnNumbers:ok \
+    nokeep:CInitNoKeep:OwnNumbers:violated \
     livekeep:CInitLiveKeep:OwnTranslations:ok \
     atprepare:CInitAtPrepare:NoStop:violated \
     twoholds:CInitTwoHolds:OwnTranslations:ok \
