@@ -4,6 +4,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The window scripts/validate_protocol_trace.py replays against
@@ -98,7 +99,7 @@ private fn protocol_trace_lifecycle(child_cpus: u8) !{unsafe} {
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0 || status[1] != 0) {
         protocol_trace_fail(bs"protocol-trace: wait4 did not reap the child with status 0\n");
     }
@@ -360,7 +361,7 @@ private fn protocol_trace_ext2_position() !{unsafe} {
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0 || status[1] != 0 || svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0) != 0) {
         protocol_trace_fail(bs"protocol-trace: ext2 position: close or reap failed\n");
     }
@@ -400,7 +401,7 @@ private fn protocol_trace_task_mutex() !{unsafe} {
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0 || status[1] != 0) {
         protocol_trace_fail(bs"protocol-trace: task mutex: reap failed\n");
     }

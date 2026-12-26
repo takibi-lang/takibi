@@ -1,5 +1,6 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 /* Session inheritance and creation through the real EL0 syscall boundary.
  * Two entry points let an exec prove that session leadership survives image
  * replacement. init.sh runs the parent on CPU 0 and CPU 1.
@@ -63,7 +64,7 @@ fn session_probe() !{unsafe} {
         }
         let mut status: [u8; 4];
         for index: usize in 0..<4 { status[index] = 0xFF; }
-        if (unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } != child ||
+        if (el0_wait4(child, status as []u8, 0) != child ||
             status[0] != 0 || status[1] != 0 ||
             session_call(child) != 0xFFFFFFFFFFFFFFFD) {
             session_fail(bs"session: FAIL child result or reaped pid\n");

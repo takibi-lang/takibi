@@ -1,0 +1,11 @@
+// wait4(2) of the EL0 fixtures without a usage record (GitHub issue #2137).
+// The kernel writes the four bytes of the status word, or none. So the caller
+// has filled the bytes before, and no byte is read that nobody wrote.
+//
+// Current limitations (2026-12-26):
+// - The kernel's side is trusted, as in el0_write.tkb.
+
+inline fn el0_wait4(pid: usize, status: borrow [u8; 4..], options: usize) -> usize !{unsafe} {
+    // The status word lies in the slice; the null usage record is not written.
+    return unsafe { svc5(260, pid, status as *u8 as usize, options, 0, 0) };
+}

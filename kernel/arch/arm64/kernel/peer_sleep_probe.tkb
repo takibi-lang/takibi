@@ -2,6 +2,7 @@ use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* A peer sleeper wakes on time while core 0 is masked (GitHub issue #829).
@@ -27,7 +28,6 @@ const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_SYSCALL: usize = 220;
-const WAIT4_SYSCALL: usize = 260;
 const GETCPU_SYSCALL: usize = 168;
 const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
@@ -120,7 +120,7 @@ private fn peer_sleep_child() !{unsafe} {
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (unsafe { svc5(WAIT4_SYSCALL, competitor, status as *u8 as usize, 0, 0, 0) } != competitor ||
+    if (el0_wait4(competitor, status as []u8, 0) != competitor ||
         status[0] != 0 || status[1] != 0) {
         peer_sleep_fail(bs"peer-sleep: the competitor did not exit cleanly\n");
     }
@@ -140,7 +140,7 @@ fn peer_sleep() !{unsafe} {
                                    PEER_SLEEP_MASK, child, 0, 0);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0 || status[1] != 0) {
         peer_sleep_fail(bs"peer-sleep: the sleeper did not exit cleanly\n");
     }

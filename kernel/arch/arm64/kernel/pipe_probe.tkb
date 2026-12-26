@@ -4,6 +4,7 @@ use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 
 /* pipe2(2) from EL0 (GitHub issue #1042): two static-PIE programs linked
  * from this one object, kept free of writable globals and compiled with
@@ -54,7 +55,6 @@ const RT_SIGACTION_SYSCALL: usize = 134;
 const GETCPU_SYSCALL: usize = 168;
 const CLONE_SYSCALL: usize = 220;
 const EXECVE_SYSCALL: usize = 221;
-const WAIT4_SYSCALL: usize = 260;
 const LSEEK_SYSCALL: usize = 62;
 const FSTAT_SYSCALL: usize = 80;
 const NEWFSTATAT_SYSCALL: usize = 79;
@@ -218,7 +218,7 @@ private fn pipe_probe_take_wake(read_end: usize, child: usize,
         pipe_probe_fail(lost);
     }
     pipe_probe_close(read_end);
-    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, address + 4, 0, 0, 0) };
+    let reaped: usize = el0_wait4(child, scratch[4..<8], 0);
     if (reaped != child || scratch[4] != 0 || scratch[5] != 0) {
         pipe_probe_fail(bs"pipe-probe: the waking writer did not exit 0\n");
     }
@@ -329,7 +329,7 @@ private fn pipe_probe_broken() !{unsafe} {
     pipe_probe_close(write_end);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) };
+    let reaped: usize = el0_wait4(child, status as []u8, 0);
     // Linux's status word for a SIGPIPE end: the signal in the low byte.
     if (reaped != child || status[0] as usize != SIGPIPE || status[1] != 0) {
         pipe_probe_fail(bs"pipe-probe: a writer that did not ignore SIGPIPE was not ended by it\n");
@@ -386,7 +386,7 @@ private fn pipe_probe_stream() !{unsafe} {
     pipe_probe_close(read_end);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) };
+    let reaped: usize = el0_wait4(child, status as []u8, 0);
     if (reaped != child || status[0] != 0 || status[1] != 0) {
         pipe_probe_fail(bs"pipe-probe: the writer on cpu 1 did not exit 0\n");
     }

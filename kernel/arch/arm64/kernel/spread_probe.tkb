@@ -2,6 +2,7 @@ use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* Two compute-bound processes with no affinity mask end up on different
@@ -37,7 +38,6 @@ const CLONE_SYSCALL: usize = 220;
 const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const STACK_OWNER_PROBE_TAG: usize = 12;
 const SPREAD_TIMER_PROBE_TAG: usize = 21;
-const WAIT4_SYSCALL: usize = 260;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const SPREAD_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 // Iterations between two getcpu calls, and how many such chunks each
@@ -181,7 +181,7 @@ private fn spread_leave() !{unsafe} {
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0) {
         spread_fail(bs"spread: the spinning child was not reaped as an exit\n");
     }
@@ -203,7 +203,7 @@ fn spread_probe() !{unsafe} {
     let parent_cpu: usize = spread_spin(SPREAD_PARENT_CHUNKS);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0) {
         spread_fail(bs"spread: the child was not reaped as an exit\n");
     }

@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* GitHub issue #228: the EL0 syscall-ABI test payload that used to be
  * hand-written AArch64 assembly in user_entry.S. Only the two register-level
@@ -1899,7 +1900,7 @@ fn shared_mapping_probe(check_wait4_zero_fill: bool) !{unsafe} {
     let mut status: [u8; 8];
     payload_put_u64(status[0..<8], 0xFF);
     let status_base: *u8 = status as *u8;
-    fail_if(src_loc(), unsafe { svc5(260, child, ptr_of(status_base, 0), 0, 0, 0) } != child);
+    fail_if(src_loc(), el0_wait4(child, status as []u8, 0) != child);
     fail_if(src_loc(), (payload_read_u64(status_base, 0) & 0xFFFFFFFF) != 0);
     // The child's stores reached the shared pages and not the private one.
     fail_if(src_loc(), payload_read_u64(shared_base, 0) != 0x1147C);
@@ -2046,7 +2047,7 @@ fn mmap_region_probe() !{unsafe} {
     let mut status: [u8; 8];
     payload_put_u64(status[0..<8], 0xFF);
     let status_base: *u8 = status as *u8;
-    fail_if(src_loc(), unsafe { svc5(260, child, ptr_of(status_base, 0), 0, 0, 0) } != child);
+    fail_if(src_loc(), el0_wait4(child, status as []u8, 0) != child);
     fail_if(src_loc(), (payload_read_u64(status_base, 0) & 0xFFFFFFFF) != 0);
     fail_if(src_loc(), payload_read_u64(shared_base, shared_last) != 0x1151C);
     fail_if(src_loc(), payload_read_u64(own_base, 0) != 0x1151B);
@@ -2202,7 +2203,7 @@ fn file_mmap_probe() !{unsafe} {
     let mut status: [u8; 8];
     payload_put_u64(status[0..<8], 0xFF);
     let status_base: *u8 = status as *u8;
-    fail_if(src_loc(), unsafe { svc5(260, child, ptr_of(status_base, 0), 0, 0, 0) } != child);
+    fail_if(src_loc(), el0_wait4(child, status as []u8, 0) != child);
     fail_if(src_loc(), (payload_read_u64(status_base, 0) & 0xFFFFFFFF) != 0);
     fail_if(src_loc(), payload_read_u64(own_base, 4096) != file_mmap_word(8192));
     payload_write_u64(own_base, 4096, 0x2371B);
@@ -3600,7 +3601,7 @@ fn credentials_probe() !{unsafe} {
     let mut status: [u8; 8];
     payload_put_u64(status[0..<8], 0xFF);
     let status_base: *u8 = status as *u8;
-    fail_if(src_loc(), unsafe { svc5(260, child, ptr_of(status_base, 0), 0, 0, 0) } != child);
+    fail_if(src_loc(), el0_wait4(child, status as []u8, 0) != child);
     // The parent keeps its own ids.
     let mut ids: [u8; 24];
     fail_if(src_loc(), credentials_probe_res(false, ids as []u8,
@@ -4330,7 +4331,7 @@ fn signal_conformance_status(pid: usize) -> usize !{unsafe} {
     let status_base: *u8 = status as *u8;
     let mut reaped: usize = EINTR_RC;
     while (reaped == EINTR_RC) {
-        reaped = unsafe { svc5(260, pid, ptr_of(status_base, 0), 0, 0, 0) };
+        reaped = el0_wait4(pid, status as []u8, 0);
     }
     fail_if(src_loc(), reaped != pid);
     return payload_read_u64(status_base, 0) & 0xFFFFFFFF;

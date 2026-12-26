@@ -2,6 +2,7 @@ use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 /* The EL0-visible half of the in-kernel syscall probes (GitHub issue #1801
  * S3, option (ii) for G1a/G1b). A static-PIE EL0 program, kept free of
  * writable globals; the base test disk carries it at /lib/syscall-fixture
@@ -68,7 +69,6 @@ const PROT_EXEC: usize = 0x4;
 const MAP_PRIVATE_ANONYMOUS: usize = 0x22;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const CLONE_VM: usize = 0x100;
-const WAIT4_SYSCALL: usize = 260;
 const NANOSLEEP_SYSCALL: usize = 101;
 const PIPE2_SYSCALL: usize = 59;
 const PPOLL_SYSCALL: usize = 73;
@@ -255,7 +255,7 @@ private fn syscall_fixture_child(code: usize) -> usize !{unsafe} {
 private fn syscall_fixture_reap(pid: usize, code: usize) -> bool !{unsafe} {
     let mut status: [u8; 4];
     for i: usize in 0..<4 { status[i] = 0xFF; }
-    let got: usize = unsafe { svc5(WAIT4_SYSCALL, pid, status as *u8 as usize, 0, 0, 0) };
+    let got: usize = el0_wait4(pid, status as []u8, 0);
     let word: usize = (status[0] as usize) | ((status[1] as usize) << 8) |
         ((status[2] as usize) << 16) | ((status[3] as usize) << 24);
     if (got != pid) {

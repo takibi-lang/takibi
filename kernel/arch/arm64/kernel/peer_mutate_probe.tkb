@@ -4,6 +4,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The three ext2 directory mutations on a peer (GitHub issue #597). A
@@ -34,7 +35,6 @@ const READ_SYSCALL: usize = 63;
 const LINUX_O_WRONLY: usize = 1;
 const PEER_MUTATE_ERROR_FLOOR: usize = 0xFFFFFFFFFFFFF000;
 const CLONE_SYSCALL: usize = 220;
-const WAIT4_SYSCALL: usize = 260;
 const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const PEER_WAIT_TAG: usize = 15;
@@ -95,7 +95,7 @@ private fn peer_mutate_wait() !{unsafe} {
     peer_mutate_back_on_cpu1();
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0 || status[1] != 0) {
         peer_mutate_fail(bs"peer-mutate: wait4 did not reap the child with status 0\n");
     }
@@ -141,7 +141,7 @@ private fn peer_mutate_truncate_race() !{unsafe} {
     svc5_plain(KILL_SYSCALL, child, LINUX_SIGKILL, 0, 0, 0);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child) {
+    if (el0_wait4(child, status as []u8, 0) != child) {
         peer_mutate_fail(bs"peer-mutate: the truncate child was not reaped\n");
     }
 }

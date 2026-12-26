@@ -2,6 +2,7 @@ use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 
 /* A ppoll on the terminal beside a runnable process. A static-PIE EL0
  * program, kept free of writable globals and compiled with trap sites rejected.
@@ -47,7 +48,6 @@ const CLONE_SYSCALL: usize = 220;
 const CLOSE_SYSCALL: usize = 57;
 const PIPE2_SYSCALL: usize = 59;
 const NANOSLEEP_SYSCALL: usize = 101;
-const WAIT4_SYSCALL: usize = 260;
 const KILL_SYSCALL: usize = 129;
 const SIGTERM: usize = 15;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
@@ -111,8 +111,7 @@ private fn ppoll_probe_pause() !{unsafe} {
     svc5_plain(KILL_SYSCALL, child, SIGTERM, 0, 0, 0);
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0,
-                             0, 0) };
+    let reaped: usize = el0_wait4(child, status as []u8, 0);
     // Linux's status word for a SIGTERM end: the signal in the low byte.
     // 128 + SIGTERM in the exit byte was this kernel's wrong form until
     // GitHub issue #882, and is no longer accepted.
@@ -219,7 +218,7 @@ private fn ppoll_probe_timed() !{unsafe} {
                             timeout as *u8 as usize, 0, 0) };
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0; }
-    unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0); }
+    el0_wait4(child, status as []u8, 0);
     if (ready == 1 && (pollfd[6] & POLLIN) != 0) {
         ppoll_probe_say(
             bs"ppoll-probe: a byte written during a timed ppoll was reported\n");
@@ -246,8 +245,7 @@ fn ppoll_probe() !{unsafe} {
     let mut spin: usize = 0x9E3779B97F4A7C15;
     let mut reaped: usize = 0;
     while (reaped == 0) {
-        reaped = unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, WNOHANG,
-                      0, 0) };
+        reaped = el0_wait4(child, status as []u8, WNOHANG);
         if (reaped == 0) {
             for pause: usize in 0..<PPOLL_PROBE_PAUSE {
                 spin = spin ^ (spin << 13);

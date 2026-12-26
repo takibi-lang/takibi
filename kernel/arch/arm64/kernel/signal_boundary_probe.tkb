@@ -4,6 +4,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 
 /* EL0 signal-frame and anonymous-memory boundary fixture. Each destructive
  * signal case runs in a child; the parent checks the exact wait4 status.
@@ -110,7 +111,7 @@ fn signal_boundary_probe() !{unsafe} {
         // has 11 in its low byte (GitHub issue #882), not exit code 139.
         let mut expected: u8 = 11;
         if (mode == 0 || mode == 4) { expected = 0; }
-        if (unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } != child ||
+        if (el0_wait4(child, status as []u8, 0) != child ||
             status[0] != expected || status[1] != 0) {
             boundary_fail(bs"boundary: FAIL signal child status\n");
             return;
@@ -158,7 +159,7 @@ private fn interrupt_sender(target: usize, signum: usize, delay_ms: usize,
 private fn interrupt_reap(child: usize) -> bool !{unsafe} {
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    return unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } == child &&
+    return el0_wait4(child, status as []u8, 0) == child &&
            status[0] == 0 && status[1] == 0;
 }
 
@@ -422,7 +423,7 @@ private fn spin_end_status(child: usize) -> usize !{unsafe} {
     for poll: usize in 0..<200 {
         let mut status: [u8; 4];
         for index: usize in 0..<4 { status[index] = 0xFF; }
-        if (unsafe { svc5(260, child, status as *u8 as usize, 1, 0, 0) } == child) {
+        if (el0_wait4(child, status as []u8, 1) == child) {
             return (status[0] as usize) | ((status[1] as usize) << 8);
         }
         unsafe { svc5(101, pause as *usize as usize, 0, 0, 0, 0); }
@@ -551,7 +552,7 @@ private fn boundary_wait_named() !{unsafe} {
     }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 0xFF; }
-    if (unsafe { svc5(260, slow, status as *u8 as usize, 0, 0, 0) } != slow ||
+    if (el0_wait4(slow, status as []u8, 0) != slow ||
         status[0] != 0 || status[1] != 7) {
         boundary_fail(bs"boundary: FAIL wait4(pid) answered by a sibling\n");
         return;
@@ -581,7 +582,7 @@ private fn boundary_wait_named() !{unsafe} {
         svc5_plain(129, spinners[1], 9, 0, 0, 0);
         for index: usize in 0..<2 {
             for byte: usize in 0..<4 { status[byte] = 0xFF; }
-            if (unsafe { svc5(260, spinners[index], status as *u8 as usize, 0, 0, 0) } !=
+            if (el0_wait4(spinners[index], status as []u8, 0) !=
                     spinners[index] || status[0] != 9 || status[1] != 0) {
                 boundary_fail(bs"boundary: FAIL wait4(pid) of a killed spinner answered by a sibling\n");
                 return;

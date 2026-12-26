@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* sched_setaffinity and sched_getaffinity, the affinity ABI (GitHub issue
@@ -54,7 +55,6 @@ const SIG_BLOCK: usize = 0;
 const GETCPU_SYSCALL: usize = 168;
 const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_SYSCALL: usize = 220;
-const WAIT4_SYSCALL: usize = 260;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
 const SIGTERM: usize = 15;
 const LINUX_EINVAL: usize = 0xFFFFFFFFFFFFFFEA;
@@ -333,7 +333,7 @@ fn affinity_probe() !{unsafe} {
     if (child >= AFFINITY_ERROR_FLOOR) {
         affinity_fail(bs"affinity: fork failed\n");
     }
-    if (unsafe { svc5(WAIT4_SYSCALL, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0 || status[1] != 0) {
         affinity_fail(bs"affinity: the child did not inherit cpu 0 alone\n");
     }
@@ -545,7 +545,7 @@ fn affinity_probe() !{unsafe} {
     // until the line above has been drained.
     for index: usize in 0..<4 { status[index] = 0; }
     svc5_plain(KILL_SYSCALL, spinner, SIGTERM, 0, 0, 0);
-    if (unsafe { svc5(WAIT4_SYSCALL, spinner, status as *u8 as usize, 0, 0, 0) } !=
+    if (el0_wait4(spinner, status as []u8, 0) !=
             spinner) {
         affinity_fail(bs"affinity: the spinner was not reaped\n");
     }
@@ -659,8 +659,7 @@ fn affinity_probe() !{unsafe} {
     // parent told it has no children at all, and another pid is the wrong
     // child collected. Retrying until the answer agreed hid that, so the
     // first answer is classified here instead.
-    let reaped: usize = unsafe { svc5(WAIT4_SYSCALL, peer_spinner,
-                             status as *u8 as usize, 0, 0, 0) };
+    let reaped: usize = el0_wait4(peer_spinner, status as []u8, 0);
     if (reaped == 0) {
         affinity_fail(
             bs"affinity: the peer spinner was not reaped: answered 0\n");
@@ -719,7 +718,7 @@ fn affinity_probe() !{unsafe} {
         affinity_fail(bs"affinity: narrowing another process's mask was refused\n");
     }
     for index: usize in 0..<4 { status[index] = 0; }
-    if (unsafe { svc5(WAIT4_SYSCALL, target, status as *u8 as usize, 0, 0, 0) } !=
+    if (el0_wait4(target, status as []u8, 0) !=
             target) {
         affinity_fail(bs"affinity: the remote target was not reaped\n");
     }

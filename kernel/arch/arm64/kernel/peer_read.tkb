@@ -5,6 +5,7 @@ use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
+use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* GitHub issue #533: a bounded read-only filesystem workload admitted to
@@ -330,7 +331,7 @@ fn peer_console() !{unsafe} {
     if (peer_console_order_write(bs"console order: 4 parent peer\n", peer_cpu, 4) == false) { peer_console_refused(0); }
     let mut status: [u8; 4];
     for index: usize in 0..<4 { status[index] = 255; }
-    if (unsafe { svc5(260, child, status as *u8 as usize, 0, 0, 0) } != child ||
+    if (el0_wait4(child, status as []u8, 0) != child ||
         status[0] != 0 || status[1] != 0 || status[2] != 0 || status[3] != 0) {
         peer_console_refused(0);
     }
