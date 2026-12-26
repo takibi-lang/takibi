@@ -3806,3 +3806,18 @@ QEMU +12 bytes and RPi5 -4; data, BSS, every data symbol and the start of usable
 RAM are the same. riscv32: the slides image has 584 bytes more text, for the
 offsets of the rv32 records and 23 rows of the number table (92 bytes), with the
 same data and BSS. No pool, stack, allocation class or lifetime changes. Adopted.
+
+## #2585, #1725 and #2581, the last system calls of riscv32 and its log queue (linked images)
+
+Against c58b929a8. arm64: llvm-size text of the QEMU images is 252 bytes less
+(test) and 268 less (production), for the arm of the three numbers that made a
+process; data, BSS and every data symbol are the same. On RPi5 the kernel's own
+text is 288 bytes less too, but the provisioning container, which holds the test
+disk's files, has 2110 bytes more in the production image, for the program that
+calls the three numbers. That moves the start of BSS there from 0x600000 to
+0x601000, and the 256 KiB alignment of `rp1_dma_arena` then leaves a larger gap:
+BSS +258048 bytes, and 256 KiB less usable RAM of the board's gigabytes. No symbol
+grew; the next change of a few KiB in either direction moves it again. riscv32:
+text -208 bytes in the slides and production images and +488 in the core image,
+which has the new test; data and BSS the same. No pool, stack, allocation class or
+lifetime changes. Adopted.
