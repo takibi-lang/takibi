@@ -1,5 +1,6 @@
 use "kernel/mm/page.tkb";
 use "kernel/mm/address_space.tkb";
+use "kernel/mm/process_image.tkb";
 use "kernel/mm/user_access.tkb";
 use "kernel/arch/@/kernel/user_abi_current.tkb";
 
@@ -92,13 +93,13 @@ enum UserAccessMode: u8 { Read; Write; }
 // its assembly continuation: no range survives a block, and the rerun
 // checks again.
 affine struct UserReadRange[process: usize] {
+    private root: AddressSpaceRoot;
     private address: {USER_TEXT_VA..<USER_RANGE_END as usize};
     private length: usize;
 }
 
 affine struct UserWriteRange[process: usize] {
     private root: AddressSpaceRoot;
-    private walk: AddressSpaceWalk;
     private address: {USER_TEXT_VA..<USER_RANGE_END as usize};
     private length: usize;
 }
@@ -253,7 +254,7 @@ fn user_range_check_read(
     match user_range_base(address, length) {
         UserRangeBase::Refused => { return UserReadRangeResult::Fault; }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[process] = { base, length };
+            let mut range: UserReadRange[process] = { population.root, base, length };
             return UserReadRangeResult::Ok(range);
         }
     }
@@ -272,7 +273,7 @@ fn user_range_check_write(
         UserRangeBase::Refused => { return UserWriteRangeResult::Fault; }
         UserRangeBase::Base(base) => {
             let mut range: UserWriteRange[process] =
-                { population.root, population.walk, base, length };
+                { population.root, base, length };
             return UserWriteRangeResult::Ok(range);
         }
     }
@@ -306,9 +307,10 @@ fn user_probe_boot_read_matches(address: usize, expected: borrow [const u8; 8..]
     match user_range_base(address, 8) {
         UserRangeBase::Refused => { return false; }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[0] = { base, 8 };
+            let mut range: UserReadRange[0] = { root, base, 8 };
             for index: usize in 0..<8 {
-                if (user_read_byte(range, index) != expected[index]) { return false; }
+                let (readable, value) = user_read_byte(range, index);
+                if (readable == false || value != expected[index]) { return false; }
             }
             return true;
         }
@@ -345,13 +347,7 @@ fn user_probe_root_write_byte(
         }
         UserRangeBase::Base(base) => {
             let mut range: UserWriteRange[0] =
-                { root, address_space_walk_of(root), base, 1 };
-            let index: usize = (base - USER_TEXT_VA) / PAGE_SIZE;
-            if (address_space_pte_is_cow(address_space_pte_read(root, index)) &&
-                address_space_resolve_owned_cow(owner, running, index) == false) {
-                preempt_span_end(span);
-                return UserWriteResult::Fault;
-            }
+                { root, base, 1 };
             let written: UserWriteResult = user_write_byte_in_range(range, 0, value);
             preempt_span_end(span);
             return written;
@@ -378,10 +374,10 @@ fn user_probe_root_read_byte(
             return (false, 0);
         }
         UserRangeBase::Base(base) => {
-            let mut range: UserReadRange[0] = { base, 1 };
-            let value: u8 = user_read_byte(range, 0);
+            let mut range: UserReadRange[0] = { root, base, 1 };
+            let (readable, value) = user_read_byte(range, 0);
             preempt_span_end(span);
-            return (true, value);
+            return (readable, value);
         }
     }
 }
@@ -392,29 +388,50 @@ fn user_probe_root_read_byte(
 inline fn user_read_u32_from_write_range(
         range: borrow UserWriteRange[process], offset: usize) -> (bool, u32) !{unsafe} {
     let mut read_range: UserReadRange[process] =
-        { range.address, range.length };
+        { range.root, range.address, range.length };
     return user_read_u32(read_range, offset);
 }
 
-// Only ever needed by the write side: a read never modifies a COW page,
-// so only user_write_*/copy_to_user*/user_zero_fill call this.
-private fn user_range_resolve_cow(
-        current: borrow ProcessCurrent[process, ProcessState::Running],
-        range: borrow UserWriteRange[process]) -> bool !{unsafe} {
-    if (range.length == 0) { return true; }
-    let (span_ok, first, last) =
-        user_range_leaf_table_span(range.address, range.length);
-    if (span_ok == false) { return false; }
-    let mut index: usize = first;
-    while (index <= last) {
-        let pte: usize = address_space_walk_pte(range.walk, index);
-        if (address_space_pte_is_cow(pte) &&
-            address_space_resolve_current_cow(current, range.root, index) == false) {
-            return false;
+// GitHub issue #2372: every access of the kernel to user memory. The range
+// was looked at when it was made, and since then another thread may have
+// unmapped a page of it, and a write may find a page still copy-on-write.
+// So the copy says how far it came, and the fault is handled as one from EL0
+// would be: the page is made to allow the access, or this is EFAULT. No lock
+// is held during the copy, and mmap and munmap do not wait for one.
+//
+// A copy counts a block of USER_COPY_BLOCK bytes whole, so the page that
+// faulted holds a byte of the block it stopped at. A page that allows the
+// access and faults again is being changed by another thread each time; it is
+// EFAULT after USER_COPY_RETRIES times, rather than a syscall without an end.
+//
+// Current limitations: a copy that faults may have written a part of its
+// destination, as on Linux, and no caller learns how much.
+const USER_COPY_BLOCK: usize = 64;
+const USER_COPY_RETRIES: usize = 16;
+
+private fn user_transfer(root: AddressSpaceRoot, user: usize, kernel: borrow *u8, length: usize,
+                         mode: UserAccessMode) -> bool !{unsafe} {
+    let write: bool = mode == UserAccessMode::Write;
+    let mut done: usize = 0;
+    let mut retries: usize = 0;
+    while (retries < USER_COPY_RETRIES) {
+        let at: *u8 = unsafe { (user + done) as *u8 };
+        let mut left: usize = 0;
+        if (write) {
+            left = user_access_copy(at, kernel + (done as isize), length - done);
+        } else {
+            left = user_access_copy(kernel + (done as isize), at, length - done);
         }
-        index = index + 1;
+        if (left == 0) { return true; }
+        if (left == length - done) { retries = retries + 1; } else { retries = 0; }
+        done = length - left;
+        let first: usize = (user + done - USER_TEXT_VA) / PAGE_SIZE;
+        let last: usize = (user + done + min(left, USER_COPY_BLOCK) - 1 - USER_TEXT_VA) / PAGE_SIZE;
+        for page: usize in first..<last + 1 {
+            if (process_image_user_copy_fault(root, page, write) == false) { return false; }
+        }
     }
-    return true;
+    return false;
 }
 
 // GitHub issue #954: a true result initializes the whole destination, so a
@@ -423,27 +440,24 @@ fn copy_from_user(range: borrow UserReadRange[process], destination: borrow unin
         !{unsafe}
         ensures init(destination) if (result) {
     if (destination.len > range.length) { return false; }
-    let source_base: *u8 = unsafe { range.address as *u8 };
-    let source_view = unsafe { source_base[0..<range.length as isize] };
-    let window: UserAccessWindow[0] = user_access_window_open();
-    let copied: usize = slice_copy(destination, source_view);
-    user_access_window_close(window);
-    return copied == destination.len;
+    // The compiler does not see the store of the assembly leaf. The copy
+    // writes every byte or this returns false, which promises nothing.
+    unsafe { assume_init(destination); }
+    let raw: *u8 = destination as *u8;
+    return user_transfer(range.root, range.address, raw,
+                         destination.len, UserAccessMode::Read);
 }
 
 fn copy_to_user(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], source: borrow init []const u8)
         -> UserWriteResult !{unsafe} {
     if (source.len > range.length) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let destination_base: *u8 = unsafe { range.address as *u8 };
-    let destination_view =
-        unsafe { destination_base[0..<range.length as isize] };
-    let window: UserAccessWindow[0] = user_access_window_open();
-    let copied: usize = slice_copy(destination_view, source);
-    user_access_window_close(window);
-    if (copied != source.len) { return UserWriteResult::Fault; }
-    return UserWriteResult::Written;
+    let raw: *u8 = unsafe { source as *u8 };
+    if (user_transfer(range.root, range.address, raw,
+                      source.len, UserAccessMode::Write)) {
+        return UserWriteResult::Written;
+    }
+    return UserWriteResult::Fault;
 }
 
 // Slice-and-offset variants of copy_from_user/copy_to_user for kernel-side
@@ -473,92 +487,72 @@ fn copy_to_user_span(current: borrow ProcessCurrent[process, ProcessState::Runni
     return copy_to_user(current, range, tail[0..<length]);
 }
 
-fn user_read_byte(range: borrow UserReadRange[process], offset: usize) -> u8 !{unsafe} {
-    let source_byte: *u8 = unsafe { (range.address + offset) as *u8 };
-    let window: UserAccessWindow[0] = user_access_window_open();
-    let value: u8 = *source_byte;
-    user_access_window_close(window);
-    return value;
+fn user_read_byte(range: borrow UserReadRange[process], offset: usize) -> (bool, u8) !{unsafe} {
+    if (offset >= range.length) { return (false, 0); }
+    let mut field: [u8; 1] = { 0 };
+    let read: bool = user_transfer(range.root, range.address + offset, field as *u8,
+                                   1, UserAccessMode::Read);
+    return (read, field[0]);
 }
 
 inline fn user_write_byte(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u8)
         -> UserWriteResult !{unsafe} {
-    if (offset >= range.length) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
     return user_write_byte_in_range(range, offset, value);
 }
 
-// The caller resolves COW before opening the access window. The boot
-// root-isolation fixture resolves its validated single byte separately.
 private fn user_write_byte_in_range(range: borrow UserWriteRange[process],
         offset: usize, value: u8) -> UserWriteResult !{unsafe} {
-    let window: UserAccessWindow[0] = user_access_window_open();
-    // A UserWriteRange is checked, writable user memory.
-    unsafe { *((range.address + offset) as *u8) = value; }
-    user_access_window_close(window);
-    return UserWriteResult::Written;
+    let mut field: [u8; 1] = { value };
+    return user_write_field(range, offset, field as *u8, 1);
 }
 
-// GitHub issue #2531: a word of user memory at the address that the program
-// chose, which need not be a multiple of anything: Linux copies bytes there. A
-// struct packed has alignment 1, so an access through one never traps for its
-// address: one ldr or str on AArch64, as for a plain word, and bytes on riscv32,
-// whose hardware has no misaligned access.
-//
-// Current limitations (2026-12-25). Keep this list current as call sites
-// change; a limitation that goes stale is worse than none.
-// - On riscv32 the word is not one access: another hart, or a device, could see
-//   half of a store. Nothing here is shared with one. A word that is (a futex,
-//   clear_child_tid) needs an atomic, and an aligned address: EINVAL on Linux.
-struct packed UserWord32 { value: u32; }
-struct packed UserWord64 { value: u64; }
+// `field` is a local of the caller, of `size` bytes. The program chose the
+// address, which need not be a multiple of anything (#2531): user_copy takes
+// any. An aligned 4 or 8 bytes is one store on AArch64, and 4 on riscv32, as
+// futex and the thread id words need.
+private fn user_write_field(range: borrow UserWriteRange[process], offset: usize,
+                            field: borrow *u8, size: usize) -> UserWriteResult !{unsafe} {
+    if (offset + size > range.length || offset + size < offset) { return UserWriteResult::Fault; }
+    if (user_transfer(range.root, range.address + offset, field, size, UserAccessMode::Write)) {
+        return UserWriteResult::Written;
+    }
+    return UserWriteResult::Fault;
+}
 
 fn user_write_u32(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u32)
         -> UserWriteResult !{unsafe} {
-    if (offset + 4 > range.length || offset + 4 < offset) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let window: UserAccessWindow[0] = user_access_window_open();
-    // A UserWriteRange is checked, writable user memory.
-    unsafe { ((range.address + offset) as *UserWord32).value = value; }
-    user_access_window_close(window);
-    return UserWriteResult::Written;
+    let mut field: [u32; 1] = { value };
+    return user_write_field(range, offset, field as *u32 as *u8, 4);
 }
 
 fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process], offset: usize, value: u64)
         -> UserWriteResult !{unsafe} {
-    if (offset + 8 > range.length || offset + 8 < offset) { return UserWriteResult::Fault; }
-    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let window: UserAccessWindow[0] = user_access_window_open();
-    // A UserWriteRange is checked, writable user memory.
-    unsafe { ((range.address + offset) as *UserWord64).value = value; }
-    user_access_window_close(window);
-    return UserWriteResult::Written;
+    let mut field: [u64; 1] = { value };
+    return user_write_field(range, offset, field as *u64 as *u8, 8);
 }
 
 // Issue #196: read counterparts of user_write_u32/user_write_u64, needed
 // to parse user-supplied iovec/pollfd array elements (iov_base/iov_len,
 // fd) without ever dereferencing a raw user pointer directly. Bounds
 // checked the same way as the write side; the bool result distinguishes
-// "out of range" from a genuine value of 0.
+// "out of range" and a fault from a genuine value of 0.
 fn user_read_u32(range: borrow UserReadRange[process], offset: usize) -> (bool, u32) !{unsafe} {
     if (offset + 4 > range.length || offset + 4 < offset) { return (false, 0); }
-    let field: *UserWord32 = unsafe { (range.address + offset) as *UserWord32 };
-    let window: UserAccessWindow[0] = user_access_window_open();
-    let value: u32 = field.value;
-    user_access_window_close(window);
-    return (true, value);
+    let mut field: [u32; 1] = { 0 };
+    let read: bool = user_transfer(range.root, range.address + offset, field as *u32 as *u8,
+                                   4, UserAccessMode::Read);
+    return (read, field[0]);
 }
 
 fn user_read_u64(range: borrow UserReadRange[process], offset: usize) -> (bool, u64) !{unsafe} {
     if (offset + 8 > range.length || offset + 8 < offset) { return (false, 0); }
-    let field: *UserWord64 = unsafe { (range.address + offset) as *UserWord64 };
-    let window: UserAccessWindow[0] = user_access_window_open();
-    let value: u64 = field.value;
-    user_access_window_close(window);
-    return (true, value);
+    let mut field: [u64; 1] = { 0 };
+    let read: bool = user_transfer(range.root, range.address + offset, field as *u64 as *u8,
+                                   8, UserAccessMode::Read);
+    return (read, field[0]);
 }
 
 // GitHub issue #1563: one user word (long, pointer, size_t) of the current
@@ -613,16 +607,17 @@ fn user_write_u16(current: borrow ProcessCurrent[process, ProcessState::Running]
 
 fn user_zero_fill(current: borrow ProcessCurrent[process, ProcessState::Running],
         range: borrow UserWriteRange[process]) -> UserWriteResult !{unsafe} {
-    if (user_range_resolve_cow(current, range) == false) { return UserWriteResult::Fault; }
-    let base: *u8 = unsafe { range.address as *u8 };
-    let mut index: usize = 0;
-    let window: UserAccessWindow[0] = user_access_window_open();
-    while (index < range.length) {
-        // As user_write_u32, with index inside the range.
-        unsafe { *(base + (index as isize)) = 0; }
-        index = index + 1;
+    let mut zeros: [u8; 256];
+    zero_fill(zeros as []u8);
+    let mut done: usize = 0;
+    while (done < range.length) {
+        let piece: usize = min(range.length - done, 256);
+        if (user_transfer(range.root, range.address + done, zeros as *u8,
+                          piece, UserAccessMode::Write) == false) {
+            return UserWriteResult::Fault;
+        }
+        done = done + piece;
     }
-    user_access_window_close(window);
     return UserWriteResult::Written;
 }
 
@@ -648,7 +643,10 @@ private fn user_range_reprotect(root: AddressSpaceRoot, first_leaf_table: usize,
 inline fn user_current_range_reprotect(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         first_leaf_table: usize, last_leaf_table: usize, protection: UserProtection) !{unsafe} {
-    user_range_reprotect(kernel_process_current_root(current), first_leaf_table, last_leaf_table, protection);
+    let mut root: AddressSpaceRoot = kernel_process_current_root(current);
+    let held = address_space_hold(root);
+    user_range_reprotect(root, first_leaf_table, last_leaf_table, protection);
+    address_space_hold_end(held);
 }
 
 // Boot-time negative-test coverage for issue #174: overflow, cross-page,
@@ -747,6 +745,21 @@ fn user_memory_boundary_probe_run(base: usize,
     user_range_reprotect(root, base, base,
                          UserProtection::RwXn);
     if (user_range_probe_write(root, data_va, 8) == false) { ok = false; }
+
+    // GitHub issue #2372: the page goes away, or stops allowing the access,
+    // after the check. The copy meets the fault and says so, and the kernel
+    // goes on. The first 64 bytes of the crossing copy are there.
+    let mut bytes: [u8; 128];
+    zero_fill(bytes as []u8);
+    let crossing: usize = data_va + PAGE_SIZE - 64;
+    if (user_transfer(root, crossing, bytes as *u8, 64, UserAccessMode::Read) == false) { ok = false; }
+    if (user_transfer(root, crossing, bytes as *u8, 128, UserAccessMode::Read)) { ok = false; }
+    if (user_transfer(root, crossing + 61, bytes as *u8, 7, UserAccessMode::Write)) { ok = false; }
+    if (user_transfer(root, text_va, bytes as *u8, 1, UserAccessMode::Write)) { ok = false; }
+    bytes[0] = 0x5A;
+    if (user_transfer(root, data_va + 5, bytes as *u8, 1, UserAccessMode::Write) == false) { ok = false; }
+    if (user_transfer(root, data_va + 4, bytes as *u8, 3, UserAccessMode::Read) == false) { ok = false; }
+    if (bytes[0] != 0 || bytes[1] != 0x5A || bytes[2] != 0) { ok = false; }
 
     user_pte_clear(base);
     user_pte_clear(base + 2);

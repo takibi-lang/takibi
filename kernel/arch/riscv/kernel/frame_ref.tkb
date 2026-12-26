@@ -131,7 +131,7 @@ private fn frame_word(frame: borrow FrameRef[process, level], offset: usize) -> 
     return *word;
 }
 
-private fn frame_word_set(frame: borrow FrameRef[process, ExceptionLevel::El0], offset: usize, value: usize)
+private fn frame_word_set(frame: borrow FrameRef[process, level], offset: usize, value: usize)
         !{unsafe} {
     // A FrameRef is the right to its saved frame; the callers' offsets are
     // those of the frame's words.
@@ -214,6 +214,12 @@ fn frame_sepc(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
 
 fn frame_sepc_set(frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize) !{unsafe} {
     frame_word_set(frame, offsetof(TrapFrame, sepc), value);
+}
+
+// GitHub issue #2372: a page fault of user_copy goes on at its end, which
+// reports to its caller how much was copied. Nothing else moves a frame of S.
+fn frame_user_copy_give_up(frame: borrow FrameRef[process, ExceptionLevel::El1], end: usize) !{unsafe} {
+    frame_word_set(frame, offsetof(TrapFrame, sepc), end);
 }
 
 fn frame_sstatus(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {

@@ -170,8 +170,9 @@ private fn fbdev_palette(current: borrow ProcessCurrent[process, ProcessState::R
             UserReadRangeResult::Ok(range) => {
                 for entry: usize in 0..<FB_PALETTE_ENTRIES {
                     if (entry < count) {
-                        colours[entry] = (colours[entry] << 8)
-                            | (user_read_byte(range, 2 * entry + 1) as u32);
+                        let (read, level) = user_read_byte(range, 2 * entry + 1);
+                        if (read == false) { return FramebufferIoctl::Fault; }
+                        colours[entry] = (colours[entry] << 8) | (level as u32);
                     }
                 }
             }

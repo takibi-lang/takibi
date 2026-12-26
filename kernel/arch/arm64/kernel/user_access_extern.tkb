@@ -3,7 +3,9 @@
 // its own so kernel/mm/user_access.tkb, the portable window, and
 // kernel/init/boot_prologue.tkb can both use it without a second extern
 // declaration. user_access_open/close are called only from
-// kernel/mm/user_access.tkb (scripts/allowed_callers.tsv).
+// kernel/mm/user_access.tkb (scripts/allowed_callers.tsv), and so is
+// user_copy. A user address that faults between user_copy_start
+// and user_copy_fault resumes at the second (kernel_ddb_sync_dispatch).
 extern fn user_access_pan_enable_asm() -> usize;
 // Safe for every caller: it only takes access to user memory away.
 inline fn user_access_pan_enable() -> usize !{unsafe} {
@@ -11,3 +13,6 @@ inline fn user_access_pan_enable() -> usize !{unsafe} {
 }
 extern fn user_access_open();
 extern fn user_access_close();
+extern fn user_copy(destination: borrow *u8, source: borrow *u8, length: usize) -> usize !{unsafe};
+extern symbol user_copy_start;
+extern symbol user_copy_fault;

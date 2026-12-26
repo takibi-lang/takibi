@@ -214,8 +214,10 @@ such owner, and naming one is an error.
 2. `copy_from_user` and `copy_from_user_span` (`kernel/mm/user_memory.tkb`):
    `ensures init(destination[offset..<offset + length]) if (result)`.
    prlimit64's set path then reads `rlimit_buffer` on success without a
-   fill. The callee proof goes through `slice_copy`'s built-in contract and
-   `return copied == destination.len`.
+   fill. Since #2372 the bytes are stored by the assembly leaf `user_copy`,
+   which the compiler does not see into, so `copy_from_user` states it with
+   `unsafe { assume_init(destination) }`; the leaf returns 0 only after the
+   last byte.
 3. path_buffer: `kernel_syscall_path_name` ensures
    `init(syscall_scratch[slot.index].path_buffer)` (its zero_fill stays: the
    NUL tail is wanted), and `syscall_path_view_here` requires it. Its

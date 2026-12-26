@@ -452,6 +452,14 @@ check_model AsidRollover Safety 4 \
     atprepare:CInitAtPrepare:NoStop:violated \
     twoholds:CInitTwoHolds:OwnTranslations:ok
 
+# GitHub issue #2372: two threads touch, write, unmap and map one page. The
+# bounds are the lengths of TLC's traces.
+check_model SharedAddressSpace Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    nolock:CInitNoLock:LastWriteOk:violated:8 \
+    norecheck:CInitNoRecheck:MappedOk:violated:10 \
+    freefirst:CInitFreeFirst:TlbOk:violated:7
+
 # GitHub issue #641: the Busy/Partial retry, any initiator. Liveness is
 # TLC's; Apalache's shallow run checks Safety, which only failstop breaks.
 check_model WorldStopRetry Safety 4 \

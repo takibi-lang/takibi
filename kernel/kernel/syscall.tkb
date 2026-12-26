@@ -1773,9 +1773,10 @@ fn syscall_madvise_known(advice: usize) -> bool {
 // region, the brk heap, the stack. Image pages are file-backed, and
 // MADV_DONTNEED on them would re-read the file on Linux, which this kernel
 // cannot; it leaves them.
-fn syscall_madvise_anonymous(root: AddressSpaceRoot, index: usize) -> bool !{unsafe} {
+private fn syscall_madvise_anonymous(held: borrow AddressSpaceMapsHeld, root: AddressSpaceRoot,
+                                     index: usize) -> bool !{unsafe} {
     if (mmap_region_contains(index)) {
-        match mmap_region_find(root, index) {
+        match mmap_region_find(held, root, index) {
             VmaFound::Free => { return false; }
             VmaFound::Map(map) => { return map.source == VmaSource::Zero; }
         }
@@ -1826,30 +1827,39 @@ fn syscall_madvise(current_authority: borrow ProcessCurrent[current_process, Pro
     }
     let dontneed: bool = advice == LINUX_MADV_DONTNEED ||
                          advice == LINUX_MADV_DONTNEED_LOCKED;
+    let held = address_space_hold(root_space);
+    let answer: usize = syscall_madvise_held(held, current_authority, root_space, dontneed, first, last);
+    address_space_hold_end(held);
+    return SyscallAction::Resume(answer);
+}
+
+private fn syscall_madvise_held(held: borrow AddressSpaceMapsHeld,
+        current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
+        root_space: AddressSpaceRoot, dontneed: bool, first: usize, last: usize) -> usize !{unsafe} {
     let mut unmapped: bool = false;
     let mut index: usize = first;
     while (index <= last) {
         let pte: usize = address_space_pte_read(root_space, index);
         if (pte == 0) {
-            match mmap_region_find(root_space, index) {
+            match mmap_region_find(held, root_space, index) {
                 VmaFound::Free => { unmapped = true; }
                 VmaFound::Map(_) => {}
             }
         } else if (dontneed && address_space_pte_is_shared(pte) == false &&
-                   syscall_madvise_anonymous(root_space, index)) {
+                   syscall_madvise_anonymous(held, root_space, index)) {
             // A shared page keeps its bytes: on Linux the next touch finds
             // them again in the shared object.
             if (mmap_region_contains(index)) {
                 // Untouched again: the next touch maps a zeroed page.
                 address_space_pte_clear(root_space, index);
             } else if (address_space_replace_with_zero(current_authority, index) == false) {
-                return SyscallAction::Resume(LINUX_ENOMEM);
+                return LINUX_ENOMEM;
             }
         }
         index = index + 1;
     }
-    if (unmapped) { return SyscallAction::Resume(LINUX_ENOMEM); }
-    return SyscallAction::Resume(0);
+    if (unmapped) { return LINUX_ENOMEM; }
+    return 0;
 }
 
 // GitHub issue #1147: getrusage(2). This kernel accounts no faults, I/O or
@@ -3373,7 +3383,8 @@ private fn syscall_copy_user_string(
                 for offset: usize in 0..<length {
                     let index: usize = copied + offset;
                     if (index < SYSCALL_PATH_MAX) {
-                        let value: u8 = user_read_byte(range, offset);
+                        let (read, value) = user_read_byte(range, offset);
+                        if (read == false) { return SyscallUserStringResult::Fault; }
                         buffer[index] = value;
                         if (value == 0) { return SyscallUserStringResult::Terminated(index); }
                     }
@@ -6744,19 +6755,17 @@ fn syscall_terminal_ioctl(current_authority: borrow ProcessCurrent[current_proce
                                     TERMINAL_TERMIOS_BYTES) {
             UserWriteRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
             UserWriteRangeResult::Ok(range) => {
+                let mut settings: [u8; TERMINAL_TERMIOS_BYTES];
                 let guard = process_run_lock();
                 for index: usize in 0..<TERMINAL_TERMIOS_BYTES {
-                    match user_write_byte(current_authority, range, index, terminal_settings_read_byte(guard, index)) {
-                        UserWriteResult::Fault => {
-                            process_run_unlock(guard);
-                            return SyscallAction::Resume(LINUX_EFAULT);
-                        }
-                        UserWriteResult::Written => {}
-                    }
+                    settings[index] = terminal_settings_read_byte(guard, index);
                 }
                 workload_settings_wake_ioctl_served(guard, command);
                 process_run_unlock(guard);
-                return SyscallAction::Resume(0);
+                match copy_to_user(current_authority, range, settings as []const u8) {
+                    UserWriteResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
+                    UserWriteResult::Written => { return SyscallAction::Resume(0); }
+                }
             }
         }
     }
@@ -6768,8 +6777,8 @@ fn syscall_terminal_ioctl(current_authority: borrow ProcessCurrent[current_proce
                                TERMINAL_TERMIOS_BYTES) {
         UserReadRangeResult::Fault => { return SyscallAction::Resume(LINUX_EFAULT); }
         UserReadRangeResult::Ok(range) => {
-            for index: usize in 0..<TERMINAL_TERMIOS_BYTES {
-                settings[index] = user_read_byte(range, index);
+            if (copy_from_user(range, settings as []u8) == false) {
+                return SyscallAction::Resume(LINUX_EFAULT);
             }
         }
     }
@@ -6825,6 +6834,38 @@ private fn syscall_terminal_ppoll_probe() -> bool {
     return matches;
 }
 
+// The input of a terminal leaves the ring this many bytes at a time, and
+// the reader's memory is written between, with no lock held: a write that
+// faults needs the address space's (#2372). Two readers of one line longer
+// than this may each get a part of it.
+const TERMINAL_READ_CHUNK: usize = 256;
+
+struct TerminalChunk {
+    count: usize;
+    // The read goes on after these bytes.
+    more: bool;
+}
+
+private fn syscall_terminal_chunk(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        bytes: borrow [u8; TERMINAL_READ_CHUNK..], wanted: usize) -> TerminalChunk {
+    let canonical: bool = terminal_is_canonical(guard);
+    let mut chunk: TerminalChunk = { 0, true };
+    for index: usize in 0..<TERMINAL_READ_CHUNK {
+        if (index >= wanted || terminal_rx_pending(guard) == false) { chunk.more = false; }
+        if (chunk.more == false) { break; }
+        match terminal_rx_read(guard) {
+            UartRxReadResult::EndFile => { chunk.more = false; }
+            UartRxReadResult::Byte(pair) => {
+                let (value, end) = pair;
+                bytes[index] = value;
+                chunk.count = index + 1;
+                if (end || canonical == false) { chunk.more = false; }
+            }
+        }
+    }
+    return chunk;
+}
+
 fn syscall_read_uart(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], address: usize, requested: usize) -> SyscallIoResult {
     if (requested == 0) { return SyscallIoResult::Transferred(0); }
     match user_range_check_write(current_authority, address, requested) {
@@ -6862,30 +6903,29 @@ fn syscall_read_uart(current_authority: borrow ProcessCurrent[current_process, P
                 }
                 return SyscallIoResult::InterruptWait;
             }
-            let canonical: bool = terminal_is_canonical(guard);
-            let mut transferred: usize = 0;
-            let mut reading: bool = true;
-            for index: usize in 0..<KERNEL_UART_RX_CAPACITY {
-                if (reading && index < requested && terminal_rx_pending(guard)) {
-                    match terminal_rx_read(guard) {
-                        UartRxReadResult::EndFile => { reading = false; }
-                        UartRxReadResult::Byte(pair) => {
-                            let (value, end) = pair;
-                            match user_write_byte(current_authority, range, index, value) {
-                                UserWriteResult::Fault => {
-                                    process_run_unlock(guard);
-                                    return SyscallIoResult::Errno(LINUX_EFAULT);
-                                }
-                                UserWriteResult::Written => {}
-                            }
-                            transferred = transferred + 1;
-                            if (end || canonical == false) { reading = false; }
-                        }
-                    }
-                }
-            }
+            let mut bytes: [u8; TERMINAL_READ_CHUNK];
+            zero_fill(bytes as []u8);
+            let mut chunk: TerminalChunk =
+                syscall_terminal_chunk(guard, bytes as [u8; TERMINAL_READ_CHUNK..], requested);
             terminal_input_flow_refresh(guard);
             process_run_unlock(guard);
+            let mut transferred: usize = 0;
+            while (true) {
+                for index: usize in 0..<TERMINAL_READ_CHUNK {
+                    if (index >= chunk.count) { break; }
+                    match user_write_byte(current_authority, range, transferred + index, bytes[index]) {
+                        UserWriteResult::Fault => { return SyscallIoResult::Errno(LINUX_EFAULT); }
+                        UserWriteResult::Written => {}
+                    }
+                }
+                transferred = transferred + chunk.count;
+                if (chunk.more == false) { break; }
+                let again = process_run_lock();
+                chunk = syscall_terminal_chunk(again, bytes as [u8; TERMINAL_READ_CHUNK..],
+                                               requested - transferred);
+                terminal_input_flow_refresh(again);
+                process_run_unlock(again);
+            }
             // GitHub issue #830: the reader that drained the ring sends the
             // START itself, on whichever core it runs, as a termios change
             // does; no core polls for it.
@@ -14525,11 +14565,13 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // (the mmap region is apart from it), so any break inside it is
         // granted; one outside is refused and the old break returned.
         let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
+        let held = address_space_hold(root_space);
         let mut heap: ProcessImageHeap = process_image_heap(root_space);
         if (x0 != 0 && x0 >= heap.start && x0 <= heap.limit) {
             heap.current = x0;
             process_image_set_heap(root_space, heap);
         }
+        address_space_hold_end(held);
         return syscall_finish_current(frame, SyscallAction::Resume(heap.current), current_authority);
     }
     if (number == AARCH64_NR_MMAP) {
@@ -15554,9 +15596,9 @@ private fn syscall_exec_string_length(
                 for offset: usize in 0..<length {
                     if (counted == room) { return SyscallExecLength::Errno(LINUX_E2BIG); }
                     counted = counted + 1;
-                    if (user_read_byte(range, offset) == 0) {
-                        return SyscallExecLength::Length(counted);
-                    }
+                    let (read, value) = user_read_byte(range, offset);
+                    if (read == false) { return SyscallExecLength::Errno(LINUX_EFAULT); }
+                    if (value == 0) { return SyscallExecLength::Length(counted); }
                 }
             }
         }

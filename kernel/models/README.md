@@ -550,8 +550,8 @@ translation hardware and slot reuse are outside its state space.
 | Action | Kernel functions | What it abstracts | Dropped | Reviewed |
 | --- | --- | --- | --- | --- |
 | `Begin` | `kernel_process_clone_begin` | the constructing child becomes current while the clone CPU retains the parent stack | the Restart arm (#2401) -- irrelevant to `WalkRootLive`: it creates no child and releases no stack; other clone resources -- irrelevant to `WalkRootLive`: these do not release the parent stack claim | `ea461ee72e7a` |
-| `WalkLeaf` | `process_image_clone_vm_begin_constructing`, `process_image_clone_vm_begin` | a representative source PTE observation through the borrowed parent walk authority | leaf descriptors and counts -- irrelevant to `WalkRootLive`: the modeled lifetime depends on the parent root identity and admission | `2662ff77a683` |
-| `EndWalk` | `process_image_clone_vm_begin_constructing` | success or failure leaves the parent walk before the caller installs or rolls back the child | a lookup that fails before minting the authority -- irrelevant to `WalkRootLive`: it makes no source observation and leaves no authority behind | `3318bb165001` |
+| `WalkLeaf` | `process_image_clone_vm_begin_constructing`, `process_image_clone_vm_begin` | a representative source PTE observation through the borrowed parent walk authority | leaf descriptors and counts -- irrelevant to `WalkRootLive`: the modeled lifetime depends on the parent root identity and admission | `5e077799167f` |
+| `EndWalk` | `process_image_clone_vm_begin_constructing` | success or failure leaves the parent walk before the caller installs or rolls back the child | a lookup that fails before minting the authority -- irrelevant to `WalkRootLive`: it makes no source observation and leaves no authority behind | `8ba747fec0bb` |
 | `Install` | `kernel_process_clone_context_install` | the child installs its frame and the suspended parent becomes Ready while the claim is retained | the frame bytes -- irrelevant to `WalkRootLive`: frame contents do not release the stack claim | `4cf39abdb662` |
 | `Rollback` | `kernel_process_clone_rollback` | the clone CPU restores its parent after ending the walk | child resource cleanup -- irrelevant to `WalkRootLive`: it does not retire the parent's root | `5e326e60ff2d` |
 | `LeaveCloneStack`, `HandoffParent` | `kernel_process_stack_switch_complete`, `kernel_process_stack_switch_claim` | a physical stack handoff releases the outgoing claim and installs the selected stack | alternative interruption and handoff routes -- modelled elsewhere: `StackOwnership.SwitchComplete` | `f58f3bf91848` |
@@ -1316,6 +1316,44 @@ exist only in the faulty variants.
 | `Commit` | `address_space_commit_held`, `address_space_install_here`, `asid_install_begin`, `asid_install_end`, `asid_assign_locked`, `asid_rollover`, `asid_is_kept` | the compare, the assignment with its rollover, the record and the register write are one hold | the backing's own copy of the number, written after the hold -- irrelevant to `OwnTranslations`: only the core that holds the process reads it, and a rollover in between makes its stamp old | `36ae1869773d` |
 | `Leave` | `address_space_activate_held` | the kernel's root is installed and the record stays | that the kernel's root has a number of its own -- irrelevant to `OwnNumbers`: number 1 is never given out | `2d5d8e7f8247` |
 
+## SharedAddressSpace.tla -- two threads on one page (#2372)
+
+The threads of a process run on several cores with one address space. Each
+may touch a page, write it, unmap it and map it again at any time, and a user
+access takes no lock: it goes by the TLB of its core. The maps lock covers
+the table of maps and the descriptors, for one hold at a time.
+
+One page, two threads, three frames. The page starts copy-on-write, its frame
+shared with another address space. What a touch maps is prepared before the
+lock is taken, as a file's page is; an anonymous page is prepared under it,
+which is the same with fewer interleavings. `Safety` is `TlbOk` (no TLB names a
+free frame), `MappedOk` (no descriptor without a map), `LastWriteOk` (the page
+holds the last write) and `NoLeak` (every frame's users are counted).
+
+- `fixed` holds `Safety`.
+- `nolock`: the same steps without the lock. A copy-on-write copy replaces a
+  page the other thread has written since; violates `LastWriteOk`.
+- `norecheck`: the page a touch prepared is installed without a second look;
+  violates `MappedOk`.
+- `freefirst`: munmap gives the frame back before the TLBs are invalidated;
+  violates `TlbOk`.
+
+The model has the descriptor empty between `CowBreak` and `CowMake`, so the
+other thread faults on a page that is mapped. The handler finds it there again
+under the lock and takes the access again.
+
+Left out: the page tables above the leaf, which the address space keeps until
+its end; the barriers of the invalidation; a page that stays the only user's
+and is made writable in place, which is a change with no new frame.
+
+| Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
+| --- | --- | --- | --- | --- |
+| `FaultMissing` | `mmap_region_file_page_in` | the frame is taken and filled with no lock held | the bytes of the file -- irrelevant to `LastWriteOk`: they stand for the zero the model fills in | `56be90d1a5d9` |
+| `Install` | `mmap_region_file_page_in`, `mmap_region_fault_in`, `process_image_user_copy_fault`, `address_space_hold` | one hold looks at the map and the descriptor and installs the page or gives it back | the stack, which grows by several pages in one hold -- irrelevant to `MappedOk`: each is looked at and installed as this one | `780c15fac284` |
+| `CowCopy`, `CowBreak`, `CowInvalidate`, `CowMake` | `address_space_resolve_current_cow`, `address_space_make_writable`, `address_space_resolve_cow` | the copy, the empty descriptor, the invalidation and the new descriptor are inside one hold | the frame that has no other user left and is made writable where it is -- irrelevant to `NoLeak`: no frame changes hands | `a1e89d55f279` |
+| `UnmapClear`, `UnmapInvalidate`, `UnmapFree`, `UnmapDone` | `mmap_region_unmap`, `mmap_region_unmap_held`, `mmap_region_clear_pages`, `address_space_hold_end` | the map goes, then the descriptor, then the TLB entries, then the frame, in one hold | that a range has many pages -- irrelevant to `TlbOk`: each goes through the same steps | `e643f097834e` |
+| `MapAgain` | `mmap_region_take`, `mmap_region_take_held` | the map is made in one hold | a fixed mapping over an old one, which clears the old pages in the same hold -- modelled elsewhere: `UnmapClear` | `bc06da9be04d` |
+
 ## WorldStopRetry.tla -- the Busy/Partial retry, any initiator (#641)
 
 The retry slice of the world-stop protocol. Any of three CPUs may need a
@@ -1976,8 +2014,8 @@ readers and signals.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `2aa8647fe63b` |
-| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `d5fdfd73b629` |
+| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `70aa08c4a244` |
+| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `4af5a1bb6f17` |
 | `PublishBlocked` | `kernel_syscall_block_choose`, `kernel_process_block_ext2_poll_reader`, `kernel_process_block_current`, `kernel_process_block_would_miss` | Rewind, recheck the mutation and publish Blocked under the run lock that also takes this CPU's next Ready process | Address-space activation and stack handoff -- irrelevant to `WriterFinishes`: a failed reservation retries the syscall, as TryEnter | `9f51c0b58c55` |
 | `Schedule` | `kernel_process_next_ready` | An idle CPU starts a Ready process | Affinity to other CPUs -- irrelevant to `WriterFinishes`: the model has one CPU and pins both processes to it | `92158cdd726c` |
 | `Release` | `kernel_ext2_mutation_give` | End the mutation before waking its waiters | The drained mutation's filesystem work -- irrelevant to `WriterFinishes`: it precedes the release | `690e637d392f` |

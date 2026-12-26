@@ -149,8 +149,10 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
             match user_range_check_read(probe_current, address + 64, 2) {
                 UserReadRangeResult::Fault => { ok = false; }
                 UserReadRangeResult::Ok(range) => {
-                    if (user_read_byte(range, 0) != 0x61 ||
-                        user_read_byte(range, 1) != 0x62) { ok = false; }
+                    let (first_read, first) = user_read_byte(range, 0);
+                    let (second_read, second) = user_read_byte(range, 1);
+                    if (first_read == false || second_read == false ||
+                        first != 0x61 || second != 0x62) { ok = false; }
                 }
             }
             process_current_end(probe_current);
@@ -278,7 +280,8 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
             match user_range_check_read(probe_current, oldact_va, 1) {
                 UserReadRangeResult::Fault => { ok = false; }
                 UserReadRangeResult::Ok(range) => {
-                    if (user_read_byte(range, 0) != 0) { ok = false; }
+                    let (read, value) = user_read_byte(range, 0);
+                    if (read == false || value != 0) { ok = false; }
                 }
             }
             process_current_end(probe_current);

@@ -995,6 +995,20 @@ it moved off IntrusivePool; restoring them found two more nestings, a TCP
 pin-cost loop whose last-pin free re-took the pool it held and the PMU
 interrupt reading the pid (process pool, 40) under the profile buffer (90).
 
+The maps lock of an address space (`address_space_hold`,
+`kernel/mm/address_space.tkb`, #2372) covers its table of maps, its program
+break and its user descriptors, as Linux's `mmap_lock` with the page-table
+locks. It is a rank-30 lock of the unmasked class with a preemption span, so
+nothing in a hold waits: a file's page is read before the hold that installs
+it. A user copy takes no lock and takes this one when it faults, whatever
+rank-20 or rank-30 lock its caller has; under a masking lock (the run lock, a
+pool) a user copy does not compile. fork holds the parent's for the walk of
+its page table, and munmap for its whole range, so another thread's fault
+waits that long. `kernel/models/SharedAddressSpace.tla` is the model.
+Not enforced: exec, exit and the boot probes change descriptors without the
+hold, because nobody else has the address space then, and the functions that
+write a descriptor take no proof of it.
+
 Ranks catch a nesting only through resolved direct calls; the order between
 unranked convention layers above is still held by how the functions happen to
 be written. `linux_user/intrusive_pool/pool_lock_check.tkb`

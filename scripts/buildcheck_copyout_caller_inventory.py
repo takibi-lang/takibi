@@ -15,14 +15,14 @@ It also checks the scalar-writer sentence "The normal QEMU and RPi5 call
 graphs agree on N direct edges into `w1`, ... and `wk`, with no
 function-value references to these entries": both graphs must hold the
 same set of N deduplicated (caller, writer) edges and no value reference
-to any named writer (#203). The window sentences "agree on all N direct
-`user_access_window_open` and `user_access_window_close` callers, with no
-function-value references to either entry. M callers read userspace. The
-K writers are `w1`, ... and `wk`." must match too: each graph gives both
-entries the same N callers, the named writers are K of them, the other M
-are the readers, and no value reference exists. A named writer must be a
-copy-out entry or a named scalar writer, and no such writer may be left
-among the readers (#203).
+to any named writer (#203). The access sentences "agree on all N direct
+`user_transfer` callers, with no function-value references to it. M callers
+read userspace. The K writers are `w1`, ... and `wk`." must match too: each graph gives the entry N callers, the named writers are
+K of them, the other M are the readers, and no value reference exists. A
+named writer must be a copy-out entry, a named scalar writer or the field
+store under them, and no such writer may be left among the readers (#203,
+#2372). scripts/allowed_callers.tsv holds the window and the copy leaf under
+it to one caller each.
 
 Boundary: function names and direct edges only. Branches within a function,
 the dated physical call-site tally, provenance, aliasing and initialization
@@ -31,9 +31,8 @@ are outside it. The tally sentence must keep its date and commit.
 Controls: a stale outer name in the prose, a direct edge moved to the outer
 function, a dropped caller, a changed tally date, an added scalar-writer
 edge, a function-value reference to a writer, a target-only edge and a
-changed edge count must each fail, as must a new window caller, a window
-caller on one entry only, a window value reference, a dropped named writer
-and a changed reader count.
+changed edge count must each fail, as must a new caller of the transfer, a
+value reference to it, a dropped named writer and a changed reader count.
 """
 
 import re
@@ -50,12 +49,12 @@ TALLY = ("The 2026-12-03 audit of the normal QEMU and RPi5 builds at "
 SCALAR = re.compile(r"call graphs agree on (\d+) direct edges into\s+(.*?),"
                     r"\s+with no\s+function-value references to these "
                     r"entries\.", re.S)
-WINDOW = re.compile(r"agree on all (\w+) direct\s+`user_access_window_open` "
-                    r"and `user_access_window_close` callers, with\s+no "
-                    r"function-value references to either entry\.\s+"
+WINDOW = re.compile(r"agree on all (\w+) direct\s+`user_transfer` callers, "
+                    r"with\s+no function-value references to it\.\s+"
                     r"(\w+) callers read userspace\.\s+The (\w+) writers "
                     r"are (.*?)\. ", re.S)
-WINDOW_ENTRIES = ("user_access_window_open", "user_access_window_close")
+WINDOW_ENTRY = "user_transfer"
+FIELD_STORE = "user_write_field"
 WORDS = {w: i for i, w in enumerate(
     "zero one two three four five six seven eight nine ten eleven "
     "twelve".split())}
@@ -113,39 +112,35 @@ def scalar_problems(text, tables):
 def window_problems(text, tables):
     match = WINDOW.search(text)
     if not match:
-        return [f"{DOC}: no user access window caller sentences"]
+        return [f"{DOC}: no user_transfer caller sentences"]
     total, readers, count = (WORDS.get(match.group(i).lower(), -1)
                              for i in (1, 2, 3))
     writers = set(re.findall(r"`(\w+)`", match.group(4)))
     errors = []
     if len(writers) != count or readers + count != total:
-        errors.append(f"{DOC}: window counts {total}, {readers} readers and "
+        errors.append(f"{DOC}: user_transfer counts {total}, {readers} readers and "
                       f"{count} writers ({len(writers)} named) disagree")
     try:
-        known = set(ENTRIES) | scalar_writers(text)[1]
+        known = set(ENTRIES) | {FIELD_STORE} | scalar_writers(text)[1]
     except ValueError as error:
         return errors + [str(error)]
     for name in sorted(writers - known):
-        errors.append(f"{DOC}: window writer {name} is neither a copy-out "
+        errors.append(f"{DOC}: writer {name} is neither a copy-out "
                       f"entry nor a named scalar writer")
     for label, rows in tables.items():
-        sets = [compiled_callees(rows, e) for e in WINDOW_ENTRIES]
-        for name in sorted((sets[0] - writers) & known):
-            errors.append(f"{label}: writer {name} opens the window but is "
-                          f"not among {DOC}'s window writers")
-        if sets[0] != sets[1]:
-            errors.append(f"{label}: window open and close callers differ: "
-                          f"{sorted(sets[0] ^ sets[1])}")
-        for entry, have in zip(WINDOW_ENTRIES, sets):
-            if len(have) != total:
-                errors.append(f"{label}: {len(have)} direct callers of "
-                              f"{entry}; {DOC} states {total}")
-            for name in sorted(writers - have):
-                errors.append(f"{label}: named writer {name} does not call "
-                              f"{entry}")
+        have = compiled_callees(rows, WINDOW_ENTRY)
+        for name in sorted((have - writers) & known):
+            errors.append(f"{label}: writer {name} calls {WINDOW_ENTRY} but "
+                          f"is not among {DOC}'s writers")
+        if len(have) != total:
+            errors.append(f"{label}: {len(have)} direct callers of "
+                          f"{WINDOW_ENTRY}; {DOC} states {total}")
+        for name in sorted(writers - have):
+            errors.append(f"{label}: named writer {name} does not call "
+                          f"{WINDOW_ENTRY}")
         for row in rows:
             for e in row["values"]:
-                if callee_name(e) in WINDOW_ENTRIES:
+                if callee_name(e) == WINDOW_ENTRY:
                     errors.append(f"{label}: {row['name']} takes the value "
                                   f"of {callee_name(e)}")
     return errors
@@ -200,8 +195,8 @@ def scalar_edge(rows, field="callees"):
             if row["name"] == "syscall_uname_with" else row for row in rows]
 
 
-def window_edge(rows, entries=WINDOW_ENTRIES, field="callees"):
-    return [dict(row, **{field: row[field] + [f"{e}@-" for e in entries]})
+def window_edge(rows, field="callees"):
+    return [dict(row, **{field: row[field] + [f"{WINDOW_ENTRY}@-"]})
             if row["name"] == "syscall_uname_with" else row for row in rows]
 
 
@@ -242,23 +237,19 @@ def main(argv):
             (re.sub(r"agree on (\d+) direct",
                     lambda m: "agree on %d direct" % (int(m.group(1)) - 1),
                     text, count=1), tables),
-        "new window caller":
+        "new transfer caller":
             (text, {k: window_edge(v) for k, v in tables.items()}),
-        "window caller on one entry only":
-            (text, {k: window_edge(v, WINDOW_ENTRIES[:1])
-                    for k, v in tables.items()}),
-        "window value reference":
+        "transfer value reference":
             (text, {k: window_edge(v, field="values")
                     for k, v in tables.items()}),
-        "dropped named window writer":
-            (text.replace("`user_write_u64` and `user_zero_fill`. The "
-                          "compiler", "`user_zero_fill`. The compiler"),
-             tables),
-        "reader named as a window writer":
-            (text.replace("The five writers are `copy_to_user`,",
-                          "The five writers are `copy_from_user`,"), tables),
-        "changed window reader count":
-            (text.replace("Four callers read", "Three callers read"), tables),
+        "dropped named writer":
+            (text.replace("`user_write_field` and `user_zero_fill`. The "
+                          "scalar", "`user_zero_fill`. The scalar"), tables),
+        "reader named as a writer":
+            (text.replace("The three writers are `copy_to_user`,",
+                          "The three writers are `copy_from_user`,"), tables),
+        "changed reader count":
+            (text.replace("Five callers read", "Four callers read"), tables),
     }
     failed = [label for label, (doc, graphs) in controls.items()
               if stale == text and label == "stale outer caller name"
@@ -272,7 +263,7 @@ def main(argv):
     edges, _ = scalar_writers(text)
     report_pass("copyout-caller-inventory",
                 f"{callers} documented direct callers, {edges} scalar-"
-                f"writer edges and the window callers match both compiled "
+                f"writer edges and the user_transfer callers match both compiled "
                 f"graphs; {len(controls)} "
                 f"controls rejected",
                 callers=callers, scalar_edges=edges, controls=len(controls))

@@ -621,10 +621,8 @@ ref	kernel/mm/page.tkb	user_pte_physical	fn	kernel/arch/arm64/mm/user_pte.tkb
 ref	kernel/mm/process_image.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/mm/process_image.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
 ref	kernel/mm/process_image.tkb	user_range_leaf_table_span	fn	kernel/mm/user_memory.tkb
-ref	kernel/mm/user_memory.tkb	MmapRegionPopulation	type	kernel/mm/process_image.tkb
 ref	kernel/mm/user_memory.tkb	USER_TEXT_VA	const	kernel/platform/qemu/mmu_layout.tkb
 ref	kernel/mm/user_memory.tkb	USER_TEXT_VA	const	kernel/platform/rpi5/mmu_layout.tkb
-ref	kernel/mm/user_memory.tkb	mmap_region_populate_current	fn	kernel/mm/process_image.tkb
 ref	kernel/net/arp.tkb	NetRxAcquire	type	kernel/drivers/net/rp1_gem.tkb
 ref	kernel/net/arp.tkb	NetRxAcquire	type	kernel/drivers/net/virtio_net.tkb
 ref	kernel/net/arp.tkb	NetRxCanAcquire	type	kernel/drivers/net/rp1_gem.tkb

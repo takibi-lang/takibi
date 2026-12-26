@@ -163,8 +163,8 @@ was still open. The later RX contracts are described below.
 The linked QEMU and RPi5 compiler call graphs agree on the callers of
 the two bulk copy-out entries. `copy_to_user` is reached from
 `copy_to_user_span`, `syscall_prlimit64_with`, `syscall_syslog_copy`,
-`syscall_uname_with`, `syscall_getrandom` and the `getcwd` arm of
-`kernel_syscall_dispatch_action`.
+`syscall_terminal_ioctl`, `syscall_uname_with`, `syscall_getrandom` and the
+`getcwd` arm of `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_copy_out`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
 `syscall_readlinkat_executable_with`, `syscall_write_sockaddr_in`,
@@ -242,7 +242,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 59 direct edges into
+The normal QEMU and RPi5 call graphs agree on 58 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -314,12 +314,16 @@ exactly its expected PAN write and return. The check establishes the
 absence of a memory-writing instruction in those two leaves. Destination
 mapping and COW retain their own premises.
 
-The resolved QEMU and RPi5 graphs agree on all nine direct
-`user_access_window_open` and `user_access_window_close` callers, with
-no function-value references to either entry. Four callers read userspace.
-The five writers are `copy_to_user`, `user_write_byte_in_range`,
-`user_write_u32`, `user_write_u64` and `user_zero_fill`. The compiler
-caller policy already restricts the open entry to these nine accessors.
+One function opens and closes the window, `user_access_copy`, around the one
+assembly leaf that touches user memory, `user_copy`. Its one caller,
+`user_transfer`, handles a fault of the leaf: the page is made to allow the
+access, or the accessor reports a fault (#2372). The compiler caller policy
+holds both to one caller.
+The resolved QEMU and RPi5 graphs agree on all eight direct
+`user_transfer` callers, with no function-value references to it.
+Five callers read userspace. The three writers are `copy_to_user`,
+`user_write_field` and `user_zero_fill`. The scalar writers reach it through
+`user_write_field`, and one of the readers is a boot probe.
 The kernel build compares these counts and writer names with both graphs.
 The fixed-width stores take scalar values, so they export no aggregate
 padding. The 16-bit helper emits two byte stores derived from one scalar.
