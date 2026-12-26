@@ -260,8 +260,9 @@ RV32_UNSERVED: dict = {}
 # canonical number -> why the kernel answers it on arm64 and not on riscv32. The
 # names are Linux's; asm/unistd_32.h has none of those that "rv32 Linux lacks".
 # Not seen by the check, and so noted here by hand: fcntl64 (25) has a row, but
-# its lock commands F_GETLK64, F_SETLK64 and F_SETLKW64 (12 to 14) have no
-# answer on riscv32, where arm64 answers F_GETLK, F_SETLK and F_SETLKW (#2585).
+# its lock commands F_GETLK64, F_SETLK64 and F_SETLKW64 (12 to 14) answer ENOSYS
+# on riscv32, and so do 5 to 7, F_GETLK to F_SETLKW, which arm64 serves with
+# another struct flock (#2585).
 RV32_ABSENT: dict = {
     11: "listxattr: no program has tried it on riscv32 (#2585)",
     12: "llistxattr: as listxattr (#2585)",

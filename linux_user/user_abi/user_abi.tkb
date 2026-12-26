@@ -128,7 +128,8 @@ fn app_main() {
            user_abi_rusage_bytes(lp) == 144 && user_abi_rusage_bytes(ilp) == 72);
     expect("sysinfo and O_LARGEFILE: ",
            user_abi_sysinfo_bytes(lp) == 112 && user_abi_sysinfo_bytes(ilp) == 64 &&
-           user_abi_open_largefile(lp) == 0x20000 && user_abi_open_largefile(ilp) == 0x8000);
+           user_abi_open_largefile(lp) == 0x20000 && user_abi_open_largefile(ilp) == 0x8000 &&
+           user_abi_fcntl_locks(lp) && user_abi_fcntl_locks(ilp) == false);
     // struct statfs of lp64, struct statfs64 of rv32.
     expect("statfs layouts: ",
            user_abi_statfs_bytes(lp) == 120 && user_abi_statfs_bytes(ilp) == 88 &&

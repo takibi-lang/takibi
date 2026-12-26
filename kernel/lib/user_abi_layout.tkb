@@ -147,6 +147,17 @@ inline fn user_abi_open_largefile(abi: UserAbi) -> u32 {
     }
 }
 
+// Whether F_GETLK, F_SETLK and F_SETLKW (5 to 7) name the struct flock with
+// 64-bit offsets, the only one that this kernel reads. On rv32 it belongs to
+// F_GETLK64 to F_SETLKW64 (12 to 14), which are not served, and 5 to 7 name one
+// of 16 bytes with 32-bit offsets.
+inline fn user_abi_fcntl_locks(abi: UserAbi) -> bool {
+    match abi {
+        UserAbi::Lp64 => { return true; }
+        UserAbi::Ilp32 => { return false; }
+    }
+}
+
 // Whether a parent waits with waitid: rv32 has no wait4, whose rusage would
 // hold 32-bit times, and its libcs build wait4 from waitid.
 inline fn user_abi_waits_by_waitid(abi: UserAbi) -> bool {

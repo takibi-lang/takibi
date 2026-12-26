@@ -9373,7 +9373,7 @@ private fn syscall_fd_duplicate_from(fd: usize, first: usize, close_on_exec: boo
     }
 }
 
-// struct flock of both user ABIs: l_type and l_whence (16 bits each) at 0,
+// struct flock of lp64: l_type and l_whence (16 bits each) at 0,
 // l_start at 8, l_len at 16 and l_pid (32 bits) at 24.
 private const FLOCK_BYTES: usize = 32;
 private const FLOCK_READ: u32 = 0;
@@ -13328,7 +13328,8 @@ fn syscall_fcntl(current_authority: borrow ProcessCurrent[current_process, Proce
         }
         return syscall_fd_duplicate_from(fd, arg, cmd == LINUX_F_DUPFD_CLOEXEC);
     }
-    if ((cmd == LINUX_F_GETLK || cmd == LINUX_F_SETLK || cmd == LINUX_F_SETLKW) &&
+    if (user_abi_fcntl_locks(user_abi_current()) &&
+        (cmd == LINUX_F_GETLK || cmd == LINUX_F_SETLK || cmd == LINUX_F_SETLKW) &&
         kernel_syscall_file_is_open(fd) &&
         procfs_inode_is_ours(kernel_syscall_file_inode(fd)) == false) {
         return syscall_fcntl_lock(current_authority, fd, cmd, arg);

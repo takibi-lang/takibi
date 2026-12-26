@@ -65,8 +65,8 @@ let SYSCALL_RV32_TABLE: [u16; 180] = {
     17, 17,      // getcwd
     23, 23,      // dup
     24, 24,      // dup3
-    25, 25,      // fcntl64: fcntl's commands, but F_GETLK64 to F_SETLKW64 (12 to
-                 // 14) where lp64 has F_GETLK to F_SETLKW
+    25, 25,      // fcntl64: fcntl's commands but the locks, 5 to 7 and
+                 // F_GETLK64 to F_SETLKW64, 12 to 14 (user_abi_fcntl_locks)
     29, 29,      // ioctl (termios and winsize: same layout on both ABIs)
     34, 34,      // mkdirat
     35, 35,      // unlinkat

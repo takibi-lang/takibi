@@ -148,6 +148,17 @@ private fn descriptors() -> usize !{unsafe} {
         return 6;
     }
     if (fcntl(fd, F_DUPFD, 0x7FFFFFFF) != EINVAL) { return 7; }
+    // No lock command is served: 5 to 7 must not be taken for arm64's, whose
+    // record is another. Linux takes both sets.
+    record_clear();
+    rec_set(0, 1);
+    for command: usize in 5..<8 {
+        if (fcntl(fd, command, record_address()) != ENOSYS) { return 12; }
+    }
+    for command: usize in 12..<15 {
+        if (fcntl(fd, command, record_address()) != ENOSYS) { return 12; }
+    }
+    if (rec(0) != 1 || untouched(1) == false) { return 13; }
     if (close(twin) == false || close(closing) == false || close(fd) == false) { return 8; }
     if (fcntl(fd, F_GETFD, 0) != EBADF || fcntl(fd, F_GETFL, 0) != EBADF ||
         fcntl(fd, F_SETFD, 0) != EBADF || fcntl(fd, F_DUPFD, 0) != EBADF) {
