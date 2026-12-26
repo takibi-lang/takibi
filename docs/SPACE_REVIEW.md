@@ -3898,3 +3898,16 @@ and RPi5 kernels, and by 240 and 256 in their production images.
 later, and `frame_handmade_kernel`, a test function, is 20 bytes longer. Data,
 BSS and the end of the image are unchanged. No pool, allocation class or
 lifetime changes, so the measurement of the stack stands. Adopted.
+
+## #2137: `unsafe fn`, and built-ins that count as one (linked images)
+
+Against 78722b9aa. The rule is one of the checker and emits no code. The
+QEMU kernel and its production image are byte-identical, and the optimized
+QEMU kernels of the race windows keep their sizes. The RPi5 kernels embed the
+fixture disk image, which is 2,283 bytes smaller when compressed: each EL0
+program got copies of two inline wrappers, 364 bytes, and six programs are
+now linked without symbols, which gives back more. Free blocks of that image:
+147, 140 before, with a floor of 128. RPi5 text falls by 2,288 bytes, BSS
+starts one page earlier, and the end of the image is unchanged. No pool,
+allocation class or lifetime changes, so the measurement of the stack stands.
+Adopted.
