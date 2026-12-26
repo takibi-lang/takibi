@@ -253,7 +253,7 @@ fn fd_refcount_contention_probe() -> bool !{unsafe} {
                 return false;
             }
         }
-        match unified_fd_install(process, FD_REFCOUNT_PROBE_FD,
+        match unified_fd_install(unified_fd_place(process, FD_REFCOUNT_PROBE_FD),
                                  key.slot,
                                  key.generation) {
             UnifiedFdInstallResult::Ok => {}

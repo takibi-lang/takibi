@@ -3290,8 +3290,12 @@ fn getrandom_probe(partial: bool) !{unsafe} {
     fail_if(src_loc(), svc5(25, fd, 1, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(57, fd, 0, 0, 0, 0) != 0);
     fail_if(src_loc(), svc5(29, fd, FIOCLEX, 0, 0, 0) != EBADF_RC);
+    // GitHub issue #1728, and a file in positioned_io_probe.
+    fail_if(src_loc(), svc5(56, 0xFFFFFFFFFFFFFF9C, "/" as *u8 as usize, 0x80000, 0, 0) != fd);
+    fail_if(src_loc(), svc5(25, fd, 1, 0, 0, 0) != 1);
+    fail_if(src_loc(), svc5(57, fd, 0, 0, 0, 0) != 0);
     let message: []const u8 =
-        bs"userspace getrandom: 2496 bytes, flags 0 to 5, EINVAL for 6 to 8, EFAULT, streams differ across calls and fork; FIOCLEX and FIONCLEX move close-on-exec ok\n";
+        bs"userspace getrandom: 2496 bytes, flags 0 to 5, EINVAL for 6 to 8, EFAULT, streams differ across calls and fork; FIOCLEX and FIONCLEX move close-on-exec, which openat takes from O_CLOEXEC ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }
@@ -3422,7 +3426,8 @@ fn positioned_io_probe() !{unsafe} {
     let bytes: *u8 = unsafe { area as *u8 };
     let out: usize = area + 8192;
     let path: *u8 = "positioned-probe";
-    let fd: usize = positioned_probe_open(path, 0xC2);
+    let fd: usize = positioned_probe_open(path, 0x800C2);
+    fail_if(src_loc(), svc5(25, fd, 1, 0, 0, 0) != 1);
     let write_only: usize = positioned_probe_open(path, 1);
     fail_if(src_loc(), svc5(35, 0xFFFFFFFFFFFFFF9C, path as usize, 0, 0, 0) != 0);
 

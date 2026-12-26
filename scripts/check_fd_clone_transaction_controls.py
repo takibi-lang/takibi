@@ -71,10 +71,8 @@ def main() -> int:
     failures += case(
         "clone accepts a child with descriptors",
         replace_once(source,
-                     "        UnifiedFdScanResult::Found(taken) => {\n"
-                     "            { let __child_ctx_result: UnifiedFdCloneRunResult = UnifiedFdCloneRunResult::Invalid;",
-                     "        UnifiedFdScanResult::Found(taken) => {\n"
-                     "            { let __child_ctx_result: UnifiedFdCloneRunResult = UnifiedFdCloneRunResult::Ok;"),
+                     "        UnifiedFdScanResult::Found(taken) => { return UnifiedFdCloneRunResult::Invalid; }\n",
+                     "        UnifiedFdScanResult::Found(taken) => { return UnifiedFdCloneRunResult::Ok; }\n"),
         "open descriptor first",
     )
     failures += case(

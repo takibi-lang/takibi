@@ -1013,6 +1013,21 @@ Not enforced: exec, exit and the boot probes change descriptors without the
 hold, because nobody else has the address space then, and the functions that
 write a descriptor take no proof of it.
 
+The lock of a descriptor table (`fd_table_hold`, `kernel/kernel/fd_table.tkb`,
+#2372) covers the block chain, its entries and the `RLIMIT_NOFILE` pair, as
+Linux's `files_struct.file_lock`. It is a rank-30 lock of the unmasked class
+with a preemption span, and nothing in a hold waits. `openat`, `dup` and the
+others take the lowest free number first, in a hold of its own: the number is
+theirs from then on, as with Linux's `alloc_fd` and `fd_install`, and
+`FdPlace`, which is linear, owes it back until an object is installed or the
+number is given up. A lookup hands out the object's address and generation and
+keeps no reference. When another thread closes the descriptor meanwhile, the
+handle is stale and the call ends with `EBADF`, where Linux, which holds the
+file for the length of the call, finishes it. An object is released after the
+hold that took its entry out, because the last release of a file or of a pipe's
+end may wait. Not enforced: fork's child and the exit of the last user go
+without the lock, because nobody else has the table then.
+
 Ranks catch a nesting only through resolved direct calls; the order between
 unranked convention layers above is still held by how the functions happen to
 be written. `linux_user/intrusive_pool/pool_lock_check.tkb`

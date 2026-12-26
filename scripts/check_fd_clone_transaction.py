@@ -60,7 +60,7 @@ def check(text: str) -> tuple[list[str], int]:
     begin = compact(function(text, "unified_fd_clone_begin"))
     install = compact(function(text, "unified_fd_clone_install"))
     rollback = compact(function(text, "unified_fd_clone_detach"))
-    run = compact(function(text, "unified_fd_clone_run"))
+    run = compact(function(text, "unified_fd_clone_copy"))
     scanned = sum(len(part.split()) for part in (begin, install, rollback, run))
 
     if not begin:
@@ -107,14 +107,14 @@ def check(text: str) -> tuple[list[str], int]:
                 break
 
     if not run:
-        failures.append("unified_fd_clone_run is missing or unreadable")
+        failures.append("unified_fd_clone_copy is missing or unreadable")
     else:
-        empty = ("match unified_fd_next_open(child, 0) { "
+        empty = ("match fd_next_open_in(child_ctx, 0) { "
                  "UnifiedFdScanResult::Found(taken) => {")
         at = run.find(empty)
         begin_at = run.find("unified_fd_clone_begin(child)")
         if (at < 0 or begin_at < at or
-                "UnifiedFdCloneRunResult::Invalid" not in run[at:at + 250]):
+                "UnifiedFdCloneRunResult::Invalid" not in run[at:at + len(empty) + 50]):
             failures.append(
                 "clone does not refuse a child with an open descriptor first")
 
