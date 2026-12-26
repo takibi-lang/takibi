@@ -62,6 +62,8 @@ inline fn file_probe_mmap(address: usize, length: usize, prot: usize, flags: usi
 }
 extern fn file_probe_call(address: usize) -> usize;
 extern fn xfail_probe_touch(address: usize);
+extern fn thread_probe_clone(flags: usize, stack: usize, parent_tid: usize, tls: usize,
+                             child_tid: usize, argument: usize) -> usize;
 // GitHub issue #1373: each takes its fault and never returns.
 extern fn fault_probe_load_low();
 extern fn fault_probe_jump_low();
@@ -1372,6 +1374,8 @@ fn initial_user_payload() !{unsafe} {
         mmap_region_probe();
         file_mmap_probe();
         maps_probe();
+        thread_probe();
+        thread_kernel_probe();
         mmap_region_kernel_probe();
         realtime_clock_probe();
         itimer_probe();
@@ -2366,6 +2370,284 @@ fn maps_probe() !{unsafe} {
     fail_if(src_loc(), maps_probe_allows(below & ~(7 as usize), true) == false);
     let message: []const u8 =
         bs"userspace maps: mprotect NONE, R and RW on parts, bytes kept, copies stay private and shared pages shared, a hole ENOMEM, hints and fixed shared mappings, a syscall grows the stack ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+/* GitHub issues #2373, #2374: threads by clone(2), as a C library makes them,
+ * and futex(2). The threads share memory, descriptors, the umask and the
+ * signal actions, and have a tid, a stack, a TLS pointer, a signal mask of
+ * their own. Every answer is Linux's, compared by `make linuxcheck` as for
+ * mmap_region_probe.
+ *
+ * One page is shared by all: a block of 256 bytes for each thread, with the
+ * record of sigchld_probe_handler first, since the TLS pointer is its address;
+ * then what the thread is to do, and its results. The tid words and two futex
+ * words follow. */
+const THREAD_BLOCK: usize = 256;
+const THREAD_OPERATION: usize = 48;
+const THREAD_RESULT: usize = 64;
+const THREAD_TID_WORDS: usize = 2048;
+const THREAD_WORD: usize = 2560;
+const THREAD_STACK: usize = 16384;
+const THREAD_COUNT: usize = 4;
+const THREAD_AREA: usize = 4096 + 4 * 16384;
+// VM, FS, FILES, SIGHAND, THREAD, SYSVSEM, SETTLS, PARENT_SETTID, CHILD_CLEARTID.
+const THREAD_FLAGS: usize = 0x3D0F00;
+const FUTEX_SYSCALL: usize = 98;
+const FUTEX_WAIT_PRIVATE: usize = 128;
+const FUTEX_WAKE_PRIVATE: usize = 129;
+const FUTEX_REQUEUE_PRIVATE: usize = 131;
+const ETIMEDOUT_RC: usize = 0xFFFFFFFFFFFFFF92;
+const THREAD_IDENTITY: usize = 1;
+const THREAD_WAIT: usize = 2;
+const THREAD_EXIT_GROUP: usize = 3;
+const THREAD_SLEEP_EXIT: usize = 4;
+const THREAD_REAP: usize = 5;
+const THREAD_LAST: usize = 7;
+const THREAD_FIRST_WORD: usize = 2576;
+const ECHILD_RC: usize = 0xFFFFFFFFFFFFFFF6;
+
+private inline fn thread_word(address: usize) -> usize !{unsafe} {
+    return payload_read_u64(unsafe { address as *u8 }, 0) & 0xFFFFFFFF;
+}
+
+private inline fn thread_put(block: usize, offset: usize, value: usize) !{unsafe} {
+    payload_write_u64(unsafe { block as *u8 }, offset, value);
+}
+
+private inline fn thread_get(block: usize, offset: usize) -> usize !{unsafe} {
+    return payload_read_u64(unsafe { block as *u8 }, offset);
+}
+
+private fn thread_nap(milliseconds: usize) {
+    let mut time: [u8; 16];
+    payload_put_u64(time[0..<8], 0);
+    payload_put_u64(time[8..<16], milliseconds * 1000000);
+    svc5(101, ptr_of(time as *u8, 0), 0, 0, 0, 0);
+}
+
+// The thread that thread_probe_clone made; `block` is its own.
+fn thread_probe_run(block: usize) -> usize !{unsafe} {
+    let shared: usize = block & ~(4095 as usize);
+    let index: usize = (block & 4095) / THREAD_BLOCK;
+    let operation: usize = thread_get(block, THREAD_OPERATION);
+    if (operation == THREAD_IDENTITY) {
+        thread_put(block, 64, svc5(178, 0, 0, 0, 0, 0));
+        thread_put(block, 72, svc5(172, 0, 0, 0, 0, 0));
+        thread_put(block, 80, thread_word(shared + THREAD_TID_WORDS + 8 * index));
+        thread_put(block, 88, svc5(59, block + 96, 0, 0, 0, 0));
+        thread_put(block, 104, svc5(166, 0x17, 0, 0, 0, 0));
+        thread_put(block, 112, shared_probe_mmap(4096, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS));
+    } else if (operation == THREAD_WAIT) {
+        thread_put(block, THREAD_RESULT, svc5(FUTEX_SYSCALL, shared + THREAD_WORD,
+                                              FUTEX_WAIT_PRIVATE, 0, 0, 0));
+    } else if (operation == THREAD_EXIT_GROUP) {
+        thread_nap(5);
+        svc5(94, 7, 0, 0, 0, 0);
+    } else if (operation == THREAD_LAST) {
+        // The first thread's exit clears its tid word and wakes who waits.
+        while (thread_word(shared + THREAD_FIRST_WORD) != 0) {
+            svc5(FUTEX_SYSCALL, shared + THREAD_FIRST_WORD, 0, 1, 0, 0);
+        }
+        thread_nap(5);
+        svc5(94, 9, 0, 0, 0, 0);
+    } else if (operation == THREAD_SLEEP_EXIT) {
+        thread_nap(20);
+        thread_put(thread_get(block, 72), 0, 0x2373);
+        return 9;
+    } else if (operation == THREAD_REAP) {
+        thread_put(block, THREAD_RESULT, svc5(260, thread_get(block, 72), block + 80, 0, 0, 0));
+    }
+    return 0;
+}
+
+private fn thread_probe_start(shared: usize, index: usize, operation: usize) -> usize !{unsafe} {
+    let block: usize = shared + index * THREAD_BLOCK;
+    let word: usize = shared + THREAD_TID_WORDS + 8 * index;
+    thread_put(block, THREAD_OPERATION, operation);
+    thread_put(word, 0, 0);
+    // The stack and the words are parts of the probe's own mapping, and no
+    // other live thread has them.
+    let tid: usize = unsafe {
+        thread_probe_clone(THREAD_FLAGS, shared + 4096 + (index + 1) * THREAD_STACK,
+                           word, block, word, block) };
+    fail_if(src_loc(), tid >= 0x8000000000000000 || tid == 0);
+    return tid;
+}
+
+// As pthread_join: the kernel clears the tid word and wakes who waits for it.
+private fn thread_probe_join(shared: usize, index: usize) !{unsafe} {
+    let word: usize = shared + THREAD_TID_WORDS + 8 * index;
+    let mut tid: usize = thread_word(word);
+    while (tid != 0) {
+        svc5(FUTEX_SYSCALL, word, 0, tid, 0, 0);
+        tid = thread_word(word);
+    }
+}
+
+private fn thread_probe_area() -> usize !{unsafe} {
+    let shared: usize = shared_probe_mmap(THREAD_AREA, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS);
+    fail_if(src_loc(), shared >= 0xFFFFFFFFFFFFF000);
+    return shared;
+}
+
+fn thread_probe_alone() !{unsafe} {
+    thread_probe();
+    svc5(93, 0, 0, 0, 0, 0);
+}
+
+fn thread_probe() !{unsafe} {
+    let shared: usize = thread_probe_area();
+    let word: usize = shared + THREAD_WORD;
+    let other: usize = word + 8;
+    let my_pid: usize = svc5(172, 0, 0, 0, 0, 0);
+
+    // The children are made while there is one thread: qemu-user can stop in
+    // the fork of a program with several.
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        thread_nap(40);
+        svc5(94, 6, 0, 0, 0, 0);
+    }
+    let slow: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (slow == 0) {
+        thread_nap(900);
+        svc5(94, 0, 0, 0, 0, 0);
+    }
+    let last: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (last == 0) {
+        thread_put(shared + THREAD_FIRST_WORD, 0, 1);
+        svc5(96, shared + THREAD_FIRST_WORD, 0, 0, 0, 0);
+        thread_probe_start(shared, 1, THREAD_LAST);
+        svc5(93, 5, 0, 0, 0, 0);
+    }
+    let group: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (group == 0) {
+        // exit_group in a thread ends the one that waits in the kernel.
+        thread_probe_start(shared, 1, THREAD_EXIT_GROUP);
+        while (true) { svc5(FUTEX_SYSCALL, word, FUTEX_WAIT_PRIVATE, 0, 0, 0); }
+    }
+
+    // What a thread has of its own, and what it shares.
+    let umask_before: usize = svc5(166, 0x12, 0, 0, 0, 0);
+    let first: usize = thread_probe_start(shared, 0, THREAD_IDENTITY);
+    thread_probe_join(shared, 0);
+    fail_if(src_loc(), first == my_pid || thread_get(shared, 64) != first);
+    fail_if(src_loc(), thread_get(shared, 72) != my_pid);
+    fail_if(src_loc(), thread_get(shared, 80) != first);
+    fail_if(src_loc(), thread_get(shared, 88) != 0 || thread_get(shared, 104) != 0x12);
+    fail_if(src_loc(), svc5(166, umask_before, 0, 0, 0, 0) != 0x17);
+    let made: usize = thread_get(shared, 112);
+    fail_if(src_loc(), made >= 0xFFFFFFFFFFFFF000);
+    thread_put(made, 0, 0x2373A);
+    let reader: usize = thread_word(shared + 96);
+    let writer: usize = thread_word(shared + 100);
+    fail_if(src_loc(), svc5(64, writer, made, 8, 0, 0) != 8);
+    fail_if(src_loc(), svc5(63, reader, made + 8, 8, 0, 0) != 8);
+    fail_if(src_loc(), thread_get(made, 8) != 0x2373A);
+    fail_if(src_loc(), svc5(57, reader, 0, 0, 0, 0) != 0 || svc5(57, writer, 0, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, made, 4096, 0, 0, 0) != 0);
+
+    // futex without a waiter: the value, the time, the address.
+    let mut time: [u8; 16];
+    payload_put_u64(time[0..<8], 0);
+    payload_put_u64(time[8..<16], 5000000);
+    let short: usize = ptr_of(time as *u8, 0);
+    fail_if(src_loc(), svc5(FUTEX_SYSCALL, word, FUTEX_WAIT_PRIVATE, 1, 0, 0) != EAGAIN_RC);
+    fail_if(src_loc(), svc5(FUTEX_SYSCALL, word, FUTEX_WAIT_PRIVATE, 0, short, 0) != ETIMEDOUT_RC);
+    fail_if(src_loc(), svc5(FUTEX_SYSCALL, word + 1, FUTEX_WAIT_PRIVATE, 0, short, 0) != EINVAL_RC);
+    fail_if(src_loc(), svc5(FUTEX_SYSCALL, word, FUTEX_WAKE_PRIVATE, 1, 0, 0) != 0);
+
+    // Three waiters: moved to another word as they come, then woken there.
+    for index: usize in 0..<3 { thread_probe_start(shared, index, THREAD_WAIT); }
+    let mut moved: usize = 0;
+    while (moved < 3) {
+        let more: usize = svc5(FUTEX_SYSCALL, word, FUTEX_REQUEUE_PRIVATE, 0, 8, other);
+        fail_if(src_loc(), more > 3);
+        moved = moved + more;
+        svc5(124, 0, 0, 0, 0, 0);
+    }
+    fail_if(src_loc(), svc5(FUTEX_SYSCALL, word, FUTEX_WAKE_PRIVATE, 8, 0, 0) != 0);
+    fail_if(src_loc(), svc5(FUTEX_SYSCALL, other, FUTEX_WAKE_PRIVATE, 1, 0, 0) != 1);
+    fail_if(src_loc(), svc5(FUTEX_SYSCALL, other, FUTEX_WAKE_PRIVATE, 8, 0, 0) != 2);
+    for index: usize in 0..<3 {
+        thread_probe_join(shared, index);
+        fail_if(src_loc(), thread_get(shared + index * THREAD_BLOCK, THREAD_RESULT) != 0);
+    }
+
+    // A signal of the process goes to the thread that does not mask it, and
+    // its handler ends that thread's wait.
+    let mut action: [u8; 32];
+    payload_put_u64(action[0..<8], sigchld_probe_handler_address());
+    payload_put_u64(action[8..<16], SA_SIGINFO | SA_RESTORER);
+    payload_put_u64(action[16..<24], sigchld_probe_restorer_address());
+    payload_put_u64(action[24..<32], 0);
+    fail_if(src_loc(), svc5_buffer(134, SIGUSR1, action[0..<32], 0, 8, 0) != 0);
+    for index: usize in 0..<5 { thread_put(shared, 8 * index, 0); }
+    thread_probe_start(shared, 0, THREAD_WAIT);
+    let mut mask: [u8; 8];
+    payload_put_u64(mask[0..<8], 1 << (SIGUSR1 - 1));
+    fail_if(src_loc(), svc5(135, 0, ptr_of(mask as *u8, 0), 0, 8, 0) != 0);
+    fail_if(src_loc(), svc5(129, my_pid, SIGUSR1, 0, 0, 0) != 0);
+    // Taken before the wait began, it has not ended it.
+    while (thread_word(shared + THREAD_TID_WORDS) != 0) {
+        svc5(FUTEX_SYSCALL, word, FUTEX_WAKE_PRIVATE, 1, 0, 0);
+        thread_nap(1);
+    }
+    fail_if(src_loc(), thread_get(shared, 0) != 1 || thread_get(shared, 8) != SIGUSR1);
+    fail_if(src_loc(), svc5(135, 1, ptr_of(mask as *u8, 0), 0, 8, 0) != 0);
+    for index: usize in 0..<32 { action[index] = 0; }
+    fail_if(src_loc(), svc5_buffer(134, SIGUSR1, action[0..<32], 0, 8, 0) != 0);
+
+    // Two threads wait for one child that another one made, while there are
+    // others: one gets it, and the other hears that it is gone.
+    let second: usize = shared + THREAD_BLOCK;
+    thread_put(shared, 72, child);
+    thread_put(shared, 80, 0);
+    thread_put(second, 72, child);
+    thread_put(second, 80, 0);
+    thread_probe_start(shared, 0, THREAD_REAP);
+    thread_probe_start(shared, 1, THREAD_REAP);
+    thread_probe_join(shared, 0);
+    thread_probe_join(shared, 1);
+    let got: usize = thread_get(shared, THREAD_RESULT);
+    let other_got: usize = thread_get(second, THREAD_RESULT);
+    fail_if(src_loc(), (got != child || other_got != ECHILD_RC || thread_get(shared, 80) != 0x600) &&
+                       (got != ECHILD_RC || other_got != child || thread_get(second, 80) != 0x600));
+
+    maps_probe_child(group, 0x700);
+    // GitHub issue #1730: a child that is gone is not waited for, though
+    // another one lives.
+    fail_if(src_loc(), svc5(260, group, 0, 0, 0, 0) != ECHILD_RC);
+    fail_if(src_loc(), svc5(129, slow, 9, 0, 0, 0) != 0);
+    maps_probe_child(slow, 9);
+    // The first thread may end first; the last one ends the process.
+    maps_probe_child(last, 0x900);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, shared, THREAD_AREA, 0, 0, 0) != 0);
+    let message: []const u8 =
+        bs"userspace threads: memory, descriptors and umask shared, tid, TLS and mask own, futex waits, times out, moves and wakes, a signal finds its thread, two wait for one child, exit_group ends all, the first thread may end first ok\n";
+    fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
+                            message.len, 0, 0) != message.len);
+}
+
+// What qemu-user does in another way: the process lives until the last thread
+// has ended, with the status of the first one.
+fn thread_kernel_probe() !{unsafe} {
+    let shared: usize = thread_probe_area();
+    let flag: usize = shared_probe_mmap(4096, PROT_READ_WRITE, MAP_SHARED_ANONYMOUS);
+    fail_if(src_loc(), flag >= 0xFFFFFFFFFFFFF000);
+    let child: usize = svc5(220, SIGCHLD, 0, 0, 0, 0);
+    if (child == 0) {
+        thread_put(shared, 72, flag);
+        thread_probe_start(shared, 0, THREAD_SLEEP_EXIT);
+        svc5(93, 5, 0, 0, 0, 0);
+    }
+    maps_probe_child(child, 0x500);
+    fail_if(src_loc(), thread_get(flag, 0) != 0x2373);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, flag, 4096, 0, 0, 0) != 0);
+    fail_if(src_loc(), svc5(MUNMAP_SYSCALL, shared, THREAD_AREA, 0, 0, 0) != 0);
+    let message: []const u8 = bs"userspace thread exit: the last thread ends the process, with the first one's status ok\n";
     fail_if(src_loc(), svc5(64, 1, (unsafe { message as *u8 }) as usize,
                             message.len, 0, 0) != message.len);
 }

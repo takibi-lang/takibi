@@ -40,6 +40,12 @@ struct ProcessFixedCell {
     // kernel's own root, as Linux's kernel threads run on init_mm. Written
     // once, before the record is published; false in every other record.
     private kernel_thread: bool;
+    // GitHub issue #2373: clone(CLONE_THREAD) made it. Its address space and
+    // its descriptors are those of its group's leader, which outlives it
+    // (kernel/kernel/thread_group.tkb), and nobody waits for it. Written
+    // once, before the record is published.
+    private thread: bool;
+    private leader: ProcessHandle;
     // GitHub issue #392 stage 1: the run backing this slot's kernel
     // stack, as its base physical address (0 = never backed). It was a
     // parallel [usize; KERNEL_PROCESS_MAX] beside this array, indexed in
@@ -64,6 +70,19 @@ inline fn process_fixed_kernel_thread(cell: borrow &ProcessFixedCell) -> bool {
     return cell.kernel_thread;
 }
 
+inline fn process_fixed_thread(cell: borrow &ProcessFixedCell) -> bool {
+    return cell.thread;
+}
+
+// The leader of the group of `own`, whose record this is: the process that
+// getpid names, the parent of the children that any thread makes.
+inline fn process_fixed_leader(cell: borrow &ProcessFixedCell, own: ProcessHandle)
+        -> ProcessHandle {
+    let mut leader: ProcessHandle = own;
+    if (cell.thread) { leader = cell.leader; }
+    return leader;
+}
+
 inline fn process_fixed_stack_run(cell: borrow &ProcessFixedCell) -> usize {
     return cell.stack_run;
 }
@@ -83,6 +102,13 @@ inline fn process_fixed_set_start_time(
 inline fn process_fixed_set_kernel_thread(
         creating: borrow ScheduledProcessOwner[process]) !{unsafe} {
     scheduled_process_record_owned(creating).fixed.kernel_thread = true;
+}
+
+inline fn process_fixed_set_thread(
+        creating: borrow ScheduledProcessOwner[process], leader: ProcessHandle) !{unsafe} {
+    let cell: &mut ProcessFixedCell = &scheduled_process_record_owned(creating).fixed;
+    cell.thread = true;
+    cell.leader = leader;
 }
 
 inline fn process_fixed_set_stack_run(

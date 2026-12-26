@@ -14,14 +14,14 @@
 // reference they return lives no longer than the guard.
 //
 // Current limitations (2026-12-26):
-// - clone(2) makes no thread yet, so every group has one member. The counts
-//   are there for the ones that will.
 // - Each lookup takes the pool's lock under the run lock.
 use "kernel/kernel/pool_lock_wait.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/kernel/process_handle_state.tkb";
 use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process_signal_state.tkb";
+use "kernel/kernel/process_wait.tkb";
+use "kernel/kernel/wait_status.tkb";
 use "kernel/mm/page.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/lib/mutex.tkb";
@@ -29,6 +29,14 @@ use "kernel/lib/mutex.tkb";
 struct ThreadGroup {
     // The records that name this group. The last one frees it.
     private members: usize;
+    // The first thread, which is the last to go, and the list of all of
+    // them, through ProcessRecord.thread_next.
+    private leader: ProcessHandle;
+    private first: ProcessHandle;
+    // exit_group, a fatal signal or an execve ends the other threads, and
+    // exit_status is what the leader then exits with.
+    private exiting: bool;
+    private exit_status: ProcessEnd;
     // GitHub issue #1147: umask(2)'s mask, stored XORed with Linux's initial
     // 0022, which a zeroed group therefore has. execve keeps it.
     private umask_from_default: usize;
@@ -129,6 +137,32 @@ must_use variant ThreadGroupCreated {
     OutOfMemory;
 }
 
+private fn thread_group_link(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                             group: borrow &mut ThreadGroup, member: ProcessHandle) !{unsafe} {
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, member);
+    record.has_thread_next = group.members > 1;
+    if (record.has_thread_next) { record.thread_next = group.first; }
+    group.first = member;
+}
+
+// The new record joins the group of the thread that makes it.
+fn thread_group_join(creating: borrow ScheduledProcessOwner[process], source: ProcessHandle)
+        !{unsafe} {
+    let mut member: ProcessHandle = scheduled_process_owner_handle(creating);
+    let guard = process_run_lock();
+    let mut words: ProcessPoolHandleWords =
+        process_handle_read_live(guard, source, PROCESS_HANDLE_THREAD_GROUP);
+    match process_handle_store(guard, scheduled_process_owner_slot(creating),
+                               PROCESS_HANDLE_THREAD_GROUP, words) {
+        ProcessHandleStore::Stored => {}
+        ProcessHandleStore::Absent => { thread_group_gone_stop(); }
+    }
+    let group: &mut ThreadGroup = thread_group_locked(guard, member);
+    group.members = group.members + 1;
+    thread_group_link(guard, group, member);
+    process_run_unlock(guard);
+}
+
 // A group of its own for a process being created, which nobody finds yet.
 fn thread_group_create(creating: borrow ScheduledProcessOwner[process]) -> ThreadGroupCreated
         !{unsafe} {
@@ -140,40 +174,66 @@ fn thread_group_create(creating: borrow ScheduledProcessOwner[process]) -> Threa
     let guard = process_run_lock();
     let stored = process_handle_store(guard, scheduled_process_owner_slot(creating),
                                       PROCESS_HANDLE_THREAD_GROUP, words);
-    process_run_unlock(guard);
     match stored {
-        ProcessHandleStore::Stored => { return ThreadGroupCreated::Created; }
+        ProcessHandleStore::Stored => {}
         // An owned record is there.
         ProcessHandleStore::Absent => { thread_group_gone_stop(); }
+    }
+    let mut leader: ProcessHandle = scheduled_process_owner_handle(creating);
+    let group: &mut ThreadGroup = thread_group_locked(guard, leader);
+    group.leader = leader;
+    thread_group_link(guard, group, leader);
+    process_run_unlock(guard);
+    return ThreadGroupCreated::Created;
+}
+
+private fn thread_group_unlink(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                               group: borrow &mut ThreadGroup, slot: ProcessSlot) !{unsafe} {
+    let mut cursor: ProcessHandle = group.first;
+    let leaving: &ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+    if (scheduled_process_handle_is_slot(cursor, slot)) {
+        if (leaving.has_thread_next) { group.first = leaving.thread_next; }
+        return;
+    }
+    let mut remaining: usize = group.members;
+    while (remaining != 0) {
+        remaining = remaining - 1;
+        let at: &mut ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+        if (at.has_thread_next == false) { return; }
+        let mut next: ProcessHandle = at.thread_next;
+        if (scheduled_process_handle_is_slot(next, slot)) {
+            let gone: &mut ProcessRecord = scheduled_process_record_live_locked(guard, next);
+            at.has_thread_next = gone.has_thread_next;
+            if (gone.has_thread_next) { at.thread_next = gone.thread_next; }
+            return;
+        }
+        cursor = next;
     }
 }
 
 // For the record of `slot`, which this hold removes: it names no group any
-// more, and the last one's group is freed.
+// more, and the last one's group is freed. The leader may wait to be alone.
 fn thread_group_leave(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                       slot: ProcessSlot) !{unsafe} {
     let mut words: ProcessPoolHandleWords =
         process_handle_take(guard, slot, PROCESS_HANDLE_THREAD_GROUP);
     // One that got none: its creation failed before.
     if (words.address == 0) { return; }
-    let pool_guard = thread_group_pool_lock(&thread_group_pool);
-    let mut held: RegionHeld(ThreadGroup) = region_held_at(pool_guard, words.address);
-    let mut last: bool = false;
-    match region_probe_held(pool_guard, held) {
-        RegionHeldProbe(ThreadGroup)::Stale => { thread_group_gone_stop(); }
-        RegionHeldProbe(ThreadGroup)::Held(found) => {
-            let group: &mut ThreadGroup = region_held_record(found);
-            if (group.members > 1) { group.members = group.members - 1; } else { last = true; }
-            region_held_view_drop(found);
+    let group: &mut ThreadGroup = thread_group_of_words(guard, words);
+    if (group.members > 1) {
+        thread_group_unlink(guard, group, slot);
+        group.members = group.members - 1;
+        if (group.members == 1) {
+            kernel_process_keyed_wake_one(guard, group.leader, thread_group_wait_key(words));
         }
+        return;
     }
-    if (last) {
-        match region_take_held(pool_guard, held) {
-            RegionTake(ThreadGroup)::Stale => { thread_group_gone_stop(); }
-            RegionTake(ThreadGroup)::Taken(slot_out) => {
-                region_free(pool_guard, slot_out);
-                thread_group_pool_return_empty(pool_guard);
-            }
+    let pool_guard = thread_group_pool_lock(&thread_group_pool);
+    match region_take_held(pool_guard, region_held_at(pool_guard, words.address)) {
+        RegionTake(ThreadGroup)::Stale => { thread_group_gone_stop(); }
+        RegionTake(ThreadGroup)::Taken(slot_out) => {
+            region_free(pool_guard, slot_out);
+            thread_group_pool_return_empty(pool_guard);
         }
     }
     thread_group_pool_unlock(pool_guard);
@@ -222,8 +282,13 @@ private inline fn thread_group_locked_view_drop(source: sink ThreadGroupLockedVi
 private fn thread_group_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                member: ProcessHandle)
         -> &mut ThreadGroup @ &scheduled_process_run_lock !{unsafe} {
-    let mut words: ProcessPoolHandleWords =
-        process_handle_read_live(guard, member, PROCESS_HANDLE_THREAD_GROUP);
+    return thread_group_of_words(guard,
+        process_handle_read_live(guard, member, PROCESS_HANDLE_THREAD_GROUP));
+}
+
+private fn thread_group_of_words(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                 words: ProcessPoolHandleWords)
+        -> &mut ThreadGroup @ &scheduled_process_run_lock !{unsafe} {
     let pool_guard = thread_group_pool_lock(&thread_group_pool);
     let mut held: RegionHeld(ThreadGroup) = region_held_at(pool_guard, words.address);
     if (region_held_generation(held) != words.generation) { thread_group_gone_stop(); }
@@ -295,4 +360,94 @@ fn thread_group_pool_space_stats() -> (usize, usize, usize, usize) !{unsafe} {
     let sample = region_pool_space_stats(guard);
     thread_group_pool_unlock(guard);
     return sample;
+}
+
+// -- Threads ------------------------------------------------------------
+
+private fn thread_group_wait_key(words: ProcessPoolHandleWords) -> TaskMutexWaitKey {
+    let mut key: TaskMutexWaitKey = {
+        TaskMutexWaitDomain::Generic, words.address, words.generation };
+    return key;
+}
+
+fn thread_group_leader(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                       member: ProcessHandle) -> ProcessHandle !{unsafe} {
+    let mut leader: ProcessHandle = thread_group_locked(guard, member).leader;
+    return leader;
+}
+
+fn thread_group_members(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                        member: ProcessHandle) -> usize !{unsafe} {
+    return thread_group_locked(guard, member).members;
+}
+
+// Where a walk of a group's threads begins; thread_next is the rest.
+fn thread_group_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                      member: ProcessHandle) -> ProcessHandle !{unsafe} {
+    let mut first: ProcessHandle = thread_group_locked(guard, member).first;
+    return first;
+}
+
+// The group ends with `status`, unless it already ends with another. Answers
+// the status that holds.
+fn thread_group_exit_begin(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                           member: ProcessHandle, status: ProcessEnd) -> ProcessEnd !{unsafe} {
+    let group: &mut ThreadGroup = thread_group_locked(guard, member);
+    if (group.exiting == false) {
+        group.exiting = true;
+        group.exit_status = status;
+    }
+    return group.exit_status;
+}
+
+fn thread_group_is_exiting(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                           member: ProcessHandle) -> bool !{unsafe} {
+    return thread_group_locked(guard, member).exiting;
+}
+
+variant ThreadGroupStep {
+    End;
+    At(ProcessHandle);
+}
+
+fn thread_group_next(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                     member: ProcessHandle) -> ThreadGroupStep !{unsafe} {
+    let record: &ProcessRecord = scheduled_process_record_live_locked(guard, member);
+    if (record.has_thread_next == false) { return ThreadGroupStep::End; }
+    let mut next: ProcessHandle = record.thread_next;
+    return ThreadGroupStep::At(next);
+}
+
+// Sleeps until every other thread of the group has been reaped: none of them
+// runs in the address space or uses a descriptor any more. For the leader,
+// before it gives them back.
+fn thread_group_wait_alone(current: borrow ProcessCurrent[process, ProcessState::Running])
+        !{unsafe, may_block} {
+    let mut leader: ProcessHandle = kernel_process_handle_of_current(current);
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return; }
+    };
+    while (true) {
+        let guard = process_run_lock();
+        let alone: bool = thread_group_locked(guard, leader).members == 1;
+        let mut words: ProcessPoolHandleWords =
+            process_handle_read_live(guard, leader, PROCESS_HANDLE_THREAD_GROUP);
+        process_run_unlock(guard);
+        if (alone) { return; }
+        // Registered, then asked again: the last leave is before the
+        // question or finds the registration.
+        if (kernel_process_ext2_keyed_wait_prepare(original, thread_group_wait_key(words))) {
+            let again = process_run_lock();
+            let gone: bool = thread_group_locked(again, leader).members == 1;
+            process_run_unlock(again);
+            if (gone) {
+                kernel_process_ext2_keyed_wait_clear(original);
+                return;
+            }
+            match kernel_process_task_mutex_park(original) {
+                ProcessExt2Park::NoOrdinaryStack => {}
+                ProcessExt2Park::RetryAcquire => {}
+            }
+        }
+    }
 }

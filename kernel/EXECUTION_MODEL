@@ -127,6 +127,7 @@ exempt kernel/kernel/ext2_file_position.tkb  allocation and operation counts use
 exempt kernel/kernel/file_lock.tkb  GitHub issue #2377: the whole table is one LockedCell, reached only through its guard, so no core count is assumed
 exempt kernel/kernel/ext2_inode_cache.tkb  the inode lifetime pool is accessed through its typed pool guard; a fresh slot has exclusive ownership
 exempt kernel/kernel/fd_table.tkb  pools are guard-required by typing, refcounts and the slot total share the refcount Mutex, and descriptor chains are owned by their process lifecycle
+exempt kernel/kernel/futex.tkb  futex_order only gives each wait a number, by an atomic add; the waiters are in process records, read and written under the process-run lock (#2374)
 exempt kernel/kernel/thread_group.tkb  the pool is guard-required by typing and every group is read and written under the process-run lock; no per-CPU state (#2372)
 exempt kernel/kernel/random.tkb  GitHub issue #2368: the key words are BootOnce, written under the BootPhase token before CPU_ON and before the first process; the request count is one AtomicU64 that any CPU advances by compare-and-swap
 exempt kernel/lib/wall_clock.tkb  GitHub issue #2165: one AtomicWord that any CPU moves forward by compare-and-swap and no one moves back; no number in it depends on the core count or on preemption

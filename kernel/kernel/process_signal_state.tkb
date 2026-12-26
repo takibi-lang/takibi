@@ -60,6 +60,10 @@ struct ProcessSignals {
     // The signals sent to the process, in the bits of signal_mask below. Any
     // thread that does not mask one may take it.
     pending_signals: [u64; 1];
+    // Those of them that one thread was woken for (its `routed`). The others
+    // do not see them, or one that runs could take the signal and leave the
+    // woken one asleep again, as Linux's TIF_SIGPENDING of one thread.
+    routed: u64;
     // GitHub issue #885: the siginfo of this process's pending SIGCHLD --
     // the child's pid and its recorded end (kernel/kernel/wait_status.tkb).
     // Written when a child's exit raises a SIGCHLD that is not already
@@ -84,6 +88,14 @@ struct ProcessRunPart {
     // Linux signal sets use bit (signum - 1), and are u64 on every target:
     // 64 signals, as Linux's sigset_t (#1931).
     signal_mask: u64;
+    // Signals for this thread and no other (GitHub issue #2373). An exit of
+    // the whole group is one: SIGKILL here, which nothing masks or handles.
+    own_pending: u64;
+    // The thread ends whatever the group does: another thread, or its own
+    // exit, decided so. It takes no signal of the process any more.
+    ending: bool;
+    // See ProcessSignals.routed. A bit that is not set there says nothing.
+    routed: u64;
     // rt_sigsuspend's mask swap, as Linux's saved_sigmask: the mask the
     // caller had, put back into the signal frame (and so restored by
     // rt_sigreturn) or restored directly when nothing is delivered.
@@ -127,6 +139,12 @@ fn process_signal_mask_stopped(stopped: borrow MachineStopped[&kernel_world_stop
 fn process_signal_action(signals: borrow &ProcessSignals,
                          index: {0..<PROCESS_SIGNAL_ACTIONS as usize}) -> SignalAction {
     return signals.table[index];
+}
+
+// What the thread may take: its own and the process's.
+inline fn process_signals_pending(signals: borrow &ProcessSignals,
+                                  run: borrow &ProcessRunPart) -> u64 {
+    return (signals.pending_signals[0] & (~signals.routed | run.routed)) | run.own_pending;
 }
 
 // The signals with a handler, and those set to SIG_IGN.
@@ -188,6 +206,9 @@ fn process_signal_state_reset(
         removed: ProcessHandle) !{unsafe} {
     let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, removed);
     run.signal_mask = 0;
+    run.own_pending = 0;
+    run.ending = false;
+    run.routed = 0;
     run.sigsuspend_saved_mask = 0;
     run.sigsuspend_mask_saved = false;
     run.sigwait_suspend = false;

@@ -81,13 +81,15 @@ inline fn scheduled_process_exec_found(
 struct ProcessIds {
     pid: usize;
     session_id: usize;
+    thread: bool;
 }
 
 inline fn process_ids_of_found(
         found: sink ProcessRecordLockedView[&scheduled_process_run_lock, pool],
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock]) -> ProcessIds !{unsafe} {
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
-    let mut ids: ProcessIds = { process_fixed_pid(&record.fixed), record.exec.part.session_id };
+    let mut ids: ProcessIds = { process_fixed_pid(&record.fixed), record.exec.part.session_id,
+                                process_fixed_thread(&record.fixed) };
     return ids;
 }
 
@@ -227,8 +229,7 @@ fn process_exec_state_inherit(
 }
 
 // What only the parent uses, copied before the child is published. Linux:
-// fork and vfork keep the alternate signal stack (only a CLONE_VM thread
-// drops it, and there are none here).
+// fork and vfork keep the alternate signal stack, and a thread has none.
 fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
                             creating: borrow ScheduledProcessOwner[to]) !{unsafe} {
     let source: &ProcessIdentityPart = scheduled_process_identity_current(parent);
@@ -238,6 +239,7 @@ fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
                                    source.executable_path[0..<length]);
     child.executable_path_length = length;
     let mut altstack: SignalAltStack = source.signal_altstack;
+    if (process_fixed_thread(&scheduled_process_record_owned(creating).fixed)) { return; }
     child.signal_altstack = altstack;
 }
 

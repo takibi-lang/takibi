@@ -68,9 +68,6 @@ INDEX_ONLY_ALLOWED = {
         "a file-offset number copied under the position pool guard",
     "ext2_position_offset_write":
         "a file-offset number supplied by the caller, stored under the pool guard",
-    "thread_group_leave":
-        "keeps the RegionHeld it probed, and takes the slot out with it under "
-        "the same pool guard",
     "ext2_inode_index_lookup":
         "the cursor and previous link are already generation-bearing RegionHeld values",
     "ext2_inode_index_remove":

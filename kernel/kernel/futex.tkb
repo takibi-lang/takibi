@@ -1,0 +1,213 @@
+// futex(2)'s waiters (GitHub issue #2374).
+//
+// A waiter is a thread whose record says which word it waits for (FutexWait),
+// under the process-run lock. It puts itself there, then reads the word, then
+// sleeps. A waker changes the word before it calls, so either the waiter reads
+// the new value or the waker finds the waiter; the sleep is refused when the
+// waiter has been taken off in between (kernel_process_block_would_miss). That
+// is Linux's hash bucket lock, with the run lock in its place.
+//
+// The word is named by its address in the address space, and the waiters are
+// then threads of one group, which its list of threads finds. A word in a
+// MAP_SHARED page is named by its physical address, and its waiters may be in
+// any process.
+//
+// Current limitations:
+// - THE RUN LOCK is held while a wake looks for a waiter, and it looks at each
+//   thread of the group (for a shared word, at each process) once for every
+//   waiter that it wakes. Linux has a table of buckets with a lock each.
+// - NO PRIORITY. Waiters are woken in the order in which they began to wait;
+//   Linux wakes a real-time thread first, and there are none here.
+// - FUTEX_WAKE_OP, the PI operations and robust lists are not there.
+use "kernel/kernel/process_run_guard.tkb";
+use "kernel/kernel/process.tkb";
+use "kernel/kernel/process_wait.tkb";
+use "kernel/kernel/thread_group.tkb";
+use "kernel/kernel/futex_wait.tkb";
+use "kernel/mm/user_memory.tkb";
+use "kernel/lib/atomic_word.tkb";
+
+private let mut futex_order: AtomicWord;
+
+// The word at `address`, which the caller has read or written. `private_word`
+// is FUTEX_PRIVATE_FLAG: the caller says that no other process has it.
+fn futex_key(current: borrow ProcessCurrent[process, ProcessState::Running],
+             address: usize, private_word: bool) -> FutexKey !{unsafe} {
+    let mut key: FutexKey = { false, address };
+    if (private_word) { return key; }
+    match user_word_place(kernel_process_current_root(current), address) {
+        UserWordPlace::Own => {}
+        UserWordPlace::Shared(physical) => {
+            key.shared = true;
+            key.address = physical;
+        }
+    }
+    return key;
+}
+
+private fn futex_key_same(left: borrow &FutexKey, right: borrow &FutexKey) -> bool {
+    return left.shared == right.shared && left.address == right.address;
+}
+
+fn futex_queue(current: borrow ProcessCurrent[process, ProcessState::Running],
+               key: FutexKey, bitset: u32, deadline: u64) !{unsafe} {
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(
+        guard, kernel_process_handle_of_current(current));
+    record.futex.queued = true;
+    record.futex.key = key;
+    record.futex.bitset = bitset;
+    record.futex.order = atomic_word_fetch_add(&futex_order, 1);
+    record.deadline_ticks = deadline;
+    process_run_unlock(guard);
+}
+
+// Whether no waker has taken the thread off.
+fn futex_is_queued(current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool
+        !{unsafe} {
+    let guard = process_run_lock();
+    let queued: bool = scheduled_process_record_live_locked(
+        guard, kernel_process_handle_of_current(current)).futex.queued;
+    process_run_unlock(guard);
+    return queued;
+}
+
+// The thread waits no more; answers what futex_is_queued would have.
+fn futex_unqueue(current: borrow ProcessCurrent[process, ProcessState::Running]) -> bool !{unsafe} {
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(
+        guard, kernel_process_handle_of_current(current));
+    let queued: bool = record.futex.queued;
+    record.futex.queued = false;
+    process_run_unlock(guard);
+    return queued;
+}
+
+variant FutexWaiter {
+    None;
+    Thread(ProcessHandle);
+}
+
+private fn futex_matches(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                         thread: ProcessHandle, key: borrow &FutexKey, bitset: u32,
+                         before: usize) -> bool !{unsafe} {
+    let wait: &FutexWait = &scheduled_process_record_live_locked(guard, thread).futex;
+    return wait.queued && futex_key_same(&wait.key, key) && (wait.bitset & bitset) != 0 &&
+        wait.order < before;
+}
+
+// The one that has waited longest.
+private fn futex_first(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                       member: ProcessHandle, key: borrow &FutexKey, bitset: u32) -> FutexWaiter
+        !{unsafe} {
+    let mut first = FutexWaiter::None;
+    let mut before: usize = ~(0 as usize);
+    if (key.shared) {
+        let mut cursor = scheduled_process_first_slot();
+        let mut walking: bool = true;
+        while (walking) {
+            match cursor {
+                ProcessSlotCursor::Done => { walking = false; }
+                ProcessSlotCursor::At(slot) => {
+                    match scheduled_process_handle_of_slot(guard, slot) {
+                        ProcessHandleOfSlot::Absent => {}
+                        ProcessHandleOfSlot::Live(thread) => {
+                            if (futex_matches(guard, thread, key, bitset, before)) {
+                                before = scheduled_process_record_live_locked(guard, thread).futex.order;
+                                first = FutexWaiter::Thread(thread);
+                            }
+                        }
+                    }
+                    cursor = scheduled_process_next_slot(slot);
+                }
+            }
+        }
+        return first;
+    }
+    let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ThreadGroupStep::End => { walking = false; }
+            ThreadGroupStep::At(thread) => {
+                if (futex_matches(guard, thread, key, bitset, before)) {
+                    before = scheduled_process_record_live_locked(guard, thread).futex.order;
+                    first = FutexWaiter::Thread(thread);
+                }
+                cursor = thread_group_next(guard, thread);
+            }
+        }
+    }
+    return first;
+}
+
+private fn futex_wake_locked(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                             member: ProcessHandle, key: borrow &FutexKey, count: usize, bitset: u32)
+        -> usize !{unsafe} {
+    let mut woken: usize = 0;
+    while (woken < count) {
+        match futex_first(guard, member, key, bitset) {
+            FutexWaiter::None => { return woken; }
+            FutexWaiter::Thread(thread) => {
+                scheduled_process_record_live_locked(guard, thread).futex.queued = false;
+                kernel_process_futex_wake(guard, thread);
+                woken = woken + 1;
+            }
+        }
+    }
+    return woken;
+}
+
+fn futex_wake(current: borrow ProcessCurrent[process, ProcessState::Running],
+              key: FutexKey, count: usize, bitset: u32) -> usize !{unsafe} {
+    let guard = process_run_lock();
+    let woken: usize = futex_wake_locked(guard, kernel_process_handle_of_current(current),
+                                         &key, count, bitset);
+    process_run_unlock(guard);
+    return woken;
+}
+
+// Again: the word could not be read without a wait. Changed: it does not hold
+// the value expected.
+must_use variant FutexRequeue {
+    Again;
+    Changed;
+    Moved(usize);
+}
+
+// FUTEX_CMP_REQUEUE: wakes up to `wake` of the waiters of `from` and has up to
+// `move` more wait for `to`, provided that the word of `from` holds
+// `expected`, read in the hold in which it is done. Answers both numbers added.
+fn futex_requeue(current: borrow ProcessCurrent[process, ProcessState::Running],
+                 word: borrow UserReadRange[process], compare: bool, expected: u32,
+                 from: FutexKey, wake: usize, to: FutexKey, move: usize) -> FutexRequeue !{unsafe} {
+    let mut member: ProcessHandle = kernel_process_handle_of_current(current);
+    let guard = process_run_lock();
+    if (compare) {
+        let (present, value) = user_read_u32_present(word);
+        if (present == false) {
+            process_run_unlock(guard);
+            return FutexRequeue::Again;
+        }
+        if (value != expected) {
+            process_run_unlock(guard);
+            return FutexRequeue::Changed;
+        }
+    }
+    let every: u32 = 0xFFFFFFFF;
+    let mut done: usize = futex_wake_locked(guard, member, &from, wake, every);
+    let mut moved: usize = 0;
+    if (futex_key_same(&from, &to) == false) {
+        while (moved < move) {
+            match futex_first(guard, member, &from, every) {
+                FutexWaiter::None => { break; }
+                FutexWaiter::Thread(thread) => {
+                    scheduled_process_record_live_locked(guard, thread).futex.key = to;
+                    moved = moved + 1;
+                }
+            }
+        }
+    }
+    process_run_unlock(guard);
+    return FutexRequeue::Moved(done + moved);
+}

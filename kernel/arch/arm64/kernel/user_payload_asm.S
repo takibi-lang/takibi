@@ -168,6 +168,24 @@ altstack_probe_handler:
     str     x0, [x9, #24]
     ret
 
+/* GitHub issue #2373: clone(2) for a thread, as a C library's: x0-x4 are the
+ * call's, x5 the argument of the thread. The thread runs thread_probe_run on
+ * its own stack and exits with what that returns. Weak, for the programs that
+ * are linked with this file and make no thread. */
+    .weak   thread_probe_run
+    .global thread_probe_clone
+    .type thread_probe_clone, %function
+thread_probe_clone:
+    mov     x9, x5
+    mov     x8, #220
+    svc     #0
+    cbnz    x0, 1f
+    mov     x0, x9
+    bl      thread_probe_run
+    mov     x8, #93
+    svc     #0
+1:  ret
+
 /* GitHub issue #999: a load from x0, for the #946 expected-fail row's
  * fault on an unmapped address. */
     .global xfail_probe_touch

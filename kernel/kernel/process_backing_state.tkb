@@ -99,6 +99,30 @@ fn scheduled_process_set_address_space_backing_owned(
     return root;
 }
 
+// GitHub issue #2373: a thread runs in its group's address space and owns
+// none of it. The record of the thread that made it names the backing.
+fn scheduled_process_share_address_space(
+        creating: borrow ScheduledProcessOwner[process], source: ProcessHandle) !{unsafe} {
+    let guard = process_run_lock();
+    let mut words: ProcessPoolHandleWords =
+        scheduled_process_record_live_locked(guard, source).backing_shared.words;
+    let record: &mut ProcessRecord = scheduled_process_record_owned(creating);
+    record.backing_shared.words = words;
+    record.backing_own.words = words;
+    process_run_unlock(guard);
+}
+
+// The end of it, before the record is reaped as one with no address space.
+fn scheduled_process_unshare_address_space(
+        owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
+    let mut none: ProcessPoolHandleWords = { 0, 0 };
+    let guard = process_run_lock();
+    let record: &mut ProcessRecord = scheduled_process_record_owned(owner);
+    record.backing_shared.words = none;
+    record.backing_own.words = none;
+    process_run_unlock(guard);
+}
+
 // A retiring root already names the exact backing it will retire. Clear
 // the association only if it still names that backing.
 fn scheduled_process_clear_address_space_backing(

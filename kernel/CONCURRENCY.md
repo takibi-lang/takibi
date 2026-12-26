@@ -608,6 +608,23 @@ part is `ProcessRunPart`: its mask and its waits. A record names its group
 from its creation until its removal, and the group goes with the last record
 that names it; both are holds of the run lock.
 
+The threads of a group are a list through their records, under the run lock
+(#2373). One thread is the leader: it has the pid, the children, the timers
+and, for its lifetime, the address space and the descriptors, which the
+others name and do not own. Another thread's end gives back its stack and its
+record alone. The leader gives the shared things back when it is the last one
+with a record (`thread_group_wait_alone`), so no thread stands on them then;
+`execve` waits in the same way before it replaces them.
+`kernel/models/ThreadGroupExit.tla` is the model. A signal for the process
+wakes one thread, the leader if it does not block the signal, else the first
+that does not; the bit in `routed` says that a thread was told, and a thread
+that blocks the signal or ends hands it on.
+
+A futex waiter is a bit and a key in the thread's record
+(`kernel/kernel/futex.tkb`, #2374), and there is no queue beside it: a wake
+walks the threads of the group, or for a word in a shared page every record,
+under the run lock. `kernel/models/Futex.tla` is the model.
+
 What a process executes (command line, exec inode, session) is in
 `ProcessExecPart` under the run lock, and its identity (executable path,
 ids, alternate signal stack) in `ProcessIdentityPart`, which only the
@@ -683,10 +700,9 @@ hold one, and a blocked syscall leaves Takibi code through its assembly
 continuation, so no range survives a block and the rerun checks again. Both
 hold under preemption, because the context switch restores the root with
 the process. Boot probes ask `user_range_probe_*` instead, which answer
-whether a root would admit a range without making one. Not covered: a
-second thread sharing the address space and unmapping between the check
-and the access. No address space is shared today; threads would need an
-address-space lock or a fault fixup on top of this.
+whether a root would admit a range without making one. A thread of the same
+process may unmap the range between the check and the access; the copy then
+faults and answers `EFAULT` (#2372, "Lock order").
 
 ## Connected sockets on a peer
 

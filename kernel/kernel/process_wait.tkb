@@ -46,10 +46,12 @@
 // interruptible in-place sleep: its registrations stay in the polled
 // records' wait queues across it, and a wait-queue walk, every tick, or a
 // signal the poll's mask lets through ends it (kernel_process_poll_park).
+// Futex (code 17, GitHub issue #2374) sleeps in place too, until a waker, its
+// deadline or a signal ends it (kernel/kernel/futex.tkb).
 enum ProcessWaitReason: u8 {
     None; UartRx; ChildExit; NetRx; Deadline; Signal; UartTx; Pipe; Ext2Mutation; Ext2ReaderDrain; Ext2ReaderAdmission;
     Ext2KeyedWrite; Ext2KeyedRead; Ext2GuardedMutation; Ext2GuardedReaderAdmission; TaskMutex;
-    PollTable;
+    PollTable; Futex;
 }
 
 fn process_wait_uses_ext2_limited_resume(reason: ProcessWaitReason) -> bool {

@@ -9,9 +9,10 @@
 // - The table holds FILE_LOCK_SLOTS locks for all processes; past them the
 //   call is ENOLCK. Linux allocates one record for each lock.
 // - Nothing waits here: syscall.tkb says what F_SETLKW answers.
-// - The owner is the process record's address. A close of any descriptor of
-//   the file and an exit drop the locks (fd_table.tkb), so a record is never
-//   given to a new process with locks left on it.
+// - The owner is the address of the descriptor table, as in Linux, which the
+//   threads of a process share. A close of any descriptor of the file and an
+//   exit drop the locks (fd_table.tkb), so a table is never given to a new
+//   process with locks left on it.
 use "kernel/lib/locked_cell.tkb";
 
 const FILE_LOCK_SLOTS: usize = 64;

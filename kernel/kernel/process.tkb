@@ -33,6 +33,7 @@ use "kernel/kernel/process_fixed_state.tkb";
 use "kernel/kernel/process_backing_state.tkb";
 use "kernel/kernel/process_handle_state.tkb";
 use "kernel/kernel/thread_group.tkb";
+use "kernel/kernel/futex_wait.tkb";
 use "kernel/drivers/serial/terminal_state.tkb";
 // A process slot remains the temporary address-space key, but process.tkb
 // owns no table details. scheduled_process_alloc/reap are the lifecycle
@@ -438,6 +439,14 @@ struct ProcessRecord {
     poll_triggered: bool;
     poll_walk_woke: bool;
     ext2_wait_key: TaskMutexWaitKey;
+    // GitHub issue #2373: the next thread of the group (thread_group.tkb), and
+    // the word that this thread's exit clears (CLONE_CHILD_CLEARTID,
+    // set_tid_address), 0 for none.
+    thread_next: ProcessHandle;
+    has_thread_next: bool;
+    clear_tid: usize;
+    // GitHub issue #2374: the word this thread waits for (futex.tkb).
+    futex: FutexWait;
     parent: ProcessHandle;
     has_parent: bool;
     // GitHub issue #1310: this process had a parent and it has been reaped,
@@ -1763,6 +1772,7 @@ private fn scheduled_process_ddb_record(
         ProcessWaitReason::Ext2GuardedReaderAdmission => { result.wait_reason = 14; }
         ProcessWaitReason::TaskMutex => { result.wait_reason = 15; }
         ProcessWaitReason::PollTable => { result.wait_reason = 16; }
+        ProcessWaitReason::Futex => { result.wait_reason = 17; }
     }
     result.saved_sp = record.saved_sp;
     result.stack_bottom = 0;
@@ -1937,6 +1947,7 @@ private fn kernel_process_protocol_reason(reason: ProcessWaitReason)
         ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
         ProcessWaitReason::TaskMutex => { return 15; }
         ProcessWaitReason::PollTable => { return 16; }
+        ProcessWaitReason::Futex => { return 17; }
     }
 }
 
@@ -2744,7 +2755,15 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
                         parent_pid = process_fixed_pid(
                             &scheduled_process_record_live_locked(guard, parent).fixed);
                     }
-                    scheduled_process_diagnostic_fill_locked(guard, slot, parent_pid, &snapshot)
+                    let filled: bool =
+                        scheduled_process_diagnostic_fill_locked(guard, slot, parent_pid, &snapshot);
+                    match scheduled_process_handle_of_slot(guard, slot) {
+                        ProcessHandleOfSlot::Absent => {}
+                        ProcessHandleOfSlot::Live(member) => {
+                            snapshot.cpu = process_group_cpu_time(guard, member);
+                        }
+                    }
+                    filled
                 }
             };
             present
@@ -2833,8 +2852,16 @@ fn scheduled_process_diagnostic_next_pid(after: usize) -> usize !{unsafe} {
         match cursor {
             ProcessSlotCursor::Done => { walking = false; }
             ProcessSlotCursor::At(slot) => {
+                // Linux lists processes, and a thread only under its own.
+                let mut thread: bool = false;
+                match scheduled_process_record_locked(guard, slot) {
+                    ProcessRecordLookup::Absent => {}
+                    ProcessRecordLookup::Found(found) => {
+                        thread = process_fixed_thread(&scheduled_process_record_found(found, guard).fixed);
+                    }
+                }
                 let pid: usize = scheduled_process_record_pid_locked(guard, slot);
-                if (pid > after && (next == 0 || pid < next)) { next = pid; }
+                if (thread == false && pid > after && (next == 0 || pid < next)) { next = pid; }
                 cursor = scheduled_process_next_slot(slot);
             }
         }
@@ -2957,6 +2984,7 @@ fn kernel_process_monitor_proc(stopped: borrow MachineStopped[&kernel_world_stop
         ProcessWaitReason::Ext2GuardedReaderAdmission => { ddb_put_udec(14); }
         ProcessWaitReason::TaskMutex => { ddb_put_udec(15); }
         ProcessWaitReason::PollTable => { ddb_put_udec(16); }
+        ProcessWaitReason::Futex => { ddb_put_udec(17); }
     }
     ddb_puts(" saved_sp=");
     ddb_put_hex(saved_sp);
@@ -3360,6 +3388,16 @@ fn scheduled_process_record_owned(owner: borrow ScheduledProcessOwner[process])
 
 // The pool slot an owner stands for, for the deliveries that write into the
 // frame of the process the owner names and need its record as well.
+fn scheduled_process_owner_handle(
+        owner: borrow ScheduledProcessOwner[process]) -> ProcessHandle {
+    let mut handle: ProcessHandle = { owner.pool_index, owner.generation };
+    return handle;
+}
+
+inline fn scheduled_process_handle_is_slot(handle: ProcessHandle, slot: ProcessSlot) -> bool {
+    return region_held_address(handle.pool_index) == slot.word;
+}
+
 fn scheduled_process_owner_slot(
         owner: borrow ScheduledProcessOwner[process]) -> ProcessSlot {
     return process_slot_of(owner.pool_index);
@@ -3490,6 +3528,7 @@ private fn scheduled_process_record_reset(guard: borrow ProcessRunGuard[&schedul
     record.wait4_pid = 0;
     record.pipe_wait = 0;
     record.ext2_wait_key.domain = TaskMutexWaitDomain::None;
+    record.clear_tid = 0;
     record.has_parent = false;
     record.orphaned = false;
     record.has_first_child = false;
@@ -3781,7 +3820,7 @@ fn scheduled_process_alloc() -> ScheduledPooledProcessAllocResult !{unsafe} {
 // (scheduled_process_probe_publish_ready).
 private fn scheduled_process_alloc_pending()
         -> ScheduledPooledProcessAllocResult !{unsafe} {
-    match scheduled_process_alloc_unpublished() {
+    match scheduled_process_alloc_unpublished(ProcessSharing::Own) {
         ScheduledProcessAllocResult::Full => {
             return ScheduledPooledProcessAllocResult::Full;
         }
@@ -3805,7 +3844,11 @@ private fn scheduled_process_alloc_pending()
     }
 }
 
-private fn scheduled_process_alloc_unpublished()
+// What a new record has of its own: an address space and a table of
+// descriptors, or, for a thread, those of the thread that makes it.
+variant ProcessSharing { Own; Thread(ProcessHandle); }
+
+private fn scheduled_process_alloc_unpublished(sharing: ProcessSharing)
         -> ScheduledProcessAllocResult !{unsafe} {
     scheduled_process_pool_init();
     match process_pool_alloc_held() {
@@ -3817,7 +3860,7 @@ private fn scheduled_process_alloc_unpublished()
         }
         ProcessPoolAlloc::Held(address) => {
             return scheduled_process_alloc_finish(address,
-                region_held_generation(address));
+                region_held_generation(address), sharing);
         }
     }
 }
@@ -3857,12 +3900,24 @@ private fn scheduled_process_publish(
 
 // Gives back a process that was never published, with everything
 // scheduled_process_alloc_finish gave it.
+// GitHub issue #2373: what a thread's record names is its leader's, so the
+// thread's end gives none of it back.
+private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[process])
+        !{unsafe} {
+    scheduled_process_unshare_address_space(owner);
+    let mut left: ProcessPoolHandleWords = scheduled_process_take_fd_context_owned(owner);
+}
+
 private fn scheduled_process_alloc_abandon(
         creating: sink ScheduledProcessOwner[process]) !{unsafe} {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
-    unified_fd_context_release(process_slot_address(slot));
-    process_image_record_release(scheduled_process_address_space_root_owned(creating));
-    address_space_release_allocating_root(creating);
+    if (process_fixed_thread(&scheduled_process_record_owned(creating).fixed)) {
+        scheduled_process_thread_detach(creating);
+    } else {
+        unified_fd_context_release(process_slot_address(slot));
+        process_image_record_release(scheduled_process_address_space_root_owned(creating));
+        address_space_release_allocating_root(creating);
+    }
     let guard = process_run_lock();
     scheduled_process_slot_remove(guard, slot);
     process_run_unlock(guard);
@@ -3942,25 +3997,114 @@ fn scheduled_process_alloc_boot_thread() -> ScheduledPooledProcessAllocResult
     }
 }
 
+must_use variant ProcessResources { Ready; OutOfMemory; }
+
+// The address space and the descriptors of the record that `creating` owns.
+// On OutOfMemory it has neither. Not inlined: the linked image is checked for
+// the stack that is there before this (check_process_stack_cache_dispatch).
+private noinline fn scheduled_process_alloc_resources(creating: borrow ScheduledProcessOwner[process],
+                                             sharing: ProcessSharing)
+        -> ProcessResources !{unsafe} {
+    let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
+    match sharing {
+        ProcessSharing::Own => {}
+        ProcessSharing::Thread(source) => {
+            scheduled_process_share_address_space(creating, source);
+            let guard = process_run_lock();
+            let shared: ProcessHandleStore = process_handle_store(guard, slot,
+                PROCESS_HANDLE_FD_CONTEXT,
+                process_handle_read_live(guard, source, PROCESS_HANDLE_FD_CONTEXT));
+            process_run_unlock(guard);
+            match shared {
+                ProcessHandleStore::Stored => { return ProcessResources::Ready; }
+                ProcessHandleStore::Absent => { return ProcessResources::OutOfMemory; }
+            }
+        }
+    }
+    match address_space_ensure_root_owned(creating) {
+        AddressSpaceEnsureResult::Ok => {}
+        AddressSpaceEnsureResult::InvalidRoot => {
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            return ProcessResources::OutOfMemory;
+        }
+        AddressSpaceEnsureResult::OutOfMemory => {
+            kernel_boot_log_resource_exhausted(
+                "physical page allocator",
+                page_allocator_total_count());
+            // GitHub issue #414: a backing RECORD exists by now even
+            // though the root does not -- address_space_ensure_root asks
+            // for the record before it asks the page allocator for the
+            // tables. Releasing it here is the difference between a
+            // refused allocation that costs nothing and one that costs a
+            // pool slot per attempt. It must come before the process
+            // record goes, because the handle naming it lives there.
+            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+            return ProcessResources::OutOfMemory;
+        }
+    }
+    // GitHub issue #392: the fd context is a per-process resource like
+    // the stack run and the address-space root above, so it is acquired
+    // here, in the same rollback chain, rather than materialising on
+    // first use inside kernel/kernel/fd_table.tkb. A live slot therefore
+    // always has one, which is what lets every entry point there test
+    // "does this process have an fd table" instead of "is this index in
+    // range".
+    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
+        ProcessImageRecordReady::Ready(evidence) => {}
+        ProcessImageRecordReady::Missing => {
+            kernel_boot_log_resource_exhausted(
+                "physical page allocator",
+                page_allocator_total_count());
+            address_space_release_allocating_root(creating);
+            return ProcessResources::OutOfMemory;
+        }
+    }
+    match unified_fd_context_ensure(process_slot_address(slot)) {
+        ProcessFdContextReady::Ready(evidence) => {}
+        ProcessFdContextReady::Missing => {
+            kernel_boot_log_resource_exhausted(
+                "physical page allocator",
+                page_allocator_total_count());
+            process_image_record_release(scheduled_process_address_space_root_owned(creating));
+            address_space_release_allocating_root(creating);
+            return ProcessResources::OutOfMemory;
+        }
+    }
+    return ProcessResources::Ready;
+}
+
 // Everything a new process needs once it has a record, in one rollback
 // chain.
 private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
-                                         generation: usize @ process)
+                                         generation: usize @ process,
+                                         sharing: ProcessSharing)
         -> ScheduledProcessAllocResult !{unsafe} {
     // GitHub issue #693 step 4: the process being created is not yet
     // visible to anyone else, so this path owns it; its record is read
     // through that ownership.
     let mut slot: ProcessSlot = process_slot_of(address);
     let creating = scheduled_process_owner_new(address, generation);
-    match thread_group_create(creating) {
-        ThreadGroupCreated::Created => {}
-        ThreadGroupCreated::OutOfMemory => {
-            let rollback_guard = process_run_lock();
-            scheduled_process_slot_remove(rollback_guard, slot);
-            process_run_unlock(rollback_guard);
-            scheduled_process_owner_drop(creating);
-            return ScheduledProcessAllocResult::Full;
+    let mut grouped: bool = true;
+    match sharing {
+        ProcessSharing::Own => {
+            match thread_group_create(creating) {
+                ThreadGroupCreated::Created => {}
+                ThreadGroupCreated::OutOfMemory => { grouped = false; }
+            }
         }
+        ProcessSharing::Thread(source) => {
+            let guard = process_run_lock();
+            process_fixed_set_thread(creating, thread_group_leader(guard, source));
+            process_run_unlock(guard);
+            thread_group_join(creating, source);
+        }
+    }
+    if (grouped == false) {
+        let rollback_guard = process_run_lock();
+        scheduled_process_slot_remove(rollback_guard, slot);
+        process_run_unlock(rollback_guard);
+        scheduled_process_owner_drop(creating);
+        return ScheduledProcessAllocResult::Full;
     }
     // A run the last reaped process left behind, before asking the page
     // allocator for another one. This is also what preserves the old
@@ -4011,65 +4155,14 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
         }
     }
     }
-    match address_space_ensure_root_owned(creating) {
-        AddressSpaceEnsureResult::Ok => {}
-        AddressSpaceEnsureResult::InvalidRoot => {
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
+    match scheduled_process_alloc_resources(creating, sharing) {
+        ProcessResources::Ready => {}
+        ProcessResources::OutOfMemory => {
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);
             process_run_unlock(rollback_guard);
-            { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
-        }
-        AddressSpaceEnsureResult::OutOfMemory => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            // GitHub issue #414: a backing RECORD exists by now even
-            // though the root does not -- address_space_ensure_root asks
-            // for the record before it asks the page allocator for the
-            // tables. Releasing it here is the difference between a
-            // refused allocation that costs nothing and one that costs a
-            // pool slot per attempt. It must come before the process
-            // record goes, because the handle naming it lives there.
-            address_space_backing_release(creating, scheduled_process_address_space_root_owned(creating));
-            let rollback_guard = process_run_lock();
-            scheduled_process_slot_remove(rollback_guard, slot);
-            process_run_unlock(rollback_guard);
-            { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
-        }
-    }
-    // GitHub issue #392: the fd context is a per-process resource like
-    // the stack run and the address-space root above, so it is acquired
-    // here, in the same rollback chain, rather than materialising on
-    // first use inside kernel/kernel/fd_table.tkb. A live slot therefore
-    // always has one, which is what lets every entry point there test
-    // "does this process have an fd table" instead of "is this index in
-    // range".
-    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
-        ProcessImageRecordReady::Ready(evidence) => {}
-        ProcessImageRecordReady::Missing => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            address_space_release_allocating_root(creating);
-            let rollback_guard = process_run_lock();
-            scheduled_process_slot_remove(rollback_guard, slot);
-            process_run_unlock(rollback_guard);
-            { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
-        }
-    }
-    match unified_fd_context_ensure(process_slot_address(slot)) {
-        ProcessFdContextReady::Ready(evidence) => {}
-        ProcessFdContextReady::Missing => {
-            kernel_boot_log_resource_exhausted(
-                "physical page allocator",
-                page_allocator_total_count());
-            process_image_record_release(scheduled_process_address_space_root_owned(creating));
-            address_space_release_allocating_root(creating);
-            let rollback_guard = process_run_lock();
-            scheduled_process_slot_remove(rollback_guard, slot);
-            process_run_unlock(rollback_guard);
-            { let mut __creating_result: ScheduledProcessAllocResult = ScheduledProcessAllocResult::Full; scheduled_process_owner_drop(creating); return __creating_result; }
+            scheduled_process_owner_drop(creating);
+            return ScheduledProcessAllocResult::Full;
         }
     }
     let bottom: usize = kernel_stack_bottom(slot);
@@ -4853,6 +4946,13 @@ fn scheduled_process_reap_teardown(
         ProcessTraceReap, scheduled_process_pid_of_slot(process_slot_of(owner.pool_index)),
         owner.generation, 0, 0, 4, 0, region_held_address(owner.pool_index),
         scheduled_process_record_owned(owner).saved_sp, 0);
+    if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed)) {
+        scheduled_process_thread_detach(owner);
+        scheduled_process_reap_measure_stack(owner);
+        let guard = process_run_lock();
+        scheduled_process_reap_remove_legacy(guard, owner, reaping);
+        return guard;
+    }
     unified_fd_context_release_owned(owner);
     match address_space_release_reapable_root(owner, reaping) {
         OrdinaryRootTeardown::TablesGone(retired) => {
@@ -8398,7 +8498,7 @@ fn kernel_process_activate_stable_owned_root(
 // with -ECHILD immediately, same as always) from "a child exists but
 // hasn't exited yet" (wait4 should block instead).
 // Called inside wait4's decision hold, whose guard it borrows (#693 step 3).
-fn kernel_process_current_has_live_child(guard: borrow ProcessRunGuard[lock])
+fn kernel_process_current_has_live_child(guard: borrow ProcessRunGuard[lock], pid: usize)
         -> bool {
     // GitHub issue #437: LIVE, which a zombie is not. This decides
     // -ECHILD versus blocking in wait4, and counting an exited-but-
@@ -8409,8 +8509,7 @@ fn kernel_process_current_has_live_child(guard: borrow ProcessRunGuard[lock])
             return false;
         }
     };
-    return kernel_process_has_live_child_of(guard,
-        process_slot_of(current_task.pool_index));
+    return kernel_process_has_live_child_of(guard, current_task, pid);
 }
 
 // Is the current process itself the event that can make a blocked parent
@@ -9555,7 +9654,6 @@ private fn kernel_process_block_would_miss(
     // The run part is looked up once; PollTable and Signal use the words below.
     let mut pending: u64 = 0;
     let mut masked: u64 = 0;
-    let mut ended: bool = false;
     if (reason != ProcessWaitReason::None &&
         reason != ProcessWaitReason::Ext2Mutation &&
         reason != ProcessWaitReason::Ext2ReaderDrain &&
@@ -9567,13 +9665,13 @@ private fn kernel_process_block_would_miss(
         reason != ProcessWaitReason::TaskMutex) {
         let run: &ProcessRunPart = scheduled_process_run_live_locked(guard, from);
         let signals: &ProcessSignals = thread_group_signals_locked(guard, from);
-        pending = signals.pending_signals[0];
+        pending = process_signals_pending(signals, run);
         masked = run.signal_mask;
         if (pending != 0) {
-            if (process_signal_interrupt_of(signals, run) != 0) { return true; }
-            if (reason == ProcessWaitReason::PollTable) {
-                ended = process_poll_signal_of(signals, run);
-            }
+            // One whose default action ends the process counts too: the SIGKILL
+            // that exit_group sends to a thread comes once, and is lost if the
+            // thread sleeps on it (GitHub issue #2373).
+            if (process_poll_signal_of(signals, run)) { return true; }
         }
     }
     match reason {
@@ -9661,11 +9759,13 @@ private fn kernel_process_block_would_miss(
         // set poll_triggered under this lock after the poller registered,
         // and a signal raised while it was Running woke nobody; either is
         // seen here (kernel/models/WaitQueue.tla, NoLostWakeup and
-        // NoSleepWithSignal). A caught signal is already answered above;
-        // this adds one whose default action ends the process.
+        // NoSleepWithSignal). The signal is already answered above.
         ProcessWaitReason::PollTable => {
-            return ended ||
-                scheduled_process_record_live_locked(guard, from).poll_triggered;
+            return scheduled_process_record_live_locked(guard, from).poll_triggered;
+        }
+        // GitHub issue #2374: a waker takes the waiter off under this lock.
+        ProcessWaitReason::Futex => {
+            return futex_wait_woken(&scheduled_process_record_live_locked(guard, from).futex);
         }
         // A signal is raised under this lock (#570); one raised inside the
         // window is pending here.
@@ -10027,25 +10127,52 @@ fn kernel_process_tick_charge(user: bool) !{interrupt, unsafe} {
     }
 }
 
-// What getrusage reports for the process running here: its own use, or that
-// of its children that have exited.
+enum CpuTimeOf: u8 { Process; Thread; Children; }
+
+// What the threads of a process have used, those that ended included.
+private fn process_group_cpu_time(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                  member: ProcessHandle) -> ProcessCpuTime !{unsafe} {
+    let mut time: ProcessCpuTime = { 0, 0 };
+    let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ThreadGroupStep::End => { walking = false; }
+            ThreadGroupStep::At(thread) => {
+                let used: &ProcessRecord = scheduled_process_record_live_locked(guard, thread);
+                time.user_ticks = time.user_ticks + used.cpu_user_ticks;
+                time.system_ticks = time.system_ticks + used.cpu_system_ticks;
+                cursor = thread_group_next(guard, thread);
+            }
+        }
+    }
+    return time;
+}
+
+// What getrusage reports: the use of the process or of the thread running
+// here, or that of the children that have exited.
 fn kernel_process_current_cpu_time(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
-                                   children: bool) -> ProcessCpuTime !{unsafe} {
+                                   whose: CpuTimeOf) -> ProcessCpuTime !{unsafe} {
     let mut time: ProcessCpuTime = { 0, 0 };
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
             return time;
         }
     };
-    let mut current: ProcessHandle = current_task;
     let guard = process_run_lock();
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, current);
-    if (children) {
-        time.user_ticks = record.cpu_children_user_ticks;
-        time.system_ticks = record.cpu_children_system_ticks;
-    } else {
-        time.user_ticks = record.cpu_user_ticks;
-        time.system_ticks = record.cpu_system_ticks;
+    match whose {
+        CpuTimeOf::Process => { time = process_group_cpu_time(guard, current_task); }
+        CpuTimeOf::Thread => {
+            let own: &ProcessRecord = scheduled_process_record_live_locked(guard, current_task);
+            time.user_ticks = own.cpu_user_ticks;
+            time.system_ticks = own.cpu_system_ticks;
+        }
+        CpuTimeOf::Children => {
+            let leader: &ProcessRecord = scheduled_process_record_live_locked(guard,
+                thread_group_leader(guard, current_task));
+            time.user_ticks = leader.cpu_children_user_ticks;
+            time.system_ticks = leader.cpu_children_system_ticks;
+        }
     }
     process_run_unlock(guard);
     return time;
@@ -10152,6 +10279,7 @@ inline fn process_signal_pending_store(pending: borrow [u64; 1..], value: u64) {
 
 fn process_signal_pending_clear(signals: borrow &mut ProcessSignals, bits: u64) {
     signals.pending_signals[0] = signals.pending_signals[0] & ~bits;
+    signals.routed = signals.routed & ~bits;
 }
 
 fn kernel_process_current_signal_mask() -> u64 {
@@ -10177,6 +10305,7 @@ fn kernel_process_current_set_signal_mask(mask: u64) {
             let unmaskable: u64 = (1 << 8) | (1 << 18);
             scheduled_process_run_live_locked(guard, current_task)
                 .signal_mask = mask & ~unmaskable;
+            kernel_process_signals_reroute(guard, current_task, mask & ~unmaskable);
         }
     }
     process_run_unlock(guard);
@@ -10205,6 +10334,8 @@ linear struct TakenSignal[signal: usize] {
     private child_status: ProcessEnd;
     // GitHub issue #894: the kill(2) sender recorded with it (0: none).
     private sender_pid: usize;
+    // It was the thread's own (ProcessRunPart.own_pending).
+    private own: bool;
 }
 
 must_use variant ProcessSignalPendingResult {
@@ -10215,6 +10346,7 @@ must_use variant ProcessSignalPendingResult {
 // Take `signum` off the pending set of the process that `handle` names,
 // with the siginfo recorded for it.
 private fn taken_signal_take(signals: borrow &mut ProcessSignals,
+                             run: borrow &mut ProcessRunPart,
                              handle: ProcessHandle,
                              signum: usize @ signal) -> TakenSignal[signal] {
     let mut sender_pid: usize = 0;
@@ -10229,10 +10361,16 @@ private fn taken_signal_take(signals: borrow &mut ProcessSignals,
     // that range proves the shift count.
     let mut signal_bit: u64 = 0;
     if (number >= 1 && number <= 64) { signal_bit = kernel_process_signal_bit(number - 1); }
-    process_signal_pending_clear(signals, signal_bit);
+    // The thread's own first: the process's instance is for any thread.
+    let own: bool = (run.own_pending & signal_bit) != 0;
+    if (own) {
+        run.own_pending = run.own_pending & ~signal_bit;
+    } else {
+        process_signal_pending_clear(signals, signal_bit);
+    }
     let mut taken: TakenSignal[signal] = { handle.pool_index, handle.generation,
                                            signum, child_pid, child_status,
-                                           sender_pid };
+                                           sender_pid, own };
     return taken;
 }
 
@@ -10269,6 +10407,14 @@ fn taken_signal_restore(taken: sink TakenSignal[signal]) {
     let signum: usize = taken.signum;
     if (signum == 0 || signum > 64) { return; }
     let guard = process_run_lock();
+    if (taken.own) {
+        if (scheduled_process_handle_matches(handle)) {
+            let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, handle);
+            run.own_pending = run.own_pending | kernel_process_signal_bit(signum - 1);
+        }
+        process_run_unlock(guard);
+        return;
+    }
     if (scheduled_process_handle_matches(handle)) {
         let signals: &mut ProcessSignals = thread_group_signals_locked(guard, handle);
         // GitHub issue #885: the SIGCHLD put back is the one taken, with
@@ -10296,11 +10442,12 @@ fn kernel_process_current_signal_take(wait_set: u64)
     let guard = process_run_lock();
     let mut handle: ProcessHandle = current_task;
     let signals: &mut ProcessSignals = thread_group_signals_locked(guard, handle);
-    let available: u64 = signals.pending_signals[0] & wait_set;
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, handle);
+    let available: u64 = process_signals_pending(signals, run) & wait_set;
     for bit: usize in 0..<64 {
         let bit_mask: u64 = kernel_process_signal_bit(bit);
         if ((available & bit_mask) != 0) {
-            let taken = taken_signal_take(signals, handle, bit + 1);
+            let taken = taken_signal_take(signals, run, handle, bit + 1);
             process_run_unlock(guard);
             return ProcessSignalPendingResult::Pending(taken);
         }
@@ -10325,8 +10472,8 @@ fn kernel_process_current_termination_signal_take()
     let fatal: usize = run.ext2_reader_fatal as usize;
     if (fatal >= 1 && fatal <= PROCESS_SIGNAL_ACTIONS) {
         let bit: u64 = kernel_process_signal_bit(fatal - 1);
-        if ((signals.pending_signals[0] & bit) != 0) {
-            let taken = taken_signal_take(signals, handle, fatal);
+        if ((process_signals_pending(signals, run) & bit) != 0) {
+            let taken = taken_signal_take(signals, run, handle, fatal);
             process_run_unlock(guard);
             return ProcessSignalPendingResult::Pending(taken);
         }
@@ -10335,9 +10482,9 @@ fn kernel_process_current_termination_signal_take()
     }
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         let bit: u64 = kernel_process_signal_bit(index);
-        if ((signals.pending_signals[0] & bit) != 0 &&
+        if ((process_signals_pending(signals, run) & bit) != 0 &&
             process_signal_terminates(signals, run, index)) {
-            let taken = taken_signal_take(signals, handle, index + 1);
+            let taken = taken_signal_take(signals, run, handle, index + 1);
             process_run_unlock(guard);
             return ProcessSignalPendingResult::Pending(taken);
         }
@@ -10413,6 +10560,7 @@ fn kernel_process_current_suspend_mask_install(mask: u64) {
             run.sigsuspend_saved_mask = run.signal_mask;
             run.sigsuspend_mask_saved = true;
             run.signal_mask = mask & ~unmaskable;
+            kernel_process_signals_reroute(guard, current_task, run.signal_mask);
         }
     }
     process_run_unlock(guard);
@@ -10452,6 +10600,7 @@ fn kernel_process_current_suspend_mask_restore() {
             if (run.sigsuspend_mask_saved) {
                 run.signal_mask = run.sigsuspend_saved_mask;
                 run.sigsuspend_mask_saved = false;
+                kernel_process_signals_reroute(guard, current_task, run.signal_mask);
             }
         }
     }
@@ -10633,11 +10782,7 @@ fn kernel_process_current_itimer_real_swap(
         current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         timer: ProcessItimerReal, replace: bool) -> ProcessItimerReal !{unsafe} {
     let mut old: ProcessItimerReal = { 0, 0, 0 };
-    let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
-        ProcessCurrentRead::Idle => {
-            return old;
-        }
-    };
+    let mut current_task: ProcessHandle = kernel_process_leader_of_current(current_authority);
     let guard = process_run_lock();
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(
         guard, current_task);
@@ -10817,7 +10962,7 @@ fn kernel_process_current_caught_signal_take() -> ProcessSignalPendingResult {
     let mut handle: ProcessHandle = current_task;
     let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, handle);
     let signals: &mut ProcessSignals = thread_group_signals_locked(guard, handle);
-    let available: u64 = signals.pending_signals[0] & ~run.signal_mask;
+    let available: u64 = process_signals_pending(signals, run) & ~run.signal_mask;
     // An unmasked pending signal that is now ignored is discarded, as
     // Linux discards it at delivery: one that arrived while masked and
     // ignored must not survive to be acted on once its action changes.
@@ -10825,12 +10970,13 @@ fn kernel_process_current_caught_signal_take() -> ProcessSignalPendingResult {
         let bit: u64 = kernel_process_signal_bit(index);
         if ((available & bit) != 0 && process_signal_ignored(signals, index)) {
             process_signal_pending_clear(signals, bit);
+            run.own_pending = run.own_pending & ~bit;
         }
     }
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         let bit: u64 = kernel_process_signal_bit(index);
         if ((available & bit) != 0 && (process_signals_caught(signals) & bit) != 0) {
-            let taken = taken_signal_take(signals, handle, index + 1);
+            let taken = taken_signal_take(signals, run, handle, index + 1);
             process_run_unlock(guard);
             return ProcessSignalPendingResult::Pending(taken);
         }
@@ -10881,8 +11027,9 @@ private fn process_signal_terminates(signals: borrow &ProcessSignals,
     // discards such a signal, and neither the syscall-entry take nor the
     // ext2 reader-fatal wake acts on one. A synchronous fault in PID 1 does
     // not come here: kernel_el0_fault_dispatch fail-stops with its evidence.
-    if (signals.unkillable) { return false; }
+    // The SIGKILL that ends its other threads is the kernel's own (#2373).
     let bit: u64 = kernel_process_signal_bit(index);
+    if (signals.unkillable && (run.ending == false || bit != PROCESS_SIGKILL_BIT)) { return false; }
     if (bit != PROCESS_SIGKILL_BIT && (run.signal_mask & bit) != 0) {
         return false;
     }
@@ -10914,7 +11061,7 @@ private inline fn process_signal_reader_fatal(signals: borrow &ProcessSignals,
 fn process_signal_interrupt_of(signals: borrow &ProcessSignals,
                                run: borrow &ProcessRunPart) -> usize {
     if (run.sigwait_suspend) { return 0; }
-    let available: u64 = signals.pending_signals[0] & ~run.signal_mask &
+    let available: u64 = process_signals_pending(signals, run) & ~run.signal_mask &
         process_signals_caught(signals);
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         if ((available & kernel_process_signal_bit(index)) != 0) {
@@ -10932,7 +11079,7 @@ fn process_poll_signal_of(signals: borrow &ProcessSignals,
                           run: borrow &ProcessRunPart) -> bool {
     if (process_signal_interrupt_of(signals, run) != 0) { return true; }
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        if ((signals.pending_signals[0] & kernel_process_signal_bit(index)) != 0 &&
+        if ((process_signals_pending(signals, run) & kernel_process_signal_bit(index)) != 0 &&
             process_signal_terminates(signals, run, index)) {
             return true;
         }
@@ -10947,7 +11094,7 @@ fn kernel_process_current_directory_signal_pending(
     let guard = process_run_lock();
     let run = scheduled_process_run_live_locked(guard, handle);
     let signals = thread_group_signals_locked(guard, handle);
-    let pending: bool = (signals.pending_signals[0] & ~run.signal_mask) != 0 &&
+    let pending: bool = (process_signals_pending(signals, run) & ~run.signal_mask) != 0 &&
         process_signal_interrupt_of(signals, run) != 0;
     process_run_unlock(guard);
     return pending;
@@ -11022,6 +11169,220 @@ private fn kernel_process_signal_deliver_to(
                                                 sender_pid, sender_pid);
 }
 
+// GitHub issue #2373: the thread that a signal sent to the process wakes,
+// Linux's complete_signal: one that does not mask it or waits for it in
+// rt_sigtimedwait, the one it already has first, then the leader. Missing
+// when every thread masks it; it then stays pending for all of them.
+variant ProcessSignalThread {
+    Missing;
+    Found(ProcessHandle);
+}
+
+private fn kernel_process_signal_thread(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        member: ProcessHandle, bit: u64) -> ProcessSignalThread !{unsafe} {
+    let mut leader: ProcessHandle = thread_group_leader(guard, member);
+    let routed: u64 = thread_group_signals_locked(guard, member).routed;
+    let mut chosen = ProcessSignalThread::Missing;
+    let mut cursor = ThreadGroupStep::At(thread_group_first(guard, member));
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ThreadGroupStep::End => { walking = false; }
+            ThreadGroupStep::At(thread) => {
+                let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
+                let state: ProcessSlotState = scheduled_process_state_of_locked(guard, thread);
+                let waits: bool = state == ProcessSlotState::Blocked &&
+                    scheduled_process_wait_reason_of_locked(guard, thread) == ProcessWaitReason::Signal &&
+                    (scheduled_process_record_live_locked(guard, thread).sigwait_set & bit) != 0;
+                if (run.ending == false &&
+                    (state == ProcessSlotState::Running || state == ProcessSlotState::Ready ||
+                     state == ProcessSlotState::Blocked) &&
+                    ((run.signal_mask & bit) == 0 || bit == PROCESS_SIGKILL_BIT || waits)) {
+                    if ((routed & run.routed & bit) != 0) {
+                        return ProcessSignalThread::Found(thread);
+                    }
+                    let first: bool = match chosen {
+                        ProcessSignalThread::Missing => { true }
+                        ProcessSignalThread::Found(_) => { scheduled_process_same_slot(thread, leader) }
+                    };
+                    if (first) { chosen = ProcessSignalThread::Found(thread); }
+                }
+                cursor = thread_group_next(guard, thread);
+            }
+        }
+    }
+    return chosen;
+}
+
+// `bits` are signals that the thread will not take after all. Those that it
+// was woken for go to another thread, or stay pending for every one.
+private fn kernel_process_signals_reroute(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        from: ProcessHandle, bits: u64) !{unsafe} {
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, from);
+    let moved: u64 = run.routed & bits;
+    if (moved == 0) { return; }
+    let signals: &mut ProcessSignals = thread_group_signals_locked(guard, from);
+    let held: u64 = moved & signals.routed & signals.pending_signals[0];
+    run.routed = run.routed & ~moved;
+    signals.routed = signals.routed & ~held;
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        let bit: u64 = kernel_process_signal_bit(index);
+        if ((held & bit) != 0) {
+            match kernel_process_signal_thread(guard, from, bit) {
+                ProcessSignalThread::Missing => {}
+                ProcessSignalThread::Found(thread) => {
+                    kernel_process_signal_notify(guard, thread, index + 1);
+                }
+            }
+        }
+    }
+}
+
+// `signum` is pending for the process, and `thread` is the one to take it.
+private fn kernel_process_signal_notify(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        thread: ProcessHandle, signum: usize) !{unsafe} {
+    if (signum < 1 || signum > PROCESS_SIGNAL_ACTIONS) { return; }
+    let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
+    let bit: u64 = kernel_process_signal_bit(index);
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
+    let signals: &mut ProcessSignals = thread_group_signals_locked(guard, thread);
+    if (thread_group_members(guard, thread) > 1) {
+        run.routed = run.routed | bit;
+        signals.routed = signals.routed | bit;
+    }
+    let handled: bool = (process_signals_caught(signals) & bit) != 0;
+    let terminates: bool = process_signal_terminates(signals, run, index);
+    if (run.ext2_reader_waiting && run.ext2_reader_fatal == 0 &&
+        process_signal_reader_fatal(signals, run, index)) {
+        run.ext2_reader_fatal = signum as u8;
+    }
+    let interrupts: bool = handled && (run.signal_mask & bit) == 0 &&
+        process_signal_interrupt_of(signals, run) != 0;
+    kernel_process_signal_wake(guard, thread, signum, interrupts, terminates);
+}
+
+// Ends the sleep of a thread for a signal that it has pending now, where the
+// sleep is one that the signal ends.
+private fn kernel_process_signal_wake(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        target: ProcessHandle, signum: usize, interrupts: bool, terminates: bool) !{unsafe} {
+    if (signum < 1 || signum > 64 ||
+        scheduled_process_state_of_locked(guard, target) != ProcessSlotState::Blocked) {
+        return;
+    }
+    let bit: u64 = kernel_process_signal_bit(signum - 1);
+    let signals: &mut ProcessSignals = thread_group_signals_locked(guard, target);
+    let reader_fatal: bool = scheduled_process_run_live_locked(guard, target).ext2_reader_fatal != 0;
+    // Internal mutex and ext2 writer waits defer signals to syscall return.
+    let reason: ProcessWaitReason = scheduled_process_wait_reason_of_locked(guard, target);
+    if (reason == ProcessWaitReason::Ext2Mutation ||
+        reason == ProcessWaitReason::Ext2ReaderDrain ||
+        reason == ProcessWaitReason::Ext2KeyedWrite ||
+        reason == ProcessWaitReason::TaskMutex ||
+        reason == ProcessWaitReason::Ext2GuardedMutation ||
+        ((reason == ProcessWaitReason::Ext2ReaderAdmission ||
+          reason == ProcessWaitReason::Ext2GuardedReaderAdmission ||
+          reason == ProcessWaitReason::Ext2KeyedRead) && reader_fatal == false)) {
+        return;
+    }
+    // A fatal signal must interrupt a blocked target too, not wait for its
+    // deadline or an unrelated input byte: the rerun of its syscall takes
+    // the signal at entry and exits.
+    if (terminates) {
+        match scheduled_process_blocked_take(guard, target) {
+            ScheduledProcessBlockedTakeResult::Missing => {}
+            ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+                let (owner, blocked) = resources;
+                let ended: &mut ProcessRecord =
+                    scheduled_process_record_live_locked(guard, target);
+                ended.deadline_ticks = 0;
+                ended.deadline_result = 0;
+                let ready = scheduled_process_wake(guard, owner, blocked);
+                scheduled_process_release(owner, ready);
+            }
+        }
+        return;
+    }
+    if (reason == ProcessWaitReason::Signal &&
+        (scheduled_process_record_live_locked(guard, target).sigwait_set & bit) != 0) {
+        match scheduled_process_blocked_take(guard, target) {
+            ScheduledProcessBlockedTakeResult::Missing => {}
+            ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+                let (owner, blocked) = resources;
+                let waited: &mut ProcessRunPart =
+                    scheduled_process_run_live_locked(guard, target);
+                if (waited.sigwait_suspend) {
+                    // rt_sigsuspend: the frame was rewound, and the rerun
+                    // finds the signal still pending and delivers it.
+                    waited.sigwait_suspend = false;
+                } else {
+                    let parked = scheduled_process_parked_frame(owner);
+                    el0_context_set_x0(parked, signum);
+                    process_signal_pending_clear(signals, bit);
+                }
+                let ended: &mut ProcessRecord =
+                    scheduled_process_record_live_locked(guard, target);
+                ended.sigwait_set = 0;
+                ended.deadline_ticks = 0;
+                ended.deadline_result = 0;
+                let ready = scheduled_process_wake(guard, owner, blocked);
+                scheduled_process_release(owner, ready);
+            }
+        }
+        return;
+    }
+    // GitHub issue #726: a caught, unmasked signal ends any other sleep, as
+    // on Linux. The woken process reruns the syscall it slept in, and that
+    // rerun -- finding the condition it waited for, or not -- either
+    // completes or meets the signal at its Block return, which answers
+    // EINTR or restarts it under SA_RESTART after the handler. Waits whose
+    // block already rewound the frame (a terminal read or ppoll, accept, a
+    // terminal write) need nothing more; the rest are rewound here. A
+    // deadline or rt_sigtimedwait wait keeps its armed deadline and reason,
+    // so the rerun resumes that wait rather than starting a new one, and
+    // nanosleep can report the time that was left.
+    if (interrupts) {
+        // PollTable sleeps in place: its frame is the one it entered on, and
+        // the woken ppoll answers EINTR itself (#1957 slice 2b).
+        let rewound: bool =
+            reason == ProcessWaitReason::NetRx ||
+            reason == ProcessWaitReason::UartTx ||
+            reason == ProcessWaitReason::Pipe ||
+            reason == ProcessWaitReason::PollTable ||
+            reason == ProcessWaitReason::Futex ||
+            (reason == ProcessWaitReason::UartRx &&
+             scheduled_process_record_live_locked(guard, target).uart_block_delivery ==
+                 UartBlockDelivery::Read);
+        match scheduled_process_blocked_take(guard, target) {
+            ScheduledProcessBlockedTakeResult::Missing => {}
+            ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+                let (owner, blocked) = resources;
+                if (rewound == false) {
+                    let parked = scheduled_process_parked_frame(owner);
+                    el0_context_retry_syscall(parked);
+                }
+                let ready = scheduled_process_wake(guard, owner, blocked);
+                // GitHub issue #948: a terminal read ended by a signal was
+                // woken too; kernel_process_uart_block_evidence matches
+                // every UART block with a wake.
+                if (reason == ProcessWaitReason::UartRx) {
+                    process_test_evidence_record_uart_wake();
+                }
+                if (reason == ProcessWaitReason::Deadline ||
+                    reason == ProcessWaitReason::Signal) {
+                    let resumed: &mut ProcessRecord =
+                        scheduled_process_record_live_locked(guard, target);
+                    resumed.pending_block_reason = reason;
+                }
+                scheduled_process_release(owner, ready);
+            }
+        }
+    }
+}
+
 // `trace_peer` is what the lifecycle trace names as the cause (GitHub issue
 // #652): the sender, or for an exit's SIGCHLD the child that exited.
 private fn kernel_process_signal_deliver_traced(
@@ -11038,7 +11399,13 @@ private fn kernel_process_signal_deliver_traced(
         return ProcessSignalSendResult::Missing;
     }
     let bit: u64 = kernel_process_signal_bit(signum - 1);
-    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, target);
+    let mut taker: ProcessHandle = target;
+    let mut found: bool = false;
+    match kernel_process_signal_thread(guard, target, bit) {
+        ProcessSignalThread::Missing => {}
+        ProcessSignalThread::Found(thread) => { taker = thread; found = true; }
+    }
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, taker);
     let signals: &mut ProcessSignals = thread_group_signals_locked(guard, target);
     // GitHub issue #629: what the target does with this signal, from its
     // actions and signal_default_action. A blocked signal stays
@@ -11078,120 +11445,12 @@ private fn kernel_process_signal_deliver_traced(
         signals.signal_sender[index] = sender_pid as u32;
     }
     process_signal_pending_raise(signals.pending_signals[0..<1], bit);
-    if (run.ext2_reader_waiting && run.ext2_reader_fatal == 0 &&
-        signum >= 1 && signum <= PROCESS_SIGNAL_ACTIONS) {
-        let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
-        if (process_signal_reader_fatal(signals, run, index)) {
-            run.ext2_reader_fatal = signum as u8;
-        }
-    }
-    let reader_fatal: bool = run.ext2_reader_fatal != 0;
-    let interrupts: bool = handled && masked == false &&
-        process_signal_interrupt_of(signals, run) != 0;
-    if (state != ProcessSlotState::Blocked) { return ProcessSignalSendResult::Delivered; }
-    // Internal mutex and ext2 writer waits defer signals to syscall return.
-    let reason: ProcessWaitReason = scheduled_process_wait_reason_of_locked(guard, target);
-    if (reason == ProcessWaitReason::Ext2Mutation ||
-        reason == ProcessWaitReason::Ext2ReaderDrain ||
-        reason == ProcessWaitReason::Ext2KeyedWrite ||
-        reason == ProcessWaitReason::TaskMutex ||
-        reason == ProcessWaitReason::Ext2GuardedMutation ||
-        ((reason == ProcessWaitReason::Ext2ReaderAdmission ||
-          reason == ProcessWaitReason::Ext2GuardedReaderAdmission ||
-          reason == ProcessWaitReason::Ext2KeyedRead) && reader_fatal == false)) {
-        return ProcessSignalSendResult::Delivered;
-    }
-    // A fatal signal must interrupt a blocked target too, not wait for its
-    // deadline or an unrelated input byte: the rerun of its syscall takes
-    // the signal at entry and exits.
-    if (terminates) {
-        match scheduled_process_blocked_take(guard, target) {
-            ScheduledProcessBlockedTakeResult::Missing => {}
-            ScheduledProcessBlockedTakeResult::Blocked(resources) => {
-                let (owner, blocked) = resources;
-                let ended: &mut ProcessRecord =
-                    scheduled_process_record_live_locked(guard, target);
-                ended.deadline_ticks = 0;
-                ended.deadline_result = 0;
-                let ready = scheduled_process_wake(guard, owner, blocked);
-                scheduled_process_release(owner, ready);
-            }
-        }
-        return ProcessSignalSendResult::Delivered;
-    }
-    if (reason == ProcessWaitReason::Signal &&
-        (scheduled_process_record_live_locked(guard, target).sigwait_set & bit) != 0) {
-        match scheduled_process_blocked_take(guard, target) {
-            ScheduledProcessBlockedTakeResult::Missing => {}
-            ScheduledProcessBlockedTakeResult::Blocked(resources) => {
-                let (owner, blocked) = resources;
-                let waited: &mut ProcessRunPart =
-                    scheduled_process_run_live_locked(guard, target);
-                if (waited.sigwait_suspend) {
-                    // rt_sigsuspend: the frame was rewound, and the rerun
-                    // finds the signal still pending and delivers it.
-                    waited.sigwait_suspend = false;
-                } else {
-                    let parked = scheduled_process_parked_frame(owner);
-                    el0_context_set_x0(parked, signum);
-                    process_signal_pending_clear(signals, bit);
-                }
-                let ended: &mut ProcessRecord =
-                    scheduled_process_record_live_locked(guard, target);
-                ended.sigwait_set = 0;
-                ended.deadline_ticks = 0;
-                ended.deadline_result = 0;
-                let ready = scheduled_process_wake(guard, owner, blocked);
-                scheduled_process_release(owner, ready);
-            }
-        }
-        return ProcessSignalSendResult::Delivered;
-    }
-    // GitHub issue #726: a caught, unmasked signal ends any other sleep, as
-    // on Linux. The woken process reruns the syscall it slept in, and that
-    // rerun -- finding the condition it waited for, or not -- either
-    // completes or meets the signal at its Block return, which answers
-    // EINTR or restarts it under SA_RESTART after the handler. Waits whose
-    // block already rewound the frame (a terminal read or ppoll, accept, a
-    // terminal write) need nothing more; the rest are rewound here. A
-    // deadline or rt_sigtimedwait wait keeps its armed deadline and reason,
-    // so the rerun resumes that wait rather than starting a new one, and
-    // nanosleep can report the time that was left.
-    if (interrupts) {
-        // PollTable sleeps in place: its frame is the one it entered on, and
-        // the woken ppoll answers EINTR itself (#1957 slice 2b).
-        let rewound: bool =
-            reason == ProcessWaitReason::NetRx ||
-            reason == ProcessWaitReason::UartTx ||
-            reason == ProcessWaitReason::Pipe ||
-            reason == ProcessWaitReason::PollTable ||
-            (reason == ProcessWaitReason::UartRx &&
-             scheduled_process_record_live_locked(guard, target).uart_block_delivery ==
-                 UartBlockDelivery::Read);
-        match scheduled_process_blocked_take(guard, target) {
-            ScheduledProcessBlockedTakeResult::Missing => {}
-            ScheduledProcessBlockedTakeResult::Blocked(resources) => {
-                let (owner, blocked) = resources;
-                if (rewound == false) {
-                    let parked = scheduled_process_parked_frame(owner);
-                    el0_context_retry_syscall(parked);
-                }
-                let ready = scheduled_process_wake(guard, owner, blocked);
-                // GitHub issue #948: a terminal read ended by a signal was
-                // woken too; kernel_process_uart_block_evidence matches
-                // every UART block with a wake.
-                if (reason == ProcessWaitReason::UartRx) {
-                    process_test_evidence_record_uart_wake();
-                }
-                if (reason == ProcessWaitReason::Deadline ||
-                    reason == ProcessWaitReason::Signal) {
-                    let resumed: &mut ProcessRecord =
-                        scheduled_process_record_live_locked(guard, target);
-                    resumed.pending_block_reason = reason;
-                }
-                scheduled_process_release(owner, ready);
-            }
-        }
+    if (found == false) {
+        signals.routed = signals.routed & ~bit;
+    } else if (signum <= PROCESS_SIGNAL_ACTIONS) {
+        kernel_process_signal_notify(guard, taker, signum);
+    } else {
+        kernel_process_signal_wake(guard, taker, signum, false, false);
     }
     return ProcessSignalSendResult::Delivered;
 }
@@ -11437,7 +11696,8 @@ fn kernel_process_terminal_signal(
                     ProcessRecordLookup::Absent => { cursor = scheduled_process_next_slot(slot); continue; }
                 };
                 let mut ids: ProcessIds = process_ids_of_found(found, guard);
-                if (ids.session_id == foreground && ids.pid != 1) {
+                // One signal for a process, whatever number of threads it has.
+                if (ids.session_id == foreground && ids.pid != 1 && ids.thread == false) {
                     match scheduled_process_handle_of_slot(guard, slot) {
                         ProcessHandleOfSlot::Absent => {}
                         ProcessHandleOfSlot::Live(handle) => {
@@ -11656,7 +11916,7 @@ private fn kernel_process_tick_wake_due_of(
     if (reason == ProcessWaitReason::NetRx ||
         reason == ProcessWaitReason::PollTable) { return 1; }
     if (reason == ProcessWaitReason::Deadline ||
-        reason == ProcessWaitReason::Signal) {
+        reason == ProcessWaitReason::Signal || reason == ProcessWaitReason::Futex) {
         if (reason == ProcessWaitReason::Deadline &&
             record.deadline_result == PROCESS_DEADLINE_RERUN_EACH_TICK) {
             return 1;
@@ -11701,9 +11961,10 @@ private fn kernel_process_tick_wake_one(
             let rerun: bool = reason == ProcessWaitReason::Deadline &&
                 (armed == PROCESS_DEADLINE_RERUN ||
                  armed == PROCESS_DEADLINE_RERUN_EACH_TICK);
-            // NetRx reruns its syscall; PollTable sleeps in place and
-            // returns to its own loop. Neither has a result to write.
+            // NetRx reruns its syscall; PollTable and Futex sleep in place
+            // and return to their own loop. None has a result to write.
             let resumes: bool = reason == ProcessWaitReason::NetRx ||
+                reason == ProcessWaitReason::Futex ||
                 reason == ProcessWaitReason::PollTable;
             if (rerun) {
                 let parked = scheduled_process_parked_frame(owner);
@@ -11982,6 +12243,25 @@ fn kernel_process_ext2_keyed_wait_clear(original: ProcessWaitIdentity) {
 
 // Called after the releasing owner publishes availability. A matching
 // Running registrant records the early wake without giving up its stack.
+// The same for one process, by a caller that holds the run lock.
+fn kernel_process_keyed_wake_one(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                                 waiter: ProcessHandle, key: TaskMutexWaitKey) !{unsafe} {
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, waiter);
+    if (ext2_wait_key_notify(&record.ext2_wait_key, key) == false) { return; }
+    if (scheduled_process_state_of_locked(guard, waiter) != ProcessSlotState::Blocked ||
+        scheduled_process_wait_reason_of_locked(guard, waiter) != ProcessWaitReason::TaskMutex) {
+        return;
+    }
+    match scheduled_process_blocked_take(guard, waiter) {
+        ScheduledProcessBlockedTakeResult::Missing => {}
+        ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+            let (owner, blocked) = resources;
+            let ready = scheduled_process_wake(guard, owner, blocked);
+            scheduled_process_release(owner, ready);
+        }
+    }
+}
+
 fn kernel_process_ext2_keyed_wake(key: TaskMutexWaitKey) !{unsafe} {
     let guard = process_run_lock();
     let mut cursor = scheduled_process_first_slot();
@@ -12263,8 +12543,11 @@ fn kernel_process_block_wait4(current_authority: ProcessCurrent[current_process,
             return __running_result;
         }
     };
-    if (scheduled_process_record_current(current_authority)
-            .has_first_child == false) {
+    let guard = process_run_lock();
+    let childless: bool = scheduled_process_record_live_locked(guard,
+        kernel_process_leader_of_current(current_authority)).has_first_child == false;
+    process_run_unlock(guard);
+    if (childless) {
         { let mut __running_result: BlockSwitch = BlockSwitch::Retry; process_current_end(current_authority); return __running_result; }
     }
     process_current_end(current_authority);
@@ -12675,7 +12958,7 @@ fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
     let ProcessRunningHere::Running(parent_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return false; }
     };
-    match kernel_process_clone_begin(parent_authority, 0x11, 0) {
+    match kernel_process_clone_begin(parent_authority, 0x11, 0, false) {
         ProcessCloneResult::Invalid(retained) => { process_current_end(retained); }
         ProcessCloneResult::ResourceExhausted(retained) => { process_current_end(retained); }
         ProcessCloneResult::Restart(retained) => { process_current_end(retained); }
@@ -12903,7 +13186,7 @@ private fn kernel_process_fork_signal_probe() -> bool
         ProcessRunningHere::Idle => { return false; }
     };
     let mut restarted: bool = false;
-    match kernel_process_clone_begin(first, 0x11, 0) {
+    match kernel_process_clone_begin(first, 0x11, 0, false) {
         ProcessCloneResult::Invalid(retained) => { process_current_end(retained); }
         ProcessCloneResult::ResourceExhausted(retained) => { process_current_end(retained); }
         ProcessCloneResult::Restart(retained) => { restarted = true; process_current_end(retained); }
@@ -12928,7 +13211,7 @@ private fn kernel_process_fork_signal_probe() -> bool
     kernel_process_current_set_signal_action(second, 15, ignore);
     kernel_process_current_set_signal_mask(kernel_process_signal_bit(1));
     let mut ok: bool = kernel_process_probe_signal(parent, 2);
-    match kernel_process_clone_begin(second, 0x11, 0) {
+    match kernel_process_clone_begin(second, 0x11, 0, false) {
         ProcessCloneResult::Invalid(retained) => { process_current_end(retained); return false; }
         ProcessCloneResult::ResourceExhausted(retained) => { process_current_end(retained); return false; }
         ProcessCloneResult::Restart(retained) => { process_current_end(retained); return false; }
@@ -13016,7 +13299,7 @@ fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent, unsaf
         let ProcessRunningHere::Running(parent_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return false; }
     };
-        match kernel_process_clone_begin(parent_authority, 0x11, 0) {
+        match kernel_process_clone_begin(parent_authority, 0x11, 0, false) {
             ProcessCloneResult::Invalid(retained) => { process_current_end(retained); return false; }
             ProcessCloneResult::ResourceExhausted(retained) => { process_current_end(retained); return false; }
             ProcessCloneResult::Restart(retained) => { process_current_end(retained); return false; }
@@ -13051,7 +13334,7 @@ fn kernel_process_fanout_probe() -> bool !{changes_witness_ProcessCurrent, unsaf
     let ProcessRunningHere::Running(parent_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return false; }
     };
-    match kernel_process_clone_begin(parent_authority, 0x11, 0) {
+    match kernel_process_clone_begin(parent_authority, 0x11, 0, false) {
         ProcessCloneResult::Invalid(retained) => { process_current_end(retained); return false; }
         ProcessCloneResult::ResourceExhausted(retained) => { process_current_end(retained); return false; }
         ProcessCloneResult::Restart(retained) => { process_current_end(retained); return false; }
@@ -13479,7 +13762,7 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     let ProcessRunningHere::Running(parent_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { return false; }
     };
-    match kernel_process_clone_begin(parent_authority, 0x11, 0) {
+    match kernel_process_clone_begin(parent_authority, 0x11, 0, false) {
         ProcessCloneResult::Invalid(retained) => { process_current_end(retained); return false; }
         ProcessCloneResult::ResourceExhausted(retained) => { process_current_end(retained); return false; }
         ProcessCloneResult::Restart(retained) => { process_current_end(retained); return false; }
@@ -13835,7 +14118,11 @@ fn kernel_process_crash_trace_ring_probe() -> bool {
 // scheduled_process_alloc, not derived from its slot) is
 // returned directly instead of the literal 2, so a process running on
 // any slot gets a correct child pid back, not just the original root.
-fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, ProcessState::Running], flags: usize, child_stack: usize)
+// GitHub issue #2373: with `thread`, the new record is another thread of the
+// current process. Until kernel_process_clone_context_install it is on the
+// list of children like any other, so a rollback takes the same steps.
+fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, ProcessState::Running], flags: usize, child_stack: usize,
+                              thread: bool)
         -> ProcessCloneResult[process] !{changes_witness_ProcessCurrent} {
     // GitHub issue #245 bug fix: this used to also check a GLOBAL
     // execution_child_live flag, leftover from the old model where it
@@ -13865,7 +14152,11 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
     let mut parent: ProcessHandle = current_task;
     // Not runnable yet: the copied frame, VM and descriptors are installed
     // below, and kernel_syscall_clone_child_return publishes Ready.
-    match scheduled_process_alloc_unpublished() {
+    let sharing: ProcessSharing = match thread as usize {
+        0 => { ProcessSharing::Own }
+        _ => { ProcessSharing::Thread(parent) }
+    };
+    match scheduled_process_alloc_unpublished(sharing) {
         ScheduledProcessAllocResult::Full => {
             return ProcessCloneResult::ResourceExhausted(current_authority);
         }
@@ -13899,8 +14190,9 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
                 return ProcessCloneResult::Restart(current_authority);
             }
             scheduled_process_publish(publish_guard, child_owner, child_pid);
-            // Linux: a forked child has its parent's actions, umask and mask.
-            thread_group_inherit(publish_guard, parent, child);
+            // Linux: a forked child has its parent's actions, umask and mask,
+            // and a thread is refused once the group ends.
+            if (thread == false) { thread_group_inherit(publish_guard, parent, child); }
             scheduled_process_run_live_locked(publish_guard, child).signal_mask =
                 scheduled_process_run_live_locked(publish_guard, parent).signal_mask;
             process_exec_state_inherit(publish_guard, current_authority, child_owner);
@@ -13909,13 +14201,16 @@ fn kernel_process_clone_begin(current_authority: ProcessCurrent[process, Process
             // O(1), and with one child it leaves first_child naming that
             // child and no sibling -- the shape every existing view was
             // recorded against, which is why the enumeration change and
-            // this one could be verified separately.
-            scheduled_process_record_live_locked(publish_guard, child).next_sibling =
-                scheduled_process_record_live_locked(publish_guard, parent).first_child;
-            scheduled_process_record_live_locked(publish_guard, child).has_next_sibling =
-                scheduled_process_record_live_locked(publish_guard, parent).has_first_child;
-            scheduled_process_record_live_locked(publish_guard, parent).first_child = child;
-            scheduled_process_record_live_locked(publish_guard, parent).has_first_child = true;
+            // this one could be verified separately. Nobody waits for a
+            // thread, so it is on no list (GitHub issue #2373).
+            if (thread == false) {
+                scheduled_process_record_live_locked(publish_guard, child).next_sibling =
+                    scheduled_process_record_live_locked(publish_guard, parent).first_child;
+                scheduled_process_record_live_locked(publish_guard, child).has_next_sibling =
+                    scheduled_process_record_live_locked(publish_guard, parent).has_first_child;
+                scheduled_process_record_live_locked(publish_guard, parent).first_child = child;
+                scheduled_process_record_live_locked(publish_guard, parent).has_first_child = true;
+            }
             scheduled_process_record_live_locked(publish_guard, child).parent = parent;
             scheduled_process_record_live_locked(publish_guard, child).has_parent = true;
             // "current" becomes the CHILD right here, before this function
@@ -14045,14 +14340,8 @@ fn kernel_process_clone_rollback(current_authority: ProcessCurrent[process, Proc
     let mut parent: ProcessHandle =
         scheduled_process_record_current(current_authority).parent;
     let guard = process_run_lock();
-    // Only this still-Running parent can insert or reap its children during
-    // the non-preemptible clone syscall. Validate the head before mutating
-    // anything; a stale or invalid rollback must not sever another chain.
     if (scheduled_process_handle_matches(parent) == false ||
-        scheduled_process_state_of_locked(guard, parent) != ProcessSlotState::Running ||
-        scheduled_process_record_live_locked(guard, parent).has_first_child == false ||
-        scheduled_process_same_slot(
-            scheduled_process_record_live_locked(guard, parent).first_child, child) == false) {
+        scheduled_process_state_of_locked(guard, parent) != ProcessSlotState::Running) {
         process_run_unlock(guard);
         { let mut __running_result: ProcessCloneRollbackResult = ProcessCloneRollbackResult::Invalid; process_current_end(current_authority); return __running_result; }
     }
@@ -14063,16 +14352,11 @@ fn kernel_process_clone_rollback(current_authority: ProcessCurrent[process, Proc
         }
         ScheduledProcessConstructingTakeResult::Constructing(resources) => {
             let (owner, constructing) = resources;
-            // Read the successor before returning the child record to its
-            // pool. Clearing has_first_child unconditionally loses every
-            // older sibling, including live children and waitable zombies.
-            let has_following: bool =
-                scheduled_process_record_live_locked(guard, child).has_next_sibling;
-            if (has_following) {
-                scheduled_process_record_live_locked(guard, parent).first_child =
-                    scheduled_process_record_live_locked(guard, child).next_sibling;
+            // It need not be the first of the list: a child that another
+            // thread made since is in front of it (GitHub issue #2373).
+            if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed) == false) {
+                kernel_process_unlink_child(guard, parent, child);
             }
-            scheduled_process_record_live_locked(guard, parent).has_first_child = has_following;
             scheduled_process_record_live_locked(guard, child).has_parent = false;
             scheduled_process_record_live_locked(guard, child).has_next_sibling = false;
             // We still run on the parent's syscall stack. Restore logical
@@ -14157,6 +14441,26 @@ fn kernel_process_clone_context_install(current_authority: ProcessCurrent[proces
                 scheduled_process_release(owner, constructing);
                 process_run_unlock(guard);
                 return CloneInstall::Failed(view ProcessCurrent[process, ProcessState::Constructing]);
+            }
+            // Nobody waits for a thread: its end is an orphan's. A process that
+            // a thread made is its process's child: it moves to the list of the
+            // leader.
+            let mut leader_handle: ProcessHandle = process_fixed_leader(
+                &scheduled_process_record_live_locked(guard, parent_handle).fixed, parent_handle);
+            if (process_fixed_thread(&scheduled_process_record_owned(owner).fixed)) {
+                let thread: &mut ProcessRecord = scheduled_process_record_live_locked(guard, child_handle);
+                thread.has_parent = false;
+                thread.has_next_sibling = false;
+                thread.orphaned = true;
+            } else if (scheduled_process_same_slot(leader_handle, parent_handle) == false) {
+                kernel_process_unlink_child(guard, parent_handle, child_handle);
+                let process: &mut ProcessRecord = scheduled_process_record_live_locked(guard, child_handle);
+                let leader: &mut ProcessRecord = scheduled_process_record_live_locked(guard, leader_handle);
+                process.parent = leader_handle;
+                process.has_next_sibling = leader.has_first_child;
+                if (leader.has_first_child) { process.next_sibling = leader.first_child; }
+                leader.first_child = child_handle;
+                leader.has_first_child = true;
             }
             let running = scheduled_process_finish_clone(
                 owner, constructing, child);
@@ -14336,14 +14640,24 @@ fn kernel_process_session_create() -> ProcessSessionResult {
             return ProcessSessionResult::Missing;
         }
     };
-    let mut current: ProcessHandle = current_task;
-    let id: usize = process_fixed_pid(&scheduled_process_record_live_locked(guard, current).fixed);
-    let exec: &mut ProcessExecPart = scheduled_process_exec_live_locked(guard, current);
-    if (exec.session_id == id) {
+    // The session is the process's (GitHub issue #2373).
+    let mut leader: ProcessHandle = thread_group_leader(guard, current_task);
+    let id: usize = process_fixed_pid(&scheduled_process_record_live_locked(guard, leader).fixed);
+    if (scheduled_process_exec_live_locked(guard, leader).session_id == id) {
         process_run_unlock(guard);
         return ProcessSessionResult::Leader;
     }
-    exec.session_id = id;
+    let mut cursor = ThreadGroupStep::At(thread_group_first(guard, leader));
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ThreadGroupStep::End => { walking = false; }
+            ThreadGroupStep::At(thread) => {
+                scheduled_process_exec_live_locked(guard, thread).session_id = id;
+                cursor = thread_group_next(guard, thread);
+            }
+        }
+    }
     process_run_unlock(guard);
     return ProcessSessionResult::Id(id);
 }
@@ -14465,6 +14779,7 @@ fn kernel_process_crash_wait_reason() -> usize !{unsafe} {
         ProcessWaitReason::Ext2GuardedReaderAdmission => { return 14; }
         ProcessWaitReason::TaskMutex => { return 15; }
         ProcessWaitReason::PollTable => { return 16; }
+        ProcessWaitReason::Futex => { return 17; }
     }
 }
 
@@ -14557,6 +14872,38 @@ private fn kernel_process_wait4_names(
         parent: ProcessHandle, child_pid: usize) -> bool {
     let wanted: usize = scheduled_process_record_live_locked(guard, parent).wait4_pid;
     return wanted == ~(0 as usize) || wanted == child_pid;
+}
+
+// The threads that wait for this child call wait4 again. With one thread the
+// wait is delivered below instead; with several another one may have reaped the
+// child by the time this one runs, and a wait that names it would stay for ever.
+private fn kernel_process_wait4_wake_threads(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        parent: ProcessHandle, child_pid: usize) !{unsafe} {
+    if (thread_group_members(guard, parent) == 1) { return; }
+    let mut cursor = ThreadGroupStep::At(thread_group_first(guard, parent));
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ThreadGroupStep::End => { walking = false; }
+            ThreadGroupStep::At(thread) => {
+                if (scheduled_process_state_of_locked(guard, thread) == ProcessSlotState::Blocked &&
+                    scheduled_process_wait_reason_of_locked(guard, thread) ==
+                        ProcessWaitReason::ChildExit &&
+                    kernel_process_wait4_names(guard, thread, child_pid)) {
+                    match scheduled_process_blocked_take(guard, thread) {
+                        ScheduledProcessBlockedTakeResult::Missing => {}
+                        ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+                            let (owner, blocked) = resources;
+                            let ready = scheduled_process_wake(guard, owner, blocked);
+                            kernel_process_leave_parent_ready(thread, owner, ready);
+                        }
+                    }
+                }
+                cursor = thread_group_next(guard, thread);
+            }
+        }
+    }
 }
 
 private fn kernel_process_leave_parent_ready(
@@ -14727,6 +15074,166 @@ private fn kernel_process_exit_reserved(
 
 }
 
+// GitHub issue #2373: what a thread's end leaves to the process: the ticks
+// it used. Its children are the leader's already.
+private fn kernel_process_thread_exit_hand_over(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) !{unsafe} {
+    let record: &mut ProcessRecord = scheduled_process_record_current(current_authority);
+    if (process_fixed_thread(&record.fixed) == false) { return; }
+    let mut thread: ProcessHandle = process_current_handle(current_authority);
+    let guard = process_run_lock();
+    let mut leader: ProcessHandle = thread_group_leader(guard, thread);
+    let from: &mut ProcessRecord = scheduled_process_record_live_locked(guard, thread);
+    let to: &mut ProcessRecord = scheduled_process_record_live_locked(guard, leader);
+    to.cpu_user_ticks = to.cpu_user_ticks + from.cpu_user_ticks;
+    to.cpu_system_ticks = to.cpu_system_ticks + from.cpu_system_ticks;
+    to.cpu_children_user_ticks = to.cpu_children_user_ticks + from.cpu_children_user_ticks;
+    to.cpu_children_system_ticks = to.cpu_children_system_ticks + from.cpu_children_system_ticks;
+    // The record stays in the group until its reap, and is not counted twice.
+    from.cpu_user_ticks = 0;
+    from.cpu_system_ticks = 0;
+    from.cpu_children_user_ticks = 0;
+    from.cpu_children_system_ticks = 0;
+    // A signal that woke this thread for the process goes to another.
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
+    run.ending = true;
+    kernel_process_signals_reroute(guard, thread, run.routed);
+    process_run_unlock(guard);
+}
+
+// What an exit of the current thread is for its group. `whole` ends the
+// process (exit_group, a fatal signal); otherwise the thread ends alone. The
+// leader comes back when it is the last, so that what it gives back is used by
+// nobody, and with the status that the process ends with. Another thread comes
+// back at once; what it ends with, nobody reads.
+//
+// Current limitations: a leader that called exit still shows as asleep in the
+// kernel, where Linux shows a zombie.
+fn kernel_process_exit_settle(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running],
+        status: ProcessEnd, whole: bool) -> ProcessEnd !{unsafe, may_block} {
+    let mut own: ProcessHandle = process_current_handle(current_authority);
+    let thread: bool = kernel_process_current_is_thread(current_authority);
+    let guard = process_run_lock();
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, own);
+    let alone: bool = thread_group_members(guard, own) == 1;
+    let told: bool = run.ending;
+    if (alone == false) {
+        run.ending = true;
+        if (whole && told == false) {
+            let held: ProcessEnd = thread_group_exit_begin(guard, own, status);
+            kernel_process_other_threads_kill(guard, own);
+        }
+        kernel_process_signals_reroute(guard, own, run.routed);
+    }
+    process_run_unlock(guard);
+    if (thread) { return status; }
+    if (alone == false) { thread_group_wait_alone(current_authority); }
+    let last = process_run_lock();
+    let mut end: ProcessEnd = status;
+    if (thread_group_is_exiting(last, own)) {
+        end = thread_group_exit_begin(last, own, status);
+    }
+    process_run_unlock(last);
+    return end;
+}
+
+// execve by the leader of a group: the other threads end, and the group goes
+// on with this one. False when the whole group is to end instead.
+fn kernel_process_exec_alone(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool
+        !{unsafe, may_block} {
+    let mut own: ProcessHandle = process_current_handle(current_authority);
+    let guard = process_run_lock();
+    if (thread_group_is_exiting(guard, own) == false) {
+        kernel_process_other_threads_kill(guard, own);
+    }
+    process_run_unlock(guard);
+    thread_group_wait_alone(current_authority);
+    let last = process_run_lock();
+    let ends: bool = thread_group_is_exiting(last, own);
+    process_run_unlock(last);
+    return ends == false;
+}
+
+// Every other thread of the group ends at its next entry into the kernel or
+// return from it, by a SIGKILL of its own.
+private fn kernel_process_other_threads_kill(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], own: ProcessHandle) !{unsafe} {
+    let mut cursor = ThreadGroupStep::At(thread_group_first(guard, own));
+    let mut walking: bool = true;
+    while (walking) {
+        match cursor {
+            ThreadGroupStep::End => { walking = false; }
+            ThreadGroupStep::At(thread) => {
+                if (scheduled_process_same_slot(thread, own) == false) {
+                    kernel_process_thread_kill(guard, thread);
+                }
+                cursor = thread_group_next(guard, thread);
+            }
+        }
+    }
+}
+
+private fn kernel_process_thread_kill(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock], thread: ProcessHandle) !{unsafe} {
+    let state: ProcessSlotState = scheduled_process_state_of_locked(guard, thread);
+    if (state == ProcessSlotState::Exited || state == ProcessSlotState::Reaping) { return; }
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
+    run.ending = true;
+    run.own_pending = run.own_pending | PROCESS_SIGKILL_BIT;
+    if (run.ext2_reader_waiting && run.ext2_reader_fatal == 0) { run.ext2_reader_fatal = 9; }
+    kernel_process_signal_wake(guard, thread, 9, false, true);
+}
+
+// Whether the current thread was made by clone(CLONE_THREAD), and is so not
+// the one that the process ends with.
+fn kernel_process_current_is_thread(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool !{unsafe} {
+    return process_fixed_thread(&scheduled_process_record_current(current_authority).fixed);
+}
+
+// Whether the process has another thread than the current one.
+fn kernel_process_current_has_threads(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> bool !{unsafe} {
+    let guard = process_run_lock();
+    let many: bool = thread_group_members(guard, process_current_handle(current_authority)) > 1;
+    process_run_unlock(guard);
+    return many;
+}
+
+// The pid of the process that the current thread belongs to: its leader's.
+fn kernel_process_current_group_pid(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
+    return scheduled_process_pid_of_handle(kernel_process_leader_of_current(current_authority));
+}
+
+fn kernel_process_handle_of_current(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> ProcessHandle {
+    return process_current_handle(current_authority);
+}
+
+// The record that holds what the whole process has: its children, its
+// interval timer, its pid. It outlives every other thread of the group.
+fn kernel_process_leader_of_current(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running])
+        -> ProcessHandle !{unsafe} {
+    return process_fixed_leader(&scheduled_process_record_current(current_authority).fixed,
+                                process_current_handle(current_authority));
+}
+
+// CLONE_CHILD_CLEARTID and set_tid_address.
+fn kernel_process_current_set_clear_tid(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running], address: usize)
+        !{unsafe} {
+    scheduled_process_record_current(current_authority).clear_tid = address;
+}
+
+fn kernel_process_current_clear_tid(
+        current_authority: borrow ProcessCurrent[process, ProcessState::Running]) -> usize !{unsafe} {
+    return scheduled_process_record_current(current_authority).clear_tid;
+}
+
 fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, ProcessState::Running], status: ProcessEnd) -> ExitSwitch !{changes_witness_ProcessCurrent} {
     process_test_evidence_record_child_exit(status);
     // The exit tail of #1323: the record is Exited while current still names
@@ -14819,6 +15326,7 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
     // deliberately later, after activation commits and the guard is released,
     // because it writes user memory and may fault into the scheduler.
     // The drain described above ends in this hold (#1310).
+    kernel_process_thread_exit_hand_over(current_authority);
     let exit_guard = kernel_process_exit_lock_drained(current_authority);
     parent = scheduled_process_record_current(current_authority).parent;
     // GitHub issue #693 step 3: the parent's disposition is read under the
@@ -14873,6 +15381,10 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
             process_current_end(current_authority);
             let exited = scheduled_process_exit(owner, running);
             scheduled_process_release(owner, exited);
+            if (parent_linked) {
+                kernel_process_wait4_wake_threads(exit_guard, parent,
+                    scheduled_process_pid_of_handle(child));
+            }
             // GitHub issue #244: a parent blocked in wait4 needs both the
             // wake transition and completion of its saved syscall frame.
             if (parent_linked &&
@@ -15027,13 +15539,23 @@ fn kernel_process_child_exit(current_authority: sink ProcessCurrent[process, Pro
 // none of their call sites need to change. The one place that DOES need a
 // specific slot (kernel_process_child_exit's wake-a-blocked-parent step
 // above) uses the explicit _for(slot) pair further below instead.
+// The record that has the children of the process that `member` is a thread of.
+private fn kernel_process_children_of(guard: borrow ProcessRunGuard[lock], member: ProcessHandle)
+        -> ProcessRecordLookup[lock] !{unsafe} {
+    let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, member) else {
+        ProcessRecordLookup::Absent => { return ProcessRecordLookup::Absent; }
+    };
+    let record: &ProcessRecord = scheduled_process_record_found(found, guard);
+    return scheduled_process_record_of_locked(guard, process_fixed_leader(&record.fixed, member));
+}
+
 // GitHub issue #437: which of this slot's children, if any, has exited
 // and not yet been reaped. Walks the sibling list, so a parent with
 // several children finds whichever one is waitable rather than the one a
 // single field happened to remember.
 private fn kernel_process_first_zombie_of(guard: borrow ProcessRunGuard[lock], parent: ProcessHandle)
         -> ProcessNextReadyResult {
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, parent) else {
+    let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
     };
     let parent_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
@@ -15071,6 +15593,8 @@ private fn kernel_process_first_zombie_of(guard: borrow ProcessRunGuard[lock], p
 private fn kernel_process_exit_lock_drained(
         current_authority: borrow ProcessCurrent[process, ProcessState::Running])
         -> ProcessRunGuard[&scheduled_process_run_lock] !{unsafe} {
+    // The children are the leader's, and other threads wait for them.
+    if (kernel_process_current_is_thread(current_authority)) { return process_run_lock(); }
     let mut draining: usize = scheduled_process_pool_live_count() + 1;
     while (draining != 0) {
         draining = draining - 1;
@@ -15122,6 +15646,8 @@ private fn kernel_process_pending_wait4_child(guard: borrow ProcessRunGuard[lock
     return ProcessNextReadyResult::Missing;
 }
 
+must_use variant ProcessReap { Lost; Reaped(ProcessEnd); }
+
 // Unlinks a reaped child from its parent's list and gives its record back.
 //
 // This is where the reap lives now. The linear pair comes from
@@ -15133,7 +15659,7 @@ private fn kernel_process_pending_wait4_child(guard: borrow ProcessRunGuard[lock
 // the loser's take answers Missing, so it does nothing (#1294). The take comes
 // first, and everything this reads of the child and its parent's list is
 // under the same hold, because a loser's child may already be gone.
-// Answers the child's status, or Exited(0) for a reaper that lost.
+// Answers the child's status, or Lost for a reaper that lost.
 // The parent as a HANDLE. GitHub issue #492: every read of the parent's
 // record below -- the unlink walk over its child list, and the pid it
 // remembers afterwards -- went through a bare slot, so a parent whose slot
@@ -15141,9 +15667,9 @@ private fn kernel_process_pending_wait4_child(guard: borrow ProcessRunGuard[lock
 // rewritten. The callers that have no expectation say so by minting a
 // handle from the slot with scheduled_process_handle_of_slot, which names
 // whoever is there now and is the honest encoding of not knowing.
-private fn kernel_process_reap_zombie(parent: ProcessHandle,
-                                      child: ProcessHandle)
-        -> ProcessEnd !{unsafe} {
+private fn kernel_process_reap_claim(parent: ProcessHandle,
+                                     child: ProcessHandle)
+        -> ProcessReap !{unsafe} {
     let mut parent_slot: RegionHeld(ProcessRecord) = parent.pool_index;
     let parent_generation: usize = parent.generation;
     // GitHub issue #437: scheduled_process_reap_teardown ends in
@@ -15194,7 +15720,7 @@ private fn kernel_process_reap_zombie(parent: ProcessHandle,
             // Another reaper has it; that reaper unlinked it in the hold
             // that took it.
             process_run_unlock(unlink_guard);
-            return ProcessEnd::Exited(0);
+            return ProcessReap::Lost;
         }
         ScheduledProcessExitedTakeResult::Exited(done) => {
             let (exited_owner, exited_state) = done;
@@ -15246,8 +15772,17 @@ private fn kernel_process_reap_zombie(parent: ProcessHandle,
             if (has_resume_root) {
                 kernel_process_activate_root_here();
             }
-            return status;
+            return ProcessReap::Reaped(status);
         }
+    }
+}
+
+// For a caller that does not ask whether it lost: Exited(0) then.
+private fn kernel_process_reap_zombie(parent: ProcessHandle, child: ProcessHandle)
+        -> ProcessEnd !{unsafe} {
+    match kernel_process_reap_claim(parent, child) {
+        ProcessReap::Lost => { return ProcessEnd::Exited(0); }
+        ProcessReap::Reaped(status) => { return status; }
     }
 }
 
@@ -15339,8 +15874,8 @@ private fn kernel_process_unlink_child(
 // complement, and what "may I fork" asks now that a link can name a
 // record whose process is already gone.
 private fn kernel_process_has_live_child_of(guard: borrow ProcessRunGuard[lock],
-                                         slot: ProcessSlot) -> bool {
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
+                                         member: ProcessHandle, pid: usize) -> bool {
+    let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, member) else {
         ProcessRecordLookup::Absent => { return false; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
@@ -15352,8 +15887,11 @@ private fn kernel_process_has_live_child_of(guard: borrow ProcessRunGuard[lock],
     while (remaining != 0) {
         remaining = remaining - 1;
         if (scheduled_process_handle_matches(cursor) == false) { return false; }
-        if (scheduled_process_state_of_locked(guard, cursor) !=
-                ProcessSlotState::Exited) {
+        // One that another thread's clone still builds is no child yet: the
+        // clone may give it up, and nothing would wake who waits for it.
+        let state: ProcessSlotState = scheduled_process_state_of_locked(guard, cursor);
+        if (state != ProcessSlotState::Exited && state != ProcessSlotState::Constructing &&
+            (pid == ~(0 as usize) || scheduled_process_pid_of_handle(cursor) == pid)) {
             return true;
         }
         if (scheduled_process_record_live_locked(guard, cursor).has_next_sibling
@@ -15383,8 +15921,7 @@ fn kernel_process_current_has_child_pid_locked(guard: borrow ProcessRunGuard[loc
         ProcessCurrentRead::Idle => { return false; }
     };
     if (pid == 0) { return false; }
-    let mut slot: ProcessSlot = process_slot_of(current_task.pool_index);
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_locked(guard, slot) else {
+    let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, current_task) else {
         ProcessRecordLookup::Absent => { return false; }
     };
     let record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
@@ -15411,7 +15948,7 @@ fn kernel_process_current_has_child_pid_locked(guard: borrow ProcessRunGuard[loc
 // siblings keep running.
 private fn kernel_process_zombie_of_pid(guard: borrow ProcessRunGuard[lock], parent: ProcessHandle, pid: usize)
         -> ProcessNextReadyResult {
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, parent) else {
+    let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return ProcessNextReadyResult::Missing; }
     };
     let parent_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
@@ -15455,7 +15992,7 @@ private fn kernel_process_zombie_of_pid(guard: borrow ProcessRunGuard[lock], par
 // `pid` is wait4's pid; all ones means any child.
 fn kernel_process_child_zombie_stack_held(guard: borrow ProcessRunGuard[lock], parent: ProcessHandle, pid: usize)
         -> bool {
-    let ProcessRecordLookup::Found(found) = scheduled_process_record_of_locked(guard, parent) else {
+    let ProcessRecordLookup::Found(found) = kernel_process_children_of(guard, parent) else {
         ProcessRecordLookup::Absent => { return false; }
     };
     let parent_record: &mut ProcessRecord = scheduled_process_record_found(found, guard);
@@ -15529,10 +16066,18 @@ private fn kernel_process_child_waitable_probe() -> bool {
 
 // wait4(pid)'s reap. Returns the status; the reaped pid is readable
 // afterwards through kernel_process_last_reaped_pid, same as wait4(-1).
-fn kernel_process_child_wait_status_pid(pid: usize) -> ProcessEnd !{unsafe} {
+#[test_only]
+inline fn kernel_process_child_wait_status_pid(pid: usize) -> ProcessEnd !{unsafe} {
+    match kernel_process_current_reap_pid(pid) {
+        ProcessReap::Lost => { return ProcessEnd::Exited(0); }
+        ProcessReap::Reaped(status) => { return status; }
+    }
+}
+
+fn kernel_process_current_reap_pid(pid: usize) -> ProcessReap !{unsafe} {
     let ProcessCurrentRead::Running(current_task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => {
-            return ProcessEnd::Exited(0);
+            return ProcessReap::Lost;
         }
     };
     let mut parent: ProcessHandle = current_task;
@@ -15544,9 +16089,14 @@ fn kernel_process_child_wait_status_pid(pid: usize) -> ProcessEnd !{unsafe} {
     let found = kernel_process_zombie_of_pid(search_guard, parent, pid);
     process_run_unlock(search_guard);
     match found {
-        ProcessNextReadyResult::Missing => { return ProcessEnd::Exited(0); }
+        ProcessNextReadyResult::Missing => { return ProcessReap::Lost; }
         ProcessNextReadyResult::Next(zombie) => {
-            return kernel_process_reap_zombie(parent, zombie);
+            // The list it leaves is the leader's.
+            let leader_guard = process_run_lock();
+            parent = process_fixed_leader(
+                &scheduled_process_record_live_locked(leader_guard, parent).fixed, parent);
+            process_run_unlock(leader_guard);
+            return kernel_process_reap_claim(parent, zombie);
         }
     }
 }
@@ -15600,10 +16150,6 @@ private fn kernel_process_zombie_named(guard: borrow ProcessRunGuard[lock], foun
                     scheduled_process_record_live_locked(guard, zombie).exit_status)));
         }
     }
-}
-
-fn kernel_process_current_reap_pid(pid: usize) -> ProcessEnd !{unsafe} {
-    return kernel_process_child_wait_status_pid(pid);
 }
 
 fn kernel_process_child_waitable(guard: borrow ProcessRunGuard[lock]) -> bool {
@@ -15761,8 +16307,11 @@ fn kernel_process_last_reaped_pid(current_authority: borrow ProcessCurrent[curre
             return 0;
         }
     };
-    return scheduled_process_record_current(current_authority)
-        .last_reaped_pid;
+    let guard = process_run_lock();
+    let pid: usize = scheduled_process_record_live_locked(guard,
+        kernel_process_leader_of_current(current_authority)).last_reaped_pid;
+    process_run_unlock(guard);
+    return pid;
 }
 
 // The child whose exit this CPU ran last.
@@ -15948,7 +16497,7 @@ variant ProcessHandleOfSlot {
     Live(ProcessHandle);
 }
 
-private fn scheduled_process_handle_of_slot(guard: borrow ProcessRunGuard[lock],
+fn scheduled_process_handle_of_slot(guard: borrow ProcessRunGuard[lock],
                                             slot: ProcessSlot) -> ProcessHandleOfSlot {
     let mut address: RegionHeld(ProcessRecord) = process_pool_held_at(slot.word);
     if (region_held_address(address) == 0) { return ProcessHandleOfSlot::Absent; }
@@ -16649,6 +17198,30 @@ fn kernel_process_poll_park(frame: borrow FrameRef[process, ExceptionLevel::El0]
     return kernel_process_ext2_limited_park(frame, original, ProcessWaitReason::PollTable, 16);
 }
 
+// futex's sleep, by the same means as kernel_process_task_mutex_park, but one
+// that a deadline (ProcessRecord.deadline_ticks, 0 for none) or a signal ends.
+fn kernel_process_futex_park(original: ProcessWaitIdentity) -> ProcessExt2Park !{may_block} {
+    return kernel_process_sleep_in_place(original, ProcessWaitReason::Futex, 17);
+}
+
+// The waiter has been taken off already, so one that does not sleep yet will
+// not begin to.
+fn kernel_process_futex_wake(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                             thread: ProcessHandle) !{unsafe} {
+    if (scheduled_process_state_of_locked(guard, thread) != ProcessSlotState::Blocked ||
+        scheduled_process_wait_reason_of_locked(guard, thread) != ProcessWaitReason::Futex) {
+        return;
+    }
+    match scheduled_process_blocked_take(guard, thread) {
+        ScheduledProcessBlockedTakeResult::Missing => {}
+        ScheduledProcessBlockedTakeResult::Blocked(resources) => {
+            let (owner, blocked) = resources;
+            let ready = scheduled_process_wake(guard, owner, blocked);
+            scheduled_process_release(owner, ready);
+        }
+    }
+}
+
 private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
         reason: ProcessWaitReason, trace_aux: usize) -> ProcessExt2Park
         !{may_block, preserves_witness_ProcessCurrent} {
@@ -16790,7 +17363,7 @@ fn kernel_process_ext2_wait_begin(
 private fn process_reader_pending_fatal(signals: borrow &ProcessSignals,
                                         run: borrow &ProcessRunPart) -> u8 {
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
-        if ((signals.pending_signals[0] & kernel_process_signal_bit(index)) != 0 &&
+        if ((process_signals_pending(signals, run) & kernel_process_signal_bit(index)) != 0 &&
             process_signal_reader_fatal(signals, run, index)) {
             return (index + 1) as u8;
         }
