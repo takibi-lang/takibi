@@ -3683,3 +3683,18 @@ at all on the RPi5. On riscv32 it is what main brought: one set of block_store
 (8296 bytes) and file_lock_cell (1544). The deepest paths of the joined tree are
 7072 bytes (QEMU), 6976 (RPi5) and 8624 (RPi5 debug), each within its budget.
 The join adds no page pool, allocation class or lifetime. Adopted.
+
+## #2591 and #2588, faster draws of the slide viewer, on d9044accb (linked images)
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | -328 | +8 | -4096 |
+| QEMU production | -260 | +8 | -4096 |
+| RPi5 test | -328 | +8 | 0 |
+| RPi5 production | -264 | +8 | 0 |
+| riscv32 core and slides | -344 | 0 | -768 |
+
+block_cache_writes has one count per bucket (2048 to 512 bytes) and one new word
+counts all writes. The first allocator page is where it was. The viewer on Linux
+is a program of the test tree and adds nothing to a kernel. No pool, allocation
+class or lifetime changes. Adopted.

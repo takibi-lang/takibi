@@ -147,7 +147,7 @@ fn cache_checks(blocks: borrow &mut Blocks, core0: borrow BlockSlot[0],
 
     fill_pattern(blocks, 0x77);
     fill(blocks, core0, 0, 300);
-    block_cache_forget_all(core1);
+    block_cache_forget_all();
     check("a write around the cache retires every copy", misses(blocks, core0, 0, 300));
 
     // GitHub issue #545: a copy kept outside the cache -- memory.tkb's

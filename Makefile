@@ -4502,6 +4502,11 @@ fpga-i9-hdmi-slides:
 fpga-i9-hdmi-core-slides:
 	@$(WORKER_LAND_WAIT)
 	scripts/fpga_i9.sh hdmi-core-slides $(SLIDES)
+## The same check of the same viewer on Linux (#2588).
+.PHONY: fpga-i9-hdmi-linux-slides
+fpga-i9-hdmi-linux-slides:
+	@$(WORKER_LAND_WAIT)
+	scripts/fpga_i9.sh hdmi-linux-slides $(SLIDES)
 fpga-i9-term:
 	scripts/fpga_i9.sh term
 fpga-hw-ci:
@@ -4635,6 +4640,16 @@ riscv32-core-qemu: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu
 riscv32-core-qemu-controls: build
 	@$(NICE_HEAVY) python3 scripts/run_riscv32_core_qemutest.py --controls $(TAKIBI) $(KERNEL_DIR)/build/riscv32_core/qemu-controls
+## riscv32-linux-slides: the slide viewer on Linux (#2588) on takibi-hardware's
+## model of the SoC with a framebuffer added, then Takibi's slides image there
+## with a limit on its instructions (#2591); no RTL and no QEMU. In no
+## aggregate. It builds a Linux kernel: needs make hardware-linux-sim once, for
+## the hardware toolchain. The controls build six more images.
+.PHONY: riscv32-linux-slides riscv32-linux-slides-controls
+riscv32-linux-slides: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_linux_slides.py $(TAKIBI) _build/riscv32-linux-slides/check
+riscv32-linux-slides-controls: build
+	@$(NICE_HEAVY) python3 scripts/run_riscv32_linux_slides.py --controls $(TAKIBI) _build/riscv32-linux-slides/controls
 ## #1628: slides from the linked kernel on the takibi-hardware SoC's
 ## simulation. Minutes; in no aggregate, as riscv32-kernel-soc-slides.
 .PHONY: riscv32-core-soc-slides riscv32-core-soc-slides-controls

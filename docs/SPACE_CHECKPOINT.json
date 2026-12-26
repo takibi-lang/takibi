@@ -2,11 +2,11 @@
   "date": "2026-12-26",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "6488fd3e1f58f483faed9dcdfbfbb6514f0533757a52d6dea78754d4c57c6a21",
-  "workload": "The whole stack on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the stack before the join.",
+  "source_sha256": "78bba0945b6aff2afbcbf8aa79b8c0a80ee08da34f05f85c41cd39c35139f3a5",
+  "workload": "Linked kernels, scripts/space_delta.py against d9044accb, which has the M2 line: the lock sampler stops in images without the boot report, the block cache has one write count per bucket and one for all, and a descriptor lookup pins its context once (#2591). The slide viewer on Linux (#2588) adds no kernel code. riscv32: the images of riscv32-core-qemu, built from both commits.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. arm64: text +12492 bytes (QEMU) and +11876 (RPi5), ext2_file_maps (4992 bytes) the largest new object. riscv32 core image: text and read-only data +16148 bytes and BSS +9856, all of it main's: one set of block_store, and file_lock_cell. The join adds no page pool, allocation class or lifetime.",
-  "next_trigger": "A block device on the SoC's board, a second hart, the page cache of #2369, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Smaller everywhere. Test kernels: text QEMU 1005148 to 1004820 bytes and RPi5 4461936 to 4461608; production text QEMU 753536 to 753276 and RPi5 4210128 to 4209864; data 8 bytes more in each. block_cache_writes goes from 2048 to 512 bytes, with one new word for all writes: BSS 4096 bytes less on QEMU and the same on RPi5, after page alignment. usable_ram_start does not move (0x41290000, 0x1870000). riscv32 slides image: text 1787363 to 1787019, BSS 1308956 to 1308188. No new pool, allocation class or lifetime.",
+  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
 }
