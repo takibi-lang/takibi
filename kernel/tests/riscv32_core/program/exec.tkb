@@ -5,9 +5,6 @@
 // which must then still be the same program. The lane riscv32-core-qemu puts
 // this program in the viewer's place. Each part prints one line, or the step
 // that failed, and the program ends with 62 when every part passed.
-//
-// Current limitations (2026-12-24):
-// - The descriptors to close are a pipe's: openat ignores O_CLOEXEC (#1728).
 use "kernel/tests/riscv32_core/program/user.tkb";
 
 const SYS_EXECVE: usize = 221;

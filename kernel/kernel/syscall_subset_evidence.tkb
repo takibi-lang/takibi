@@ -84,9 +84,13 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
             return false;
         }
     }
-    let saved_fd: usize = match unified_fd_alloc(process, 3) {
+    let saved_fd: usize = match unified_fd_alloc(process, 3, false) {
         UnifiedFdAllocResult::Full => { return false; }
-        UnifiedFdAllocResult::Allocated(fd) => { fd }
+        UnifiedFdAllocResult::Allocated(place) => {
+            let fd: usize = unified_fd_place_number(place);
+            unified_fd_place_cancel(place);
+            fd
+        }
     };
     let had_stdout: bool = kernel_syscall_terminal_is_open(1);
     if (had_stdout && kernel_fd_duplicate(1, saved_fd) == false) {
@@ -117,7 +121,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
     tcp_connection_put(owner);
     kernel_connected_fd_clear(1);
     let mut ok: bool = true;
-    match unified_connection_create(process, 1, slot, generation) {
+    match unified_connection_create(unified_fd_place(process, 1), slot, generation) {
         UnifiedOpenResult::Invalid => { ok = false; }
         UnifiedOpenResult::Full => { ok = false; }
         UnifiedOpenResult::Ok => {
@@ -304,18 +308,20 @@ fn syscall_ext2_reader_gate_probe() -> bool !{unsafe} {
         ProcessFdContextReady::Missing => { return false; }
         ProcessFdContextReady::Ready(evidence) => {}
     }
-    let UnifiedFdAllocResult::Allocated(file) = unified_fd_alloc(process, 3) else {
+    let UnifiedFdAllocResult::Allocated(file_place) = unified_fd_alloc(process, 3, false) else {
         UnifiedFdAllocResult::Full => { return false; }
     };
-    match unified_file_open(process, file, EXT2_ROOT_INODE, true, false) {
+    let file: usize = unified_fd_place_number(file_place);
+    match unified_file_open(file_place, EXT2_ROOT_INODE, true, false) {
         UnifiedOpenResult::Invalid => { return false; }
         UnifiedOpenResult::Full => { return false; }
         UnifiedOpenResult::Ok => {}
     }
-    let UnifiedFdAllocResult::Allocated(directory) = unified_fd_alloc(process, 3) else {
+    let UnifiedFdAllocResult::Allocated(directory_place) = unified_fd_alloc(process, 3, false) else {
         UnifiedFdAllocResult::Full => { return false; }
     };
-    match unified_directory_open(process, directory, EXT2_ROOT_INODE) {
+    let directory: usize = unified_fd_place_number(directory_place);
+    match unified_directory_open(directory_place, EXT2_ROOT_INODE) {
         UnifiedOpenResult::Invalid => { return false; }
         UnifiedOpenResult::Full => { return false; }
         UnifiedOpenResult::Ok => {}

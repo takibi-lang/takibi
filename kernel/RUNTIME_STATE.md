@@ -269,10 +269,9 @@ lock: its `FdSlotCount.total` field is declared
 `guarded_by(object_refcount_lock)`, and `fd_block_alloc`/`fd_block_free`
 take `object_refcount_lock` around the block-pool insert or remove that
 changes it, so the count and the slots it counts move together. The
-per-process block chain carries no lock and does not need one -- each chain
-belongs to one process lifecycle, so two cores operating on different
-chains share no link or entry -- which is what the file's assertion now
-says.
+block chain of a process, its entries and its limits are under the lock of
+its table (`FdTable`, #2372), which `ProcessFdContext` holds, because the
+threads of a process use one table on several cores.
 
 `fd_context_pool` (the built-in `RegionPool(ProcessFdContext)` since #672,
 reached under a pin) (issue #392 -- the per-process

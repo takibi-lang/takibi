@@ -1342,10 +1342,6 @@ must_use variant KernelConnectionLookupResult {
 // process's own RLIMIT_NOFILE, a runtime value, so there is no
 // compile-time range to state -- the same trade the connection lookup
 // above already made for a pool address.
-must_use variant KernelSocketFdAllocResult {
-    Full;
-    Allocated(usize);
-}
 must_use variant KernelListenerLookupResult {
     Missing;
     Found(usize);
@@ -1465,11 +1461,11 @@ private fn syscall_procfs_fixed_dirent(current_authority: borrow ProcessCurrent[
     }
 }
 
-fn kernel_syscall_procfs_open(node: ProcfsNode, fd: usize, access: u32)
+fn kernel_syscall_procfs_open(node: ProcfsNode, place: sink FdPlace[number], access: u32)
         -> SyscallAction {
+    let fd: usize = unified_fd_place_number(place);
     if (procfs_node_is_directory(node)) {
-        match unified_directory_open(kernel_syscall_process_key(), fd,
-                                     node.inode) {
+        match unified_directory_open(place, node.inode) {
             UnifiedOpenResult::Invalid => {
                 return SyscallAction::Resume(LINUX_EBADF);
             }
@@ -1479,7 +1475,7 @@ fn kernel_syscall_procfs_open(node: ProcfsNode, fd: usize, access: u32)
             UnifiedOpenResult::Ok => { return SyscallAction::Resume(fd); }
         }
     }
-    match unified_file_open_status(kernel_syscall_process_key(), fd, node.inode,
+    match unified_file_open_status(place, node.inode,
                             true, procfs_node_is_writable(node), access) {
         UnifiedOpenResult::Invalid => {
             return SyscallAction::Resume(LINUX_EBADF);
@@ -2293,14 +2289,6 @@ fn kernel_connection_fd_lookup(fd: usize) -> KernelConnectionLookupResult {
     return KernelConnectionLookupResult::Missing;
 }
 
-fn kernel_socket_fd_alloc(first: usize) -> KernelSocketFdAllocResult !{unsafe} {
-    match unified_fd_alloc(kernel_syscall_process_key(), first) {
-        UnifiedFdAllocResult::Full => { return KernelSocketFdAllocResult::Full; }
-        UnifiedFdAllocResult::Allocated(fd) => {
-            return KernelSocketFdAllocResult::Allocated(fd);
-        }
-    }
-}
 
 fn kernel_listener_fd_lookup(fd: usize) -> KernelListenerLookupResult !{unsafe} {
     match unified_socket_lookup(kernel_syscall_process_key(), fd,
@@ -2596,8 +2584,8 @@ fn kernel_listener_set_port(fd: usize, port: u16) -> bool {
 
 // A new reference to whatever old_fd names, sockets included; new_fd is free.
 fn kernel_fd_duplicate(old_fd: usize, new_fd: usize) -> bool !{unsafe} {
-    match unified_fd_duplicate(kernel_syscall_process_key(), old_fd,
-                               new_fd) {
+    match unified_fd_duplicate(
+            unified_fd_place(kernel_syscall_process_key(), new_fd), old_fd) {
         UnifiedFdInstallResult::Invalid => { return false; }
         UnifiedFdInstallResult::RefOverflow => { return false; }
         UnifiedFdInstallResult::NoMemory => { return false; }
@@ -3925,7 +3913,9 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
     };
     let (pipe_address, pipe_generation) = made;
     let process: usize = kernel_syscall_process_key();
-    let UnifiedFdAllocResult::Allocated(read_fd) = unified_fd_alloc(process, 0) else {
+    let close_on_exec: bool = (flags & LINUX_O_CLOEXEC) != 0;
+    let UnifiedFdAllocResult::Allocated(read_place) =
+            unified_fd_alloc(process, 0, close_on_exec) else {
         UnifiedFdAllocResult::Full => {
             pipe_end_close(pipe_address, pipe_generation, true);
             pipe_end_close(pipe_address, pipe_generation, false);
@@ -3934,7 +3924,8 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
             return SyscallAction::Resume(LINUX_EMFILE);
         }
     };
-    match unified_pipe_end_create(process, read_fd, pipe_address, pipe_generation, true) {
+    let read_fd: usize = unified_fd_place_number(read_place);
+    match unified_pipe_end_create(read_place, pipe_address, pipe_generation, true) {
         UnifiedOpenResult::Ok => {}
         UnifiedOpenResult::Invalid => {
             pipe_end_close(pipe_address, pipe_generation, true);
@@ -3951,7 +3942,8 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
     }
     // From here the read end belongs to read_fd: closing that descriptor
     // closes the end (unified_object_release).
-    let UnifiedFdAllocResult::Allocated(write_fd) = unified_fd_alloc(process, 0) else {
+    let UnifiedFdAllocResult::Allocated(write_place) =
+            unified_fd_alloc(process, 0, close_on_exec) else {
         UnifiedFdAllocResult::Full => {
             syscall_pipe2_close(process, read_fd);
             pipe_end_close(pipe_address, pipe_generation, false);
@@ -3960,7 +3952,8 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
             return SyscallAction::Resume(LINUX_EMFILE);
         }
     };
-    match unified_pipe_end_create(process, write_fd, pipe_address, pipe_generation, false) {
+    let write_fd: usize = unified_fd_place_number(write_place);
+    match unified_pipe_end_create(write_place, pipe_address, pipe_generation, false) {
         UnifiedOpenResult::Ok => {}
         UnifiedOpenResult::Invalid => {
             syscall_pipe2_close(process, read_fd);
@@ -3973,16 +3966,6 @@ fn syscall_pipe2(current_authority: borrow ProcessCurrent[current_process, Proce
             kernel_boot_log_resource_exhausted("shared object pool",
                                                unified_object_max_files());
             return SyscallAction::Resume(LINUX_ENFILE);
-        }
-    }
-    if ((flags & LINUX_O_CLOEXEC) != 0) {
-        match unified_fd_set_close_on_exec(process, read_fd, true) {
-            UnifiedFdResult::Invalid => {}
-            UnifiedFdResult::Ok => {}
-        }
-        match unified_fd_set_close_on_exec(process, write_fd, true) {
-            UnifiedFdResult::Invalid => {}
-            UnifiedFdResult::Ok => {}
         }
     }
     match user_write_join(user_write_u32(current_authority, range, 0, read_fd as u32),
@@ -9085,9 +9068,12 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
                 }
                 SyscallAcceptPeerWrite::Written => {}
             }
-            let connected_fd: usize =
-                match kernel_socket_fd_alloc(5) {
-                    KernelSocketFdAllocResult::Full => {
+            // GitHub issue #1901: SOCK_CLOEXEC marks the new
+            // descriptor; exec releases it through
+            // kernel_connected_close_exec_descriptors.
+            let connected_place =
+                match unified_fd_alloc(kernel_syscall_process_key(), 5, number == 242 && x3 != 0) {
+                    UnifiedFdAllocResult::Full => {
                         kernel_boot_log_resource_exhausted(
                             "process fd table",
                             kernel_syscall_fd_limit_soft());
@@ -9095,7 +9081,7 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
                         kernel_connection_free_capped(owner);
                         return SyscallAction::Resume(LINUX_EAGAIN);
                     }
-                    KernelSocketFdAllocResult::Allocated(found) => { found }
+                    UnifiedFdAllocResult::Allocated(found) => { found }
                 };
             // Issue #257 step 5: no Conflict arm and no
             // `slot >= TCP_CONNECTION_MAX` guard: the fd
@@ -9112,9 +9098,8 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
             tcp_connection_of(owner).socket_buffer_length = 0;
             tcp_connection_of(owner).socket_buffer_offset = 0;
             tcp_connection_put(owner);
-            match unified_connection_create(
-                    kernel_syscall_process_key(),
-                    connected_fd, slot, generation) {
+            let connected_fd: usize = unified_fd_place_number(connected_place);
+            match unified_connection_create(connected_place, slot, generation) {
                 UnifiedOpenResult::Invalid => {
                     return SyscallAction::Resume(LINUX_EAGAIN);
                 }
@@ -9125,16 +9110,6 @@ tcp_connection_of(owner).remote_ip as [const u8; 4..], peer as [u8; 16..]);
                     return SyscallAction::Resume(LINUX_EAGAIN);
                 }
                 UnifiedOpenResult::Ok => {}
-            }
-            // GitHub issue #1901: SOCK_CLOEXEC marks the new
-            // descriptor; exec releases it through
-            // kernel_connected_close_exec_descriptors.
-            if (number == 242 && x3 != 0) {
-                match unified_fd_set_close_on_exec(
-                        kernel_syscall_process_key(), connected_fd, true) {
-                    UnifiedFdResult::Invalid => {}
-                    UnifiedFdResult::Ok => {}
-                }
             }
             return SyscallAction::Resume(connected_fd);
 }
@@ -9273,14 +9248,15 @@ private fn syscall_fd_duplicate_from(fd: usize, first: usize, close_on_exec: boo
     if (unified_fd_kind(kernel_syscall_process_key(), fd) == UnifiedFdKind::Empty) {
         return LINUX_EBADF;
     }
-    match unified_fd_alloc(kernel_syscall_process_key(), first) {
+    match unified_fd_alloc(kernel_syscall_process_key(), first, close_on_exec) {
         UnifiedFdAllocResult::Full => {
             kernel_boot_log_resource_exhausted("process fd table",
                                                kernel_syscall_fd_limit_soft());
             return LINUX_EMFILE;
         }
-        UnifiedFdAllocResult::Allocated(new_fd) => {
-            match unified_fd_duplicate(kernel_syscall_process_key(), fd, new_fd) {
+        UnifiedFdAllocResult::Allocated(place) => {
+            let new_fd: usize = unified_fd_place_number(place);
+            match unified_fd_duplicate(place, fd) {
                 UnifiedFdInstallResult::Invalid => { return LINUX_EBADF; }
                 // Issue #401: fd_table has already named this an invariant
                 // break -- more references than descriptor slots -- so there is
@@ -9292,15 +9268,8 @@ private fn syscall_fd_duplicate_from(fd: usize, first: usize, close_on_exec: boo
                     kernel_boot_log_resource_exhausted("descriptor block (out of pages)", 0);
                     return LINUX_ENOMEM;
                 }
-                UnifiedFdInstallResult::Ok => {}
+                UnifiedFdInstallResult::Ok => { return new_fd; }
             }
-            if (close_on_exec) {
-                match unified_fd_set_close_on_exec(kernel_syscall_process_key(), new_fd, true) {
-                    UnifiedFdResult::Invalid => { return LINUX_EBADF; }
-                    UnifiedFdResult::Ok => {}
-                }
-            }
-            return new_fd;
         }
     }
 }
@@ -10768,14 +10737,11 @@ private fn syscall_openat_procfs(node: ProcfsNode, flags: usize)
             kernel_process_current_privileged() == false)) {
         return SyscallAction::Resume(LINUX_EACCES);
     }
-    let fd: usize = match unified_fd_alloc(
-            kernel_syscall_process_key(), 0) {
-        UnifiedFdAllocResult::Full => {
-            return SyscallAction::Resume(LINUX_EMFILE);
-        }
-        UnifiedFdAllocResult::Allocated(allocated) => { allocated }
+    let UnifiedFdAllocResult::Allocated(place) = unified_fd_alloc(
+            kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
+        UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
     };
-    return kernel_syscall_procfs_open(node, fd, access_mode as u32);
+    return kernel_syscall_procfs_open(node, place, access_mode as u32);
 }
 
 // GitHub issue #1563: what Linux answers to an open for writing of an inode on
@@ -10794,20 +10760,20 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
     if (root_medium_read_only() && (access_mode != 0 || (flags & LINUX_O_TRUNC) != 0)) {
         return SyscallAction::Resume(syscall_read_only_errno(mount, inode_number));
     }
-    match unified_fd_alloc(kernel_syscall_process_key(), 0) {
+    match unified_fd_alloc(kernel_syscall_process_key(), 0,
+                           (flags & LINUX_O_CLOEXEC) != 0) {
         UnifiedFdAllocResult::Full => {
             kernel_boot_log_resource_exhausted(
                 "process fd table",
                 kernel_syscall_fd_limit_soft());
             return SyscallAction::Resume(LINUX_EMFILE);
         }
-        UnifiedFdAllocResult::Allocated(fd) => {
+        UnifiedFdAllocResult::Allocated(place) => {
+            let fd: usize = unified_fd_place_number(place);
             let inode_mode: usize = ext2_inode_mode(
                 mount, inode_number);
             if ((inode_mode & 0xF000) == 0x4000) {
-                match unified_directory_open(
-                        kernel_syscall_process_key(), fd,
-                        inode_number) {
+                match unified_directory_open(place, inode_number) {
                     UnifiedOpenResult::Invalid => {
                         return SyscallAction::Resume(LINUX_EBADF);
                     }
@@ -10823,8 +10789,8 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
                 }
             }
             if ((inode_mode & 0xF000) == 0x8000) {
-                match unified_ext2_file_open(kernel_syscall_process_key(), fd,
-                        inode_number, access_mode != 1, access_mode != 0, access_mode as u32) {
+                match unified_ext2_file_open(place, inode_number,
+                        access_mode != 1, access_mode != 0, access_mode as u32) {
                     UnifiedExt2OpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
                     UnifiedExt2OpenResult::NoMemory => { return SyscallAction::Resume(LINUX_ENOMEM); }
                     UnifiedExt2OpenResult::Full => {
@@ -10835,8 +10801,7 @@ private fn syscall_openat_inode(mount: borrow &Ext2Mount, inode_number: usize,
                     UnifiedExt2OpenResult::Ok => { return SyscallAction::Resume(fd); }
                 }
             }
-            match unified_file_open_status(
-                    kernel_syscall_process_key(), fd, inode_number,
+            match unified_file_open_status(place, inode_number,
                     access_mode != 1, access_mode != 0, access_mode as u32) {
                 UnifiedOpenResult::Invalid => {
                     return SyscallAction::Resume(LINUX_EBADF);
@@ -10862,23 +10827,17 @@ private fn syscall_open_device(kind: UnifiedFdKind, flags: usize)
         -> SyscallAction !{unsafe} {
     let access_mode: usize = flags & 3;
     if (access_mode == 3) { return SyscallAction::Resume(LINUX_EACCES); }
-    let process: usize = kernel_syscall_process_key();
-    let fd: usize = match unified_fd_alloc(process, 0) {
+    let UnifiedFdAllocResult::Allocated(place) = unified_fd_alloc(
+            kernel_syscall_process_key(), 0, (flags & LINUX_O_CLOEXEC) != 0) else {
         UnifiedFdAllocResult::Full => { return SyscallAction::Resume(LINUX_EMFILE); }
-        UnifiedFdAllocResult::Allocated(allocated) => { allocated }
     };
-    match unified_device_open(process, fd, kind, access_mode as u32) {
+    let fd: usize = unified_fd_place_number(place);
+    match unified_device_open(place, kind, access_mode as u32) {
         UnifiedOpenResult::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         UnifiedOpenResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
         UnifiedOpenResult::Ok => {}
     }
     if (framebuffer_present() && kind == UnifiedFdKind::Framebuffer) { framebuffer_opened(); }
-    if ((flags & LINUX_O_CLOEXEC) != 0) {
-        match unified_fd_set_close_on_exec(process, fd, true) {
-            UnifiedFdResult::Ok => {}
-            UnifiedFdResult::Invalid => { return SyscallAction::Resume(LINUX_EBADF); }
-        }
-    }
     return SyscallAction::Resume(fd);
 }
 
@@ -13196,31 +13155,22 @@ fn syscall_socket(family: usize, type_: usize, protocol: usize)
     if ((type_ | LINUX_O_CLOEXEC) != (1 | LINUX_O_CLOEXEC) || protocol != 0) {
         return LINUX_EINVAL;
     }
-    match kernel_socket_fd_alloc(4) {
-      KernelSocketFdAllocResult::Full => {
+    match unified_fd_alloc(kernel_syscall_process_key(), 4, type_ != 1) {
+      UnifiedFdAllocResult::Full => {
         kernel_boot_log_resource_exhausted(
             "process fd table", kernel_syscall_fd_limit_soft());
         return LINUX_EAGAIN;
       }
-      KernelSocketFdAllocResult::Allocated(created_socket_fd) => {
-        match unified_listener_create(kernel_syscall_process_key(),
-                                      created_socket_fd) {
+      UnifiedFdAllocResult::Allocated(place) => {
+        let created_socket_fd: usize = unified_fd_place_number(place);
+        match unified_listener_create(place) {
             UnifiedOpenResult::Invalid => { return LINUX_EAGAIN; }
             UnifiedOpenResult::Full => {
                 kernel_boot_log_resource_exhausted(
                     "shared object pool", unified_object_max_files());
                 return LINUX_EAGAIN;
             }
-            UnifiedOpenResult::Ok => {
-                if (type_ != 1) {
-                    match unified_fd_set_close_on_exec(
-                            kernel_syscall_process_key(), created_socket_fd, true) {
-                        UnifiedFdResult::Invalid => {}
-                        UnifiedFdResult::Ok => {}
-                    }
-                }
-                return created_socket_fd;
-            }
+            UnifiedOpenResult::Ok => { return created_socket_fd; }
         }
       }
     }
@@ -14856,9 +14806,12 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
     match unified_fd_context_ensure(process) {
         ProcessFdContextReady::Missing => { ok = false; }
         ProcessFdContextReady::Ready(evidence) => {
-            match unified_fd_alloc(process, 3) {
+            match unified_fd_alloc(process, 3, false) {
                 UnifiedFdAllocResult::Full => { ok = false; }
-                UnifiedFdAllocResult::Allocated(found) => { fd = found; }
+                UnifiedFdAllocResult::Allocated(place) => {
+                    fd = unified_fd_place_number(place);
+                    unified_fd_place_cancel(place);
+                }
             }
         }
     }
@@ -14866,7 +14819,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
     // process has a diagnostic record of its own.
     let inode: usize = procfs_inode(procfs_next_pid(0), 1);
     if (ok) {
-        match unified_file_open(process, fd, inode, true, false) {
+        match unified_file_open(unified_fd_place(process, fd), inode, true, false) {
             UnifiedOpenResult::Invalid => { ok = false; }
             UnifiedOpenResult::Full => { ok = false; }
             UnifiedOpenResult::Ok => {}
