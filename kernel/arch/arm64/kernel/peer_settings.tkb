@@ -30,7 +30,6 @@ use "kernel/lib/private_syscall.tkb";
  */
 
 const READ_SYSCALL: usize = 63;
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const KILL_SYSCALL: usize = 129;
 const GETCPU_SYSCALL: usize = 168;

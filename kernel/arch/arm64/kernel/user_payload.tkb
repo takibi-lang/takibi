@@ -214,8 +214,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), fd3 != 3);
     // Raw ABI input only: these syscalls read the readonly bytes.
     // The bridge exposes no writable slice or checked mutation.
-    fail_if(src_loc(), unsafe { svc5(64, fd3, ((unsafe { short_content as *u8 })) as usize,
-                            short_content.len, 0, 0) } != short_content.len);
+    fail_if(src_loc(), el0_write(fd3, short_content) != short_content.len);
     fail_if(src_loc(), svc5_plain(57, 3, 0, 0, 0, 0) != 0);
     let fd4: usize = el0_openat(0, mutable_path, 0, 0);
     fail_if(src_loc(), fd4 != 3);
@@ -296,8 +295,7 @@ fn initial_user_payload() !{unsafe} {
     let long_content: []const u8 = bs"extended ext2\n";
     let fd5: usize = el0_openat(0, mutable_path, 1, 0);
     fail_if(src_loc(), fd5 != 3);
-    fail_if(src_loc(), unsafe { svc5(64, fd5, ((unsafe { long_content as *u8 })) as usize,
-                            long_content.len, 0, 0) } != long_content.len);
+    fail_if(src_loc(), el0_write(fd5, long_content) != long_content.len);
     fail_if(src_loc(), svc5_plain(57, fd5, 0, 0, 0, 0) != 0);
     let fd6: usize = el0_openat(0, mutable_path, 0, 0);
     fail_if(src_loc(), fd6 != 3);
@@ -316,7 +314,7 @@ fn initial_user_payload() !{unsafe} {
      * with a null buffer, and moves neither the offset nor the content:
      * the "EX" write below still lands at offset 0. */
     fail_if(src_loc(), unsafe { svc5(64, fd7, 0, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(64, fd7, "EX" as *u8 as usize, 2, 0, 0) } != 2);
+    fail_if(src_loc(), el0_write(fd7, bs"EX") != 2);
     fail_if(src_loc(), svc5_plain(57, fd7, 0, 0, 0, 0) != 0);
     let fd8: usize = el0_openat(0, mutable_path, 0, 0);
     fail_if(src_loc(), fd8 != 3);
@@ -393,8 +391,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), payload_get_u64(rlimit_buf[24..<32]) != 4096);
 
     let write_success: []const u8 = bs"userspace file syscalls: open/write/read/close and truncate+extend ok\nuserspace faccessat: relative dirfd distinguishes EBADF and ENOTDIR, absolute ignores dirfd\nuserspace getdents64: directory returns records, non-directory and closed FD preserve output\nuserspace lseek: directory reports its current position before and after rewind\nuserspace prlimit64: get-and-set returns the previous pair, reversed limits preserve the output\n";
-    fail_if(src_loc(), unsafe { svc5(64, 1, ((unsafe { write_success as *u8 })) as usize,
-                            write_success.len, 0, 0) } != write_success.len);
+    fail_if(src_loc(), el0_write(1, write_success) != write_success.len);
 
     /* Timed blocking uses the real CLOCK_MONOTONIC counter. One eighth of
      * a second is several 1/64-second scheduler ticks: returning immediately
@@ -660,8 +657,7 @@ fn initial_user_payload() !{unsafe} {
     fail_if(src_loc(), svc5_buffer(63, 5, user_payload_rx_buf[0..<8], 0, 0, 0) != 0);
     let socket_write_success: []const u8 =
         bs"userspace socket partial write: 1460+1, empty ok\nuserspace socket write on a listener: EPIPE, SIGPIPE, MSG_NOSIGNAL ok\nuserspace socket read on a listener: ENOTCONN, empty read ok\nuserspace socket vectored io: split, empty, short ok\n";
-    fail_if(src_loc(), unsafe { svc5(64, 1, ((unsafe { socket_write_success as *u8 })) as usize,
-                            socket_write_success.len, 0, 0) } !=
+    fail_if(src_loc(), el0_write(1, socket_write_success) !=
                        socket_write_success.len);
     // GitHub issue #842: the first segment of that response was dropped
     // once, and the peer answers only after it has the whole response. A
@@ -704,7 +700,7 @@ fn initial_user_payload() !{unsafe} {
     for i in 0..<RX_STALE_LONG_LEN {
         fail_if(src_loc(), user_payload_large_buf[i] != (0x40 + i % 31) as u8);
     }
-    fail_if(src_loc(), unsafe { svc5(64, 6, rx_stale_ready as *u8 as usize, 1, 0, 0) } != 1);
+    fail_if(src_loc(), el0_write(6, rx_stale_ready) != 1);
     for i in 0..<LARGE_LEN {
         user_payload_large_buf[i] = 0x5a;
     }
@@ -729,7 +725,7 @@ fn initial_user_payload() !{unsafe} {
     // is resent only by the stack-wide pass from the EL0 return or an idle
     // CPU. Without that pass this read ends at its 30-second timeout.
     let unread_byte: []const u8 = bs"p";
-    fail_if(src_loc(), unsafe { svc5(64, 5, unread_byte as *u8 as usize, 1, 0, 0) } != 1);
+    fail_if(src_loc(), el0_write(5, unread_byte) != 1);
     user_payload_rx_buf[0] = 0;
     fail_if(src_loc(), svc5_buffer(63, 6, user_payload_rx_buf[0..<8], 1, 0, 0) != 1);
     fail_if(src_loc(), user_payload_rx_buf[0] != 0x71);
@@ -960,13 +956,9 @@ fn initial_user_payload() !{unsafe} {
         fail_if(src_loc(), svc5_plain(129, pid, 0, 0, 0, 0) != ESRCH_RC);
         fail_if(src_loc(), unsafe { svc5(29, 0, 0x5402, saved_terminal as *u8 as usize, 0, 0) } != 0);
 
-        /* Deliberately sends 21 of this literal's 22 real bytes, trimming
-         * the trailing newline -- the length `21` intentionally does NOT
-         * match the literal's real length, so this is not a candidate for
-         * the []u8/.len migration GitHub issue #318 did elsewhere in this
-         * file. */
-        let user_message2: *u8 = "hello from userspace\n";
-        fail_if(src_loc(), unsafe { svc5(64, 1, user_message2 as usize, 21, 0, 0) } != 21);
+        // The 21 bytes end in the newline; a byte string has no NUL.
+        let user_message2: []const u8 = bs"hello from userspace\n";
+        fail_if(src_loc(), el0_write(1, user_message2) != 21);
 
         /* The final process-image scenario: sequential write(2) calls cross
          * all direct ext2 pointers and the first indirect entry. Reopening
@@ -999,8 +991,7 @@ fn initial_user_payload() !{unsafe} {
                     write_block[byte] =
                         (((block * 1024 + byte) * 37 + 11) % 251) as u8;
                 }
-                let answer: usize = unsafe { svc5(64, exhaustion_fd,
-                                          write_block as *u8 as usize, 1024, 0, 0) };
+                let answer: usize = el0_write(exhaustion_fd, write_block as []u8);
                 if (answer == 1024) { committed = committed + 1; }
                 else {
                     fail_if(src_loc(), answer != ENOSPC_RC);
@@ -1128,8 +1119,7 @@ fn initial_user_payload() !{unsafe} {
         // GitHub issue #1036: one write(2) of three blocks transfers all
         // of them, though the kernel stages one block at a time; one read
         // gives every byte back.
-        fail_if(src_loc(), unsafe { svc5(64, trunc_fd, trunc_content as *u8 as usize,
-                                3072, 0, 0) } != 3072);
+        fail_if(src_loc(), el0_write(trunc_fd, trunc_content as []u8) != 3072);
         fail_if(src_loc(), svc5_plain(57, trunc_fd, 0, 0, 0, 0) != 0);
         for byte: usize in 0..<3072 { trunc_content[byte] = 0; }
         let back_fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/trunc-file\0", 0, 0);
@@ -1190,8 +1180,7 @@ fn initial_user_payload() !{unsafe} {
         fail_if(src_loc(), svc5_plain(46, 63, 0, 0, 0, 0) != EBADF_RC);
         let tr_fd: usize = el0_openat(0xFFFFFFFFFFFFFF9C, bs"/trunc-file\0", 2, 0);
         fail_if(src_loc(), tr_fd >= 64);
-        fail_if(src_loc(), unsafe { svc5(64, tr_fd, trunc_content as *u8 as usize, 1024,
-                                0, 0) } != 1024);
+        fail_if(src_loc(), el0_write(tr_fd, trunc_content[0..<1024]) != 1024);
         fail_if(src_loc(), svc5_plain(57, tr_fd, 0, 0, 0, 0) != 0);
         fail_if(src_loc(), unsafe { svc5(45, "/trunc-file" as *u8 as usize, 0, 0, 0, 0) } != 0);
         fail_if(src_loc(), unsafe { svc5(79, 0xFFFFFFFFFFFFFF9C, "/trunc-file" as *u8 as usize,
@@ -1222,11 +1211,11 @@ fn initial_user_payload() !{unsafe} {
         write_block[0] = 0x78;
         let filler_a: usize = el0_openat(0, bs"/enospc-a\0", 0x201, 0);
         fail_if(src_loc(), filler_a >= 64);
-        fail_if(src_loc(), unsafe { svc5(64, filler_a, write_block[0..<1] as *u8 as usize, 1, 0, 0) } != 1);
+        fail_if(src_loc(), el0_write(filler_a, write_block[0..<1]) != 1);
         fail_if(src_loc(), svc5_plain(57, filler_a, 0, 0, 0, 0) != 0);
         let filler_b: usize = el0_openat(0, bs"/enospc-b\0", 0x201, 0);
         fail_if(src_loc(), filler_b >= 64);
-        fail_if(src_loc(), unsafe { svc5(64, filler_b, write_block[0..<1] as *u8 as usize, 1, 0, 0) } != 1);
+        fail_if(src_loc(), el0_write(filler_b, write_block[0..<1]) != 1);
         fail_if(src_loc(), svc5_plain(57, filler_b, 0, 0, 0, 0) != 0);
         fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C,
                                 "/enospc-a" as *u8 as usize, 0, 0, 0) } != 0);
@@ -1247,7 +1236,7 @@ fn initial_user_payload() !{unsafe} {
             El0ReadResult::Failed(code) => { fail_halt_at(src_loc()); }
         }
         write_block[0] = 0x43;
-        fail_if(src_loc(), unsafe { svc5(64, created_fd, write_block[0..<1] as *u8 as usize, 1, 0, 0) } != 1);
+        fail_if(src_loc(), el0_write(created_fd, write_block[0..<1]) != 1);
         fail_if(src_loc(), svc5_plain(57, created_fd, 0, 0, 0, 0) != 0);
         fail_if(src_loc(), el0_openat(0xFFFFFFFFFFFFFF9C, bs"/creat-file\0", O_CREAT_EXCL_RDWR,
                                       0x1A4) != EEXIST_RC);
@@ -1270,7 +1259,7 @@ fn initial_user_payload() !{unsafe} {
         // failure that moved its offset would create a zero-filled gap,
         // caught by the read and EOF.
         write_block[0] = 0x21;
-        fail_if(src_loc(), unsafe { svc5(64, exhaustion_fd, write_block[0..<1] as *u8 as usize, 1, 0, 0) } != 1);
+        fail_if(src_loc(), el0_write(exhaustion_fd, write_block[0..<1]) != 1);
         fail_if(src_loc(), svc5_plain(57, exhaustion_fd, 0, 0, 0, 0) != 0);
         let retry_read: usize = el0_openat(0, mutable_path, 0, 0);
         fail_if(src_loc(), retry_read >= 64);
@@ -1300,8 +1289,7 @@ fn initial_user_payload() !{unsafe} {
                 write_block[byte] =
                     (((block * 1024 + byte) * 37 + 11) % 251) as u8;
             }
-            let answer: usize = unsafe { svc5(64, write_fd, write_block as *u8 as usize,
-                                      1024, 0, 0) };
+            let answer: usize = el0_write(write_fd, write_block as []u8);
             if (answer == ENOSPC_RC) {
                 let message: []const u8 = bs"userspace ext2 write: ENOSPC\n";
                 el0_write(2, message);
@@ -3045,7 +3033,7 @@ fn pipe_wrap_kernel_probe() !{unsafe} {
     for index: usize in 8..<2056 { bytes[index] = 0x13; }
     for index: usize in 2056..<3080 { bytes[index] = 0x32; }
     let data: usize = ptr_of(bytes as *u8, 8);
-    fail_if(src_loc(), unsafe { svc5(64, writer, data, 3072, 0, 0) } != 3072);
+    fail_if(src_loc(), el0_write(writer, bytes[8..<3080]) != 3072);
 
     for index: usize in 8..<2056 { bytes[index] = 0xAD; }
     fail_if(src_loc(), unsafe { svc5(63, reader, data, 2048, 0, 0) } != 2048);
@@ -3054,7 +3042,7 @@ fn pipe_wrap_kernel_probe() !{unsafe} {
     // The append starts at ring byte 3072 and crosses to byte 0.
     for index: usize in 8..<1032 { bytes[index] = 0x53; }
     for index: usize in 1032..<2056 { bytes[index] = 0x64; }
-    fail_if(src_loc(), unsafe { svc5(64, writer, data, 2048, 0, 0) } != 2048);
+    fail_if(src_loc(), el0_write(writer, bytes[8..<2056]) != 2048);
 
     // The read starts at ring byte 2048 and crosses the same boundary.
     for index: usize in 0..<3088 { bytes[index] = 0xAD; }
@@ -3399,7 +3387,7 @@ fn fail_halt_at(loc: SrcLoc) !{unsafe, noreturn} {
         }
     }
     digits[8] = 10;
-    unsafe { svc5(64, 2, digits as *u8 as usize, 9, 0, 0); }
+    el0_write(2, digits as []u8);
     svc5_plain(93, 1, 0, 0, 0, 0);
     // The exit syscall cannot return; retain a visible fail-stop if it does.
     while (true) {
@@ -4409,7 +4397,7 @@ fn signal_conformance_probe() !{unsafe} {
         let pause_base: *u8 = pause as *u8;
         el0_nanosleep(pause as []u8);
         byte[0] = 0x72;
-        unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
+        el0_write(write_fd, byte as []u8);
         svc5_plain(93, 0, 0, 0, 0, 0);
     }
     fail_if(src_loc(), writer >= 0x8000000000000000);

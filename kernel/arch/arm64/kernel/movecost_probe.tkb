@@ -19,7 +19,6 @@ use "kernel/lib/private_syscall.tkb";
  * migration path's own instructions.
  */
 
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const GETAFFINITY_SYSCALL: usize = 123;
 const MMAP_SYSCALL: usize = 222;

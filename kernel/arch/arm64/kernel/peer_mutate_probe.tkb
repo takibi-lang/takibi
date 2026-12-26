@@ -26,7 +26,6 @@ use "kernel/lib/private_syscall.tkb";
  * both the block and the reap happened on a peer.
  */
 
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const MKDIRAT_SYSCALL: usize = 34;
 const UNLINKAT_SYSCALL: usize = 35;
@@ -190,8 +189,7 @@ fn peer_mutate() !{unsafe} {
         if (write_fd >= PEER_MUTATE_ERROR_FLOOR) {
             peer_mutate_fail(bs"peer-mutate: /mutable.txt did not open for writing\n");
         }
-        let wrote: usize = unsafe { svc5(WRITE_SYSCALL, write_fd,
-                                original[0..<length] as *u8 as usize, length, 0, 0) };
+        let wrote: usize = el0_write(write_fd, original[0..<length]);
         svc5_plain(CLOSE_SYSCALL, write_fd, 0, 0, 0, 0);
         if (wrote != length) {
             peer_mutate_fail(bs"peer-mutate: the write back to /mutable.txt failed\n");

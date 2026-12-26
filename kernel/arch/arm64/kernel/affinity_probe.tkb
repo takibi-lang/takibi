@@ -20,7 +20,6 @@ use "kernel/lib/private_syscall.tkb";
  * real handler there. Explicit affinity changes still migrate the task.
  */
 
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const SETAFFINITY_SYSCALL: usize = 122;
 const GETAFFINITY_SYSCALL: usize = 123;
@@ -111,7 +110,7 @@ private fn affinity_expect_result(label: borrow []const u8,
         digits[index] = byte;
     }
     answer[18] = 10;
-    unsafe { svc5(WRITE_SYSCALL, 1, answer as *u8 as usize, 19, 0, 0); }
+    el0_write(1, answer as []u8);
     svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
 }
 
@@ -415,7 +414,7 @@ fn affinity_probe() !{unsafe} {
     let mut descriptor_bytes: [u8; 256];
     for index: usize in 0..<256 { descriptor_bytes[index] = 0; }
     if (unsafe { svc5(READ_SYSCALL, AFFINITY_ABSENT_PID, descriptor_bytes as *u8 as usize, 1, 0, 0) } != LINUX_EBADF ||
-        unsafe { svc5(WRITE_SYSCALL, AFFINITY_ABSENT_PID, descriptor_bytes as *u8 as usize, 1, 0, 0) } != LINUX_EBADF) {
+        el0_write(AFFINITY_ABSENT_PID, descriptor_bytes[0..<1]) != LINUX_EBADF) {
         affinity_fail(bs"affinity: invalid descriptor results changed on cpu 1\n");
     }
     let descriptor_address: usize = descriptor_bytes as *u8 as usize;

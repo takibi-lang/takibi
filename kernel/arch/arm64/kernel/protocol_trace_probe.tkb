@@ -27,7 +27,6 @@ use "kernel/lib/private_syscall.tkb";
  * It prints nothing itself unless it fails.
  */
 
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const CLONE_SYSCALL: usize = 220;
 const WAIT4_SYSCALL: usize = 260;

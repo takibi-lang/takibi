@@ -44,7 +44,6 @@ use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
  */
 
 const READ_SYSCALL: usize = 63;
-const WRITE_SYSCALL: usize = 64;
 const CLOSE_SYSCALL: usize = 57;
 const PIPE2_SYSCALL: usize = 59;
 const FCNTL_SYSCALL: usize = 25;
@@ -346,8 +345,7 @@ private fn pipe_probe_stream_child(read_end: usize, write_end: usize) !{unsafe} 
         for index: usize in 0..<PIPE_PROBE_MESSAGE {
             message[index] = pipe_probe_byte(sent + index);
         }
-        if (unsafe { svc5(WRITE_SYSCALL, write_end, message as *u8 as usize,
-                 PIPE_PROBE_MESSAGE, 0, 0) } != PIPE_PROBE_MESSAGE) {
+        if (el0_write(write_end, message as []u8) != PIPE_PROBE_MESSAGE) {
             svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
         }
         sent = sent + PIPE_PROBE_MESSAGE;
@@ -592,7 +590,7 @@ private fn pipe_probe_times() !{unsafe} {
     let mut failed: usize = unsafe { svc5(CLOCK_GETTIME_SYSCALL, 0, before as *u8 as usize, 0, 0, 0) };
     failed = failed | unsafe { svc5(MKDIRAT_SYSCALL, AT_FDCWD, directory, 0x1ED, 0, 0) };
     let fd: usize = el0_openat(AT_FDCWD, path, O_CREAT | 1, 0x1A4);
-    if (fd >= PIPE_PROBE_ERROR_FLOOR || unsafe { svc5(WRITE_SYSCALL, fd, path as *u8 as usize, 5, 0, 0) } != 5) {
+    if (fd >= PIPE_PROBE_ERROR_FLOOR || el0_write(fd, bs"/file") != 5) {
         pipe_probe_fail(bs"file-times: create\n");
     }
     failed = failed | unsafe { svc5(FSTAT_SYSCALL, fd, file as *u8 as usize, 0, 0, 0) } |

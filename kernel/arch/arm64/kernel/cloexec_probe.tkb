@@ -26,7 +26,6 @@ const SEEK_END: usize = 2;
 // The ext2 fixture installs kernel/tests/ext2/hello.txt at /hello.txt.
 const HELLO_FIXTURE_LENGTH: usize = 16;
 const CLOSE_SYSCALL: usize = 57;
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
 const PRLIMIT64_SYSCALL: usize = 261;

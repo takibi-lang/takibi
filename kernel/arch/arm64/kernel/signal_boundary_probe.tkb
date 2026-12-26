@@ -752,7 +752,7 @@ private fn boundary_poll_linux() !{unsafe} {
     // signal_pending is looked at; poll_select_finish then restores the
     // old mask at once (restore_saved_sigmask_unless), so the signal the
     // temporary mask let through stays pending, its handler not run.
-    unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
+    el0_write(write_fd, byte as []u8);
     pl_mask(0);
     svc5_plain(129, me, 10, 0, 0, 0);
     one[0] = pl_word(read_fd, 1);
@@ -820,7 +820,7 @@ private fn boundary_poll_linux() !{unsafe} {
     let expired: usize = unsafe { svc5(73, one_at, 1,
                               left as *usize as usize, 0, 0) };
     let expired_ok: bool = expired == 0 && left[0] == 0 && left[1] == 0;
-    unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
+    el0_write(write_fd, byte as []u8);
     left[0] = 4;
     left[1] = 0;
     one[0] = pl_word(read_fd, 1);
@@ -924,7 +924,7 @@ private fn boundary_poll_linux() !{unsafe} {
     // do_select: a descriptor counts once in every set it is ready in, and
     // the sets come back with the ready bits alone. An nfds that stops below
     // a bit leaves that descriptor out.
-    unsafe { svc5(64, write_fd, byte as *u8 as usize, 1, 0, 0); }
+    el0_write(write_fd, byte as []u8);
     wanted[0] = (1 << (read_fd & 63)) | (1 << (write_fd & 63));
     let mut writable: [usize; 1];
     writable[0] = wanted[0];

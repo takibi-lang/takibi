@@ -39,7 +39,6 @@ use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
  */
 
 const READ_SYSCALL: usize = 63;
-const WRITE_SYSCALL: usize = 64;
 const PPOLL_SYSCALL: usize = 73;
 const O_RDWR: usize = 2;
 const DUP3_SYSCALL: usize = 24;
@@ -198,7 +197,7 @@ private fn ppoll_probe_timed() !{unsafe} {
         el0_nanosleep(nap as []u8);
         let mut byte: [u8; 1];
         byte[0] = 0x61;
-        unsafe { svc5(WRITE_SYSCALL, write_fd, byte as *u8 as usize, 1, 0, 0); }
+        el0_write(write_fd, byte as []u8);
         svc5_plain(EXIT_SYSCALL, 0, 0, 0, 0, 0);
     }
     if (child >= PPOLL_PROBE_ERROR_FLOOR) {

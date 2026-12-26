@@ -17,7 +17,6 @@ use "kernel/lib/private_syscall.tkb";
  * the stop was the quiescent one and this reboot returned EAGAIN.
  */
 
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const REBOOT_SYSCALL: usize = 142;
 const GETCPU_SYSCALL: usize = 168;

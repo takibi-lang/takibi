@@ -46,7 +46,6 @@ const CLOCK_MONOTONIC: usize = 1;
 const KILL_SYSCALL: usize = 129;
 const GETAFFINITY_SYSCALL: usize = 123;
 const LINUX_SIGTERM: usize = 15;
-const WRITE_SYSCALL: usize = 64;
 const BUSY_LOOP_TAG_A: usize = 1;
 const BUSY_LOOP_TAG_B: usize = 2;
 const ORDINARY_PLACEMENT_REPORT_TAG: usize = 8;

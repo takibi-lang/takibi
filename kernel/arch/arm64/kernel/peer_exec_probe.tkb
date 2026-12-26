@@ -17,7 +17,6 @@ use "kernel/lib/private_syscall.tkb";
  * view's line. It prints nothing itself unless it fails.
  */
 
-const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
 const GETCPU_SYSCALL: usize = 168;
