@@ -38,7 +38,7 @@ BUSY_MEASUREMENT_RE = re.compile(
 
 
 def uart_lines(path):
-    return [line.removeprefix("/ # ") for line in
+    return [line.removeprefix("~ # ").removeprefix("/ # ") for line in
             Path(path).read_text(encoding="ascii", errors="strict").splitlines()]
 
 

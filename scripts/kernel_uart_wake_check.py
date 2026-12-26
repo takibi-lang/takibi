@@ -200,7 +200,7 @@ def seen(predicate, timeout: float, *, boot_phase=None, response_phase=None) -> 
 
 def answered(text: bytes) -> bool:
     lines = text.decode("ascii", errors="replace").replace("\r", "").splitlines()
-    return any(line.removeprefix("/ # ").removeprefix(" # ") == ANSWER for line in lines)
+    return any(line.removeprefix("~ # ").removeprefix("/ # ").removeprefix(" # ") == ANSWER for line in lines)
 
 
 # GitHub issue #757: at four vCPUs, a locked step froze CPU2 and CPU3

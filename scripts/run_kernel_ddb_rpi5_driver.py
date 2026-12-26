@@ -232,7 +232,7 @@ def resumed(normalized: bytes) -> bool:
     if continuing < 0:
         return False
     tail = normalized[continuing:].replace(b"\x1b[6n", b"")
-    return any(line.removeprefix(b"/ # ").removeprefix(b" # ") == b"ddb-resume-ok"
+    return any(line.removeprefix(b"~ # ").removeprefix(b"/ # ").removeprefix(b" # ") == b"ddb-resume-ok"
                for line in tail.splitlines())
 
 

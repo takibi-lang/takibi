@@ -97,7 +97,7 @@ def pid_elf(value):
 
 
 def collect(args):
-    lines = [line.removeprefix("/ # ") for line in
+    lines = [line.removeprefix("~ # ").removeprefix("/ # ") for line in
              Path(args.uart_log).read_text(encoding="ascii").splitlines()]
     records = []
     positions = []
