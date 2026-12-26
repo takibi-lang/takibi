@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2839 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2912 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,9 +69,9 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 356 |
+| class `worker-slip` (a slip in a worker's own procedure) | 370 |
 | class `not-a-defect` (the row records no defect) | 83 |
-| `duplicate_of` set (a later copy of an earlier row) | 166 |
+| `duplicate_of` set (a later copy of an earlier row) | 167 |
 
 ## Totals
 
@@ -79,13 +79,13 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 574 |
-| kernel | 743 |
+| compiler | 617 |
+| kernel | 747 |
 | linux_user | 25 |
 | model | 53 |
 | test | 543 |
-| tooling | 626 |
-| docs | 103 |
+| tooling | 636 |
+| docs | 104 |
 | hardware | 13 |
 | other | 34 |
 | worker-slip | 0 |
@@ -96,24 +96,24 @@ every total and trend below leaves them out.
 | found_by | counted rows |
 | --- | --- |
 | type-error | 73 |
-| compiler-lint | 28 |
+| compiler-lint | 31 |
 | runtime-check | 11 |
-| test | 816 |
+| test | 832 |
 | qemu | 58 |
 | hardware | 63 |
-| review | 1654 |
+| review | 1693 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 499 |
+| type system | 524 |
 | compiler lint | 31 |
 | model check | 69 |
-| build check | 815 |
-| test | 665 |
-| none | 635 |
+| build check | 824 |
+| test | 686 |
+| none | 638 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 321 | 194 | 7 | 10 | 142 | 252 | 27 | 5 | 9 | 0 | 0 | 967 |
+| 2026-12 | 364 | 198 | 7 | 10 | 142 | 262 | 28 | 5 | 9 | 0 | 0 | 1025 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 12 | 2 | 203 | 13 | 27 | 699 | 1 | 967 |
+| 2026-12 | 10 | 15 | 2 | 219 | 13 | 27 | 738 | 1 | 1025 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 233 | 20 | 12 | 265 | 286 | 151 | 967 |
+| 2026-12 | 258 | 20 | 12 | 274 | 307 | 154 | 1025 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -893,3 +893,76 @@ every total and trend below leaves them out.
 | D4353 | 2026-12-25 | kernel | the pselect6 arm and the larger user ranges of main, and the exec source record of the riscv32 line, together made the deepest path of the RPi5 debug kernel 10240 bytes, 32 over its budget | build check | #1979,#1563 |
 | D4354 | 2026-12-25 | test | the control of the rv32 syscall table took canonical number 72 for one that no arm serves, and main serves it since pselect6 | build check | #1979,#2516 |
 | D4355 | 2026-12-25 | test | the control that leaves the user-access window open replaced a plain assignment in the riscv32 kernel probe, which became an atomic store when the line was joined with main | test | #2065 |
+| D4356 | 2026-12-25 | compiler | the address of a field behind *io Struct, a decayed register array, a cast of the pointer and a copy of the whole struct had types without io, so stores to registers could be merged or dropped | type system | #2525 |
+| D4357 | 2026-12-25 | compiler | constants, array sizes, range bounds and folds used OCaml's 63-bit int without an overflow check, so 2^32 * 2^32 was 0 and a bound of 2^32 * 2^32 + 4 was 4 | type system | #2439 |
+| D4358 | 2026-12-25 | compiler | a literal of more than 64 bits, a constant step above a 64-bit type and an enum value outside its base were cut without a word | type system | #2439 |
+| D4359 | 2026-12-25 | compiler | min and max of a composed operand gave a result without a range, so the range asked of the result was asked of each operand | test | #2440 |
+| D4360 | 2026-12-25 | compiler | a fold knew literals and constants and not the value of an immutable let, and the second check of a function computed the range of a + 1 from the settled range of a | test | #2441 |
+| D4361 | 2026-12-25 | compiler | unify did not ask whether both sides are the same open type variable, so a + a for let a = 3 was an infinite type | test | #2441 |
+| D4362 | 2026-12-25 | compiler | sizeof of a generic instance in a const said not implemented yet and named a closed issue | test | #2438 |
+| D4363 | 2026-12-25 | worker-slip | two new tests held on one setting only: one compared the text up to the line end, which a debug location follows in the shuffled run, one needed a 64-bit usize | build check | #2439 |
+| D4364 | 2026-12-25 | compiler | an affine value read from a global, an element, or through a reference or pointer was moved, but only a part of a local remembers that it is gone, so one handle was released twice | type system | #2104 |
+| D4365 | 2026-12-25 | compiler | the rule that a place_borrow arm cannot use its array looked for the array's name only, so a second parameter that names the same array filled the element and the linear value was lost | type system | #2251 |
+| D4366 | 2026-12-25 | compiler | a constant's name in a static index list bound a new static name, so T[SIZE] accepted every index | type system | #2519 |
+| D4367 | 2026-12-25 | compiler | a guarded array as [lo..<hi] was accepted for a slice parameter that is not a borrow, which SPEC.md refuses | type system | #2313 |
+| D4368 | 2026-12-25 | compiler | a cast from bytes to a pointer over a no_copy, guarded_by or publish record needed no unsafe, although the opposite cast did | type system | #2391 |
+| D4369 | 2026-12-25 | worker-slip | the first form of a returned guarded_ref address let one guard give two live exclusive references, because the borrow list dropped a place of the struct when only the guard was named as authority | type system | #2509 |
+| D4370 | 2026-12-25 | worker-slip | WORDS.md was not generated again after a row was added to lib/language_words.ml | build check | #2509 |
+| D4371 | 2026-12-25 | kernel | virtio-net kept the address of the RX used ring that it had given to the device, and DDB's stopped-machine look read memory through it as a CPU address; right only while the bus has no offset | type system | #2494,#1171 |
+| D4372 | 2026-12-25 | compiler | an assignment to a field of the value of `unsafe { ... }` was an internal BUG error, because the place check knew the result of a call as a temporary but not that of an unsafe block | test | #2158 |
+| D4373 | 2026-12-25 | worker-slip | two files gained an unsafe site and their rows in scripts/trusted_modules.tsv were not raised with it, so langcheck of the closing set was red | build check | #2158 |
+| D4374 | 2026-12-25 | worker-slip | the exception access control named an old message for its planted alias of a published record, which the kernel compiled with the global protection rule refuses earlier by another one | build check | #2138 |
+| D4375 | 2026-12-25 | tooling | check_slot_pool_entries.py used 1.7 s of its 2.0 s CPU budget alone, so a busy host turned langcheck red with the check itself passing; it blanked each file twice and searched every body again for each name | build check | #1328 |
+| D4376 | 2026-12-25 | compiler | match arms and enum case values were OCaml ints, so an arm from 2^62 on was refused, 0xFFFFFFFFFFFFFFFF at i32 was accepted as -1 and -0xFFFFFFFFFFFFFFFF was 1 | type system | #2529 |
+| D4377 | 2026-12-25 | compiler | a counted enum value was one more than an OCaml int and never compared with the base, so B after A = 255 was 0 in a u8 enum | type system | #2529 |
+| D4378 | 2026-12-25 | compiler | the LLVM binding of DIBuilder createEnumerator takes a 32-bit value, so a debugger showed enum cases from 2^31 on with a wrong value | test | #2529 |
+| D4379 | 2026-12-25 | compiler | a type name in a pointer, reference, slice or extern result was never looked up, so fn f(p: *Nope) compiled | test | #2461 |
+| D4380 | 2026-12-25 | compiler | void was accepted where a value needs storage, and LLVM died with signal 11 on its size | test | #2074 |
+| D4381 | 2026-12-25 | compiler | the lexer had no arm for a character that starts no token and raised Failure for an unterminated string or comment | test | #1756 |
+| D4382 | 2026-12-25 | compiler | the lowering to the common IR entered a global in its table before it lowered the value, so let a: u32 = a; looked itself up without end | test | #2461 |
+| D4383 | 2026-12-25 | compiler | init_links looked up its first argument among the parameters with List.assoc and raised Not_found for another name | test | #2461 |
+| D4384 | 2026-12-25 | compiler | the frame offsets of LLVM are signed 32-bit numbers, and a local above that size ended in LLVM ERROR or in a compile without end | test | #2461 |
+| D4385 | 2026-12-25 | compiler | the occurs check of the unifier had a wildcard arm and answered false for a refined type, so x = x & 1 with x of unknown width made a cyclic type and the compiler did not end | type system | #2461 |
+| D4386 | 2026-12-25 | compiler | a struct that holds itself by value was refused by the code generator only, and the walks of the checker over its fields did not end | test | #2461 |
+| D4387 | 2026-12-25 | compiler | the built-in Place(T) names its parameter T, and a type T of the program was taken for it | type system | #2461 |
+| D4388 | 2026-12-25 | compiler | a plain match on an enum put each case in a table without a test, so two arms of one case ended in invalid LLVM IR | test | #2224 |
+| D4389 | 2026-12-25 | compiler | two cases of an enum could have one value, and a match that lists both ended in invalid LLVM IR | test | #2073 |
+| D4390 | 2026-12-25 | compiler | arithmetic, indexing and slicing on *void reached the code generator, which has no size for void: invalid LLVM IR | test | #2461 |
+| D4391 | 2026-12-25 | compiler | the instances of a generic struct that names a larger one of itself were made without end | test | #2461 |
+| D4392 | 2026-12-25 | compiler | errors of the monomorphizer, the type conversion and the code generator were raised without a position, so their messages named no file and no line | test | #1873,#2461 |
+| D4393 | 2026-12-25 | compiler | a store or a copy of a whole large array is one LLVM store per element, and compile time grows with the square of the size | none | #2549 |
+| D4394 | 2026-12-25 | compiler | a plain field of a per-CPU element could be borrowed as a reference, pointer or slice inside its preempt_off block, although an interrupt handler or a nested block has the same element, so two exclusive references could exist | type system | #2182 |
+| D4395 | 2026-12-25 | worker-slip | a new kernel file and its test program were committed without the unused-function list, the entry-point row of the use list and the test text ceiling, and a new helper had a shift that only the 32-bit compile refuses | build check | #2182 |
+| D4396 | 2026-12-25 | compiler | an nmi function could reach, also through other functions, a function that declares a lock class without `locks`, the save of the interrupt mask, and a writer of a two-word 64-bit cell; only a build check on the call graph refused them | type system | #1937 |
+| D4397 | 2026-12-25 | compiler | a plain per-CPU field that an interrupt function uses too could be read or written with only preemption off, so a tick could change it between two accesses; no visible effect was found | type system | #2182 |
+| D4398 | 2026-12-25 | tooling | the model row that pins the order of the IRQ-off profiling hooks named functions that no longer hold that order after a refactoring, so its stamp would have pinned nothing | none | #2182 |
+| D4399 | 2026-12-25 | worker-slip | the steps of #2182 were committed with a raw source position read, a per-CPU array and a frame seam that no list named, one LF line in a CRLF expectation and a control whose anchor text was gone | build check | #2182 |
+| D4400 | 2026-12-25 | tooling | six linux_user programs compile kernel/lib/task_mutex.tkb through locked_cell.tkb and their make rules did not name it, so an incremental build kept old objects | build check | #2158 |
+| D4401 | 2026-12-25 | worker-slip | three tests of #2182 and the list of tests with plain globals were written on two branches, so the join had new plain globals in a listed test, a stale row and one test name used twice | build check | #2158 |
+| D4402 | 2026-12-25 | compiler | a byte view of a struct with padding was accepted through a raw pointer, of a slice element and of a global, and read bytes that nothing wrote | type system | #2481 |
+| D4403 | 2026-12-25 | compiler | a struct with align(N) as the payload of a variant or a part of a tuple lost its alignment, and sizeof had two values | build check | #2075 |
+| D4404 | 2026-12-25 | compiler | a local pointer that was never assigned counted as assigned after zero_fill(p) or as an out argument | type system | #2481 |
+| D4405 | 2026-12-25 | compiler | the memory copy of an array field of a publish record stated an undefined alignment, another number in each run | test | #2075,#2451 |
+| D4406 | 2026-12-25 | worker-slip | the first form of the repair of #2075 gave the result slot of a tuple the declared align(2) of a part, below the 4 that the tuple needs | test | #2075 |
+| D4407 | 2026-12-25 | compiler | an interrupt mask saved in a plain integer could be given back under a guard of the mask that was taken after the save, which unmasks interrupts while the guard counts as proof that they are masked; no kernel site did it | type system | #2472 |
+| D4408 | 2026-12-25 | compiler | an nmi function could unmask interrupts, so an ordinary interrupt could run on top of the section that the handler interrupted; no kernel handler did it | type system | #2560 |
+| D4409 | 2026-12-25 | tooling | nothing held the function that the debug stop's interrupt enters to nmi: with another word it compiled, and irq_count_record ran on the same way without the word | build check | #2560 |
+| D4410 | 2026-12-25 | worker-slip | sixteen test programs of #2182 and the rule against plain globals in unit tests were written on two branches, so the join had a plain mutable global in each | build check | #2182 |
+| D4411 | 2026-12-25 | compiler | a constant's name in a function's `where` clause was taken for a static name, so the function had a condition that no caller could satisfy | type system | #2519 |
+| D4412 | 2026-12-25 | compiler | a protocol that named a constant as an index was refused only if the program reached the generated function, and not at all where it was the protocol's own parameter | type system | #2519 |
+| D4413 | 2026-12-25 | kernel | xHCI's device context base address array was aligned to 64 bytes and 520 bytes long, so a relayout could let it cross a 4 KiB page, which xHCI 1.2 table 6-1 forbids; no linked image did | type system | #2550 |
+| D4414 | 2026-12-25 | tooling | the frame API check reads functions with a body only, so an extern fn of a mint file that returns an address was not seen | build check | #2137 |
+| D4415 | 2026-12-25 | worker-slip | two planted programs of the process phase check called an extern without unsafe after the new rule, so they were refused for another reason than the check wants | build check | #2137 |
+| D4416 | 2026-12-25 | worker-slip | the stop symbolizer named kernel_invariant_stop_with_frame, the new inlined wrapper, for the function that stopped in a debug build | test | #2137 |
+| D4417 | 2026-12-25 | worker-slip | the list of files that the unit tests read lost virtio_net.tkb though three tests still read it; the branch's own run passed on the copy that an earlier build had left in _build | test | #2550 |
+| D4418 | 2026-12-25 | tooling | after a rebase two rows named other rows of their branch by the ids from before the renumbering, which are the ids of other rows now | test | #2566 |
+| D4419 | 2026-12-25 | compiler | the interrupt rule for plain per-CPU fields asked only for masked interrupts, so a field shared with an nmi function was accepted | type system | #2562 |
+| D4420 | 2026-12-25 | kernel | the debugger's stop request read address, generation and live bit of the scheduler's two handles, which must agree, and could come between their stores; the generation check then refused the handle and DDB showed no process, never a wrong one | type system | #2562 |
+| D4421 | 2026-12-25 | tooling | check_rpi5_set_kernel_byte_controls.py used 1.2 s of CPU alone and over 2 s beside other builds, its budget; about 700 short processes, many of them equal in each case | build check | #2559 |
+| D4422 | 2026-12-25 | tooling | check_lease_before_deadline.py parsed every Python file of scripts/ and used over 2 s of CPU beside other builds | build check | #2524 |
+| D4423 | 2026-12-25 | tooling | slowcheck_model_job_budget.py skipped the prerequisites of modelcheck by name, and a later one ran the compiler, so slowcheck failed in a fresh worktree | build check | #2526 |
+| D4424 | 2026-12-25 | tooling | rpi5_jtag_reset.sh ended with status 1 and no message when an OpenOCD log had no mode line, because grep found nothing under pipefail | test | #2559 |
+| D4425 | 2026-12-25 | test | test/dune lost virtio_net.tkb, which three compiler cases read, so make test failed in a worktree without an older build | build check | #2550 |
+| D4426 | 2026-12-25 | worker-slip | a new control of check_execution_state_publication.py replaced a statement together with its indentation, so it failed on a relaid source | build check | #2562 |
+| D4427 | 2026-12-25 | kernel | the deepest path of both debug kernels had used up its stack budget: a copy of the whole used ring passed through three frames, a landing copied the root's record to read one word, and each named local of the dispatcher's arms had a slot in the frame under every call | build check | #2561 |
+| D4428 | 2026-12-25 | docs | docs/MEMORY_SAFETY_CONTRACT.md said that the dispatcher writes to the user in 13 places; the source had nine | none | #2561 |
