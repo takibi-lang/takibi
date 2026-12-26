@@ -17,6 +17,10 @@ real kernel problems -- processes, virtual memory, filesystems, drivers,
 interrupts, DMA, networking, and system-call boundaries -- and move the
 failures found there into the type system.
 
+The long-term goal is a reckless one: on an installed Debian GNU/Linux, run
+`apt install takibi-kernel`, choose Takibi in the boot selector, and have the
+system run on it. That is far from what works today.
+
 ## What it looks like
 
 ```c

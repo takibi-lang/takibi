@@ -1185,3 +1185,20 @@ condition below applies, and reports the land afterwards.
   repaired for its own sake, not worked around for apt. The form is an agent's:
   the RTC is read once at boot, and lanes give QEMU a fixed date so that runs
   stay repeatable; setting the clock is a second step. [active] #2656
+- 2026-12-26 #2684 the ultimate goal (maintainer): on an installed Debian
+  GNU/Linux, `apt install takibi-kernel` and choosing it in the boot selector
+  runs the system on Takibi. It stands beside the aim of turning runtime errors
+  into compile-time errors and is where that is shown. Order: CPython and
+  BusyBox; Debian on QEMU beside the AMD64 port; the boards; Debian with
+  systemd; the package. systemd is out of scope of Debian on QEMU.
+  [active] #2684 #2681 #2650
+- 2026-12-26 #51 AMD64 early (maintainer): surveys and the machine start now,
+  kernel work after CPython L3, in parallel with Debian. The machine is an x86
+  Chromebook, because its SuzyQ cable lets an agent control power, console and
+  firmware without a person. Debian on hardware is checked there; the Raspberry
+  Pi 5 keeps CPython, BusyBox and weak memory order. ARM64 stays the main
+  target. Rejected: a ThinkPad, which has no such cable. [active] #51 #2651
+- 2026-12-26 #2661 ext4 early (maintainer): in one driver with ext2, designed
+  before large ext2 files are written (#1099) so that the write path is rebuilt
+  once. The Debian root on QEMU stays ext2 with 1 KiB blocks, but new code does
+  not assume that size. [active] #2661 #2662 #1099 #2636

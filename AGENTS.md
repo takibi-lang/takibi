@@ -12,6 +12,12 @@ proof is the product goal rather than an optional hardening layer. Deep,
 annotation-heavy functional verification is deliberately not the goal; see
 "Lightweight by design" below.
 
+The place where this is to be shown is deliberately reckless (maintainer,
+2026-12-26): on an installed Debian GNU/Linux, `apt install takibi-kernel`,
+choose Takibi in the boot selector, and the system runs on it. It directs
+long-term design choices; it does not relax any rule below and does not
+license building ahead of present requirements.
+
 `SPEC.md` is authoritative for current language syntax and semantics.
 `HISTORY.md` records past engineering decisions and investigations. Do not
 turn this file back into an engineering log.
