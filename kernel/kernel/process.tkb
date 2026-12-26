@@ -3387,8 +3387,7 @@ fn scheduled_process_record_owned(owner: borrow ScheduledProcessOwner[process])
     }
 }
 
-// The pool slot an owner stands for, for the deliveries that write into the
-// frame of the process the owner names and need its record as well.
+// The handle of the process that an owner stands for.
 fn scheduled_process_owner_handle(
         owner: borrow ScheduledProcessOwner[process]) -> ProcessHandle {
     let mut handle: ProcessHandle = { owner.pool_index, owner.generation };
@@ -3899,8 +3898,6 @@ private fn scheduled_process_publish(
     process_state_new(&record.state);
 }
 
-// Gives back a process that was never published, with everything
-// scheduled_process_alloc_finish gave it.
 // GitHub issue #2373: what a thread's record names is its leader's, so the
 // thread's end gives none of it back.
 private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[process])
@@ -3909,6 +3906,8 @@ private fn scheduled_process_thread_detach(owner: borrow ScheduledProcessOwner[p
     let mut left: ProcessPoolHandleWords = scheduled_process_take_fd_context_owned(owner);
 }
 
+// Gives back a process that was never published, with everything
+// scheduled_process_alloc_finish gave it.
 private fn scheduled_process_alloc_abandon(
         creating: sink ScheduledProcessOwner[process]) !{unsafe} {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
@@ -11840,7 +11839,6 @@ fn kernel_process_kill(sender: borrow &ProcessCredentials, pid: usize,
     }
 }
 
-// `group` is tgkill's pid, 0 for tkill, which asks for no process.
 // A signal that the running thread's own call raises, Linux's
 // send_sig(signum, current, 0).
 fn kernel_process_current_signal(current: borrow ProcessCurrent[process, ProcessState::Running],
@@ -11851,6 +11849,7 @@ fn kernel_process_current_signal(current: borrow ProcessCurrent[process, Process
     process_run_unlock(guard);
 }
 
+// `group` is tgkill's pid, 0 for tkill, which asks for no process.
 fn kernel_process_thread_signal(sender: borrow &ProcessCredentials, group: usize, tid: usize,
                                 signum: usize, sender_pid: usize) -> ProcessKillResult !{unsafe} {
     let guard = process_run_lock();
@@ -12381,9 +12380,8 @@ fn kernel_process_ext2_keyed_wait_clear(original: ProcessWaitIdentity) {
     process_run_unlock(guard);
 }
 
-// Called after the releasing owner publishes availability. A matching
-// Running registrant records the early wake without giving up its stack.
-// The same for one process, by a caller that holds the run lock.
+// kernel_process_ext2_keyed_wake for one process, by a caller that holds the
+// run lock.
 fn kernel_process_keyed_wake_one(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                                  waiter: ProcessHandle, key: TaskMutexWaitKey) !{unsafe} {
     let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, waiter);
@@ -12402,6 +12400,8 @@ fn kernel_process_keyed_wake_one(guard: borrow ProcessRunGuard[&scheduled_proces
     }
 }
 
+// Called after the releasing owner publishes availability. A matching
+// Running registrant records the early wake without giving up its stack.
 fn kernel_process_ext2_keyed_wake(key: TaskMutexWaitKey) !{unsafe} {
     let guard = process_run_lock();
     let mut cursor = scheduled_process_first_slot();

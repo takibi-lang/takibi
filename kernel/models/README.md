@@ -1363,11 +1363,11 @@ and is made writable in place, which is a change with no new frame.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `FaultMissing` | `mmap_region_file_page_in` | the frame is taken and filled with no lock held | the bytes of the file -- irrelevant to `LastWriteOk`: they stand for the zero the model fills in | `56be90d1a5d9` |
-| `Install` | `mmap_region_file_page_in`, `mmap_region_fault_in`, `process_image_user_copy_fault`, `address_space_hold` | one hold looks at the map and the descriptor and installs the page or gives it back | the stack, which grows by several pages in one hold -- irrelevant to `MappedOk`: each is looked at and installed as this one | `780c15fac284` |
-| `CowCopy`, `CowBreak`, `CowInvalidate`, `CowMake` | `address_space_resolve_current_cow`, `address_space_make_writable`, `address_space_resolve_cow` | the copy, the empty descriptor, the invalidation and the new descriptor are inside one hold | the frame that has no other user left and is made writable where it is -- irrelevant to `NoLeak`: no frame changes hands | `a1e89d55f279` |
+| `FaultMissing` | `mmap_region_file_page_in` | the frame is taken and filled with no lock held | the bytes of the file -- irrelevant to `LastWriteOk`: they stand for the zero the model fills in | `cb40e465c73d` |
+| `Install` | `mmap_region_file_page_in`, `mmap_region_find_empty`, `mmap_region_fault_in`, `process_image_user_copy_fault`, `address_space_hold` | one hold looks at the map and the descriptor and installs the page or gives it back | the stack, which grows by several pages in one hold -- irrelevant to `MappedOk`: each is looked at and installed as this one; which mmap the page is filled for -- irrelevant to `LastWriteOk`: the model has one kind of map | `50549c1e5c74` |
+| `CowCopy`, `CowBreak`, `CowInvalidate`, `CowMake` | `address_space_make_writable`, `address_space_resolve_cow` | the copy, the empty descriptor, the invalidation and the new descriptor are inside one hold | the frame that has no other user left and is made writable where it is -- irrelevant to `NoLeak`: no frame changes hands | `77719178f8af` |
 | `UnmapClear`, `UnmapInvalidate`, `UnmapFree`, `UnmapDone` | `mmap_region_unmap`, `mmap_region_unmap_held`, `mmap_region_clear_pages`, `address_space_hold_end` | the map goes, then the descriptor, then the TLB entries, then the frame, in one hold | that a range has many pages -- irrelevant to `TlbOk`: each goes through the same steps | `e643f097834e` |
-| `MapAgain` | `mmap_region_take`, `mmap_region_take_held` | the map is made in one hold | a fixed mapping over an old one, which clears the old pages in the same hold -- modelled elsewhere: `UnmapClear` | `bc06da9be04d` |
+| `MapAgain` | `mmap_region_take`, `mmap_region_take_held` | the map is made in one hold | a fixed mapping over an old one, which clears the old pages in the same hold -- modelled elsewhere: `UnmapClear` | `b16cfda1dccf` |
 
 ## ThreadGroupExit.tla -- how the threads of a process end (#2373)
 
@@ -2085,8 +2085,8 @@ readers and signals.
 
 | Action | Kernel function it abstracts | What is kept | What is dropped, and why that is safe | Reviewed |
 | --- | --- | --- | --- | --- |
-| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `1fc82b3c91b3` |
-| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `df0c7d5f0bc2` |
+| `TryEnter` | `kernel_syscall_dispatch_action`, `kernel_ext2_read_enter` | A refused admission wakes the drain waiter as the last reader, then the poll path chooses Block (or, before #1647, WaitInterrupt) | Admission without a frame still answers WaitInterrupt -- irrelevant to `WriterFinishes`: only kernel-internal dispatch without an EL0 frame takes it | `3617590a1a0b` |
+| `WaitInterrupt` | `kernel_syscall_dispatch_action` | The pre-#1647 answer: wfe and rerun on the same CPU | Which interrupt ends the wfe -- irrelevant to `WriterFinishes`: none of them switches the CPU at EL1 | `57cbde6aac11` |
 | `PublishBlocked` | `kernel_syscall_block_choose`, `kernel_process_block_ext2_poll_reader`, `kernel_process_block_current`, `kernel_process_block_would_miss` | Rewind, recheck the mutation and publish Blocked under the run lock that also takes this CPU's next Ready process | Address-space activation and stack handoff -- irrelevant to `WriterFinishes`: a failed reservation retries the syscall, as TryEnter | `b9d9430ef55b` |
 | `Schedule` | `kernel_process_next_ready` | An idle CPU starts a Ready process | Affinity to other CPUs -- irrelevant to `WriterFinishes`: the model has one CPU and pins both processes to it | `92158cdd726c` |
 | `Release` | `kernel_ext2_mutation_give` | End the mutation before waking its waiters | The drained mutation's filesystem work -- irrelevant to `WriterFinishes`: it precedes the release | `690e637d392f` |

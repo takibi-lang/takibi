@@ -65,7 +65,7 @@ kernel/kernel/syscall.tkb	15	0	1	present when the trusted-module list was added 
 kernel/mm/boot_root_storage.tkb	4	0	1	root 0's static record, moved out of address_space.tkb with its extern: no type protects it, so its three accessors reach it inside unsafe, and only here (#2138, maintainer decision 2026-12-24)
 kernel/mm/memory_map.tkb	5	3	0	present when the trusted-module list was added (#1622); unsafe 5 -> 6: boot RAM bytes read as PageMeta records, a claim that was made with no mark before #2243; unsafe 6 -> 7, casts 4 -> 5: #2227, the pool record under a guard taken without the lock, the same cast as under the locked guard, because that guard now has a type of its own
 kernel/mm/page.tkb	0	0	2	present when the trusted-module list was added (#1622)
-kernel/mm/user_memory.tkb	3	22	0	present when the trusted-module list was added (#1622); user_zero_fill marks its raw store (#2158); 8 fewer unsafe and 11 more casts, because one function makes the user pointer and the accessors pass it their buffers by address (#2372)
+kernel/mm/user_memory.tkb	3	22	0	present when the trusted-module list was added (#1622); user_zero_fill marks its raw store (#2158); 8 fewer unsafe and 11 more casts, because one function makes the user pointer and the accessors pass it their buffers by address (#2372); 2 more casts for the word that futex reads in one access (#2374)
 kernel/platform/qemu/device_map.tkb	2	2	0	present when the trusted-module list was added (#1622)
 kernel/platform/rpi5/pcie.tkb	0	0	1	present when the trusted-module list was added (#1622)
 kernel/tests/debug_return_abi/fixture.tkb	2	2	0	present when the trusted-module list was added (#1622)

@@ -600,6 +600,9 @@ stopped.
 What the threads of a process have together is in `ProcessSignals` of their
 thread group (`kernel/kernel/thread_group.tkb`, GitHub issue #2372): the
 signals sent to the process and its action table, under the same lock. A
+fork copies the table, 992 bytes on a 64-bit target, in the hold that
+publishes the child, so that no sender finds the child with another's
+actions; every CPU that wants the lock waits that long. A
 sender reads two masks of the table, caught and ignored, and every function
 that writes the table writes the masks in one hold (GitHub issue #2402). So a
 sender sees the old action or the new one: a signal is sent before
