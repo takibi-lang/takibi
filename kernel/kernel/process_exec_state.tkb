@@ -146,7 +146,7 @@ fn process_exec_image_live_stopped(stopped: borrow MachineStopped[&kernel_world_
 // Fill caller-owned storage: returning another 600-byte snapshot overflowed
 // a debug build's 16 KiB kernel stack. The caller retains its own authority.
 private fn scheduled_process_diagnostic_record_fill(
-        record: borrow &mut ProcessRecord, parent_pid: usize, resident_pages: usize,
+        record: borrow &ProcessRecord, parent_pid: usize, resident_pages: usize,
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
         ensures init_fields(snapshot) {
     let exec: &ProcessExecPart = &record.exec.part;
@@ -196,7 +196,7 @@ fn scheduled_process_diagnostic_fill_locked(
 
 fn scheduled_process_diagnostic_copy_stopped(
         stopped: borrow MachineStopped[&kernel_world_stop],
-        record: borrow &mut ProcessRecord, parent_pid: usize, resident_pages: usize,
+        record: borrow &ProcessRecord, parent_pid: usize, resident_pages: usize,
         snapshot: borrow uninit &mut ProcessDiagnosticSnapshot)
         ensures init_fields(snapshot) {
     scheduled_process_diagnostic_record_fill(record, parent_pid, resident_pages, snapshot);
@@ -237,6 +237,7 @@ fn process_exec_state_inherit(
 // fork and vfork keep the alternate signal stack, and a thread has none.
 fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
                             creating: borrow ScheduledProcessOwner[to]) !{unsafe} {
+    let thread: bool = process_fixed_thread(&scheduled_process_record_owned(creating).fixed);
     let source: &ProcessIdentityPart = scheduled_process_identity_current(parent);
     let child: &mut ProcessIdentityPart = scheduled_process_identity_owned(creating);
     let length = source.executable_path_length;
@@ -244,7 +245,7 @@ fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
                                    source.executable_path[0..<length]);
     child.executable_path_length = length;
     let mut altstack: SignalAltStack = source.signal_altstack;
-    if (process_fixed_thread(&scheduled_process_record_owned(creating).fixed)) { return; }
+    if (thread) { return; }
     child.signal_altstack = altstack;
 }
 

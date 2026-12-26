@@ -1186,13 +1186,13 @@ condition below applies, and reports the land afterwards.
   release. A tie on a variant result can be spelled by hand,
   `-> Maybe(InUse[s]) @ l`. A function that gives up a lock it was only lent
   stays with the reviewer. [active] #2140
-- 2026-12-26 #2140 the spelling of that mark, **proposed**, for the maintainer to
-  confirm: the contextual word `outlives_guard` after the static parameters,
+- 2026-12-26 #2140 the spelling of that mark (maintainer, option A): the
+  contextual word `outlives_guard` after the static parameters,
   `linear struct Operation[k: usize] outlives_guard { ... }` and
   `linear view Current[p: usize] outlives_guard;`, where `guards(S.lock)` stands
-  too. It is no keyword. Alternative: an attribute before the item,
+  too. It is no keyword. Rejected: an attribute before the item,
   `#[outlives_guard]`, as `#[test_only]`; it stands apart from the type and reads
-  as a note to the build. [proposed] #2140
+  as a note to the build. [active] #2140
 - 2026-12-24 #2481 byte views of padded structs (maintainer): refused through a
   raw pointer, of a slice element and of a global, as through a reference
   (#2416). `unsafe` does not lift it; views that are only written stay

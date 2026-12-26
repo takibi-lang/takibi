@@ -138,11 +138,17 @@ must_use variant ThreadGroupCreated {
 }
 
 private fn thread_group_link(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                             group: borrow &mut ThreadGroup, member: ProcessHandle) !{unsafe} {
-    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, member);
-    record.has_thread_next = group.members > 1;
-    if (record.has_thread_next) { record.thread_next = group.first; }
+                             member: ProcessHandle) !{unsafe} {
+    // The group's words by value first: nothing tells the compiler that a
+    // group and a record are two objects.
+    let group: &mut ThreadGroup = thread_group_locked(guard, member);
+    let others: bool = group.members > 1;
+    let mut following: ProcessHandle = member;
+    if (others) { following = group.first; }
     group.first = member;
+    let record: &mut ProcessRecord = scheduled_process_record_live_locked(guard, member);
+    record.has_thread_next = others;
+    if (others) { record.thread_next = following; }
 }
 
 // The new record joins the group of the thread that makes it.
@@ -159,7 +165,7 @@ fn thread_group_join(creating: borrow ScheduledProcessOwner[process], source: Pr
     }
     let group: &mut ThreadGroup = thread_group_locked(guard, member);
     group.members = group.members + 1;
-    thread_group_link(guard, group, member);
+    thread_group_link(guard, member);
     process_run_unlock(guard);
 }
 
@@ -182,29 +188,37 @@ fn thread_group_create(creating: borrow ScheduledProcessOwner[process]) -> Threa
     let mut leader: ProcessHandle = scheduled_process_owner_handle(creating);
     let group: &mut ThreadGroup = thread_group_locked(guard, leader);
     group.leader = leader;
-    thread_group_link(guard, group, leader);
+    thread_group_link(guard, leader);
     process_run_unlock(guard);
     return ThreadGroupCreated::Created;
 }
 
 private fn thread_group_unlink(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
-                               group: borrow &mut ThreadGroup, slot: ProcessSlot) !{unsafe} {
+                               words: ProcessPoolHandleWords, slot: ProcessSlot) !{unsafe} {
+    let group: &ThreadGroup = thread_group_of_words(guard, words);
     let mut cursor: ProcessHandle = group.first;
-    let leaving: &ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+    let mut remaining: usize = group.members;
     if (scheduled_process_handle_is_slot(cursor, slot)) {
-        if (leaving.has_thread_next) { group.first = leaving.thread_next; }
+        let leaving: &ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+        if (leaving.has_thread_next) {
+            let mut following: ProcessHandle = leaving.thread_next;
+            thread_group_of_words(guard, words).first = following;
+        }
         return;
     }
-    let mut remaining: usize = group.members;
     while (remaining != 0) {
         remaining = remaining - 1;
         let at: &mut ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
         if (at.has_thread_next == false) { return; }
         let mut next: ProcessHandle = at.thread_next;
         if (scheduled_process_handle_is_slot(next, slot)) {
-            let gone: &mut ProcessRecord = scheduled_process_record_live_locked(guard, next);
-            at.has_thread_next = gone.has_thread_next;
-            if (gone.has_thread_next) { at.thread_next = gone.thread_next; }
+            let gone: &ProcessRecord = scheduled_process_record_live_locked(guard, next);
+            let more: bool = gone.has_thread_next;
+            let mut after: ProcessHandle = next;
+            if (more) { after = gone.thread_next; }
+            let before: &mut ProcessRecord = scheduled_process_record_live_locked(guard, cursor);
+            before.has_thread_next = more;
+            if (more) { before.thread_next = after; }
             return;
         }
         cursor = next;
@@ -219,12 +233,13 @@ fn thread_group_leave(guard: borrow ProcessRunGuard[&scheduled_process_run_lock]
         process_handle_take(guard, slot, PROCESS_HANDLE_THREAD_GROUP);
     // One that got none: its creation failed before.
     if (words.address == 0) { return; }
-    let group: &mut ThreadGroup = thread_group_of_words(guard, words);
-    if (group.members > 1) {
-        thread_group_unlink(guard, group, slot);
+    if (thread_group_of_words(guard, words).members > 1) {
+        thread_group_unlink(guard, words, slot);
+        let group: &mut ThreadGroup = thread_group_of_words(guard, words);
         group.members = group.members - 1;
         if (group.members == 1) {
-            kernel_process_keyed_wake_one(guard, group.leader, thread_group_wait_key(words));
+            let mut leader: ProcessHandle = group.leader;
+            kernel_process_keyed_wake_one(guard, leader, thread_group_wait_key(words));
         }
         return;
     }
@@ -324,10 +339,13 @@ fn thread_group_set_umask_word(guard: borrow ProcessRunGuard[&scheduled_process_
 // publishes the process.
 fn thread_group_inherit(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
                         parent: ProcessHandle, child: ProcessHandle) !{unsafe} {
+    // By value: nothing tells the compiler that these are two groups.
     let source: &ThreadGroup = thread_group_locked(guard, parent);
+    let umask: usize = source.umask_from_default;
+    let mut actions: ProcessSignalActions = process_signals_actions(&source.signals);
     let copy: &mut ThreadGroup = thread_group_locked(guard, child);
-    copy.umask_from_default = source.umask_from_default;
-    process_signals_inherit(&source.signals, &copy.signals);
+    copy.umask_from_default = umask;
+    process_signals_inherit(&actions, &copy.signals);
 }
 
 private fn thread_group_inspect_stopped(

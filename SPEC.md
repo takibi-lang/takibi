@@ -5154,8 +5154,8 @@ fn f() {
   it; while it is lent as `&T`, nobody may write it, except cells through
   atomic operations. A borrow lasts until its last use, not to the end of its
   scope. [docs/MEMORY_MODEL.md](docs/MEMORY_MODEL.md) section 3 states the
-  rules, also for slices. A conflict between places that certainly overlap is a
-  compile error that names both places (#2510):
+  rules, also for slices. A conflict is a compile error that names both places
+  (#2510, #2135):
 
   ```text
   let a: &mut Rec = &x;
@@ -5165,9 +5165,30 @@ fn f() {
   ```
 
   With `a.v = 3;` before `b` is made the program is accepted. `two(&p, &p)` is
-  an error too. Not checked yet: places that only may overlap, as
-  `two(&rows[i], &rows[j])`, and raw pointers made from a place. Code must
-  follow the rules there as well; #2135 has the rest.
+  an error too. So are two places that only may overlap, as
+  `two(&rows[i], &rows[j])`, on every path, in every turn of a loop, and when
+  the second access is in a function that is called. Two places are apart in
+  these four forms and in no other:
+
+  1. different constant indices, `rows[0]` and `rows[1]`
+  2. different fields, `rows[i].a` and `rows[j].b`
+  3. constant ranges that do not overlap, `s[0..<4]` and `s[4..<8]`
+  4. the two sides of a split, `s[0..<k]` and `s[k..<n]`, with the same `k`: a
+     local that got another value in between, also in another turn of a loop, is
+     another `k`
+
+  A check such as `if (i != j)` is none of them. The program uses the first
+  borrow for the last time before it makes the second one, reads what it needs
+  by value first, or makes both slices from one split:
+
+  ```text
+  let head = s[0..<k];
+  fill(head, s[k..<s.len]);  // accepted
+  fill(head, s[m..<s.len]);  // error: nothing shows that the two are apart
+  ```
+
+  Not checked: raw pointers made from a place, which only code in `unsafe`
+  writes through. Code must follow the rules there as well.
 - **Codegen: identical to `*T`.** Same bare pointer representation, same
   calling convention, zero runtime cost -- the distinction is entirely in
   the OCaml-side type checker.

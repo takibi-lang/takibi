@@ -168,9 +168,9 @@ fn terminal_probe() !{unsafe} {
         terminal_probe_set(settings as [u8; 40..], 0x5404);
         // Keep the reply at an 8-byte offset with a leading canary.
         let mut alias: [u8; 52];
-        let reply = alias[8..<44];
         for index: usize in 0..<8 { alias[index] = 0xA5; }
         for index: usize in 44..<52 { alias[index] = 0xA5; }
+        let reply = alias[8..<44];
         // Complement the expected bytes so every omitted store is observable.
         for index: usize in 0..<36 { reply[index] = settings[index] ^ 0xFF; }
         if (svc5(29, 1, 0x5401, reply as *u8 as usize, 0, 0) != 0) { terminal_probe_fail(src_loc()); }

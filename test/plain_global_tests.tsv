@@ -681,8 +681,6 @@
 
 1	0	#2510 control: a raw pointer is only listed
 
-1	0	#2510 control: two places that may overlap are only listed
-
 1	0	#2510: a callee writes the place
 
 1	0	#2510: two ranges that overlap

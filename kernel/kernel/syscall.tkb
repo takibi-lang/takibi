@@ -12269,8 +12269,9 @@ private fn syscall_attributes_path_target(slot: borrow SyscallSlot[0],
         SyscallPathResult::Name(found) => { found }
     };
     let buffer = syscall_scratch[slot.index].path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let absolute: bool = buffer[0] == 0x2F;
     let name: []u8 = buffer[span.start..<span.limit];
-    let start: usize = match kernel_syscall_path_start(dirfd, buffer[0] == 0x2F) {
+    let start: usize = match kernel_syscall_path_start(dirfd, absolute) {
         SyscallPathStart::Errno(errno) => { return SyscallAttributeTarget::Errno(errno); }
         SyscallPathStart::Inode(inode) => { inode }
     };
@@ -16583,8 +16584,6 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
     zero_fill(syscall_scratch[slot.index].file_buffer as []u8);
     zero_fill(syscall_scratch[slot.index].exec_path_buffer as []u8);
     zero_fill(syscall_scratch[slot.index].script_buffer as []u8);
-    let exec_path_buffer = syscall_scratch[slot.index].exec_path_buffer as [u8; SYSCALL_PATH_MAX..];
-    let exec_path: []u8 = exec_path_buffer as []u8;
     let mut directory_length: usize = 0;
     if (exec_path_absolute == false) {
         // GitHub issue #2007: a relative path becomes the absolute path of
@@ -16597,6 +16596,9 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
             SyscallExecDirectory::Prefix(length) => { directory_length = length; }
         }
     }
+    // Borrowed only now: the call above writes the directory into this part.
+    let exec_path_buffer = syscall_scratch[slot.index].exec_path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let exec_path: []u8 = exec_path_buffer as []u8;
     let staged_length: usize = directory_length + path_length;
     if (directory_length > staged_length || staged_length >= SYSCALL_PATH_MAX) {
         return SyscallExecveResult::Refused(LINUX_ENAMETOOLONG);
@@ -16688,7 +16690,8 @@ private inline fn syscall_execve_current_with(reader: borrow &SyscallExt2Reader,
     // The path slot now holds the final ELF name, including after a shebang
     // chain. Carry it past the syscall scratch lifetime with the strings. One
     // of 256 bytes and more fills its room there, with no NUL.
-    let selected_path = exec_path_buffer[0..<256];
+    let selected_path_buffer = syscall_scratch[slot.index].exec_path_buffer as [u8; SYSCALL_PATH_MAX..];
+    let selected_path = selected_path_buffer[0..<256];
     let has_executable: bool = syscall_exec_inode_number(exec_inode) != 0;
     syscall_stage_exec_path(exec_args_path(args), selected_path, has_executable);
     // The command line that ps and procfs show.

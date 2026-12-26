@@ -53,6 +53,12 @@ struct ProcessSignalMasks {
     private ignored: u64;
 }
 
+// A copy of a process's actions, for the fork that gives them to the child.
+struct ProcessSignalActions {
+    private table: [SignalAction; PROCESS_SIGNAL_ACTIONS];
+    private actions: ProcessSignalMasks;
+}
+
 struct ProcessSignals {
     // Indexed by signum - 1.
     private table: [SignalAction; PROCESS_SIGNAL_ACTIONS];
@@ -135,6 +141,26 @@ inline fn scheduled_process_run_live_locked(
     return &scheduled_process_record_live_locked(guard, handle).run.part;
 }
 
+// What a decision about a signal reads of a thread. The thread's record and its
+// group's signals are two objects under one lock, which nothing shows the
+// compiler, so these words are read first, by value. They are true until the
+// next write of the part.
+struct ProcessRunSeen {
+    signal_mask: u64;
+    own_pending: u64;
+    routed: u64;
+    ending: bool;
+    sigwait_suspend: bool;
+}
+
+inline fn process_run_seen(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                           handle: ProcessHandle) -> ProcessRunSeen !{unsafe} {
+    let run: &ProcessRunPart = scheduled_process_run_live_locked(guard, handle);
+    let mut seen: ProcessRunSeen = { run.signal_mask, run.own_pending, run.routed,
+                                     run.ending, run.sigwait_suspend };
+    return seen;
+}
+
 // The mask for the debugger: no CPU runs, so none is in a hold of the run
 // lock.
 fn process_signal_mask_stopped(stopped: borrow MachineStopped[&kernel_world_stop],
@@ -149,7 +175,7 @@ fn process_signal_action(signals: borrow &ProcessSignals,
 
 // What the thread may take: its own and the process's.
 inline fn process_signals_pending(signals: borrow &ProcessSignals,
-                                  run: borrow &ProcessRunPart) -> u64 {
+                                  run: ProcessRunSeen) -> u64 {
     return (signals.pending_signals[0] & (~signals.routed | run.routed)) | run.own_pending;
 }
 
@@ -181,10 +207,21 @@ fn process_signal_action_store(signals: borrow &mut ProcessSignals,
     }
 }
 
+fn process_signals_actions(signals: borrow &ProcessSignals) -> ProcessSignalActions {
+    let mut copy: ProcessSignalActions;
+    for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
+        let mut action: SignalAction = signals.table[index];
+        copy.table[index] = action;
+    }
+    copy.actions.caught = signals.actions.caught;
+    copy.actions.ignored = signals.actions.ignored;
+    return copy;
+}
+
 // Linux: a forked child inherits its parent's actions and mask. The caller's
 // hold is the one that publishes the child, so no sender finds the child with
 // another's actions.
-fn process_signals_inherit(source: borrow &ProcessSignals, child: borrow &mut ProcessSignals) {
+fn process_signals_inherit(source: borrow &ProcessSignalActions, child: borrow &mut ProcessSignals) {
     for index: usize in 0..<PROCESS_SIGNAL_ACTIONS {
         let mut action: SignalAction = source.table[index];
         child.table[index] = action;

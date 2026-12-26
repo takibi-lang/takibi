@@ -64,11 +64,19 @@ private fn range_clear_bytes(state: borrow &mut RangeState, to: {0..<9 as usize}
     return range_as_model(state);
 }
 
+// The source as a pointer: two slices of one buffer that may overlap are a
+// compile error, and that overlap is what range_move_bytes tests.
+private fn range_slide(target: borrow []u8, source: borrow *u8,
+                       count: {0..<41 as isize}) !{unsafe} {
+    unsafe { slice_copy(target, source[0..<count]); }
+}
+
 // Overlap in one buffer.
 private fn range_move_bytes(state: borrow &mut RangeState, to: {0..<9 as usize}, from: {0..<9 as usize}, count: {0..<41 as usize}) -> bool {
     range_reset(state);
     for i: usize in 0..<count { state.model.bytes[to + i] = state.model.bytes[from + i]; }
-    slice_copy(state.target.bytes[to..<to + count], state.target.bytes[from..<from + count]);
+    let source: *u8 = &state.target.bytes[from];
+    range_slide(state.target.bytes[to..<to + count], source, count as isize);
     return range_as_model(state);
 }
 

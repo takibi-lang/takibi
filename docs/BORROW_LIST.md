@@ -4,7 +4,7 @@
 and lists the places that break the rules for borrows of
 [MEMORY_MODEL.md](MEMORY_MODEL.md), B1 to B9, E4 and F5, on every path. It changes no
 generated code. Some rows are errors, see "What is refused"; the others are
-step 1 of GitHub issue #2135: the list says what must change before the
+what is left of GitHub issue #2135: the list says what must change before the
 compiler can reject these places too.
 
 ## Running it
@@ -66,7 +66,8 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 - **An authority ends before a guard that depends on it**: the form "guard
   outlives its authority".
 - **A place is used while a reference or slice to it is still in use**, and the
-  overlap is `certain`. After `let a: &mut Rec = &x; let b: &mut Rec = &x;` a
+  overlap is `certain` or `unproven` (#2510, #2135). For an `unproven` one the
+  message also says which places are apart and what to write instead. After `let a: &mut Rec = &x; let b: &mut Rec = &x;` a
   use of `a` is an error, which names the line of `b` and the line of `a`. The
   forms are "call conflict", "local reborrow", "subslice overlap", "place used
   by name" and "callee uses the place". The result of a function that returns
@@ -84,8 +85,10 @@ One borrow often gives several rows. Count distinct pairs of `function` and
 
 These are only listed:
 
-- a conflict that is `unproven`, as two elements with indices that are not
-  constants. B5 rejects them; that is a later step of #2135
+- a conflict that is `unproven` only because the access goes through a variable
+  that was given one of several borrows, and may go through this borrow itself:
+  `let mut r = &x; if (c) { r = &y; } r.v = 1;` is right. When the borrows in
+  it conflict with each other, the error is where the later one was made
 - a conflict with a raw pointer, `&x` as a `*T`, or with a call result that
   holds only raw pointers. `linux_user/index_base_order` writes a slice through
   such a pointer on purpose
@@ -138,6 +141,16 @@ the variable is used again.
   known when it is a constant, when its type has one value, or when it is a
   local that is stored once or a field of one. An index into a constant range
   is taken to be anywhere in that range.
+- A slice in a local is compared with itself: `t[0..<k]` and `t[k..<t.len]` are
+  apart also when nothing is known of the place that `t` refers to, as after
+  `let t = s[a..<b];`. Both parts must be made while `t` has the same value, and
+  its address must not be lent for writing.
+- A name counts as the same number only as long as it keeps its value. When a
+  local gets another one, or an instruction runs again in the next turn of a
+  loop, the borrows spelled with the old value are compared as if their index
+  were not known. So `rest = rest[k..<rest.len]` in a loop is accepted when the
+  part before it is not used any more, and a part that is kept for the next turn
+  is refused beside it.
 
 ## What a missing row does not mean
 
@@ -158,8 +171,6 @@ the variable is used again.
 - A reference stored outside of the function's locals counts as live to the
   end of the function. When a callee stores it, it is listed if it must not be
   stored there, but it does not count as live.
-- Two uses of one name in different turns of a loop count as the same index,
-  so a split at `k` in one turn and at another `k` in the next is not seen.
 - A function pointer is taken to keep nothing, and an extern is taken not to
   keep a slice or a `*T`.
 - A pointer that was loaded from memory is not tied to the place it was loaded
@@ -171,8 +182,9 @@ the variable is used again.
   and is not listed here.
 - Two parameters are taken not to overlap. The caller is checked for that.
 - A summary with more than 24 parts of one global becomes the whole global, and
-  with it all that its pointers lead to. Such a row is `unproven`, so it is
-  listed and not refused.
+  with it all that its pointers lead to. Such a row is `unproven` and refused as
+  the others are, although the callee may use another part. No row of the
+  maintained tree comes from this.
 - Other cores and handlers are not looked at. A place without a conflict here
   can still have a data race.
 

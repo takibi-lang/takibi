@@ -100,3 +100,4 @@ kernel/init/test_driver.tkb	2	0	0	the entry of the idle loop and the FP/SIMD fix
 kernel/kernel/cpu_authority.tkb	7	0	0	the preempt count behind CpuHere: each block is one call of an assembly helper (#2137)
 kernel/mm/user_access.tkb	3	0	0	the two ends of the linear user-access window, each one call of an assembly helper (#2137); unsafe 2 -> 3: the call of user_copy inside the window (#2372)
 kernel/tests/riscv32_core/core_program.tkb	1	0	0	the entry of the idle loop after the boot handoff, one call of an extern function, in a test root (#2137)
+kernel/tests/riscv32_bare/range_words_test.tkb	1	0	0	test: slice_copy between overlapping parts of one buffer, the case that the word loop of #2517 must get right; two slices that may overlap are a compile error (#2135), so the source is made from a pointer

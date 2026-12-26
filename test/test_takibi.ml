@@ -24146,8 +24146,9 @@ fn vgs_h(b: &VGS_B(8), a: usize) -> usize { return vgs_pick(b, a); }|});
        "fn f218_endpoint_then_element_write(s: [u8; 1..], end: usize) -> usize {
           if (end > s.len) { return 0; }
           let prefix = s[0..<end];
+          let size = prefix.len;
           s[0] = 1;
-          return prefix.len;
+          return size;
         }");
 
   Alcotest.test_case
@@ -50153,6 +50154,28 @@ let ir_borrow_tests =
       Alcotest.(check (list string)) name expected
         (List.map (fun ((at : Lexing.position), text) ->
            Printf.sprintf "%d: %s" at.pos_lnum text) (borrow_errors (lowered src))))) in
+  (* The lines of the errors for two places that nothing shows to be apart
+     (#2135). A certain conflict is told from them. *)
+  let undecided name expected body = Alcotest.test_case name `Quick (fun () ->
+    let src = "struct Rec { v: usize; w: usize; } struct Two { a: Rec; b: Rec; }\n\
+      struct Buf { bytes: [u8; 16]; len: usize; }\n\
+      variant Maybe { Nothing; Just(&mut Rec); }\n\
+      struct no_copy AtomicWord { private value: usize; } struct Lock { private word: AtomicWord; } let mut lock: Lock;\n\
+      linear struct Guard[l: addr] { private cpu: usize; }\n\
+      struct Line { bytes: [u8; 8]; } struct Kept { private rows: [Line; 4] guarded_by(lock); } private let mut kept: Kept;\n\
+      fn both(a: &mut Rec, b: &mut Rec) { a.v = 1; b.v = 2; }\n\
+      fn put(a: borrow &mut Rec, v: usize) { a.v = v; } fn see(a: &Rec, b: &Rec) {}\n\
+      fn fill(a: borrow []u8, b: borrow []u8) {} fn move_to(a: borrow []u8, b: borrow []const u8) {}\n\
+      fn show(a: borrow []const u8) {} fn pick(i: usize) -> {0..<4 as usize} { return i & 3; }\n\
+      fn touch(a: borrow [u8; 8..], g: borrow Guard[&lock], i: {0..<4 as usize}) { guarded_ref(g, kept.rows)[i].bytes[0] = a[1]; }\n\
+      fn touch_first(a: borrow [u8; 8..], g: borrow Guard[&lock]) { guarded_ref(g, kept.rows)[0].bytes[0] = a[1]; }\n\
+      fn f(g: borrow Guard[&lock], i: {0..<4 as usize}, j: {0..<4 as usize}, s: []u8, k: usize, m: usize,\n\
+      rows: [Rec; 4..], table: [Two; 4..], store: &mut Buf) !{unsafe} {\n" ^ body ^ "}" in
+    Alcotest.(check (list string)) name expected
+      (List.sort_uniq compare (List.map (fun ((at : Lexing.position), text) ->
+         Printf.sprintf "%d %s" (at.pos_lnum - 14)
+           (if contains_substring text "nothing shows that the two places are apart"
+            then "undecided" else text)) (borrow_errors (lowered src))))) in
   let record_2510 text = "struct Rec { v: usize; }\n\nfn f() {\nlet mut x: Rec = { 1 };\n"
     ^ text ^ " }" in
   let row text = "struct Row { bytes: [u8; 2]; } let mut kept: []u8; let mut kept_row: *Row;
@@ -50523,10 +50546,119 @@ let ir_borrow_tests =
         the exclusive borrow of 'x' made at line 3"]
       "struct Rec { v: usize; } fn both(a: &mut Rec, b: &mut Rec) { a.v = 1; b.v = 2; }\n\
        fn f() { let mut x: Rec = { 1 };\nboth(&x, &x); }";
-    verdict "#2510 control: two places that may overlap are only listed" []
-      "struct Rec { v: usize; } let mut rows: [Rec; 4];
-       fn both(a: &mut Rec, b: &mut Rec) { a.v = 1; b.v = 2; }
-       fn f(i: {0..<4 as usize}, j: {0..<4 as usize}) { both(&rows[i], &rows[j]); }";
+    verdict "#2135: the message names both borrows and says what to write"
+      ["5: 'rows[j].v' is written here while the exclusive borrow of 'rows[i]' made at line 4 \
+        is still in use, and nothing shows that the two places are apart. Only these are \
+        apart: different constant indices, different fields, constant ranges that do not \
+        overlap, and the two sides of a split, `s[0..<k]` and `s[k..<n]`. Use the first \
+        borrow for the last time before the second one is made, read what is needed into a \
+        local by value, or make both from one split"]
+      "struct Rec { v: usize; }\n\
+       fn f(rows: [Rec; 4..], i: {0..<4 as usize}, j: {0..<4 as usize}) {\n\n\
+       let a: &mut Rec = &rows[i];\nrows[j].v = 1; a.v = 2; }";
+    (* The four forms of B5, and what is none of them. *)
+    undecided "#2135: two indices" ["1 undecided"] "both(&rows[i], &rows[j]);";
+    undecided "#2135: an index and a constant" ["1 undecided"] "both(&rows[i], &rows[0]);";
+    undecided "#2135: an index and the next one" ["1 undecided"]
+      "if (i < 3) { both(&rows[i], &rows[i + 1]); }";
+    undecided "#2135 control: two constant indices" [] "both(&rows[0], &rows[1]);";
+    undecided "#2135 control: two fields of one element" []
+      "both(&table[i].a, &table[i].b);";
+    undecided "#2135 control: two fields of two elements" [] "both(&table[i].a, &table[j].b);";
+    undecided "#2135: one field of two elements" ["1 undecided"]
+      "both(&table[i].a, &table[j].a);";
+    undecided "#2135 control: two reads" [] "see(&rows[i], &rows[j]);";
+    undecided "#2135: two ranges with other bounds" ["1 undecided"]
+      "if (k <= s.len && m <= s.len) { fill(s[0..<k], s[m..<s.len]); }";
+    undecided "#2135: a source that may overlap its target" ["1 undecided"]
+      "if (k <= s.len && m <= s.len) { move_to(s[k..<s.len], s[m..<s.len]); }";
+    undecided "#2135 control: two constant ranges" []
+      "fill(store.bytes[0..<8], store.bytes[8..<16]);";
+    undecided "#2135 control: the two sides of a split" []
+      "if (k <= s.len) { fill(s[0..<k], s[k..<s.len]); }";
+    undecided "#2135 control: a split of a part whose place is not constant" []
+      "if (k <= m && m <= s.len) { let t = s[k..<m];\n\
+       if (i <= t.len) { fill(t[0..<i], t[i..<t.len]); } }";
+    undecided "#2135: parts of a part that are no split" ["2 undecided"]
+      "if (k <= m && m <= s.len) { let t = s[k..<m];\n\
+       if (i <= t.len && j <= t.len) { fill(t[0..<i], t[j..<t.len]); } }";
+    undecided "#2135 control: a byte beside a constant range" []
+      "let t = store.bytes[8..<16]; store.bytes[3] = 1; t[0] = 2;";
+    undecided "#2135: a byte with an index beside a range" ["2 undecided"]
+      "let t = store.bytes[8..<16];\nstore.bytes[i] = 1; t[0] = 2;";
+    undecided "#2135 control: the value is read first" []
+      "let old = rows[j].v; put(&rows[i], old);";
+    undecided "#2135 control: the first borrow ended" []
+      "let a: &mut Rec = &rows[i]; a.v = 1;\nlet b: &mut Rec = &rows[j]; b.v = 2;";
+    (* Branches. *)
+    undecided "#2135: the second borrow is made on one path" ["3 undecided"]
+      "let a: &mut Rec = &rows[i];\nif (k == 1) {\nrows[j].v = 1; }\na.v = 2;";
+    undecided "#2135 control: the first one is not used after that path" []
+      "let a: &mut Rec = &rows[i];\nif (k == 1) { rows[j].v = 1; }\nelse { a.v = 2; }";
+    undecided "#2135 control: a variable that has one of two borrows" []
+      "let mut a: &mut Rec = &rows[0]; if (k == 1) { a = &rows[i]; }\na.v = 1; a.w = 2;";
+    undecided "#2135: that variable, and a third borrow" ["2 undecided"]
+      "let mut a: &mut Rec = &rows[0]; if (k == 1) { a = &rows[i]; }\nrows[j].v = 1; a.w = 2;";
+    (* Calls. *)
+    undecided "#2135: a callee writes an element" ["1 undecided"]
+      "touch(guarded_ref(g, kept.rows)[i].bytes as [u8; 8..], g, j);";
+    undecided "#2135 control: the callee writes another constant element" []
+      "touch_first(guarded_ref(g, kept.rows)[1].bytes as [u8; 8..], g);";
+    undecided "#2135 control: the callee writes while nothing is lent" []
+      "touch(store.bytes[0..<8], g, j); show(guarded_ref(g, kept.rows)[i].bytes as []u8);";
+    (* Loops. A name in an older turn is not the same place. *)
+    undecided "#2135: elements of two turns" ["3 undecided"]
+      "let mut last: &mut Rec = &rows[0];\nfor n: usize in 0..<4 {\n\
+       let r: &mut Rec = &rows[n]; last.v = 1; r.v = 2; last = r; }";
+    undecided "#2135: one borrow of two turns, moved in a variant" ["4 undecided"]
+      "let mut own: [Rec; 4] = { {0,0}, {0,0}, {0,0}, {0,0} }; let mut last: Maybe = Maybe::Nothing;\nfor n: usize in 0..<4 {\nlet c = pick(n);\n\
+       let now: Maybe = Maybe::Just(&own[c]);\n\
+       match last { Maybe::Nothing => {} Maybe::Just(r) => { r.v = 1; } } last = now; }";
+    undecided "#2135: a split at the boundary of an older turn" ["4 undecided"]
+      "let mut kept: []const u8 = store.bytes[0..<1];\nfor n: usize in 0..<4 {\n\
+       let c = pick(n);\nlet d = store.bytes[c..<16]; d[0] = 1; show(kept);\n\
+       kept = store.bytes[0..<c]; }";
+    undecided "#2135: the same with the part made before the other side" ["4 undecided"]
+      "let mut kept: []const u8 = store.bytes[0..<1];\nfor n: usize in 0..<4 {\n\
+       let c = pick(n); let r: []const u8 = store.bytes[0..<c];\n\
+       let d = store.bytes[c..<16]; d[0] = 1; show(kept); kept = r; }";
+    undecided "#2135: a boundary that a call gives in every turn" ["3 undecided"]
+      "let mut kept: []const u8 = store.bytes[0..<1];\nfor n: usize in 0..<4 {\n\
+       store.bytes[pick(n)] = 1; show(kept); kept = store.bytes[0..<pick(n)]; }";
+    undecided "#2135 control: a split in every turn" []
+      "for n: usize in 0..<4 { let c = pick(n);\n\
+       fill(store.bytes[0..<c], store.bytes[c..<16]); }";
+    undecided "#2135 control: an element in every turn" []
+      "for n: usize in 0..<4 { let r: &mut Rec = &rows[n]; r.v = 1; r.w = 2; }";
+    undecided "#2135 control: the last element is used before the next is borrowed" []
+      "let mut last: &mut Rec = &rows[0];\n\
+       for n: usize in 0..<4 { last.v = 1; last = &rows[n]; } last.v = 2;";
+    undecided "#2135 control: a head is split off the rest in every turn" []
+      "let mut rest: []u8 = s; let mut n: usize = 0;\n\
+       while (n < 4) { if (rest.len < 2) { return; }\n\
+       let head = rest[0..<2]; let tail = rest[2..<rest.len];\n\
+       fill(head, tail); rest = tail; n = n + 1; }";
+    undecided "#2135 control: the rest is cut while its head is in use" []
+      "let mut rest: []u8 = s; let mut n: usize = 0;\n\
+       while (n < 4) { if (rest.len < 2) { return; }\n\
+       let head = rest[0..<2]; rest = rest[2..<rest.len]; head[0] = 1; n = n + 1; }";
+    undecided "#2135: a write into the rest while its head is in use" ["4 undecided"]
+      "let mut rest: []u8 = s; let mut n: usize = 0;\n\
+       while (n < 4) { if (rest.len < 4) { return; }\n\
+       let head = rest[0..<2];\nrest[k & 3] = 1; head[0] = 1; rest = rest[2..<rest.len]; n = n + 1; }";
+    undecided "#2135: a head of an older turn beside the whole rest" ["5 undecided"]
+      "let mut rest: []u8 = s; let mut old: []u8 = store.bytes as []u8; let mut n: usize = 0;\n\
+       while (n < 4) { if (rest.len < 4) { return; }\n\
+       old[0] = 1;\n\
+       old = rest[0..<2];\nrest = rest[pick(n)..<rest.len]; n = n + 1; rest[0] = 1; }";
+    undecided "#2135: the slice got another value between the two sides" ["3 undecided"]
+      "if (m <= s.len) { let mut t: []u8 = s; let a = t[m..<t.len]; t = a;\n\
+       if (m <= t.len) {\nlet b = t[0..<m]; fill(a, b); } }";
+    undecided "#2135: the slice got another value through its address"
+      ["3 's[m..<_]' is borrowed exclusively here while the exclusive borrow of 's[m..<_]' made at \
+        line 15 is still in use: a borrow lasts until its last use"; "3 undecided"]
+      "if (m <= s.len) { let mut t: []u8 = s; let q: *[]u8 = &t; let a = t[m..<t.len]; unsafe { *q = a; }\n\
+       if (m <= t.len) {\nlet b = t[0..<m]; fill(a, b); } }";
     verdict "#2510 control: a raw pointer is only listed" []
       "let mut b: [u8; 8];
        fn f() !{unsafe} { let p: *u8 = &b[0]; b[0] = 2; unsafe { *p = 3; } }";
