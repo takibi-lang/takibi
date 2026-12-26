@@ -102,6 +102,7 @@ import buildcheck_riscv32_compile as compile_check
 import qemu_alignment
 import run_riscv32_kernel_qemutest as harness
 import slides
+from layout_text import AnchorCountError, layout_replace_once
 from make_fdt_fixture import Builder
 from pass_line import report_pass
 from qemu_vcpu_lease import build_then_lease
@@ -633,10 +634,11 @@ def planted_texts(files):
         with open(os.path.join(ROOT, path)) as f:
             source = f.read()
         for needle, plant in changes if isinstance(changes, list) else [changes]:
-            if source.count(needle) != 1:
-                raise SystemExit("FAIL %s-controls: %r not once in %s"
-                                 % (LANE, needle, path))
-            source = source.replace(needle, plant)
+            try:
+                source = layout_replace_once(source, needle, plant)
+            except AnchorCountError as count:
+                raise SystemExit("FAIL %s-controls: %r not once but %s times in %s"
+                                 % (LANE, needle, count, path)) from None
         texts[path] = source
     return texts
 
