@@ -66,7 +66,8 @@ private fn pid_probe_cycle(cpu: usize, online: usize, sequence: usize)
         }
         let pid: usize = scheduled_process_mint_pid_for_probe();
     } else {
-        match scheduled_process_mint_pid_probe_begin() {
+        // Not true: this phase shows what happens without the lock.
+        match unsafe { scheduled_process_mint_pid_probe_begin() } {
             ScheduledPidProbeBeginResult::Pending(pending) => {
                 if (peer_round_meet(&pid_probe_arrived, cpu, online, sequence,
                                     &pid_probe_armed) == false) {
@@ -74,7 +75,8 @@ private fn pid_probe_cycle(cpu: usize, online: usize, sequence: usize)
                     return false;
                 }
                 let pid: usize =
-                    scheduled_process_mint_pid_probe_commit(pending);
+                    // As above.
+                    unsafe { scheduled_process_mint_pid_probe_commit(pending) };
             }
         }
         // Keep every core's write for this round ahead of any core's read

@@ -224,14 +224,21 @@ fn gic_irq_dispatch_after_open(frame: sink FrameRef[process, level],
 // exception_frame.tkb), one for each entry vector.
 // GitHub issue #992: both read the frame's level from its SPSR; the
 // dispatch is the same for either, and only the tick branches on it.
-fn platform_irq_dispatch(frame_sp: usize) -> usize !{interrupt} {
-    return frame_any_address(irq_resume_frame(gic_irq_dispatch_leveled(
-        frame_ref_from_entry(frame_sp, kernel_process_entry_generation()))));
+//
+// Unsafe, with the next: only the vectors call these, each with the frame that it
+// saved, and it returns through the frame that comes back.
+unsafe fn platform_irq_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's condition, and the process that this CPU runs.
+    let frame = unsafe { frame_ref_from_entry(frame_sp, generation) };
+    return frame_any_address(irq_resume_frame(gic_irq_dispatch_leveled(frame)));
 }
 
-fn platform_el0_irq_dispatch(frame_sp: usize) -> usize !{interrupt} {
-    return frame_any_address(irq_resume_frame(gic_irq_dispatch_leveled(
-        frame_ref_from_entry(frame_sp, kernel_process_entry_generation()))));
+unsafe fn platform_el0_irq_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's condition, and the process that this CPU runs.
+    let frame = unsafe { frame_ref_from_entry(frame_sp, generation) };
+    return frame_any_address(irq_resume_frame(gic_irq_dispatch_leveled(frame)));
 }
 
 fn gic_irq_dispatch_leveled(frame: sink LeveledFrame[process])

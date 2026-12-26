@@ -959,23 +959,29 @@ must_use variant ScheduledPidProbeBeginResult {
 
 #[test_only]
 private fn scheduled_pid_probe_pending_new(pid: usize @ pending)
-        -> ScheduledPidProbePending[pending] {
-    let mut value: ScheduledPidProbePending[pending] = { pid };
+        -> ScheduledPidProbePending[pending] !{unsafe} {
+    // The number after the one that the begin read.
+    let mut value: ScheduledPidProbePending[pending] = unsafe { { pid } };
     return value;
 }
 
+// Unsafe, with the commit: the caller is a probe that shows what happens without
+// the lock, on a cell whose loss it repairs.
 #[test_only]
-fn scheduled_process_mint_pid_probe_begin()
+unsafe fn scheduled_process_mint_pid_probe_begin()
         -> ScheduledPidProbeBeginResult !{unsafe} {
-    let minted: usize = locked_cell_load_boot(&scheduled_process_pid_cell);
+    // The caller's condition, passed on.
+    let minted: usize = unsafe { locked_cell_load_boot(&scheduled_process_pid_cell) };
     return ScheduledPidProbeBeginResult::Pending(
         scheduled_pid_probe_pending_new(minted + 1));
 }
 
+// Unsafe: as the begin.
 #[test_only]
-fn scheduled_process_mint_pid_probe_commit(
+unsafe fn scheduled_process_mint_pid_probe_commit(
         pending: sink ScheduledPidProbePending[pending]) -> usize !{unsafe} {
-    locked_cell_store_boot(&scheduled_process_pid_cell, pending.pid);
+    // The caller's condition, passed on.
+    unsafe { locked_cell_store_boot(&scheduled_process_pid_cell, pending.pid); }
     return pending.pid;
 }
 
@@ -3439,10 +3445,11 @@ fn scheduled_process_owner_slot(
 // preempted inside the kernel comes back as an El1 frame. A successor path
 // resumes either; a delivery takes scheduled_process_parked_frame below.
 fn scheduled_process_saved_frame(
-        owner: borrow ScheduledProcessOwner[process]) -> LeveledFrame[process] {
-    return frame_ref_from_saved(
-        scheduled_process_record_owned(owner).saved_sp,
-        owner.generation);
+        owner: borrow ScheduledProcessOwner[process]) -> LeveledFrame[process] !{unsafe} {
+    let saved_sp: usize = scheduled_process_record_owned(owner).saved_sp;
+    // The word that this process left when it last left a CPU; whoever holds the
+    // owner is the one that resumes it.
+    return unsafe { frame_ref_from_saved(saved_sp, owner.generation) };
 }
 
 // The frame a delivery writes into: a parked process's EL0 frame. Blocking
@@ -4399,9 +4406,10 @@ fn kernel_process_init_publish(handle: ProcessHandle, entry: usize,
     let mut slot: ProcessSlot = process_slot_of(handle.pool_index);
     let bottom: usize = kernel_stack_bottom(slot);
     if (bottom == 0) { return false; }
-    let frame = frame_ref_fresh(
-        bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE,
-        handle.generation);
+    let top: usize = bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
+    // The top of PID 1's own stack, which has never run; the next call writes
+    // the frame whole.
+    let frame = unsafe { frame_ref_fresh(top, handle.generation) };
     frame_initial_user(frame, entry, stack);
     let guard = process_run_lock();
     match scheduled_process_constructing_take(guard, handle) {
@@ -5900,19 +5908,27 @@ fn kernel_process_stack_interrupt_depart() {
 // as for every switch); what only an EL0 return does -- a pending signal's
 // handler, KernelActivity::None, the EL0 priority-mask reset -- is skipped
 // for an El1 one, whose kernel path continues where it was interrupted.
-fn kernel_process_stack_switch_complete(frame_sp: usize) {
+//
+// Unsafe: the caller shows that `frame_sp` is the frame that this CPU is about to
+// resume, on the stack it now stands on.
+unsafe fn kernel_process_stack_switch_complete(frame_sp: usize) !{unsafe} {
     // The span of whichever path chose this frame ends here, first (#1323): SP
     // has moved, IRQs are masked, and a default-action signal below can exit
     // the process through a span and a resume of its own.
     // GitHub issue #638 slice 3: an El1 frame was switched away from only at
     // count zero, and its stack kept its count while it was away, so that
     // count is still zero here; anything else leaked a raise onto the stack.
-    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+    let entered: usize = kernel_process_entry_generation();
+    // The caller's frame, of the process that this CPU has just been given.
+    match unsafe { frame_ref_from_entry(frame_sp, entered) } {
         LeveledFrame::El1(resumed) => { preempt_count_el1_resume_check(); }
         LeveledFrame::El0(resumed) => {}
     }
-    preempt_count_after_switch();
-    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+    // The stack is that of the frame that this CPU is about to resume.
+    unsafe { preempt_count_after_switch(); }
+    let resumed_generation: usize = kernel_process_entry_generation();
+    // The same frame; the first view of it is gone.
+    match unsafe { frame_ref_from_entry(frame_sp, resumed_generation) } {
         LeveledFrame::El0(frame) => {
             kernel_process_stack_switch_take(frame);
             // GitHub issue #628: on the way back to EL0, a pending caught
@@ -5950,10 +5966,14 @@ private inline fn process_selected_el0_stack(generation: usize @ process)
 }
 
 // The dedicated generated restore enters only after selecting the successor's SP.
-fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe, may_block, changes_witness_ProcessCurrent} {
+//
+// Unsafe: as kernel_process_stack_switch_complete, for an EL0 frame.
+unsafe fn kernel_process_selected_el0_stack_switch_complete(frame_sp: usize) !{unsafe, may_block, changes_witness_ProcessCurrent} {
     let generation: usize = kernel_process_entry_generation();
-    let frame = frame_ref_from_el0_entry(frame_sp, generation);
-    preempt_count_after_switch();
+    // The caller's condition, passed on.
+    let frame = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
+    // The caller stands on the stack of that frame.
+    unsafe { preempt_count_after_switch(); }
     kernel_process_stack_switch_take(frame);
     kernel_signal_return_deliver_selected(
         frame, process_running_new(generation), process_selected_el0_stack(generation));
@@ -6302,6 +6322,22 @@ private fn kernel_process_scheduler_probe_frame_b() -> usize {
     return (&kernel_process_trace_probe_child_frame[0]) as usize;
 }
 
+#[test_only]
+private inline fn process_probe_el0_frame_a(generation: usize @ process)
+        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+    let address: usize = kernel_process_scheduler_probe_frame_a();
+    // A whole frame in static storage that only the probes use, one at a time.
+    return unsafe { frame_ref_from_el0_entry(address, generation) };
+}
+
+#[test_only]
+private inline fn process_probe_el0_frame_b(generation: usize @ process)
+        -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
+    let address: usize = kernel_process_scheduler_probe_frame_b();
+    // As above.
+    return unsafe { frame_ref_from_el0_entry(address, generation) };
+}
+
 // GitHub issue #1194: a frame on the current process's own kernel stack, at
 // the top, where a process's first frame sits. Its stack is otherwise unused:
 // this runs for the probe's child, which never executes. 0 when it has no stack.
@@ -6313,10 +6349,13 @@ private fn kernel_process_el1_resume_probe_frame() -> usize {
     return bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
 }
 
+// Unsafe: as frame_ref_fresh.
 #[test_only]
-private fn kernel_process_el1_resume_probe_fill(frame: usize) {
-    arch_el1_resume_probe_fill(frame, kernel_process_entry_generation(),
-                               kernel_process_probe_tick_state());
+private unsafe fn kernel_process_el1_resume_probe_fill(frame: usize) !{unsafe} {
+    let generation: usize = kernel_process_entry_generation();
+    let state: usize = kernel_process_probe_tick_state();
+    // The caller's condition, passed on.
+    unsafe { arch_el1_resume_probe_fill(frame, generation, state); }
 }
 
 // The real eret: this CPU has departed the stack, and generated restore code
@@ -6325,14 +6364,18 @@ private fn kernel_process_el1_resume_probe_fill(frame: usize) {
 // reaching the landing at all is the PC. CurrentEL is 1 in bits 3:2, SPSel 1
 // is EL1h, DAIF is the frame's mask, the stack is the frame's top, and PAN
 // is what the caller ran with.
+//
+// Unsafe: the caller shows that `frame` is the frame that
+// kernel_process_el1_resume_probe_fill wrote.
 #[test_only]
-private fn kernel_process_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
+private unsafe fn kernel_process_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
     // GitHub issue #638 stage 9, option F (maintainer, 2026-11-07): no mask of
     // the probe's own. el0_context_resume masks DAIF.I before it moves SP, and
     // the El1 resume asserts the priority mask is open, as for every El1 frame;
     // an IRQ before that masks nothing it needs (the tick's El1 branch only
     // charges and requests a reschedule outside the stage 8 window).
-    return arch_el1_resume_probe_run(frame);
+    // The caller's condition, passed on.
+    return unsafe { arch_el1_resume_probe_run(frame) };
 }
 
 // Fixed-size scheduler/process tail for fail-stop diagnostics.  This first
@@ -8932,7 +8975,7 @@ private inline fn kernel_stack_owner_name(sp: usize) -> StaticStackName {
     return StaticStackName::Other;
 }
 
-private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
+private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 !{unsafe} {
     let mut cursor = scheduled_process_first_slot();
     let mut walking: bool = true;
     while (walking) {
@@ -8970,7 +9013,8 @@ private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
             if (sp >= spare && sp < spare + KERNEL_STACK_RUN_BYTES) {
                 return "below a reaped process kernel stack";
             }
-            return page_owner_description_reporter(sp);
+            // A name for a stack that failed, which the caller prints.
+            return unsafe { page_owner_description_reporter(sp) };
         }
     }
     scheduled_process_spare_unlock(
@@ -8979,7 +9023,8 @@ private fn kernel_dynamic_stack_owner_name(sp: usize) -> *u8 {
     // know what it is, and on this path that answer is worth more than
     // "unknown" -- an SP that landed in a page table or a pool chunk is a
     // different bug from one that landed nowhere (issue #384).
-    return page_owner_description_reporter(sp);
+    // A name for a stack that failed, which the caller prints.
+    return unsafe { page_owner_description_reporter(sp) };
 }
 
 // Slack left unpoisoned below the reported SP: kernel_boot_stack_arm's
@@ -9462,7 +9507,9 @@ fn kernel_process_el1_preempt_consult(
     if (el1_preempt_window_admits(pid, frame_return_address(frame)) == false) {
         return PreemptCount::Open;
     }
-    let PreemptCount::Zero(proof) = preempt_count_zero_at(frame_ref_address(frame)) else {
+    let address: usize = frame_ref_address(frame);
+    // The frame in hand, on the stack that the tick interrupted.
+    let PreemptCount::Zero(proof) = unsafe { preempt_count_zero_at(address) } else {
         PreemptCount::Open => {
             el1_preempt_count_refused();
             return PreemptCount::Open;
@@ -13119,18 +13166,24 @@ private fn kernel_process_probe_blocks_to(
 
 // GitHub issue #638 stage 4: the tick path runs masked, so the probe
 // drives it from task context under an IRQ-masking guard.
+// Unsafe: as kernel_process_probe_tick_address.
 #[test_only]
-private fn kernel_process_probe_tick_masked(sp: usize) -> usize {
+private unsafe fn kernel_process_probe_tick_masked(sp: usize) -> usize !{unsafe} {
     let mask: IrqMaskGuard[0] = irq_mask_take();
-    let address: usize = kernel_process_probe_tick_address(sp);
+    // The caller's condition, passed on.
+    let address: usize = unsafe { kernel_process_probe_tick_address(sp) };
     irq_mask_give(mask);
     return address;
 }
 
 // The frame address a tick resumes, 1 when it leaves for idle instead.
-private fn kernel_process_probe_tick_address(sp: usize) -> usize
-        !{interrupt} {
-    let frame = frame_ref_from_el0_entry(sp, kernel_process_entry_generation());
+//
+// Unsafe: the caller shows that `sp` is a frame of the scheduler probes.
+private unsafe fn kernel_process_probe_tick_address(sp: usize) -> usize
+        !{interrupt, unsafe} {
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's condition, passed on.
+    let frame = unsafe { frame_ref_from_el0_entry(sp, generation) };
     let proof: PreemptCountZero = frame_user_count_zero(frame);
     let switched: TimerSwitch = kernel_process_timer_schedule(frame, proof);
     preempt_count_zero_end(proof);
@@ -13143,7 +13196,8 @@ private fn kernel_process_probe_tick_address(sp: usize) -> usize
         TimerSwitch::ToIdle => { 1 }
     };
     // The probe stands in for the exception return: no after_switch follows.
-    preempt_count_after_switch();
+    // The probe stands in for the arrival; no span of it is open.
+    unsafe { preempt_count_after_switch(); }
     return address;
 }
 
@@ -13174,12 +13228,8 @@ fn kernel_process_trace_block_wake_probe() -> bool !{unsafe} {
     kernel_process_execution_reset();
     kernel_process_trace_enable();
     process_test_evidence_set_uart_block_logged(true);
-    let parent_frame = frame_ref_from_el0_entry(
-        kernel_process_scheduler_probe_frame_a(),
-        kernel_process_entry_generation());
-    let child_frame = frame_ref_from_el0_entry(
-        kernel_process_scheduler_probe_frame_b(),
-        kernel_process_entry_generation());
+    let parent_frame = process_probe_el0_frame_a(kernel_process_entry_generation());
+    let child_frame = process_probe_el0_frame_b(kernel_process_entry_generation());
     let mut setup_ok: bool = false;
     // The boot context's pid, 0 since #831, and its first child's.
     let parent_pid: usize = kernel_process_current_pid();
@@ -13949,7 +13999,7 @@ private fn kernel_process_probe_trace_holds(wanted: usize) -> bool {
 }
 
 #[test_only]
-fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
+fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent, unsafe} {
     kernel_process_execution_reset();
     kernel_process_trace_enable();
     if (atomic_word_load(&scheduled_process_peer_dispatch_enabled) != 0) { return false; }
@@ -14024,8 +14074,8 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
                 }
             };
             let installed: bool = kernel_process_probe_installed(child_authority,
-                frame_ref_from_el0_entry(kernel_process_scheduler_probe_frame_a(), kernel_process_entry_generation()),
-                frame_ref_from_el0_entry(kernel_process_scheduler_probe_frame_b(), kernel_process_entry_generation()));
+                process_probe_el0_frame_a(kernel_process_entry_generation()),
+                process_probe_el0_frame_b(kernel_process_entry_generation()));
             if (unselectable == false || synthetic_child_peer_refused == false ||
                 child_pid != root_pid + 1 || installed == false) {
                 return false;
@@ -14056,26 +14106,30 @@ fn kernel_process_scheduler_probe() -> bool !{changes_witness_ProcessCurrent} {
     // really resumed rather than only chosen.
     let el1_frame: usize = kernel_process_el1_resume_probe_frame();
     if (el1_frame == 0) { return false; }
-    kernel_process_el1_resume_probe_fill(el1_frame);
+    // An aligned part of the child's own stack, which does not run now.
+    unsafe { kernel_process_el1_resume_probe_fill(el1_frame); }
     // GitHub issue #992: the parent's parked frame is a hand-made El1 one,
     // as a process preempted inside a syscall would leave, so the tick's
     // successor path must read its level and resume it as El1 -- and no
     // delivery may be aimed at it (scheduled_process_parked_frame would
     // fail-stop the boot here).
     kernel_process_scheduler_probe_frame_a_spsr(kernel_process_probe_tick_state());
-    let parent_sp: usize = kernel_process_probe_tick_masked(el1_frame);
+    // The frame just written, on the child's stack.
+    let parent_sp: usize = unsafe { kernel_process_probe_tick_masked(el1_frame) };
     kernel_process_scheduler_probe_frame_a_spsr(0);
     if (kernel_process_scheduler_probe_stack_arrive() == false ||
         kernel_process_scheduler_probe_stack_depart() == false) {
         return false;
     }
-    let child_sp: usize = kernel_process_probe_tick_masked(kernel_process_scheduler_probe_frame_a());
-    if (child_sp != el1_frame || kernel_process_el1_resume_probe_run(el1_frame) == false) {
+    let parent_address: usize = kernel_process_scheduler_probe_frame_a();
+    // The parent's stand-in frame, a static of the probes.
+    let child_sp: usize = unsafe { kernel_process_probe_tick_masked(parent_address) };
+    // The frame written above, on a stack that this CPU has departed.
+    if (child_sp != el1_frame || unsafe { kernel_process_el1_resume_probe_run(el1_frame) } == false) {
         return false;
     }
     kernel_process_request_reschedule();
-    let deferred_frame = frame_ref_from_el0_entry(
-        kernel_process_scheduler_probe_frame_b(), kernel_process_entry_generation());
+    let deferred_frame = process_probe_el0_frame_b(kernel_process_entry_generation());
     let deferred_parent_sp: usize = kernel_process_probe_deferred_address(deferred_frame);
     if (kernel_process_scheduler_probe_stack_depart() == false ||
         kernel_process_scheduler_probe_stack_arrive() == false) {
@@ -17013,9 +17067,10 @@ private fn kernel_process_ordinary_validate(
 
 private fn kernel_process_ordinary_complete(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
-        original: ProcessWaitIdentity, from_irq: usize) {
+        original: ProcessWaitIdentity, from_irq: usize) !{unsafe} {
     kernel_process_ordinary_validate(frame, original);
-    preempt_count_after_switch();
+    // The stack of this frame, checked just above, is the one that the switch landed on.
+    unsafe { preempt_count_after_switch(); }
     kernel_process_stack_switch_take(frame);
     if (from_irq != 0) { el1_preempt_irq_return_resume_note(); }
     enable_irq(); // The ordinary landing owns the IRQ mask.
@@ -17231,7 +17286,8 @@ fn trial_process_close_land_limited(
     let from_irq: usize = landing.from_irq;
     trial_process_close_landing_end(landing);
     kernel_process_ordinary_validate(frame, original);
-    preempt_count_after_switch();
+    // As in kernel_process_ordinary_complete.
+    unsafe { preempt_count_after_switch(); }
     kernel_process_ext2_drain_land(frame, from_irq);
     // The process runs again on this stack.
     return unsafe { view ProcessCurrent[process, ProcessState::Running] };
@@ -17474,7 +17530,7 @@ fn kernel_process_futex_wake(guard: borrow ProcessRunGuard[&scheduled_process_ru
 
 private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
         reason: ProcessWaitReason, trace_aux: usize) -> ProcessExt2Park
-        !{may_block, preserves_witness_ProcessCurrent} {
+        !{may_block, preserves_witness_ProcessCurrent, unsafe} {
     let ProcessCurrentRead::Running(task) = kernel_process_current_read() else {
         ProcessCurrentRead::Idle => { return ProcessExt2Park::NoOrdinaryStack; }
     };
@@ -17483,9 +17539,10 @@ private fn kernel_process_sleep_in_place(original: ProcessWaitIdentity,
     }
     let bottom: usize = kernel_stack_bottom(original.slot);
     if (bottom == 0) { return ProcessExt2Park::NoOrdinaryStack; }
-    let frame = frame_ref_from_el0_entry(
-        bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE,
-        task.generation);
+    let top: usize = bottom + KERNEL_PROCESS_STACK_SIZE - KERNEL_STACK_TOP_RESERVE - EXC_CONTEXT_SIZE;
+    // The frame of the syscall that the current process is in: its entry saved it
+    // at the top of the process's own stack.
+    let frame = unsafe { frame_ref_from_el0_entry(top, task.generation) };
     return kernel_process_ext2_limited_park(frame, original, reason, trace_aux);
 }
 
@@ -17530,7 +17587,8 @@ private fn kernel_process_ext2_limited_park(
     // The process is published Blocked, so nothing here is used until it resumes.
     let from_irq: usize = unsafe { ordinary_depart_idle(destination) };
     kernel_process_ordinary_validate(frame, original);
-    preempt_count_after_switch();
+    // This stack was left at ordinary_depart_idle and is resumed here.
+    unsafe { preempt_count_after_switch(); }
     kernel_process_ext2_drain_land(frame, from_irq);
     if (watched) {
         preempt_off (cpu) {

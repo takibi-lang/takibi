@@ -754,9 +754,10 @@ private fn tcp_frame_pool_lock(pool: &RegionPool(NetFrame) @ frames)
     return region_pool_lock(pool);
 }
 
-private fn tcp_frame_pool_unlock(guard: sink RegionPoolGuard(NetFrame)[frames]) {
+private fn tcp_frame_pool_unlock(guard: sink RegionPoolGuard(NetFrame)[frames]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 #[test_only]
@@ -1180,9 +1181,11 @@ fn tcp_frame_missing() {
     tcp_absent_fallback_note();
 }
 
-fn tcp_connection_owner_new(pin: sink RegionPin(TcpConnection)[p, k])
+// Unsafe: the caller shows that it has just taken the lock of the connection that
+// `pin` holds, and that no other owner of it lives.
+unsafe fn tcp_connection_owner_new(pin: sink RegionPin(TcpConnection)[p, k])
         -> TcpConnectionOwner[p, k] !{unsafe, lock_guard_30_connection} {
-    // Its callers took the lock of the connection that they pinned.
+    // The caller's condition.
     let mut owner: TcpConnectionOwner[p, k] = unsafe { { pin } };
     return owner;
 }
@@ -1629,7 +1632,8 @@ private fn tcp_connection_open_slot(pool: &RegionPool(TcpConnection) @ conns,
     if (task_mutex_trylock(&region_pin_record(pin).lock) == false) {
         task_mutex_acquire(&region_pin_record(pin).lock);
     }
-    return TcpConnectionAllocResult::Allocated(tcp_connection_owner_new(pin));
+    // Its lock was taken just above.
+    return TcpConnectionAllocResult::Allocated(unsafe { tcp_connection_owner_new(pin) });
 }
 
 fn tcp_connection_slot(owner: borrow TcpConnectionOwner[p, connection]) -> usize {
@@ -1694,7 +1698,8 @@ fn tcp_connection_take(slot_value: usize, generation: usize)
         tcp_connection_unpin(pin);
         return TcpConnectionTakeResult::Missing;
     }
-    return TcpConnectionTakeResult::Ready(tcp_connection_owner_new(pin));
+    // Its lock was taken just above.
+    return TcpConnectionTakeResult::Ready(unsafe { tcp_connection_owner_new(pin) });
 }
 
 must_use variant TcpConnectionPinnedTry[pool: addr, connection: usize] {
@@ -1714,7 +1719,8 @@ private fn tcp_connection_try_take_pinned(pin: sink RegionPin(TcpConnection)[p, 
         tcp_connection_unpin(pin);
         return TcpConnectionPinnedTry::Missing;
     }
-    return TcpConnectionPinnedTry::Ready(tcp_connection_owner_new(pin));
+    // Its lock was taken just above.
+    return TcpConnectionPinnedTry::Ready(unsafe { tcp_connection_owner_new(pin) });
 }
 
 must_use variant TcpConnectionFirstTry {
@@ -1948,9 +1954,10 @@ private fn pin_sharing_lock() -> RegionPoolGuard(PinSharingCell)[&pin_sharing_po
 }
 
 #[test_only]
-private fn pin_sharing_unlock(guard: sink RegionPoolGuard(PinSharingCell)[&pin_sharing_pool]) {
+private fn pin_sharing_unlock(guard: sink RegionPoolGuard(PinSharingCell)[&pin_sharing_pool]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 #[test_only]
@@ -2351,9 +2358,10 @@ private fn tcp_retx_pool_lock(pool: &RegionPool(RetxEntry) @ entries)
     return region_pool_lock(pool);
 }
 
-private fn tcp_retx_pool_unlock(guard: sink RegionPoolGuard(RetxEntry)[entries]) {
+private fn tcp_retx_pool_unlock(guard: sink RegionPoolGuard(RetxEntry)[entries]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 #[test_only]

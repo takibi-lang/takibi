@@ -154,7 +154,8 @@ private fn schedule_probe_cycle(handle: ProcessHandle) !{unsafe} {
         }
         process_run_unlock(guard);
     } else {
-        let forged = process_run_guard_forge_unlocked();
+        // Not true: this phase shows what happens without the lock.
+        let forged = unsafe { process_run_guard_forge_unlocked() };
         schedule_probe_claim(forged, handle);
         process_run_guard_discard_unlocked(forged);
     }

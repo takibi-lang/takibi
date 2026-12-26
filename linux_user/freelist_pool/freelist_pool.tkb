@@ -105,7 +105,7 @@ fn check_generation_exhaustion() {
     uart_puts("\n");
 }
 
-fn app_main() {
+fn app_main() !{unsafe} {
     let mut pool: FreelistCore(POOL_COUNT);
     zero_fill(&pool);
     freelist_core_init(&pool);
@@ -279,8 +279,11 @@ fn app_main() {
     // "live" from this test's perspective -- the exact aliasing shape that
     // reached real RPi5 hardware in issue #207, reproduced here in
     // milliseconds instead of a multi-hour hardware bisection.
-    let dup: exists sd: usize. FreelistOwner[sd] = freelist_owner_new(
-        freelist_owner_index(c), freelist_owner_generation(c));
+    let c_index: usize = freelist_owner_index(c);
+    let c_generation: usize = freelist_owner_generation(c);
+    // A second owner of the same slot, to see what the pool then does.
+    let dup: exists sd: usize. FreelistOwner[sd] =
+        unsafe { freelist_owner_new(c_index, c_generation) };
     freelist_core_remove(&pool, dup);
     let aliased: exists se: usize. FreelistOwner[se] = match freelist_core_insert(&pool) {
         FreelistPopResult::Empty => {

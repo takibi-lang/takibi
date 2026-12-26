@@ -467,12 +467,14 @@ const KERNEL_STACK_SHIFT: usize = 14;
 // Only the first breakpoint's frame is kept (#1894): the runner's
 // double-breakpoint control traps again at the next word and must still
 // reach the trap-count FAIL line.
-fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
+// Unsafe: only trap.tkb calls it, with that frame.
+unsafe fn riscv_trap_breakpoint_frame(frame_sp: usize) !{unsafe} {
     if (atomic_word_load(&riscv_trap_breakpoints) != 1) {
         return;
     }
     atomic_word_store(&breakpoint_live_state, csrr_sstatus());
-    match frame_ref_from_entry(frame_sp, 0) {
+    // The frame of the trap that this hook runs in.
+    match unsafe { frame_ref_from_entry(frame_sp, 0) } {
         LeveledFrame::El1(frame) => {
             atomic_word_store(&breakpoint_frame_pointer, frame_interrupted_frame_pointer(frame));
             atomic_word_store(&breakpoint_return_address, frame_return_address(frame));

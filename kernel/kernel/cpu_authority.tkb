@@ -98,9 +98,12 @@ inline fn cpu_here_index(cpu: CpuHere) -> {0..<KERNEL_MAX_CORES as usize} borrow
 // reviewed exception_evidence.tkb entries (allowed_callers.tsv).
 // Exception entries already exclude migration and must not change a damaged
 // stack's preempt count or consult TPIDR_EL1 while reporting its failure.
-private(arch) inline fn exception_cpu_here() -> CpuHere !{unsafe} {
+//
+// Unsafe: the caller shows that it runs in an exception that cannot migrate before
+// it is done with the CpuHere.
+private(arch) inline unsafe fn exception_cpu_here() -> CpuHere !{unsafe} {
     let index: {0..<KERNEL_MAX_CORES as usize} = cpu_id();
-    // An exception entry does not migrate; see above for who may call.
+    // The caller's condition, and the CPU that this reads.
     let mut cpu: CpuHere = unsafe { { index } };
     return cpu;
 }
@@ -109,7 +112,9 @@ private(arch) inline fn exception_cpu_here() -> CpuHere !{unsafe} {
 // bounds checks. The ordinary interrupt cannot migrate before its same-frame
 // return; a nested debugger stop resumes this interrupt on the same core.
 // The build confines this mint and the sampled handler to their IRQ callers.
-private(prof) inline fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{unsafe, interrupt} {
+//
+// Unsafe: the caller shows that it is that handler and that `index` is its CPU.
+private(prof) inline unsafe fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{unsafe, interrupt} {
     // The interrupt that calls this returns on the CPU that it sampled.
     let mut cpu: CpuHere = unsafe { { index } };
     return cpu;
@@ -117,7 +122,10 @@ private(prof) inline fn pmu_sample_cpu_here(index: {0..<KERNEL_MAX_CORES as usiz
 
 // The standing IRQ-off hooks run between a reviewed mask and restore.
 // Reuse the same refined CPU sample as the profiling path.
-private(prof) inline fn irqsoff_masked_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{unsafe} {
+//
+// Unsafe: the caller shows that interrupts stay masked while it uses the CpuHere,
+// and that `index` is its CPU.
+private(prof) inline unsafe fn irqsoff_masked_cpu_here(index: {0..<KERNEL_MAX_CORES as usize}) -> CpuHere !{unsafe} {
     // Its callers have interrupts masked.
     let mut cpu: CpuHere = unsafe { { index } };
     return cpu;
@@ -202,7 +210,9 @@ inline fn preempt_lock_raise() {
     preempt_count_raise();
 }
 
-inline fn preempt_lock_lower() {
+// Unsafe: the caller shows that a preempt_lock_raise of its own is still open,
+// and has released the lock that it covers.
+inline unsafe fn preempt_lock_lower() {
     preempt_off_exit();
 }
 
@@ -264,7 +274,9 @@ inline fn preempt_span_resume(span: sink PreemptOff[0]) {
 // (SyscallAction::CloneChild) takes the span back: a value crossing assembly
 // loses its type (DECISIONS 2026-10-25), so the count stood in for the token.
 // Trusted: the hop always arrives here; it stops when no span is open.
-inline fn preempt_span_adopt() -> PreemptOff[0] {
+//
+// Unsafe: only the function that such a hop branches to calls it, once.
+inline unsafe fn preempt_span_adopt() -> PreemptOff[0] {
     if (KERNEL_PREEMPT_ASSERTS != 0 && preempt_count_here() != 1) {
         kernel_invariant_stop();
     }
@@ -277,7 +289,10 @@ inline fn preempt_span_adopt() -> PreemptOff[0] {
 // resumes runs at count zero by construction (only a zero count is ever
 // switched away from), so the count of the stack it now stands on is reset:
 // that stack kept whatever count it had when it was left, a span's included.
-fn preempt_count_after_switch() !{unsafe} {
+//
+// Unsafe: the caller shows that it has just arrived on this stack, or stands in
+// for that arrival, so that no span or region of the stack is open.
+unsafe fn preempt_count_after_switch() !{unsafe} {
     // The caller has just arrived on this stack, so no region or span is open.
     unsafe { preempt_count_reset(); }
 }
@@ -292,7 +307,10 @@ linear struct IdleStackClean[unit: usize] {
 }
 
 // Reset the idle stack's count and say so: the only way to an idle loop.
-fn preempt_count_idle_reset() -> IdleStackClean[0] !{unsafe} {
+//
+// Unsafe: the caller shows that it enters the idle loop from here and that nothing
+// else is live on this stack.
+unsafe fn preempt_count_idle_reset() -> IdleStackClean[0] !{unsafe} {
     // An idle entry starts the idle stack anew, so nothing on it is open.
     unsafe { preempt_count_reset(); }
     let mut clean: IdleStackClean[0] = { 1 };
@@ -338,7 +356,9 @@ must_use variant PreemptCount {
 // no region and no span open. Masked, in the handler, so the answer cannot
 // move under it. The caller passes the address of a live kernel frame, whose
 // stack run holds the word that is read.
-fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt, unsafe} {
+//
+// Unsafe: the caller shows that `frame_sp` is a live frame on a kernel stack.
+unsafe fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt, unsafe} {
     if (unsafe { preempt_count_at(frame_sp) } != 0) { return PreemptCount::Open; }
     // The count was read as zero.
     return PreemptCount::Zero(unsafe { view PreemptCountZero });
@@ -347,7 +367,9 @@ fn preempt_count_zero_at(frame_sp: usize) -> PreemptCount !{interrupt, unsafe} {
 // The interrupted code was the user's, which opens no region of the kernel.
 // Its one caller takes a frame whose level was read from the saved status word
 // (frame_level in kernel/arch/@/kernel/frame_ref.tkb).
-inline fn preempt_count_zero_of_user() -> PreemptCountZero !{unsafe} {
+//
+// Unsafe: the caller shows that the frame it interrupted returns to the user.
+inline unsafe fn preempt_count_zero_of_user() -> PreemptCountZero !{unsafe} {
     // User code opens no region.
     return unsafe { view PreemptCountZero };
 }
@@ -355,7 +377,10 @@ inline fn preempt_count_zero_of_user() -> PreemptCountZero !{unsafe} {
 // The return hook of an interrupt whose tick switched takes the proof back: a
 // value that crosses assembly loses its type. Its one caller has found the
 // frame that this CPU's tick noted (el1_preempt_switch_take).
-inline fn preempt_count_zero_adopt() -> PreemptCountZero !{unsafe} {
+//
+// Unsafe: the caller shows that this CPU's tick gave up the proof for the frame in
+// hand, and takes it once.
+inline unsafe fn preempt_count_zero_adopt() -> PreemptCountZero !{unsafe} {
     // The caller took this proof out of the frame that the tick noted.
     return unsafe { view PreemptCountZero };
 }

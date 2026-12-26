@@ -85,10 +85,17 @@ private fn user_copy_fault_is_ours(cause: usize, address: usize, at: usize) -> b
 
 // A synchronous trap. From S it is a kernel fault, but for a user copy's;
 // from U the frame that comes back is a page fault's, resolved.
-fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
+//
+// Unsafe, with riscv_trap_interrupt: only the trap entry calls them, with the
+// frame that it saved and returns through.
+unsafe fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     let mut next: usize = frame_sp;
-    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
-        LeveledFrame::El0(frame) => { next = riscv_user_sync(frame_sp); }
+    // The caller's frame, of the process that this hart runs.
+    match unsafe { frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) } {
+        LeveledFrame::El0(frame) => {
+            // The same frame, from U.
+            next = unsafe { riscv_user_sync(frame_sp) };
+        }
         LeveledFrame::El1(frame) => {
             let cause: usize = frame_scause(frame);
             let at: usize = frame_sepc(frame);
@@ -119,8 +126,9 @@ exception_restore riscv_irq_el1_resume {
 }
 
 // Only an interrupt from S whose frame goes on returns to the entry.
-fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
-    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+unsafe fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
+    // The caller's frame, of the process that this hart runs.
+    match unsafe { frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) } {
         LeveledFrame::El0(frame) => { riscv_interrupt_leave(riscv_trap_interrupt_serve(frame)); }
         LeveledFrame::El1(frame) => { riscv_interrupt_leave(riscv_trap_interrupt_serve(frame)); }
     }
@@ -154,7 +162,9 @@ private fn riscv_timer_interrupt(frame: sink FrameRef[process, level])
     let switch: TimerSwitch = kernel_tick(frame);
     workload_profile_irq_exit();
     irq_nest_close(interrupted);
-    return kernel_timer_tick_leave(switch);
+    // This tick's own answer; the rearm in timer_irq_handler withdrew the
+    // interrupt.
+    return unsafe { kernel_timer_tick_leave(switch) };
 }
 
 private fn riscv_trap_interrupt_serve(frame: sink FrameRef[process, level])

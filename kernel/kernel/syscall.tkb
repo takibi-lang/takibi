@@ -7730,12 +7730,15 @@ struct SyscallBlockRewound { done: bool; }
 
 // The blocker that applies. A separate function because BlockSwitch holds a
 // linear span and so cannot be assigned over a default (#1323).
-private fn kernel_syscall_block_choose(
+//
+// Unsafe: as kernel_syscall_block_return.
+private unsafe fn kernel_syscall_block_choose(
         current_authority: ProcessCurrent[process, ProcessState::Running],
         frame_sp: usize,
         reason: ProcessWaitReason, rewound: &mut SyscallBlockRewound) -> BlockSwitch !{unsafe} {
-    let frame =
-        frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation());
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's condition, passed on.
+    let frame = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
     if (reason ==
             ProcessWaitReason::ChildExit) {
         return kernel_process_block_wait4(current_authority, frame);
@@ -7845,15 +7848,19 @@ private fn kernel_syscall_block_choose(
     }
 }
 
-fn kernel_syscall_block_return(frame_sp: usize) !{unsafe} {
+// Unsafe: only the syscall entry calls it, as the last thing on this stack, with
+// the frame that it saved.
+unsafe fn kernel_syscall_block_return(frame_sp: usize) !{unsafe} {
     let ProcessRunningHere::Running(current_authority) = process_running_here() else {
         ProcessRunningHere::Idle => { kernel_invariant_stop(); return; }
     };
-    let frame =
-        frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation());
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's condition, passed on.
+    let frame = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
     let mut rewound: SyscallBlockRewound = { false };
     let reason: ProcessWaitReason = kernel_process_current_pending_block_reason(current_authority);
-    let switch: BlockSwitch = kernel_syscall_block_choose(current_authority, frame_sp, reason, &rewound);
+    // The caller's condition, passed on.
+    let switch: BlockSwitch = unsafe { kernel_syscall_block_choose(current_authority, frame_sp, reason, &rewound) };
     match switch {
         // GitHub issue #583: published Blocked with no successor; leave its
         // stack for this CPU's idle context.
@@ -7918,10 +7925,14 @@ fn kernel_syscall_block_return(frame_sp: usize) !{unsafe} {
 // branches to the .Lsyscall_resume label with x7=0 after installing the new
 // child frame, so the child's syscall-return-scheduling check is not
 // skipped just because it arrived via clone rather than an ordinary return.
-fn kernel_syscall_resume_return(frame_sp: usize, value: usize) {
-    kernel_syscall_resume_tail(
-        frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation()),
-        value, preempt_span_begin());
+//
+// Unsafe: only the syscall entry calls it, as the last thing on this stack, with
+// the frame that it saved.
+unsafe fn kernel_syscall_resume_return(frame_sp: usize, value: usize) !{unsafe} {
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's condition, passed on.
+    let frame = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
+    kernel_syscall_resume_tail(frame, value, preempt_span_begin());
 }
 
 // The syscall return holds a span from here to its resume (#1323): a frame in
@@ -7997,18 +8008,26 @@ private inline fn kernel_syscall_require_clone_frames(
 
 // Action 3 (.Lsyscall_clone_child) copies one frame after the run lock has
 // been released, then uses the ordinary child resume tail.
-fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: usize)
+//
+// Unsafe: only the syscall entry calls it, as the last thing on this stack, with
+// the frame that it saved.
+unsafe fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: usize)
         !{unsafe} {
-    let span = preempt_span_adopt();
+    // The syscall entry branched here with the span of the dispatch open.
+    let span = unsafe { preempt_span_adopt() };
     let mut inputs: CloneFrameInputs = kernel_syscall_require_clone_frames(span, parent_frame_sp);
     let parent_generation: usize = inputs.parent_generation;
     let child_generation: usize = inputs.child_generation;
-    let parent_frame = frame_ref_from_el0_entry(parent_frame_sp, parent_generation);
+    // The caller's frame, which the inputs above were read for.
+    let parent_frame = unsafe { frame_ref_from_el0_entry(parent_frame_sp, parent_generation) };
     let flags: usize = frame_syscall_argument(parent_frame, 0);
     // The suspended parent observes clone() == child PID when selected.
     // The copied child's X0 is overwritten to 0 by the resume tail.
     el0_context_set_x0(parent_frame, child_pid);
-    let child_frame = frame_ref_fresh(inputs.child_top - EXC_CONTEXT_SIZE, child_generation);
+    let child_sp: usize = inputs.child_top - EXC_CONTEXT_SIZE;
+    // The top of the child's own stack, which has never run; the copy below
+    // writes the frame whole.
+    let child_frame = unsafe { frame_ref_fresh(child_sp, child_generation) };
     kernel_syscall_copy_clone_frames(span, parent_generation, child_generation,
                                     parent_frame, child_frame);
     // GitHub issue #2258: clone's second argument, not 0, is the child's
@@ -8274,7 +8293,10 @@ fn kernel_syscall_clone_parent_action(switch: sink ExitSwitch)
 // `parent_sp` is the assembly's encoding of an ExitSwitch: the successor's
 // frame, or 0 for "nothing admitted, idle" (see
 // kernel_syscall_clone_parent_action, the one place that encodes it).
-fn kernel_syscall_clone_parent_return(parent_sp: usize) !{unsafe} {
+//
+// Unsafe: the caller shows that `parent_sp` is what the exit of the current process
+// answered, and leaves this stack for good.
+unsafe fn kernel_syscall_clone_parent_return(parent_sp: usize) !{unsafe} {
     kernel_process_child_exec_reap();
     if (parent_sp == 0) {
         // The process exited and no successor was admitted, so nobody uses this
@@ -8283,8 +8305,12 @@ fn kernel_syscall_clone_parent_return(parent_sp: usize) !{unsafe} {
     }
     workload_profile_el0_enter();
     // GitHub issue #992: the frame ExitSwitch named, of whichever level.
-    frame_any_resume(frame_leveled_any(
-        frame_ref_from_entry(parent_sp, kernel_process_entry_generation())));
+    let generation: usize = kernel_process_entry_generation();
+    // The saved frame of the successor, which the exit gave this CPU.
+    let successor = unsafe { frame_ref_from_entry(parent_sp, generation) };
+    let next: AnyFrame = frame_leveled_any(successor);
+    // The exit made the successor current and its root active.
+    unsafe { frame_any_resume(next); }
 }
 
 // GitHub issue #9: peer-safety. Since #583 a syscall runs where it is
@@ -10505,12 +10531,18 @@ fn kernel_net_retransmit_pass() !{may_block, unsafe} {
 // kernel_process_stack_switch_complete resets it. scripts/buildcheck_kernel_asm_invariants.py checks
 // that this function sets DAIF.I again after the pass and before it
 // returns.
-fn kernel_irq_return_complete(frame_sp: usize) !{unsafe} {
-    kernel_process_stack_switch_complete(frame_sp);
+//
+// Unsafe: only the interrupt return calls it, with the frame that it is about to
+// resume, on the stack of that frame.
+unsafe fn kernel_irq_return_complete(frame_sp: usize) !{unsafe} {
+    // The caller's condition, passed on.
+    unsafe { kernel_process_stack_switch_complete(frame_sp); }
     // GitHub issue #992: only a return to EL0 runs the pass; an El1 frame
     // resumes a kernel path that was preempted, which may hold what the pass
     // would take.
-    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+    let generation: usize = kernel_process_entry_generation();
+    // The same frame; the call above is done with it.
+    match unsafe { frame_ref_from_entry(frame_sp, generation) } {
         LeveledFrame::El1(kernel_frame) => {
             el1_preempt_irq_return_resume_note();
             return;
@@ -10532,17 +10564,24 @@ fn kernel_irq_return_complete(frame_sp: usize) !{unsafe} {
 // held (a count, the stack), so it does nothing unless this entry's tick
 // switched. Then it is a switch like any other: the outgoing stack is released
 // here, and the incoming frame gets what el0_irq_entry's return gives it.
-fn kernel_irq_el1_return_complete(frame_sp: usize) !{unsafe} {
+//
+// Unsafe: as kernel_irq_return_complete.
+unsafe fn kernel_irq_el1_return_complete(frame_sp: usize) !{unsafe} {
     match el1_preempt_switch_take(frame_sp) {
         PreemptCount::Open => {}
-        PreemptCount::Zero(proof) => { kernel_irq_el1_switched_complete(proof, frame_sp); }
+        PreemptCount::Zero(proof) => {
+            // The caller's condition, passed on.
+            unsafe { kernel_irq_el1_switched_complete(proof, frame_sp); }
+        }
     }
 }
 
-private inline fn kernel_irq_el1_switched_complete(proof: sink PreemptCountZero,
+// Unsafe: as kernel_irq_return_complete.
+private inline unsafe fn kernel_irq_el1_switched_complete(proof: sink PreemptCountZero,
                                                    frame_sp: usize) !{unsafe} {
     preempt_count_zero_end(proof);
-    kernel_irq_return_complete(frame_sp);
+    // The caller's condition, passed on.
+    unsafe { kernel_irq_return_complete(frame_sp); }
 }
 
 // GitHub issue #949: end the current process from the return hook. Once
@@ -10568,7 +10607,8 @@ private fn signal_return_exit_action(frame: borrow FrameRef[process, ExceptionLe
         action: SyscallAction) !{unsafe} {
     match action {
         SyscallAction::CloneParent(parent_sp) => {
-            kernel_syscall_clone_parent_return(parent_sp);
+            // What the exit answered; nothing runs on this stack again.
+            unsafe { kernel_syscall_clone_parent_return(parent_sp); }
         }
         SyscallAction::Exit(code) => { kernel_syscall_init_exit(code); }
         SyscallAction::Unreachable => {}
@@ -10717,7 +10757,10 @@ private inline fn syscall_argument_one(number: usize, x1: usize, x2: usize)
 
 // `frame_sp` is the EL0 frame this syscall entered on, for a signal frame
 // (GitHub issue #627); 0 from an in-kernel probe, which has none.
-fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
+//
+// Unsafe: `frame_sp` is 0, or the caller is the syscall entry and it is the frame
+// that the entry saved.
+unsafe fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
                            x2: usize, x3: usize, x4: usize, frame_sp: usize)
         -> (usize, usize) !{unsafe} {
     // GitHub issues #1563 and #1663: the arch's number, mapped to the
@@ -10741,11 +10784,12 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
                 // special case outlived the peers' Migrate action (#1682).
                 kernel_process_reschedule_if_excluded_here();
             }
-            maybe_frame_from_entry(0, kernel_process_entry_generation())
+            MaybeFrame::NoFrame
         }
         _ => {
             let generation: usize = kernel_process_entry_generation();
-            let original = frame_ref_from_el0_entry(frame_sp, generation);
+            // The caller's frame.
+            let original = unsafe { frame_ref_from_el0_entry(frame_sp, generation) };
             let admitted: MaybeFrame = match is_syscall as usize {
                 1 => {
                     let checked: MaybeFrame = match kernel_process_syscall_migration_prepare(generation) {
@@ -10805,6 +10849,15 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
     return (action_code, action_value);
 }
 
+// A syscall of a boot probe, which has no saved frame.
+#[test_only]
+inline fn kernel_syscall_dispatch_probe(number: usize, x0: usize, x1: usize,
+                                        x2: usize, x3: usize, x4: usize)
+        -> (usize, usize) !{unsafe} {
+    // No frame.
+    return unsafe { kernel_syscall_dispatch(SYSCALL_TRAP_ESR, number, x0, x1, x2, x3, x4, 0) };
+}
+
 // GitHub issue #1373: user_entry.S's answer to a lower-EL synchronous
 // exception that is neither a syscall nor a data abort the kernel resolved
 // (stack growth, COW, an mmap region's first touch). The faulting process
@@ -10812,7 +10865,9 @@ fn kernel_syscall_dispatch(esr: usize, raw_number: usize, x0: usize, x1: usize,
 // Linux forces it (force_sig_fault), and running a handler is #946's.
 // The pair is kernel_syscall_dispatch's, for the same action table; with no
 // process running here, or for PID 1 (below), it is (0, 0), the fail-stop.
-fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize, frame_sp: usize)
+//
+// Unsafe: only the EL0 fault entry calls it, with the frame that it saved.
+unsafe fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize, frame_sp: usize)
         -> (usize, usize) !{unsafe} {
     kernel_activity_set(KernelActivity::Syscall);
     // GitHub issue #1843: a fault, not a syscall; the oops says none.
@@ -10831,7 +10886,9 @@ fn kernel_el0_fault_dispatch(esr: usize, fault_address: usize, frame_sp: usize)
         process_current_end(current_authority);
         return (0, 0);
     }
-    match frame_ref_from_entry(frame_sp, kernel_process_entry_generation()) {
+    let generation: usize = kernel_process_entry_generation();
+    // The caller's condition, passed on.
+    match unsafe { frame_ref_from_entry(frame_sp, generation) } {
         LeveledFrame::El0(frame) => {
             signal_return_exit(current_authority, frame, process_end_signaled(signal));
         }
@@ -15249,8 +15306,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
     if (total < 8) { ok = false; }
     else if (ok) {
         // read(fd, address, 8)
-        let (first_action, first_value) = kernel_syscall_dispatch(
-            SYSCALL_TRAP_ESR, 63, fd, address, 8, 0, 0, 0);
+        let (first_action, first_value) = kernel_syscall_dispatch_probe(63, fd, address, 8, 0, 0);
         let after_first: usize = address_space_pte_read(root, probe_index);
         if (first_action == 1 && first_value == 8) {
             if (kernel_syscall_file_offset(fd) == 8 &&
@@ -15264,8 +15320,7 @@ fn kernel_syscall_cow_read_probe() -> SyscallCowReadReport !{unsafe} {
                    after_first == address_space_pte_cow_value(
                        shared_physical | user_protection_pte_flags(UserProtection::RwXn)) &&
                    page_mapping_refcount_physical(shared_physical) == 2) {
-            let (retry_action, retry_value) = kernel_syscall_dispatch(
-                SYSCALL_TRAP_ESR, 63, fd, address, 8, 0, 0, 0);
+            let (retry_action, retry_value) = kernel_syscall_dispatch_probe(63, fd, address, 8, 0, 0);
             if (retry_action == 1 && retry_value == 8 &&
                 kernel_syscall_file_offset(fd) == 8 &&
                 user_probe_boot_read_matches(address, expected[0..<8])) {

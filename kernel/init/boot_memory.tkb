@@ -25,7 +25,8 @@ use "kernel/mm/page.tkb";
 fn kernel_boot_memory_apply() !{logs, unsafe} {
     match platform_memory_detect() {
         PlatformMemoryResult::Detected(detected) => {
-            match page_allocator_apply_memory(detected) {
+            // Boot runs on one CPU, and only page tables were allocated yet.
+            match unsafe { page_allocator_apply_memory(detected) } {
                 PageAllocatorMemoryResult::Invalid => {
                     kernel_boot_log("memory: usable regions exclude bootstrap page tables; halting\n");
                     while (true) { }

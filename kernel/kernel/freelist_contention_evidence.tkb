@@ -284,7 +284,8 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
             }
         }
     } else {
-        let unlocked = locked_cell_take_unlocked(&freelist_probe);
+        // Not true: this phase shows what happens without the lock.
+        let unlocked = unsafe { locked_cell_take_unlocked(&freelist_probe) };
         let chain = locked_cell_record_unlocked(unlocked, &freelist_probe);
         let core: &mut FreelistCore(FREELIST_CONTENTION_SLOTS) = &chain.core;
         match freelist_core_insert_probe_begin(core) {
@@ -304,7 +305,8 @@ private fn freelist_probe_cycle(cpu: usize, sequence: usize)
                         freelist_core_insert_probe_cancel(pending);
                     }
                     FreelistProbeRendezvousResult::Met => {
-                        let popped = freelist_core_insert_probe_commit(core, pending);
+                        // Not true: the other CPU read the same head. This is what the phase shows.
+                        let popped = unsafe { freelist_core_insert_probe_commit(core, pending) };
                         taken = freelist_probe_record_pop(core, popped, cpu, sequence);
                     }
                 }

@@ -57,8 +57,7 @@ fn syscall_vectored_prefix_wait_probe(address: usize, slot: usize,
             value
         }
     };
-    let (action, count) = kernel_syscall_dispatch(
-        SYSCALL_TRAP_ESR, AARCH64_NR_READV, 1, address, 2, 0, 0, 0);
+    let (action, count) = kernel_syscall_dispatch_probe(AARCH64_NR_READV, 1, address, 2, 0, 0);
     let after_wait: ProcessWaitReason = match process_running_here() {
         ProcessRunningHere::Idle => { ProcessWaitReason::None }
         ProcessRunningHere::Running(current_authority) => {
@@ -144,8 +143,7 @@ fn syscall_vectored_connected_read_probe(address: usize) -> bool !{unsafe} {
                 }
             }
             process_current_end(probe_current);
-            let (read_action, read_count) = kernel_syscall_dispatch(
-                SYSCALL_TRAP_ESR, AARCH64_NR_READV, 1, address, 2, 0, 0, 0);
+            let (read_action, read_count) = kernel_syscall_dispatch_probe(AARCH64_NR_READV, 1, address, 2, 0, 0);
             if (read_action != 1 || read_count != 2) { ok = false; }
             let ProcessRunningHere::Running(probe_current) = process_running_here() else {
         ProcessRunningHere::Idle => { return false; }
@@ -245,19 +243,16 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
             }
 
             // mmap: PROT_EXEC is always rejected.
-            let (action1, value1) = kernel_syscall_dispatch(
-                SYSCALL_TRAP_ESR, 222, 0, 4096, 0x4, 0x22,
-                ~(0 as usize), 0);
+            let (action1, value1) = kernel_syscall_dispatch_probe(222, 0, 4096, 0x4, 0x22,
+                ~(0 as usize));
             if (action1 != 1 || value1 != LINUX_EINVAL) { ok = false; }
 
             // mmap: a real fd (file-backed) is always rejected.
-            let (action2, value2) = kernel_syscall_dispatch(
-                SYSCALL_TRAP_ESR, 222, 0, 4096, 0x3, 0x22, 3, 0);
+            let (action2, value2) = kernel_syscall_dispatch_probe(222, 0, 4096, 0x3, 0x22, 3);
             if (action2 != 1 || value2 != LINUX_EINVAL) { ok = false; }
 
             // rt_sigaction: signum 0 is rejected.
-            let (action3, value3) = kernel_syscall_dispatch(
-                SYSCALL_TRAP_ESR, 134, 0, 0, 0, 0, 0, 0);
+            let (action3, value3) = kernel_syscall_dispatch_probe(134, 0, 0, 0, 0, 0);
             if (action3 != 1 || value3 != LINUX_EINVAL) { ok = false; }
 
             // rt_sigaction: a non-null oldact is zero-filled, not left as
@@ -275,8 +270,7 @@ fn kernel_syscall_subset_probe() -> bool !{unsafe} {
                 }
             }
             process_current_end(probe_current);
-            let (action4, value4) = kernel_syscall_dispatch(
-                SYSCALL_TRAP_ESR, 134, 1, 0, oldact_va, 0, 0, 0);
+            let (action4, value4) = kernel_syscall_dispatch_probe(134, 1, 0, oldact_va, 0, 0);
             if (action4 != 1 || value4 != 0) { ok = false; }
             let ProcessRunningHere::Running(probe_current) = process_running_here() else {
         ProcessRunningHere::Idle => { return false; }

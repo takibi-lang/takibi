@@ -22,7 +22,10 @@ let run ~functions ~key_of ~target ~write_footprint ~struct_fields ~record_trans
        {desc=Ast.Expr {desc=Ast.Assign (new_head,{desc=Ast.Index (links,read_index);_});_};_};
        ({desc=Ast.Let (false,_,_,Some generation_read,_);_} as gen_capture);
        {desc=Ast.Expr {desc=Ast.Assign (generation_write,({desc=Ast.Call (_,[gen_arg]);_} as next_gen));_};_};
-       {desc=Ast.Return (Some {desc=Ast.VariantCtor (success_v,success_c,({desc=Ast.Call (_,owner_args);_} as owner));_});_}
+       {desc=Ast.Return (Some {desc=Ast.VariantCtor (success_v,success_c,
+          (({desc=Ast.Call (_,owner_args);_} as owner)
+          (* The constructor may be an `unsafe fn` (#2137); the mark changes no value. *)
+          | {desc=Ast.Unsafe ({desc=Ast.Call (_,owner_args);_} as owner);_}));_});_}
       ],[]);_};
      {desc=Ast.Return (Some {desc=Ast.EnumVariant (empty_v,empty_c);_});_}]
     when defines capture head && same head read_index && same_field old_head new_head

@@ -155,7 +155,7 @@ inline fn locked_cell_record(T: type, g: borrow LockedCellGuard[id],
 
 // A guard without the lock, for the windows that cannot take it: the
 // single-core MMU-off boot (no AArch64 exclusives) and a stopped-world
-// reporter (the holder may be the failed CPU). `unsafe`, because the
+// reporter (the holder may be the failed CPU). An `unsafe fn` makes one, because the
 // exclusion is the boot order or the stopped world, not the lock.
 //
 // GitHub issue #2227: a type of its own, because it masks no interrupt: an
@@ -166,7 +166,10 @@ private linear struct LockedCellUnlocked[cell: addr] guards(LockedCell.lock) {
     private unit: usize;
 }
 
-inline fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
+// Unsafe: the caller shows that no other CPU or handler uses the cell while the
+// guard lives, or that it only reads values that it prints, in a kernel that is
+// stopping.
+inline unsafe fn locked_cell_take_unlocked(T: type, cell: &LockedCell(T) @ id)
         -> LockedCellUnlocked[id] !{unsafe} {
     // The caller excludes every other user of the cell; see above.
     let mut g: LockedCellUnlocked[id] = unsafe { { 0 } };
@@ -247,17 +250,23 @@ fn guarded_field_give(g: sink GuardedFieldGuard[id], m: &TaskMutex @ id) {
 // Unlocked value copies retain the boot accessor's explicit unsafe contract.
 // The PID contention fixture also uses them for its deliberate unlocked
 // negative control; ordinary PID minting uses guarded load/store instead.
-fn locked_cell_load_boot(T: type, cell: borrow &LockedCell(T) @ id)
+//
+// Unsafe, with the next: the caller shows that no other CPU or handler uses the
+// cell now.
+unsafe fn locked_cell_load_boot(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
-    let g = locked_cell_take_unlocked(cell);
+    // The caller's condition, for this copy.
+    let g = unsafe { locked_cell_take_unlocked(cell) };
     let mut value: T = guarded_ref(g, cell.value);
     locked_cell_end_unlocked(g);
     return value;
 }
 
-fn locked_cell_store_boot(T: type, cell: borrow &LockedCell(T) @ id,
+// Unsafe: as locked_cell_load_boot.
+unsafe fn locked_cell_store_boot(T: type, cell: borrow &LockedCell(T) @ id,
                          value: T) !{unsafe} {
-    let g = locked_cell_take_unlocked(cell);
+    // The caller's condition, for this copy.
+    let g = unsafe { locked_cell_take_unlocked(cell) };
     guarded_ref(g, cell.value) = value;
     locked_cell_end_unlocked(g);
 }
@@ -265,9 +274,12 @@ fn locked_cell_store_boot(T: type, cell: borrow &LockedCell(T) @ id,
 // A reporter copies values without locking. This is not a consistent snapshot
 // if a mutator is running; it carries an explicit unsafe contract
 // and exports no alias.
-fn locked_cell_load_reporter(T: type, cell: borrow &LockedCell(T) @ id)
+//
+// Unsafe: as locked_cell_take_unlocked, for a reader.
+unsafe fn locked_cell_load_reporter(T: type, cell: borrow &LockedCell(T) @ id)
         -> T !{unsafe} {
-    let g = locked_cell_take_unlocked(cell);
+    // The caller's condition, for this copy.
+    let g = unsafe { locked_cell_take_unlocked(cell) };
     let mut value: T = guarded_ref(g, cell.value);
     locked_cell_end_unlocked(g);
     return value;

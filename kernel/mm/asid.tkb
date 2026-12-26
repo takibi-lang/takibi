@@ -158,17 +158,23 @@ fn asid_init() !{mmu_off, unsafe} {
     // MMU off, where spin_lock is unavailable by architecture rather than
     // by choice (no exclusives on Device-typed memory) and unnecessary
     // besides -- PSCI has not been asked for a second core yet.
-    let mut state: AsidState = locked_cell_load_boot(&asid_cell);
+    // The MMU is off, so no other CPU has started.
+    let mut state: AsidState = unsafe { locked_cell_load_boot(&asid_cell) };
     state.generation = 1;
     state.next = 1;
-    locked_cell_store_boot(&asid_cell, state);
+    // As above.
+    unsafe { locked_cell_store_boot(&asid_cell, state); }
 }
 
 // DDB's `vm` (GitHub issue #584's long churn run reads it): generation,
 // next number and rollover count, without the lock a stopped CPU may hold.
 // The three words are not a consistent snapshot if a rollover is racing.
-fn asid_reporter_state() -> (usize, usize, usize) !{unsafe} {
-    let mut state: AsidState = locked_cell_load_reporter(&asid_cell);
+//
+// Unsafe: the caller shows that no other CPU assigns a number now, or that it only
+// prints the answer.
+unsafe fn asid_reporter_state() -> (usize, usize, usize) !{unsafe} {
+    // The caller's condition, passed on.
+    let mut state: AsidState = unsafe { locked_cell_load_reporter(&asid_cell) };
     return (state.generation, state.next, state.rollover_count);
 }
 
@@ -266,9 +272,11 @@ fn asid_assign() -> (usize, usize) {
 // correct: root 0 takes its ASID before PSCI has been asked for a second
 // core.
 fn asid_assign_boot() -> (usize, usize) !{mmu_off, unsafe} {
-    let mut state: AsidState = locked_cell_load_boot(&asid_cell);
+    // The MMU is off, so no other CPU has started.
+    let mut state: AsidState = unsafe { locked_cell_load_boot(&asid_cell) };
     let result: (usize, usize) = asid_assign_locked(&state);
-    locked_cell_store_boot(&asid_cell, state);
+    // As above.
+    unsafe { locked_cell_store_boot(&asid_cell, state); }
     return result;
 }
 

@@ -114,7 +114,8 @@ fn kernel_secondary_main(context: usize) !{unsafe} {
             timer_irq_setup();
             gic_pmu_core_enable();
             enable_irq();
-            kernel_idle_loop(preempt_count_idle_reset());
+            // The first idle entry of this CPU: its boot left nothing open.
+            kernel_idle_loop(unsafe { preempt_count_idle_reset() });
         }
     }
     // Falls through to the entry path's own park for any core that is not

@@ -107,8 +107,11 @@ fn context_departures_ok() -> bool !{unsafe} {
 fn context_frame_ok() -> bool !{unsafe} {
     let top: usize = (&context_frame_stack[0]) as usize + 4096;
     let frame: usize = top - RISCV_TRAP_FRAME_BYTES;
-    frame_handmade_kernel(frame, 1, unsafe { el1_resume_probe_landing_address_asm() },
-                          CONTEXT_FRAME_STATE, CONTEXT_MARK_A0, CONTEXT_MARK_RA);
+    // The top of an array that only this check uses as a stack.
+    unsafe {
+        frame_handmade_kernel(frame, 1, el1_resume_probe_landing_address_asm(),
+                              CONTEXT_FRAME_STATE, CONTEXT_MARK_A0, CONTEXT_MARK_RA);
+    }
     let mut seen: [usize; 6];
     zero_fill(seen as []usize);
     unsafe { el1_resume_probe_run(frame, seen as *usize); }

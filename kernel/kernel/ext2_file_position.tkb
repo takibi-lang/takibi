@@ -35,9 +35,10 @@ private fn ext2_position_pool_lock(pool: &RegionPool(Ext2FilePosition) @ records
     return region_pool_lock(pool);
 }
 
-private fn ext2_position_pool_unlock(guard: sink RegionPoolGuard(Ext2FilePosition)[records]) {
+private fn ext2_position_pool_unlock(guard: sink RegionPoolGuard(Ext2FilePosition)[records]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 private fn ext2_position_pool_grow(guard: borrow RegionPoolGuard(Ext2FilePosition)[records])

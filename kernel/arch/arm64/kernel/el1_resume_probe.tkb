@@ -16,20 +16,28 @@ const EL1_RESUME_PROBE_USER_SP: usize = 0x1194000000000e10;
 
 // Write the probe's frame at `frame`: the landing as its PC, `state` as its
 // saved state, and the markers.
+// Unsafe: as frame_handmade_kernel.
 #[test_only]
-fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) !{unsafe} {
-    frame_handmade_kernel(frame, generation, el1_resume_probe_landing_address(), state,
-                          EL1_RESUME_PROBE_X0, EL1_RESUME_PROBE_X30,
-                          EL1_RESUME_PROBE_V31, EL1_RESUME_PROBE_USER_SP);
+unsafe fn arch_el1_resume_probe_fill(frame: usize, generation: usize, state: usize) !{unsafe} {
+    let landing: usize = el1_resume_probe_landing_address();
+    // The caller's condition, passed on.
+    unsafe {
+        frame_handmade_kernel(frame, generation, landing, state,
+                              EL1_RESUME_PROBE_X0, EL1_RESUME_PROBE_X30,
+                              EL1_RESUME_PROBE_V31, EL1_RESUME_PROBE_USER_SP);
+    }
 }
 
 // Resume the frame for real and check what the landing saw: the stack at the
 // frame's top, the markers, CurrentEL 1 (4 in bits 3:2), SPSel 1 (EL1h), DAIF
 // all masked (0x3C0), and PAN unchanged across the resume.
+// Unsafe: as el1_resume_probe_checked.
 #[test_only]
-fn arch_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
+unsafe fn arch_el1_resume_probe_run(frame: usize) -> bool !{unsafe} {
     let mut results: [usize; 10];
-    el1_resume_probe_checked(frame, results as []usize);
+    // The caller's condition, passed on.
+    let out = results as []usize;
+    unsafe { el1_resume_probe_checked(frame, out); }
     return results[0] == frame + EXC_CONTEXT_SIZE &&
         results[1] == EL1_RESUME_PROBE_X0 &&
         results[2] == EL1_RESUME_PROBE_X30 &&

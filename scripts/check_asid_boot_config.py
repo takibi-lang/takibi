@@ -52,13 +52,13 @@ fn asid_highest_value() -> usize { return asid_last.value; }
 '''
 INITIALIZER = '''{
     asid_boot_config_initialize(mmu_asid_bits());
-    let mut state: AsidState = locked_cell_load_boot(&asid_cell);
+    let mut state: AsidState = unsafe { locked_cell_load_boot(&asid_cell) };
     state.generation = 1;
     state.next = 1;
-    locked_cell_store_boot(&asid_cell, state);
+    unsafe { locked_cell_store_boot(&asid_cell, state); }
 }'''
 BOOT_BODY = '''{
-    page_allocator_init();
+    unsafe { page_allocator_init(); }
     asid_init();
     match address_space_initialize_boot_root() {
         AddressSpaceAllocateResult::OutOfMemory => {
@@ -157,7 +157,7 @@ def problems(path, source):
                 else ('primary assembly entry must initialize the MMU once before main',))
     name, expected, header = (
         ('asid_init', INITIALIZER, 'fnasid_init()!{mmu_off,unsafe}') if path == ASID
-        else ('kernel_mmu_init', BOOT_BODY, 'fnkernel_mmu_init()!{mmu_off}'))
+        else ('kernel_mmu_init', BOOT_BODY, 'fnkernel_mmu_init()!{mmu_off,unsafe}'))
     bodies = [(h, b) for n, h, b in functions(source) if n == name]
     if len(bodies) != 1:
         return (f'{name}: expected one boot initializer',)

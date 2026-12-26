@@ -158,7 +158,8 @@ fn app_main() !{unsafe} {
     // Reconstruct and release through the normal path, proving the round
     // trip leaves the owner just as usable as the original.
     freelist_core_remove(&parts_pool,
-                         freelist_owner_new(probe_index, probe_generation));
+                         // The owner was taken apart into these two above.
+                         unsafe { freelist_owner_new(probe_index, probe_generation) });
     uart_puts("pool free again after releasing the reconstructed owner: ");
     match freelist_core_insert(&parts_pool) {
         FreelistPopResult::Empty => { uart_puts("false (wrongly still full)\n"); }

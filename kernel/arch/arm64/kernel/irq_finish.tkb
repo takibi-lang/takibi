@@ -24,7 +24,10 @@ fn irq_uart_finish(served: sink IrqUartServed, frame: sink FrameRef[process, lev
         IrqUartServed::Break(acked) => {
             irq_eoi(acked, iar);
             uart_irq_after_eoi(id);
-            kernel_ddb_enter(frame_ref_address(frame), 1, id as usize);
+            let address: usize = frame_ref_address(frame);
+            let source: usize = id as usize;
+            // The frame in hand, which this CPU resumes after the debugger.
+            unsafe { kernel_ddb_enter(address, 1, source); }
         }
     }
     return IrqResume::Exception(frame);
@@ -41,7 +44,8 @@ fn irq_timer_finish(claim: sink IrqClaim[IrqSource::Timer],
     let switch: TimerSwitch = kernel_tick(frame);
     irq_eoi(acked, iar);
     workload_profile_irq_exit();
-    return kernel_timer_tick_leave(switch);
+    // What kernel_tick answered in this tick, after its end of interrupt.
+    return unsafe { kernel_timer_tick_leave(switch) };
 }
 
 // An INTID this build does not handle.

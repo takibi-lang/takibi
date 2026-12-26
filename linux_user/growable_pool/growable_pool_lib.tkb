@@ -583,7 +583,8 @@ fn growable_pool_probe() -> bool !{unsafe} {
     let before_double_free: usize = growable_pool_double_remove_count(&pool);
     growable_pool_remove(&pool, a2);
     let dup: exists sd: usize. FreelistOwner[sd] =
-        freelist_owner_new(a2_index, a2_generation);
+        // A second owner of the same slot, to see the pool refuse it.
+        unsafe { freelist_owner_new(a2_index, a2_generation) };
     growable_pool_remove(&pool, dup);
     if (growable_pool_double_remove_count(&pool) != before_double_free + 1) {
         growable_pool_remove(&pool, a0);

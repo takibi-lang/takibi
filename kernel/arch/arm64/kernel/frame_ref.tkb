@@ -56,7 +56,10 @@ variant LeveledFrame[process: usize] {
 
 // SPSR_EL1.M[3:0]: 0 is EL0t; anything else this kernel produces is EL1t/EL1h.
 // The word is read through the frame's own reader, as an El0 view first.
-private fn frame_leveled(sp: usize, generation: usize @ process)
+//
+// Unsafe: the caller shows that `sp` names a whole saved frame of the process
+// `generation`, which nobody else reads or writes while the answer is used.
+private unsafe fn frame_leveled(sp: usize, generation: usize @ process)
         -> LeveledFrame[process] !{unsafe} {
     static_assert(sizeof(FrameRef[process, ExceptionLevel::El0]) == sizeof(usize),
                   "FrameRef assembly ABI requires one machine word");
@@ -73,15 +76,22 @@ private fn frame_leveled(sp: usize, generation: usize @ process)
 //
 // An assembly entry passes the frame it just saved, in x0; the generation is
 // that of the process this CPU is running. The level is read from the frame.
-fn frame_ref_from_entry(sp: usize, generation: usize @ process)
-        -> LeveledFrame[process] {
-    return frame_leveled(sp, generation);
+//
+// Unsafe: the caller shows that `sp` is the frame that an entry saved on this
+// stack, that `generation` is the process it entered from, and that no other use
+// of the frame meets this one.
+unsafe fn frame_ref_from_entry(sp: usize, generation: usize @ process)
+        -> LeveledFrame[process] !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { frame_leveled(sp, generation) };
 }
 
 // The syscall entry's frame: an SVC is taken only through the lower-EL
 // synchronous vector, so the frame returns to EL0. Trusts that the caller is
 // that entry (scripts/allowed_callers.tsv holds the callers).
-fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
+//
+// Unsafe: as frame_ref_from_entry, and the frame returns to EL0.
+unsafe fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
         -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
     // The caller is that entry.
     let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
@@ -91,7 +101,11 @@ fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
 // A frame about to be written whole before anything resumes it: PID 1's
 // first frame (frame_initial_user) and a clone child's copy (frame_copy),
 // both EL0 by what they write. Trusts the caller writes it whole first.
-fn frame_ref_fresh(sp: usize, generation: usize @ process)
+//
+// Unsafe: the caller shows that `sp` is the start of EXC_CONTEXT_SIZE aligned
+// bytes of a kernel stack that is its own, for the process `generation`, and
+// writes the frame whole before anything reads it.
+unsafe fn frame_ref_fresh(sp: usize, generation: usize @ process)
         -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
     // The caller owns this memory and writes the frame whole.
     let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
@@ -102,9 +116,13 @@ fn frame_ref_fresh(sp: usize, generation: usize @ process)
 // that process last left the CPU, for the process whose generation is given.
 // Trusts that record's saved_sp; the level is read from the frame, so a
 // process preempted at EL1 (#992) comes back as an El1 frame.
-fn frame_ref_from_saved(saved_sp: usize, generation: usize @ process)
-        -> LeveledFrame[process] {
-    return frame_leveled(saved_sp, generation);
+//
+// Unsafe: the caller shows that `saved_sp` is what was saved when the process
+// `generation` last left a CPU, and that no other CPU resumes it now.
+unsafe fn frame_ref_from_saved(saved_sp: usize, generation: usize @ process)
+        -> LeveledFrame[process] !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { frame_leveled(saved_sp, generation) };
 }
 
 // Re-read the level of a frame whose level the holder does not know.
@@ -135,13 +153,6 @@ fn frame_ref_address(frame: borrow FrameRef[process, level]) -> usize {
 variant MaybeFrame {
     NoFrame;
     Frame(exists process: usize. FrameRef[process, ExceptionLevel::El0]);
-}
-
-// The dispatcher's entry hands over the address, 0 when there is no frame.
-fn maybe_frame_from_entry(sp: usize, generation: usize @ process)
-        -> MaybeFrame {
-    if (sp == 0) { return MaybeFrame::NoFrame; }
-    return MaybeFrame::Frame(frame_ref_from_el0_entry(sp, generation));
 }
 
 // A frame whose process is not named: what the scheduler hands back when it
@@ -209,7 +220,10 @@ fn frame_interrupted_stack_word(frame: borrow FrameRef[process, level], address:
 // part of it is [sp, top of that run). An sp in a lower half (a boot or
 // other non-process stack) answers Outside for every address, and so does
 // any address outside the span or not 8-aligned; nothing outside it is read.
-fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsafe} {
+//
+// Unsafe: the caller shows that `sp` is its own stack pointer, on a mapped kernel
+// stack.
+unsafe fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsafe} {
     let run_bytes: usize = 1 << (KERNEL_STACK_SHIFT + 1);
     if (((sp >> KERNEL_STACK_SHIFT) & 1) == 0) { return FrameStackWord::Outside; }
     let top: usize = (sp | (run_bytes - 1)) + 1;
@@ -261,11 +275,13 @@ fn frame_initial_user(frame: borrow FrameRef[process, ExceptionLevel::El0], entr
 // (the rule above), so this is the one write that moves a frame between levels,
 // and scripts/allowed_callers.tsv holds its caller to that probe. Takes the
 // address rather than a frame so that no El1 FrameRef is minted here.
+// Unsafe: as frame_ref_fresh.
 #[test_only]
-fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, spsr: usize,
+unsafe fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, spsr: usize,
                       x0: usize, x30: usize, vector31_low: usize, stack_el0: usize)
         !{unsafe} {
-    let low = frame_ref_fresh(sp, generation);
+    // The caller's memory; the next call writes it whole.
+    let low = unsafe { frame_ref_fresh(sp, generation) };
     frame_initial_user(low, entry, stack_el0);
     frame_general_set(low, 0, x0);
     frame_general_set(low, 30, x30);

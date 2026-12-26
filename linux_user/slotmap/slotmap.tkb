@@ -12,7 +12,7 @@ use "kernel/lib/freelist.tkb";
 
 const POOL_N: usize = 3;
 
-fn app_main() {
+fn app_main() !{unsafe} {
     let mut pool: SlotMap(POOL_N);
     zero_fill(&pool);
     slotmap_init(&pool);
@@ -99,7 +99,8 @@ fn app_main() {
     // as the linear FreelistOwner discipline everywhere else in this
     // library assumes).
     let before: usize = slotmap_double_remove_count(&pool);
-    slotmap_remove(&pool, freelist_owner_new(a_index, a_generation));
+    // A second owner of the same slot, to see the pool refuse it.
+    slotmap_remove(&pool, unsafe { freelist_owner_new(a_index, a_generation) });
     uart_puts("double remove detected: ");
     uart_print(slotmap_double_remove_count(&pool) == before + 1);
     uart_puts("\n");

@@ -89,7 +89,8 @@ fn trap_cause_decode(scause: usize) -> TrapCause {
 
 // A saved frame by address. Only the two trap roots and
 // riscv_trap_frame_user make one; the accessors below are the only code
-// that reads or writes its words.
+// that reads or writes its words. Each of the three takes the address from a
+// caller that shows what it is.
 struct no_copy RiscvTrapFrameRef { private sp: usize; }
 
 private fn trap_frame_word(frame: &RiscvTrapFrameRef, offset: usize) -> usize !{unsafe} {
@@ -125,7 +126,10 @@ private fn trap_frame_user_syscall(frame: &RiscvTrapFrameRef) !{unsafe} {
 // in U with interrupts enabled after sret and `user_sp` as sp, every other
 // register zero but tp, which is `user_tp` (#1675: the kernel's own tp is
 // kept in kernel_tp). Returns the frame's address for riscv_trap_resume.
-fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize,
+//
+// Unsafe: the caller shows that `stack_top` is the top of a kernel stack that is its
+// own and that nothing runs on.
+unsafe fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize,
                          user_tp: usize) -> usize !{unsafe} {
     let frame_sp: usize = stack_top - RISCV_TRAP_FRAME_BYTES;
     let mut frame: RiscvTrapFrameRef = { frame_sp };
@@ -143,7 +147,9 @@ fn riscv_trap_frame_user(stack_top: usize, entry: usize, user_sp: usize,
 
 // The assembly ABI seam, for this root and the next: kernel_trap.S passes the
 // frame address in a0, and the entry resumes from the address returned.
-fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
+//
+// Unsafe, with the next: only the entry calls them, with the frame that it saved.
+unsafe fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
     let from_user: bool =
@@ -151,7 +157,8 @@ fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     match trap_cause_decode(scause) {
         TrapCause::Breakpoint => {
             atomic_word_fetch_add(&riscv_trap_breakpoints, 1);
-            riscv_trap_breakpoint_frame(frame_sp);
+            // The frame of this trap.
+            unsafe { riscv_trap_breakpoint_frame(frame_sp); }
             trap_frame_step_over(&frame);
         }
         TrapCause::IllegalInstruction => {
@@ -180,7 +187,7 @@ fn riscv_trap_exception(frame_sp: usize) -> usize !{unsafe} {
     return frame_sp;
 }
 
-fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
+unsafe fn riscv_trap_interrupt(frame_sp: usize) -> usize !{interrupt, unsafe} {
     let mut frame: RiscvTrapFrameRef = { frame_sp };
     let scause: usize = trap_frame_word(&frame, offsetof(TrapFrame, scause));
     if (scause == SCAUSE_S_TIMER) {

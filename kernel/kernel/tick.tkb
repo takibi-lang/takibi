@@ -141,7 +141,10 @@ fn kernel_tick(frame: sink FrameRef[process, level])
 // interrupt, with the value kernel_process_timer_schedule returned. The
 // tick gave the process back (GitHub issue #582), so leave the IRQ stack
 // for this CPU's idle loop rather than returning to a frame no longer ours.
-fn kernel_timer_tick_leave(switch: TimerSwitch) -> IrqResume !{interrupt, unsafe} {
+//
+// Unsafe: the caller shows that `switch` is what this tick's schedule answered and
+// that the interrupt is acknowledged: ToIdle abandons this stack.
+unsafe fn kernel_timer_tick_leave(switch: TimerSwitch) -> IrqResume !{interrupt, unsafe} {
     match switch {
         TimerSwitch::Resume(frame) => { return IrqResume::Exception(frame); }
         TimerSwitch::Ordinary(target) => { return IrqResume::Ordinary(target); }

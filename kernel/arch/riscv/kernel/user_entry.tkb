@@ -65,8 +65,11 @@ private inline fn riscv_interrupts_open() {
 // the top of the process's kernel stack. It returns the frame of a page fault
 // it resolved, still masked; every other way out leaves this stack through
 // one of the syscall tails and does not return.
-fn riscv_user_sync(frame_sp: usize) -> usize !{unsafe, may_block} {
-    let frame = frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation());
+//
+// Unsafe: `frame_sp` is the frame that the trap entry saved for a trap from U.
+unsafe fn riscv_user_sync(frame_sp: usize) -> usize !{unsafe, may_block} {
+    // The caller's condition, passed on.
+    let frame = unsafe { frame_ref_from_el0_entry(frame_sp, kernel_process_entry_generation()) };
     let scause: usize = frame_scause(frame);
     if (syndrome_class(scause) == SYSCALL_SYNDROME_CLASS) {
         riscv_user_syscall_trap(frame, scause);
@@ -78,7 +81,8 @@ fn riscv_user_sync(frame_sp: usize) -> usize !{unsafe, may_block} {
         return frame_sp;
     }
     riscv_interrupts_open();
-    let (action, value) = kernel_el0_fault_dispatch(scause, address, frame_sp);
+    // The same frame.
+    let (action, value) = unsafe { kernel_el0_fault_dispatch(scause, address, frame_sp) };
     if (action == 0) {
         // No process, or PID 1: stop with the fault's own words.
         irq_cpu_mask();
@@ -95,11 +99,12 @@ private fn riscv_user_syscall_trap(frame: borrow FrameRef[process, ExceptionLeve
     frame_sepc_set(frame, frame_sepc(frame) + RISCV_ECALL_BYTES);
     riscv_interrupts_open();
     while (true) {
-        let (action, value) = kernel_syscall_dispatch(
+        // The frame that this trap saved.
+        let (action, value) = unsafe { kernel_syscall_dispatch(
             scause, frame_syscall_number(frame),
             frame_syscall_argument(frame, 0), frame_syscall_argument(frame, 1),
             frame_syscall_argument(frame, 2), frame_syscall_argument(frame, 3),
-            frame_syscall_argument(frame, 4), frame_ref_address(frame));
+            frame_syscall_argument(frame, 4), frame_ref_address(frame)) };
         // Wait for an interrupt and ask the same question again, from the
         // saved registers. The wait keeps an event that came before it.
         if (action != 6) { riscv_user_action(frame, action, value); }
@@ -112,10 +117,14 @@ private fn riscv_user_syscall_trap(frame: borrow FrameRef[process, ExceptionLeve
 private fn riscv_user_action(frame: borrow FrameRef[process, ExceptionLevel::El0],
                              action: usize, value: usize) !{noreturn, unsafe} {
     let sp: usize = frame_ref_address(frame);
-    if (action == 1) { kernel_syscall_resume_return(sp, value); }
     if (action == 2) { kernel_syscall_init_exit(value); }
-    if (action == 3) { kernel_syscall_clone_child_return(sp, value); }
-    if (action == 4) { kernel_syscall_clone_parent_return(value); }
-    if (action == 5) { kernel_syscall_block_return(sp); }
+    // The frame of this trap, and for 4 what the exit answered. None of them
+    // returns.
+    unsafe {
+        if (action == 1) { kernel_syscall_resume_return(sp, value); }
+        if (action == 3) { kernel_syscall_clone_child_return(sp, value); }
+        if (action == 4) { kernel_syscall_clone_parent_return(value); }
+        if (action == 5) { kernel_syscall_block_return(sp); }
+    }
     kernel_invariant_stop_with_frame(frame);
 }

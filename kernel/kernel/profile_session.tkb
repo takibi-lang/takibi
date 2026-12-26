@@ -678,7 +678,9 @@ variant IrqsoffSink { Open; LongestTo; Standing; }
 // frame_record_previous_address/frame_record_return_address) is read only through
 // frame_current_stack_word, which reads nothing outside the caller's own
 // process kernel stack.
-private fn irqsoff_walk(cpu: CpuHere, target: IrqsoffSink,
+//
+// Unsafe: the caller shows that `sp` is its own stack pointer.
+private unsafe fn irqsoff_walk(cpu: CpuHere, target: IrqsoffSink,
                         fp_in: usize, sp: usize)
         !{unsafe} {
     let mut fp: usize = fp_in;
@@ -689,11 +691,15 @@ private fn irqsoff_walk(cpu: CpuHere, target: IrqsoffSink,
         if (fp % 16 != 0) { break; }
         let mut previous: usize = 0;
         let mut return_pc: usize = 0;
-        match frame_current_stack_word(sp, frame_record_previous_address(fp)) {
+        let previous_at: usize = frame_record_previous_address(fp);
+        // The caller's stack pointer; the function checks the address.
+        match unsafe { frame_current_stack_word(sp, previous_at) } {
             FrameStackWord::Outside => { break; }
             FrameStackWord::Word(word) => { previous = word; }
         }
-        match frame_current_stack_word(sp, frame_record_return_address(fp)) {
+        let return_at: usize = frame_record_return_address(fp);
+        // As above.
+        match unsafe { frame_current_stack_word(sp, return_at) } {
             FrameStackWord::Outside => { break; }
             FrameStackWord::Word(word) => { return_pc = word; }
         }
@@ -742,10 +748,13 @@ fn irqsoff_open() !{unsafe} {
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     let checked: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
-    let mut cpu: CpuHere = irqsoff_masked_cpu_here(checked);
+    // The hook runs inside the mask that it measures, and this is its CPU.
+    let mut cpu: CpuHere = unsafe { irqsoff_masked_cpu_here(checked) };
     if (profiling) {
-        irqsoff_walk(cpu, IrqsoffSink::Open, caller_frame_address(),
-                     caller_stack_address());
+        let frame: usize = caller_frame_address();
+        let stack: usize = caller_stack_address();
+        // This function's own stack pointer.
+        unsafe { irqsoff_walk(cpu, IrqsoffSink::Open, frame, stack); }
     }
     let now: u64 = counter_read();
     if (profiling) { atomic_u64_cell_store(&irqsoff_core[cpu_here_index(cpu)].opened, now); }
@@ -761,12 +770,15 @@ fn irqsoff_close() !{unsafe} {
     let raw_cpu: usize = cpu_id();
     if (raw_cpu >= KERNEL_MAX_CORES) { return; }
     let checked: {0..<KERNEL_MAX_CORES as usize} = raw_cpu;
-    let mut cpu: CpuHere = irqsoff_masked_cpu_here(checked);
+    // The hook runs inside the mask that it measures, and this is its CPU.
+    let mut cpu: CpuHere = unsafe { irqsoff_masked_cpu_here(checked) };
     let now: u64 = counter_read();
     if (standing) {
         if (irqsoff_standing_close(cpu, now)) {
-            irqsoff_walk(cpu, IrqsoffSink::Standing, caller_frame_address(),
-                         caller_stack_address());
+            let frame: usize = caller_frame_address();
+            let stack: usize = caller_stack_address();
+            // This function's own stack pointer.
+            unsafe { irqsoff_walk(cpu, IrqsoffSink::Standing, frame, stack); }
             irqsoff_standing_record(cpu);
         }
     }
@@ -783,8 +795,10 @@ fn irqsoff_close() !{unsafe} {
         for slot: usize in 0..<IRQSOFF_DEPTH {
             atomic_word_store(&irqsoff_core[cpu_here_index(cpu)].longest_from[slot], atomic_word_load(&irqsoff_core[cpu_here_index(cpu)].open_pcs[slot]));
         }
-        irqsoff_walk(cpu, IrqsoffSink::LongestTo, caller_frame_address(),
-                     caller_stack_address());
+        let frame: usize = caller_frame_address();
+        let stack: usize = caller_stack_address();
+        // This function's own stack pointer.
+        unsafe { irqsoff_walk(cpu, IrqsoffSink::LongestTo, frame, stack); }
         atomic_word_fetch_add(&irqsoff_core[cpu_here_index(cpu)].version, 1);
     }
 }

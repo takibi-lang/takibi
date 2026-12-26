@@ -689,7 +689,7 @@ must_use variant DdbUserTranslateResult { Unmapped; Fault; Mapped(usize); }
 
 private fn ddb_read_kernel_byte(address: usize)
         -> DdbByteReadResult !{unsafe} {
-    let mut cpu: CpuHere = exception_cpu_here();
+    let mut cpu: CpuHere = unsafe { exception_cpu_here() };
     kernel_ddb_memory_access[cpu].address = address;
     kernel_ddb_memory_access[cpu].faulted = false;
     kernel_ddb_memory_access[cpu].active = true;
@@ -1142,7 +1142,7 @@ fn kernel_ddb_stopped_root_publish(cpu: CpuHere, frame_sp: usize,
 // mask, so it can arrive while this core holds any masking lock; the
 // compiler holds everything reachable from here to taking none.
 fn kernel_world_stop_serve(frame: borrow FrameRef[process, level]) !{nmi, unsafe} {
-    let mut cpu: CpuHere = exception_cpu_here();
+    let mut cpu: CpuHere = unsafe { exception_cpu_here() };
     kernel_ddb_stopped_root_publish(cpu,
         frame_ref_address(frame),
         kernel_process_claimed_pid_or_zero());
@@ -1293,9 +1293,10 @@ private fn ddb_current_unwind_root(stopped: borrow MachineStopped[&kernel_world_
     let mut root: DdbUnwindRoot = {
         1,
         guarded_ref(stopped, ddb_state.snapshot).cpu,
-        kernel_process_leveled_frame_pid_or_zero(exception_cpu_here(),
-            frame_ref_from_entry(guarded_ref(stopped, ddb_state.snapshot).frame_sp,
-                                 kernel_process_stopped_entry_generation(exception_cpu_here()))),
+        kernel_process_leveled_frame_pid_or_zero(unsafe { exception_cpu_here() },
+            // The frame that the debugger was entered with, on this CPU.
+            unsafe { frame_ref_from_entry(guarded_ref(stopped, ddb_state.snapshot).frame_sp,
+                                 kernel_process_stopped_entry_generation(unsafe { exception_cpu_here() })) }),
         frame.elr_el1,
         frame.x29,
         guarded_ref(stopped, ddb_state.snapshot).frame_sp + EXC_CONTEXT_SIZE,
@@ -1990,8 +1991,10 @@ private fn ddb_render_vm(stopped: borrow MachineStopped[&kernel_world_stop]) !{u
     ddb_puts("\n");
     // What accumulates over a long boot rather than per process: the ASID
     // counter's generations and the page allocator's occupancy.
-    let (generation, next, rollovers) = asid_reporter_state();
-    let (pages_live, pages_total) = page_allocator_counts_reporter();
+    // Only printed below.
+    let (generation, next, rollovers) = unsafe { asid_reporter_state() };
+    // Only printed below.
+    let (pages_live, pages_total) = unsafe { page_allocator_counts_reporter() };
     ddb_puts("ddb: vm-global asid-width="); ddb_put_udec(asid_width_bits());
     ddb_puts(" asid-generation="); ddb_put_udec(generation);
     ddb_puts(" asid-next="); ddb_put_udec(next);
@@ -2001,7 +2004,8 @@ private fn ddb_render_vm(stopped: borrow MachineStopped[&kernel_world_stop]) !{u
     ddb_puts("\n");
     // GitHub issue #771: page_alloc_contiguous's calls, generic-counter
     // ticks spent under the IRQ-masking page lock, and the longest hold.
-    let (run_calls, run_visits, run_ticks, run_max) = page_run_stats_reporter();
+    // Only printed below.
+    let (run_calls, run_visits, run_ticks, run_max) = unsafe { page_run_stats_reporter() };
     ddb_puts("ddb: page-runs calls="); ddb_put_udec(run_calls);
     ddb_puts(" visits="); ddb_put_udec(run_visits);
     ddb_puts(" ticks="); ddb_put_udec(run_ticks);
@@ -2802,7 +2806,9 @@ private fn diagnostic_fd_kind_code(kind: UnifiedFdKind) -> usize {
 // The one resumable DDB root. It receives an already-saved IRQ frame after
 // the UART source and interrupt controller were acknowledged, but remains an
 // interrupt function: no semantic exception is made for debugger code.
-private fn kernel_ddb_enter_stopped(
+//
+// Unsafe: as kernel_ddb_enter.
+private unsafe fn kernel_ddb_enter_stopped(
         stopped_world: borrow MachineStopped[&kernel_world_stop],
         frame_sp: usize, entry_kind: usize, entry_source: usize)
         !{interrupt, unsafe} {
@@ -2832,18 +2838,18 @@ private fn kernel_ddb_enter_stopped(
         guarded_ref(stopped_world, ddb_state.snapshot).esr_el1 = mrs_esr_el1();
         guarded_ref(stopped_world, ddb_state.snapshot).far_el1 = mrs_far_el1();
     }
-    guarded_ref(stopped_world, ddb_state.snapshot).scheduler_enabled = kernel_process_ddb_scheduler_enabled(exception_cpu_here());
-    guarded_ref(stopped_world, ddb_state.snapshot).reschedule_pending = kernel_process_ddb_reschedule_pending(exception_cpu_here());
+    guarded_ref(stopped_world, ddb_state.snapshot).scheduler_enabled = kernel_process_ddb_scheduler_enabled(unsafe { exception_cpu_here() });
+    guarded_ref(stopped_world, ddb_state.snapshot).reschedule_pending = kernel_process_ddb_reschedule_pending(unsafe { exception_cpu_here() });
     guarded_ref(stopped_world, ddb_state.snapshot).frame_sp = frame_sp;
     if (kernel_process_stopped_metadata_busy(stopped_world)) {
         ddb_puts("ddb: process metadata unavailable reason=pool-busy\n");
     }
-    let mut current_record = kernel_process_current_stopped_record(stopped_world, exception_cpu_here());
+    let mut current_record = kernel_process_current_stopped_record(stopped_world, unsafe { exception_cpu_here() });
     guarded_ref(stopped_world, ddb_state.snapshot).process_pid = current_record.pid;
     guarded_ref(stopped_world, ddb_state.snapshot).parent_pid = current_record.ppid;
     guarded_ref(stopped_world, ddb_state.snapshot).process_state = current_record.state;
     guarded_ref(stopped_world, ddb_state.snapshot).wait_reason = current_record.wait_reason;
-    guarded_ref(stopped_world, ddb_state.snapshot).root_slot = process_slot_address(kernel_process_stopped_current_slot(exception_cpu_here()));
+    guarded_ref(stopped_world, ddb_state.snapshot).root_slot = process_slot_address(kernel_process_stopped_current_slot(unsafe { exception_cpu_here() }));
     let mut vm: AddressSpaceDiagnosticSnapshot =
         ddb_vm_snapshot_stopped(stopped_world, scheduled_process_address_space_root_stopped(stopped_world, guarded_ref(stopped_world, ddb_state.snapshot).root_slot), guarded_ref(stopped_world, ddb_state.snapshot).process_pid);
     guarded_ref(stopped_world, ddb_state.snapshot).root_live = 0;
@@ -3167,7 +3173,10 @@ private fn ddb_report_stop_refusal(partial: bool, stopped_mask: usize)
 //
 // GitHub issue #920: a stopped core may own any lock. The returning debugger
 // never waits for a lock (debug_stopped).
-fn kernel_ddb_enter(frame_sp: usize, entry_kind: usize, entry_source: usize)
+//
+// Unsafe: the caller shows that `frame_sp` is the exception frame that this CPU
+// entered with, and leaves it to the debugger until this returns.
+unsafe fn kernel_ddb_enter(frame_sp: usize, entry_kind: usize, entry_source: usize)
         !{interrupt, unsafe, debug_stopped} {
     // Root-supplied (GitHub issue #1629), as kernel_ddb_console_probe_report.
     kernel_ddb_console_probe_note_entry();
@@ -3180,8 +3189,11 @@ fn kernel_ddb_enter(frame_sp: usize, entry_kind: usize, entry_source: usize)
             machine_stop_partial_release(partial, &kernel_world_stop);
         }
         MachineStopResult::Complete(stopped_world) => {
-            kernel_ddb_enter_stopped(
-                stopped_world, frame_sp, entry_kind, entry_source);
+            // The caller's frame.
+            unsafe {
+                kernel_ddb_enter_stopped(
+                    stopped_world, frame_sp, entry_kind, entry_source);
+            }
             machine_stop_release(stopped_world, &kernel_world_stop);
         }
     }
@@ -3201,7 +3213,9 @@ private fn user_copy_fault_is_ours(esr: usize, far: usize, elr: usize) -> bool {
 
 // EC=0x3c is AArch64 BRK. Only Takibi's reserved immediate is resumable;
 // every other Current-EL synchronous exception retains fail-stop semantics.
-fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
+//
+// Unsafe: only the vector of this exception calls it, with the frame that it saved.
+unsafe fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
     let esr: usize = mrs_esr_el1();
     let far: usize = mrs_far_el1();
     // entry.S passes the address of the frame that it saved, and returns
@@ -3211,7 +3225,7 @@ fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
     let mut resume_at: usize = 0;
     // This core's own arming, and no other's: a peer's real data abort must
     // not be answered by whatever DDB is reading somewhere else.
-    let mut cpu: CpuHere = exception_cpu_here();
+    let mut cpu: CpuHere = unsafe { exception_cpu_here() };
     if (ddb_guarded_fault_is_ours(kernel_ddb_memory_access[cpu].active,
                                   kernel_ddb_memory_access[cpu].address, esr, far)) {
         kernel_ddb_memory_access[cpu].active = false;
@@ -3220,15 +3234,17 @@ fn kernel_ddb_sync_dispatch(frame_sp: usize) -> usize !{interrupt, unsafe} {
     } else if (user_copy_fault_is_ours(esr, far, elr)) {
         resume_at = user_copy_fault;
     } else if (((esr >> 26) & 0x3F) == 0x3C && (esr & 0xFFFF) == 0x544B) {
-        kernel_ddb_enter(frame_sp, 2, 0x544B);
+        // The same frame; the debugger has given it back when this returns.
+        unsafe { kernel_ddb_enter(frame_sp, 2, 0x544B); }
         resume_at = elr + 4;
     }
     if (resume_at != 0) {
         frame.elr_el1 = resume_at;
         return frame_sp;
     }
-    kernel_current_sync_fail_stop_leveled(
-        frame_ref_from_entry(frame_sp, kernel_process_stopped_entry_generation(exception_cpu_here())));
+    let generation: usize = kernel_process_stopped_entry_generation(unsafe { exception_cpu_here() });
+    // The same frame as above.
+    kernel_current_sync_fail_stop_leveled(unsafe { frame_ref_from_entry(frame_sp, generation) });
 }
 
 
@@ -3653,7 +3669,9 @@ private fn crash_console_append(
 // and so may hold a core that owns any lock. This root obtains the token and
 // spends it here, taking no lock (debug_stopped); it never returns once the
 // console runs.
-private fn crash_world_stop_report(cpu: CpuHere, origin: usize, frame_sp: usize)
+//
+// Unsafe: as crash_snapshot_capture.
+private unsafe fn crash_world_stop_report(cpu: CpuHere, origin: usize, frame_sp: usize)
         !{unsafe, debug_stopped} {
     match world_stop_debug_begin(DDB_WORLD_STOP_SPINS) {
         MachineStopResult::Busy => {
@@ -3686,8 +3704,9 @@ private fn crash_world_stop_report(cpu: CpuHere, origin: usize, frame_sp: usize)
             ddb_puts("\n"); crash_report_release();
             if (origin == 1 && frame_sp != 0 &&
                 kernel_process_crash_frame_usable(stopped, cpu, frame_sp)) {
+                // Just checked to lie whole on the stack of this CPU's process.
                 crash_snapshot_capture_frame(cpu,
-                    frame_ref_from_entry(frame_sp, kernel_process_stopped_entry_generation(cpu)));
+                    unsafe { frame_ref_from_entry(frame_sp, kernel_process_stopped_entry_generation(cpu)) });
                 crash_snapshot_per_core[cpu].capture.saved_frame_available = 1;
             }
             crash_snapshot_shared_stopped(cpu, stopped);
@@ -3802,13 +3821,15 @@ private fn crash_console_run(cpu: CpuHere) !{unsafe} {
 // is walking every core that is not the reading core's own.
 private fn crash_snapshot_put_page_owner(what: *u8, address: usize,
                                          root_slot: usize, physical: usize,
-                                         inspected: bool) {
+                                         inspected: bool) !{unsafe} {
     ddb_puts("oops: ");
     ddb_puts(what);
     ddb_puts(" page ");
-    if (page_owner_tag_at_reporter(address) != PageOwnerTag::Unowned) {
+    // The kernel is stopping, and the answer picks what to print.
+    if (unsafe { page_owner_tag_at_reporter(address) } != PageOwnerTag::Unowned) {
         ddb_puts("(physical) is ");
-        ddb_puts(page_owner_description_reporter(address));
+        // Only printed.
+        ddb_puts(unsafe { page_owner_description_reporter(address) });
         ddb_puts("\n");
         return;
     }
@@ -3818,7 +3839,8 @@ private fn crash_snapshot_put_page_owner(what: *u8, address: usize,
     }
     if (physical == 0) {
         ddb_puts("is ");
-        ddb_puts(page_owner_description_reporter(address));
+        // Only printed.
+        ddb_puts(unsafe { page_owner_description_reporter(address) });
         ddb_puts(", not mapped in root ");
         ddb_put_udec(root_slot);
         ddb_puts("\n");
@@ -3829,7 +3851,8 @@ private fn crash_snapshot_put_page_owner(what: *u8, address: usize,
     ddb_puts(" -> ");
     ddb_put_hex(physical);
     ddb_puts(") is ");
-    ddb_puts(page_owner_description_reporter(physical));
+    // Only printed.
+    ddb_puts(unsafe { page_owner_description_reporter(physical) });
     ddb_puts("\n");
 }
 
@@ -3995,8 +4018,10 @@ private fn crash_snapshot_park() {
     while (true) { interrupt_wait(); }
 }
 
-private fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: usize, caller_return_pc: usize) !{unsafe} {
-    let mut cpu: CpuHere = exception_cpu_here();
+// Unsafe: the caller shows that `frame_sp` is 0 or, with `origin` 0, the frame that
+// the entry of this exception saved. With another origin it is checked first.
+private unsafe fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: usize, caller_return_pc: usize) !{unsafe} {
+    let mut cpu: CpuHere = unsafe { exception_cpu_here() };
     kernel_log_enter_emergency();
     if (crash_snapshot_capturing_per_core[cpu].active) {
         ddb_puts("oops: recursive exception; parking\n");
@@ -4027,8 +4052,9 @@ private fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: usize, c
     crash_snapshot_per_core[cpu].capture.activity_syscall = kernel_activity_syscall_here();
     crash_snapshot_per_core[cpu].capture.saved_frame_available = 0;
     if (origin == 0 && frame_sp != 0) {
+        // The caller's frame, on the CPU that it stopped.
         crash_snapshot_capture_frame(cpu,
-            frame_ref_from_entry(frame_sp, kernel_process_stopped_entry_generation(cpu)));
+            unsafe { frame_ref_from_entry(frame_sp, kernel_process_stopped_entry_generation(cpu)) });
         crash_snapshot_per_core[cpu].capture.saved_frame_available = 1;
     }
     let cell: &ClaimCell(CrashTraceWords) = &crash_snapshot_per_core[cpu].trace;
@@ -4043,22 +4069,33 @@ private fn crash_snapshot_capture(slot: usize, frame_sp: usize, origin: usize, c
         }
     }
     crash_snapshot_shared_unavailable(cpu);
-    crash_world_stop_report(cpu, origin, frame_sp);
+    // The caller's condition, passed on.
+    unsafe { crash_world_stop_report(cpu, origin, frame_sp); }
     crash_snapshot_park();
 }
 
 // Vector-table targets have no universally valid saved ExceptionFrame.
-private fn el1_exception_evidence(slot: usize) !{unsafe} { crash_snapshot_capture(slot, 0, 0, 0); }
+private fn el1_exception_evidence(slot: usize) !{unsafe} {
+    // No frame.
+    unsafe { crash_snapshot_capture(slot, 0, 0, 0); }
+}
 
 // EL0 synchronous exceptions have EXC_CONTEXT_SAVE's frame at this SP.
-private fn el1_exception_evidence_from_frame(slot: usize, frame_sp: usize) !{unsafe} {
-    crash_snapshot_capture(slot, frame_sp, 0, 0);
+//
+// Unsafe: only that entry calls it, with that frame.
+private unsafe fn el1_exception_evidence_from_frame(slot: usize, frame_sp: usize) !{unsafe} {
+    // The caller's condition, passed on.
+    unsafe { crash_snapshot_capture(slot, frame_sp, 0, 0); }
 }
 
 // Assembly-only explicit entry: x2 is the incoming caller LR, captured
 // before a call can overwrite it. Slot 8 is not an exception-origin claim.
-private fn kernel_invariant_evidence(origin: usize, frame_sp: usize, caller_return_pc: usize) !{unsafe} {
-    crash_snapshot_capture(8, frame_sp, origin, caller_return_pc);
+//
+// Unsafe: the caller shows that `frame_sp` is 0 or, with `origin` 0, a saved frame
+// of this CPU.
+private unsafe fn kernel_invariant_evidence(origin: usize, frame_sp: usize, caller_return_pc: usize) !{unsafe} {
+    // The caller's condition, passed on.
+    unsafe { crash_snapshot_capture(8, frame_sp, origin, caller_return_pc); }
 }
 
 // Fail-stop snapshots and recursion flags are per-core, so simultaneous

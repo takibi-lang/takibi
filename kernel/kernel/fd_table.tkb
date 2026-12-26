@@ -203,9 +203,10 @@ private fn fd_block_pool_lock(pool: &RegionPool(FdBlock) @ blocks)
     return region_pool_lock(pool);
 }
 
-private fn fd_block_pool_unlock(guard: sink RegionPoolGuard(FdBlock)[blocks]) {
+private fn fd_block_pool_unlock(guard: sink RegionPoolGuard(FdBlock)[blocks]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 // Keeps one empty chunk, as intrusive_pool's default did (#346's
@@ -336,9 +337,10 @@ private fn fd_context_pool_lock(pool: &RegionPool(ProcessFdContext) @ contexts)
 }
 
 private fn fd_context_pool_unlock(
-        guard: sink RegionPoolGuard(ProcessFdContext)[contexts]) {
+        guard: sink RegionPoolGuard(ProcessFdContext)[contexts]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 private fn fd_context_return_empty(
@@ -678,10 +680,12 @@ must_use variant FdTableHeld {
     Held(exists pool: addr. exists table: usize. FdTable[pool, table]);
 }
 
-private fn fd_table_new(pin: sink RegionPin(ProcessFdContext)[p, k],
+// Unsafe: the caller shows that it holds the table's lock of the pinned record and
+// gives that hold away with the pin.
+private unsafe fn fd_table_new(pin: sink RegionPin(ProcessFdContext)[p, k],
                         span: sink PreemptOff[0]) -> FdTable[p, k]
         !{unsafe, lock_guard_30_fd_table} {
-    // Its one caller has just taken the table's lock.
+    // The caller's condition.
     let mut table: FdTable[p, k] = unsafe { { pin, span } };
     return table;
 }
@@ -693,7 +697,8 @@ private fn fd_table_hold(process: usize) -> FdTableHeld
         RegionPinned(ProcessFdContext)::Pinned(pin) => {
             let span = preempt_span_begin();
             task_mutex_acquire_short(&region_pin_record(pin).table);
-            return FdTableHeld::Held(fd_table_new(pin, span));
+            // The line above took the lock of this record.
+            return FdTableHeld::Held(unsafe { fd_table_new(pin, span) });
         }
     }
 }
@@ -1068,9 +1073,10 @@ private fn object_pool_lock(pool: &RegionPool(SharedObject) @ objects)
     return region_pool_lock(pool);
 }
 
-private fn object_pool_unlock(guard: sink RegionPoolGuard(SharedObject)[objects]) {
+private fn object_pool_unlock(guard: sink RegionPoolGuard(SharedObject)[objects]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 // Keeps one empty chunk, as intrusive_pool's default did (#346).
@@ -1297,9 +1303,10 @@ private fn object_refcount_take() -> GuardedFieldGuard[&object_refcount_lock]
     return guarded_field_take(&object_refcount_lock);
 }
 
-private fn object_refcount_give(guard: sink GuardedFieldGuard[&object_refcount_lock]) {
+private fn object_refcount_give(guard: sink GuardedFieldGuard[&object_refcount_lock]) !{unsafe} {
     guarded_field_give(guard, &object_refcount_lock);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 // The field declarations bind refs and listener_busy to object_refcount_lock.

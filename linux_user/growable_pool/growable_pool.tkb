@@ -151,7 +151,8 @@ fn growable_pool_exercise() !{unsafe} {
     let before_double_free: usize = growable_pool_double_remove_count(&pool_a);
     growable_pool_remove(&pool_a, a2);
     let dup: exists sd: usize. FreelistOwner[sd] =
-        freelist_owner_new(a2_index, a2_generation);
+        // A second owner of the same slot, to see the pool refuse it.
+        unsafe { freelist_owner_new(a2_index, a2_generation) };
     growable_pool_remove(&pool_a, dup);
     uart_puts("double free of a2's already-freed slot counted: ");
     uart_print(

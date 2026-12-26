@@ -107,17 +107,40 @@ extern kernel/kernel/syscall.tkb
 # atomic, and cache or translation work stay in the mint files. The reason
 # stands at each call.
 call kernel/arch/arm64/boot/boot_extern.tkb
+call kernel/arch/arm64/kernel/el1_resume_probe.tkb
+call kernel/arch/arm64/kernel/gicv2.tkb
+call kernel/arch/arm64/kernel/irq_finish.tkb
+call kernel/arch/arm64/kernel/secondary.tkb
+call kernel/init/boot_memory.tkb
+call kernel/kernel/el1_preempt_scenario.tkb
+call kernel/kernel/ext2_file_position.tkb
+call kernel/kernel/ext2_inode_cache.tkb
+call kernel/kernel/ext2_mutation_contention_evidence.tkb
 call kernel/kernel/fd_table.tkb
-call kernel/platform/qemu/mmu_layout.tkb
-call kernel/platform/rpi5/mmu_layout.tkb
+call kernel/kernel/freelist_contention_evidence.tkb
+call kernel/kernel/idle.tkb
+call kernel/kernel/pid_contention_evidence.tkb
 call kernel/kernel/pool_walk_contention_evidence.tkb
 call kernel/kernel/process.tkb
+call kernel/kernel/profile_samples.tkb
+call kernel/kernel/profile_session.tkb
+call kernel/kernel/schedule_contention_evidence.tkb
+call kernel/kernel/signal_contention_evidence.tkb
+call kernel/kernel/syscall.tkb
 call kernel/kernel/thread_group.tkb
+call kernel/kernel/user_count_zero.tkb
+call kernel/lib/freelist.tkb
+call kernel/lib/locked_cell.tkb
+call kernel/lib/refcount_slotmap.tkb
 call kernel/mm/address_space.tkb
+call kernel/mm/asid.tkb
 call kernel/mm/page.tkb
 call kernel/mm/process_image.tkb
+call kernel/net/tcp.tkb
 call kernel/platform/qemu/boot.tkb
+call kernel/platform/qemu/mmu_layout.tkb
 call kernel/platform/rpi5/boot.tkb
+call kernel/platform/rpi5/mmu_layout.tkb
 
 # Authorities (#2137): `authority <file>` is the third narrow kind. An `unsafe`
 # in such a file may hold one literal of an authority, with plain parts, and

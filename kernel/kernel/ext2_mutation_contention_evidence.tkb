@@ -209,7 +209,8 @@ private fn ext2_mutation_probe_mutator(phase: usize) -> bool !{unsafe} {
             }
         }
     } else {
-        let guard = ext2_mutation_take_without_readers_unchecked();
+        // Not true while a reader is inside: this phase shows what then happens.
+        let guard = unsafe { ext2_mutation_take_without_readers_unchecked() };
         atomic_word_store(&ext2_mutation_probe_taken, 1);
         // Keep the lock until core 0's reader has left, as a real mutation
         // would still be running.
@@ -341,7 +342,8 @@ private fn ext2_mutation_probe_overlap(phase: usize) -> usize !{unsafe} {
             }
         }
     } else {
-        let guard = ext2_mutation_take_without_readers_unchecked();
+        // Not true while a reader is inside: this phase shows what then happens.
+        let guard = unsafe { ext2_mutation_take_without_readers_unchecked() };
         atomic_word_store(&ext2_mutation_probe_taken, 1);
         // Keep the lock until every peer reader has left, as a real
         // mutation would still be running.

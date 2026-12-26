@@ -117,7 +117,7 @@ fn refcount_pool_alloc(pool: &mut RefcountSlotMap(N))
 // live holder would silently orphan them, so it refuses rather than
 // guessing what was intended.
 fn refcount_pool_abandon(pool: &mut RefcountSlotMap(N),
-                         index: usize, generation_value: usize) -> bool {
+                         index: usize, generation_value: usize) -> bool !{unsafe} {
     // GitHub issue #217: wrapping form, see refcount_pool_alloc's own comment.
     if (index < N) {
         if (pool.generation[index] != generation_value ||
@@ -125,7 +125,8 @@ fn refcount_pool_abandon(pool: &mut RefcountSlotMap(N),
             return false;
         }
         pool.generation[index] = 0;
-        freelist_core_remove(&pool.core, freelist_owner_new(index, generation_value));
+        // The last reference went, and the generation was just cleared.
+        freelist_core_remove(&pool.core, unsafe { freelist_owner_new(index, generation_value) });
         return true;
     }
     return false;
@@ -170,7 +171,7 @@ must_use variant RefcountReleaseResult { Invalid; StillHeld; Freed; }
 // time.
 fn refcount_pool_release(pool: &mut RefcountSlotMap(N),
                          index: usize, generation_value: usize)
-        -> RefcountReleaseResult {
+        -> RefcountReleaseResult !{unsafe} {
     // GitHub issue #217: wrapping form, see refcount_pool_alloc's own comment.
     if (index < N) {
         if (pool.generation[index] != generation_value ||
@@ -187,7 +188,8 @@ fn refcount_pool_release(pool: &mut RefcountSlotMap(N),
         if (next == 0) {
             pool.generation[index] = 0;
             freelist_core_remove(&pool.core,
-                                 freelist_owner_new(index, generation_value));
+                                 // The last reference went, and the generation was just cleared.
+                                 unsafe { freelist_owner_new(index, generation_value) });
             return RefcountReleaseResult::Freed;
         }
         return RefcountReleaseResult::StillHeld;

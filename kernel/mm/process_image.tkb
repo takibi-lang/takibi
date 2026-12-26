@@ -260,9 +260,10 @@ private fn process_image_pool_lock(pool: &RegionPool(ProcessImageRecord) @ image
 }
 
 private fn process_image_pool_unlock(
-        guard: sink RegionPoolGuard(ProcessImageRecord)[images]) {
+        guard: sink RegionPoolGuard(ProcessImageRecord)[images]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 // The initiator retains the allocator guard across a complete stop. The
@@ -3166,9 +3167,10 @@ private fn mmap_region_pool_lock(pool: &RegionPool(VmaTable) @ tables)
 }
 
 private fn mmap_region_pool_unlock(
-        guard: sink RegionPoolGuard(VmaTable)[tables]) {
+        guard: sink RegionPoolGuard(VmaTable)[tables]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 // Gives every empty chunk back: a table lives as long as one image that

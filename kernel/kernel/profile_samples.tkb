@@ -201,7 +201,9 @@ fn profile_sample_irq(frame: borrow FrameRef[process, level]) !{interrupt, unsaf
     // EL0t, anything else here is this kernel's own EL1.
     let mut level: ProfileSampleLevel = ProfileSampleLevel::El1;
     if (frame_saved_state_is_user(frame_saved_state(frame))) { level = ProfileSampleLevel::El0; }
-    profile_sample_store(pmu_sample_cpu_here(bounded_cpu), counter_read(), frame_return_address(frame),
+    // This is that handler, and the number is the CPU it read.
+    let mut cpu: CpuHere = unsafe { pmu_sample_cpu_here(bounded_cpu) };
+    profile_sample_store(cpu, counter_read(), frame_return_address(frame),
                          kernel_process_current_pid(), level);
     pmu_sample_rearm(PROFILE_SAMPLE_PERIOD_CYCLES);
 }

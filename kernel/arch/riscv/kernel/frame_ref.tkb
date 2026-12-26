@@ -28,7 +28,9 @@ variant LeveledFrame[process: usize] {
     El1(FrameRef[process, ExceptionLevel::El1]);
 }
 
-private fn frame_leveled(sp: usize, generation: usize @ process)
+// Unsafe: the caller shows that `sp` names a whole saved frame of the process
+// `generation`, which nobody else reads or writes while the answer is used.
+private unsafe fn frame_leveled(sp: usize, generation: usize @ process)
         -> LeveledFrame[process] !{unsafe} {
     static_assert(sizeof(FrameRef[process, ExceptionLevel::El0]) == sizeof(usize),
                   "FrameRef assembly ABI requires one machine word");
@@ -41,13 +43,20 @@ private fn frame_leveled(sp: usize, generation: usize @ process)
 // frame belongs to.
 //
 // A trap entry's frame; the level is read from the frame.
-fn frame_ref_from_entry(sp: usize, generation: usize @ process)
-        -> LeveledFrame[process] {
-    return frame_leveled(sp, generation);
+//
+// Unsafe: the caller shows that `sp` is the frame that an entry saved on this
+// stack, that `generation` is the process it entered from, and that no other use
+// of the frame meets this one.
+unsafe fn frame_ref_from_entry(sp: usize, generation: usize @ process)
+        -> LeveledFrame[process] !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { frame_leveled(sp, generation) };
 }
 
 // The syscall entry's frame: an ecall from U returns to U.
-fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
+//
+// Unsafe: as frame_ref_from_entry, and the frame returns to EL0.
+unsafe fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
         -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
     // The caller is that entry.
     let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
@@ -55,7 +64,11 @@ fn frame_ref_from_el0_entry(sp: usize, generation: usize @ process)
 }
 
 // A frame about to be written whole before anything resumes it.
-fn frame_ref_fresh(sp: usize, generation: usize @ process)
+//
+// Unsafe: the caller shows that `sp` is the start of EXC_CONTEXT_SIZE aligned
+// bytes of a kernel stack that is its own, for the process `generation`, and
+// writes the frame whole before anything reads it.
+unsafe fn frame_ref_fresh(sp: usize, generation: usize @ process)
         -> FrameRef[process, ExceptionLevel::El0] !{unsafe} {
     // The caller owns this memory and writes the frame whole.
     let mut frame: FrameRef[process, ExceptionLevel::El0] = unsafe { { sp } };
@@ -63,9 +76,13 @@ fn frame_ref_fresh(sp: usize, generation: usize @ process)
 }
 
 // A frame parked in a process record's saved_sp; the level is read from it.
-fn frame_ref_from_saved(saved_sp: usize, generation: usize @ process)
-        -> LeveledFrame[process] {
-    return frame_leveled(saved_sp, generation);
+//
+// Unsafe: the caller shows that `saved_sp` is what was saved when the process
+// `generation` last left a CPU, and that no other CPU resumes it now.
+unsafe fn frame_ref_from_saved(saved_sp: usize, generation: usize @ process)
+        -> LeveledFrame[process] !{unsafe} {
+    // The caller's condition, passed on.
+    return unsafe { frame_leveled(saved_sp, generation) };
 }
 
 // Re-read the level of a frame whose level the holder does not know.
@@ -94,12 +111,6 @@ fn frame_ref_address(frame: borrow FrameRef[process, level]) -> usize {
 variant MaybeFrame {
     NoFrame;
     Frame(exists process: usize. FrameRef[process, ExceptionLevel::El0]);
-}
-
-// The dispatcher's entry hands over the address, 0 when there is no frame.
-fn maybe_frame_from_entry(sp: usize, generation: usize @ process) -> MaybeFrame {
-    if (sp == 0) { return MaybeFrame::NoFrame; }
-    return MaybeFrame::Frame(frame_ref_from_el0_entry(sp, generation));
 }
 
 // A frame whose process and level are not named: what the scheduler hands back
@@ -160,7 +171,9 @@ fn frame_interrupted_stack_word(frame: borrow FrameRef[process, level], address:
     return FrameStackWord::Word(frame_word(frame, address - frame.sp));
 }
 
-fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsafe} {
+// Unsafe: the caller shows that `sp` is its own stack pointer, on a mapped kernel
+// stack.
+unsafe fn frame_current_stack_word(sp: usize, address: usize) -> FrameStackWord !{unsafe} {
     let run_bytes: usize = 1 << (KERNEL_STACK_SHIFT + 1);
     if (((sp >> KERNEL_STACK_SHIFT) & 1) == 0) { return FrameStackWord::Outside; }
     let top: usize = (sp | (run_bytes - 1)) + 1;
@@ -245,10 +258,12 @@ fn frame_stval(frame: borrow FrameRef[process, level]) -> usize !{unsafe} {
 // for the boot probe that srets through it (el1_resume_probe.tkb); every other
 // writer keeps a frame at U. It takes the address, so no El1 FrameRef is
 // minted here. A return to S reloads tp from x4, so that is this hart's.
+// Unsafe: as frame_ref_fresh.
 #[test_only]
-fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, sstatus: usize,
+unsafe fn frame_handmade_kernel(sp: usize, generation: usize @ process, entry: usize, sstatus: usize,
                          a0: usize, ra: usize) !{unsafe} {
-    let low = frame_ref_fresh(sp, generation);
+    // The caller's memory; the next call writes it whole.
+    let low = unsafe { frame_ref_fresh(sp, generation) };
     frame_initial_user(low, entry, sp + EXC_CONTEXT_SIZE);
     frame_general_set(low, 1, ra);
     frame_general_set(low, 4, read_tp());

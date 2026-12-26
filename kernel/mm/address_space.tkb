@@ -711,10 +711,12 @@ must_use variant AddressSpaceMapsHeld {
     Held(exists pool: addr. exists space: usize. AddressSpaceMaps[pool, space]);
 }
 
-private fn address_space_maps_new(pin: sink RegionPin(AddressSpaceBacking)[p, k],
+// Unsafe: the caller shows that it holds the maps' lock of the pinned record and
+// gives that hold away with the pin.
+private unsafe fn address_space_maps_new(pin: sink RegionPin(AddressSpaceBacking)[p, k],
                                   span: sink PreemptOff[0]) -> AddressSpaceMaps[p, k]
         !{unsafe, lock_guard_30_address_space_maps} {
-    // Its one caller has just taken the maps' lock.
+    // The caller's condition.
     let mut maps: AddressSpaceMaps[p, k] = unsafe { { pin, span } };
     return maps;
 }
@@ -727,7 +729,8 @@ fn address_space_hold(root: AddressSpaceRoot) -> AddressSpaceMapsHeld
         RegionPinned(AddressSpaceBacking)::Pinned(pin) => {
             let span = preempt_span_begin();
             task_mutex_acquire_short(&region_pin_record(pin).maps);
-            return AddressSpaceMapsHeld::Held(address_space_maps_new(pin, span));
+            // The line above took the lock of this record.
+            return AddressSpaceMapsHeld::Held(unsafe { address_space_maps_new(pin, span) });
         }
     }
 }
@@ -2429,8 +2432,9 @@ private fn address_space_release_root_tables(evidence: borrow AddressSpaceBackin
 // Called from entry.S before main(). It owns the exact early-boot sequence:
 // initialise page/ASID allocation, create permanent root 0, then enable the
 // MMU from root 0's resolved physical L1 and ASID.
-fn kernel_mmu_init() !{mmu_off} {
-    page_allocator_init();
+fn kernel_mmu_init() !{mmu_off, unsafe} {
+    // The first thing that boot does with memory, with the MMU off.
+    unsafe { page_allocator_init(); }
     asid_init();
     match address_space_initialize_boot_root() {
         AddressSpaceAllocateResult::OutOfMemory => {

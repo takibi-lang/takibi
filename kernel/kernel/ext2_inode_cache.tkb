@@ -182,9 +182,10 @@ private fn ext2_inode_pool_lock(pool: &RegionPool(Ext2InodeLifetime) @ records)
     return region_pool_lock(pool);
 }
 
-private fn ext2_inode_pool_unlock(guard: sink RegionPoolGuard(Ext2InodeLifetime)[records]) {
+private fn ext2_inode_pool_unlock(guard: sink RegionPoolGuard(Ext2InodeLifetime)[records]) !{unsafe} {
     region_pool_unlock(guard);
-    preempt_lock_lower();
+    // The raise of the take that made this guard; the lock is released.
+    unsafe { preempt_lock_lower(); }
 }
 
 private fn ext2_inode_pool_grow(

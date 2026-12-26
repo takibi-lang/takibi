@@ -525,9 +525,8 @@ def replace_once(path: Path, before: str, after: str) -> None:
 WINDOWS["1194-el0-spsr"] = {
     "spin": None,
     "check": ("kernel/process.tkb",
-              "    arch_el1_resume_probe_fill(frame, kernel_process_entry_generation(),\n"
-              "                               kernel_process_probe_tick_state());\n",
-              "    arch_el1_resume_probe_fill(frame, kernel_process_entry_generation(), 0);\n"),
+              "    unsafe { arch_el1_resume_probe_fill(frame, generation, state); }\n",
+              "    unsafe { arch_el1_resume_probe_fill(frame, generation, 0); }\n"),
 }
 
 # #1626 (ii)'s negative control: the idle pass never drains the inode retry
@@ -544,8 +543,10 @@ WINDOWS["1626-no-idle-reclaim"] = {
 WINDOWS["638-no-consult"] = {
     "spin": None,
     "check": ("kernel/process.tkb",
-              "    let PreemptCount::Zero(proof) = preempt_count_zero_at(frame_ref_address(frame)) else {",
-              "    let PreemptCount::Zero(proof) = PreemptCount::Zero(preempt_count_zero_adopt()) else {"),
+              "    let address: usize = frame_ref_address(frame);\n"
+              "    // The frame in hand, on the stack that the tick interrupted.\n"
+              "    let PreemptCount::Zero(proof) = unsafe { preempt_count_zero_at(address) } else {",
+              "    let PreemptCount::Zero(proof) = PreemptCount::Zero(unsafe { preempt_count_zero_adopt() }) else {"),
 }
 
 # On-demand value-domain control for the scheduler's real PID0 publication

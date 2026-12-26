@@ -214,7 +214,7 @@ fn el1_preempt_real_cross_read() -> usize {
 
 // Zero once, on the return that installs the frame the tick chose: the tick
 // had the proof, and gave it up where it switched.
-fn el1_preempt_switch_take(frame_sp: usize) -> PreemptCount {
+fn el1_preempt_switch_take(frame_sp: usize) -> PreemptCount !{unsafe} {
     let mut taken: bool = false;
     preempt_off (cpu) {
         if (atomic_word_load_relaxed(&el1_switch_pending[cpu].frame_sp) == frame_sp) {
@@ -223,5 +223,6 @@ fn el1_preempt_switch_take(frame_sp: usize) -> PreemptCount {
         }
     } else { }
     if (taken == false) { return PreemptCount::Open; }
-    return PreemptCount::Zero(preempt_count_zero_adopt());
+    // The tick noted this frame, and the note was just taken back.
+    return PreemptCount::Zero(unsafe { preempt_count_zero_adopt() });
 }

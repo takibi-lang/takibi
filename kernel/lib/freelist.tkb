@@ -97,8 +97,9 @@ must_use variant FreelistPopProbeBeginResult {
 }
 
 private fn freelist_pop_pending_new(head: usize @ pending)
-        -> FreelistPopPending[pending] {
-    let mut value: FreelistPopPending[pending] = { head };
+        -> FreelistPopPending[pending] !{unsafe} {
+    // The head that the begin read.
+    let mut value: FreelistPopPending[pending] = unsafe { { head } };
     return value;
 }
 
@@ -107,9 +108,11 @@ private linear struct FreelistOwner[allocation: usize] {
     private generation: usize @ allocation;
 }
 
-fn freelist_owner_new(index: usize, generation: usize @ allocation)
+// Unsafe: the caller shows that the list gave `index` away under `generation` and
+// that no other owner of it lives.
+unsafe fn freelist_owner_new(index: usize, generation: usize @ allocation)
         -> FreelistOwner[allocation] !{unsafe} {
-    // The free list gave this index away under this generation.
+    // The caller's condition.
     let mut owner: FreelistOwner[allocation] = unsafe { { index, generation } };
     return owner;
 }
@@ -193,10 +196,11 @@ private fn freelist_core_insert_begin(core: &mut FreelistCore(N))
     return FreelistPopProbeBeginResult::Empty;
 }
 
-private fn freelist_core_insert_commit(
+// Unsafe: the caller shows that the list has not changed since the begin.
+private unsafe fn freelist_core_insert_commit(
         core: &mut FreelistCore(N),
         pending: sink FreelistPopPending[pending_head])
-        -> FreelistPopResult !{allocates} {
+        -> FreelistPopResult !{allocates, unsafe} {
     let head: usize = pending.head;
     if (core.next_generation == 0) {
         return FreelistPopResult::Exhausted;
@@ -209,7 +213,8 @@ private fn freelist_core_insert_commit(
         core.free_head = core.next_free[head];
         let generation: usize = core.next_generation;
         core.next_generation = freelist_generation_after(generation);
-        return FreelistPopResult::Popped(freelist_owner_new(head, generation));
+        // Just taken off the list, under a new generation.
+        return FreelistPopResult::Popped(unsafe { freelist_owner_new(head, generation) });
     }
     return FreelistPopResult::Empty;
 }
@@ -217,7 +222,7 @@ private fn freelist_core_insert_commit(
 // Ordinary insertion keeps the head and its storage in one checked borrow.
 // Only the deliberate contention probe below splits capture from commit.
 fn freelist_core_insert(core: borrow uninit &mut FreelistCore(N)) -> FreelistPopResult
-        !{allocates}
+        !{allocates, unsafe}
         requires init_links(core.next_free, core.free_head)
         requires init(core.next_generation)
         ensures init_links(core.next_free, core.free_head) {
@@ -227,26 +232,28 @@ fn freelist_core_insert(core: borrow uninit &mut FreelistCore(N)) -> FreelistPop
         core.free_head = core.next_free[head];
         let generation: usize = core.next_generation;
         core.next_generation = freelist_generation_after(generation);
-        return FreelistPopResult::Popped(freelist_owner_new(head, generation));
+        // Just taken off the list, under a new generation.
+        return FreelistPopResult::Popped(unsafe { freelist_owner_new(head, generation) });
     }
     return FreelistPopResult::Empty;
 }
 
-// Unsafe because holding a pending head read across another core's mutation
-// is deliberately the operation whose race the kernel contention probe
-// demonstrates. The linear pending value still makes commit or cancel
-// mandatory on every path. The type does not carry the originating core;
-// committing it against any other core is invalid.
+// Holding a pending head read across another core's mutation is deliberately
+// the operation whose race the kernel contention probe demonstrates. The
+// linear pending value still makes commit or cancel mandatory on every path.
+// The type does not carry the originating core; see the commit.
 fn freelist_core_insert_probe_begin(core: &mut FreelistCore(N))
         -> FreelistPopProbeBeginResult !{unsafe} {
     return freelist_core_insert_begin(core);
 }
 
-fn freelist_core_insert_probe_commit(
+// Unsafe: as freelist_core_insert_commit.
+unsafe fn freelist_core_insert_probe_commit(
         core: &mut FreelistCore(N),
         pending: sink FreelistPopPending[pending_head])
         -> FreelistPopResult !{allocates, unsafe} {
-    return freelist_core_insert_commit(core, pending);
+    // The caller's condition, passed on.
+    return unsafe { freelist_core_insert_commit(core, pending) };
 }
 
 fn freelist_core_insert_probe_cancel(
