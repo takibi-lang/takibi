@@ -3879,7 +3879,9 @@ Adopted.
 ## #2137: a read through a raw pointer needs `unsafe` (linked images)
 
 Against 2b13450c6, image by image. The rule is one of the checker and emits no
-code. Every linked QEMU kernel is byte for byte the same. The RPi5 kernels
+code. Every optimized QEMU kernel is byte for byte the same. The optimized RPi5 kernels
 differ in two bytes each, the line number 4028 instead of 4027 that one probe of
-the embedded user payload reports: a comment line was added above it. Text, data
-and BSS are unchanged, so the measurement of the stack stands. Adopted.
+the embedded user payload reports: a comment line was added above it. In
+the two debug kernels, built without optimization, four accessors no longer keep
+a pointer in a local and text falls by 32 bytes. Text, data and BSS of the
+others are unchanged, so the measurement of the stack stands. Adopted.
