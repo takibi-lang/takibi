@@ -16380,6 +16380,8 @@ fn kernel_process_child_exec_mark(current_authority: borrow ProcessCurrent[curre
             process_signal_actions_exec_reset(
                 thread_group_signals_locked(guard, current_task));
             process_run_unlock(guard);
+            // set_tid_address's word was one of the image that is gone.
+            kernel_process_current_set_clear_tid(current_authority, 0);
             // sigaltstack(2): a successful execve removes the alternate stack.
             let mut no_altstack: SignalAltStack = { 0, 0, SIGNAL_SS_DISABLE };
             scheduled_process_identity_current(current_authority)
