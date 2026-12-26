@@ -42,13 +42,17 @@ PART_FIELDS = {
 }
 # Only their own file may call them: an owner does not say that its process
 # runs nowhere, and a whole group would show its other fields.
-PRIVATE_ACCESSORS = ("thread_group_locked", "thread_group_locked_view_record",
+PRIVATE_ACCESSORS = ("thread_group_locked", "thread_group_of_words", "thread_group_locked_view_record",
                      "thread_group_transfer_loan", "scheduled_process_identity_owned")
 # The only functions that return a part, and the authority each one takes.
 PART_ACCESSORS = {
     "scheduled_process_run_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "thread_group_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    # The two steps of thread_group_locked: the words of a live member, then
+    # their group.
+    "thread_group_of_words":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "thread_group_signals_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",

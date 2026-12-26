@@ -14,7 +14,8 @@ checked on the host by scripts/check_alloc_rollback_callers.py.
 
 # point id -> callers, innermost first, starting at frame 1.
 EXPECTED_CALLERS = {
-    6: ("address_space_ensure_root_owned", "scheduled_process_alloc_finish"),
+    6: ("address_space_ensure_root_owned", "scheduled_process_alloc_resources",
+        "scheduled_process_alloc_finish"),
 }
 
 

@@ -1,0 +1,21 @@
+// What a thread's record says of its wait in futex(2) (GitHub issue #2374).
+// kernel/kernel/futex.tkb writes it.
+//
+// Current limitations: nothing here makes a caller hold the process-run lock,
+// under which all of it is read and written.
+
+struct FutexKey {
+    // The address is a physical one.
+    shared: bool;
+    address: usize;
+}
+
+struct FutexWait {
+    queued: bool;
+    key: FutexKey;
+    bitset: u32;
+    order: usize;
+}
+
+// For the Blocked publication, in the hold that makes it.
+inline fn futex_wait_woken(wait: borrow &FutexWait) -> bool { return wait.queued == false; }

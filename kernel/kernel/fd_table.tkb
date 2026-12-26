@@ -398,6 +398,12 @@ private fn fd_context_pin_words(pool: *RegionPool(ProcessFdContext) @ contexts,
     return pinned;
 }
 
+// Which descriptor table a process or a thread uses, the owner of its record
+// locks (file_lock.tkb). Linux compares files_struct in the same way.
+fn unified_fd_table_identity(process: usize) -> usize !{unsafe} {
+    return fd_context_address(process);
+}
+
 // The pooled context for a process slot, or 0 if that slot has none.
 // Every entry point below tests this instead of the `process <
 // KERNEL_PROCESS_MAX` bound it used to test -- the question was never
@@ -3338,10 +3344,12 @@ private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
     let mut entry: FdEntry = { UnifiedFdKind::Empty, false, false, 0, 0 };
     let mut handle: UnifiedObjectHandle = { 0, 0 };
     let mut released: bool = false;
+    let mut owner: usize = 0;
     match fd_table_hold(process) {
         FdTableHeld::Missing => { return UnifiedFdResult::Invalid; }
         FdTableHeld::Held(table) => {
             let ctx: &mut ProcessFdContext = region_pin_record(table.pin);
+            owner = region_pin_address(table.pin);
             entry = fd_entry_of(ctx, fd);
             handle.slot = entry.object;
             handle.generation = entry.generation;
@@ -3371,7 +3379,7 @@ private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
     // process's record locks on it, also when a copy stays open (POSIX).
     // The reference still holds the inode, so its number is no other's.
     if (entry.kind == UnifiedFdKind::OpenFile) {
-        file_lock_drop(process, unified_file_inode(handle));
+        file_lock_drop(owner, unified_file_inode(handle));
     }
     if (released) { return UnifiedFdResult::Ok; }
     match unified_object_release_in(cleanup, handle) {

@@ -460,6 +460,19 @@ check_model SharedAddressSpace Safety 6 \
     norecheck:CInitNoRecheck:MappedOk:violated:10 \
     freefirst:CInitFreeFirst:TlbOk:violated:7
 
+# GitHub issues #2373 and #2374: how the threads of a process end, and futex
+# waits. The bounds are the lengths of TLC's traces.
+check_model ThreadGroupExit Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    noask:CInitNoAsk:MarkedOk:violated:8 \
+    early:CInitEarly:Alone:violated:7 \
+    norecheck:CInitNoRecheck:WakeOk:violated:10
+check_model Futex Safety 6 \
+    fixed:CInitFixed:pass:ok \
+    readfirst:CInitReadFirst:NoLostWake:violated:7 \
+    noask:CInitNoAsk:NoLostWake:violated:6 \
+    timeout:CInitTimeout:Counted:violated:10
+
 # GitHub issue #641: the Busy/Partial retry, any initiator. Liveness is
 # TLC's; Apalache's shallow run checks Safety, which only failstop breaks.
 check_model WorldStopRetry Safety 4 \

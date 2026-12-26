@@ -242,7 +242,7 @@ extent and the completion and cache transition remain trusted premises.
 | Retained fork/COW mappings and shared backing | Existing-page reference paths | Reference and teardown lifetimes |
 | Raw/assembly/device output paths | Named mint files and external contracts | Audit bypasses of the typed entry set; confinement is not initialization proof |
 
-The normal QEMU and RPi5 call graphs agree on 58 direct edges into
+The normal QEMU and RPi5 call graphs agree on 60 direct edges into
 `user_write_byte`, `user_write_byte_in_range`, `user_write_u16`,
 `user_write_u32`, `user_write_u64` and `user_zero_fill`, with no
 function-value references to these entries. The inventory includes
@@ -316,9 +316,11 @@ mapping and COW retain their own premises.
 
 One function opens and closes the window, `user_access_copy`, around the one
 assembly leaf that touches user memory, `user_copy`. Its one caller,
-`user_transfer`, handles a fault of the leaf: the page is made to allow the
-access, or the accessor reports a fault (#2372). The compiler caller policy
-holds both to one caller.
+`user_access_once`, serves `user_transfer`, which handles a fault of the leaf:
+the page is made to allow the access, or the accessor reports a fault (#2372).
+It serves the two futex accessors too, which make one try under the process-run
+lock and answer false (#2374). The compiler caller policy holds the leaf and
+its wrapper to one caller each.
 The resolved QEMU and RPi5 graphs agree on all eight direct
 `user_transfer` callers, with no function-value references to it.
 Five callers read userspace. The three writers are `copy_to_user`,

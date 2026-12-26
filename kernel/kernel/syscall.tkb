@@ -34,6 +34,7 @@ use "kernel/kernel/fd_table.tkb";
 use "kernel/kernel/wait_status.tkb";
 use "kernel/kernel/syscall_test_evidence.tkb";
 use "kernel/kernel/syscall_unimplemented.tkb";
+use "kernel/kernel/futex.tkb";
 use "kernel/kernel/workload_profile.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/kernel/cpu_authority.tkb";
@@ -128,6 +129,26 @@ const LINUX_MAP_TYPE: usize = 0x0F;
 const LINUX_MAP_FIXED: usize = 0x10;
 const LINUX_MAP_ANONYMOUS: usize = 0x20;
 const AARCH64_NR_SET_TID_ADDRESS: usize = 96;
+const AARCH64_NR_FUTEX: usize = 98;
+const LINUX_FUTEX_WAIT: usize = 0;
+const LINUX_FUTEX_WAKE: usize = 1;
+const LINUX_FUTEX_REQUEUE: usize = 3;
+const LINUX_FUTEX_CMP_REQUEUE: usize = 4;
+const LINUX_FUTEX_WAIT_BITSET: usize = 9;
+const LINUX_FUTEX_WAKE_BITSET: usize = 10;
+const LINUX_FUTEX_PRIVATE_FLAG: usize = 0x80;
+const LINUX_FUTEX_CLOCK_REALTIME: usize = 0x100;
+const FUTEX_EVERY_WAITER: u32 = 0xFFFFFFFF;
+// clone(2)'s flags. A thread is made with all of LINUX_CLONE_THREAD_SHARES, and
+// may have those of LINUX_CLONE_THREAD_MAY (GitHub issue #2373).
+const LINUX_CLONE_THREAD: usize = 0x10000;
+const LINUX_CLONE_SETTLS: usize = 0x80000;
+const LINUX_CLONE_PARENT_SETTID: usize = 0x100000;
+const LINUX_CLONE_CHILD_CLEARTID: usize = 0x200000;
+// VM, FS, FILES, SIGHAND and THREAD.
+const LINUX_CLONE_THREAD_SHARES: usize = 0x10F00;
+// The five above, SYSVSEM and DETACHED, which say nothing here.
+const LINUX_CLONE_THREAD_MAY: usize = 0x7D0F00;
 const AARCH64_NR_UNAME: usize = 160;
 const AARCH64_NR_MADVISE: usize = 233;
 const AARCH64_NR_SYSINFO: usize = 179;
@@ -182,6 +203,7 @@ let LINUX_EBADF: usize = 0 - 9;
 let LINUX_EFAULT: usize = 0 - 14;
 let LINUX_ERANGE: usize = 0 - 34;
 let LINUX_ENOSYS: usize = 0 - 38;
+let LINUX_ETIMEDOUT: usize = 0 - 110;
 let LINUX_ENOTTY: usize = 0 - 25;
 let LINUX_EAGAIN: usize = 0 - 11;
 let LINUX_EACCES: usize = 0 - 13;
@@ -1873,8 +1895,10 @@ fn syscall_getrusage(current_authority: borrow ProcessCurrent[current_process, P
     match user_range_check_write(current_authority, usage, 144) {
         UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
         UserWriteRangeResult::Ok(range) => {
-            let mut time: ProcessCpuTime = kernel_process_current_cpu_time(
-                current_authority, who_word == 0xFFFFFFFF);
+            let mut whose: CpuTimeOf = CpuTimeOf::Process;
+            if (who_word == 1) { whose = CpuTimeOf::Thread; }
+            if (who_word == 0xFFFFFFFF) { whose = CpuTimeOf::Children; }
+            let mut time: ProcessCpuTime = kernel_process_current_cpu_time(current_authority, whose);
             let mut written = user_zero_fill(current_authority, range);
             written = user_write_join(written, getrusage_write_timeval(current_authority, range, 0, time.user_ticks));
             written = user_write_join(written, getrusage_write_timeval(current_authority, range, 16, time.system_ticks));
@@ -6092,6 +6116,20 @@ must_use variant SyscallPpollDeadline {
     At((u64, bool));
 }
 
+// A time in ticks of the counter; `nanoseconds` is below one second.
+private fn syscall_timespec_ticks(seconds: u64, nanoseconds: u64) -> CheckedU64 {
+    let frequency: u64 = counter_frequency();
+    let whole: u64 = match u64_checked_mul(seconds, frequency) {
+        CheckedU64::Overflow => { return CheckedU64::Overflow; }
+        CheckedU64::Value(value) => { value }
+    };
+    let product: u64 = match u64_checked_mul(nanoseconds, frequency) {
+        CheckedU64::Overflow => { return CheckedU64::Overflow; }
+        CheckedU64::Value(value) => { value }
+    };
+    return u64_checked_add(whole, product / 1000000000);
+}
+
 private fn syscall_ppoll_deadline(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running],
         timeout_address: usize) -> SyscallPpollDeadline {
     let mut seconds: u64 = 0;
@@ -6107,16 +6145,7 @@ private fn syscall_ppoll_deadline(current_authority: borrow ProcessCurrent[curre
         }
     }
     if (nanoseconds >= 1000000000) { return SyscallPpollDeadline::Invalid; }
-    let frequency: u64 = counter_frequency();
-    let whole_ticks: u64 = match u64_checked_mul(seconds, frequency) {
-        CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
-        CheckedU64::Value(value) => { value }
-    };
-    let subsecond_product: u64 = match u64_checked_mul(nanoseconds, frequency) {
-        CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
-        CheckedU64::Value(value) => { value }
-    };
-    let ticks: u64 = match u64_checked_add(whole_ticks, subsecond_product / 1000000000) {
+    let ticks: u64 = match syscall_timespec_ticks(seconds, nanoseconds) {
         CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
         CheckedU64::Value(value) => { value }
     };
@@ -7036,7 +7065,11 @@ private fn kernel_syscall_note_init_child_exit(status: ProcessEnd) !{unsafe} {
 // Preserve clone-owned FD/VM teardown before returning through the parent
 // frame. SyscallAction::Exit is the root EL0 process's, PID 1's, whose exit
 // stops the kernel (kernel_syscall_init_exit).
-fn kernel_syscall_exit_current_process(current_authority: ProcessCurrent[current_process, ProcessState::Running], status: ProcessEnd) -> SyscallAction {
+fn kernel_syscall_exit_current_process(current_authority: ProcessCurrent[current_process, ProcessState::Running], asked: ProcessEnd) -> SyscallAction {
+    if (kernel_process_current_is_thread(current_authority)) {
+        return kernel_syscall_exit_thread(current_authority, asked);
+    }
+    let status: ProcessEnd = kernel_process_exit_settle(current_authority, asked, true);
     if (kernel_process_is_child(current_authority)) {
         kernel_syscall_note_init_child_exit(status);
         // GitHub issue #448 made an exit with nowhere to hand the CPU wait
@@ -7054,6 +7087,36 @@ fn kernel_syscall_exit_current_process(current_authority: ProcessCurrent[current
     }
     process_current_end(current_authority);
     return SyscallAction::Exit(syscall_status_shell_code(status));
+}
+
+// GitHub issue #2373: the end of a thread that is not the leader of its group.
+// The address space and the descriptors stay, for they are the leader's. The
+// word of CLONE_CHILD_CLEARTID is cleared, if it can be written, and one who
+// waits for it is woken.
+private fn kernel_syscall_exit_thread(
+        current: sink ProcessCurrent[current_process, ProcessState::Running],
+        status: ProcessEnd) -> SyscallAction !{unsafe, may_block, changes_witness_ProcessCurrent} {
+    let settled: ProcessEnd = kernel_process_exit_settle(current, status, true);
+    syscall_exit_clear_tid(current);
+    return kernel_syscall_clone_parent_action(kernel_process_child_exit(current, settled));
+}
+
+private fn syscall_exit_clear_tid(current: borrow ProcessCurrent[process, ProcessState::Running])
+        !{unsafe, may_block} {
+    let word: usize = kernel_process_current_clear_tid(current);
+    if (word == 0) { return; }
+    kernel_process_current_set_clear_tid(current, 0);
+    let UserWriteRangeResult::Ok(range) = user_range_check_write(current, word, 4) else {
+        UserWriteRangeResult::Fault => { return; }
+    };
+    match user_write_u32(current, range, 0, 0) {
+        UserWriteResult::Fault => {}
+        UserWriteResult::Written => {
+            // Linux wakes one, whoever shares the word.
+            let woken: usize = futex_wake(current, futex_key(current, word, false), 1,
+                                          FUTEX_EVERY_WAITER);
+        }
+    }
 }
 
 private fn kernel_syscall_exit_child_after_fds(
@@ -7080,14 +7143,18 @@ private fn kernel_syscall_exit_current_process_frame(
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         current: sink ProcessCurrent[current_process, ProcessState::Running],
         status: ProcessEnd) -> SyscallAction !{unsafe, may_block, requires_irq_unmasked} {
-    if (kernel_process_is_child(current) == false) {
-        return kernel_syscall_exit_current_process(current, status);
+    if (kernel_process_current_is_thread(current)) {
+        return kernel_syscall_exit_thread(current, status);
     }
-    kernel_syscall_note_init_child_exit(status);
+    let settled: ProcessEnd = kernel_process_exit_settle(current, status, true);
+    if (kernel_process_is_child(current) == false) {
+        return kernel_syscall_exit_current_process(current, settled);
+    }
+    kernel_syscall_note_init_child_exit(settled);
     match kernel_syscall_clone_files_reap_frame(frame, current) {
         ProcessRunningHere::Idle => { return SyscallAction::Unreachable; }
         ProcessRunningHere::Running(resumed) => {
-            return kernel_syscall_exit_child_after_fds(resumed, status);
+            return kernel_syscall_exit_child_after_fds(resumed, settled);
         }
     }
 }
@@ -7285,11 +7352,12 @@ private fn syscall_wait_child(frame: MaybeFrame,
     // kernel/kernel/process.tkb's own child-exit/wait bookkeeping is
     // now per-slot too, so any live process may legitimately wait4()
     // for its own live child, not just the root.
-    if (by_info && selecting && known_child == false) {
+    // Linux's ECHILD for a pid that is no child: another thread may have
+    // reaped it since this one began to wait (GitHub issue #2373).
+    if (selecting && known_child == false) {
         return syscall_wait4_resume(frame, LINUX_ECHILD, current_authority, 0);
     }
-    if ((selecting && known_child == false) ||
-        (options != 0 && options != LINUX_WNOHANG)) {
+    if (options != 0 && options != LINUX_WNOHANG) {
         return syscall_wait4_resume(frame, LINUX_EINVAL, current_authority, 0);
     }
     // GitHub issue #1314: a non-null rusage (ru) gets a zeroed
@@ -7322,7 +7390,7 @@ private fn syscall_wait_child(frame: MaybeFrame,
                                                         upid);
     }
     let has_live_child: bool =
-        kernel_process_current_has_live_child(decision_guard);
+        kernel_process_current_has_live_child(decision_guard, upid);
     let mut requested_for_held: usize = ~(0 as usize);
     if (selecting) { requested_for_held = upid; }
     let zombie_stack_held: bool =
@@ -7355,13 +7423,24 @@ private fn syscall_wait_child(frame: MaybeFrame,
                     }
                     UserWriteResult::Written => {}
                 }
-                let reaped_status: ProcessEnd =
-                    kernel_process_current_reap_pid(zombie_pid);
-                // GitHub issue #270: PID 1 reaping its first child is where
-                // the bounded boot fixture ends now. The hook is a no-op for
-                // every other reaper and after the first one.
-                kernel_init_boot_fixture_reaped(kernel_process_current_pid(),
-                                                reaped_status);
+                match kernel_process_current_reap_pid(zombie_pid) {
+                    ProcessReap::Reaped(reaped_status) => {
+                        // GitHub issue #270: PID 1 reaping its first child is
+                        // where the bounded boot fixture ends now. The hook is a
+                        // no-op for every other reaper and after the first one.
+                        kernel_init_boot_fixture_reaped(kernel_process_current_pid(),
+                                                        reaped_status);
+                    }
+                    ProcessReap::Lost => {
+                        // Another thread has it (GitHub issue #2373): ask again.
+                        // With one thread it was the deferred reap of an ignored
+                        // child, and the answer is still that child's (#1294).
+                        if (kernel_process_current_has_threads(current_authority)) {
+                            return syscall_finish_current(frame, SyscallAction::WaitInterrupt,
+                                                          current_authority);
+                        }
+                    }
+                }
                 workload_peer_wait_note(false);
                 if (by_info) {
                     return syscall_wait4_resume(frame, 0, current_authority, status_word as usize);
@@ -7907,6 +7986,7 @@ fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: usize)
     let parent_generation: usize = inputs.parent_generation;
     let child_generation: usize = inputs.child_generation;
     let parent_frame = frame_ref_from_el0_entry(parent_frame_sp, parent_generation);
+    let flags: usize = frame_syscall_argument(parent_frame, 0);
     // The suspended parent observes clone() == child PID when selected.
     // The copied child's X0 is overwritten to 0 by the resume tail.
     el0_context_set_x0(parent_frame, child_pid);
@@ -7924,6 +8004,15 @@ fn kernel_syscall_clone_child_return(parent_frame_sp: usize, child_pid: usize)
     match kernel_process_clone_context_install(child_authority, parent_frame, child_frame) {
         CloneInstall::Failed(retained) => { process_current_end(retained); kernel_invariant_stop_with_frame(parent_frame); }
         CloneInstall::Installed(current_authority) => {
+            if (kernel_process_current_is_thread(current_authority)) {
+                if ((flags & LINUX_CLONE_SETTLS) != 0) {
+                    el0_context_set_thread_pointer(child_frame, frame_syscall_argument(parent_frame, 3));
+                }
+                if ((flags & LINUX_CLONE_CHILD_CLEARTID) != 0) {
+                    kernel_process_current_set_clear_tid(current_authority,
+                        frame_syscall_argument(parent_frame, 4));
+                }
+            }
             match kernel_process_activate_current_root(current_authority) {
                 CurrentRootActivationResult::Invalid => {
                     process_current_end(current_authority);
@@ -9329,7 +9418,7 @@ private fn syscall_fcntl_lock(current: borrow ProcessCurrent[process, ProcessSta
         SyscallLockRange::Errno(errno) => { return errno; }
     };
     let (first, last) = bytes;
-    let owner: usize = kernel_syscall_process_key();
+    let owner: usize = unified_fd_table_identity(kernel_syscall_process_key());
     let inode: usize = kernel_syscall_file_inode(fd);
     if (cmd == LINUX_F_GETLK) {
         if (kind != FLOCK_READ && kind != FLOCK_WRITE) { return LINUX_EINVAL; }
@@ -9360,7 +9449,7 @@ private fn syscall_fcntl_lock(current: borrow ProcessCurrent[process, ProcessSta
     } else if (kind != FLOCK_UNLOCK) {
         return LINUX_EINVAL;
     }
-    match file_lock_set(owner, kernel_process_current_pid(), inode, first, last, wanted) {
+    match file_lock_set(owner, kernel_process_current_group_pid(current), inode, first, last, wanted) {
         FileLockSet::Done => { return 0; }
         FileLockSet::Conflict => { return LINUX_EAGAIN; }
         FileLockSet::Full => {
@@ -9923,7 +10012,8 @@ private fn signal_deliver(current_authority: borrow ProcessCurrent[current_proce
             let number: usize =
                 syscall_number_canonical(frame_syscall_number(here));
             if ((interruption.flags & LINUX_SA_RESTART) != 0 &&
-                syscall_never_restarts(number) == false) {
+                syscall_never_restarts(number) == false &&
+                (number != AARCH64_NR_FUTEX || interruption.deadline == 0)) {
                 el0_context_retry_syscall(here);
                 value = frame_syscall_argument(here, 0);
             } else {
@@ -10141,7 +10231,7 @@ fn kernel_signal_return_deliver_selected(frame: borrow FrameRef[process, Excepti
     };
     kernel_activity_set(KernelActivity::Syscall);
     enable_irq(); // The selected EL0 stack has already been adopted.
-    match signal_return_exit_reserved(current, frame, reserved, &words) {
+    match signal_return_exit_reserved(current, frame, reserved, &words, end) {
         SelectedFdReap::Idle => {
             selected_fatal_signal_consume(held);
             kernel_process_close_slot_end(reserved);
@@ -10212,8 +10302,12 @@ private fn signal_return_exit_reserved(
         current: sink ProcessCurrent[process, ProcessState::Running],
         frame: borrow FrameRef[process, ExceptionLevel::El0],
         reserved: borrow CloseContinuationReserved[process, storage],
-        words: borrow &mut CloseContinuationStorage @ storage) -> SelectedFdReap
+        words: borrow &mut CloseContinuationStorage @ storage,
+        end: ProcessEnd) -> SelectedFdReap
         !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
+    // A thread gives no descriptor back, and its commit does the rest.
+    if (kernel_process_current_is_thread(current)) { return SelectedFdReap::Reaped(current); }
+    let settled: ProcessEnd = kernel_process_exit_settle(current, end, true);
     if (kernel_process_is_child(current) == false) {
         return SelectedFdReap::Reaped(current);
     }
@@ -10222,11 +10316,13 @@ private fn signal_return_exit_reserved(
 
 // The committed exit after signal_return_exit_reserved answered Reaped.
 private fn selected_fatal_exit_commit(
-        current: sink ProcessCurrent[process, ProcessState::Running], end: ProcessEnd)
+        current: sink ProcessCurrent[process, ProcessState::Running], asked: ProcessEnd)
         -> SyscallAction !{unsafe, may_block, requires_irq_unmasked, changes_witness_ProcessCurrent} {
-    if (kernel_process_is_child(current) == false) {
-        return kernel_syscall_exit_current_process(current, end);
+    if (kernel_process_current_is_thread(current) || kernel_process_is_child(current) == false) {
+        return kernel_syscall_exit_current_process(current, asked);
     }
+    // Settled already, by signal_return_exit_reserved: this only asks how.
+    let end: ProcessEnd = kernel_process_exit_settle(current, asked, true);
     kernel_syscall_note_init_child_exit(end);
     return kernel_syscall_exit_child_after_fds(current, end);
 }
@@ -11799,7 +11895,7 @@ private fn syscall_prlimit64_with(slot: borrow SyscallSlot[0],
     // limits mid-syscall is a cross-process write this kernel has no
     // safe path for, and ESRCH is what Linux reports for a pid it
     // will not act on.
-    if (x0 != 0 && x0 != kernel_process_current_pid()) {
+    if (x0 != 0 && x0 != kernel_process_current_group_pid(current_authority)) {
         return SyscallAction::Resume(LINUX_ESRCH);
     }
     // A resource number Linux does not have is EINVAL there, and was
@@ -13370,9 +13466,10 @@ private noinline fn syscall_sched_setaffinity(current_authority: borrow ProcessC
     }
 }
 
-private noinline fn syscall_kill_send(pid: usize, sig: usize) -> usize !{unsafe} {
+private noinline fn syscall_kill_send(current: borrow ProcessCurrent[process, ProcessState::Running],
+        pid: usize, sig: usize) -> usize !{unsafe} {
     let mut sender: ProcessCredentials = kernel_process_current_credentials();
-    match kernel_process_kill(&sender, pid, sig, kernel_process_current_pid()) {
+    match kernel_process_kill(&sender, pid, sig, kernel_process_current_group_pid(current)) {
         ProcessKillResult::Missing => {
             return LINUX_ESRCH;
         }
@@ -14202,12 +14299,26 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         // musl's posix_spawn makes the same call with a stack (#2258), which
         // kernel_syscall_clone_child_return gives the child.
         if (number == AARCH64_NR_CLONE && x0 != 0x11 && x0 != 0x4111) {
-            return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            if ((x0 & LINUX_CLONE_THREAD_SHARES) != LINUX_CLONE_THREAD_SHARES ||
+                (x0 & ~LINUX_CLONE_THREAD_MAY) != 0 || x1 == 0) {
+                return syscall_finish_current(frame, SyscallAction::Resume(LINUX_EINVAL), current_authority);
+            }
+            return syscall_clone_thread(current_authority, frame, x0, x2);
         }
         return syscall_clone_current(current_authority, frame);
     }
     if (number == AARCH64_NR_EXIT || number == AARCH64_NR_EXIT_GROUP) {
-        let status = process_end_exited(x0);
+        let mut status: ProcessEnd = process_end_exited(x0);
+        if (number == AARCH64_NR_EXIT) {
+            // Only this thread ends. A leader waits for the others first, and
+            // its tid word is cleared before: musl's list of threads is locked
+            // by it when main calls pthread_exit.
+            if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+            if (kernel_process_current_has_threads(current_authority)) {
+                syscall_exit_clear_tid(current_authority);
+            }
+            status = kernel_process_exit_settle(current_authority, status, false);
+        }
         match frame {
             MaybeFrame::Frame(entry) => {
                 if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
@@ -14343,7 +14454,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             kernel_process_current_signal_terminates(x1)) {
             return kernel_syscall_exit_current_process_maybe_frame(frame, current_authority, process_end_signaled(x1));
         }
-        return syscall_finish_current(frame, SyscallAction::Resume(syscall_kill_send(x0, x1)), current_authority);
+        return syscall_finish_current(frame, SyscallAction::Resume(syscall_kill_send(current_authority, x0, x1)), current_authority);
     }
     if (number == 205) {
         let fd: usize = x0;
@@ -14382,7 +14493,17 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
         }
         return syscall_finish_current(frame, SyscallAction::Resume(0), current_authority);
     }
+    if (number == AARCH64_NR_FUTEX) {
+        match frame {
+            MaybeFrame::NoFrame => {
+                return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_ENOSYS), current_authority);
+            }
+            MaybeFrame::Frame(entry) => { return syscall_futex(current_authority, entry); }
+        }
+    }
     if (number == AARCH64_NR_SET_TID_ADDRESS) {
+        let tidptr: usize = x0;
+        kernel_process_current_set_clear_tid(current_authority, tidptr);
         return syscall_finish_current(frame, SyscallAction::Resume(kernel_process_current_pid()), current_authority);
     }
     // GitHub issue #665: a plain reschedule. The syscall return honours the
@@ -14494,7 +14615,11 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             }
         }
     }
-    if (number == 172 || number == 178) {
+    if (number == 172) {
+        return syscall_finish_current(frame,
+            SyscallAction::Resume(kernel_process_current_group_pid(current_authority)), current_authority);
+    }
+    if (number == 178) {
         return syscall_finish_current(frame, SyscallAction::Resume(kernel_process_current_pid()), current_authority);
     }
     if (number == 173) {
@@ -14937,7 +15062,7 @@ private fn syscall_clone_current(
     // standing on the parent's stack, until the install's resume or the
     // rollback.
     let span = preempt_span_begin();
-    match kernel_process_clone_begin(current_authority, clone_flags, clone_stack) {
+    match kernel_process_clone_begin(current_authority, clone_flags, clone_stack, false) {
         ProcessCloneResult::Invalid(restored) => {
             preempt_span_end(span);
             return syscall_finish_current(frame, kernel_syscall_clone_failure_action(ProcessCloneFailure::Invalid), restored);
@@ -14951,17 +15076,7 @@ private fn syscall_clone_current(
         // taken when the call enters again. Linux: ERESTARTNOINTR.
         ProcessCloneResult::Restart(restored) => {
             preempt_span_end(span);
-            match frame {
-                MaybeFrame::NoFrame => {
-                    return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EAGAIN), restored);
-                }
-                MaybeFrame::Frame(present) => {
-                    el0_context_retry_syscall(present);
-                    let first: usize = frame_syscall_argument(present, 0);
-                    return syscall_finish_current(MaybeFrame::Frame(present),
-                        SyscallAction::Resume(first), restored);
-                }
-            }
+            return syscall_make_again(restored, frame);
         }
         ProcessCloneResult::ChildConstructing(child_authority) => {
             let child_pid: usize = kernel_process_current_pid();
@@ -15056,6 +15171,273 @@ private fn syscall_clone_current(
             }
         }
     }
+}
+
+// Back to the SVC with x0 as it was: the call is made again.
+private fn syscall_make_again(current: ProcessCurrent[process, ProcessState::Running],
+                               frame: MaybeFrame) -> SyscallAction !{unsafe} {
+    match frame {
+        MaybeFrame::NoFrame => {
+            return syscall_finish_current(MaybeFrame::NoFrame, SyscallAction::Resume(LINUX_EAGAIN), current);
+        }
+        MaybeFrame::Frame(present) => {
+            el0_context_retry_syscall(present);
+            let first: usize = frame_syscall_argument(present, 0);
+            return syscall_finish_current(MaybeFrame::Frame(present),
+                SyscallAction::Resume(first), current);
+        }
+    }
+}
+
+// Where CLONE_PARENT_SETTID puts the tid: a word that can be written, or, as
+// Linux has it, nowhere when it cannot.
+variant CloneTidWord[process: usize] {
+    None;
+    Word(UserWriteRange[process]);
+}
+
+// GitHub issue #2373: clone(2) for a thread, which has the address space, the
+// descriptors and the signal actions of its process, and a stack of its own.
+//
+// The tid is in the parent's word before the thread runs, and the write may
+// not sleep there: the word is made writable first, and when another thread
+// takes the page away in between, the call is made again.
+private fn syscall_clone_thread(
+        current_authority: ProcessCurrent[process, ProcessState::Running],
+        frame: MaybeFrame, flags: usize, tid_address: usize) -> SyscallAction !{unsafe} {
+    let mut word = CloneTidWord::None;
+    if ((flags & LINUX_CLONE_PARENT_SETTID) != 0) {
+        match user_range_check_write(current_authority, tid_address, 4) {
+            UserWriteRangeResult::Fault => {}
+            UserWriteRangeResult::Ok(range) => {
+                match user_write_u32(current_authority, range, 0, 0) {
+                    UserWriteResult::Fault => {}
+                    UserWriteResult::Written => { word = CloneTidWord::Word(range); }
+                }
+            }
+        }
+    }
+    let span = preempt_span_begin();
+    match kernel_process_clone_begin(current_authority, 0x11, 0, true) {
+        ProcessCloneResult::Invalid(restored) => {
+            preempt_span_end(span);
+            return syscall_finish_current(frame, kernel_syscall_clone_failure_action(ProcessCloneFailure::Invalid), restored);
+        }
+        ProcessCloneResult::ResourceExhausted(restored) => {
+            preempt_span_end(span);
+            return syscall_finish_current(frame, kernel_syscall_clone_failure_action(ProcessCloneFailure::ResourceExhausted), restored);
+        }
+        ProcessCloneResult::Restart(restored) => {
+            preempt_span_end(span);
+            return syscall_make_again(restored, frame);
+        }
+        ProcessCloneResult::ChildConstructing(child_authority) => {
+            let tid: usize = kernel_process_current_pid();
+            let written: bool = match word {
+                CloneTidWord::None => { true }
+                CloneTidWord::Word(range) => { user_write_u32_present(range, tid as u32) }
+            };
+            if (written == false) {
+                match kernel_process_clone_rollback(child_authority) {
+                    ProcessCloneRollbackResult::Invalid => {
+                        preempt_span_end(span);
+                        return SyscallAction::Unreachable;
+                    }
+                    ProcessCloneRollbackResult::Restored(restored) => {
+                        preempt_span_end(span);
+                        return syscall_make_again(restored, frame);
+                    }
+                }
+            }
+            process_current_end(child_authority);
+            preempt_span_resume(span);
+            return SyscallAction::CloneChild(tid);
+        }
+    }
+}
+
+// FUTEX_WAIT_BITSET's absolute time in ticks, 1 for one that has passed.
+private fn syscall_futex_deadline_at(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                     address: usize, realtime: bool) -> SyscallPpollDeadline !{unsafe} {
+    match user_range_check_read(current, address, user_abi_timespec_bytes(user_abi_current())) {
+        UserReadRangeResult::Fault => { return SyscallPpollDeadline::Fault; }
+        UserReadRangeResult::Ok(range) => {
+            let (read_ok, seconds, nanoseconds) = syscall_timespec_read(range);
+            if (read_ok == false || nanoseconds >= 1000000000) { return SyscallPpollDeadline::Invalid; }
+            let mut whole: u64 = seconds;
+            if (realtime) {
+                if (whole < WALL_CLOCK_EPOCH) { return SyscallPpollDeadline::At((1, false)); }
+                whole = whole - WALL_CLOCK_EPOCH;
+            }
+            match syscall_timespec_ticks(whole, nanoseconds) {
+                CheckedU64::Overflow => { return SyscallPpollDeadline::Invalid; }
+                CheckedU64::Value(ticks) => { return SyscallPpollDeadline::At((max(ticks, 1), false)); }
+            }
+        }
+    }
+}
+
+// futex(2), GitHub issue #2374; kernel/kernel/futex.tkb has the waiters.
+private noinline fn syscall_futex(current: sink ProcessCurrent[process, ProcessState::Running],
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0]) -> SyscallAction
+        !{unsafe, may_block, changes_witness_ProcessCurrent} {
+    let address: usize = frame_syscall_argument(entry, 0);
+    let operation: usize = frame_syscall_argument(entry, 1) & 0xFFFFFFFF;
+    let value: usize = frame_syscall_argument(entry, 2) & 0xFFFFFFFF;
+    let command: usize = operation & ~(LINUX_FUTEX_PRIVATE_FLAG | LINUX_FUTEX_CLOCK_REALTIME);
+    let private_word: bool = (operation & LINUX_FUTEX_PRIVATE_FLAG) != 0;
+    let mut answer: usize = LINUX_ENOSYS;
+    if ((operation & LINUX_FUTEX_CLOCK_REALTIME) != 0 && command != LINUX_FUTEX_WAIT_BITSET) {
+        return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), current);
+    }
+    let last: u32 = frame_syscall_argument_five(entry) as u32;
+    if (command == LINUX_FUTEX_WAIT) {
+        return syscall_futex_wait(current, entry, address, value as u32, FUTEX_EVERY_WAITER, private_word);
+    }
+    if (command == LINUX_FUTEX_WAIT_BITSET) {
+        return syscall_futex_wait(current, entry, address, value as u32, last, private_word);
+    }
+    if (command == LINUX_FUTEX_WAKE) {
+        answer = syscall_futex_wake(current, address, value, FUTEX_EVERY_WAITER, private_word);
+    } else if (command == LINUX_FUTEX_WAKE_BITSET) {
+        answer = syscall_futex_wake(current, address, value, last, private_word);
+    } else if (command == LINUX_FUTEX_REQUEUE || command == LINUX_FUTEX_CMP_REQUEUE) {
+        answer = syscall_futex_requeue(current, entry, address, value, private_word,
+                                       command == LINUX_FUTEX_CMP_REQUEUE);
+    }
+    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), current);
+}
+
+// Whether a word that other processes may share can be named: it is in a page
+// that is there. A private word needs no page to be woken for.
+private fn syscall_futex_word_ok(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                 address: usize, private_word: bool) -> bool !{unsafe} {
+    if (private_word) { return address >= USER_TEXT_VA && address < USER_RANGE_END; }
+    match user_range_check_read(current, address, 4) {
+        UserReadRangeResult::Fault => { return false; }
+        UserReadRangeResult::Ok(range) => {
+            let (read, word) = user_read_u32(range, 0);
+            return read;
+        }
+    }
+}
+
+private fn syscall_futex_wake(current: borrow ProcessCurrent[process, ProcessState::Running],
+                              address: usize, count: usize, bitset: u32, private_word: bool)
+        -> usize !{unsafe} {
+    if (address % 4 != 0 || bitset == 0) { return LINUX_EINVAL; }
+    if (syscall_futex_word_ok(current, address, private_word) == false) { return LINUX_EFAULT; }
+    // Linux wakes one for a count of 0 or below.
+    let mut wanted: usize = count;
+    if (count == 0 || count > 0x7FFFFFFF) { wanted = 1; }
+    return futex_wake(current, futex_key(current, address, private_word), wanted, bitset);
+}
+
+private fn syscall_futex_requeue(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                 entry: borrow FrameRef[frame_process, ExceptionLevel::El0],
+                                 address: usize, wake: usize, private_word: bool, compare: bool)
+        -> usize !{unsafe} {
+    let move: usize = frame_syscall_argument(entry, 3) & 0xFFFFFFFF;
+    let target: usize = frame_syscall_argument(entry, 4);
+    let expected: u32 = frame_syscall_argument_five(entry) as u32;
+    if (address % 4 != 0 || target % 4 != 0 || wake > 0x7FFFFFFF || move > 0x7FFFFFFF) {
+        return LINUX_EINVAL;
+    }
+    // A pass that finds the page gone brings it back and tries again.
+    for attempt: usize in 0..<16 {
+        if (syscall_futex_word_ok(current, address, false) == false ||
+            syscall_futex_word_ok(current, target, false) == false) { return LINUX_EFAULT; }
+        match user_range_check_read(current, address, 4) {
+            UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+            UserReadRangeResult::Ok(range) => {
+                match futex_requeue(current, range, compare, expected,
+                                    futex_key(current, address, private_word), wake,
+                                    futex_key(current, target, private_word), move) {
+                    FutexRequeue::Again => {}
+                    FutexRequeue::Changed => { return LINUX_EAGAIN; }
+                    FutexRequeue::Moved(count) => { return count; }
+                }
+            }
+        }
+    }
+    return LINUX_EFAULT;
+}
+
+private fn syscall_futex_wait(current: sink ProcessCurrent[process, ProcessState::Running],
+        entry: sink FrameRef[frame_process, ExceptionLevel::El0],
+        address: usize, expected: u32, bitset: u32, private_word: bool) -> SyscallAction
+        !{unsafe, may_block, changes_witness_ProcessCurrent} {
+    let operation: usize = frame_syscall_argument(entry, 1);
+    let timeout: usize = frame_syscall_argument(entry, 3);
+    if (address % 4 != 0 || bitset == 0) {
+        return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL), current);
+    }
+    let mut deadline: u64 = 0;
+    if (timeout != 0) {
+        let absolute: bool = (operation & 0x7F) == LINUX_FUTEX_WAIT_BITSET;
+        let read = match absolute as usize {
+            0 => { syscall_ppoll_deadline(current, timeout) }
+            _ => { syscall_futex_deadline_at(current, timeout,
+                       (operation & LINUX_FUTEX_CLOCK_REALTIME) != 0) }
+        };
+        match read {
+            SyscallPpollDeadline::Fault => {
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EFAULT), current);
+            }
+            SyscallPpollDeadline::Invalid => {
+                return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(LINUX_EINVAL), current);
+            }
+            SyscallPpollDeadline::At(at) => {
+                let (ticks, zero) = at;
+                deadline = ticks;
+            }
+        }
+    }
+    let answer: usize = syscall_futex_sleep(current, address, expected, bitset, private_word, deadline);
+    if (answer == LINUX_EINTR) {
+        // A handler runs first, and then the call is made again or answers
+        // EINTR. Missing: the signal ends the process, on the way out.
+        match kernel_process_current_signal_interrupt(current) {
+            ProcessSignalInterrupt::Missing => {}
+            ProcessSignalInterrupt::Interrupt(interruption) => {
+                return syscall_signal_resume(current, entry, SignalEntry::Interrupted(interruption));
+            }
+        }
+    }
+    return syscall_finish_current(MaybeFrame::Frame(entry), SyscallAction::Resume(answer), current);
+}
+
+private fn syscall_futex_sleep(current: borrow ProcessCurrent[process, ProcessState::Running],
+        address: usize, expected: u32, bitset: u32, private_word: bool, deadline: u64) -> usize
+        !{unsafe, may_block} {
+    let ProcessTaskMutexWaiter::Task(original) = kernel_process_task_mutex_waiter() else {
+        ProcessTaskMutexWaiter::NoTask => { return LINUX_EAGAIN; }
+    };
+    if (syscall_futex_word_ok(current, address, false) == false) { return LINUX_EFAULT; }
+    futex_queue(current, futex_key(current, address, private_word), bitset, deadline);
+    // A waker that took this thread off, whatever ends the wait besides, has
+    // counted it: the answer is then 0.
+    let mut ended: usize = 0;
+    match user_range_check_read(current, address, 4) {
+        UserReadRangeResult::Fault => { ended = LINUX_EFAULT; }
+        UserReadRangeResult::Ok(range) => {
+            let (read, word) = user_read_u32(range, 0);
+            if (read == false) { ended = LINUX_EFAULT; }
+            else if (word != expected) { ended = LINUX_EAGAIN; }
+        }
+    }
+    while (ended == 0 && futex_is_queued(current)) {
+        if (deadline != 0 && counter_read() >= deadline) { ended = LINUX_ETIMEDOUT; }
+        else if (kernel_process_current_poll_signal_pending()) { ended = LINUX_EINTR; }
+        else {
+            match kernel_process_futex_park(original) {
+                ProcessExt2Park::RetryAcquire => {}
+                ProcessExt2Park::NoOrdinaryStack => {}
+            }
+        }
+    }
+    if (futex_unqueue(current) == false) { return 0; }
+    return ended;
 }
 
 // Borrow current through the getdents64 operation; ownership stays at dispatch.
@@ -15804,12 +16186,31 @@ private noinline fn syscall_execve(ext2_reader: borrow &mut SyscallExt2Reader, f
         }
         MaybeFrame::Frame(found) => { found }
     };
+    // Current limitation: only the leader of a group of threads can exec (#2373).
+    if (kernel_process_current_is_thread(current_authority)) {
+        return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
+            SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+    }
     match syscall_execve_current(ext2_reader, current_authority, number, x0, x1, x2, x3, x4) {
         SyscallExecveResult::Refused(errno) => {
             return syscall_finish_ext2_reader(ext2_reader, MaybeFrame::Frame(entry_frame),
                 SyscallAction::Resume(errno), current_authority);
         }
         SyscallExecveResult::ChildExec(mut args) => {
+            // GitHub issue #2373: an exec that would succeed ends the other
+            // threads first, with no reader registered, since one of them may
+            // have to change a file before it ends. Then the call is made
+            // again, and finds this thread alone.
+            if (kernel_process_current_has_threads(current_authority)) {
+                exec_args_free(args);
+                kernel_syscall_exec_clear();
+                if (syscall_ext2_reader_take(ext2_reader)) { kernel_ext2_read_leave(); }
+                if (kernel_process_exec_alone(current_authority)) {
+                    return syscall_make_again(current_authority, MaybeFrame::Frame(entry_frame));
+                }
+                return syscall_finish_current(MaybeFrame::Frame(entry_frame),
+                    SyscallAction::Resume(LINUX_EAGAIN), current_authority);
+            }
             // The call completed, so it gets kernel_syscall_dispatch's
             // completion bookkeeping here, and then the exec's tail runs on
             // the Takibi side instead of in user_entry.S. Its ext2 reader

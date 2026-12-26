@@ -34,11 +34,15 @@ ENTRIES = re.compile(r"^KERNEL_ASM_ENTRIES\s*:=((?:.*\\\n)*.*)$", re.M)
 # A standalone QEMU fixture with its own entry and link (GitHub issue #713);
 # it is never linked into either kernel, so its entry is not a kernel one.
 STANDALONE = Path("kernel/tests/debug_return_abi")
+# The assembly of an EL0 program, which no kernel links (GitHub issue #2373):
+# what it calls is an entry of that program's own compile (KERNEL_EL0_COMPILE).
+EL0_ASSEMBLY = Path("kernel/arch/arm64/kernel/user_payload_asm.S")
 
 
 def sources(root: Path, suffix: str) -> list[Path]:
     return sorted(path for path in kernel_tree(root, f"*{suffix}")
-                  if root / STANDALONE not in path.parents)
+                  if root / STANDALONE not in path.parents and
+                  path != root / EL0_ASSEMBLY)
 
 
 def takibi_functions(root: Path, signatures) -> set[str]:

@@ -172,7 +172,7 @@ def check_stack_cache_dispatch_controls():
         (0x11c, "bl 0x400 <page_stack_backing_alloc>", name),
         (0x120, "bl 0x500 <mmu_process_stack_map>", name),
         (0x124, "b 0x114 <scheduled_process_alloc_finish+0x14>", name),
-        (0x128, "bl 0x600 <address_space_ensure_root_owned>", name),
+        (0x128, "bl 0x600 <scheduled_process_alloc_resources>", name),
     ]
     CASES.note()
     assert not checker.check_process_stack_cache_dispatch(code)

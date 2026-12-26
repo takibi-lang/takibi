@@ -634,6 +634,8 @@ KERNEL_UNUSED_CHECKED := \
 	kernel/kernel/process_backing_state.tkb \
 	kernel/kernel/process_handle_state.tkb \
 	kernel/kernel/thread_group.tkb \
+	kernel/kernel/futex.tkb \
+	kernel/kernel/futex_wait.tkb \
 	kernel/kernel/process_test_evidence.tkb \
 	kernel/kernel/process_wait.tkb \
 	kernel/kernel/task_mutex_wait.tkb \
@@ -1263,6 +1265,12 @@ linuxcheck: linuxbuild compiler-fuzz
 	 exp=$$(grep '^userspace maps: ' kernel/tests/common/views/linux_file.expected); \
 	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  maps probe (host Linux)"; \
 	 else echo "FAIL  maps probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
+	@# GitHub issue #2373: the thread and futex probe, the same way.
+	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_THREAD_LINUX_ELF)
+	@got=$$(bash scripts/qemu_user.sh $(KERNEL_THREAD_LINUX_ELF)); \
+	 exp=$$(grep '^userspace threads: ' kernel/tests/common/views/linux_file.expected); \
+	 if [ -n "$$exp" ] && [ "$$got" = "$$exp" ]; then echo "PASS  thread probe (host Linux)"; \
+	 else echo "FAIL  thread probe (host Linux)"; echo "  expected: $$exp"; echo "  got:      $$got"; exit 1; fi
 	@# GitHub issue #1166: the realtime/monotonic clock probe, the same way.
 	@$(KERNEL_BUILD_LOCK_RUN) $(MAKE) --no-print-directory $(KERNEL_CLOCK_LINUX_ELF)
 	@got=$$(bash scripts/qemu_user.sh $(KERNEL_CLOCK_LINUX_ELF)); \
@@ -1477,6 +1485,7 @@ KERNEL_SHARED_MAPPING_LINUX_ELF := $(KERNEL_BUILD_DIR)/shared_mapping_probe.elf
 KERNEL_MMAP_REGION_LINUX_ELF := $(KERNEL_BUILD_DIR)/mmap_region_probe.elf
 KERNEL_FILE_MMAP_LINUX_ELF := $(KERNEL_BUILD_DIR)/file_mmap_probe.elf
 KERNEL_MAPS_LINUX_ELF := $(KERNEL_BUILD_DIR)/maps_probe.elf
+KERNEL_THREAD_LINUX_ELF := $(KERNEL_BUILD_DIR)/thread_probe.elf
 # GitHub issue #1166: its clock probe alone, for host Linux.
 KERNEL_CLOCK_LINUX_ELF := $(KERNEL_BUILD_DIR)/clock_probe.elf
 # GitHub issue #1172: its itimer probe alone, for host Linux.
@@ -1998,7 +2007,7 @@ endef
 # so the resulting ET_DYN ELF has zero dynamic relocations -- verified
 # empirically before this rule existed (see HISTORY.md's #241 entry).
 $(KERNEL_RPI5_USER_PAYLOAD_TKB_O): $(KERNEL_RPI5_USER_PAYLOAD_TKB) $(TAKIBI) $(KERNEL_RAW_DEREF_DEPS) | $(KERNEL_BUILD_DIR)
-	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone maps_probe_alone realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone file_attribute_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
+	$(call KERNEL_EL0_COMPILE,initial_user_payload sigaltstack_probe_alone shared_mapping_probe_alone mmap_region_probe_alone file_mmap_probe_alone maps_probe_alone thread_probe_alone thread_probe_run realtime_clock_probe_alone itimer_probe_alone credentials_probe_alone getrandom_probe_alone path_slash_probe_alone positioned_io_probe_alone file_lock_probe_alone file_attribute_probe_alone signal_conformance_probe_alone sigchld_siginfo_probe_alone signal_xfail_probe_alone)
 
 $(KERNEL_RPI5_USER_PAYLOAD_ASM_O): $(KERNEL_RPI5_USER_PAYLOAD_ASM_S) | $(KERNEL_BUILD_DIR)
 	$(LLVM_MC) --triple=$(RPI5_TARGET) --filetype=obj $< -o $@
@@ -2043,6 +2052,11 @@ $(KERNEL_FILE_MMAP_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_U
 
 $(KERNEL_MAPS_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
 	$(LLD) -pie --no-dynamic-linker -e maps_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
+	$(record_inputs)
+	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
+
+$(KERNEL_THREAD_LINUX_ELF): $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O)
+	$(LLD) -pie --no-dynamic-linker -e thread_probe_alone $(KERNEL_RPI5_USER_PAYLOAD_TKB_O) $(KERNEL_RPI5_USER_PAYLOAD_ASM_O) $(KERNEL_USER_PAYLOAD_READV_O) -o $@
 	$(record_inputs)
 	python3 scripts/buildcheck_user_payload_no_rw_globals.py $@
 

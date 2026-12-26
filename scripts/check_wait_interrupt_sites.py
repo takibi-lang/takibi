@@ -53,10 +53,11 @@ ALLOWED = {
         "holder's claimed call has no may_block and releases on its own CPU; "
         "exit: no longer produced (ExitSwitch::Idle)"),
     "syscall_wait_child": (
-        2, "transient: wait4 and waitid, zombie stack held or zombie pick "
-           "race (#1563 moved the arm out of kernel_syscall_dispatch_action)",
+        3, "transient: wait4 and waitid, zombie stack held, zombie pick "
+           "race (#1563 moved the arm out of kernel_syscall_dispatch_action), "
+           "or another thread reaped the child first (#2373)",
         "zombie stack: released at the owning CPU's switch before this CPU "
-        "runs the parent; zombie pick race: waits on nothing"),
+        "runs the parent; zombie pick race and lost child: wait on nothing"),
     "syscall_ppoll_rewound": (
         1, "pass-through: hands syscall_ppoll_dispatch's own WaitInterrupt "
            "on unchanged (#1957 slice 2b moved it out of "

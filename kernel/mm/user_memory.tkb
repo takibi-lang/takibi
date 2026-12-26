@@ -144,6 +144,22 @@ fn user_page_readable(pte: usize) -> bool {
     return user_pte_protection(pte) != UserPteProtection::Invalid;
 }
 
+// Which word a user address names: in a page of a MAP_SHARED mapping its
+// physical address, one for every process, and nothing outside its address
+// space elsewhere. The caller has read or written there.
+must_use variant UserWordPlace {
+    Own;
+    Shared(usize);
+}
+
+fn user_word_place(root: AddressSpaceRoot, address: usize) -> UserWordPlace !{unsafe} {
+    if (address < USER_TEXT_VA) { return UserWordPlace::Own; }
+    let pte: usize = address_space_walk_pte(address_space_walk_of(root),
+                                            (address - USER_TEXT_VA) / PAGE_SIZE);
+    if (pte == 0 || address_space_pte_is_shared(pte) == false) { return UserWordPlace::Own; }
+    return UserWordPlace::Shared(user_pte_physical(pte) + address % PAGE_SIZE);
+}
+
 fn user_page_allows(pte: usize, mode: UserAccessMode) -> bool {
     if (mode == UserAccessMode::Write) { return user_page_writable(pte); }
     return user_page_readable(pte);
@@ -409,19 +425,21 @@ inline fn user_read_u32_from_write_range(
 const USER_COPY_BLOCK: usize = 64;
 const USER_COPY_RETRIES: usize = 16;
 
+// How many bytes at the end are not known to be copied; 0 when all are.
+private fn user_access_once(user: usize, kernel: borrow *u8, length: usize,
+                            mode: UserAccessMode) -> usize !{unsafe} {
+    let at: *u8 = unsafe { user as *u8 };
+    if (mode == UserAccessMode::Write) { return user_access_copy(at, kernel, length); }
+    return user_access_copy(kernel, at, length);
+}
+
 private fn user_transfer(root: AddressSpaceRoot, user: usize, kernel: borrow *u8, length: usize,
                          mode: UserAccessMode) -> bool !{unsafe} {
     let write: bool = mode == UserAccessMode::Write;
     let mut done: usize = 0;
     let mut retries: usize = 0;
     while (retries < USER_COPY_RETRIES) {
-        let at: *u8 = unsafe { (user + done) as *u8 };
-        let mut left: usize = 0;
-        if (write) {
-            left = user_access_copy(at, kernel + (done as isize), length - done);
-        } else {
-            left = user_access_copy(kernel + (done as isize), at, length - done);
-        }
+        let left: usize = user_access_once(user + done, kernel + (done as isize), length - done, mode);
         if (left == 0) { return true; }
         if (left == length - done) { retries = retries + 1; } else { retries = 0; }
         done = length - left;
@@ -525,6 +543,25 @@ fn user_write_u32(current: borrow ProcessCurrent[process, ProcessState::Running]
         -> UserWriteResult !{unsafe} {
     let mut field: [u32; 1] = { value };
     return user_write_field(range, offset, field as *u32 as *u8, 4);
+}
+
+// One try at a page that already allows it: nothing is made present, nothing
+// sleeps. False when it was not read or written.
+fn user_read_u32_present(range: borrow UserReadRange[process]) -> (bool, u32) !{unsafe} {
+    if (range.length < 4) { return (false, 0); }
+    return user_u32_once(range.address, 0, UserAccessMode::Read);
+}
+
+fn user_write_u32_present(range: borrow UserWriteRange[process], value: u32) -> bool !{unsafe} {
+    if (range.length < 4) { return false; }
+    let (written, kept) = user_u32_once(range.address, value, UserAccessMode::Write);
+    return written;
+}
+
+private fn user_u32_once(user: usize, value: u32, mode: UserAccessMode) -> (bool, u32) !{unsafe} {
+    let mut field: [u32; 1] = { value };
+    let done: bool = user_access_once(user, field as *u32 as *u8, 4, mode) == 0;
+    return (done, field[0]);
 }
 
 fn user_write_u64(current: borrow ProcessCurrent[process, ProcessState::Running],
