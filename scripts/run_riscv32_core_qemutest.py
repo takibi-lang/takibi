@@ -768,29 +768,37 @@ def hardware_run(hardware, script, args, **options):
         stdin=subprocess.DEVNULL, capture_output=True, **options)
 
 
-def screen_build(hardware, out):
-    """SCREEN_SOURCE against the checkout's libraries, in a workspace of
-    symlinks outside both checkouts: neither gets a file."""
+def hardware_build(hardware, out, source, dune, others=()):
+    """The program of an OCaml source of this repository, built with the dune
+    file's text dune against the checkout's libraries, and others, targets of the
+    checkout itself, as files in out. It is done in a workspace of symlinks
+    outside both checkouts: neither gets a file."""
     os.makedirs(out, exist_ok=True)
-    exe = os.path.join(out, "soc_screen.exe")
+    name = os.path.splitext(os.path.basename(source))[0] + ".exe"
+    targets = ["own/" + name] + list(others)
     with tempfile.TemporaryDirectory(prefix="soc-screen-") as tmp:
-        for name in ("dune-project", "ip", "models", "testlib"):
-            os.symlink(os.path.join(hardware, name), os.path.join(tmp, name))
-        own = os.path.join(tmp, "screen")
+        for part in ("dune-project", "ip", "models", "testlib") + (("sw",) if others else ()):
+            os.symlink(os.path.join(hardware, part), os.path.join(tmp, part))
+        own = os.path.join(tmp, "own")
         os.mkdir(own)
-        shutil.copy(os.path.join(ROOT, SCREEN_SOURCE), own)
+        shutil.copy(os.path.join(ROOT, source), own)
         with open(os.path.join(own, "dune"), "w") as f:
-            f.write(SCREEN_DUNE)
-        done = hardware_run(hardware, 'cd "$2" && dune build --root . '
-                            "./screen/soc_screen.exe", [tmp])
+            f.write(dune)
+        done = hardware_run(hardware, 'cd "$2" && dune build --root . "${@:3}"',
+                            [tmp] + ["./" + target for target in targets])
         if done.returncode:
             sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
-            raise SystemExit("FAIL %s: %s does not build" % (SOC_LANE, SCREEN_SOURCE))
-        if os.path.exists(exe):
-            os.remove(exe)
-        shutil.copy(os.path.join(
-            tmp, "_build", "default", "screen", "soc_screen.exe"), exe)
-    return exe
+            raise SystemExit("FAIL: %s does not build" % source)
+        for target in targets:
+            path = os.path.join(out, os.path.basename(target))
+            if os.path.exists(path):
+                os.remove(path)
+            shutil.copy(os.path.join(tmp, "_build", "default", target), path)
+    return os.path.join(out, name)
+
+
+def screen_build(hardware, out):
+    return hardware_build(hardware, out, SCREEN_SOURCE, SCREEN_DUNE)
 
 
 def screen_boot(hardware, exe, image):
