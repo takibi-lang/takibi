@@ -87,7 +87,7 @@ of memory; of slides that do not pack at all (random pixels) 14 ran and 16 did
 not (2026-12-26).
 
 Linux gets its device tree from the flash at 0x200000, which these targets
-do not write: `make -C designs/soc_i9 flash` in takibi-hardware put it there.
+do not write: `make -C designs/soc_i9 flash` in takibi-hardware puts it there.
 Takibi's kernel reads the same one.
 
 `make riscv32-linux-slides` checks the image without the board, on
