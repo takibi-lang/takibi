@@ -41,9 +41,11 @@ REPO = pathlib.Path(__file__).resolve().parent.parent
 # run_kernel_shell_qemu.sh on the host. "first: " and "moving: " start the
 # lines of the programs in kernel/tests/riscv32_core/program/: the first gets
 # its name from argv[0], the string of moving.S is in assembly, and the
-# others put their lines together (part() in user.tkb).
+# others put their lines together (part() in user.tkb). "Time: " is
+# hackbench's, a program of the test disk that the rollover lane runs.
 NOT_KERNEL_OUTPUT = ("HTTP/", "Content-Length:", "Host:", "httpd bridge:",
-                     "first: ", "moving: ", "family: ", "files: ", "exec: ")
+                     "first: ", "moving: ", "family: ", "files: ", "exec: ",
+                     "Time: ")
 
 # A kernel literal shorter than this cannot establish that an expectation
 # names a real line; see this file's header.
