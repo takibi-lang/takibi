@@ -2,11 +2,11 @@
   "date": "2026-12-25",
   "event": "incremental",
   "decision": "measured",
-  "source_sha256": "e471e21c8c8ddf235e4a6703cfb597562c50848d2f18ac9d75fe73239eaddb71",
-  "workload": "The riscv32 line on main f5e480966: linked QEMU and RPi5 kernels, self-test and production, against f5e480966 (scripts/space_delta.py), and the riscv32 core lane's images against the line before the join.",
+  "source_sha256": "fabe7846fbd4a56dedfb7aa5e2e8799fe240a09bd029836b979c20608bb184f3",
+  "workload": "Re-recorded by scripts/checkpoint_rebase.py after a rebase onto 12c3f6c4: this branch's review, rebound to the merged sources (upstream's record was 2026-12-25 incremental/measured). #2561 with #2562 joined: linked QEMU, RPi5 and riscv32 core kernels against those of the base 95ec0f594, and the deepest static path of each arm64 image.",
   "evidence": [
     "docs/SPACE_REVIEW.md"
   ],
-  "assessment": "Accepted. arm64: text +4800 bytes (QEMU) and +4968 (RPi5), BSS +4992 for ext2_file_maps (1248 for each of four ext2 slots). riscv32: text and read-only data +16860 bytes and BSS +9856 in the kernel image, all of it main's: one set of block_store, and file_lock_cell. The join adds no page pool, allocation class or lifetime.",
-  "next_trigger": "A block device on the SoC's board (SD card or flash), smaller block caches for the riscv32 images, fewer stack runs there, a second hart, or another change that adds storage, an allocation class or a feature."
+  "assessment": "Accepted. Text -36 to +232 bytes, data -8 on arm64, bss 0 on arm64 and -96 on riscv32; usable_ram_start does not change. The deepest path is 640 to 688 bytes shorter in the debug kernels and 336 in the optimized ones. No allocation class is added.",
+  "next_trigger": "The next kernel source or code generation change that adds storage, an allocation class or a feature."
 }
