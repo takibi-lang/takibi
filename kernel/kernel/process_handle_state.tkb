@@ -1,4 +1,4 @@
-// The handle of a process's fd context, kept in its
+// The handles of a process's fd context and of its thread group, kept in its
 // ProcessRecord (GitHub issue #2135; process_signal_state.tkb has the rule).
 // The run lock protects them: another CPU reads them by the process's slot,
 // for /proc, a fault or a descriptor. So each function below takes the
@@ -13,9 +13,10 @@ use "kernel/kernel/process_run_guard.tkb";
 use "kernel/kernel/process.tkb";
 use "kernel/mm/address_space.tkb";
 
-// Which handle. fd_table.tkb owns the pool that it names.
+// Which handle. fd_table.tkb and thread_group.tkb own the pools they name.
 const PROCESS_HANDLE_FD_CONTEXT: usize = 0;
-const PROCESS_HANDLES: usize = 1;
+const PROCESS_HANDLE_THREAD_GROUP: usize = 1;
+const PROCESS_HANDLES: usize = 2;
 
 // Each one: the pool address (0: none) and generation (#672).
 struct ProcessHandleCell {
@@ -40,6 +41,15 @@ fn process_handle_read(guard: borrow ProcessRunGuard[&scheduled_process_run_lock
             words = scheduled_process_record_found(found, guard).handles.words[which];
         }
     }
+    return words;
+}
+
+// The same for a record that is live in this hold.
+fn process_handle_read_live(guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+                            handle: ProcessHandle, which: {0..<PROCESS_HANDLES as usize})
+        -> ProcessPoolHandleWords !{unsafe} {
+    let mut words: ProcessPoolHandleWords =
+        scheduled_process_record_live_locked(guard, handle).handles.words[which];
     return words;
 }
 

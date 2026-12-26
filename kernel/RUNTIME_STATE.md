@@ -71,7 +71,9 @@ fallback payload records. Checked lookups return their closed failure cases.
 
 `scheduled_process_pool` (`RegionPool(ProcessRecord)`, private; records Held for their process's life;
 since #831 the boot thread's and PID 1's too, with no static record beside
-it), and
+it), `thread_group_pool` (`RegionPool(ThreadGroup)`, private to
+`kernel/kernel/thread_group.tkb`; since #2372 one record for the threads of a
+process, Held while a `ProcessRecord` names it), and
 `execution_state: [ExecutionState; KERNEL_MAX_CORES]` -- the four
 former `execution_*` scalars (`current_handle`, `current_live`,
 `scheduler_enabled`, `reschedule_pending`), grouped and made an array by

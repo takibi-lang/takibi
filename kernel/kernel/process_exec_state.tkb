@@ -54,10 +54,6 @@ struct ProcessIdentityPart {
     private executable_path_length: {0..<257 as usize};
     // GitHub issue #1138: sigaltstack(2)'s stack.
     signal_altstack: SignalAltStack;
-    // GitHub issue #1147: umask(2)'s mask, stored XORed with Linux's
-    // initial 0022 so a zeroed record (process_pool_alloc_held) reads as
-    // that. execve keeps it.
-    umask_from_default: usize;
 }
 
 struct ProcessIdentityCell {
@@ -231,9 +227,8 @@ fn process_exec_state_inherit(
 }
 
 // What only the parent uses, copied before the child is published. Linux:
-// fork keeps the umask, and fork and vfork keep the
-// alternate signal stack (only a CLONE_VM thread drops it, and there are none
-// here).
+// fork and vfork keep the alternate signal stack (only a CLONE_VM thread
+// drops it, and there are none here).
 fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
                             creating: borrow ScheduledProcessOwner[to]) !{unsafe} {
     let source: &ProcessIdentityPart = scheduled_process_identity_current(parent);
@@ -244,7 +239,6 @@ fn process_identity_inherit(parent: borrow ProcessCurrent[from, phase],
     child.executable_path_length = length;
     let mut altstack: SignalAltStack = source.signal_altstack;
     child.signal_altstack = altstack;
-    child.umask_from_default = source.umask_from_default;
 }
 
 // The exec prepare path installs the name only after the replacement image
