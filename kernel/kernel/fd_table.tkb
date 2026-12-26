@@ -395,7 +395,9 @@ private fn fd_context_pin_words(pool: *RegionPool(ProcessFdContext) @ contexts,
 }
 
 // The pooled context for a process slot, or 0 if that slot has none.
-// Every entry point below tests this instead of the `process <
+// A caller that pins the context itself does not ask here first: a stale pin
+// is the same answer, and asking took and gave back the pin twice (GitHub
+// issue #2591). An entry point tests one of the two instead of the `process <
 // KERNEL_PROCESS_MAX` bound it used to test -- the question was never
 // really "is this index in range", it was "does this process have an fd
 // table", and only one of those survives the array going away.
@@ -539,8 +541,9 @@ private fn fd_block_free(address: usize, generation: usize) !{unsafe} {
 }
 
 // The block holding `fd` and the generation naming its occupant, or (0, 0)
-// when the chain does not reach that far. Both halves are returned from
-// the one walk, so a caller never has to make the same walk twice to ask
+// when the chain does not reach that far. The pair is a name and not a pin:
+// the caller pins it, and a stale one is an absent one there. Both halves are
+// returned from the one walk, so a caller never has to make the same walk twice to ask
 // the second question (the shape issue #371 argued for).
 private fn fd_context_head_copy(ctx: borrow &mut ProcessFdContext) -> (usize, usize) {
     return (ctx.block_head, ctx.block_head_generation);
@@ -553,7 +556,7 @@ private fn fd_block_lookup(ctx: borrow &mut ProcessFdContext, fd: usize)
     let mut address: usize = head;
     let mut generation: usize = stamp;
     let mut index: usize = 0;
-    while (fd_block_matches(address, generation)) {
+    while (address != 0) {
         if (index == target) { return (address, generation); }
         match fd_block_pin(&fd_block_pool, address, generation) {
             RegionPinned(FdBlock)::Stale => { return (0, 0); }
@@ -1507,8 +1510,6 @@ must_use variant UnifiedFdScanResult { Done; Found(usize); }
 
 fn unified_fd_next_open(process: usize, from: usize)
         -> UnifiedFdScanResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdScanResult::Done; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdScanResult::Done; }
@@ -2026,8 +2027,6 @@ private fn unified_stateless_is_open(process: usize, fd: usize, kind: UnifiedFdK
 // when the number names no live descriptor. A caller that matches on the
 // result names every kind, so a new kind cannot fall through unanswered.
 fn unified_fd_kind(process: usize, fd: usize) -> UnifiedFdKind !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdKind::Empty; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdKind::Empty; }
@@ -2177,8 +2176,6 @@ private fn object_pool_grow(guard: borrow RegionPoolGuard(SharedObject)[objects]
 // here, so a process pays for descriptors it opens rather than for
 // descriptors it might open.
 fn unified_fd_alloc(process: usize, first: usize) -> UnifiedFdAllocResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdAllocResult::Full; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdAllocResult::Full; }
@@ -2222,8 +2219,6 @@ fn unified_fd_alloc(process: usize, first: usize) -> UnifiedFdAllocResult !{unsa
 must_use variant UnifiedFdLimitResult { Missing; Found((usize, usize)); }
 
 fn unified_process_fd_limit(process: usize) -> UnifiedFdLimitResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdLimitResult::Missing; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdLimitResult::Missing; }
@@ -2263,8 +2258,6 @@ fn unified_process_fd_limit_configure(process: usize, soft: usize, hard: usize)
         -> UnifiedFdResult !{unsafe} {
     if (soft > hard) { return UnifiedFdResult::Invalid; }
     if (hard > unified_process_fd_limit_max()) { return UnifiedFdResult::Invalid; }
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdResult::Invalid; }
@@ -2277,8 +2270,6 @@ fn unified_process_fd_limit_configure(process: usize, soft: usize, hard: usize)
 
 fn unified_socket_lookup(process: usize, fd: usize,
                          kind: UnifiedFdKind) -> UnifiedSocketResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedSocketResult::Missing; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedSocketResult::Missing; }
@@ -2442,8 +2433,6 @@ fn unified_pipe_end_create(process: usize, fd: usize, pipe_address: usize,
 must_use variant UnifiedPipeResult { Missing; Found((usize, usize, bool)); }
 
 fn unified_pipe_lookup(process: usize, fd: usize) -> UnifiedPipeResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedPipeResult::Missing; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedPipeResult::Missing; }
@@ -2482,8 +2471,6 @@ fn unified_pipe_lookup(process: usize, fd: usize) -> UnifiedPipeResult !{unsafe}
 fn unified_fd_duplicate(process: usize, old_fd: usize, new_fd: usize)
         -> UnifiedFdInstallResult !{unsafe} {
     if (old_fd == new_fd) { return UnifiedFdInstallResult::Invalid; }
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdInstallResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdInstallResult::Invalid; }
@@ -2560,8 +2547,6 @@ fn unified_fd_status(process: usize, fd: usize) -> UnifiedFdStatus !{unsafe} {
 
 fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)
         -> UnifiedFdResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdResult::Invalid; }
@@ -2583,8 +2568,6 @@ fn unified_fd_set_close_on_exec(process: usize, fd: usize, value: bool)
 }
 
 fn unified_fd_close_on_exec(process: usize, fd: usize) -> bool !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return false; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return false; }
@@ -3116,8 +3099,6 @@ fn unified_connection_generation(handle: UnifiedObjectHandle) -> usize {
 }
 
 fn unified_file_lookup(process: usize, fd: usize) -> UnifiedFileResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFileResult::Missing; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFileResult::Missing; }
@@ -3163,8 +3144,6 @@ must_use variant UnifiedDirectoryResult { Missing; Found(UnifiedObjectHandle); }
 
 fn unified_directory_lookup(process: usize, fd: usize)
         -> UnifiedDirectoryResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedDirectoryResult::Missing; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedDirectoryResult::Missing; }
@@ -3284,8 +3263,6 @@ private fn unified_object_ref_bound_break(object: usize) {
 
 fn unified_fd_install(process: usize, fd: usize, object_value: usize,
                       generation: usize) -> UnifiedFdInstallResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdInstallResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdInstallResult::Invalid; }
@@ -3385,8 +3362,6 @@ private fn unified_fd_slot_release(cleanup: borrow mut Ext2InodeCleanup[scope],
 
 private fn unified_fd_close_slot_in(cleanup: borrow mut Ext2InodeCleanup[scope],
         process: usize, fd: usize, last_connection: bool) -> UnifiedFdResult !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdResult::Invalid; }
@@ -3749,8 +3724,6 @@ private fn unified_fd_clone_test_fail_after(
 
 fn unified_fd_set_offset(process: usize, fd: usize, offset: usize)
         -> UnifiedFdResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedFdResult::Invalid; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedFdResult::Invalid; }
@@ -3798,8 +3771,6 @@ fn unified_fd_set_offset(process: usize, fd: usize, offset: usize)
 }
 
 fn unified_fd_offset(process: usize, fd: usize) -> UnifiedOffsetResult {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return UnifiedOffsetResult::Missing; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return UnifiedOffsetResult::Missing; }
@@ -3901,8 +3872,6 @@ fn unified_fd_probe_install(fd: usize, result: UnifiedObjectResult) -> bool {
 #[test_only]
 private fn unified_fd_probe_object_references(process: usize, fd: usize)
         -> usize !{unsafe} {
-    let ctx_address: usize = fd_context_address(process);
-    if (ctx_address == 0) { return 0; }
     let RegionPinned(ProcessFdContext)::Pinned(ctx_pin) =
             fd_context_pin(&fd_context_pool, process) else {
         RegionPinned(ProcessFdContext)::Stale => { return 0; }
