@@ -172,8 +172,8 @@ The same directory holds one file per initialization coverage conclusion of
 `unsat` proves the goal covered. Terms are mathematical integers: each comes
 from a slice bound or index the program bounds-checks, so no wrap is
 modelled. The checker prints the share of the cold z3 time budget these use
-(`init-obligation-budget`, 5 s on a kernel build; a cache entry keeps each
-obligation's cold time; `size-value`, `offset-value` and `align-value` are charged to
+(`init-obligation-budget`, 10 s on a kernel build; a cache entry keeps each
+obligation's cold time, and a sum over 5 s is measured again before it counts; `size-value`, `offset-value` and `align-value` are charged to
 `layout-obligation-budget`, 1 s, instead, #1564), and `make range-obligation-control` also plants a
 false coverage claim and requires the counterexample `k = 7`.
 

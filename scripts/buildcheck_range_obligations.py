@@ -65,11 +65,11 @@ HEADER = "; takibi-range-obligation v2"
 # the directory, naming and cache. Their cold z3 time has a budget, reported
 # as a share like the #923 compile allocation budget.
 INIT_HEADER = "; takibi-init-obligation v1"
-# GitHub issue #1957 slice 2b (2026-12-21): 5.0 -> 5.5 s. The RPi5 kernel
-# was at 4.98 s on main, and the slice's PollTable and ppoll array sites add
-# 43 obligations (0.11 s cold on each kernel); docs/VERIFICATION_DESIGN.md
-# "Budget" lets the budget grow when a change needs it.
-INIT_BUDGET_SECONDS = 5.5
+# 5.0 s, 5.5 s since #1957 slice 2b, 10 s since 2026-12-26 (maintainer):
+# docs/VERIFICATION_DESIGN.md, "Budget". Past INIT_NOTE_SECONDS a NOTE names
+# the kernel and its share, so growth is seen before a land is refused (#1999).
+INIT_BUDGET_SECONDS = 10.0
+INIT_NOTE_SECONDS = 5.0
 INIT_STATS = {"count": 0, "seconds": 0.0}
 # GitHub issue #798: the index obligations' share of the same budget, on
 # its own report line (DECISIONS.md 2026-10-25).
@@ -540,6 +540,36 @@ def batch_solve(z3: str, bodies: list[str]) -> list[tuple[str, float]]:
     return results
 
 
+Members = list[tuple[pathlib.Path, list[str], str]]
+
+
+def cached_seconds(entry: pathlib.Path, is_init: bool) -> float | None:
+    """The cold time of a cached `unsat`; None when it must be solved.
+
+    A range obligation's entry is empty: its time has no budget. An init
+    entry without a readable time is no evidence for the budget."""
+    try:
+        text = entry.read_text()
+        return float(text) if is_init else 0.0
+    except (OSError, ValueError):
+        return None
+
+
+def write_cache(entry: pathlib.Path, text: str) -> None:
+    """Replace a cache entry in one step: several worktrees read and write
+    the same directory, and half a number would read as a shorter time."""
+    with tempfile.NamedTemporaryFile("w", dir=entry.parent, prefix=".new-",
+                                     delete=False) as new:
+        new.write(text)
+    os.replace(new.name, entry)
+
+
+def needs_new_times() -> bool:
+    """Whether the cold times found so far call for a second measurement."""
+    return (INIT_STATS["seconds"] > INIT_NOTE_SECONDS
+            or LAYOUT_STATS["seconds"] > LAYOUT_BUDGET_SECONDS)
+
+
 def check_dir(directory: pathlib.Path, z3: str,
               cache: pathlib.Path | None) -> list[str]:
     """Check every obligation; return the failure reports."""
@@ -548,7 +578,7 @@ def check_dir(directory: pathlib.Path, z3: str,
         return [f"no obligations in {directory}"]
     failures: list[str] = []
     # Canonical digest -> the obligations of that form (GitHub issue #985).
-    groups: dict[str, list[tuple[pathlib.Path, list[str], str]]] = {}
+    groups: dict[str, Members] = {}
     for path in files:
         try:
             sites, body, _ = read_obligation(path)
@@ -560,20 +590,36 @@ def check_dir(directory: pathlib.Path, z3: str,
         key = hashlib.md5(
             ("canonical-v1\n" + canonical(body)).encode()).hexdigest()
         groups.setdefault(key, []).append((path, sites, body))
-    todo: list[tuple[str, list[tuple[pathlib.Path, list[str], str]]]] = []
+    todo: list[tuple[str, Members]] = []
     for key, members in groups.items():
-        if cache is not None and (cache / key).exists():
-            if members[0][2].startswith(INIT_HEADER):
-                # The cache entry of an init obligation holds its cold time.
-                try:
-                    cold = float((cache / key).read_text() or "0")
-                    for stats in budget_stats(members[0][2]):
-                        stats["seconds"] += cold
-                except ValueError:
-                    pass
+        body = members[0][2]
+        cold = None if cache is None else cached_seconds(
+            cache / key, body.startswith(INIT_HEADER))
+        if cold is None:
+            todo.append((key, members))
             continue
-        todo.append((key, members))
+        for stats in budget_stats(body):
+            stats["seconds"] += cold
+    failures += solve_groups(todo, z3, cache)
+    # GitHub issues #1182, #1186, #1319: a time taken on a busy host stays in
+    # the cache and is added up with others like it. Before such a sum is
+    # judged or reported, every budgeted obligation is solved once more, and
+    # only the new times count. This starts at the NOTE's threshold, not at
+    # the budget, so the NOTE never rests on old times either.
+    if not failures and needs_new_times():
+        for stats in (INIT_STATS, INDEX_STATS, LAYOUT_STATS):
+            stats["seconds"] = 0.0
+        failures += solve_groups(
+            [(key, members) for key, members in groups.items()
+             if members[0][2].startswith(INIT_HEADER)], z3, cache)
+    return failures
 
+
+def solve_groups(todo: list[tuple[str, Members]], z3: str,
+                 cache: pathlib.Path | None) -> list[str]:
+    """Solve obligations without reading the cache: charge their cold times,
+    record each `unsat`, and return a report for everything else."""
+    failures: list[str] = []
     # Init obligations run first, in one process of their own, so their
     # budgeted time is not inflated by the range obligations' parallel load.
     init_todo = [t for t in todo if t[1][0][2].startswith(INIT_HEADER)]
@@ -589,16 +635,18 @@ def check_dir(directory: pathlib.Path, z3: str,
         solved += [pair for chunk, verdicts in pool.map(run_chunk, chunks)
                    for pair in zip(chunk, verdicts)]
 
-    retry: list[tuple[pathlib.Path, list[str], str]] = []
+    retry: Members = []
     for (key, members), (verdict, seconds) in solved:
         for stats in budget_stats(members[0][2]):
             stats["seconds"] += seconds
         if verdict == "unsat":
             if cache is not None:
-                (cache / key).write_text(
-                    f"{seconds:.4f}" if members[0][2].startswith(INIT_HEADER)
-                    else "")
+                write_cache(cache / key, f"{seconds:.4f}"
+                            if members[0][2].startswith(INIT_HEADER) else "")
             continue
+        if cache is not None:
+            # A second measurement can meet an entry of an earlier run.
+            (cache / key).unlink(missing_ok=True)
         retry += members
 
     def one(item):
@@ -1182,7 +1230,7 @@ def budget_enforced() -> bool:
     return os.environ.get("TAKIBI_PROOF_BUDGET", "report") == "enforce"
 
 
-def over_budget(quiet: bool = False) -> bool:
+def over_budget(directory: pathlib.Path, quiet: bool = False) -> bool:
     """Print a line and return True when a cold-time budget is spent."""
     spent = False
     for name, what, stats, limit in (
@@ -1193,9 +1241,9 @@ def over_budget(quiet: bool = False) -> bool:
             if quiet:
                 return True
             word = "FAIL" if budget_enforced() else "NOTE"
-            print(f"{word} {name}: {stats['count']} {what} "
+            print(f"{word} {name}: {directory}: {stats['count']} {what} "
                   f"obligation(s) took {stats['seconds']:.2f} s of cold z3 "
-                  f"time, over the {limit:.1f} s budget "
+                  f"time, measured twice, over the {limit:.1f} s budget "
                   f"({100.0 * stats['seconds'] / limit:.0f}%; "
                   f"docs/VERIFICATION_DESIGN.md)")
             spent = True
@@ -1226,7 +1274,7 @@ def budget_control() -> bool:
         for stats in (INIT_STATS, INDEX_STATS, LAYOUT_STATS):
             stats.update(count=0, seconds=0.0)
         LAYOUT_STATS.update(count=1, seconds=LAYOUT_BUDGET_SECONDS + 0.01)
-        if not over_budget(quiet=True):
+        if not over_budget(pathlib.Path("control"), quiet=True):
             print("FAIL range-obligation control: a spent layout-value "
                   "budget was not refused (#1564)")
             return False
@@ -1260,9 +1308,15 @@ def main(argv: list[str]) -> int:
         print(f"FAIL range-obligations: {len(failures)} derived range(s) not "
               f"proved by z3 in {directory}")
         return 1
-    if over_budget() and budget_enforced():
+    if over_budget(directory) and budget_enforced():
         return 1
     share = 100.0 * INIT_STATS["seconds"] / INIT_BUDGET_SECONDS
+    if INIT_NOTE_SECONDS < INIT_STATS["seconds"] <= INIT_BUDGET_SECONDS:
+        print(f"NOTE init-obligation-budget: {directory}: "
+              f"{INIT_STATS['seconds']:.2f} s of cold z3 time, measured "
+              f"twice, is {share:.0f}% of the {INIT_BUDGET_SECONDS:.1f} s "
+              f"budget; look at the growth before it stops a land "
+              f"(docs/VERIFICATION_DESIGN.md)")
     report_pass("range-obligations",
                 f"z3 proves every derived refinement range in {directory}",
                 obligations=len(list(directory.glob('*.smt2'))))
