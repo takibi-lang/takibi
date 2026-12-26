@@ -147,20 +147,18 @@ private fn process_image_set_pair_source(slot: borrow ProcessImageSlot[0],
 // and read everywhere else -- which is what lets two processes differ
 // (the static-PIE and dynamic/musl paths already wanted different stack
 // floors, 448 vs 504, and expressed that as two separate global
-// constants each consulted from its own set of sites). GitHub issue #254
-// needs exactly this: a process whose address space is bigger than one
-// leaf table gets a different `stack_top_page`, with no constant to chase.
+// constants each consulted from its own set of sites).
 //
 // Same "one managed thing, one struct" rule as kernel/mm/page.tkb's
 // PageMeta (issue #253): a future per-address-space field belongs here,
 // not in another root-indexed global.
-struct ProcessImageRecord {
+// The layout is read as one value copy; the heap by itself.
+struct ProcessImageLayout {
     // Live state.
     active_page_count: usize;
     stack_lowest_leaf_table: usize;      // current downward extent of the stack
     stack_growth_active: bool;
     // Layout proper.
-    stack_top_page: usize;       // highest page; the initial stack page
     stack_low_page: usize;       // lowest page the stack may ever occupy
     heap_page_count: usize;
     // GitHub issue #392: the exec image installed against this root, as
@@ -199,13 +197,26 @@ struct ProcessImageRecord {
     // detector is also the same: end-of-boot accounting fails if a page or
     // a pooled record does not come back.
     clone_vm_outstanding: bool;
-    clone_vm_page_count: usize;
     // GitHub issue #1151: the (address, generation) of this root's mmap
     // region's maps, or 0 while no mmap has taken a page. A reference, not
     // the 512 bytes themselves: this record is copied by value on every
     // read (#1103/#1108).
     mmap_maps: usize;
     mmap_maps_generation: usize;
+}
+
+// brk(2)'s arena, which an exec maps whole: its first byte, the one past its
+// last, and the break in between. GitHub issue #2372: here and not in the fd
+// context, because Linux keeps them in the mm.
+struct ProcessImageHeap {
+    start: usize;
+    limit: usize;
+    current: usize;
+}
+
+struct ProcessImageRecord {
+    private layout: ProcessImageLayout;
+    private heap: ProcessImageHeap;
 }
 
 // GitHub issue #392: pooled, not an array keyed by process slot. See
@@ -335,10 +346,10 @@ private fn process_image_record_unpin(
 }
 
 // A pin on the record a root's handle names, or Stale. As fd_context_pin:
-// the root form reads the handle under the run lock, the words form takes
-// one its caller read under its own authority.
+// the root form reads the handle from the address space, the words form takes
+// one its caller has.
 private fn process_image_record_pin(
-        pool: *RegionPool(ProcessImageRecord) @ images, root: usize)
+        pool: *RegionPool(ProcessImageRecord) @ images, root: AddressSpaceRoot)
         -> RegionPinned(ProcessImageRecord)[images] !{unsafe} {
     return process_image_record_pin_words(pool,
         process_image_record_handle_of_root(root));
@@ -353,18 +364,18 @@ private fn process_image_record_pin(
 // a second claim is refused.
 private let mut process_image_root0_record: SetOnce(ProcessPoolHandleWords);
 
-// The handle of a root's image record: root 0's own, or the one the record
-// of the process whose root it is holds.
-private fn process_image_record_handle_of_root(root: usize)
+// The handle of a root's image record: root 0's own, or the one its address
+// space holds.
+fn process_image_record_handle_of_root(root: AddressSpaceRoot)
         -> ProcessPoolHandleWords !{unsafe} {
-    if (root == 0) {
+    if (root_slot_is_kernel(address_space_root_slot(root))) {
         if (set_once_is_set(&process_image_root0_record)) {
             return set_once_get(&process_image_root0_record);
         }
         let mut none: ProcessPoolHandleWords = { 0, 0 };
         return none;
     }
-    return scheduled_process_image_record_handle(root);
+    return address_space_image_words(root);
 }
 
 private fn process_image_record_pin_words(
@@ -380,9 +391,8 @@ private fn process_image_record_pin_words(
 }
 
 // process_image_record_ensure reuses a record if it can pin it. Fresh
-// publication for a nonzero root requires its live scheduler record;
-// if that record is absent, publication discards the allocation and returns
-// Missing. Root 0 uses its own boot-time set-once record. Ordinary process
+// publication for a nonzero root requires its live address space; if that is
+// gone, publication discards the allocation and returns Missing. Root 0 uses its own boot-time set-once record. Ordinary process
 // creation ensures its record up front,
 // while it can still roll back.
 
@@ -395,14 +405,13 @@ private fn process_image_record_lost() {
 }
 
 // An ensured root's record as a value copy.
-fn process_image_record_read(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity])
-        -> ProcessImageRecord !{unsafe} {
-    match process_image_record_pin(&process_image_pool, root) {
+fn process_image_record_read(evidence: borrow ProcessImageRecordExists[0])
+        -> ProcessImageLayout !{unsafe} {
+    match process_image_record_pin_words(&process_image_pool, evidence.words) {
         RegionPinned(ProcessImageRecord)::Stale => { kernel_invariant_stop(); }
         RegionPinned(ProcessImageRecord)::Pinned(pin) => {
             let record: &mut ProcessImageRecord = region_pin_record(pin);
-            let mut value: ProcessImageRecord = process_image_record_copy(record);
+            let mut value: ProcessImageLayout = process_image_record_copy(record);
             process_image_record_unpin(pin);
             return value;
         }
@@ -413,9 +422,9 @@ fn process_image_record_read(root: usize @ identity,
 // counted only when the caller asked for one to exist.
 private fn process_image_record_value(
         pinned: sink RegionPinned(ProcessImageRecord)[images],
-        note_missing: bool) -> ProcessImageRecord !{unsafe} {
-    let mut value: ProcessImageRecord = {
-        0, 0, false, 0, 0, 0, false, 0, false, 0, 0, 0
+        note_missing: bool) -> ProcessImageLayout !{unsafe} {
+    let mut value: ProcessImageLayout = {
+        0, 0, false, 0, 0, false, 0, false, 0, 0
     };
     match pinned {
         RegionPinned(ProcessImageRecord)::Stale => {
@@ -432,20 +441,8 @@ private fn process_image_record_value(
 
 // Both pinned and stopped inspection copy through this payload boundary.
 private fn process_image_record_copy(record: borrow &mut ProcessImageRecord)
-        -> ProcessImageRecord {
-    let mut value: ProcessImageRecord;
-    value.active_page_count = record.active_page_count;
-    value.stack_lowest_leaf_table = record.stack_lowest_leaf_table;
-    value.stack_growth_active = record.stack_growth_active;
-    value.stack_top_page = record.stack_top_page;
-    value.stack_low_page = record.stack_low_page;
-    value.heap_page_count = record.heap_page_count;
-    value.exec_image_installed = record.exec_image_installed;
-    value.exec_image_page_count = record.exec_image_page_count;
-    value.clone_vm_outstanding = record.clone_vm_outstanding;
-    value.clone_vm_page_count = record.clone_vm_page_count;
-    value.mmap_maps = record.mmap_maps;
-    value.mmap_maps_generation = record.mmap_maps_generation;
+        -> ProcessImageLayout {
+    let mut value: ProcessImageLayout = record.layout;
     return value;
 }
 
@@ -472,7 +469,7 @@ fn process_image_active_page_count_stopped(
         RegionInspectionProbe(ProcessImageRecord)::Busy => { return ProcessImageDiagnosticCount::Busy; }
         RegionInspectionProbe(ProcessImageRecord)::Stale => { return ProcessImageDiagnosticCount::Stale; }
         RegionInspectionProbe(ProcessImageRecord)::Inspected(inspected) => {
-            let mut value: ProcessImageRecord = process_image_record_copy(region_inspection_record(inspected));
+            let mut value: ProcessImageLayout = process_image_record_copy(region_inspection_record(inspected));
             region_inspection_drop(inspected);
             return ProcessImageDiagnosticCount::Ready(value.active_page_count);
         }
@@ -482,14 +479,14 @@ fn process_image_active_page_count_stopped(
 // One field of the ensured root's record, written under a fresh pin. The
 // erased evidence prevents unensured calls; a stale pin is a violation of
 // process ownership's lifetime contract, and stops.
-fn process_image_set_active_page_count(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
+fn process_image_set_active_page_count(evidence: borrow ProcessImageRecordExists[0],
+        value: usize) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.active_page_count = value;
+    record.layout.active_page_count = value;
     process_image_record_unpin(pin);
 }
 
@@ -503,18 +500,18 @@ private fn process_image_set_active_page_count_pinned(
         }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.active_page_count = value;
+    record.layout.active_page_count = value;
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_stack_lowest_leaf_table(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
+fn process_image_set_stack_lowest_leaf_table(evidence: borrow ProcessImageRecordExists[0],
+        value: usize) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_lowest_leaf_table = value;
+    record.layout.stack_lowest_leaf_table = value;
     process_image_record_unpin(pin);
 }
 
@@ -528,18 +525,18 @@ private fn process_image_set_stack_lowest_leaf_table_pinned(
         }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_lowest_leaf_table = value;
+    record.layout.stack_lowest_leaf_table = value;
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_stack_growth_active(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: bool) !{unsafe} {
+fn process_image_set_stack_growth_active(evidence: borrow ProcessImageRecordExists[0],
+        value: bool) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_growth_active = value;
+    record.layout.stack_growth_active = value;
     process_image_record_unpin(pin);
 }
 
@@ -553,51 +550,40 @@ private fn process_image_set_stack_growth_active_pinned(
         }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_growth_active = value;
+    record.layout.stack_growth_active = value;
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_stack_top_page(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
+fn process_image_set_stack_low_page(evidence: borrow ProcessImageRecordExists[0],
+        value: usize) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_top_page = value;
+    record.layout.stack_low_page = value;
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_stack_low_page(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
+fn process_image_set_heap_page_count(evidence: borrow ProcessImageRecordExists[0],
+        value: usize) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.stack_low_page = value;
+    record.layout.heap_page_count = value;
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_heap_page_count(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
+fn process_image_set_exec_image_installed(evidence: borrow ProcessImageRecordExists[0],
+        value: bool) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.heap_page_count = value;
-    process_image_record_unpin(pin);
-}
-
-fn process_image_set_exec_image_installed(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: bool) !{unsafe} {
-    let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
-        RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
-    };
-    let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.exec_image_installed = value;
+    record.layout.exec_image_installed = value;
     process_image_record_unpin(pin);
 }
 
@@ -611,18 +597,18 @@ private fn process_image_set_exec_image_installed_pinned(
         }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.exec_image_installed = value;
+    record.layout.exec_image_installed = value;
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_exec_image_page_count(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
+fn process_image_set_exec_image_page_count(evidence: borrow ProcessImageRecordExists[0],
+        value: usize) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.exec_image_page_count = value;
+    record.layout.exec_image_page_count = value;
     process_image_record_unpin(pin);
 }
 
@@ -636,29 +622,18 @@ private fn process_image_set_exec_image_page_count_pinned(
         }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.exec_image_page_count = value;
+    record.layout.exec_image_page_count = value;
     process_image_record_unpin(pin);
 }
 
-fn process_image_set_clone_vm_outstanding(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: bool) !{unsafe} {
+fn process_image_set_clone_vm_outstanding(evidence: borrow ProcessImageRecordExists[0],
+        value: bool) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.clone_vm_outstanding = value;
-    process_image_record_unpin(pin);
-}
-
-fn process_image_set_clone_vm_page_count(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], value: usize) !{unsafe} {
-    let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
-        RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
-    };
-    let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.clone_vm_page_count = value;
+    record.layout.clone_vm_outstanding = value;
     process_image_record_unpin(pin);
 }
 
@@ -667,14 +642,13 @@ fn process_image_set_clone_vm_page_count(root: usize @ identity,
 // stack_lowest_leaf_table: the stack grows DOWNWARD from the top page, so "nothing
 // grown yet" is the top page, not 0.
 private fn process_image_record_reset(record: borrow &mut ProcessImageRecord) {
-    record.active_page_count = 0;
-    record.stack_growth_active = false;
-    record.stack_lowest_leaf_table = process_stack_top_page();
-    record.stack_top_page = process_stack_top_page();
-    record.stack_low_page = PROCESS_STACK_LOW;
-    record.heap_page_count = PROCESS_HEAP_PAGES_DEFAULT;
-    record.exec_image_installed = false;
-    record.exec_image_page_count = 0;
+    record.layout.active_page_count = 0;
+    record.layout.stack_growth_active = false;
+    record.layout.stack_lowest_leaf_table = process_stack_top_page();
+    record.layout.stack_low_page = PROCESS_STACK_LOW;
+    record.layout.heap_page_count = PROCESS_HEAP_PAGES_DEFAULT;
+    record.layout.exec_image_installed = false;
+    record.layout.exec_image_page_count = 0;
 }
 
 // Acquired by scheduled_process_alloc for every process, by
@@ -685,52 +659,89 @@ private fn process_image_record_reset(record: borrow &mut ProcessImageRecord) {
 // beside the fd context and the address-space root, EXCEPT for root 0 --
 // the kernel's own root, whose record is set up once during boot, exactly
 // the exemption address_space_release_root already makes one layer down.
-// Minted only after successful publication or validation. Process ownership
-// prevents release while a caller borrows this erased write authority.
-private affine view ProcessImageRecordExists[root: usize];
-
-must_use variant ProcessImageRecordReady[root: usize] {
-    Missing;
-    Ready(ProcessImageRecordExists[root]);
+// Made only after successful publication or validation, and names the record
+// that was published or validated: a write goes to that one, whatever root its
+// caller has. Whoever holds the address space keeps the record while a caller
+// borrows this. `[unit]` is always 0: an affine struct needs an index, and
+// the record's identity is in the words.
+affine struct ProcessImageRecordExists[unit: usize] {
+    private words: ProcessPoolHandleWords;
 }
 
-inline fn process_image_record_ensure(root: usize @ identity)
-        -> ProcessImageRecordReady[identity] !{unsafe} {
+private fn process_image_record_exists(words: ProcessPoolHandleWords)
+        -> ProcessImageRecordExists[0] {
+    let mut evidence: ProcessImageRecordExists[0] = { words };
+    return evidence;
+}
+
+must_use variant ProcessImageRecordReady {
+    Missing;
+    Ready(ProcessImageRecordExists[0]);
+}
+
+inline fn process_image_record_ensure(root: AddressSpaceRoot)
+        -> ProcessImageRecordReady !{unsafe} {
     let reservation = page_allocation_ordinary();
     let result = process_image_record_ensure_with_reservation(root, reservation);
     page_allocation_ordinary_end(reservation);
     return result;
 }
 
-fn process_image_record_ensure_with_reservation(root: usize @ identity, reservation: borrow PageReservation[mode])
-        -> ProcessImageRecordReady[identity] !{unsafe} {
-    if (address_space_root_key_valid(root) == false) {
+fn process_image_record_ensure_with_reservation(root: AddressSpaceRoot, reservation: borrow PageReservation[mode])
+        -> ProcessImageRecordReady !{unsafe} {
+    if (address_space_root_valid(root) == false) {
         return ProcessImageRecordReady::Missing;
     }
-    match process_image_record_pin(&process_image_pool, root) {
+    let mut words: ProcessPoolHandleWords = process_image_record_handle_of_root(root);
+    match process_image_record_pin_words(&process_image_pool, words) {
         RegionPinned(ProcessImageRecord)::Pinned(pin) => {
             process_image_record_unpin(pin);
-            return ProcessImageRecordReady::Ready(view ProcessImageRecordExists[identity]);
+            return ProcessImageRecordReady::Ready(process_image_record_exists(words));
         }
         RegionPinned(ProcessImageRecord)::Stale => {}
     }
     return process_image_record_allocate_with_reservation(root, reservation);
 }
 
-// What ensure does once the root was valid and had no record. The root's
-// process can be gone by the time the record is published, so the answer
+// The heap of an address space; all 0 when there is no record of it.
+fn process_image_heap(root: AddressSpaceRoot) -> ProcessImageHeap !{unsafe} {
+    let mut heap: ProcessImageHeap = { 0, 0, 0 };
+    match process_image_record_pin(&process_image_pool, root) {
+        RegionPinned(ProcessImageRecord)::Stale => { process_image_record_missing_note(); }
+        RegionPinned(ProcessImageRecord)::Pinned(pin) => {
+            heap = region_pin_record(pin).heap;
+            process_image_record_unpin(pin);
+        }
+    }
+    return heap;
+}
+
+// An exec's new arena, or a new break in the one there is.
+fn process_image_set_heap(root: AddressSpaceRoot, heap: ProcessImageHeap) !{unsafe} {
+    match process_image_record_pin(&process_image_pool, root) {
+        RegionPinned(ProcessImageRecord)::Stale => { process_image_record_missing_note(); }
+        RegionPinned(ProcessImageRecord)::Pinned(pin) => {
+            let record: &mut ProcessImageRecord = region_pin_record(pin);
+            record.heap = heap;
+            process_image_record_unpin(pin);
+        }
+    }
+}
+
+// What ensure does once the root was valid and had no record. The address
+// space can be gone by the time the record is published, so the answer
 // here is still Missing or Ready, never assumed.
 #[test_only]
-private inline fn process_image_record_allocate(root: usize @ identity)
-        -> ProcessImageRecordReady[identity] !{unsafe} {
+private inline fn process_image_record_allocate(root: AddressSpaceRoot)
+        -> ProcessImageRecordReady !{unsafe} {
     let reservation = page_allocation_ordinary();
     let result = process_image_record_allocate_with_reservation(root, reservation);
     page_allocation_ordinary_end(reservation);
     return result;
 }
 
-private fn process_image_record_allocate_with_reservation(root: usize @ identity, reservation: borrow PageReservation[mode])
-        -> ProcessImageRecordReady[identity] !{unsafe} {
+private fn process_image_record_allocate_with_reservation(root: AddressSpaceRoot, reservation: borrow PageReservation[mode])
+        -> ProcessImageRecordReady !{unsafe} {
     let guard = process_image_pool_lock(&process_image_pool);
     match region_alloc(guard) {
         RegionPoolAlloc(ProcessImageRecord)::Allocated(fresh) => {
@@ -755,16 +766,16 @@ private fn process_image_record_allocate_with_reservation(root: usize @ identity
 }
 
 private fn process_image_record_publish(
-        pool: *RegionPool(ProcessImageRecord) @ images, root: usize @ identity,
-        fresh: sink RegionSlot(ProcessImageRecord)[images, k]) -> ProcessImageRecordReady[identity] !{unsafe} {
+        pool: *RegionPool(ProcessImageRecord) @ images, root: AddressSpaceRoot,
+        fresh: sink RegionSlot(ProcessImageRecord)[images, k]) -> ProcessImageRecordReady !{unsafe} {
     region_slot_zero(fresh);
     process_image_record_reset(region_slot_record(fresh));
     let guard = process_image_pool_lock(pool);
     let mut handle: RegionHandle(ProcessImageRecord) = region_give(guard, fresh);
     process_image_pool_unlock(guard);
-    if (root == 0) {
-        let mut words: ProcessPoolHandleWords = {
-            region_handle_address(handle), region_handle_generation(handle) };
+    let mut words: ProcessPoolHandleWords = {
+        region_handle_address(handle), region_handle_generation(handle) };
+    if (root_slot_is_kernel(address_space_root_slot(root))) {
         match set_once_claim(&process_image_root0_record) {
             SetOnceBegin::Claimed(claim) => {
                 set_once_publish(&process_image_root0_record, claim, words);
@@ -772,23 +783,14 @@ private fn process_image_record_publish(
             // Root 0's record is published once; a second is a defect.
             SetOnceBegin::Taken => { kernel_invariant_stop(); }
         }
-    } else {
-        match scheduled_process_set_image_record(
-                root, region_handle_address(handle), region_handle_generation(handle)) {
-            ProcessHandleStore::Stored => {}
-            ProcessHandleStore::Absent => {
-                // Nothing names the record but this handle. Evidence here
-                // would send the caller to a pin that stops the kernel, and
-                // the record would never be released (#1312).
-                let mut words: ProcessPoolHandleWords = {
-                    region_handle_address(handle), region_handle_generation(handle)
-                };
-                process_image_record_discard(pool, words);
-                return ProcessImageRecordReady::Missing;
-            }
-        }
+    } else if (address_space_set_image_words(root, words) == false) {
+        // Nothing names the record but this handle. Evidence here would send
+        // the caller to a pin that stops the kernel, and the record would
+        // never be released (#1312).
+        process_image_record_discard(pool, words);
+        return ProcessImageRecordReady::Missing;
     }
-    return ProcessImageRecordReady::Ready(view ProcessImageRecordExists[identity]);
+    return ProcessImageRecordReady::Ready(process_image_record_exists(words));
 }
 
 private fn process_image_record_discard(
@@ -807,12 +809,16 @@ private fn process_image_record_discard(
     }
 }
 
-// #1312: a publish for a process that is gone answers Missing and keeps no
-// record. `absent` names a freed process slot, which ensure itself refuses
-// before it reaches the window this enters directly.
+// #1312: a publish for an address space that is gone answers Missing and
+// keeps no record. `absent` is a freed one, which ensure itself refuses before
+// it reaches the window this enters directly.
 #[test_only]
-fn process_image_record_absent_publish_probe(absent: usize) -> bool !{unsafe} {
+fn process_image_record_absent_publish_probe(absent: AddressSpaceRoot) -> bool !{unsafe} {
     let images: usize = process_image_record_live_count();
+    match process_image_record_ensure(absent) {
+        ProcessImageRecordReady::Ready(evidence) => { return false; }
+        ProcessImageRecordReady::Missing => {}
+    }
     match process_image_record_allocate(absent) {
         ProcessImageRecordReady::Ready(evidence) => { return false; }
         ProcessImageRecordReady::Missing => {}
@@ -851,19 +857,14 @@ private fn process_image_pool_grow(
 // GitHub issue #392: gives a root's record back. Root 0 keeps its record
 // for the life of the kernel -- see process_image_record_ensure's own note
 // for why that is root 0's exemption and not a leak. The handle
-// is cleared first, then the record is retired; the last pin frees it.
-fn process_image_record_release(root: usize) !{unsafe} {
-    if (root == 0) { return; }
-    process_image_record_release_words(scheduled_process_take_image_record(root));
+// is cleared first, then the record is retired; the last pin frees it. It
+// comes before the address space's own release, which the handle is in.
+fn process_image_record_release(root: AddressSpaceRoot) !{unsafe} {
+    if (root_slot_is_kernel(address_space_root_slot(root))) { return; }
+    process_image_record_release_words(address_space_take_image_words(root));
 }
 
-// The reaper names the record by its exclusive process owner.
-fn process_image_record_release_owned(owner: borrow ScheduledProcessOwner[process])
-        !{unsafe} {
-    process_image_record_release_words(scheduled_process_take_image_record_owned(owner));
-}
-
-// The words are the caller's alone: it took them out of the process's record.
+// The words are the caller's alone: it took them out of the address space.
 private fn process_image_record_release_words(words: ProcessPoolHandleWords) !{unsafe} {
     if (words.address == 0) { return; }
     match process_image_record_pin_words(&process_image_pool, words) {
@@ -874,10 +875,10 @@ private fn process_image_record_release_words(words: ProcessPoolHandleWords) !{u
             // GitHub issue #1151: the root's mmap table goes with it.
             let image_record: &mut ProcessImageRecord = region_pin_record(pin);
             let mut maps: ProcessPoolHandleWords = {
-                image_record.mmap_maps, image_record.mmap_maps_generation
+                image_record.layout.mmap_maps, image_record.layout.mmap_maps_generation
             };
-            image_record.mmap_maps = 0;
-            image_record.mmap_maps_generation = 0;
+            image_record.layout.mmap_maps = 0;
+            image_record.layout.mmap_maps_generation = 0;
             mmap_region_free_words(maps);
             match region_retire(pin) {
                 RegionRetire(ProcessImageRecord)::Pending => {}
@@ -935,10 +936,6 @@ private fn process_image_root(root: AddressSpaceRoot) -> ProcessImageRoot {
     return wrapped;
 }
 
-fn process_image_root_index(root: ProcessImageRoot) -> usize {
-    return root_slot_word(address_space_root_slot(root.root));
-}
-
 fn process_image_root_space(root: ProcessImageRoot) -> AddressSpaceRoot {
     return root.root;
 }
@@ -952,8 +949,7 @@ must_use variant ProcessImageTargetRootResult {
 // and counted (process_image_root_stale_fallback_uses), rather than read.
 fn process_image_root_checked(root: AddressSpaceRoot)
         -> ProcessImageTargetRootResult !{unsafe} {
-    if (address_space_root_slot_valid(address_space_root_slot(
-            root)) == false) {
+    if (address_space_root_valid(root) == false) {
         atomic_word_fetch_add(&process_image_root_stale_count, 1);
         return ProcessImageTargetRootResult::Missing;
     }
@@ -1090,37 +1086,22 @@ inline fn process_clone_vm_rollback(dest_space: AddressSpaceRoot) {
 }
 
 fn process_clone_vm_rollback_with_reservation(dest_space: AddressSpaceRoot, reservation: borrow PageReservation[mode]) {
-    let dest: usize = root_slot_word(address_space_root_slot(dest_space));
     address_space_release_user_mappings(dest_space);
-    if (address_space_root_key_valid(dest)) {
-        let root: usize =
-            process_image_narrow_root(dest);
-        let evidence = match process_image_record_ensure_with_reservation(root, reservation) {
+    if (address_space_root_valid(dest_space)) {
+        let evidence = match process_image_record_ensure_with_reservation(dest_space, reservation) {
             ProcessImageRecordReady::Missing => {
                 process_image_record_missing_note();
                 return;
             }
             ProcessImageRecordReady::Ready(ready) => { ready }
         };
-        process_image_set_active_page_count(root, evidence, 0);
-        process_image_set_stack_growth_active(root, evidence, false);
-        process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_top_page());
-        process_image_set_clone_vm_outstanding(root, evidence, false);
-        process_image_set_clone_vm_page_count(root, evidence, 0);
+        process_image_set_active_page_count(evidence, 0);
+        process_image_set_stack_growth_active(evidence, false);
+        process_image_set_stack_lowest_leaf_table(evidence, process_stack_top_page());
+        process_image_set_clone_vm_outstanding(evidence, false);
         // GitHub issue #1151: its region's pages went with the mappings.
-        mmap_region_clear_with_reservation(root, evidence, reservation);
+        mmap_region_clear(evidence);
     }
-}
-
-// GitHub issue #245: dest_root is the caller's choice, not a fixed "root
-// 1" -- process.tkb's kernel_process_clone_begin() allocates the child's
-// process-table slot first and passes that slot's index straight through,
-// so root index == ProcessHandle.pool_index holds everywhere. The source
-// is the caller's current root (GitHub issue #981: a parameter), not a fixed "root 0" -- a process running on any root can
-// fork, not just the one on root 0.
-fn process_image_narrow_root(value: usize) -> usize !{unsafe} {
-    if (address_space_root_key_valid(value)) { return value; }
-    return 0;
 }
 
 // A parent root snapshot for a single clone walk. The ordinary mint borrows
@@ -1164,51 +1145,44 @@ inline fn process_image_clone_vm_begin_constructing(
 private fn process_image_clone_vm_begin(
         parent: borrow CloneParentWalk[slot, generation],
         dest_space: AddressSpaceRoot) -> ProcessCloneVmResult !{unsafe} {
-    let dest_root: usize = root_slot_word(address_space_root_slot(dest_space));
-    if (address_space_root_key_valid(dest_root) == false ||
-        dest_root == root_slot_word(address_space_root_slot(parent.root)) ||
+    let mut source_space: AddressSpaceRoot = parent.root;
+    if (address_space_root_same(dest_space, source_space) ||
         address_space_is_live(dest_space) == false) {
         return ProcessCloneVmResult::OutOfMemory;
     }
-    let dest: usize =
-        process_image_narrow_root(dest_root);
-    let source: usize = root_slot_word(address_space_root_slot(parent.root));
     // GitHub issue #448: a clone already owed back on this root would be
     // leaked by overwriting its bookkeeping. It cannot happen (a root
     // belongs to one process, and that process cannot fork into itself),
     // and refusing says so rather than assuming it.
-    let evidence = match process_image_record_ensure(dest) {
+    let evidence = match process_image_record_ensure(dest_space) {
         ProcessImageRecordReady::Missing => { return ProcessCloneVmResult::OutOfMemory; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    if (process_image_record_read(dest, evidence).clone_vm_outstanding) {
+    if (process_image_record_read(evidence).clone_vm_outstanding) {
         return ProcessCloneVmResult::OutOfMemory;
     }
-    let clone_src: usize =
-        process_image_narrow_root(source);
-    let source_evidence = match process_image_record_ensure(clone_src) {
+    let source_evidence = match process_image_record_ensure(source_space) {
         ProcessImageRecordReady::Missing => { return ProcessCloneVmResult::OutOfMemory; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    process_image_set_clone_vm_page_count(dest, evidence, 0);
     let mut clone_page_count: usize = 0;
     address_space_clear_root(dest_space);
     // Reset the destination root's demand-stack metadata before rebuilding
     // it below, the same way process_image_map_current_ordinary() resets its own
     // root's before mapping a fresh image -- otherwise a reaped child's
     // stale counts would leak into the next fork.
-    process_image_set_stack_growth_active(dest, evidence, false);
-    process_image_set_active_page_count(dest, evidence, 0);
-    process_image_set_stack_lowest_leaf_table(dest, evidence, process_stack_top_page());
+    process_image_set_stack_growth_active(evidence, false);
+    process_image_set_active_page_count(evidence, 0);
+    process_image_set_stack_lowest_leaf_table(evidence, process_stack_top_page());
     // GitHub issue #258 step 2: a child inherits the parent's layout, not a
     // global constant -- which is the whole point of the layout being data.
-    process_image_set_stack_top_page(dest, evidence, process_stack_top_page());
-    process_image_set_stack_low_page(dest, evidence,
-        process_image_record_read(clone_src, source_evidence).stack_low_page);
-    process_image_set_heap_page_count(dest, evidence,
-        process_image_record_read(clone_src, source_evidence).heap_page_count);
+    process_image_set_stack_low_page(evidence,
+        process_image_record_read(source_evidence).stack_low_page);
+    process_image_set_heap_page_count(evidence,
+        process_image_record_read(source_evidence).heap_page_count);
+    process_image_set_heap(dest_space, process_image_heap(source_space));
     // GitHub issue #1151: the child holds the parent's mmap pages.
-    if (mmap_region_clone(clone_src, dest, evidence) == false) {
+    if (mmap_region_clone(source_evidence, evidence) == false) {
         process_clone_vm_rollback(dest_space);
         return ProcessCloneVmResult::OutOfMemory;
     }
@@ -1302,7 +1276,7 @@ private fn process_image_clone_vm_begin(
                     }
                     clone_page_count = clone_page_count + 1;
                     if (leaf_table_index >=
-                            process_image_record_read(clone_src, source_evidence).stack_low_page &&
+                            process_image_record_read(source_evidence).stack_low_page &&
                         leaf_table_index < process_stack_top_page() &&
                         leaf_table_index < clone_stack_lowest_leaf_table) {
                         clone_stack_lowest_leaf_table = leaf_table_index;
@@ -1321,11 +1295,10 @@ private fn process_image_clone_vm_begin(
     // derived from what was actually copied. Without this, a forked child
     // fail-stops the instant it grows its stack past whatever was already
     // mapped at fork time (issue #219).
-    process_image_set_active_page_count(dest, evidence, clone_page_count);
-    process_image_set_stack_growth_active(dest, evidence, true);
-    process_image_set_stack_lowest_leaf_table(dest, evidence, clone_stack_lowest_leaf_table);
-    process_image_set_clone_vm_page_count(dest, evidence, clone_page_count);
-    process_image_set_clone_vm_outstanding(dest, evidence, true);
+    process_image_set_active_page_count(evidence, clone_page_count);
+    process_image_set_stack_growth_active(evidence, true);
+    process_image_set_stack_lowest_leaf_table(evidence, clone_stack_lowest_leaf_table);
+    process_image_set_clone_vm_outstanding(evidence, true);
     return ProcessCloneVmResult::Copied;
 }
 
@@ -1338,7 +1311,7 @@ private fn process_image_clone_vm_begin(
 fn process_image_activate_root(
         current: borrow ProcessCurrent[source, ProcessState::Running]) {
     let mut root: AddressSpaceRoot = kernel_process_current_root(current);
-    if (root_slot_word(address_space_root_slot(root)) == 0) {
+    if (root_slot_is_kernel(address_space_root_slot(root))) {
         process_image_activate_boot_root();
         return;
     }
@@ -1350,7 +1323,7 @@ fn process_image_activate_owned_root(
         owner: borrow ScheduledProcessOwner[source],
         running: borrow ScheduledProcessState[source, ProcessState::Running]) {
     let mut root: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
-    if (root_slot_word(address_space_root_slot(root)) == 0) {
+    if (root_slot_is_kernel(address_space_root_slot(root))) {
         process_image_activate_boot_root();
         return;
     }
@@ -1449,9 +1422,8 @@ inline fn process_image_exec_clear_current(
         current: borrow ProcessCurrent[process, ProcessState::Running],
         reservation: borrow PageReservation[mode]) -> ProcessImageExecClearResult !{unsafe} {
     let mut target: AddressSpaceRoot = kernel_process_current_root(current);
-    let slot: usize = root_slot_word(address_space_root_slot(target));
-    if (process_image_exec_image_installed(slot, reservation)) {
-        process_image_exec_teardown(target, scheduled_process_image_record_handle(slot));
+    if (process_image_exec_image_installed(target, reservation)) {
+        process_image_exec_teardown(target, process_image_record_handle_of_root(target));
         return ProcessImageExecClearResult::Cleared(target);
     }
     match process_image_clone_vm_reap_with_reservation(target, reservation) {
@@ -1469,16 +1441,11 @@ private inline fn process_image_clone_vm_reap_under_span(
 }
 
 private fn process_image_clone_vm_reap_with_reservation(dest_space: AddressSpaceRoot, reservation: borrow PageReservation[mode]) -> ProcessCloneVmReapResult !{unsafe} {
-    let dest_root: usize = root_slot_word(address_space_root_slot(dest_space));
-    if (address_space_root_key_valid(dest_root) == false) {
-        return ProcessCloneVmReapResult::Missing;
-    }
-    let dest: usize = process_image_narrow_root(dest_root);
-    let evidence = match process_image_record_ensure_with_reservation(dest, reservation) {
+    let evidence = match process_image_record_ensure_with_reservation(dest_space, reservation) {
         ProcessImageRecordReady::Missing => { return ProcessCloneVmReapResult::Missing; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    if (process_image_record_read(dest, evidence).clone_vm_outstanding == false) {
+    if (process_image_record_read(evidence).clone_vm_outstanding == false) {
         return ProcessCloneVmReapResult::Missing;
     }
     // The caller remains the logical current process throughout this
@@ -1513,7 +1480,7 @@ private fn process_image_clone_vm_reap_with_reservation(dest_space: AddressSpace
 // recursion depth is not something this test controls.
 #[test_only]
 fn process_image_clone_growth_probe() -> bool !{unsafe} {
-    let evidence = match process_image_record_ensure(0) {
+    let evidence = match process_image_record_ensure(address_space_boot_root()) {
         ProcessImageRecordReady::Missing => { return false; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
@@ -1571,12 +1538,14 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
     // Mirrors exactly the metadata process_image_map_current_ordinary() sets after
     // mapping a fresh image's single top stack page: growth enabled, one
     // page active, nothing yet grown below the top.
-    process_image_set_stack_growth_active(0, evidence, true);
-    process_image_set_active_page_count(0, evidence, 1);
-    process_image_set_stack_lowest_leaf_table(0, evidence, process_stack_top_page());
-    process_image_set_stack_top_page(0, evidence, process_stack_top_page());
-    process_image_set_stack_low_page(0, evidence, PROCESS_STACK_LOW);
-    process_image_set_heap_page_count(0, evidence, PROCESS_HEAP_PAGES_DEFAULT);
+    process_image_set_stack_growth_active(evidence, true);
+    process_image_set_active_page_count(evidence, 1);
+    process_image_set_stack_lowest_leaf_table(evidence, process_stack_top_page());
+    process_image_set_stack_low_page(evidence, PROCESS_STACK_LOW);
+    process_image_set_heap_page_count(evidence, PROCESS_HEAP_PAGES_DEFAULT);
+    let mut heap_before: ProcessImageHeap = process_image_heap(address_space_boot_root());
+    let mut heap: ProcessImageHeap = { USER_TEXT_VA, USER_TEXT_VA + 0x3000, USER_TEXT_VA + 0x1000 };
+    process_image_set_heap(address_space_boot_root(), heap);
 
     let mut ok: bool = true;
     let mut cow_parent_physical: usize = 0;
@@ -1590,6 +1559,15 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
     }
 
     if (ok) {
+        // The child starts with the parent's break, and moves its own.
+        heap = process_image_heap(child_root_root);
+        if (heap.limit != USER_TEXT_VA + 0x3000 || heap.current != USER_TEXT_VA + 0x1000) {
+            ok = false;
+        }
+        heap.current = USER_TEXT_VA + 0x2000;
+        process_image_set_heap(child_root_root, heap);
+        heap = process_image_heap(address_space_boot_root());
+        if (heap.current != USER_TEXT_VA + 0x1000) { ok = false; }
         process_image_activate_owned_root(child_owner, child_running);
         // fork must initially share the parent's top stack page, with both
         // PTEs marked COW. A simulated EL0 write-permission fault then gives
@@ -1654,9 +1632,10 @@ fn process_image_clone_growth_probe() -> bool !{unsafe} {
         ok = false;
     }
     address_space_pte_clear(address_space_boot_root(), process_stack_top_page());
-    process_image_set_stack_growth_active(0, evidence, false);
-    process_image_set_active_page_count(0, evidence, 0);
-    process_image_set_stack_lowest_leaf_table(0, evidence, process_stack_top_page());
+    process_image_set_stack_growth_active(evidence, false);
+    process_image_set_active_page_count(evidence, 0);
+    process_image_set_stack_lowest_leaf_table(evidence, process_stack_top_page());
+    process_image_set_heap(address_space_boot_root(), heap_before);
     address_space_release_root(child_root_root);
     scheduled_process_probe_root_release(child_owner, child_running);
     return ok;
@@ -1720,12 +1699,11 @@ fn process_image_pages_discard(pages: sink ProcessImagePages[image]) {}
 // process that execs twice has to release the first image before the second
 // one is mapped over the same window, and by the time install runs the old
 // image's page-table entries have already been overwritten.
-private fn process_image_exec_image_installed(root: usize, reservation: borrow PageReservation[mode]) -> bool !{unsafe} {
-    if (address_space_root_key_valid(root) == false) { return false; }
+private fn process_image_exec_image_installed(root: AddressSpaceRoot, reservation: borrow PageReservation[mode]) -> bool !{unsafe} {
     match process_image_record_ensure_with_reservation(root, reservation) {
         ProcessImageRecordReady::Missing => { return false; }
         ProcessImageRecordReady::Ready(evidence) => {
-            return process_image_record_read(root, evidence).exec_image_installed;
+            return process_image_record_read(evidence).exec_image_installed;
         }
     }
 }
@@ -1752,7 +1730,7 @@ inline fn process_image_exec_install_ordinary(
 
 fn process_image_exec_install(
         pages: sink ProcessImagePages[image], reservation: borrow PageReservation[mode]) -> ProcessImageExecInstallResult {
-    let root: usize = match process_image_root_checked(pages.root) {
+    let mut root: AddressSpaceRoot = match process_image_root_checked(pages.root) {
         ProcessImageTargetRootResult::Missing => {
             // The incoming image is this function's to dispose of on every
             // path that does not install it, exactly as AlreadyInstalled
@@ -1762,22 +1740,22 @@ fn process_image_exec_install(
             return ProcessImageExecInstallResult::NoTarget;
         }
         ProcessImageTargetRootResult::Ready(target) => {
-            process_image_root_index(target)
+            process_image_root_space(target)
         }
     };
     let evidence = match process_image_record_ensure_with_reservation(root, reservation) {
         ProcessImageRecordReady::Missing => { process_image_unmap(pages, reservation); return ProcessImageExecInstallResult::OutOfMemory; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    if (process_image_record_read(root, evidence).exec_image_installed) {
+    if (process_image_record_read(evidence).exec_image_installed) {
         // Unchanged: the INCOMING image is the one unmapped, and the
         // already-installed one is left alone.
         process_image_unmap(pages, reservation);
         return ProcessImageExecInstallResult::AlreadyInstalled;
     }
-    process_image_set_exec_image_page_count(root, evidence,
+    process_image_set_exec_image_page_count(evidence,
         process_image_page_count(pages));
-    process_image_set_exec_image_installed(root, evidence, true);
+    process_image_set_exec_image_installed(evidence, true);
     process_image_pages_discard(pages);
     return ProcessImageExecInstallResult::Installed;
 }
@@ -1821,17 +1799,18 @@ private fn process_image_exec_teardown(target: AddressSpaceRoot,
 inline fn process_image_reap_legacy_teardown(
         owner: borrow ScheduledProcessOwner[process],
         recovery: borrow ScheduledProcessState[process, ProcessState::Reapable]) !{unsafe} {
-    process_image_exec_teardown(scheduled_process_address_space_root_owned(owner),
-        scheduled_process_image_record_handle_owned(owner));
+    let mut target: AddressSpaceRoot = scheduled_process_address_space_root_owned(owner);
+    process_image_exec_teardown(target, process_image_record_handle_of_root(target));
+    process_image_record_release(target);
 }
 
-fn process_image_reap_teardown(retired: borrow OrdinaryRootTablesGone[process],
-                               owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
-    let mut words: ProcessPoolHandleWords = scheduled_process_image_record_handle_owned(owner);
+fn process_image_reap_teardown(retired: borrow OrdinaryRootTablesGone[process]) !{unsafe} {
     let mut target: AddressSpaceRoot = address_space_retired_root_for_image(retired);
+    let mut words: ProcessPoolHandleWords = process_image_record_handle_of_root(target);
     if (process_image_teardown_take(target, words)) {
         process_image_teardown_finish(target, words);
     }
+    process_image_record_release(target);
 }
 
 private fn process_image_teardown_take(target: AddressSpaceRoot,
@@ -1841,7 +1820,7 @@ private fn process_image_teardown_take(target: AddressSpaceRoot,
         ProcessImageTargetRootResult::Ready(root) => {}
     }
     // The record comes from the caller's handle, even outside the run lock.
-    let mut before: ProcessImageRecord = process_image_record_value(
+    let mut before: ProcessImageLayout = process_image_record_value(
         process_image_record_pin_words(&process_image_pool, words), true);
     process_image_set_exec_image_installed_pinned(
         process_image_record_pin_words(&process_image_pool, words), false);
@@ -2276,15 +2255,14 @@ private fn process_image_load_page_ext2(slot: borrow ProcessImageSlot[0],
 // transferred user page and every dynamic leaf table page. It needs no
 // per-image page-index list and scales with populated branches.
 private fn process_image_cleanup_root(target: AddressSpaceRoot, reservation: borrow PageReservation[mode]) {
-    let root: usize = root_slot_word(address_space_root_slot(target));
     address_space_release_user_mappings(target);
-    let evidence = match process_image_record_ensure_with_reservation(root, reservation) {
+    let evidence = match process_image_record_ensure_with_reservation(target, reservation) {
         ProcessImageRecordReady::Missing => { process_image_record_missing_note(); return; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    process_image_set_active_page_count(root, evidence, 0);
-    process_image_set_stack_growth_active(root, evidence, false);
-    process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_top_page());
+    process_image_set_active_page_count(evidence, 0);
+    process_image_set_stack_growth_active(evidence, false);
+    process_image_set_stack_lowest_leaf_table(evidence, process_stack_top_page());
 }
 
 
@@ -2339,10 +2317,10 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind
     // handler aimed at root 0 -- PID 1's live image -- and fail-stopped on
     // its next write. Returning false here fail-stops on the FAULT instead,
     // which names the right thing.
-    let root: usize = match process_image_root_checked(target) {
+    let mut root: AddressSpaceRoot = match process_image_root_checked(target) {
         ProcessImageTargetRootResult::Missing => { return false; }
         ProcessImageTargetRootResult::Ready(checked) => {
-            process_image_root_index(checked)
+            process_image_root_space(checked)
         }
     };
     let missing: bool = match kind {
@@ -2366,24 +2344,24 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind
         ProcessImageRecordReady::Missing => { return false; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    if (process_image_record_read(root, evidence).stack_growth_active == false ||
+    if (process_image_record_read(evidence).stack_growth_active == false ||
         missing == false) {
         return false;
     }
     let stack_start: usize = USER_TEXT_VA +
-        process_image_record_read(root, evidence).stack_low_page * PAGE_SIZE;
+        process_image_record_read(evidence).stack_low_page * PAGE_SIZE;
     let stack_top: usize = USER_TEXT_VA + process_stack_top_page() * PAGE_SIZE;
     if (fault_address < stack_start || fault_address >= stack_top) {
         return false;
     }
     let fault_index: usize = (fault_address - USER_TEXT_VA) / PAGE_SIZE;
-    if (fault_index < process_image_record_read(root, evidence).stack_low_page ||
-        fault_index >= process_image_record_read(root, evidence).stack_lowest_leaf_table) {
+    if (fault_index < process_image_record_read(evidence).stack_low_page ||
+        fault_index >= process_image_record_read(evidence).stack_lowest_leaf_table) {
         return false;
     }
     for leaf_table_index: usize in
-            fault_index..<process_image_record_read(root, evidence).stack_lowest_leaf_table {
-        if (process_image_record_read(root, evidence).active_page_count >= USER_SPACE_PAGE_COUNT ||
+            fault_index..<process_image_record_read(evidence).stack_lowest_leaf_table {
+        if (process_image_record_read(evidence).active_page_count >= USER_SPACE_PAGE_COUNT ||
             process_image_pte_read(target, leaf_table_index) != 0) {
             return false;
         }
@@ -2396,12 +2374,12 @@ private fn process_image_handle_translation_abort(target: AddressSpaceRoot, kind
                         stack_page, leaf_table_index, user_protection_pte_flags(UserProtection::RwXn)) == false) {
                     return false;
                 }
-                process_image_set_active_page_count(root, evidence,
-        process_image_record_read(root, evidence).active_page_count + 1);
+                process_image_set_active_page_count(evidence,
+        process_image_record_read(evidence).active_page_count + 1);
             }
         }
     }
-    process_image_set_stack_lowest_leaf_table(root, evidence, fault_index);
+    process_image_set_stack_lowest_leaf_table(evidence, fault_index);
     return true;
 }
 
@@ -2415,19 +2393,18 @@ private fn process_image_unmap_pages(target: AddressSpaceRoot, count: usize, res
             return;
         }
         ProcessImageTargetRootResult::Ready(root) => {
-            let root_index: usize = process_image_root_index(root);
-            let evidence = match process_image_record_ensure_with_reservation(root_index, reservation) {
+            let evidence = match process_image_record_ensure_with_reservation(process_image_root_space(root), reservation) {
                 ProcessImageRecordReady::Missing => {
                     process_image_cleanup_root(process_image_root_space(root), reservation);
                     return;
                 }
                 ProcessImageRecordReady::Ready(ready) => { ready }
             };
-            if (process_image_record_read(root_index, evidence).stack_growth_active ||
-                process_image_record_read(root_index, evidence).active_page_count > count) {
-                process_image_set_stack_growth_active(root_index, evidence, false);
-                process_image_set_active_page_count(root_index, evidence, 0);
-                process_image_set_stack_lowest_leaf_table(root_index, evidence,
+            if (process_image_record_read(evidence).stack_growth_active ||
+                process_image_record_read(evidence).active_page_count > count) {
+                process_image_set_stack_growth_active(evidence, false);
+                process_image_set_active_page_count(evidence, 0);
+                process_image_set_stack_lowest_leaf_table(evidence,
         process_stack_top_page());
             }
             process_image_cleanup_root(process_image_root_space(root), reservation);
@@ -2550,12 +2527,12 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
     // GitHub issue #516: no target root is a refusal, not root 0. Seeding a
     // layout into root 0 here would write the kernel root's image record
     // (PID 1's, before #831).
-    let root: usize = match process_image_root_checked(target) {
+    let mut root: AddressSpaceRoot = match process_image_root_checked(target) {
         ProcessImageTargetRootResult::Missing => {
             return ProcessImagePairProbeResult::Invalid;
         }
         ProcessImageTargetRootResult::Ready(checked) => {
-            process_image_root_index(checked)
+            process_image_root_space(checked)
         }
     };
     // GitHub issue #591: the caller chooses the bias per primary now, so the
@@ -2567,9 +2544,8 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
         ProcessImageRecordReady::Missing => { return ProcessImagePairProbeResult::Invalid; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    process_image_set_stack_top_page(root, evidence, process_stack_top_page());
-    process_image_set_stack_low_page(root, evidence, PROCESS_STACK_LOW);
-    process_image_set_heap_page_count(root, evidence, PROCESS_HEAP_PAGES_DEFAULT);
+    process_image_set_stack_low_page(evidence, PROCESS_STACK_LOW);
+    process_image_set_heap_page_count(evidence, PROCESS_HEAP_PAGES_DEFAULT);
     match process_image_map_segments(slot, target, primary, 0, 0, reservation, leaf_table_slots) {
         ProcessImageSegmentsResult::Invalid => {
             return ProcessImagePairProbeResult::Invalid;
@@ -2596,7 +2572,7 @@ private fn process_image_pair_probe(slot: borrow ProcessImageSlot[0],
                 ProcessImageSegmentsResult::Mapped(total) => {
                     return process_image_pair_finish(target, primary,
                         interpreter_bias, interpreter.extent, interpreter.entry,
-                        args, root, evidence, total, reservation,
+                        args, evidence, total, reservation,
                         leaf_table_slots);
                 }
             }
@@ -2614,8 +2590,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
                             interpreter_extent: usize,
                             interpreter_entry: usize,
                             args: borrow mut ExecArgs[run],
-                            root: usize @ identity,
-                            evidence: borrow ProcessImageRecordExists[identity],
+                            evidence: borrow ProcessImageRecordExists[0],
                             total: usize, reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process])
         -> ProcessImagePairProbeResult {
@@ -2625,16 +2600,16 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
         (combined_extent + PAGE_SIZE - 1) / PAGE_SIZE;
     let heap_last_page: usize =
         heap_first_page +
-        process_image_record_read(root, evidence).heap_page_count;
+        process_image_record_read(evidence).heap_page_count;
     // GitHub issue #1151: as the static path's region.
-    mmap_region_clear_with_reservation(root, evidence, reservation);
+    mmap_region_clear(evidence);
     // The exact page counts that used to be asserted here
     // were busybox-extras + musl's; any musl binary maps
     // through this path since #591, so the layout is what
     // is checked, and the boot's httpd_loader view keeps
     // the measured numbers for that pair.
     if (heap_last_page > MMAP_REGION_FIRST_PAGE ||
-        process_image_record_read(root, evidence).stack_low_page >=
+        process_image_record_read(evidence).stack_low_page >=
             process_stack_first_page(args) -
             PROCESS_DYNAMIC_STACK_INITIAL_PAGES) {
         process_image_cleanup_root(target, reservation);
@@ -2707,7 +2682,7 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
         ProcessInitialStackResult::Mapped => { mapped = mapped + exec_args_page_count(args); }
     }
     if (mapped == total +
-            process_image_record_read(root, evidence).heap_page_count +
+            process_image_record_read(evidence).heap_page_count +
             exec_args_page_count(args) + PROCESS_DYNAMIC_STACK_INITIAL_PAGES - 1) {
         let image: usize @ 1 = 1;
         let entry: usize = USER_TEXT_VA + interpreter_bias +
@@ -2721,10 +2696,10 @@ private noinline fn process_image_pair_finish(target: AddressSpaceRoot,
             image, target, mapped, entry, stack_pointer,
             heap_start, heap_limit
         };
-        process_image_set_active_page_count(root, evidence, mapped);
+        process_image_set_active_page_count(evidence, mapped);
         // GitHub issue #2080: growth starts below the pages mapped here.
-        process_image_set_stack_lowest_leaf_table(root, evidence, lowest);
-        process_image_set_stack_growth_active(root, evidence, true);
+        process_image_set_stack_lowest_leaf_table(evidence, lowest);
+        process_image_set_stack_growth_active(evidence, true);
         return ProcessImagePairProbeResult::Ready(pages);
     }
     process_image_cleanup_root(target, reservation);
@@ -2763,9 +2738,7 @@ fn process_image_pair_map_ext2_in_root(
         args: borrow mut ExecArgs[run],
         target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImagePairProbeResult {
-    let root: usize = root_slot_word(address_space_root_slot(target));
-    if (address_space_root_key_valid(root) == false ||
-        address_space_is_live(target) == false) {
+    if (address_space_is_live(target) == false) {
         return ProcessImagePairProbeResult::Invalid;
     }
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
@@ -2799,24 +2772,23 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
     // GitHub issue #516: the same refusal, through this function's own
     // "cannot map" case.
-    let root: usize = match process_image_root_checked(target) {
+    let mut root: AddressSpaceRoot = match process_image_root_checked(target) {
         ProcessImageTargetRootResult::Missing => {
             return ProcessImageMapResult::InvalidImage;
         }
         ProcessImageTargetRootResult::Ready(checked) => {
-            process_image_root_index(checked)
+            process_image_root_space(checked)
         }
     };
     let evidence = match process_image_record_ensure_with_reservation(root, reservation) {
         ProcessImageRecordReady::Missing => { return ProcessImageMapResult::OutOfMemory; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    process_image_set_stack_growth_active(root, evidence, false);
-    process_image_set_active_page_count(root, evidence, 0);
-    process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_top_page());
-    process_image_set_stack_top_page(root, evidence, process_stack_top_page());
-    process_image_set_stack_low_page(root, evidence, PROCESS_STACK_LOW);
-    process_image_set_heap_page_count(root, evidence, PROCESS_HEAP_PAGES_DEFAULT);
+    process_image_set_stack_growth_active(evidence, false);
+    process_image_set_active_page_count(evidence, 0);
+    process_image_set_stack_lowest_leaf_table(evidence, process_stack_top_page());
+    process_image_set_stack_low_page(evidence, PROCESS_STACK_LOW);
+    process_image_set_heap_page_count(evidence, PROCESS_HEAP_PAGES_DEFAULT);
     if (plan.extent > USER_SPACE_BYTES) {
         return ProcessImageMapResult::OutOfMemory;
     }
@@ -2832,14 +2804,14 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
     }
     let heap_first_page: usize = (plan.extent + PAGE_SIZE - 1) / PAGE_SIZE;
     let heap_last_page: usize =
-        heap_first_page + process_image_record_read(root, evidence).heap_page_count;
+        heap_first_page + process_image_record_read(evidence).heap_page_count;
     // GitHub issue #1151: a fresh image has no mmap; the old image's region
     // pages went with its root's mappings. The heap ends below the region
     // (process_layout_assumption for the largest image DISTRO_ELF_SPAN_MAX
     // admits; checked here as well, since a refusal costs one compare).
-    mmap_region_clear_with_reservation(root, evidence, reservation);
+    mmap_region_clear(evidence);
     if (heap_last_page > MMAP_REGION_FIRST_PAGE ||
-        process_image_record_read(root, evidence).stack_low_page >=
+        process_image_record_read(evidence).stack_low_page >=
             process_stack_first_page(args)) {
         process_image_cleanup_root(target, reservation);
         return ProcessImageMapResult::OutOfMemory;
@@ -2886,9 +2858,9 @@ private fn process_image_map_current(slot: borrow ProcessImageSlot[0],
     let mut pages: ProcessImagePages[0] = {
         image, target, mapped, entry, stack_pointer, heap_start, heap_limit
     };
-    process_image_set_active_page_count(root, evidence, mapped);
-    process_image_set_stack_lowest_leaf_table(root, evidence, process_stack_first_page(args));
-    process_image_set_stack_growth_active(root, evidence, true);
+    process_image_set_active_page_count(evidence, mapped);
+    process_image_set_stack_lowest_leaf_table(evidence, process_stack_first_page(args));
+    process_image_set_stack_growth_active(evidence, true);
     return ProcessImageMapResult::Mapped(pages);
 }
 
@@ -2927,9 +2899,7 @@ fn process_image_map_in_root(plan: borrow &DistroElfLoadPlan,
                              args: borrow mut ExecArgs[run],
                              target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
-    let root: usize = root_slot_word(address_space_root_slot(target));
-    if (address_space_root_key_valid(root) == false ||
-        address_space_is_live(target) == false) {
+    if (address_space_is_live(target) == false) {
         return ProcessImageMapResult::InvalidImage;
     }
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
@@ -2949,9 +2919,7 @@ fn process_image_map_ext2_in_root(plan: borrow &DistroElfLoadPlan,
                                   args: borrow mut ExecArgs[run],
                                   target: AddressSpaceRoot, reservation: borrow PageReservation[mode],
         leaf_table_slots: borrow mut AddressSpaceLeafTableExecSlots[process]) -> ProcessImageMapResult {
-    let root: usize = root_slot_word(address_space_root_slot(target));
-    if (address_space_root_key_valid(root) == false ||
-        address_space_is_live(target) == false) {
+    if (address_space_is_live(target) == false) {
         return ProcessImageMapResult::InvalidImage;
     }
     let slot: ProcessImageSlot[0] = process_image_slot_acquire();
@@ -3056,13 +3024,12 @@ fn process_image_stack_pointer(pages: borrow ProcessImagePages[image]) -> usize 
 // caller already holds a proven target from its own
 // ProcessImageTargetRootResult, so deriving a second answer here could only
 // ever agree with it or silently disagree.
-// A root's resident page count, for a diagnostic that already read the handle (procfs under the
-// run guard, the monitor with every other CPU stopped). It does not allocate
+// A root's resident page count, for /proc, which read the root under the run
+// guard. It does not allocate
 // a missing record: a report answers 0 rather than changing what it reports.
-fn process_image_active_page_count_words(words: ProcessPoolHandleWords)
-        -> usize !{unsafe} {
+fn process_image_active_page_count_words(root: AddressSpaceRoot) -> usize !{unsafe} {
     return process_image_record_value(
-        process_image_record_pin_words(&process_image_pool, words),
+        process_image_record_pin(&process_image_pool, root),
         false).active_page_count;
 }
 
@@ -3296,37 +3263,31 @@ private fn mmap_region_free_words(words: ProcessPoolHandleWords) !{unsafe} {
     }
 }
 
-fn process_image_set_mmap_maps(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity],
+fn process_image_set_mmap_maps(evidence: borrow ProcessImageRecordExists[0],
         value: ProcessPoolHandleWords) !{unsafe} {
     let RegionPinned(ProcessImageRecord)::Pinned(pin) =
-            process_image_record_pin(&process_image_pool, root) else {
+            process_image_record_pin_words(&process_image_pool, evidence.words) else {
         RegionPinned(ProcessImageRecord)::Stale => { process_image_record_lost(); return; }
     };
     let record: &mut ProcessImageRecord = region_pin_record(pin);
-    record.mmap_maps = value.address;
-    record.mmap_maps_generation = value.generation;
+    record.layout.mmap_maps = value.address;
+    record.layout.mmap_maps_generation = value.generation;
     process_image_record_unpin(pin);
 }
 
-private inline fn mmap_region_words_of(root: usize) -> ProcessPoolHandleWords !{unsafe} {
-    let reservation = page_allocation_ordinary();
-    let mut words: ProcessPoolHandleWords = mmap_region_words_of_with_reservation(root, reservation);
-    page_allocation_ordinary_end(reservation);
+// {0, 0} when no mmap has taken a page.
+private fn mmap_region_words_of(target: AddressSpaceRoot) -> ProcessPoolHandleWords !{unsafe} {
+    let mut value: ProcessImageLayout = process_image_record_value(
+        process_image_record_pin(&process_image_pool, target), true);
+    let mut words: ProcessPoolHandleWords = {
+        value.mmap_maps, value.mmap_maps_generation
+    };
     return words;
 }
 
-private fn mmap_region_words_of_with_reservation(root: usize, reservation: borrow PageReservation[mode]) -> ProcessPoolHandleWords !{unsafe} {
-    let mut none: ProcessPoolHandleWords = { 0, 0 };
-    let evidence = match process_image_record_ensure_with_reservation(root, reservation) {
-        // No record, so no table: every caller reads that as no mmap.
-        ProcessImageRecordReady::Missing => {
-            process_image_record_missing_note();
-            return none;
-        }
-        ProcessImageRecordReady::Ready(ready) => { ready }
-    };
-    let mut value: ProcessImageRecord = process_image_record_read(root, evidence);
+private fn mmap_region_words_read(evidence: borrow ProcessImageRecordExists[0])
+        -> ProcessPoolHandleWords !{unsafe} {
+    let mut value: ProcessImageLayout = process_image_record_read(evidence);
     let mut words: ProcessPoolHandleWords = {
         value.mmap_maps, value.mmap_maps_generation
     };
@@ -3339,13 +3300,12 @@ inline fn mmap_region_contains(page: usize) -> bool {
 }
 
 // The root's table, allocated by the first mmap that needs one.
-private fn mmap_region_words_ensured(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity])
+private fn mmap_region_words_ensured(evidence: borrow ProcessImageRecordExists[0])
         -> ProcessPoolHandleWords !{unsafe} {
-    let mut words: ProcessPoolHandleWords = mmap_region_words_of(root);
+    let mut words: ProcessPoolHandleWords = mmap_region_words_read(evidence);
     if (words.address != 0) { return words; }
     let mut fresh: ProcessPoolHandleWords = mmap_region_alloc();
-    if (fresh.address != 0) { process_image_set_mmap_maps(root, evidence, fresh); }
+    if (fresh.address != 0) { process_image_set_mmap_maps(evidence, fresh); }
     return fresh;
 }
 
@@ -3388,12 +3348,11 @@ fn mmap_region_take(target: AddressSpaceRoot, at: usize, fixed: bool, pages: usi
     if (pages == 0 || pages > MMAP_REGION_PAGES) { return MmapRegionTake::Full; }
     let inside: bool = mmap_region_contains(at) && pages <= region_end - at;
     if (fixed && inside == false) { return MmapRegionTake::Full; }
-    let root: usize = root_slot_word(address_space_root_slot(target));
-    let evidence = match process_image_record_ensure(root) {
+    let evidence = match process_image_record_ensure(target) {
         ProcessImageRecordReady::Missing => { return MmapRegionTake::Full; }
         ProcessImageRecordReady::Ready(ready) => { ready }
     };
-    let mut words: ProcessPoolHandleWords = mmap_region_words_ensured(root, evidence);
+    let mut words: ProcessPoolHandleWords = mmap_region_words_ensured(evidence);
     if (words.address == 0) { return MmapRegionTake::Full; }
     let RegionPinned(VmaTable)::Pinned(pin) =
             mmap_region_pin_words(&mmap_region_pool, words) else {
@@ -3415,9 +3374,9 @@ fn mmap_region_take(target: AddressSpaceRoot, at: usize, fixed: bool, pages: usi
     return MmapRegionTake::Taken(first);
 }
 
-fn mmap_region_find(root: usize, page: usize) -> VmaFound !{unsafe} {
+fn mmap_region_find(target: AddressSpaceRoot, page: usize) -> VmaFound !{unsafe} {
     if (mmap_region_contains(page) == false) { return VmaFound::Free; }
-    let mut words: ProcessPoolHandleWords = mmap_region_words_of(root);
+    let mut words: ProcessPoolHandleWords = mmap_region_words_of(target);
     if (words.address == 0) { return VmaFound::Free; }
     let RegionPinned(VmaTable)::Pinned(pin) =
             mmap_region_pin_words(&mmap_region_pool, words) else {
@@ -3441,8 +3400,7 @@ private fn mmap_region_overlap(first: usize, last: usize) -> (usize, usize) {
 // is full and a map would be cut in two. A page outside the region is not
 // this function's.
 fn mmap_region_unmap(target: AddressSpaceRoot, first: usize, last: usize) -> bool !{unsafe} {
-    let root: usize = root_slot_word(address_space_root_slot(target));
-    let mut words: ProcessPoolHandleWords = mmap_region_words_of(root);
+    let mut words: ProcessPoolHandleWords = mmap_region_words_of(target);
     if (words.address == 0) { return true; }
     let RegionPinned(VmaTable)::Pinned(pin) =
             mmap_region_pin_words(&mmap_region_pool, words) else {
@@ -3470,8 +3428,7 @@ must_use variant MmapRegionProtect {
 // none: its first touch goes by the map.
 fn mmap_region_protect(target: AddressSpaceRoot, first: usize, end: usize,
                        protection: VmaProtection) -> MmapRegionProtect !{unsafe} {
-    let root: usize = root_slot_word(address_space_root_slot(target));
-    let mut words: ProcessPoolHandleWords = mmap_region_words_of(root);
+    let mut words: ProcessPoolHandleWords = mmap_region_words_of(target);
     if (words.address == 0) { return MmapRegionProtect::Unmapped; }
     let RegionPinned(VmaTable)::Pinned(pin) =
             mmap_region_pin_words(&mmap_region_pool, words) else {
@@ -3535,33 +3492,25 @@ fn mmap_region_protect(target: AddressSpaceRoot, first: usize, end: usize,
 
 // The root's whole region given up: exec (the old image's PTEs went with
 // its mappings) and the record's release.
-inline fn mmap_region_clear(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity]) !{unsafe} {
-    let reservation = page_allocation_ordinary();
-    mmap_region_clear_with_reservation(root, evidence, reservation);
-    page_allocation_ordinary_end(reservation);
-}
-
-fn mmap_region_clear_with_reservation(root: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity], reservation: borrow PageReservation[mode]) !{unsafe} {
-    let mut words: ProcessPoolHandleWords = mmap_region_words_of_with_reservation(root, reservation);
+fn mmap_region_clear(evidence: borrow ProcessImageRecordExists[0]) !{unsafe} {
+    let mut words: ProcessPoolHandleWords = mmap_region_words_read(evidence);
     if (words.address == 0) { return; }
     let mut absent: ProcessPoolHandleWords = { 0, 0 };
-    process_image_set_mmap_maps(root, evidence, absent);
+    process_image_set_mmap_maps(evidence, absent);
     mmap_region_free_words(words);
 }
 
 // fork: the child holds what the parent holds. Its PTEs are the clone's
 // copies; an untouched page is untouched in both and faults in privately in
 // each, as a private mapping should. False when no table can be had.
-fn mmap_region_clone(source: usize, dest: usize @ identity,
-        evidence: borrow ProcessImageRecordExists[identity]) -> bool !{unsafe} {
-    mmap_region_clear(dest, evidence);
-    let mut from: ProcessPoolHandleWords = mmap_region_words_of(source);
+fn mmap_region_clone(source: borrow ProcessImageRecordExists[0],
+        evidence: borrow ProcessImageRecordExists[0]) -> bool !{unsafe} {
+    mmap_region_clear(evidence);
+    let mut from: ProcessPoolHandleWords = mmap_region_words_read(source);
     if (from.address == 0) { return true; }
     let mut to: ProcessPoolHandleWords = mmap_region_alloc();
     if (to.address == 0) { return false; }
-    process_image_set_mmap_maps(dest, evidence, to);
+    process_image_set_mmap_maps(evidence, to);
     let RegionPinned(VmaTable)::Pinned(from_pin) =
             mmap_region_pin_words(&mmap_region_pool, from) else {
         RegionPinned(VmaTable)::Stale => { return false; }
@@ -3660,7 +3609,7 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
 // the caller to deliver) when no map allows the access.
 private fn mmap_region_fault_in(target: AddressSpaceRoot, page: usize) -> bool !{unsafe} {
     if (process_image_pte_read(target, page) != 0) { return false; }
-    match mmap_region_find(root_slot_word(address_space_root_slot(target)), page) {
+    match mmap_region_find(target, page) {
         VmaFound::Free => { return false; }
         VmaFound::Map(map) => { return mmap_region_page_in(target, map, page); }
     }
@@ -3685,7 +3634,7 @@ private fn mmap_region_populate(target: AddressSpaceRoot, address: usize,
     let mut page: usize = from;
     while (page < to) {
         let mut map: Vma;
-        match mmap_region_find(root_slot_word(address_space_root_slot(target)), page) {
+        match mmap_region_find(target, page) {
             VmaFound::Free => { return false; }
             VmaFound::Map(found) => { map = found; }
         }

@@ -361,7 +361,7 @@ fn kernel_process_child_exec_map_result(current_authority: borrow ProcessCurrent
                 }
                 ProcessImageExecInstallResult::Installed => {}
             }
-            kernel_syscall_process_configure_current(heap_start, heap_limit);
+            kernel_syscall_process_configure_current(current_authority, heap_start, heap_limit);
             process_image_activate_root(current_authority);
             kernel_process_child_exec_mark(current_authority);
             // An exec commits here too, not only on the dynamic image path
@@ -616,7 +616,7 @@ private fn kernel_process_child_exec_commit(current_authority: borrow ProcessCur
                         }
                         ProcessImageExecInstallResult::Installed => {}
                     }
-                    kernel_syscall_process_configure_current(
+                    kernel_syscall_process_configure_current(current_authority, 
                         heap_start, heap_limit);
                     // HTTPd is a normal init-managed service. The host
                     // integration runner ends the boot, so the kernel

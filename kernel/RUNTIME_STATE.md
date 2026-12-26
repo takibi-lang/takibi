@@ -95,16 +95,17 @@ and a process slot is its ADDRESS. Since #831 there is no static record:
 the boot fixtures stand on a pooled boot thread and PID 1 is pooled. Root 0,
 the kernel's own address space, exists before the MMU is on, so its backing
 and image record are statics in `kernel/mm/`. Since #858 a process slot
-is typed `ProcessSlot`, minted only in `kernel/kernel/process.tkb`, and a
-root is typed `RootSlot` (`kernel/mm/address_space.tkb`), so neither a
-literal 0 nor a root type-checks where a process is meant; a root becomes a
-process only through `scheduled_process_slot_of_root`, which answers root 0
-as `Kernel`. The fd-context and image-record tables still key their indexed
-evidence by the slot word. Issue
+is typed `ProcessSlot`, minted only in `kernel/kernel/process.tkb`, so a
+literal 0 does not type-check where a process is meant. An address space has a
+name of its own, `AddressSpaceRoot` (`kernel/mm/address_space.tkb`): the handle
+of its backing record, with root 0 for the kernel's (#2372). A process record
+holds that handle and the backing record holds the image record's, whose
+layout, program break and map table are the address space's and not the
+process's. The fd-context table still keys its indexed evidence by the slot
+word. Issue
 #392 folded the kernel stack's page run in as a field and put the handles
-for the three pooled per-process records (fd context, image record,
-address-space backing) there too, so the parallel arrays those replaced
-are gone. The former `scheduled_process_kernel_stacks` `GrowablePool` no
+of the pooled per-process records there too, so the parallel arrays those
+replaced are gone. The former `scheduled_process_kernel_stacks` `GrowablePool` no
 longer exists: kernel stacks are page runs (#377) and that primitive left
 `kernel/` entirely (#381). `scheduled_process_store` is gone too, the same
 way `tcp_connection_store` went: it was the parking lot, somewhere for a

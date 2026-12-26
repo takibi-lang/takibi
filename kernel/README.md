@@ -62,21 +62,21 @@ for preventing record release between validation and a write, and the writer
 revalidates the handle under a pool pin. The evidence does not prove lifetime
 across release. Activation and release never allocate a missing record.
 
-Process-image field setters borrow a private erased
-`ProcessImageRecordExists[root]` returned by the indexed, must-use
-`ProcessImageRecordReady[root]` ensure result. A caller cannot substitute a
-different root or skip a failed ensure. Clone, image mapping and teardown
-share one evidence value across their writes; each setter still takes a fresh
-pool pin. Record lifetime while borrowing remains the process owner's duty.
+Process-image field setters borrow a private `ProcessImageRecordExists`
+returned by the must-use `ProcessImageRecordReady` ensure result. The evidence
+carries the handle of the record it was made for, and a setter takes nothing
+else that names one, so a caller cannot substitute a different address space or
+skip a failed ensure. Clone, image mapping and teardown share one evidence value
+across their writes; each setter still takes a fresh pool pin. Record lifetime
+while borrowing remains the duty of whoever holds the address space.
 
-FD heap/brk configuration and mmap bitmap mutation similarly borrow
-`ProcessFdContextExists[process]`. `unified_fd_context_ensure` allocates when
-needed, while `unified_fd_context_lookup` validates an existing record without
-allocation. Both return the indexed, must-use `ProcessFdContextReady` result.
-Other FD writers already require a successfully matched pool pin before
-accessing the context. Image/FD evidence cannot be minted for an invalid
-process slot. A common boot probe checks that these refusals allocate no
-records or pages on either platform.
+`unified_fd_context_ensure` allocates a process's FD context when needed, while
+`unified_fd_context_lookup` validates an existing record without allocation.
+Both return the indexed, must-use `ProcessFdContextReady` result, whose
+`ProcessFdContextExists[process]` only that file can make. FD writers require a
+successfully matched pool pin before accessing the context. Image/FD evidence
+cannot be minted for an invalid process slot. A common boot probe checks that
+these refusals allocate no records or pages on either platform.
 
 ### AArch64 alignment contract
 

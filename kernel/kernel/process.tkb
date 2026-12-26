@@ -273,28 +273,6 @@ inline fn process_slot_is_none(slot: ProcessSlot) -> bool {
     return slot.word == 0;
 }
 
-// GitHub issue #858: what a root slot names. Root 0 is the kernel's own
-// address space; any other root word is the slot of the process that owns
-// it (#831), so this is the one place a root becomes a process slot.
-variant RootOwner {
-    Kernel;
-    Process(ProcessSlot);
-}
-
-inline fn scheduled_process_slot_of_root(root: RootSlot) -> RootOwner {
-    let word: usize = root_slot_word(root);
-    if (word == 0) { return RootOwner::Kernel; }
-    return RootOwner::Process(process_slot_from_pool(word));
-}
-
-// page.tkb's probe holds a root as a bare word because it is parsed before
-// either slot type exists (#406); it gives the word back here.
-#[test_only]
-inline fn scheduled_process_probe_slot_of_word(word: usize) -> RootOwner {
-    if (word == 0) { return RootOwner::Kernel; }
-    return RootOwner::Process(process_slot_from_pool(word));
-}
-
 inline fn process_slot_address(slot: ProcessSlot) -> usize {
     return slot.word;
 }
@@ -2170,17 +2148,16 @@ private fn scheduled_process_parent_pid_stopped(
     return scheduled_process_pid_stopped(stopped, process_slot_of(parent.pool_index));
 }
 
+// `process` is a slot word that a snapshot kept, 0 for an idle CPU, which
+// runs on root 0.
 fn scheduled_process_address_space_root_stopped(
-        stopped: borrow MachineStopped[&kernel_world_stop], root: RootSlot)
+        stopped: borrow MachineStopped[&kernel_world_stop], process: usize)
         -> AddressSpaceRoot !{unsafe} {
-    let mut slot: ProcessSlot = match scheduled_process_slot_of_root(root) {
-        RootOwner::Kernel => { return address_space_boot_root(); }
-        RootOwner::Process(process) => { process }
-    };
-    match scheduled_process_record_stopped(stopped, stopped, slot) {
+    if (process == 0) { return address_space_boot_root(); }
+    match scheduled_process_record_stopped(stopped, stopped, process_slot_from_pool(process)) {
         ProcessRecordStopped::Absent => {
             let mut words: ProcessPoolHandleWords = { 0, 0 };
-            return address_space_root_mint(slot, words);
+            return address_space_root_mint(words);
         }
         ProcessRecordStopped::Present(inspected) => {
             let record = scheduled_process_stopped_transfer_read(inspected, stopped);
@@ -2189,7 +2166,7 @@ fn scheduled_process_address_space_root_stopped(
                 process_backing_stopped(stopped, &record.backing_shared);
             scheduled_process_stopped_view_drop(inspected);
             if (kernel_thread) { return address_space_boot_root(); }
-            return address_space_root_mint(slot, words);
+            return address_space_root_mint(words);
         }
     }
 }
@@ -2738,23 +2715,23 @@ private fn scheduled_process_slot_for_pid_stopped(
 // the final command byte. The returned snapshot contains values only.
 //
 // GitHub issue #1071: the resident page count is read AFTER the run unlock,
-// from the image handle words copied under it. The process-image pool lock
+// from the address-space root copied under it. The process-image pool lock
 // does not mask interrupts, so it ranks below the run lock and may not be
-// taken under it (kernel/CONCURRENCY.md, "Lock classes"). The words carry the
-// record's generation, so an image freed in between reads as 0 pages, never
-// as another process's count.
+// taken under it (kernel/CONCURRENCY.md, "Lock classes"). The root and the
+// image handle it leads to carry generations, so an image freed in between
+// reads as 0 pages, never as another process's count.
 fn scheduled_process_diagnostic_snapshot(pid: usize)
         -> ProcessDiagnosticResult !{unsafe} {
     // Zeroed so the Missing path, on which the fill never runs, still
     // leaves a definitely initialized value (GitHub issue #203).
     let mut snapshot: ProcessDiagnosticSnapshot;
     zero_fill(&snapshot);
-    let mut words: ProcessPoolHandleWords = { 0, 0 };
+    let mut root: AddressSpaceRoot = address_space_boot_root();
     let guard = process_run_lock();
     let found: bool = match scheduled_process_slot_for_pid_locked(guard, pid) {
         ProcessSlotForPidResult::Missing => { false }
         ProcessSlotForPidResult::Found(slot) => {
-            words = process_handle_read(guard, slot, PROCESS_HANDLE_IMAGE);
+            root = scheduled_process_address_space_root_locked(guard, slot);
             let present: bool = match scheduled_process_record_locked(guard, slot) {
                 ProcessRecordLookup::Absent => { false }
                 ProcessRecordLookup::Found(looked) => {
@@ -2775,7 +2752,7 @@ fn scheduled_process_diagnostic_snapshot(pid: usize)
     };
     process_run_unlock(guard);
     if (found == false) { return ProcessDiagnosticResult::Missing; }
-    snapshot.resident_pages = process_image_active_page_count_words(words);
+    snapshot.resident_pages = process_image_active_page_count_words(root);
     return ProcessDiagnosticResult::Found(snapshot);
 }
 
@@ -2828,7 +2805,14 @@ private fn scheduled_process_diagnostic_fill_stopped(
             ProcessImageDiagnosticCount::Busy => true,
             ProcessImageDiagnosticCount::Stale => true
         } {
-    let mut words: ProcessPoolHandleWords = process_handle_stopped(stopped, &record.handles, PROCESS_HANDLE_IMAGE);
+    let mut root: AddressSpaceRoot =
+        address_space_root_mint(process_backing_stopped(stopped, &record.backing_shared));
+    if (process_fixed_kernel_thread(&record.fixed)) { root = address_space_boot_root(); }
+    let mut words: ProcessPoolHandleWords = match address_space_image_words_stopped(stopped, root) {
+        AddressSpaceImageStopped::Busy => { return ProcessImageDiagnosticCount::Busy; }
+        AddressSpaceImageStopped::Stale => { return ProcessImageDiagnosticCount::Stale; }
+        AddressSpaceImageStopped::Words(found) => { found }
+    };
     let pages: usize = match process_image_active_page_count_stopped(stopped, words) {
         ProcessImageDiagnosticCount::Busy => { return ProcessImageDiagnosticCount::Busy; }
         ProcessImageDiagnosticCount::Stale => { return ProcessImageDiagnosticCount::Stale; }
@@ -3060,54 +3044,10 @@ fn scheduled_process_take_fd_context_owned(
     return words;
 }
 
-// The image record's, as the fd context's.
-fn scheduled_process_image_record_handle(key: usize) -> ProcessPoolHandleWords !{unsafe} {
-    let guard = process_run_lock();
-    let mut words: ProcessPoolHandleWords =
-        process_handle_read(guard, process_slot_from_pool(key), PROCESS_HANDLE_IMAGE);
-    process_run_unlock(guard);
-    return words;
-}
-
-fn scheduled_process_image_record_handle_owned(
-        owner: borrow ScheduledProcessOwner[process]) -> ProcessPoolHandleWords !{unsafe} {
-    let mut slot: ProcessSlot = scheduled_process_owner_slot(owner);
-    let guard = process_run_lock();
-    let mut words: ProcessPoolHandleWords = process_handle_read(guard, slot, PROCESS_HANDLE_IMAGE);
-    process_run_unlock(guard);
-    return words;
-}
-
-fn scheduled_process_set_image_record(key: usize, address: usize,
-                                    generation: usize) -> ProcessHandleStore !{unsafe} {
-    let mut words: ProcessPoolHandleWords = { address, generation };
-    let guard = process_run_lock();
-    let stored = process_handle_store(guard, process_slot_from_pool(key), PROCESS_HANDLE_IMAGE, words);
-    process_run_unlock(guard);
-    return stored;
-}
-
-fn scheduled_process_take_image_record(key: usize) -> ProcessPoolHandleWords !{unsafe} {
-    let guard = process_run_lock();
-    let mut words: ProcessPoolHandleWords =
-        process_handle_take(guard, process_slot_from_pool(key), PROCESS_HANDLE_IMAGE);
-    process_run_unlock(guard);
-    return words;
-}
-
-fn scheduled_process_take_image_record_owned(
-        owner: borrow ScheduledProcessOwner[process]) -> ProcessPoolHandleWords !{unsafe} {
-    let mut slot: ProcessSlot = scheduled_process_owner_slot(owner);
-    let guard = process_run_lock();
-    let mut words: ProcessPoolHandleWords = process_handle_take(guard, slot, PROCESS_HANDLE_IMAGE);
-    process_run_unlock(guard);
-    return words;
-}
-
-// GitHub issue #858: the fd-context and image-record tables
-// (kernel/kernel/fd_table.tkb, kernel/mm/process_image.tkb) key their
+// GitHub issue #858: the fd-context table
+// (kernel/kernel/fd_table.tkb) keys its
 // per-process evidence by the slot WORD, because an indexed view needs a
-// usize identity; the five accessors above that serve them take that key.
+// usize identity; the accessors above that serve it take that key.
 // A literal 0 there is what scripts/check_process_slot_zero.py still
 // rejects. Everything else names a process by ProcessSlot.
 inline fn scheduled_process_slot_key_valid(key: usize) -> bool !{unsafe} {
@@ -3130,21 +3070,6 @@ fn scheduled_process_slot_valid(slot: ProcessSlot) -> bool !{unsafe} {
 // caller already holding the run guard is rejected at compile time (#694).
 // A boot probe reads its root this way once, right after allocating its
 // process: the backing keeps its handle until the probe releases the slot.
-// A root slot names root 0, the kernel's own root, which no process record
-// names (#831): the boot thread runs on it, an idle CPU selects it, and a
-// root slot read back from TTBR0's record or a clone's source can be it.
-// GitHub issue #858: that case is answered here, by type, and the process
-// lookup below takes only a process slot.
-#[test_only]
-fn scheduled_process_address_space_root_of(root: RootSlot) -> AddressSpaceRoot !{unsafe} {
-    match scheduled_process_slot_of_root(root) {
-        RootOwner::Kernel => { return address_space_boot_root(); }
-        RootOwner::Process(slot) => {
-            return scheduled_process_address_space_root_lookup(slot);
-        }
-    }
-}
-
 fn scheduled_process_address_space_root_lookup(slot: ProcessSlot) -> AddressSpaceRoot !{unsafe} {
     let guard = process_run_lock();
     let mut root: AddressSpaceRoot =
@@ -3155,12 +3080,10 @@ fn scheduled_process_address_space_root_lookup(slot: ProcessSlot) -> AddressSpac
 
 fn scheduled_process_address_space_root_current(
         running: borrow ProcessCurrent[process, phase]) -> AddressSpaceRoot !{unsafe} {
-    let mut handle: ProcessHandle = process_current_handle(running);
     if (process_fixed_kernel_thread(&scheduled_process_record_current(running).fixed)) {
         return address_space_boot_root();
     }
-    return address_space_root_mint(process_slot_of(handle.pool_index),
-                                   process_backing_current(running));
+    return address_space_root_mint(process_backing_current(running));
 }
 
 // The status pointer a blocked wait4 left, read through the parent's owner.
@@ -3617,11 +3540,12 @@ private fn scheduled_process_release_every_process() !{unsafe, changes_witness_P
 // reads the own copy meanwhile: that takes an owner or the running process.
 private fn scheduled_process_release_slot_resources_unowned(slot: ProcessSlot) !{unsafe} {
     unified_fd_context_release(process_slot_address(slot));
-    address_space_release_root(scheduled_process_address_space_root_lookup(slot));
+    let mut root: AddressSpaceRoot = scheduled_process_address_space_root_lookup(slot);
+    address_space_release_root(root);
+    process_image_record_release(root);
     // GitHub issue #414: the ROOT's pages and the RECORD that named them
     // are two things, and only the first was being given back.
-    address_space_backing_release_unowned(scheduled_process_address_space_root_lookup(slot));
-    process_image_record_release(process_slot_address(slot));
+    address_space_backing_release_unowned(slot, root);
 }
 
 // Gives a slot back. The record is removed, and its kernel stack run is
@@ -3935,7 +3859,7 @@ private fn scheduled_process_alloc_abandon(
         creating: sink ScheduledProcessOwner[process]) !{unsafe} {
     let mut slot: ProcessSlot = scheduled_process_owner_slot(creating);
     unified_fd_context_release(process_slot_address(slot));
-    process_image_record_release(process_slot_address(slot));
+    process_image_record_release(scheduled_process_address_space_root_owned(creating));
     address_space_release_allocating_root(creating);
     let guard = process_run_lock();
     scheduled_process_slot_remove(guard, slot);
@@ -4099,7 +4023,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
     // always has one, which is what lets every entry point there test
     // "does this process have an fd table" instead of "is this index in
     // range".
-    match process_image_record_ensure(process_slot_address(slot)) {
+    match process_image_record_ensure(scheduled_process_address_space_root_owned(creating)) {
         ProcessImageRecordReady::Ready(evidence) => {}
         ProcessImageRecordReady::Missing => {
             kernel_boot_log_resource_exhausted(
@@ -4118,7 +4042,7 @@ private fn scheduled_process_alloc_finish(address: RegionHeld(ProcessRecord),
             kernel_boot_log_resource_exhausted(
                 "physical page allocator",
                 page_allocator_total_count());
-            process_image_record_release(process_slot_address(slot));
+            process_image_record_release(scheduled_process_address_space_root_owned(creating));
             address_space_release_allocating_root(creating);
             let rollback_guard = process_run_lock();
             scheduled_process_slot_remove(rollback_guard, slot);
@@ -4910,8 +4834,7 @@ fn scheduled_process_reap_teardown(
     unified_fd_context_release_owned(owner);
     match address_space_release_reapable_root(owner, reaping) {
         OrdinaryRootTeardown::TablesGone(retired) => {
-            process_image_reap_teardown(retired, owner);
-            process_image_record_release_owned(owner);
+            process_image_reap_teardown(retired);
             let complete = address_space_finish_reapable_root(owner, retired);
             scheduled_process_reap_measure_stack(owner);
             let guard = process_run_lock();
@@ -4920,7 +4843,6 @@ fn scheduled_process_reap_teardown(
         }
         OrdinaryRootTeardown::Legacy(recovery) => {
             process_image_reap_legacy_teardown(owner, recovery);
-            process_image_record_release_owned(owner);
             address_space_finish_legacy_reap(owner, recovery);
             scheduled_process_reap_measure_stack(owner);
             let guard = process_run_lock();
@@ -5099,6 +5021,13 @@ fn scheduled_process_probe_root_release(
     scheduled_process_release(owner, exited);
     process_run_unlock(guard);
     scheduled_process_probe_slot_release(slot);
+}
+
+// page.tkb's probe holds its slot as a bare word because it is parsed before
+// the slot type exists (#406); it gives the word back here. 0 is none.
+#[test_only]
+fn scheduled_process_probe_slot_release_word(word: usize) !{unsafe} {
+    if (word != 0) { scheduled_process_probe_slot_release(process_slot_from_pool(word)); }
 }
 
 #[test_only]

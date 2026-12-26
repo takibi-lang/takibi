@@ -149,8 +149,8 @@ private fn root_teardown_control(
     ])
     cases.extend([
         ('activation rejects reconstructed root', """
-private fn root_entry_control(word: usize) {
-    process_image_activate_root(scheduled_process_address_space_root_of(root_slot_of_key(word)));
+private fn root_entry_control(root: AddressSpaceRoot) {
+    process_image_activate_root(root);
 }
 """, False, 'cannot unify AddressSpaceRoot with view ProcessCurrent'),
         ('resident page count rejects reconstructed root', """
@@ -317,14 +317,20 @@ private fn task_start_span_expiry_control(span: sink PreemptOff[1]) -> usize {{
     {body}
 }}
 """, accept, "value 'cpu' is derived from linear value 'span'"))
-    for owner_index, accepts in [('process', True), ('other', False)]:
-        cases.append((f'reap image with {owner_index} owner', f"""
-private fn reap_image_owner_control(
-        retired: borrow OrdinaryRootTablesGone[process],
-        owner: borrow ScheduledProcessOwner[{owner_index}]) !{{unsafe}} {{
-    process_image_reap_teardown(retired, owner);
-}}
-""", accepts, 'static value mismatch'))
+    # The image's handle is in the address space (GitHub issue #2372), so the
+    # retired tables name both.
+    cases.extend([
+        ('reap image with its retired tables', """
+private fn reap_image_owner_control(retired: borrow OrdinaryRootTablesGone[process]) !{unsafe} {
+    process_image_reap_teardown(retired);
+}
+""", True, ''),
+        ('reap image with a root that is not retired', """
+private fn reap_image_owner_control(root: AddressSpaceRoot) !{unsafe} {
+    process_image_reap_teardown(root);
+}
+""", False, 'cannot unify AddressSpaceRoot with OrdinaryRootTablesGone'),
+    ])
 
     cases.extend([
         ('FD context release takes the process owner', """
@@ -356,14 +362,14 @@ private fn reap_image_root_control(
 """, False, "'process_image_exec_teardown' is a private function"))
 
     cases.extend([
-        ('image record release takes the process owner', """
-private fn image_record_release_control(owner: borrow ScheduledProcessOwner[process]) !{unsafe} {
-    process_image_record_release_owned(owner);
+        ('image record release takes the address space', """
+private fn image_record_release_control(root: AddressSpaceRoot) !{unsafe} {
+    process_image_record_release(root);
 }
 """, True, ''),
-        ('image record release rejects a separate key and handle', """
-private fn image_record_release_control(key: usize, words: ProcessPoolHandleWords) !{unsafe} {
-    process_image_record_release_words(key, words);
+        ('image record release rejects a bare handle', """
+private fn image_record_release_control(words: ProcessPoolHandleWords) !{unsafe} {
+    process_image_record_release_words(words);
 }
 """, False, "'process_image_record_release_words' is a private function"),
     ])

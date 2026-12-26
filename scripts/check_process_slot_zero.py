@@ -32,7 +32,7 @@ minted only by that file, and roots are a separate RootSlot
 is meant no longer type-checks there; those calls left PROCESS_FIRST and
 PROCESS_SECOND. What remains here is what the types do not see: the
 per-process tables that key their indexed evidence by the slot WORD (the
-fd-context table's unified_* calls and scheduled_process_set_image_record),
+fd-context table's unified_* calls),
 the bootstrap names of rule 1, and rule 2's slot-0 branch on a slot WORD
 (usize). A ProcessSlot compared with 0 is a type error since GitHub issue
 #884, so rule 2 now matters only where a placement function still holds the
@@ -83,9 +83,8 @@ PROCESS_FIRST = (
     "unified_fd_close", "unified_fd_duplicate", "unified_file_lookup",
     "unified_terminal_stdio_open", "unified_terminal_is_open",
     "unified_fd_destroy", "unified_fd_clone", "unified_fd_offset",
-    "unified_process_fd_limit_configure", "unified_process_heap_break",
-    "unified_process_heap_range_configure",
-    "scheduled_process_set_image_record", "scheduled_process_set_fd_context",
+    "unified_process_fd_limit_configure",
+    "scheduled_process_set_fd_context",
     "scheduled_process_slot_key_valid")
 LITERAL_FIRST = re.compile(
     r"\b(" + "|".join(PROCESS_FIRST) + r")\(\s*0\s*[,)]")
