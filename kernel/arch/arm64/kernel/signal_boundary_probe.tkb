@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 
 /* EL0 signal-frame and anonymous-memory boundary fixture. Each destructive
  * signal case runs in a child; the parent checks the exact wait4 status.
@@ -320,7 +321,7 @@ private fn spin_pin(cpu: {0..<2 as usize}) -> bool !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << cpu) as u8;
-    if (unsafe { svc5(122, 0, 8, mask as *u8 as usize, 0, 0) } != 0) { return false; }
+    if (el0_setaffinity(0, mask as []u8) != 0) { return false; }
     match el0_getcpu() {
         El0CpuResult::Ready(actual) => { return actual == cpu; }
         El0CpuResult::Failed(code) => { return false; }
@@ -396,7 +397,7 @@ private fn boundary_spin() !{unsafe} {
             boundary_fail(bs"boundary: FAIL spinning process lost its registers\n");
             return;
         }
-        if (unsafe { svc5(122, 0, 8, everywhere as *u8 as usize, 0, 0) } != 0) {
+        if (el0_setaffinity(0, everywhere as []u8) != 0) {
             boundary_fail(bs"boundary: FAIL spin unpin\n");
             return;
         }
@@ -509,7 +510,7 @@ private fn boundary_spin_end() !{unsafe} {
         }
     }
     if (segv == false ||
-        unsafe { svc5(122, 0, 8, everywhere as *u8 as usize, 0, 0) } != 0) {
+        el0_setaffinity(0, everywhere as []u8) != 0) {
         boundary_fail(bs"boundary: FAIL spin-end bad stack never reached its spin\n");
         return;
     }

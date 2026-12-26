@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* Reboot while a peer core spins with IRQs masked (GitHub issue #980).
@@ -18,7 +19,6 @@ use "kernel/lib/private_syscall.tkb";
 
 const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
-const SETAFFINITY_SYSCALL: usize = 122;
 const REBOOT_SYSCALL: usize = 142;
 const GETCPU_SYSCALL: usize = 168;
 const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
@@ -50,7 +50,7 @@ fn hang_core() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << HANG_CORE_INITIATOR) as u8;
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         hang_core_fail(bs"hang-core: the affinity mask was refused\n");
     }
     let mut here: u8 = hang_core_cpu();

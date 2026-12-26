@@ -85,7 +85,7 @@ def problems(tree: dict[str, str]) -> list[str]:
                       "it retries")
     if "if (atomic_word_load(&workload_busy_pair.peer_read_reported) == 0) {" not in evidence:
         result.append("writer is named a CPU before the reader's verdict")
-    if "return unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } == 0;" \
+    if "return el0_setaffinity(0, mask as []u8) == 0;" \
             not in payload:
         result.append("writer no longer pins itself to the CPU it was given")
     # Every self-placing fixture in this payload must exit when its own pin
@@ -236,7 +236,7 @@ def main() -> int:
                                    "if (atomic_word_load(&workload_busy_pair.peer_read_reported) == 0) {",
                                    "if ((atomic_word_load(&workload_busy_pair.peer_read_reported) != 0)) {"),
         "self pin": ("kernel/arch/arm64/kernel/peer_read.tkb",
-                     "return unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } == 0;",
+                     "return el0_setaffinity(0, mask as []u8) == 0;",
                      "return true;"),
         "explicit cpu mask": (
             "kernel/kernel/process.tkb",

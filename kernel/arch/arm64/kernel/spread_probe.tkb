@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* Two compute-bound processes with no affinity mask end up on different
@@ -30,7 +31,6 @@ use "kernel/lib/private_syscall.tkb";
 
 const WRITE_SYSCALL: usize = 64;
 const NANOSLEEP_SYSCALL: usize = 101;
-const SETAFFINITY_SYSCALL: usize = 122;
 const EXIT_SYSCALL: usize = 93;
 const GETCPU_SYSCALL: usize = 168;
 const CLONE_SYSCALL: usize = 220;
@@ -94,7 +94,7 @@ private fn spread_set_mask(pid: usize, low: u8) -> bool !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = low;
-    return unsafe { svc5(SETAFFINITY_SYSCALL, pid, 8, mask as *u8 as usize, 0, 0) } == 0;
+    return el0_setaffinity(pid, mask as []u8) == 0;
 }
 
 // The exit status is its final CPU. The kernel observation, not an early

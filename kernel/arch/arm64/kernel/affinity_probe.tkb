@@ -4,6 +4,7 @@ use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* sched_setaffinity and sched_getaffinity, the affinity ABI (GitHub issue
@@ -160,7 +161,7 @@ private fn affinity_cpu() -> usize  {
 private fn affinity_peer_spinner() !{unsafe} {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 2, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         svc5_plain(EXIT_SYSCALL, 1, 0, 0, 0, 0);
     }
     affinity_spin_for(AFFINITY_PEER_SPINNER_NS);
@@ -209,7 +210,7 @@ private fn affinity_spin_for(limit: usize) {
 private fn affinity_remote_target() !{unsafe} {
     let mut mask: [u8; 8];
     affinity_mask_fill(mask as []u8, 2, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }
     let mut arrived: bool = false;
@@ -220,7 +221,7 @@ private fn affinity_remote_target() !{unsafe} {
     }
     if (arrived == false) { svc5_plain(EXIT_SYSCALL, 2, 0, 0, 0, 0); }
     affinity_mask_fill(mask as []u8, 3, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         svc5_plain(EXIT_SYSCALL, 3, 0, 0, 0, 0);
     }
     // Poll its OWN mask until the parent's narrowing is visible, then ask
@@ -279,7 +280,7 @@ fn affinity_probe() !{unsafe} {
     }
 
     affinity_mask_fill(mask as []u8, 1, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         affinity_fail(bs"affinity: cpu 0 alone was refused\n");
     }
     affinity_mask_fill(mask as []u8, 0, 0);
@@ -289,11 +290,11 @@ fn affinity_probe() !{unsafe} {
     }
 
     affinity_mask_fill(mask as []u8, 0, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != LINUX_EINVAL) {
+    if (el0_setaffinity(0, mask as []u8) != LINUX_EINVAL) {
         affinity_fail(bs"affinity: an empty mask was accepted\n");
     }
     affinity_mask_fill(mask as []u8, 0, 0x80);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != LINUX_EINVAL) {
+    if (el0_setaffinity(0, mask as []u8) != LINUX_EINVAL) {
         affinity_fail(bs"affinity: a mask naming no online cpu was accepted\n");
     }
     // The lowest cpu this kernel did NOT bring up. Two vCPUs make that cpu 2
@@ -301,7 +302,7 @@ fn affinity_probe() !{unsafe} {
     // said "offline" on one platform and "online and now schedulable" on the
     // other once #579 widened the set.
     affinity_mask_fill(mask as []u8, offline_bit, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != LINUX_EINVAL) {
+    if (el0_setaffinity(0, mask as []u8) != LINUX_EINVAL) {
         affinity_fail(
             bs"affinity: a mask naming only an offline cpu was accepted\n");
     }
@@ -345,7 +346,7 @@ fn affinity_probe() !{unsafe} {
         affinity_fail(bs"affinity: fork failed\n");
     }
     affinity_mask_fill(mask as []u8, 2, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         affinity_fail(bs"affinity: cpu 1 alone was refused\n");
     }
     let mut on_peer: bool = false;
@@ -520,7 +521,7 @@ fn affinity_probe() !{unsafe} {
     for cpu: usize in 2..<8 {
         if ((online & (1 << cpu)) != 0) {
             affinity_mask_fill(mask as []u8, (1 << cpu) as u8, 0);
-            if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
+            if (el0_setaffinity(0, mask as []u8) != 0) {
                 affinity_fail(
                     bs"affinity: an online cpu was refused its own mask\n");
             }
@@ -555,7 +556,7 @@ fn affinity_probe() !{unsafe} {
     // the boot. The comment above the pinned line says the same thing from
     // the other side.
     affinity_mask_fill(mask as []u8, 1, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask_address, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         affinity_fail(bs"affinity: cpu 0 alone was refused\n");
     }
     let mut back: bool = false;
@@ -714,7 +715,7 @@ fn affinity_probe() !{unsafe} {
         affinity_fail(bs"affinity: the remote target never reported running on cpu 1\n");
     }
     affinity_mask_fill(mask as []u8, 1, 0);
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, target, 8, mask_address, 0, 0) } != 0) {
+    if (el0_setaffinity(target, mask as []u8) != 0) {
         affinity_fail(bs"affinity: narrowing another process's mask was refused\n");
     }
     for index: usize in 0..<4 { status[index] = 0; }

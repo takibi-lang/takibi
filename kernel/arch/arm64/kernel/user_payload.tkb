@@ -4,6 +4,7 @@ use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_termios.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* GitHub issue #228: the EL0 syscall-ABI test payload that used to be
  * hand-written AArch64 assembly in user_entry.S. Only the two register-level
@@ -1398,7 +1399,7 @@ fn selected_fatal_connection_probe() !{unsafe} {
     let mut pinned: [u8; 8];
     for index: usize in 0..<8 { pinned[index] = 0; }
     pinned[0] = 1;
-    fail_if(src_loc(), unsafe { svc5(122, 0, 8, pinned as *u8 as usize, 0, 0) } != 0);
+    fail_if(src_loc(), el0_setaffinity(0, pinned as []u8) != 0);
     let child: usize = svc5_plain(220, SIGCHLD, 0, 0, 0, 0);
     if (child == 0) {
         let spinning: bool = true;
@@ -1409,7 +1410,7 @@ fn selected_fatal_connection_probe() !{unsafe} {
     fail_if(src_loc(), svc5_plain(129, child, SIGKILL, 0, 0, 0) != 0);
     svc5_plain(124, 0, 0, 0, 0, 0);
     fail_if(src_loc(), signal_conformance_status(child) != SIGKILL);
-    fail_if(src_loc(), unsafe { svc5(122, 0, 8, saved as *u8 as usize, 0, 0) } != 0);
+    fail_if(src_loc(), el0_setaffinity(0, saved as []u8) != 0);
 }
 
 fn free_blocks_by_mkdir() -> usize !{unsafe} {

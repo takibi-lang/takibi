@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* execve on a peer (GitHub issue #610): two static-PIE EL0 programs linked
@@ -19,7 +20,6 @@ use "kernel/lib/private_syscall.tkb";
 const WRITE_SYSCALL: usize = 64;
 const EXIT_SYSCALL: usize = 93;
 const EXECVE_SYSCALL: usize = 221;
-const SETAFFINITY_SYSCALL: usize = 122;
 const GETCPU_SYSCALL: usize = 168;
 const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const PEER_EXEC_TAG: usize = 18;
@@ -41,7 +41,7 @@ private fn peer_exec_move_to(cpu: u8) !{unsafe} {
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         peer_exec_fail(bs"peer-exec: the affinity mask was refused\n");
     }
     let mut here: u8 = 99;

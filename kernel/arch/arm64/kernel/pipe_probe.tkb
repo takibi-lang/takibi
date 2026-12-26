@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 
 /* pipe2(2) from EL0 (GitHub issue #1042): two static-PIE programs linked
  * from this one object, kept free of writable globals and compiled with
@@ -49,7 +50,6 @@ const PPOLL_SYSCALL: usize = 73;
 const EXIT_SYSCALL: usize = 93;
 const NANOSLEEP_SYSCALL: usize = 101;
 const CLOCK_GETTIME_SYSCALL: usize = 113;
-const SETAFFINITY_SYSCALL: usize = 122;
 const RT_SIGACTION_SYSCALL: usize = 134;
 const GETCPU_SYSCALL: usize = 168;
 const CLONE_SYSCALL: usize = 220;
@@ -142,7 +142,7 @@ private fn pipe_probe_move_to(cpu: u8) !{unsafe} {
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         pipe_probe_fail(bs"pipe-probe: the affinity mask was refused\n");
     }
     let mut here: u8 = pipe_probe_cpu();

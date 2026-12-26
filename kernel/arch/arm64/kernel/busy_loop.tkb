@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_affinity.tkb";
 use "kernel/arch/arm64/kernel/el0_clock.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* The two CPU-bound EL0 programs /etc/inittab starts as `respawn` entries,
  * built from this one source and linked twice with different ELF entry
@@ -45,7 +46,6 @@ const CLOCK_MONOTONIC: usize = 1;
 const KILL_SYSCALL: usize = 129;
 const GETAFFINITY_SYSCALL: usize = 123;
 const LINUX_SIGTERM: usize = 15;
-const SETAFFINITY_SYSCALL: usize = 122;
 const WRITE_SYSCALL: usize = 64;
 const BUSY_LOOP_TAG_A: usize = 1;
 const BUSY_LOOP_TAG_B: usize = 2;
@@ -77,8 +77,7 @@ fn busy_loop_placement_guard() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 1;
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
-             mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
@@ -142,8 +141,7 @@ fn busy_loop_peer_spin() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = 2;
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
-             mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
@@ -168,8 +166,7 @@ fn busy_loop_peer_net_wake() !{unsafe} {
     let mut mask: [u8; 8];
     for index: usize in 0..<8 { mask[index] = 0; }
     mask[0] = (1 << peer_cpu) as u8;
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
-             mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
@@ -224,8 +221,7 @@ fn busy_loop_run(tag: usize) !{unsafe} {
         svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
-             worker_mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, worker_mask as []u8) != 0) {
         svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
         return;
     }
@@ -259,8 +255,7 @@ fn busy_loop_run(tag: usize) !{unsafe} {
                 svc5_plain(KILL_SYSCALL, pid, LINUX_SIGTERM, 0, 0, 0);
             }
             if (answer == WORKLOAD_ANSWER_WIDEN_AFFINITY) {
-                if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
-                         online_mask as *u8 as usize, 0, 0) } != 0) {
+                if (el0_setaffinity(0, online_mask as []u8) != 0) {
                     svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
                     return;
                 }
@@ -274,8 +269,7 @@ fn busy_loop_run(tag: usize) !{unsafe} {
                 } else {
                     target_mask[0] = 2;
                 }
-                if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8,
-                         target_mask as *u8 as usize, 0, 0) } != 0) {
+                if (el0_setaffinity(0, target_mask as []u8) != 0) {
                     svc5_plain(WORKLOAD_EXIT_SYSCALL, 1, 0, 0, 0, 0);
                     return;
                 }

@@ -1,0 +1,11 @@
+// sched_setaffinity(2) of the EL0 fixtures from a byte slice (GitHub issue
+// #2137). The kernel reads as many bytes as it is told, which is the length of
+// the slice here.
+//
+// Current limitations (2026-12-26):
+// - The kernel's side is trusted, as in el0_write.tkb.
+
+inline fn el0_setaffinity(pid: usize, mask: borrow []const u8) -> usize !{unsafe} {
+    // The address and the length come from one slice.
+    return unsafe { svc5(122, pid, mask.len, mask as *u8 as usize, 0, 0) };
+}

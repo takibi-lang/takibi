@@ -1,6 +1,7 @@
 use "kernel/arch/arm64/kernel/el0_plain.tkb";
 use "kernel/arch/arm64/kernel/el0_write.tkb";
 use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* A peer sleeper wakes on time while core 0 is masked (GitHub issue #829).
@@ -27,7 +28,6 @@ const EXIT_SYSCALL: usize = 93;
 const NANOSLEEP_SYSCALL: usize = 101;
 const CLONE_SYSCALL: usize = 220;
 const WAIT4_SYSCALL: usize = 260;
-const SETAFFINITY_SYSCALL: usize = 122;
 const GETCPU_SYSCALL: usize = 168;
 const WORKLOAD_PROGRESS_SYSCALL: usize = TAKIBI_NR_WORKLOAD_PROGRESS;
 const CLONE_FORK_SIGCHLD: usize = 0x11;
@@ -61,7 +61,7 @@ private fn peer_sleep_move_to(cpu: u8) !{unsafe} {
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (unsafe { svc5(SETAFFINITY_SYSCALL, 0, 8, mask as *u8 as usize, 0, 0) } != 0) {
+    if (el0_setaffinity(0, mask as []u8) != 0) {
         peer_sleep_fail(bs"peer-sleep: the affinity mask was refused\n");
     }
     let mut here: u8 = peer_sleep_cpu();

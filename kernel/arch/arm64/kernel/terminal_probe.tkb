@@ -3,6 +3,7 @@ use "kernel/arch/arm64/kernel/el0_getcpu.tkb";
 use "kernel/arch/arm64/kernel/el0_read.tkb";
 use "kernel/arch/arm64/kernel/el0_fail.tkb";
 use "kernel/arch/arm64/kernel/el0_openat.tkb";
+use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 // Exercise termios through the real EL0 boundary and host-driven UART input.
 // The same entry point repeats on CPU 0 and CPU 1, restoring the original
 // terminal settings before returning to the persistent BusyBox shell.
@@ -62,7 +63,7 @@ private fn terminal_probe_pin(cpu: usize) !{unsafe} {
     // GitHub issue #1927: a shift count is proved below the width, and a
     // cpu past the low byte leaves the mask empty as it always did.
     if (cpu < 8) { mask[0] = (1 << cpu) as u8; }
-    if (unsafe { svc5(122, 0, 8, mask as *u8 as usize, 0, 0) } != 0) { terminal_probe_fail(src_loc()); }
+    if (el0_setaffinity(0, mask as []u8) != 0) { terminal_probe_fail(src_loc()); }
 }
 
 private fn terminal_probe_read(bytes: borrow uninit [u8; 64..], cpu: usize) -> usize
