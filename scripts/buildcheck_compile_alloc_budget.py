@@ -59,8 +59,11 @@ from pass_line import report_pass
 # 878,078,130 with #2510, from 1,006,550,258 before: fewer copies and strings
 # in the front end, and the full borrow analysis in every compile (141 M). The
 # budget is unchanged.
+# 1,036,601,265 with the threads of #2375, against 1,001,914,852 at d9044accb:
+# the kernel's own growth, 3.5% over the nine changes of #2382, #2370, #2120 and
+# #2372 to #2375, with no jump in one of them.
 BUDGET_WORDS = {
-    "qemu": 1_035_000_000,
+    "qemu": 1_100_000_000,
 }
 
 

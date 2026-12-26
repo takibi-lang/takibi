@@ -130,6 +130,15 @@ const LINUX_MAP_FIXED: usize = 0x10;
 const LINUX_MAP_ANONYMOUS: usize = 0x20;
 const AARCH64_NR_SET_TID_ADDRESS: usize = 96;
 const AARCH64_NR_FUTEX: usize = 98;
+const AARCH64_NR_TKILL: usize = 130;
+const AARCH64_NR_TGKILL: usize = 131;
+const AARCH64_NR_PRCTL: usize = 167;
+const AARCH64_NR_MEMBARRIER: usize = 283;
+const LINUX_PR_SET_NAME: usize = 15;
+const LINUX_PR_GET_NAME: usize = 16;
+const LINUX_MEMBARRIER_GLOBAL: usize = 1;
+const LINUX_MEMBARRIER_PRIVATE_EXPEDITED: usize = 8;
+const LINUX_MEMBARRIER_REGISTER_PRIVATE_EXPEDITED: usize = 16;
 const LINUX_FUTEX_WAIT: usize = 0;
 const LINUX_FUTEX_WAKE: usize = 1;
 const LINUX_FUTEX_REQUEUE: usize = 3;
@@ -3674,11 +3683,7 @@ fn syscall_io_action(current_authority: borrow ProcessCurrent[current_process, P
             // Linux's pipe_write: SIGPIPE to the writer, then EPIPE. A
             // writer that ignores, blocks or catches it sees the errno; one
             // that does not ends by the signal at this call's return.
-            let self_pid: usize = kernel_process_current_pid();
-            match kernel_process_signal_send(self_pid, LINUX_SIGPIPE, self_pid) {
-                ProcessSignalSendResult::Missing => {}
-                ProcessSignalSendResult::Delivered => {}
-            }
+            kernel_process_current_signal(current_authority, LINUX_SIGPIPE);
             return SyscallAction::Resume(LINUX_EPIPE);
         }
     }
@@ -9495,6 +9500,8 @@ let LINUX_EINTR: usize = 0 - 4;
 const LINUX_SIGSEGV: usize = 11;
 // siginfo si_code of a signal the kernel raised itself (GitHub issue #895).
 const LINUX_SI_KERNEL: u32 = 0x80;
+// Of one that tkill or tgkill sent, -6.
+const LINUX_SI_TKILL: u32 = 0xFFFFFFFA;
 
 const LINUX_SA_RESTORER: usize = 0x04000000;
 const LINUX_SA_NODEFER: usize = 0x40000000;
@@ -9771,7 +9778,7 @@ fn syscall_sigaltstack(
 fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_process, ProcessState::Running], frame: borrow FrameRef[process, ExceptionLevel::El0], value: usize,
                               signum: usize,
                               restore_mask: u64, child_pid: usize,
-                              child_status: ProcessEnd, sender_pid: usize,
+                              child_status: ProcessEnd, sender_pid: usize, own: bool,
                               top: usize, altstack: SignalAltStack)
         -> (bool, usize)
         !{unsafe} {
@@ -9816,6 +9823,10 @@ fn syscall_signal_frame_write(current_authority: borrow ProcessCurrent[current_p
                 written = user_write_join(written, user_write_u32(current_authority, range, 8,
                     LINUX_SI_KERNEL));
             } else {
+                if (own) {
+                    written = user_write_join(written, user_write_u32(current_authority, range, 8,
+                        LINUX_SI_TKILL));
+                }
                 written = user_write_join(written, user_write_u32(current_authority, range, pid_at,
                     sender_pid as u32));
             }
@@ -10107,7 +10118,7 @@ private fn signal_handler_enter(current_authority: borrow ProcessCurrent[current
         here, value, signum, restore_mask,
         taken_signal_child_pid(taken),
         taken_signal_child_status(taken),
-        taken_signal_sender_pid(taken), top, altstack);
+        taken_signal_sender_pid(taken), taken_signal_by_tkill(taken), top, altstack);
     if (written == false) {
         kernel_process_trace_signal_take(signum, ProcessTraceSignalFrameFault);
         return false;
@@ -13482,6 +13493,119 @@ private noinline fn syscall_kill_send(current: borrow ProcessCurrent[process, Pr
     }
 }
 
+// tkill(tid, sig) and tgkill(tgid, tid, sig), GitHub issue #2375. The signals
+// are kill's; a tid that is gone is ESRCH.
+private noinline fn syscall_thread_kill(current: borrow ProcessCurrent[process, ProcessState::Running],
+        group: usize, tid: usize, sig: usize, named_group: bool) -> usize !{unsafe} {
+    if ((named_group && group == 0) || tid == 0 || tid > 0x7FFFFFFF || group > 0x7FFFFFFF || kill_signal_accepted(sig) == false) {
+        return LINUX_EINVAL;
+    }
+    let mut sender: ProcessCredentials = kernel_process_current_credentials();
+    match kernel_process_thread_signal(&sender, group, tid, sig, kernel_process_current_group_pid(current)) {
+        ProcessKillResult::Missing => { return LINUX_ESRCH; }
+        ProcessKillResult::NotPermitted => { return LINUX_EPERM; }
+        ProcessKillResult::Delivered => { return 0; }
+    }
+}
+
+private noinline fn syscall_prctl(current: borrow ProcessCurrent[process, ProcessState::Running],
+        option: usize, address: usize) -> usize !{unsafe} {
+    let mut name: [u8; 16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+    if (option == LINUX_PR_SET_NAME) {
+        // Linux's strncpy_from_user of 15 bytes: it reads no further than the
+        // name's end.
+        for index: usize in 0..<15 {
+            match user_range_check_read(current, address + index, 1) {
+                UserReadRangeResult::Fault => { return LINUX_EFAULT; }
+                UserReadRangeResult::Ok(range) => {
+                    let (read, byte) = user_read_byte(range, 0);
+                    if (read == false) { return LINUX_EFAULT; }
+                    if (byte == 0) { break; }
+                    name[index] = byte;
+                }
+            }
+        }
+        kernel_process_current_set_thread_name(current, name as [const u8; 16..]);
+        return 0;
+    }
+    if (option != LINUX_PR_GET_NAME) { return LINUX_EINVAL; }
+    kernel_process_current_thread_name(current, name as [u8; 16..]);
+    match user_range_check_write(current, address, 16) {
+        UserWriteRangeResult::Fault => { return LINUX_EFAULT; }
+        UserWriteRangeResult::Ok(range) => {
+            let mut first: u64 = 0;
+            let mut last: u64 = 0;
+            for index: usize in 0..<8 {
+                first = first | ((name[index] as u64) << ((index * 8) as u64));
+                last = last | ((name[index + 8] as u64) << ((index * 8) as u64));
+            }
+            match user_write_join(user_write_u64(current, range, 0, first),
+                                  user_write_u64(current, range, 8, last)) {
+                UserWriteResult::Fault => { return LINUX_EFAULT; }
+                UserWriteResult::Written => { return 0; }
+            }
+        }
+    }
+}
+
+// membarrier(2), GitHub issue #2375. Every other CPU has gone through an
+// exception, which orders its memory accesses, once its tick has been counted
+// again; so the caller sleeps until each has, a tick or two.
+//
+// Current limitations: Linux sends an interrupt to the CPUs that run the
+// process and answers in microseconds. The registration, which Linux demands
+// before the private command, is accepted and not asked for.
+private noinline fn syscall_membarrier(current: borrow ProcessCurrent[process, ProcessState::Running],
+        command: usize, flags: usize) -> usize !{unsafe, may_block} {
+    if (flags != 0) { return LINUX_EINVAL; }
+    if (command == 0) {
+        return LINUX_MEMBARRIER_GLOBAL | LINUX_MEMBARRIER_PRIVATE_EXPEDITED |
+            LINUX_MEMBARRIER_REGISTER_PRIVATE_EXPEDITED;
+    }
+    if (command == LINUX_MEMBARRIER_REGISTER_PRIVATE_EXPEDITED) { return 0; }
+    if (command != LINUX_MEMBARRIER_GLOBAL && command != LINUX_MEMBARRIER_PRIVATE_EXPEDITED) {
+        return LINUX_EINVAL;
+    }
+    memory_barrier_full();
+    let mut before: [usize; KERNEL_MAX_CORES];
+    for core: usize in 0..<KERNEL_MAX_CORES { before[core] = kernel_tick_count_of(core); }
+    let online: usize = kernel_online_core_count();
+    // One CPU alone orders its own accesses.
+    let mut waiting: bool = online > 1;
+    while (waiting) {
+        waiting = false;
+        for core: usize in 0..<KERNEL_MAX_CORES {
+            if (core < online && kernel_tick_count_of(core) == before[core]) { waiting = true; }
+        }
+        if (waiting) { futex_nap(current, counter_read() + counter_frequency() / 200); }
+    }
+    memory_barrier_full();
+    return 0;
+}
+
+// brk(2), out of the dispatcher's frame. GitHub issue #1151: no mapping lives
+// in the heap arena any more (the mmap region is apart from it), so any break
+// inside it is granted; one outside is refused and the old break returned.
+private noinline fn syscall_brk(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                brk: usize) -> usize !{unsafe} {
+    let mut root_space: AddressSpaceRoot = kernel_process_current_root(current);
+    let held = address_space_hold(root_space);
+    let mut heap: ProcessImageHeap = process_image_heap(root_space);
+    if (brk != 0 && brk >= heap.start && brk <= heap.limit) {
+        heap.current = brk;
+        process_image_set_heap(root_space, heap);
+    }
+    address_space_hold_end(held);
+    return heap.current;
+}
+
+// syscall_finish_current of a plain answer, whose action is not in the
+// dispatcher's frame.
+private noinline fn syscall_finish_answer(frame: MaybeFrame, answer: usize,
+        current: ProcessCurrent[process, ProcessState::Running]) -> SyscallAction !{unsafe} {
+    return syscall_finish_current(frame, SyscallAction::Resume(answer), current);
+}
+
 private noinline fn syscall_rt_sigtimedwait(current_authority: borrow ProcessCurrent[process, ProcessState::Running],
         uthese: usize, uinfo: usize, uts: usize, sigsetsize: usize) -> SyscallAction !{unsafe} {
     if (sigsetsize != 8) { return SyscallAction::Resume(LINUX_EINVAL); }
@@ -14429,9 +14553,8 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             SyscallAction::Resume(syscall_rt_sigaction(current_authority, sig, act, oact)), current_authority);
     }
     if (number == 135) {
-        return syscall_finish_current(frame,
-            SyscallAction::Resume(syscall_sigprocmask(current_authority, x0, x1, x2, x3)),
-            current_authority);
+        return syscall_finish_answer(frame, syscall_sigprocmask(current_authority, x0, x1, x2, x3),
+                                     current_authority);
     }
     if (number == AARCH64_NR_RT_SIGSUSPEND) {
         return syscall_finish_current(frame, syscall_signal_suspend(current_authority, x0, x1), current_authority);
@@ -14442,6 +14565,31 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
     if (number == AARCH64_NR_RT_SIGTIMEDWAIT) {
         return syscall_finish_current(frame,
             syscall_rt_sigtimedwait(current_authority, x0, x1, x2, x3), current_authority);
+    }
+    if (number == AARCH64_NR_TKILL) {
+        let pid: usize = x0;
+        let sig: usize = x1;
+        return syscall_finish_answer(frame, syscall_thread_kill(current_authority, 0, pid, sig, false),
+                                     current_authority);
+    }
+    if (number == AARCH64_NR_TGKILL) {
+        let tgid: usize = x0;
+        let pid: usize = x1;
+        let sig: usize = x2;
+        return syscall_finish_answer(frame, syscall_thread_kill(current_authority, tgid, pid, sig, true),
+                                     current_authority);
+    }
+    if (number == AARCH64_NR_PRCTL) {
+        let option: usize = x0;
+        let arg2: usize = x1;
+        return syscall_finish_answer(frame, syscall_prctl(current_authority, option, arg2),
+                                     current_authority);
+    }
+    if (number == AARCH64_NR_MEMBARRIER) {
+        let cmd: usize = x0;
+        let flags: usize = x1;
+        return syscall_finish_answer(frame, syscall_membarrier(current_authority, cmd, flags),
+                                     current_authority);
     }
     if (number == AARCH64_NR_KILL) {
         // GitHub issue #629: 0 and the standard signals, except SIGCONT
@@ -14636,18 +14784,7 @@ fn kernel_syscall_dispatch_action(esr: usize, number: usize, x0: usize, x1: usiz
             current_authority);
     }
     if (number == 214) {
-        // GitHub issue #1151: no mapping lives in the heap arena any more
-        // (the mmap region is apart from it), so any break inside it is
-        // granted; one outside is refused and the old break returned.
-        let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
-        let held = address_space_hold(root_space);
-        let mut heap: ProcessImageHeap = process_image_heap(root_space);
-        if (x0 != 0 && x0 >= heap.start && x0 <= heap.limit) {
-            heap.current = x0;
-            process_image_set_heap(root_space, heap);
-        }
-        address_space_hold_end(held);
-        return syscall_finish_current(frame, SyscallAction::Resume(heap.current), current_authority);
+        return syscall_finish_answer(frame, syscall_brk(current_authority, x0), current_authority);
     }
     if (number == AARCH64_NR_MMAP) {
         let addr: usize = x0;

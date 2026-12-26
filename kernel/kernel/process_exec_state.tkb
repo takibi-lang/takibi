@@ -27,6 +27,10 @@ struct ProcessExecPart {
     // its address space underneath the read.
     command_line: [u8; 512];
     command_line_length: usize;
+    // GitHub issue #2375: the name that prctl(PR_SET_NAME) gave the thread, 0
+    // first for none: then it is the last part of the executable's path.
+    // A thread and a child start with it, and execve drops it.
+    thread_name: [u8; 16];
     // With no setpgid API, each session has exactly one process group.
     // Both IDs are inherited by fork and preserved by exec. Zero is the
     // boot thread's group, and PID 1's until it creates its userspace
@@ -223,6 +227,7 @@ fn process_exec_state_inherit(
         let copied: usize = slice_copy(child.command_line[0..<length], source.command_line[0..<length]);
         child.command_line_length = length;
     }
+    let named: usize = slice_copy(child.thread_name[0..<16], source.thread_name[0..<16]);
     child.session_id = source.session_id;
     let mut credentials: ProcessCredentials = source.credentials;
     child.credentials = credentials;
@@ -257,6 +262,25 @@ fn scheduled_process_publish_executable_path(
         length = index + 1;
     }
     identity.executable_path_length = length;
+}
+
+// The last part of the executable's path, 15 bytes of it at most.
+fn scheduled_process_executable_name(
+        current: borrow ProcessCurrent[process, ProcessState::Running],
+        name: borrow [u8; 16..]) !{unsafe} {
+    let identity = scheduled_process_identity_current(current);
+    let mut at: usize = 0;
+    for index: usize in 0..<256 {
+        if (index >= identity.executable_path_length) { break; }
+        let byte: u8 = identity.executable_path[index];
+        if (byte == 0x2F) {
+            at = 0;
+            for clear: usize in 0..<16 { name[clear] = 0; }
+        } else {
+            if (at < 15) { name[at] = byte; }
+            at = at + 1;
+        }
+    }
 }
 
 fn scheduled_process_copy_executable_path(

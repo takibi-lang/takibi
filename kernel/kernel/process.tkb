@@ -3009,6 +3009,7 @@ fn scheduled_process_set_command_line(guard: borrow ProcessRunGuard[&scheduled_p
     let destination: []u8 = exec.command_line as []u8;
     let copied: usize = slice_copy(destination, value);
     exec.command_line_length = length;
+    exec.thread_name[0] = 0;
     exec.exec_inode = 0;
 }
 
@@ -10336,6 +10337,7 @@ linear struct TakenSignal[signal: usize] {
     private sender_pid: usize;
     // It was the thread's own (ProcessRunPart.own_pending).
     private own: bool;
+    private by_tkill: bool;
 }
 
 must_use variant ProcessSignalPendingResult {
@@ -10363,6 +10365,13 @@ private fn taken_signal_take(signals: borrow &mut ProcessSignals,
     if (number >= 1 && number <= 64) { signal_bit = kernel_process_signal_bit(number - 1); }
     // The thread's own first: the process's instance is for any thread.
     let own: bool = (run.own_pending & signal_bit) != 0;
+    let mut by_tkill: bool = false;
+    if (own && number >= 1 && number <= PROCESS_SIGNAL_ACTIONS) {
+        let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = number - 1;
+        sender_pid = run.own_sender[index] as usize;
+        by_tkill = (sender_pid & PROCESS_SENDER_TKILL) != 0;
+        sender_pid = sender_pid & ~PROCESS_SENDER_TKILL;
+    }
     if (own) {
         run.own_pending = run.own_pending & ~signal_bit;
     } else {
@@ -10370,13 +10379,18 @@ private fn taken_signal_take(signals: borrow &mut ProcessSignals,
     }
     let mut taken: TakenSignal[signal] = { handle.pool_index, handle.generation,
                                            signum, child_pid, child_status,
-                                           sender_pid, own };
+                                           sender_pid, own, by_tkill };
     return taken;
 }
 
 // The kill(2) sender of a taken signal, 0 when the kernel raised it.
 fn taken_signal_sender_pid(taken: borrow TakenSignal[signal]) -> usize {
     return taken.sender_pid;
+}
+
+// Whether tkill or tgkill sent it, to this thread: si_code SI_TKILL.
+fn taken_signal_by_tkill(taken: borrow TakenSignal[signal]) -> bool {
+    return taken.by_tkill;
 }
 
 // The child a taken SIGCHLD names (0 when it names none), and that child's
@@ -11161,6 +11175,30 @@ must_use variant ProcessSignalSendResult {
     Delivered;
 }
 
+// tkill, tgkill and SIGPIPE (GitHub issue #2375): a signal for one thread. One that ends
+// the process ends all of it, once that thread takes it.
+private fn kernel_process_signal_deliver_thread(
+        guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
+        thread: ProcessHandle, signum: usize, sender_pid: usize) !{unsafe} {
+    if (signum < 1 || signum > PROCESS_SIGNAL_ACTIONS) { return; }
+    let index: {0..<PROCESS_SIGNAL_ACTIONS as usize} = signum - 1;
+    let bit: u64 = kernel_process_signal_bit(index);
+    let run: &mut ProcessRunPart = scheduled_process_run_live_locked(guard, thread);
+    let signals: &mut ProcessSignals = thread_group_signals_locked(guard, thread);
+    let handled: bool = (process_signals_caught(signals) & bit) != 0;
+    let terminates: bool = process_signal_terminates(signals, run, index);
+    let masked: bool = (run.signal_mask & bit) != 0 && bit != PROCESS_SIGKILL_BIT;
+    if (masked == false && handled == false && terminates == false) { return; }
+    if ((run.own_pending & bit) == 0) { run.own_sender[index] = sender_pid as u32; }
+    run.own_pending = run.own_pending | bit;
+    if (run.ext2_reader_waiting && run.ext2_reader_fatal == 0 &&
+        process_signal_reader_fatal(signals, run, index)) {
+        run.ext2_reader_fatal = signum as u8;
+    }
+    kernel_process_signal_wake(guard, thread, signum,
+        handled && masked == false && process_signal_interrupt_of(signals, run) != 0, terminates);
+}
+
 private fn kernel_process_signal_deliver_to(
         guard: borrow ProcessRunGuard[&scheduled_process_run_lock],
         target: ProcessHandle, signum: usize, sender_pid: usize)
@@ -11321,7 +11359,11 @@ private fn kernel_process_signal_wake(
                 } else {
                     let parked = scheduled_process_parked_frame(owner);
                     el0_context_set_x0(parked, signum);
-                    process_signal_pending_clear(signals, bit);
+                    if ((waited.own_pending & bit) != 0) {
+                        waited.own_pending = waited.own_pending & ~bit;
+                    } else {
+                        process_signal_pending_clear(signals, bit);
+                    }
                 }
                 let ended: &mut ProcessRecord =
                     scheduled_process_record_live_locked(guard, target);
@@ -11770,6 +11812,78 @@ fn kernel_process_kill(sender: borrow &ProcessCredentials, pid: usize,
         ProcessSignalSendResult::Missing => { return ProcessKillResult::Missing; }
         ProcessSignalSendResult::Delivered => { return ProcessKillResult::Delivered; }
     }
+}
+
+// `group` is tgkill's pid, 0 for tkill, which asks for no process.
+// A signal that the running thread's own call raises, Linux's
+// send_sig(signum, current, 0).
+fn kernel_process_current_signal(current: borrow ProcessCurrent[process, ProcessState::Running],
+                                 signum: usize) !{unsafe} {
+    let sender_pid: usize = kernel_process_current_group_pid(current);
+    let guard = process_run_lock();
+    kernel_process_signal_deliver_thread(guard, process_current_handle(current), signum, sender_pid);
+    process_run_unlock(guard);
+}
+
+fn kernel_process_thread_signal(sender: borrow &ProcessCredentials, group: usize, tid: usize,
+                                signum: usize, sender_pid: usize) -> ProcessKillResult !{unsafe} {
+    let guard = process_run_lock();
+    let mut thread: ProcessHandle = kernel_process_current_required();
+    let mut found: bool = false;
+    match scheduled_process_slot_for_pid_locked(guard, tid) {
+        ProcessSlotForPidResult::Missing => {}
+        ProcessSlotForPidResult::Found(slot) => {
+            match scheduled_process_handle_of_slot(guard, slot) {
+                ProcessHandleOfSlot::Absent => {}
+                ProcessHandleOfSlot::Live(handle) => {
+                    let state: ProcessSlotState = scheduled_process_state_of_locked(guard, handle);
+                    thread = handle;
+                    found = state != ProcessSlotState::Reaping &&
+                        (group == 0 || scheduled_process_pid_of_handle(
+                            thread_group_leader(guard, handle)) == group);
+                }
+            }
+        }
+    }
+    if (found == false) {
+        process_run_unlock(guard);
+        return ProcessKillResult::Missing;
+    }
+    if (process_may_signal(sender, &scheduled_process_exec_live_locked(guard, thread).credentials) == false) {
+        process_run_unlock(guard);
+        return ProcessKillResult::NotPermitted;
+    }
+    if (scheduled_process_state_of_locked(guard, thread) != ProcessSlotState::Exited) {
+        kernel_process_signal_deliver_thread(guard, thread, signum,
+                                             sender_pid | PROCESS_SENDER_TKILL);
+    }
+    process_run_unlock(guard);
+    return ProcessKillResult::Delivered;
+}
+
+fn kernel_process_current_set_thread_name(
+        current: borrow ProcessCurrent[process, ProcessState::Running], name: borrow [const u8; 16..]) !{unsafe} {
+    let guard = process_run_lock();
+    let part: &mut ProcessExecPart =
+        scheduled_process_exec_live_locked(guard, process_current_handle(current));
+    for index: usize in 0..<16 { part.thread_name[index] = name[index]; }
+    process_run_unlock(guard);
+}
+
+// The name with zeros behind it, 15 bytes at most.
+fn kernel_process_current_thread_name(
+        current: borrow ProcessCurrent[process, ProcessState::Running], name: borrow [u8; 16..]) !{unsafe} {
+    for index: usize in 0..<16 { name[index] = 0; }
+    let guard = process_run_lock();
+    let part: &ProcessExecPart =
+        scheduled_process_exec_live_locked(guard, process_current_handle(current));
+    let named: bool = part.thread_name[0] != 0;
+    if (named) {
+        for index: usize in 0..<15 { name[index] = part.thread_name[index]; }
+    }
+    process_run_unlock(guard);
+    if (named) { return; }
+    scheduled_process_executable_name(current, name);
 }
 
 fn kernel_process_block_deadline(current: borrow FrameRef[process, level])
