@@ -167,7 +167,7 @@ the two bulk copy-out entries. `copy_to_user` is reached from
 `kernel_syscall_dispatch_action`.
 `copy_to_user_span` is reached from `syscall_pipe_copy_out`,
 `syscall_read_segment_with`, `syscall_ext2_read_chunk`,
-`syscall_readlinkat_executable`, `syscall_write_sockaddr_in`,
+`syscall_readlinkat_executable_with`, `syscall_write_sockaddr_in`,
 `net_rx_retained_copy_span`, `tcp_rx_copy`.
 The retained TCP read path reaches the span entry through the network
 driver: `tcp_retained_rx_read` calls the driver's `net_rx_copy_to_user`,

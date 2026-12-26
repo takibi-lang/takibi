@@ -1132,7 +1132,7 @@ fn ext2_lookup_path_from(mount: borrow &Ext2Mount, start_inode: usize, name: bor
 private fn ext2_lookup_path_detailed_with(slot: borrow Ext2Slot[0],
         mount: borrow &Ext2Mount, start_inode: usize, name: borrow []const u8)
         -> Ext2DetailedLookupResult !{unsafe} {
-    if (name.len == 0 || name.len > 255) {
+    if (name.len == 0) {
         return Ext2DetailedLookupResult::Invalid;
     }
     if (name.len == 1) {

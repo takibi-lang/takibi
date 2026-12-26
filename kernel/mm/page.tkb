@@ -237,6 +237,9 @@ enum PageOwnerTag: u8 {
     // A boot fixture's scratch page, held only while that fixture runs
     // (kernel/init/ext2_fixture.tkb's full-bitmap save, GitHub issue #698).
     BootFixture;
+    // A path that a syscall looks up again after a wait
+    // (kernel/kernel/syscall.tkb, GitHub issue #2120).
+    PathName;
 }
 
 struct PageMeta {
@@ -3379,6 +3382,9 @@ private fn page_owner_description_locked(pool: borrow &mut BootPagePool, metas: 
     }
     if (owner == PageOwnerTag::ProfileBuffer) {
         return "a sampling profile buffer";
+    }
+    if (owner == PageOwnerTag::PathName) {
+        return "a path name that a syscall holds across a wait";
     }
     if (owner == PageOwnerTag::BootFixture) {
         return "a boot fixture's scratch page";
