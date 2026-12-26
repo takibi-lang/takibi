@@ -46,6 +46,13 @@ inline fn user_pte_protection(pte: usize) -> UserPteProtection {
     return UserPteProtection::Invalid;
 }
 
+// The attributes of a page that is mapped and that nothing may touch
+// (PROT_NONE): the hardware takes the descriptor for an empty one, and it is
+// not 0, so the frame stays the mapping's.
+inline fn user_pte_none_flags() -> usize {
+    return SV32_USER_R_FLAGS & ~(1 as usize);
+}
+
 inline fn user_pte_is_cow(pte: usize) -> bool {
     return (pte & SV32_USER_DEVICE_BITS) == SV32_USER_COW_BIT;
 }

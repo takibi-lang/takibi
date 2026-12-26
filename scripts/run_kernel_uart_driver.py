@@ -61,6 +61,16 @@ def shell_prompt_ready(output: bytes, setup: str) -> bool:
     return prompt >= 0 and clean.rfind(b"\x1b[6n") > prompt
 
 
+def shell_prompt_count(output: bytes, setup: str) -> int:
+    """The prompts after the setup line, which each let one command go.
+
+    The prompt before it is the shell's own. It is the same text once the
+    shell can read its directory (GitHub issue #1170).
+    """
+    line = setup.encode("ascii")
+    return bytes(output).partition(line)[2].replace(line, b"").count(b"/ # ")
+
+
 # GitHub issue #948: the terminal-read rows, QEMU only. Their lines belong to
 # each platform's signal_terminal view, not to the shared ash transcript.
 TERMINAL_READ_PROBE = "/bin/signal-terminal"
@@ -894,7 +904,7 @@ def main() -> int:
                 # command, which echoed it, or the next command line, which
                 # took its tail as typed text (GitHub issue #644). The
                 # query is removed from the transcript instead.
-                prompt_count = bytes(output).replace(shell_setup.encode("ascii"), b"").count(b"/ # ")
+                prompt_count = shell_prompt_count(output, shell_setup)
                 if args.peer_tty and terminal_scenario.started:
                     # The foreground terminal probe adds one shell prompt.
                     prompt_count -= 1

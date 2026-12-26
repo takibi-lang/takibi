@@ -205,10 +205,11 @@ class PromptWithoutVerdict:
 # through this pty arrives as input text instead (`[1;1R`), so the query
 # is only removed before matching.
 CURSOR_QUERY = b"\x1b[6n"
-# ash's interactive prompt. It follows the verdict line; see run_phase. With
-# termios working, BusyBox's line editor prints ` # ` rather than `/ # `
-# unless PS1 is set, so either counts.
-SHELL_PROMPTS = (b"\n/ # ", b"\n # ")
+# ash's interactive prompt. It follows the verdict line; see run_phase. It is
+# `~ # ` as on Linux, because the root user's home is the root directory, and
+# `/ # ` where a driver set PS1. It was ` # ` while getcwd failed on a stack page
+# that had not been touched (GitHub issue #1170), as older captures have it.
+SHELL_PROMPTS = (b"\n~ # ", b"\n/ # ", b"\n # ")
 
 
 def has_prompt(text):

@@ -358,8 +358,8 @@ separate configurable `const` limit.
 | `USER_RANGE_WINDOW` | `0x40000000` | `kernel/mm/user_memory.tkb` | CHECKED (const) |
 | `PROCESS_HEAP_PAGES_DEFAULT` | 128 | `kernel/mm/process_image.tkb` | CHECKED (const) |
 | `MMAP_REGION_FIRST_PAGE` | 196608 | `kernel/mm/process_image.tkb` | CHECKED (const) |
-| `MMAP_REGION_PAGES` | 16384 | `kernel/mm/process_image.tkb` | CHECKED (const) |
-| `PROCESS_STACK_LOW` | 212993 | `kernel/mm/process_image.tkb` | CHECKED (const) |
+| `MMAP_REGION_PAGES` | 57344 | `kernel/mm/process_image.tkb` | CHECKED (const) |
+| `PROCESS_STACK_LOW` | 253953 | `kernel/mm/process_image.tkb` | CHECKED (const) |
 
 Derived, so **HAND** -- each is arithmetic on the rows above, stated here
 because these are the numbers people actually quote:
@@ -414,9 +414,9 @@ State: **HAND** throughout; the constants are CHECKED (const) above.
 | Window pages | `USER_SPACE_PAGE_COUNT` = 262144 | 1 GiB at `PAGE_SIZE` |
 | Text / rodata / rw | from page 0 upward | laid out by the ELF loader, `kernel/mm/process_image.tkb` |
 | Heap | above the image | `PROCESS_HEAP_PAGES_DEFAULT` = 128 pages, mapped at exec; `brk` moves inside it and nothing else takes from it |
-| mmap region | pages `MMAP_REGION_FIRST_PAGE` (196608, 768 MiB in) to 212991 | `MMAP_REGION_PAGES` = 16384 pages, 64 MiB: `mmap` takes free pages from its top down and `munmap` gives them back, two bits each (held, and of a file) in a per-root 4 KiB record (`MmapRegionBitmap`, `kernel/mm/process_image.tkb`); a private anonymous page is mapped zeroed on its first touch, a shared one and a file's copy (#2371) at `mmap` |
-| Stack guard | page 212992, unmapped, below `stack_low_page` | between the region and the stack |
-| Stack, lowest page | `stack_low_page` = `PROCESS_STACK_LOW` | 212993 for every image, one guard page above the region |
+| mmap region | pages `MMAP_REGION_FIRST_PAGE` (196608, 768 MiB in) to 253951 | `MMAP_REGION_PAGES` = 57344 pages, 224 MiB: `mmap` takes free pages from its top down and `munmap` gives them back; a per-root record holds the maps, a sorted array of page ranges with what each allows (`VmaTable`, `kernel/mm/vma.tkb`); a private anonymous page is mapped zeroed on its first touch, a shared one and a file's copy (#2371) at `mmap` |
+| Stack guard | page 253952, unmapped, below `stack_low_page` | between the region and the stack |
+| Stack, lowest page | `stack_low_page` = `PROCESS_STACK_LOW` | 253953 for every image, one guard page above the region |
 | Stack, top page | `USER_SPACE_PAGE_COUNT - 1`, on riscv32 `- 2` | `process_stack_top_page()` |
 | Signal return page | riscv32 only: `USER_SPACE_PAGE_COUNT - 1`, 0x7FFFF000 | one page of the kernel's text, read-execute, the same in every process (`kernel/arch/riscv/kernel/user_sigreturn.S`): rv32's `struct sigaction` has no restorer (#1563) |
 
