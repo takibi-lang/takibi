@@ -3375,8 +3375,8 @@ private fn mmap_region_clear_pages(held: borrow AddressSpaceMapsHeld, target: Ad
 
 must_use variant MmapRegionTake {
     Full;
-    // The first page of the run, an index into the user window.
-    Taken(usize);
+    // The map as it was made; its `first` is an index into the user window.
+    Taken(Vma);
 }
 
 // Makes a map of `pages` pages: at page `at` in place of what is there when
@@ -3417,11 +3417,12 @@ private fn mmap_region_take_held(held: borrow AddressSpaceMapsHeld, target: Addr
             VmaGap::At(gap) => { first = gap; found = true; }
         }
     }
-    let taken: bool = found && vma_insert(table, first, first + pages, protection, source);
+    let mut made: Vma = vma_new(table, first, first + pages, protection, source);
+    let taken: bool = found && vma_insert(table, made);
     mmap_region_unpin(pin);
     if (taken == false) { return MmapRegionTake::Full; }
     if (fixed) { mmap_region_clear_pages(held, target, first, first + pages); }
-    return MmapRegionTake::Taken(first);
+    return MmapRegionTake::Taken(made);
 }
 
 fn mmap_region_find(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
@@ -3437,6 +3438,22 @@ fn mmap_region_find(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
     let found: VmaFound = vma_find(table, page);
     mmap_region_unpin(pin);
     return found;
+}
+
+// The map of `page` when the page is still to be filled for the mmap that made
+// `made`: no other thread has unmapped it, put another map there or filled it.
+fn mmap_region_find_empty(held: borrow AddressSpaceMapsHeld, target: AddressSpaceRoot,
+                          made: Vma, page: usize) -> VmaFound !{unsafe} {
+    match mmap_region_find(held, target, page) {
+        VmaFound::Free => {}
+        VmaFound::Map(map) => {
+            if (map.source == made.source && map.mark == made.mark &&
+                process_image_pte_read(target, page) == 0) {
+                return VmaFound::Map(map);
+            }
+        }
+    }
+    return VmaFound::Free;
 }
 
 // The part of user pages [first, last] in the region: its first page, and
@@ -3626,10 +3643,9 @@ must_use variant MmapFileFill { Filled; PastEnd; NoMemory; Unreadable; }
 // An executable page is made coherent before it is published.
 //
 // The read waits for the disk, so it is before the hold, and only a page that
-// the mapping still has, empty, takes the copy (#2372).
-fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
-        mount: borrow &Ext2Mount, inode: usize, offset: usize,
-        protection: VmaProtection) -> MmapFileFill !{unsafe} {
+// the mapping `made` still has, empty, takes the copy (#2372).
+fn mmap_region_file_page_in(target: AddressSpaceRoot, made: Vma, page: usize,
+        mount: borrow &Ext2Mount, inode: usize, offset: usize) -> MmapFileFill !{unsafe} {
     match page_alloc(PageOwnerTag::UserPage) {
         PageAllocResult::OutOfMemory => { return MmapFileFill::NoMemory; }
         PageAllocResult::Allocated(fresh) => {
@@ -3665,15 +3681,14 @@ fn mmap_region_file_page_in(target: AddressSpaceRoot, page: usize,
                 page_free(fresh);
                 return MmapFileFill::PastEnd;
             }
-            if (protection == VmaProtection::Rx) { user_code_sync_page(fresh); }
+            if (made.protection == VmaProtection::Rx) { user_code_sync_page(fresh); }
             let held = address_space_hold(target);
             let mut wanted: bool = false;
             let mut flags: usize = 0;
-            match mmap_region_find(held, target, page) {
+            match mmap_region_find_empty(held, target, made, page) {
                 VmaFound::Free => {}
                 VmaFound::Map(map) => {
-                    wanted = map.source == VmaSource::File &&
-                             process_image_pte_read(target, page) == 0;
+                    wanted = true;
                     flags = mmap_region_pte_flags(map);
                 }
             }

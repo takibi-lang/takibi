@@ -1592,8 +1592,8 @@ fn syscall_mmap_anonymous(current_authority: borrow ProcessCurrent[current_proce
     if (shared) { source = VmaSource::Shared; }
     match syscall_mmap_take(root_space, hint, fixed, rounded, protection, source) {
         MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
-        MmapRegionTake::Taken(first) => {
-            let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
+        MmapRegionTake::Taken(made) => {
+            let address: usize = USER_TEXT_VA + (made.first as usize) * PAGE_SIZE;
             if (shared) {
                 let mut population: MmapRegionPopulation =
                     mmap_region_populate_current(current_authority, address, rounded);
@@ -1625,16 +1625,17 @@ private fn syscall_mmap_file(reader: borrow &SyscallExt2Reader,
     let mut root_space: AddressSpaceRoot = kernel_process_current_root(current_authority);
     let pages: usize = rounded / PAGE_SIZE;
     if (fixed && hint % PAGE_SIZE != 0) { return SyscallAction::Resume(LINUX_EINVAL); }
-    let first: usize = match syscall_mmap_take(root_space, hint, fixed, rounded, protection, VmaSource::File) {
+    let mut made: Vma = match syscall_mmap_take(root_space, hint, fixed, rounded, protection, VmaSource::File) {
         MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
         MmapRegionTake::Taken(start) => { start }
     };
+    let first: usize = made.first as usize;
     let address: usize = USER_TEXT_VA + first * PAGE_SIZE;
     for index: usize in 0..<pages {
         let at: usize = index * PAGE_SIZE;
         if (at > ~(0 as usize) - offset) { break; }
-        match mmap_region_file_page_in(root_space, first + index, &mount, inode,
-                                       offset + at, protection) {
+        match mmap_region_file_page_in(root_space, made, first + index, &mount, inode,
+                                       offset + at) {
             MmapFileFill::Filled => {}
             MmapFileFill::PastEnd => { break; }
             MmapFileFill::NoMemory => {
@@ -1746,17 +1747,27 @@ private fn syscall_mmap_framebuffer(
     if (writable) { protection = VmaProtection::RwXn; }
     match mmap_region_take(root_space, 0, false, pages, protection, VmaSource::Device) {
         MmapRegionTake::Full => { return SyscallAction::Resume(LINUX_ENOMEM); }
-        MmapRegionTake::Taken(first) => {
+        MmapRegionTake::Taken(made) => {
+            let first: usize = made.first as usize;
             for k: usize in 0..<pages {
                 let mut mapped: bool = false;
                 match framebuffer_frame(skipped + k) {
                     UserDeviceFrameResult::Outside => {}
                     UserDeviceFrameResult::Frame(page) => {
-                        match address_space_map_device(root_space, first + k, page, writable) {
-                            AddressSpacePteWriteResult::Invalid => {}
-                            AddressSpacePteWriteResult::OutOfMemory => {}
-                            AddressSpacePteWriteResult::Written => { mapped = true; }
+                        // One page to a hold. A page that another thread has
+                        // unmapped meanwhile stays so.
+                        let held = address_space_hold(root_space);
+                        match mmap_region_find_empty(held, root_space, made, first + k) {
+                            VmaFound::Free => { mapped = true; }
+                            VmaFound::Map(_) => {
+                                match address_space_map_device(root_space, first + k, page, writable) {
+                                    AddressSpacePteWriteResult::Invalid => {}
+                                    AddressSpacePteWriteResult::OutOfMemory => {}
+                                    AddressSpacePteWriteResult::Written => { mapped = true; }
+                                }
+                            }
                         }
+                        address_space_hold_end(held);
                     }
                 }
                 if (mapped == false) {

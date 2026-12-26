@@ -23,6 +23,10 @@ struct Vma {
     end: u32;
     protection: VmaProtection;
     source: VmaSource;
+    // Which mmap made it, for File and Device, whose pages are put in after
+    // the hold that makes the map: another thread's may be there by then.
+    // 0 for the others. It comes round after 65536 of them.
+    mark: u16;
 }
 
 enum VmaProtection: u8 { None; R; RwXn; Rx; }
@@ -36,6 +40,7 @@ enum VmaSource: u8 { Zero; Shared; File; Device; }
 
 struct VmaTable {
     private count: usize;
+    private marks: usize;
     private maps: [Vma; VMA_MAX];
 }
 
@@ -133,7 +138,8 @@ private fn vma_join(table: borrow &mut VmaTable, at: usize) {
     if (at < 1 || at >= table.count || at >= VMA_MAX) { return; }
     if (table.maps[at - 1].end != table.maps[at].first ||
         table.maps[at - 1].protection != table.maps[at].protection ||
-        table.maps[at - 1].source != table.maps[at].source) {
+        table.maps[at - 1].source != table.maps[at].source ||
+        table.maps[at - 1].mark != table.maps[at].mark) {
         return;
     }
     table.maps[at - 1].end = table.maps[at].end;
@@ -153,19 +159,29 @@ fn vma_remove(table: borrow &mut VmaTable, first: usize, end: usize) -> bool {
     return true;
 }
 
-// Makes [first, end) one map, in place of what it had. False, with nothing
-// changed, when there is no room.
-fn vma_insert(table: borrow &mut VmaTable, first: usize, end: usize,
-              protection: VmaProtection, source: VmaSource) -> bool {
+// A map of [first, end) that vma_insert has still to put in.
+fn vma_new(table: borrow &mut VmaTable, first: usize, end: usize,
+           protection: VmaProtection, source: VmaSource) -> Vma {
+    let mut mark: u16 = 0;
+    if (source == VmaSource::File || source == VmaSource::Device) {
+        table.marks = (table.marks + 1) & 0xFFFF;
+        mark = table.marks as u16;
+    }
+    let mut made: Vma = { first as u32, end as u32, protection, source, mark };
+    return made;
+}
+
+// Puts `made` in, in place of what its pages had. False, with nothing changed,
+// when there is no room.
+fn vma_insert(table: borrow &mut VmaTable, made: Vma) -> bool {
+    let first: usize = made.first as usize;
+    let end: usize = made.end as usize;
     if (vma_has_room(table, 2) == false || vma_remove(table, first, end) == false) {
         return false;
     }
     let at: usize = vma_above(table, first);
     if (at >= VMA_MAX) { return false; }
     vma_open_slot(table, at);
-    let from: u32 = first as u32;
-    let to: u32 = end as u32;
-    let mut made: Vma = { from, to, protection, source };
     table.maps[at] = made;
     vma_join(table, at + 1);
     vma_join(table, at);
@@ -202,4 +218,5 @@ fn vma_copy(destination: borrow &mut VmaTable, source: borrow &VmaTable) {
         destination.maps[index] = source.maps[index];
     }
     destination.count = source.count;
+    destination.marks = source.marks;
 }
