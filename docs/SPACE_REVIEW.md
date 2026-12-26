@@ -3821,3 +3821,24 @@ grew; the next change of a few KiB in either direction moves it again. riscv32:
 text -208 bytes in the slides and production images and +488 in the core image,
 which has the new test; data and BSS the same. No pool, stack, allocation class or
 lifetime changes. Adopted.
+
+## The riscv32 line with the slide viewer's line, on d9044accb (linked images)
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | +168 | +8 | -4096 |
+| QEMU production | +76 | +8 | -4096 |
+| RPi5 test | +6880 | +8 | -4096 |
+| RPi5 production | +6792 | +8 | -4096 |
+| riscv32 slides | +7584 | 0 | +16 |
+| riscv32 core | +4196 | 0 | +16 |
+
+6710 bytes of the RPi5 text are usb_provision_container, the test disk with the
+new test programs. The 256 KiB that #2585's section saw lost on RPi5 production
+are not lost here: they came from BSS moving over 0x600000, and d9044accb's lies
+above that already. The image ends where it did (0x1828000), and so does every
+first allocator page. block_cache_writes (-1536) pays for the riscv32 line's 784
+bytes of BSS. The production image of riscv32 is new: 1310761 bytes of text and
+1308968 of BSS with its file system inside. The deepest paths are 7072 bytes
+(QEMU), 6976 (RPi5) and 8592 (both debug kernels), within their budgets. The join
+adds no pool, allocation class or lifetime. Adopted.
