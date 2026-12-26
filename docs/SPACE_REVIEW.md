@@ -3698,3 +3698,26 @@ block_cache_writes has one count per bucket (2048 to 512 bytes) and one new word
 counts all writes. The first allocator page is where it was. The viewer on Linux
 is a program of the test tree and adds nothing to a kernel. No pool, allocation
 class or lifetime changes. Adopted.
+
+## Pull requests #2586, #2587 and #2594, on e9d92e8d7 (linked images)
+
+`scripts/space_delta.py e9d92e8d7`:
+
+| Image | text | data | bss |
+| --- | ---: | ---: | ---: |
+| QEMU test | +7948 | 0 | +65536 |
+| QEMU production | +7268 | 0 | +65536 |
+| RPi5 test | +10324 | 0 | +49152 |
+| RPi5 production | +9732 | 0 | +49152 |
+
+syscall_scratch grows from 11696 to 76208 bytes: each of the four cores has room
+for two paths of 4096 bytes and for 8192 bytes that a chain of scripts puts in
+front of the arguments. The kernel stack holds no path any more. The first
+allocator page moves up by 0x10000 on both.
+
+An address space that maps something has a table of 1280 maps, which fills a
+chunk of four pages; before, three address spaces shared such a chunk for their
+bitmaps. The chunk goes back with the address space. An exec holds the pages of
+its strings, one for an ordinary exec and 33 at most, until the new image is
+mapped, and truncate holds one page for its path. No other pool or lifetime is
+added. Adopted.
