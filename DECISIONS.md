@@ -1169,3 +1169,19 @@ condition below applies, and reports the land afterwards.
   another way to the board, such as network boot or a USB disk written on the
   host. Rejected: every BusyBox applet as the goal, since some need hardware or
   Linux facilities that do not exist here. [active] #2649 #2650 #2651 #1357 #1711
+- 2026-12-26 #2625 #2636 BusyBox classes and Debian's file system (maintainer):
+  the classes on #2625 hold (189 must work, 64 postponed, 52 out of scope).
+  Debian's root stays on ext2 with 1 KiB blocks; its size fits, and speed is
+  measured when dpkg runs. [active] #2625 #2636
+- 2026-12-26 #2635 source of Debian's packages in tests (maintainer): the real
+  apt line, not a repository of our own. An agent's form of it: a dated
+  snapshot.debian.org line, which carries Debian's own signature and does not
+  expire, answered from copies on the host in normal runs. [active] #2635
+- 2026-12-26 #2386 CPython's L3 pass list (maintainer): it includes the tests
+  of pseudo terminals and extended attributes. What can be done on QEMU
+  without a board is worked out, also when it is a detour. Rejected: leaving
+  these tests out at first. [active] #2386 #2655 #2657
+- 2026-12-26 #2656 the date (maintainer): the fixed epoch of November 2023 is
+  repaired for its own sake, not worked around for apt. The form is an agent's:
+  the RTC is read once at boot, and lanes give QEMU a fixed date so that runs
+  stay repeatable; setting the clock is a second step. [active] #2656
