@@ -597,16 +597,20 @@ Nothing delivery calls takes that lock again.
 forged guard and none under the lock. DDB copies the words with the machine
 stopped.
 
-The action table is the process's own, in `ProcessOwnPart`; a sender on
-another CPU never reads it. What a sender needs is in two masks under the
-run lock, caught and ignored, and every function that writes the table
-writes the masks in one hold (GitHub issue #2402); a fork copies the table
-first, while nobody can find the child, and only the masks in the hold. So a sender sees the old
-action or the new one: a signal is sent before `rt_sigaction` or after it.
+What the threads of a process have together is in `ProcessSignals` of their
+thread group (`kernel/kernel/thread_group.tkb`, GitHub issue #2372): the
+signals sent to the process and its action table, under the same lock. A
+sender reads two masks of the table, caught and ignored, and every function
+that writes the table writes the masks in one hold (GitHub issue #2402). So a
+sender sees the old action or the new one: a signal is sent before
+`rt_sigaction` or after it. The umask is in the group too. A thread's own
+part is `ProcessRunPart`: its mask and its waits. A record names its group
+from its creation until its removal, and the group goes with the last record
+that names it; both are holds of the run lock.
 
 What a process executes (command line, exec inode, session) is in
 `ProcessExecPart` under the run lock, and its identity (executable path,
-umask, ids, alternate signal stack) in `ProcessIdentityPart`, which only the
+ids, alternate signal stack) in `ProcessIdentityPart`, which only the
 process itself reaches, or fork before the child is published
 (`kernel/kernel/process_exec_state.tkb`).
 

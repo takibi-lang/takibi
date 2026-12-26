@@ -40380,6 +40380,7 @@ let infer_production_stop_boundary ?(clock = false)
     linear struct RegionInspection__FdBlock[p: addr, s: addr] { private address: usize; }
     linear struct RegionInspection__ProcessImageRecord[p: addr, s: addr] { private address: usize; }
     linear struct RegionInspection__ProcessRecord[p: addr, s: addr] { private address: usize; }
+    linear struct RegionInspection__ThreadGroup[p: addr, s: addr] { private address: usize; }
     struct no_copy AtomicWord { private value: usize; }
     linear struct IntrusiveSlotView[p: addr] { private slot: usize; }
   |} ^ (if clock then {|
@@ -40576,6 +40577,7 @@ let infer_production_machine_boundary ?(platform = "qemu") code =
     linear struct RegionInspection__FdBlock[p: addr, s: addr] { private address: usize; }
     linear struct RegionInspection__ProcessImageRecord[p: addr, s: addr] { private address: usize; }
     linear struct RegionInspection__ProcessRecord[p: addr, s: addr] { private address: usize; }
+    linear struct RegionInspection__ThreadGroup[p: addr, s: addr] { private address: usize; }
     struct no_copy AtomicWord { private value: usize; }
     linear struct IntrusiveSlotView[p: addr] { private slot: usize; }
     generic struct IntrusivePool(T: type) { value: T; }

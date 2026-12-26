@@ -519,6 +519,7 @@ fn cpu_start_reserve(core: {0..<KERNEL_MAX_CORES as usize})
         -> CpuStartResult[&kernel_world_stop]
         !{unsafe, irq_masking_guard, lock_guard_40_world_stop, changes_witness_CpuParticipants, changes_witness_MachineStopped,
           changes_witness_RegionInspection__ProcessRecord,
+          changes_witness_RegionInspection__ThreadGroup,
           changes_witness_RegionInspection__AddressSpaceBacking,
           changes_witness_RegionInspection__ProcessFdContext,
           changes_witness_RegionInspection__FdBlock,
@@ -566,6 +567,7 @@ fn cpu_start_finish(start: sink CpuStart[&kernel_world_stop], status: usize)
 private fn cpu_start_gate_release()
         !{unsafe, changes_witness_CpuStart, changes_witness_CpuParticipants,
           changes_witness_MachineStopped, changes_witness_RegionInspection__ProcessRecord,
+          changes_witness_RegionInspection__ThreadGroup,
           changes_witness_RegionInspection__AddressSpaceBacking,
           changes_witness_RegionInspection__ProcessFdContext,
           changes_witness_RegionInspection__FdBlock,
@@ -619,6 +621,7 @@ private fn world_stop_resume(stop: *WorldStop @ id)
           changes_witness_MachineStopped, changes_witness_MachineStopPartial,
           changes_witness_CpuParticipants, changes_witness_CpuStart,
           changes_witness_RegionInspection__ProcessRecord,
+          changes_witness_RegionInspection__ThreadGroup,
           changes_witness_RegionInspection__AddressSpaceBacking,
           changes_witness_RegionInspection__ProcessFdContext,
           changes_witness_RegionInspection__FdBlock,

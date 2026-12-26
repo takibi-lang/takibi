@@ -22,14 +22,16 @@ from source_scan import code_only, function_header, header_is_private
 
 PATH = pathlib.Path("kernel/kernel/process.tkb")
 PARTS_PATH = pathlib.Path("kernel/kernel/process_signal_state.tkb")
+GROUP_PATH = pathlib.Path("kernel/kernel/thread_group.tkb")
 EXEC_PATH = pathlib.Path("kernel/kernel/process_exec_state.tkb")
 FIXED_PATH = pathlib.Path("kernel/kernel/process_fixed_state.tkb")
 BACKING_PATH = pathlib.Path("kernel/kernel/process_backing_state.tkb")
 HANDLE_PATH = pathlib.Path("kernel/kernel/process_handle_state.tkb")
 # struct -> its fields that must be private.
 PART_FIELDS = {
-    "ProcessRunCell": ("part",), "ProcessOwnCell": ("part",),
-    "ProcessRunPart": ("actions",), "ProcessOwnPart": ("table",),
+    "ProcessRunCell": ("part",), "ProcessSignals": ("table", "actions"),
+    # GitHub issue #2372: what the threads of a process have together.
+    "ThreadGroup": ("members", "umask_from_default", "signals"),
     "ProcessSignalMasks": ("caught", "ignored"),
     "ProcessExecCell": ("part",), "ProcessIdentityCell": ("part",),
     "ProcessIdentityPart": ("executable_path", "executable_path_length"),
@@ -38,17 +40,24 @@ PART_FIELDS = {
     "ProcessHandleCell": ("words",),
     "ProcessFixedCell": ("pid", "start_time_ticks", "kernel_thread", "stack_run"),
 }
-# These take an owner, which does not say that its process runs nowhere, so
-# only their own file may call them.
-PRIVATE_ACCESSORS = ("scheduled_process_own_owned", "scheduled_process_identity_owned")
+# Only their own file may call them: an owner does not say that its process
+# runs nowhere, and a whole group would show its other fields.
+PRIVATE_ACCESSORS = ("thread_group_locked", "thread_group_locked_view_record",
+                     "thread_group_transfer_loan", "scheduled_process_identity_owned")
 # The only functions that return a part, and the authority each one takes.
 PART_ACCESSORS = {
     "scheduled_process_run_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
-    "scheduled_process_own_current":
-        "running: borrow ProcessCurrent[process, phase]",
-    "scheduled_process_own_owned":
-        "owner: borrow ScheduledProcessOwner[process]",
+    "thread_group_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    "thread_group_signals_locked":
+        "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
+    # The two steps that give thread_group_locked its loan: the view exists
+    # only there, made from the pool's guard and the run guard.
+    "thread_group_locked_view_record": "source: borrow ThreadGroupLockedView[lock, pool]",
+    "thread_group_transfer_loan":
+        "source: borrow ThreadGroupLockedView[lock, pool], "
+        "destination: borrow ProcessRunGuard[lock]",
     "scheduled_process_exec_live_locked":
         "guard: borrow ProcessRunGuard[&scheduled_process_run_lock]",
     "scheduled_process_exec_of_slot":
@@ -62,7 +71,8 @@ PART_ACCESSORS = {
         "owner: borrow ScheduledProcessOwner[process]",
 }
 PART_RETURN_RE = re.compile(
-    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*Process(?:Run|Own|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle)(?:Part|Cell)\b")
+    r"\bfn\s+(\w+)\s*\(([^{}]*?)\)\s*->\s*(?:&mut |&|\*)\s*(?:Process(?:Run|Exec|Identity|BackingShared|BackingOwn|Fixed|Handle)(?:Part|Cell)"
+    r"|ProcessSignals|ThreadGroup)\b")
 BUDGET = 0
 RAW_CALLS = Counter()
 OWNER_MINTS = Counter({name: 1 for name in (
@@ -165,6 +175,7 @@ def problems(text: str) -> list[str]:
 def parts_text() -> str:
     """Every file that could name a part: the state files and process.tkb."""
     return "\n".join(path.read_text() for path in (PARTS_PATH, EXEC_PATH, FIXED_PATH, BACKING_PATH,
+                                                   GROUP_PATH,
                                                    HANDLE_PATH, PATH))
 
 

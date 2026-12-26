@@ -17,6 +17,7 @@ MINTS = {
     ('kernel/mm/process_image.tkb', 'process_image_inspect_stopped'): 'ProcessImageRecord',
     ('kernel/mm/address_space.tkb', 'address_space_inspect_stopped'): 'AddressSpaceBacking',
     ('kernel/kernel/fd_table.tkb', 'fd_context_inspect_stopped'): 'ProcessFdContext',
+    ('kernel/kernel/thread_group.tkb', 'thread_group_inspect_stopped'): 'ThreadGroup',
     ('kernel/kernel/fd_table.tkb', 'fd_block_inspect_stopped'): 'FdBlock',
     ('kernel/kernel/process.tkb', 'process_record_inspect_stopped'): 'ProcessRecord',
 }

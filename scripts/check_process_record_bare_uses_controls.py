@@ -45,7 +45,12 @@ def main() -> int:
     # GitHub issue #2325: a part that another file or a lock-free view reaches.
     part_controls = {
         "public run part": replace_once(parts, "private part: ProcessRunPart;", "part: ProcessRunPart;"),
-        "public own part": replace_once(parts, "private part: ProcessOwnPart;", "part: ProcessOwnPart;"),
+        "public group signals": replace_once(parts, "private signals: ProcessSignals;", "signals: ProcessSignals;"),
+        "public group accessor": replace_once(
+            parts, "private fn thread_group_locked(", "fn thread_group_locked("),
+        "group signals by any lock's guard": replace_in_function(
+            parts, "fn thread_group_signals_locked(",
+            "ProcessRunGuard[&scheduled_process_run_lock]", "ProcessRunGuard[lock]"),
         "public mask": replace_once(parts, "private caught: u64;", "caught: u64;"),
         "public masks": replace_once(parts, "private actions: ProcessSignalMasks;", "actions: ProcessSignalMasks;"),
         "public table": replace_once(parts, "private table: [", "table: ["),
@@ -72,6 +77,9 @@ def main() -> int:
         "backing accessor": parts +
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessBackingOwnCell @ record { return &record.backing_own; }\n",
+        "unreviewed group accessor": parts +
+            "\nfn unreviewed(group: borrow &mut ThreadGroup)\n"
+            "        -> &mut ProcessSignals @ group { return &group.signals; }\n",
         "unreviewed accessor": parts +
             "\nfn unreviewed(record: borrow &mut ProcessRecord)\n"
             "        -> &mut ProcessRunPart @ record { return &record.run.part; }\n",

@@ -23,7 +23,7 @@
 //   count while its deliberately dense fixtures run (the tcp pool cost
 //   fixture alone takes the TCP pool lock ~100k times from every core); a
 //   real acquire on another core during that window is not counted either.
-// - ONLY THE TEN PRODUCTION POOLS listed below are counted; fixture-private
+// - ONLY THE PRODUCTION POOLS listed below are counted; fixture-private
 //   pools (pin sharing, pool walk, pool contention) are not.
 
 use "kernel/lib/slot_pool_wait.tkb";
@@ -31,7 +31,7 @@ use "kernel/lib/atomic_word.tkb";
 use "kernel/lib/execution_model.tkb";
 use "kernel/printk/number.tkb";
 
-const POOL_LOCK_WAIT_POOLS: usize = 11;
+const POOL_LOCK_WAIT_POOLS: usize = 12;
 
 variant PoolLockWaitPool {
     Process;
@@ -45,6 +45,7 @@ variant PoolLockWaitPool {
     TcpRetx;
     Pipe;
     MmapRegion;
+    ThreadGroup;
 }
 
 inline fn pool_lock_wait_index(pool: PoolLockWaitPool) -> {0..<POOL_LOCK_WAIT_POOLS as usize} {
@@ -60,6 +61,7 @@ inline fn pool_lock_wait_index(pool: PoolLockWaitPool) -> {0..<POOL_LOCK_WAIT_PO
         PoolLockWaitPool::TcpRetx => { return 8; }
         PoolLockWaitPool::Pipe => { return 9; }
         PoolLockWaitPool::MmapRegion => { return 10; }
+        PoolLockWaitPool::ThreadGroup => { return 11; }
     }
 }
 
@@ -128,6 +130,7 @@ fn pool_lock_wait_log() !{unsafe} {
     pool_lock_wait_log_one(" tcp_retx=", PoolLockWaitPool::TcpRetx);
     pool_lock_wait_log_one(" pipe=", PoolLockWaitPool::Pipe);
     pool_lock_wait_log_one(" mmap_region=", PoolLockWaitPool::MmapRegion);
+    pool_lock_wait_log_one(" thread_group=", PoolLockWaitPool::ThreadGroup);
     kernel_boot_log("\n");
 }
 
