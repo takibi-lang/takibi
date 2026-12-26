@@ -26,7 +26,8 @@ fn rpi5_mip0_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5MipDtbResult !
                 boot_once_set(&rpi5_mip0_dtb_status, phase, 1);
                 return Rpi5MipDtbResult::Invalid;
             }
-            match rpi5_mip0_attach(phase, regions.controller.base, regions.controller.size) {
+            // The device tree's window, compared with the board's above.
+            match unsafe { rpi5_mip0_attach(phase, regions.controller.base, regions.controller.size) } {
                 Rpi5Attach::Attached => {}
                 Rpi5Attach::Refused => {
                     boot_once_set(&rpi5_mip0_dtb_status, phase, 1);

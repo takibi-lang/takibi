@@ -28,7 +28,8 @@ let mut soc_i9_uart_source: BootOnce(usize);
 fn platform_irq_init(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
         FdtDeviceRegionResult::Found(region) => {
-            if (riscv_plic_attach(phase, region.base, region.size) == false) { return false; }
+            // The device tree's window for this device.
+            if (unsafe { riscv_plic_attach(phase, region.base, region.size) } == false) { return false; }
         }
         FdtDeviceRegionResult::NotFound => { return false; }
         FdtDeviceRegionResult::Invalid => { return false; }

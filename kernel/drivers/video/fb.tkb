@@ -67,7 +67,8 @@ variant FbPoint {
 
 // The device at the addresses of the contract, pixels included.
 fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
-    match fb_attach_registers(phase, FB_REGS_BASE, FB_MEM_BASE, FB_MEM_WINDOW_BYTES) {
+    // The contract's own addresses.
+    match unsafe { fb_attach_registers(phase, FB_REGS_BASE, FB_MEM_BASE, FB_MEM_WINDOW_BYTES) } {
         FbAttach::Attached => {}
         FbAttach::NoRegisters => { return FbAttach::NoRegisters; }
         FbAttach::WrongId(id) => { return FbAttach::WrongId(id); }
@@ -88,7 +89,9 @@ fn fb_attach(phase: borrow BootPhase[boot]) -> FbAttach !{unsafe} {
 // [pixels_base, pixels_base + pixels_bytes). The kernel cannot draw then: only
 // fb_attach attaches the pixels, and the drawing functions fault without them.
 // A process that maps the pixels needs no more than this.
-fn fb_attach_registers(phase: borrow BootPhase[boot], registers: usize,
+//
+// Unsafe: the caller shows that it names such a block, which nothing else claims.
+unsafe fn fb_attach_registers(phase: borrow BootPhase[boot], registers: usize,
                        pixels_base: usize, pixels_bytes: usize) -> FbAttach !{unsafe} {
     // The caller names a register block of this contract.
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(registers, FB_REGS_BYTES) } else {};

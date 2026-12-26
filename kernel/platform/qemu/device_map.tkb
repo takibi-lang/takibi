@@ -21,7 +21,10 @@ must_use variant QemuAttach {
 }
 
 // The GIC's two windows, from the DTB's cortex-a15-gic reg entries.
-fn qemu_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: usize,
+//
+// Unsafe: the caller shows that these are the windows of that device, which only
+// its handles reach.
+unsafe fn qemu_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: usize,
                    cpu_base: usize, cpu_bytes: usize) -> QemuAttach !{unsafe} {
     let RegionBytes::Assumed(dist) = unsafe { region_bytes_assume(dist_base, dist_bytes) } else {};
     match io_handle_attach(&gicd, dist) {
@@ -40,7 +43,8 @@ fn qemu_gic_attach(phase: borrow BootPhase[boot], dist_base: usize, dist_bytes: 
 
 // The console before the DTB: the platform's fixed address.
 fn qemu_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
-    match qemu_uart_attach_window(phase, QEMU_UART_BOOTSTRAP_BASE, QEMU_UART_WINDOW_BYTES) {
+    // The board's own window, until the device tree is read.
+    match unsafe { qemu_uart_attach_window(phase, QEMU_UART_BOOTSTRAP_BASE, QEMU_UART_WINDOW_BYTES) } {
         QemuAttach::Attached => {}
         QemuAttach::Refused => { kernel_invariant_stop(); }
     }
@@ -48,7 +52,10 @@ fn qemu_uart_attach_bootstrap(phase: borrow BootPhase[boot]) !{unsafe} {
 
 // A console window: the platform constant above or a DTB reg entry already
 // checked by its reader. The one mint of the UART's registers.
-fn qemu_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: usize)
+//
+// Unsafe: the caller shows that this is the window of that device, which only
+// its handle reaches.
+unsafe fn qemu_uart_attach_window(phase: borrow BootPhase[boot], base: usize, bytes: usize)
         -> QemuAttach !{unsafe} {
     let RegionBytes::Assumed(window) = unsafe { region_bytes_assume(base, bytes) } else {};
     match io_handle_attach(&uart, window) {
@@ -223,7 +230,8 @@ fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevices
                                         }
                                         QemuVirtioDtbResult::Applied => { }
                                     }
-                                    match qemu_uart_attach_window(phase, region.base, region.size) {
+                                    // The device tree's window for this device.
+                                    match unsafe { qemu_uart_attach_window(phase, region.base, region.size) } {
                                         QemuAttach::Attached => {}
                                         QemuAttach::Refused => {
                                             return QemuBootDevicesResult::Invalid;
@@ -233,8 +241,9 @@ fn qemu_boot_devices_apply_dtb(phase: borrow BootPhase[boot]) -> QemuBootDevices
                                         interrupt.intid as u32);
                                     boot_once_set(&qemu_timer_gic_intid, phase,
                                         timer.intid as u32);
-                                    match qemu_gic_attach(phase, gic.distributor.base, gic.distributor.size,
-                                                          gic.cpu_interface.base, gic.cpu_interface.size) {
+                                    // The device tree's windows for this device.
+                                    match unsafe { qemu_gic_attach(phase, gic.distributor.base, gic.distributor.size,
+                                                          gic.cpu_interface.base, gic.cpu_interface.size) } {
                                         QemuAttach::Attached => {}
                                         QemuAttach::Refused => {
                                             return QemuBootDevicesResult::Invalid;

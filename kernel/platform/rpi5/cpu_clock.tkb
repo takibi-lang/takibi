@@ -73,7 +73,8 @@ private fn rpi5_mailbox_verify_boot_dtb(phase: borrow BootPhase[boot])
                 region.size < RPI5_MAILBOX_WINDOW_BYTES) {
                 return Rpi5MailboxDtbResult::Invalid;
             }
-            match rpi5_mailbox_attach(phase, region.base) {
+            // The device tree's window, compared with the board's above.
+            match unsafe { rpi5_mailbox_attach(phase, region.base) } {
                 Rpi5Attach::Refused => { return Rpi5MailboxDtbResult::Invalid; }
                 Rpi5Attach::Attached => {}
             }

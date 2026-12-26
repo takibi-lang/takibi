@@ -42,7 +42,9 @@ io struct RiscvPlicRegs {
 
 let mut riscv_plic: IoHandle(RiscvPlicRegs);
 
-fn riscv_plic_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
+// Unsafe: the caller shows that this is the window of that device, which only
+// its handle reaches.
+unsafe fn riscv_plic_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
         -> bool !{unsafe} {
     if (size < RISCV_PLIC_BYTES) { return false; }
     // The device tree's window, whose size was checked, or the board's own.

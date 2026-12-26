@@ -140,7 +140,13 @@ call kernel/net/tcp.tkb
 call kernel/platform/qemu/boot.tkb
 call kernel/platform/qemu/mmu_layout.tkb
 call kernel/platform/rpi5/boot.tkb
+call kernel/platform/rpi5/cpu_clock.tkb
+call kernel/platform/rpi5/fan.tkb
+call kernel/platform/rpi5/gic_dtb.tkb
+call kernel/platform/rpi5/mip_dtb.tkb
 call kernel/platform/rpi5/mmu_layout.tkb
+call kernel/platform/rpi5/rp1_dtb.tkb
+call kernel/platform/rpi5/system_timer_dtb.tkb
 
 # Authorities (#2137): `authority <file>` is the third narrow kind. An `unsafe`
 # in such a file may hold one literal of an authority, with plain parts, and

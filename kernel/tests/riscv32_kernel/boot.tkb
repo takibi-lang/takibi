@@ -914,7 +914,8 @@ fn memory_check(dtb: usize) !{unsafe} {
 fn ipi_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
-            return riscv_sswi_attach(phase, region.base, region.size);
+            // The device tree's window for this device.
+            return unsafe { riscv_sswi_attach(phase, region.base, region.size) };
         }
         FdtDeviceRegionResult::NotFound => { return false; }
         FdtDeviceRegionResult::Invalid => { return false; }
@@ -1015,7 +1016,8 @@ const PLIC_UART_SOURCE: usize = 10;
 fn plic_attach(phase: borrow BootPhase[boot], dtb: FdtBlob) -> bool !{unsafe} {
     match fdt_find_compatible_reg(dtb, bs"riscv,plic0") {
         FdtDeviceRegionResult::Found(region) => {
-            return riscv_plic_attach(phase, region.base, region.size);
+            // The device tree's window for this device.
+            return unsafe { riscv_plic_attach(phase, region.base, region.size) };
         }
         FdtDeviceRegionResult::NotFound => { return false; }
         FdtDeviceRegionResult::Invalid => { return false; }

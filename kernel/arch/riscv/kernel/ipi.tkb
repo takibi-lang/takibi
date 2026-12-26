@@ -27,7 +27,9 @@ io struct RiscvSswiRegs {
 
 let mut riscv_sswi: IoHandle(RiscvSswiRegs);
 
-fn riscv_sswi_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
+// Unsafe: the caller shows that this is the window of that device, which only
+// its handle reaches.
+unsafe fn riscv_sswi_attach(phase: borrow BootPhase[boot], base: usize, size: usize)
         -> bool !{unsafe} {
     if (size < RISCV_SSWI_BYTES) { return false; }
     // The device tree's window, whose size was checked, or the board's own.

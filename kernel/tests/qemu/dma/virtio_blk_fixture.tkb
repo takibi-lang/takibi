@@ -163,7 +163,8 @@ fn dma_fixture_attach_registers(phase: borrow BootPhase[boot]) !{unsafe} {
 
 // This window is a test device, not a second CPU-side queue owner.
 fn dma_fixture_attach_network(phase: borrow BootPhase[boot]) !{unsafe} {
-    match qemu_gic_attach(phase, 0x08000000, 0x10000, 0x08010000, 0x10000) {
+    // The board's own windows.
+    match unsafe { qemu_gic_attach(phase, 0x08000000, 0x10000, 0x08010000, 0x10000) } {
         QemuAttach::Attached => {}
         QemuAttach::Refused => { dma_fixture_require(false, "GIC window"); }
     }

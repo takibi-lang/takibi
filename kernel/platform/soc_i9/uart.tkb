@@ -48,7 +48,8 @@ private fn soc_i9_one_hart() -> bool !{unsafe} {
 private fn soc_i9_sswi_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     match fdt_find_compatible_reg(boot_dtb(), bs"riscv,aclint-sswi") {
         FdtDeviceRegionResult::Found(region) => {
-            return riscv_sswi_attach(phase, region.base, region.size);
+            // The device tree's window for this device.
+            return unsafe { riscv_sswi_attach(phase, region.base, region.size) };
         }
         FdtDeviceRegionResult::NotFound => { return false; }
         FdtDeviceRegionResult::Invalid => { return false; }

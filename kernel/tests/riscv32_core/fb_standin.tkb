@@ -33,8 +33,9 @@ fn fb_standin_attach(phase: borrow BootPhase[boot]) -> bool !{unsafe} {
     fb_standin.stride = FB_STAGE1_STRIDE;
     fb_standin.base = fb_standin_pixels as u32;
     fb_standin.size = FB_STAGE1_SIZE;
-    match fb_attach_registers(phase, fb_standin_registers, fb_standin_pixels,
-                              fb_standin_end - fb_standin_pixels) {
+    // The block that was just filled in.
+    match unsafe { fb_attach_registers(phase, fb_standin_registers, fb_standin_pixels,
+                              fb_standin_end - fb_standin_pixels) } {
         FbAttach::Attached => { return true; }
         FbAttach::NoRegisters => { return false; }
         FbAttach::WrongId(id) => { return false; }

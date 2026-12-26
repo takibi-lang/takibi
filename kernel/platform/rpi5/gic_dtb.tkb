@@ -41,8 +41,9 @@ fn rpi5_gic_apply_boot_dtb(phase: borrow BootPhase[boot]) -> Rpi5GicDtbResult !{
                         boot_once_set(&rpi5_gic_dtb_status, phase, 1);
                         return Rpi5GicDtbResult::Invalid;
                     }
-                    match rpi5_gic_attach(phase, gic.distributor.base, gic.distributor.size,
-                                          gic.cpu_interface.base, gic.cpu_interface.size) {
+                    // The device tree's windows, compared with the board's above.
+                    match unsafe { rpi5_gic_attach(phase, gic.distributor.base, gic.distributor.size,
+                                          gic.cpu_interface.base, gic.cpu_interface.size) } {
                         Rpi5Attach::Attached => {}
                         Rpi5Attach::Refused => {
                             boot_once_set(&rpi5_gic_dtb_status, phase, 1);
