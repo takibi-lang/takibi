@@ -3864,3 +3864,14 @@ A build check, and a compiler rule that refuses programs and emits no other
 code. No `.tkb` file changed. The 159 objects and linked images that
 `make kernelbuild` leaves for both arm64 kernels are byte for byte those of
 d9044accb, so the measurement of the stack above stands. Adopted.
+
+## #2140: witnesses that end with the lock (linked images)
+
+Against 3e1f6cf43 (`scripts/space_delta.py`). The rule is one of the checker and
+emits no code. The kernel source has a second token type for the process states
+that the run lock protects, with two small functions of its own that end a
+token. Text grows by 160 bytes in the QEMU kernel and 152 in the RPi5 kernel,
+152 and 160 in the production images. Data and BSS are unchanged, and the
+allocator starts at the same address. In the kernel objects every other function
+has the same instructions. No pool, allocation class or lifetime changes.
+Adopted.
