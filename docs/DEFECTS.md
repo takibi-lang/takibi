@@ -21,7 +21,7 @@ Each row records where it came from. The periods are not equally complete:
 
 | provenance | rows | dates | meaning |
 | --- | --- | --- | --- |
-| `audit` | 2778 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
+| `audit` | 2839 | 2026-10-12 .. 2026-12-25 | a row of a session audit's defect table (complete from 2026-10-11) |
 | `issue+commit` | 456 | 2026-08-27 .. 2026-12-25 | reconstructed from a closed issue's Found-by and its closing commit only |
 | `intermittent` | 13 | 2026-09-29 .. 2026-12-09 | a live row of docs/KNOWN_INTERMITTENTS.md (cause not yet known) |
 | `wont-compile` | 11 | 2026-07-04 .. 2026-12-10 | a defect class of docs/wont-compile, enforced by the compiler |
@@ -69,8 +69,8 @@ every total and trend below leaves them out.
 
 | reason | rows |
 | --- | --- |
-| class `worker-slip` (a slip in a worker's own procedure) | 332 |
-| class `not-a-defect` (the row records no defect) | 82 |
+| class `worker-slip` (a slip in a worker's own procedure) | 356 |
+| class `not-a-defect` (the row records no defect) | 83 |
 | `duplicate_of` set (a later copy of an earlier row) | 166 |
 
 ## Totals
@@ -79,12 +79,12 @@ every total and trend below leaves them out.
 
 | class | counted rows |
 | --- | --- |
-| compiler | 564 |
-| kernel | 723 |
+| compiler | 574 |
+| kernel | 743 |
 | linux_user | 25 |
 | model | 53 |
-| test | 540 |
-| tooling | 623 |
+| test | 543 |
+| tooling | 626 |
 | docs | 103 |
 | hardware | 13 |
 | other | 34 |
@@ -96,24 +96,24 @@ every total and trend below leaves them out.
 | found_by | counted rows |
 | --- | --- |
 | type-error | 73 |
-| compiler-lint | 27 |
+| compiler-lint | 28 |
 | runtime-check | 11 |
-| test | 808 |
-| qemu | 56 |
-| hardware | 60 |
-| review | 1632 |
+| test | 816 |
+| qemu | 58 |
+| hardware | 63 |
+| review | 1654 |
 | design | 11 |
 
 ### Prevention rung
 
 | rung | counted rows |
 | --- | --- |
-| type system | 496 |
-| compiler lint | 30 |
+| type system | 499 |
+| compiler lint | 31 |
 | model check | 69 |
-| build check | 806 |
-| test | 643 |
-| none | 634 |
+| build check | 815 |
+| test | 665 |
+| none | 635 |
 
 ## Trends by month (counted rows)
 
@@ -126,7 +126,7 @@ every total and trend below leaves them out.
 | 2026-09 | 7 | 53 | 1 | 0 | 18 | 9 | 1 | 2 | 0 | 0 | 0 | 91 |
 | 2026-10 | 147 | 323 | 7 | 23 | 254 | 226 | 48 | 5 | 5 | 0 | 0 | 1038 |
 | 2026-11 | 89 | 165 | 10 | 20 | 127 | 138 | 26 | 0 | 20 | 0 | 0 | 595 |
-| 2026-12 | 311 | 174 | 7 | 10 | 139 | 249 | 27 | 5 | 9 | 0 | 0 | 931 |
+| 2026-12 | 321 | 194 | 7 | 10 | 142 | 252 | 27 | 5 | 9 | 0 | 0 | 967 |
 
 ### Found by
 
@@ -137,7 +137,7 @@ every total and trend below leaves them out.
 | 2026-09 | 0 | 2 | 0 | 21 | 10 | 9 | 48 | 1 | 91 |
 | 2026-10 | 31 | 11 | 7 | 367 | 31 | 26 | 560 | 5 | 1038 |
 | 2026-11 | 31 | 3 | 2 | 225 | 2 | 0 | 332 | 0 | 595 |
-| 2026-12 | 10 | 11 | 2 | 195 | 11 | 24 | 677 | 1 | 931 |
+| 2026-12 | 10 | 12 | 2 | 203 | 13 | 27 | 699 | 1 | 967 |
 
 ### Prevention rung
 
@@ -148,7 +148,7 @@ every total and trend below leaves them out.
 | 2026-09 | 12 | 1 | 6 | 20 | 14 | 38 | 91 |
 | 2026-10 | 157 | 7 | 33 | 355 | 280 | 206 | 1038 |
 | 2026-11 | 91 | 2 | 18 | 173 | 84 | 227 | 595 |
-| 2026-12 | 230 | 19 | 12 | 256 | 264 | 150 | 931 |
+| 2026-12 | 233 | 20 | 12 | 265 | 286 | 151 | 967 |
 
 ## Root cause (rows written from 2026-12-11)
 
@@ -832,3 +832,64 @@ every total and trend below leaves them out.
 | D4292 | 2026-12-25 | kernel | path lookups that create nothing refused a run of slashes and a slash after a directory's name, while mkdirat and openat with O_CREAT took them | test | #2094 |
 | D4293 | 2026-12-25 | kernel | clone refused every child stack but 0, so musl's posix_spawn, system and popen started nothing | test | #2258 |
 | D4294 | 2026-12-25 | kernel | fchmod and fchmodat were not dispatched, so chmod answered ENOSYS and Python's copy functions stopped | test | #2433 |
+| D4295 | 2026-12-25 | test | riscv32-core-qemu took -icount shift=0,sleep=off from the harness lane; a hart asleep with no timer armed then gets no UART input from QEMU 8.2.2, so the key never woke it | test | #1841,#1844 |
+| D4296 | 2026-12-25 | worker-slip | slices 26 and 27 were committed without a run of the static gates: an unranked pool lock in a harness fixture, a missing use and inventory row, and four registries without the riscv32 trap, idle and PLIC sites | build check | #2420,#1841,#1844 |
+| D4297 | 2026-12-25 | worker-slip | the host test of the 64-bit division ran more instructions than the common IR interpreter allows a linux_user program | test | #1841 |
+| D4298 | 2026-12-25 | tooling | the two roots of the linked riscv32 core were not in riscv32-roots-compile, and 18 exemption rows of the kernel source coverage check said that no recorded compile reads files which riscvcheck compiles; allcheck would have failed at its last step, and CI, which skips riscvcheck, would have named the uncompiled roots | build check | #1841,#1563,#1973 |
+| D4299 | 2026-12-25 | worker-slip | the new controls of riscv32-core-qemu put their symlink trees under kernel/build, whose link back to kernel/build made the next dune build of the checkout fail | test | #1563 |
+| D4300 | 2026-12-25 | tooling | run_riscv32_core_qemutest.py compiles every image and then takes the vCPU lease, which runs the script again from its start: every image is compiled twice, the second time under the lease | build check | #2486,#1563,#1841 |
+| D4301 | 2026-12-25 | tooling | scripts/ext2_host.py gives its program the image as fd 3 but named only the original descriptor in pass_fds, so subprocess closed fd 3 again whenever the caller already held one (make under time -o) and linuxcheck failed | test | #1563 |
+| D4302 | 2026-12-25 | kernel | the neutral boot prologue logged "takibi kernel: EL1" on every architecture, riscv32 among them | test | #2434,#1841 |
+| D4303 | 2026-12-25 | kernel | on a hart without ASID bits (takibi-hardware) mmu_asid_bits gave the ASID allocator a width of 0, so no number existed, every process start asked for a rollover and called itself again until the stack overwrote the process pool in .bss | test | #1628,#1841 |
+| D4304 | 2026-12-25 | worker-slip | the worker started a QEMU boot in the same command that printed the land lease as held, against the instruction to start nothing then | none | #1628 |
+| D4305 | 2026-12-25 | compiler | a RegionPool stepped its words by 8 bytes while its struct packs usize fields, so on riscv32 its lock-free walk found no slot and its generation was written past the struct | test | #2420 |
+| D4306 | 2026-12-25 | kernel | the globals of /dev/fb0 on riscv32 (window, ready flag, base and mapped size) were plain mutable words, written at boot and read by every system call | type system | #1563,#2418 |
+| D4307 | 2026-12-25 | kernel | the takibi-hardware SoC keeps its DTB in the flash window, which the riscv32 kernel's page tables did not map: the first DTB read with Sv32 on would have faulted | test | #1844,#1628 |
+| D4308 | 2026-12-25 | compiler | the generated riscv32 trap entry relied on dispatch to return with interrupts masked, but the kernel's dispatch opens them: an interrupt between the write of sepc and sret would resume elsewhere | build check | #1844 |
+| D4309 | 2026-12-25 | worker-slip | four accessors for /dev/fb0 were added to fb.tkb while resolving a rebase conflict; the bare framebuffer image never calls them | compiler lint | #1563 |
+| D4310 | 2026-12-25 | kernel | AT_PHDR was the start of the user window plus e_phoff, which is right only for a program whose first segment starts there at file offset 0; a program linked at 0x40010000 would have been given an address without a mapping | test | #2495 |
+| D4311 | 2026-12-25 | worker-slip | two new lines of elf32_validate passed for another reason than their names say: the address of one was not congruent with its offset, and the ET_REL file lay below the user window | test | #2495 |
+| D4312 | 2026-12-25 | worker-slip | the riscv32 core runner waits for a line that a new assembly program prints, and the check of host-side log expectations reads strings of Takibi files only | build check | #2495 |
+| D4313 | 2026-12-25 | kernel | the static stacks of the linked riscv32 kernel had no guard pages: the linker scripts laid out arm64's runs, but the Sv32 identity mapped every page, so an overflow wrote into .bss without a fault | test | #2501,#1841 |
+| D4314 | 2026-12-25 | kernel | the riscv32 trap entry stored its frame through sp without a look at it: with sp in a guard page the store trapped in the entry itself, again and again, until sp was below the page, so the guard of a process stack wrote over what lies there instead of reporting | test | #2501,#1844 |
+| D4315 | 2026-12-25 | worker-slip | the first form of the control without guard pages turned one comparison round, and the subtraction after it wrapped: it unmapped pages of .bss instead of no page, and the kernel died before the overflow | test | #2501 |
+| D4316 | 2026-12-25 | worker-slip | the new waitid arm of the dispatcher read its argument registers where it used them and not in bindings with Linux's names, so nothing compared them with Linux's order | build check | #1563 |
+| D4317 | 2026-12-25 | worker-slip | waitid's branches inside the dispatcher's wait4 arm grew the dispatcher's frame by 112 bytes, and the deepest arm64 call path went 224 bytes over its stack budget | build check | #1563 |
+| D4318 | 2026-12-25 | worker-slip | two planted controls of the riscv32 fork and signal tests took away more than their rule: a leaf without its valid bit stopped every fork, and so did a fork without device leaves once each process had one | test | #1563 |
+| D4319 | 2026-12-25 | kernel | the slide viewer copied and summed a line of the picture byte by byte through its uncached mapping of /dev/fb0, 173120 accesses a slide, and its line buffer shared a slot of the SoC's direct-mapped data TLB with the file's pages | none | #1628 |
+| D4320 | 2026-12-25 | kernel | the riscv32 syscall table listed statx (291), but no arm of the dispatcher answered it, so a program that asks for a file's size got ENOSYS; rv32 has no fstat to fall back on | test | #1563 |
+| D4321 | 2026-12-25 | worker-slip | the new statx arm grew the dispatcher's frame by 32 bytes, and the deepest arm64 call path went over its stack budget, as with waitid (D3827) | build check | #1563 |
+| D4322 | 2026-12-25 | worker-slip | the test of the viewer's line copy kept a shared borrow of the file across a raw pointer to it, and ran more than the interpreter's 1000000 instructions | build check | #1628 |
+| D4323 | 2026-12-25 | worker-slip | the lines that the new riscv32 test programs put together were not named in the list of lines that no kernel literal holds, so langcheck was red | build check | #1563 |
+| D4324 | 2026-12-25 | kernel | riscv32's entry.S cleared .bss alone and took its stacks as they were, while the count that says whether preemption is off lives in the 16 bytes above each static stack, outside .bss; on the board, whose RAM is not 0 at power-on, the first blocking lock found a count that was not 0 and stopped the kernel | build check | #2514 |
+| D4325 | 2026-12-25 | worker-slip | the function that makes the riscv32 lanes' starting RAM kept its bytes in a functools cache, which scripts may use only through source_scan.py, so langcheck was red | build check | #2514 |
+| D4326 | 2026-12-25 | compiler | slice_copy and zero_fill were lowered to a loop of one load and one store per element whatever the length and alignment, so that byte copies were two fifths of the riscv32 kernel's instructions while slides were shown | test | #2517 |
+| D4327 | 2026-12-25 | worker-slip | the first version of the word loops' unit test looked for an LLVM value name with a guessed number, so it failed on the right code | test | #2517 |
+| D4328 | 2026-12-25 | worker-slip | the new native test range_words calls an assembly function, which the IR interpreter refuses, and was not in the list of such programs | build check | #2517 |
+| D4329 | 2026-12-25 | compiler | the generated riscv32 trap entry asked the interrupted sp whether the trap came from U, so a program that trapped with sp 0 was taken for the kernel and its tp for the hart id; one system call stopped the kernel | test | #2063 |
+| D4330 | 2026-12-25 | compiler | a riscv32 trap entry left sstatus.SUM set, so a handler that interrupted a user copy ran with user pages open | build check | #2065 |
+| D4331 | 2026-12-25 | compiler | a riscv32 exception restore left a load reservation of the interrupted context to the hardware, which need not end it | build check | #2064 |
+| D4332 | 2026-12-25 | compiler | the rule against restoring IRQs under a masking guard knew only msr_daifclr_irq, so on riscv32 it never fired | type system | #2228 |
+| D4333 | 2026-12-25 | worker-slip | the common IR test for RISC-V interrupt states unmasked under a live guard, which the new rule refuses | test | #2228 |
+| D4334 | 2026-12-25 | worker-slip | a control of the riscv32 core lane found a function by a hand-written header pattern, which scripts may do only through source_scan.py | build check | #2063 |
+| D4335 | 2026-12-25 | compiler | LLVM 20's RISC-V back end multiplied by 2^32 - 2^k as a shift by 32 when ConstantHoisting had hidden the constant from the folds before it; every u64 multiplication holds such parts | test | #2155 |
+| D4336 | 2026-12-25 | kernel | fdt.tkb cast addresses and sizes of the DTB to a 32-bit usize, so RAM, reservations and devices above 4 GiB were read at the low half of their address, and RAM that ends at 4 GiB was refused | test | #2201 |
+| D4337 | 2026-12-25 | kernel | the boot seed's two u64 words were kept as usize, so on riscv32 half of the seed was dropped and the TCP key was weaker | test | #2201 |
+| D4338 | 2026-12-25 | kernel | setitimer counted microseconds in usize, which end after 4294 s on riscv32: a longer timer rang early and getitimer reported it shortened | test | #2206 |
+| D4339 | 2026-12-25 | kernel | four rows of the rv32 syscall table (dup, tkill, tgkill, getrandom) named canonical numbers that no dispatcher arm answers | build check | #2516 |
+| D4340 | 2026-12-25 | not-a-defect | riscv32 core lane: 67 pages stay live after the first reset of the process table; 60 are 15 chunks that the record pool keeps and 7 the parked stack | none | #2432 |
+| D4341 | 2026-12-25 | worker-slip | a change of trap.tkb and user_entry.S left the riscv32 kernel harness behind: two linker symbols it did not define, and a control whose anchor held the old indentation | build check | #2511 |
+| D4342 | 2026-12-25 | compiler | loads and stores of a struct packed field were emitted with the alignment of the field's type, whatever its offset: riscv32 took lw at odd addresses, and so did AArch64 code that runs with the MMU off | compiler lint | #2160 |
+| D4343 | 2026-12-25 | compiler | the address of a misaligned field of a struct packed, a slice of its array and an atomic on it were ordinary pointers and slices, which promise their type's alignment | type system | #2160 |
+| D4344 | 2026-12-25 | kernel | the four user word functions cast the program's address to *u32 or *u64, so riscv32 used lw and sw there; hardware without misaligned access traps in S-mode, and the kernel stops | test | #2531 |
+| D4345 | 2026-12-25 | kernel | dup had no arm in the dispatcher, so the call answered ENOSYS | test | #2530 |
+| D4346 | 2026-12-25 | kernel | readv and writev read each iovec field with the u64 function, so on riscv32 the length had the next element's address in its upper half and the last element was EFAULT | test | #2537 |
+| D4347 | 2026-12-25 | worker-slip | two steps of the new riscv32 records test expected the wrong thing: a 1000 ns sleep on an image without a tick, and file types in a directory of an ext2 image that stores none | none | #2531 |
+| D4348 | 2026-12-25 | worker-slip | the core lane asked QEMU for the framebuffer at the line that a control waits for, and the plugin had ended QEMU with that line | none | #2531 |
+| D4349 | 2026-12-25 | kernel | every 1 KiB block of a file read copied the group descriptor, the inode's table block twice and up to two pointer blocks out of the block cache again | test | #2521 |
+| D4350 | 2026-12-25 | worker-slip | a new kernel file was in no list of files whose unused functions are checked, the build failed, and the measuring script then ran the kernel of the build before | build check | #2521 |
+| D4351 | 2026-12-25 | worker-slip | a kernel build was started while a land held the lease, because the chain printed the lease status and did not test it | none | #2521 |
+| D4352 | 2026-12-25 | kernel | pselect6 counted a descriptor set in 64-bit words and read its last argument as two of them; on rv32, whose unsigned long is 4 bytes, a set with an odd last word would have been read and written 4 bytes too far, once the number was served there | test | #1979,#1563 |
+| D4353 | 2026-12-25 | kernel | the pselect6 arm and the larger user ranges of main, and the exec source record of the riscv32 line, together made the deepest path of the RPi5 debug kernel 10240 bytes, 32 over its budget | build check | #1979,#1563 |
+| D4354 | 2026-12-25 | test | the control of the rv32 syscall table took canonical number 72 for one that no arm serves, and main serves it since pselect6 | build check | #1979,#2516 |
+| D4355 | 2026-12-25 | test | the control that leaves the user-access window open replaced a plain assignment in the riscv32 kernel probe, which became an atomic store when the line was joined with main | test | #2065 |
