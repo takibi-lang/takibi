@@ -1315,7 +1315,10 @@ fn context_check() !{unsafe} {
 
 #[test_only]
 fn main(hartid: usize, dtb: usize) !{unsafe} {
-    let mut tree: FdtBlob = boot_dtb();
+    // The boot ROM passed the address of its device tree, which nothing here
+    // writes. The argument itself, not the word that entry.S stored: only
+    // memory_check may depend on that word (D5067).
+    let mut tree: FdtBlob = unsafe { fdt_blob_at(dtb) };
     let mut phase = boot_phase_mint();
     let attached: bool = uart_attach(phase) && finisher_attach(phase);
     let ipi_ready: bool = ipi_attach(phase, tree);
