@@ -8,7 +8,7 @@ controls were next run by hand. This builds and boots nothing."""
 import sys
 
 import run_riscv32_core_qemutest as lane
-from pass_line import report_pass
+from pass_line import CaseCount, report_pass
 
 
 def stale(plants):
@@ -25,7 +25,9 @@ def main():
     plants = lane.all_plants()
     errors = stale(plants)
     # Controls: a text that is gone, and one that is there more than once.
+    cases = CaseCount()
     for text in ("no such text in the kernel", "fn "):
+        cases.note()
         if not stale([("control", {lane.MAIN: (text, "")})]):
             errors.append("control: %r was accepted" % text)
     for error in errors:
@@ -34,7 +36,7 @@ def main():
         return 1
     report_pass("riscv32-core-plants", "each planted fault of "
                 "riscv32-core-qemu-controls replaces a text that is in its "
-                "file exactly once", plants=len(plants), controls=2)
+                "file exactly once", plants=len(plants), controls=cases.ran)
     return 0
 
 
