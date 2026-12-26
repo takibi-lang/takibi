@@ -6,6 +6,7 @@ use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
+use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The three ext2 directory mutations on a peer (GitHub issue #597). A
@@ -28,7 +29,6 @@ use "kernel/lib/private_syscall.tkb";
 
 const EXIT_SYSCALL: usize = 93;
 const MKDIRAT_SYSCALL: usize = 34;
-const UNLINKAT_SYSCALL: usize = 35;
 const RENAMEAT_SYSCALL: usize = 38;
 const CLOSE_SYSCALL: usize = 57;
 const READ_SYSCALL: usize = 63;
@@ -132,8 +132,7 @@ private fn peer_mutate_truncate_race() !{unsafe} {
             peer_mutate_fail(bs"peer-mutate: /peer-truncate did not open\n");
         }
         svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
-        if (unsafe { svc5(UNLINKAT_SYSCALL, LINUX_AT_FDCWD, path_address,
-                 0, 0, 0) } != 0) {
+        if (el0_unlinkat(LINUX_AT_FDCWD, path, 0) != 0) {
             peer_mutate_fail(bs"peer-mutate: /peer-truncate did not unlink\n");
         }
     }
@@ -169,8 +168,7 @@ fn peer_mutate() !{unsafe} {
              LINUX_AT_FDCWD, moved as *u8 as usize, 0) } != 0) {
         peer_mutate_fail(bs"peer-mutate: renameat failed\n");
     }
-    if (unsafe { svc5(UNLINKAT_SYSCALL, LINUX_AT_FDCWD, moved as *u8 as usize,
-             LINUX_AT_REMOVEDIR, 0, 0) } != 0) {
+    if (el0_unlinkat(LINUX_AT_FDCWD, moved, LINUX_AT_REMOVEDIR) != 0) {
         peer_mutate_fail(bs"peer-mutate: unlinkat failed\n");
     }
     let file: []const u8 = bs"/mutable.txt\0";

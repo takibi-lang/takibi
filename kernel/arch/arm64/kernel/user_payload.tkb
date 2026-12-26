@@ -7,6 +7,7 @@ use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep.tkb";
+use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
 use "kernel/lib/private_syscall.tkb";
 /* GitHub issue #228: the EL0 syscall-ABI test payload that used to be
  * hand-written AArch64 assembly in user_entry.S. Only the two register-level
@@ -1000,8 +1001,7 @@ fn initial_user_payload() !{unsafe} {
             }
         }
         fail_if(src_loc(), full == false || committed < 2);
-        fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, "/enospc-spare" as *u8 as usize,
-                                0, 0, 0) } != 0);
+        fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/enospc-spare\0", 0) != 0);
         // Reopening sees only the committed prefix, byte for byte.
         let exhaustion_read: usize = el0_openat(0, mutable_path, 0, 0);
         fail_if(src_loc(), exhaustion_read >= 64);
@@ -1092,8 +1092,7 @@ fn initial_user_payload() !{unsafe} {
             if (attempt < created) {
                 file_path[9] = (0x41 + attempt / 26) as u8;
                 file_path[10] = (0x41 + attempt % 26) as u8;
-                fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, file_path as *u8 as usize,
-                                        0, 0, 0) } != 0);
+                fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, file_path as []u8, 0) != 0);
             }
         }
         // GitHub issue #1016: O_TRUNC frees a file's blocks, counted on
@@ -1105,8 +1104,7 @@ fn initial_user_payload() !{unsafe} {
         for attempt: usize in 0..<32 {
             if (attempt < made) {
                 dir_path[9] = (0x41 + attempt) as u8;
-                fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, dir_path as *u8 as usize,
-                                        0x200, 0, 0) } != 0);
+                fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, dir_path as []u8, 0x200) != 0);
             }
         }
         let mut trunc_content: [u8; 3072];
@@ -1189,8 +1187,7 @@ fn initial_user_payload() !{unsafe} {
         fail_if(src_loc(), unsafe { svc5(45, "/" as *u8 as usize, 0, 0, 0, 0) } != EISDIR_RC);
         fail_if(src_loc(), unsafe { svc5(45, "/trunc-none" as *u8 as usize, 0, 0, 0, 0) } !=
                            ENOENT_RC);
-        fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C,
-                                "/trunc-file" as *u8 as usize, 0, 0, 0) } != 0);
+        fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/trunc-file\0", 0) != 0);
         for attempt: usize in 0..<32 {
             if (attempt < made) {
                 dir_path[9] = (0x41 + attempt) as u8;
@@ -1201,8 +1198,7 @@ fn initial_user_payload() !{unsafe} {
         for attempt: usize in 0..<32 {
             if (attempt < made) {
                 dir_path[9] = (0x41 + attempt) as u8;
-                fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, dir_path as *u8 as usize,
-                                        0x200, 0, 0) } != 0);
+                fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, dir_path as []u8, 0x200) != 0);
             }
         }
         // Last-link unlink supports direct files today (#1020). Shrink both
@@ -1217,14 +1213,11 @@ fn initial_user_payload() !{unsafe} {
         fail_if(src_loc(), filler_b >= 64);
         fail_if(src_loc(), el0_write(filler_b, write_block[0..<1]) != 1);
         fail_if(src_loc(), svc5_plain(57, filler_b, 0, 0, 0, 0) != 0);
-        fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C,
-                                "/enospc-a" as *u8 as usize, 0, 0, 0) } != 0);
-        fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C,
-                                "/enospc-b" as *u8 as usize, 0, 0, 0) } != 0);
+        fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/enospc-a\0", 0) != 0);
+        fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/enospc-b\0", 0) != 0);
         fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C, "/enospc-dir" as *u8 as usize,
                                 0x1ED, 0, 0) } != 0);
-        fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C,
-                                "/enospc-dir" as *u8 as usize, 0x200, 0, 0) } != 0);
+        fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/enospc-dir\0", 0x200) != 0);
         // GitHub issue #967: with room again, O_CREAT|O_EXCL makes an empty
         // file; a second O_EXCL says EEXIST; plain O_CREAT opens the file as
         // it is; and O_CREAT naming a directory says EISDIR.
@@ -1253,8 +1246,7 @@ fn initial_user_payload() !{unsafe} {
         }
         fail_if(src_loc(), svc5_plain(57, reopened_fd, 0, 0, 0, 0) != 0);
         fail_if(src_loc(), el0_openat(0xFFFFFFFFFFFFFF9C, bs"/\0", O_CREAT_WRONLY, 0x1A4) != EISDIR_RC);
-        fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C,
-                                "/creat-file" as *u8 as usize, 0, 0, 0) } != 0);
+        fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/creat-file\0", 0) != 0);
         // Retrying on the SAME fd appends just past the committed blocks. A
         // failure that moved its offset would create a zero-filled gap,
         // caught by the read and EOF.
@@ -1427,8 +1419,7 @@ fn free_blocks_by_mkdir() -> usize !{unsafe} {
     for attempt: usize in 0..<32 {
         if (attempt < made) {
             probe_path[8] = (0x41 + attempt) as u8;
-            fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, probe_path as *u8 as usize,
-                                    0x200, 0, 0) } != 0);
+            fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, probe_path as []u8, 0x200) != 0);
         }
     }
     return made;
@@ -2200,7 +2191,7 @@ fn file_mmap_probe() !{unsafe} {
     fail_if(src_loc(), unsafe { svc5(63, made, ptr_of(block_base, 0), 8, 0, 0) } != 8);
     fail_if(src_loc(), payload_read_u64(block_base, 0) != file_mmap_word(8192));
     fail_if(src_loc(), svc5_plain(57, made, 0, 0, 0, 0) != 0);
-    fail_if(src_loc(), unsafe { svc5(35, FILE_MMAP_CWD, path as *u8 as usize, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(FILE_MMAP_CWD, path, 0) != 0);
 
     // The loader's last steps: bss over the end, RELRO made read-only.
     // The replaced pages are the last two of `own`.
@@ -3134,17 +3125,17 @@ fn statfs_umask_kernel_probe() !{unsafe} {
     let opened: usize = el0_openat(directory, child_name, 0, 0);
     fail_if(src_loc(), opened >= 64);
     fail_if(src_loc(), svc5_plain(57, opened, 0, 0, 0, 0) != 0);
-    fail_if(src_loc(), unsafe { svc5(35, directory, child_path as *u8 as usize, 0x200, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(directory, child_path, 0x200) != 0);
     let created: usize = el0_openat(directory, child_name, O_CREAT_EXCL_RDWR, 0x1B6);
     fail_if(src_loc(), created >= 64);
     fail_if(src_loc(), svc5_plain(57, created, 0, 0, 0, 0) != 0);
     payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/umask-dir/child" as *u8 as usize, 0x8180, 0, 0);
-    fail_if(src_loc(), unsafe { svc5(35, directory, child_name as *u8 as usize, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(directory, child_name, 0) != 0);
     fail_if(src_loc(), el0_openat(directory, child_path, 0, 0) != ENOENT_RC);
     let absolute_created: usize = el0_openat(directory, child_path, O_CREAT_EXCL_RDWR, 0x1B6);
     fail_if(src_loc(), absolute_created >= 64);
     fail_if(src_loc(), svc5_plain(57, absolute_created, 0, 0, 0, 0) != 0);
-    fail_if(src_loc(), unsafe { svc5(35, directory, child_path as *u8 as usize, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(directory, child_path, 0) != 0);
     fail_if(src_loc(), svc5_plain(57, directory, 0, 0, 0, 0) != 0);
 
     // mkdirat distinguishes a regular intermediate component from an absent one.
@@ -3158,13 +3149,13 @@ fn statfs_umask_kernel_probe() !{unsafe} {
                             "//umask-missing/subdir/child" as *u8 as usize, 0x1FF, 0, 0) } != ENOENT_RC);
     fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C,
                             "/umask-dir//child" as *u8 as usize, 0x1FF, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, child_path as *u8 as usize, 0x200, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, child_path, 0x200) != 0);
     payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize, 0x8180, 0, 0);
     payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/read_indirect.txt" as *u8 as usize, 0x81A4, 13312, 28);
     payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x41C0, 0, 0);
     payload_stat_check_extent(0xFFFFFFFFFFFFFF9C, "/proc" as *u8 as usize, 0x416D, 0, 0);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-file" as *u8 as usize, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, "/umask-dir" as *u8 as usize, 0x200, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/umask-file\0", 0) != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, bs"/umask-dir\0", 0x200) != 0);
     fail_if(src_loc(), svc5_plain(UMASK_SYSCALL, 0x12, 0, 0, 0, 0) != 0x3F);
     getpeername_kernel_probe();
     getcwd_kernel_probe();
@@ -3734,9 +3725,9 @@ private fn path_long_probe() !{unsafe} {
     let other_at: usize = other as usize;
     fail_if(src_loc(), unsafe { svc5(38, 0xFFFFFFFFFFFFFF9C, at, 0xFFFFFFFFFFFFFF9C, other_at, 0) } != 0);
     fail_if(src_loc(), unsafe { svc5(38, 0xFFFFFFFFFFFFFF9C, other_at, 0xFFFFFFFFFFFFFF9C, at, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, at, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, text as []u8, 0) != 0);
     text[255] = 0;
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, at, 0x200, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, text as []u8, 0x200) != 0);
     for index: usize in 0..<4096 {
         text[index] = 0x2E;
         if (index % 2 == 1) { text[index] = 0x2F; }
@@ -3747,8 +3738,8 @@ private fn path_long_probe() !{unsafe} {
 }
 
 fn path_slash_probe() !{unsafe} {
-    let directory: *u8 = "slash-probe";
-    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C, directory as usize, 0x1ED, 0, 0) } != 0);
+    let directory: []const u8 = bs"slash-probe\0";
+    fail_if(src_loc(), unsafe { svc5(34, 0xFFFFFFFFFFFFFF9C, directory as *u8 as usize, 0x1ED, 0, 0) } != 0);
     fail_if(src_loc(), path_slash_open(bs"slash-probe//f\0", 0x42) == false);
     fail_if(src_loc(), path_slash_open(bs"slash-probe//f\0", 0) == false);
     fail_if(src_loc(), path_slash_open(bs"slash-probe///f\0", 0x201) == false);
@@ -3761,11 +3752,11 @@ fn path_slash_probe() !{unsafe} {
     fail_if(src_loc(), path_slash_is("//proc/", 0x4000) == false);
     fail_if(src_loc(), path_slash_is("slash-probe/f/", 0) == false);
     fail_if(src_loc(), path_slash_is("slash-probe/none/", 0) == false);
-    let file: *u8 = "slash-probe//f";
-    fail_if(src_loc(), unsafe { svc5(48, 0xFFFFFFFFFFFFFF9C, file as usize, 4, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(45, file as usize, 0, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, file as usize, 0, 0, 0) } != 0);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, directory as usize, 0x200, 0, 0) } != 0);
+    let file: []const u8 = bs"slash-probe//f\0";
+    fail_if(src_loc(), unsafe { svc5(48, 0xFFFFFFFFFFFFFF9C, file as *u8 as usize, 4, 0, 0) } != 0);
+    fail_if(src_loc(), unsafe { svc5(45, file as *u8 as usize, 0, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, file, 0) != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, directory, 0x200) != 0);
     path_long_probe();
     let message: []const u8 =
         bs"userspace path slashes: runs of slashes and one after a directory open, stat, access and truncate as one slash; one after a file fails; names of 255 bytes and paths of 4095 work, one byte more is ENAMETOOLONG ok\n";
@@ -3813,7 +3804,7 @@ fn positioned_io_probe() !{unsafe} {
     let fd: usize = positioned_probe_open(path, 0x800C2);
     fail_if(src_loc(), svc5_plain(25, fd, 1, 0, 0, 0) != 1);
     let write_only: usize = positioned_probe_open(path, 1);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, path as *u8 as usize, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, path, 0) != 0);
 
     payload_write_u64(bytes, 8192, 0x6867666564636261);
     fail_if(src_loc(), unsafe { svc5(64, fd, out, 8, 0, 0) } != 8);
@@ -4062,7 +4053,7 @@ fn file_lock_probe() !{unsafe} {
     let path: []const u8 = bs"lock-probe\0";
     let fd: usize = positioned_probe_open(path, 0xC2);
     let read_only: usize = positioned_probe_open(path, 0);
-    fail_if(src_loc(), unsafe { svc5(35, 0xFFFFFFFFFFFFFF9C, path as *u8 as usize, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(0xFFFFFFFFFFFFFF9C, path, 0) != 0);
     let pid: usize = svc5_plain(172, 0, 0, 0, 0, 0);
 
     fail_if(src_loc(), lock_probe_call(area, fd, F_SETLK, F_WRLCK, 0, 10) != 0);
@@ -4189,7 +4180,7 @@ fn file_attribute_probe() !{unsafe} {
         svc5_plain(93, (refused == false) as usize, 0, 0, 0, 0);
     }
     lock_probe_end(child);
-    fail_if(src_loc(), unsafe { svc5(35, AT_FDCWD_WORD, path, 0, 0, 0) } != 0);
+    fail_if(src_loc(), el0_unlinkat(AT_FDCWD_WORD, name, 0) != 0);
     fail_if(src_loc(), unsafe { svc5(FCHMODAT_SYSCALL, AT_FDCWD_WORD, path, 0x1A4, 0, 0) } != ENOENT_RC);
     fail_if(src_loc(), unsafe { svc5(11, path, 0, 0, 0, 0) } != ENOENT_RC);
     fail_if(src_loc(), attribute_probe_times(area, AT_FDCWD_WORD, path, 0, 0, 0, 0) != ENOENT_RC);

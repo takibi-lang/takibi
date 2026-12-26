@@ -6,6 +6,7 @@ use "kernel/arch/arm64/kernel/el0_openat.tkb";
 use "kernel/arch/arm64/kernel/el0_setaffinity.tkb";
 use "kernel/arch/arm64/kernel/el0_wait4.tkb";
 use "kernel/arch/arm64/kernel/el0_nanosleep_words.tkb";
+use "kernel/arch/arm64/kernel/el0_unlinkat.tkb";
 use "kernel/lib/private_syscall.tkb";
 
 /* The window scripts/validate_protocol_trace.py replays against
@@ -46,7 +47,6 @@ const PROTOCOL_TRACE_EXT2_POSITION_HOLD_TAG: usize = 29;
 const PROTOCOL_TRACE_EXT2_POSITION: usize = 0x1481;
 const PROTOCOL_TRACE_TASK_MUTEX_TAG: usize = 30;
 const PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG: usize = 31;
-const UNLINKAT_SYSCALL: usize = 35;
 // O_RDWR | O_CREAT | O_TRUNC, and mode 0644.
 const PROTOCOL_TRACE_CREATE_FLAGS: usize = 0x242;
 const PROTOCOL_TRACE_CREATE_MODE: usize = 0x1A4;
@@ -419,7 +419,7 @@ private fn protocol_trace_deferred_reclaim() !{unsafe} {
     if (fd >= PROTOCOL_TRACE_ERROR_FLOOR) {
         protocol_trace_fail(bs"protocol-trace: deferred reclaim: create failed\n");
     }
-    if (unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, path as *u8 as usize, 0, 0, 0) } != 0) {
+    if (el0_unlinkat(AT_FDCWD, path, 0) != 0) {
         protocol_trace_fail(bs"protocol-trace: deferred reclaim: unlink failed\n");
     }
     if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 1, fd, 0, 0) != 1) {
@@ -460,7 +460,7 @@ private fn protocol_trace_open_rollback() !{unsafe} {
         protocol_trace_fail(bs"protocol-trace: open rollback: the object was not built\n");
     }
     svc5_plain(CLOSE_SYSCALL, fd, 0, 0, 0, 0);
-    if (unsafe { svc5(UNLINKAT_SYSCALL, AT_FDCWD, path as *u8 as usize, 0, 0, 0) } != 0) {
+    if (el0_unlinkat(AT_FDCWD, path, 0) != 0) {
         protocol_trace_fail(bs"protocol-trace: open rollback: unlink failed\n");
     }
     if (svc5_plain(WORKLOAD_PROGRESS_SYSCALL, PROTOCOL_TRACE_DEFERRED_RECLAIM_TAG, 4, 0, 0, 0) != 1) {
