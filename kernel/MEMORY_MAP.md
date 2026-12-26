@@ -439,8 +439,8 @@ addresses are then those of this table:
 | riscv32 and RPi5 | QEMU arm64 | What |
 |---|---|---|
 | `0x40000000` to `0x50000000` | `0x80000000` to `0x90000000` | the image, `DISTRO_ELF_SPAN_MAX`; one that begins below or ends above is refused. The heap follows the image |
-| `0x70000000` to `0x74000000` | `0xB0000000` to `0xB4000000` | the mmap region, on riscv32 with a mapping of `/dev/fb0` |
-| `0x74001000` to `0x80000000` | `0xB4001000` to `0xC0000000` | the stack |
+| `0x70000000` to `0x7E000000` | `0xB0000000` to `0xBE000000` | the mmap region, on riscv32 with a mapping of `/dev/fb0` |
+| `0x7E001000` to `0x80000000` | `0xBE001000` to `0xC0000000` | the stack |
 
 What a linker takes by default lies below the window and is refused: `0x10000`
 on riscv32, where the kernel's device mappings are; `0x200000` (lld) and
