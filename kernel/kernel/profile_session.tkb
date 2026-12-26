@@ -623,7 +623,8 @@ private let mut irqsoff_core: [IrqsoffCore; KERNEL_MAX_CORES];
 
 // GitHub issue #958: the standing sampler. Outside any profile session,
 // from the first lock of the boot until the boot report
-// (irqsoff_standing_log), every outermost mutex_irq_save on a core stamps
+// (irqsoff_standing_log) or irqsoff_standing_stop, which a root that prints
+// no report calls, every outermost mutex_irq_save on a core stamps
 // the generic counter and the matching restore measures the span. Each core
 // keeps its longest span and a table of IRQSOFF_CLASS_SLOTS lock classes,
 // a class being the return-address chain where the span closed. A span
@@ -657,8 +658,8 @@ struct per_cpu IrqsoffStanding {
 
 private let mut irqsoff_standing: [IrqsoffStanding; KERNEL_MAX_CORES];
 // 0 while the standing sampler runs (from boot), 1 once the boot report has
-// read it. Never set back to 0, so no span opened before the stop can be
-// closed against a later start.
+// read it, or once a root without that report has given it up. Never set back
+// to 0, so no span opened before the stop can be closed against a later start.
 private let mut irqsoff_standing_stopped: AtomicWord;
 // Nonzero while a cost probe measures the hooks without the sampler.
 private let mut irqsoff_standing_paused: AtomicWord;
@@ -719,6 +720,11 @@ private fn irqsoff_site_store(cpu: CpuHere, target: IrqsoffSink,
         IrqsoffSink::Standing => { irqsoff_standing[cpu].scratch[slot] = pc; }
     }
 }
+
+// For a root that never calls irqsoff_standing_log: nobody will read the
+// spans, and a span costs its walk and the table's scan at every unlock
+// (GitHub issue #2591: a ninth of the riscv32 kernel's time in a slide).
+fn irqsoff_standing_stop() { atomic_word_store(&irqsoff_standing_stopped, 1); }
 
 private fn irqsoff_standing_sampling() -> bool {
     if (atomic_word_load(&irqsoff_standing_stopped) != 0) { return false; }
@@ -876,7 +882,7 @@ private inline fn irqsoff_standing_copy(
 // IRQ-masked writer. Never read or format the table on a partial stop.
 #[test_only]
 fn irqsoff_standing_log() !{unsafe, acquires_lock_10_world_stop} {
-    atomic_word_store(&irqsoff_standing_stopped, 1);
+    irqsoff_standing_stop();
     let mut empty_class: IrqsoffClass = { 0, { 0, 0, 0 } };
     let mut empty_report: IrqsoffStandingReport = {
         0, { empty_class, empty_class, empty_class, empty_class,
